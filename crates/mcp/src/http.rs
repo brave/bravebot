@@ -212,7 +212,7 @@ impl HttpServer {
                 policy,
                 egress,
                 "initialize",
-                Some(initialize_params(client_name, client_version)),
+                Some(initialize_params(client_name, client_version, false)),
             )
             .map(|initialized| {
                 self.prompts = declares_prompts(&initialized);

@@ -108,6 +108,10 @@ pub struct Facts<'a> {
     /// The checkouts the session made for its delegates and has not removed, oldest first.
     pub checkouts: &'a [bravebot_agent::workspace::SessionCheckout],
     pub model: Option<&'a str>,
+    /// Whether `model` was chosen with `/model project`, for this project.
+    pub model_for_this_project: bool,
+    /// Whether `model` was chosen with `/model session`, for this session only.
+    pub model_for_this_session: bool,
     /// The definition every turn is addressed to, where `--agent` named one (CLI-17).
     pub agent: Option<&'a bravebot_agent::standing_definition::Addressed>,
     /// Whether the `agent` setting chose it (ADDRESS-13).
@@ -115,6 +119,8 @@ pub struct Facts<'a> {
     /// How hard the model is asked to think, or `None` where nothing is asked and the service
     /// applies its own default.
     pub effort: Option<bravebot_aichat::protocol::Effort>,
+    /// Whether `effort` was chosen with `/effort project`, for this project.
+    pub effort_for_this_project: bool,
     /// Whether `effort` was chosen with `/effort session`, so it is for this session only and no
     /// later session opens on it.
     pub effort_for_this_session: bool,
@@ -667,7 +673,14 @@ fn model_and_agent_lines(facts: &Facts<'_>) -> Vec<Line> {
             t!(status_model_definitions, definition = &agent.name),
         ),
         (None, Some(model)) => {
-            model_lines(facts.config, model, t!(status_model_chosen).to_string())
+            let note = if facts.model_for_this_session {
+                t!(status_model_chosen_session)
+            } else if facts.model_for_this_project {
+                t!(status_model_chosen_project)
+            } else {
+                t!(status_model_chosen)
+            };
+            model_lines(facts.config, model, note.to_string())
         }
         (None, None) => model_lines(
             facts.config,
@@ -723,13 +736,20 @@ fn choice_lines(facts: &Facts<'_>) -> Vec<Line> {
         // applies instead.
         (chosen, true) if facts.account_effort.is_some_and(|began| began != chosen) => {
             let began = facts.account_effort.flatten();
-            let note = match facts.effort_for_this_session {
-                true => t!(
+            let note = if facts.effort_for_this_session {
+                t!(
                     status_effort_kept_for_account_this_session,
                     chosen = word(chosen)
                 )
-                .to_string(),
-                false => t!(status_effort_kept_for_account, chosen = word(chosen)).to_string(),
+                .to_string()
+            } else if facts.effort_for_this_project {
+                t!(
+                    status_effort_kept_for_account_project,
+                    chosen = word(chosen)
+                )
+                .to_string()
+            } else {
+                t!(status_effort_kept_for_account, chosen = word(chosen)).to_string()
             };
             Line::new(t!(status_effort), word(began)).with_note(note)
         }
@@ -740,9 +760,12 @@ fn choice_lines(facts: &Facts<'_>) -> Vec<Line> {
             Line::new(t!(status_effort), level.as_str()).with_note(t!(status_effort_not_read))
         }
         (Some(level), true) => {
-            let note = match facts.effort_for_this_session {
-                true => t!(status_effort_chosen_this_session).to_string(),
-                false => t!(status_effort_chosen).to_string(),
+            let note = if facts.effort_for_this_session {
+                t!(status_effort_chosen_this_session).to_string()
+            } else if facts.effort_for_this_project {
+                t!(status_effort_chosen_project).to_string()
+            } else {
+                t!(status_effort_chosen).to_string()
             };
             Line::new(t!(status_effort), level.as_str()).with_note(note)
         }
@@ -1620,9 +1643,12 @@ mod tests {
             // No checkouts, on the same footing.
             checkouts: &[],
             model: None,
+            model_for_this_project: false,
+            model_for_this_session: false,
             agent: None,
             agent_by_setting: false,
             effort: None,
+            effort_for_this_project: false,
             effort_for_this_session: false,
             model_reads_effort: true,
             breakpoints_given_up: false,
@@ -2116,6 +2142,45 @@ mod tests {
         assert_eq!(
             model_line(&recorded),
             ("the-recorded-pick".to_string(), note)
+        );
+    }
+
+    /// PANEL-9. `/status` says a model chosen with `/model project` is for this project, a model
+    /// chosen with `/model session` is for this session only, and a recorded model says neither.
+    /// Where both flags are set the session-only pick is the one in force, so it is the one named.
+    /// Rejects: a project pick that gets the recorded note, one that gets the session-only note,
+    /// a project note on a recorded pick, and a project note that outranks a session-only pick.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_status_line_says_a_project_model_is_for_this_project() {
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let model_note = |project: bool, session: bool| {
+            let mut facts = facts(&config, &trust);
+            facts.model = Some("the-project-pick");
+            facts.model_for_this_project = project;
+            facts.model_for_this_session = session;
+            let report = report(&facts);
+            let line = report
+                .lines
+                .iter()
+                .find(|line| line.label.trim() == t!(status_model))
+                .expect("a model line");
+            assert_eq!(line.value, "the-project-pick");
+            line.note.clone()
+        };
+
+        let note = model_note(true, false);
+        assert_eq!(note, t!(status_model_chosen_project));
+        assert_eq!(note, "chosen with /model project, for this project");
+        assert_ne!(note, t!(status_model_chosen_session));
+        assert!(!note.contains("this session only"), "{note}");
+
+        assert_eq!(model_note(false, false), t!(status_model_chosen));
+        assert_eq!(
+            model_note(true, true),
+            t!(status_model_chosen_session),
+            "a project note was given to a model picked for this session only"
         );
     }
 
@@ -3614,6 +3679,84 @@ mod tests {
         unread.effort_for_this_session = true;
         unread.model_reads_effort = false;
         assert_eq!(effort_line(&unread).1, t!(status_effort_not_read));
+    }
+
+    /// PANEL-9. The Effort line says a level chosen with `/effort project` is for this project, not
+    /// for this session only. A project choice of no level is the line for no level, a level the
+    /// model reads none of keeps its own note, and a level chosen for this session only wins over
+    /// a project level. On a model of the account the note says the project level applies from the
+    /// next session. Rejects: the recorded or session-only note for a project level, a scope note
+    /// on no level, a scope note replacing the one for a level the model does not read, and a
+    /// project note that outranks a session-only level.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_status_line_says_a_project_level_is_for_this_project() {
+        use bravebot_aichat::protocol::Effort;
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let effort_line = |facts: &Facts<'_>| {
+            let report = report(facts);
+            let line = report
+                .lines
+                .iter()
+                .find(|line| line.label.trim() == t!(status_effort))
+                .expect("an Effort line");
+            (line.value.clone(), line.note.clone())
+        };
+
+        let mut project = facts(&config, &trust);
+        project.effort = Some(Effort::High);
+        project.effort_for_this_project = true;
+        let (value, note) = effort_line(&project);
+        assert_eq!(value, "high");
+        assert_eq!(note, t!(status_effort_chosen_project));
+        assert_eq!(note, "chosen with /effort project, for this project");
+        assert_ne!(note, t!(status_effort_chosen_this_session));
+        assert!(!note.contains("this session only"), "{note}");
+
+        let mut recorded = facts(&config, &trust);
+        recorded.effort = Some(Effort::High);
+        assert_eq!(effort_line(&recorded).1, t!(status_effort_chosen));
+
+        let mut both = facts(&config, &trust);
+        both.effort = Some(Effort::High);
+        both.effort_for_this_project = true;
+        both.effort_for_this_session = true;
+        assert_eq!(
+            effort_line(&both).1,
+            t!(status_effort_chosen_this_session),
+            "a project note was given to a level chosen for this session only"
+        );
+
+        let mut none = facts(&config, &trust);
+        none.effort_for_this_project = true;
+        assert_eq!(
+            effort_line(&none),
+            (
+                t!(effort_unset).to_string(),
+                t!(status_effort_default).to_string()
+            ),
+            "a project choice of no level was given a scope note"
+        );
+
+        let mut unread = facts(&config, &trust);
+        unread.effort = Some(Effort::Max);
+        unread.effort_for_this_project = true;
+        unread.model_reads_effort = false;
+        assert_eq!(effort_line(&unread).1, t!(status_effort_not_read));
+
+        let mut account = facts(&config, &trust);
+        account.effort = Some(Effort::High);
+        account.account_effort = Some(Some(Effort::Low));
+        account.effort_for_this_project = true;
+        let (value, note) = effort_line(&account);
+        assert_eq!(value, "low", "the level sent was not named");
+        assert_eq!(
+            note,
+            t!(status_effort_kept_for_account_project, chosen = "high")
+        );
+        assert!(note.contains("/effort project"), "{note}");
+        assert!(note.contains("applies from the next session"), "{note}");
     }
 
     /// CHATGPT-10, BACKEND-43. On a model of the account a level chosen with `/effort session`

@@ -635,6 +635,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
     delegates: &mut Vec<Working<'_>>,
     waits: &mut crate::timing::DelegateWait,
     request: &ChatRequest,
+    interval: crate::timing::Interval,
     completion: &mut Completion,
 ) -> Result<AfterReply, TurnError> {
     let Inputs { task, cancel, .. } = inputs;
@@ -651,6 +652,8 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
         crate::report::Request {
             usage: completion.usage,
             from: None,
+            interval: Some(interval),
+            since_previous_request_ms: None,
         },
         crate::outcome::Spent {
             timing: state.spent.finish(&state.account),
@@ -2291,6 +2294,7 @@ pub(super) fn tools_for_a_call<'a>(
         task,
         cancel,
         advisor,
+        image_model,
         ..
     } = inputs;
     tools::Tools {
@@ -2332,6 +2336,7 @@ pub(super) fn tools_for_a_call<'a>(
             context: messages,
             asked: &mut state.advice_asked,
         }),
+        image_model,
         // Only a session the person has typed to, and never a delegate: its task is a sentence the
         // driver composed, so there is nothing of the person's for the classifier to read (AUTO-3).
         classifying: (task.delegate.is_none()

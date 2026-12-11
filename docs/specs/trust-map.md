@@ -78,6 +78,12 @@ it, and how long an answer lasts. It does not cover what a label means once assi
 [labels.md](labels.md), nor what may be released to whom, which is [routing.md](routing.md), nor
 `~/.bravebot`, which the map does not govern (TRUST-11).
 
+The senders a person lists for an MCP server's events are not in the map. The list is a field of that
+server's declaration in `~/.bravebot/mcp.json`, bound to the approval by the declaration's digest, and
+the map holds paths only ([SERVERS-29](mcp-servers.md#SERVERS-29)). A
+sender's name vouches for no path, and an event's text is untrusted whoever sent it
+([MCP-17](mcp.md#MCP-17)).
+
 ## The record
 
 <a id="TRUST-1"></a>
@@ -2069,6 +2075,21 @@ Unicode form is still found for the relative name, since a lookup compares the k
 in canonical form and not by the bytes of the working directory. A trust held under another form is
 not found for the relative name, because a trust decides only the spelling it was written about.
 
+**A link whose target is a network path is not followed.** On Windows a call that follows a link
+whose target is `\\host\share`, a verbatim or device form of one, or `//host/share` connects to that
+host, and a cloned repository chooses the target of the links it holds. Before `destination`, the
+skill, agent and instruction-file loaders, the lookup of a project's prompt file and the `@` list
+follow a link, each reads the target of every link on the way to the path, one at a time and
+without following any (`bravebot_filetype::network_path::reaches_a_network_path`), and stops at
+the first whose target is a network path ([`is_network_path`](../../crates/filetype/src/network_path.rs)
+judges the text alone, on every host). A path that is one itself is stopped the same way. For
+`destination` that is no destination, which every caller refuses; for a loader the directory or file
+is not there; for the `@` list nothing is offered under it. A link to a path on this machine, in any
+spelling of a drive, is followed as before. The text decides only whether the link is followed, and
+no part of it reaches a sentence, a label or the planner. `canonicalize`, `metadata`, `is_file`,
+`read_dir` and `open` each resolve a link before anything is said about where it leads, so a check
+after the call is a check after the connection.
+
 **Why.** Without the reduction a directory reached by a second spelling of its own name is covered
 by nothing, so a file the user vouched for is quarantined under half its names; on macOS that is
 the ordinary case rather than a corner, since `/tmp` and `$TMPDIR` are both links. And the refusal
@@ -2082,6 +2103,18 @@ run whose output lands there is labelled by the answer about the project.
 `verified-by: bravebot_core::trust::a_name_that_is_a_root_on_another_platform_is_read_under_the_working_directory`
 `verified-by: bravebot_agent::workspace::a_trust_rule_covers_the_file_below_it_wherever_a_backslash_separates`
 `verified-by: bravebot_agent::workspace::a_name_and_its_key_are_spelled_the_way_the_host_separates`
+`verified-by: bravebot_filetype::network_path::a_name_starting_with_two_separators_is_a_network_path`
+`verified-by: bravebot_filetype::network_path::a_name_on_this_machine_is_not_a_network_path`
+`verified-by: bravebot_filetype::network_path::a_link_anywhere_on_the_way_to_a_network_path_is_found`
+`verified-by: bravebot_filetype::network_path::a_link_to_a_local_path_is_not_a_network_path`
+`verified-by: bravebot_filetype::network_path::a_dotdot_after_a_link_is_read_from_where_the_link_leads`
+`verified-by: bravebot_filetype::network_path::nothing_is_asked_about_beyond_a_link_with_a_network_target`
+`verified-by: bravebot_agent::workspace::destination_does_not_follow_a_link_whose_target_is_a_network_path`
+`verified-by: bravebot_agent::skills::a_skill_reached_through_a_link_to_a_network_path_is_not_read`
+`verified-by: bravebot_agent::agents::a_definition_reached_through_a_link_to_a_network_path_is_not_listed`
+`verified-by: bravebot_agent::preamble::an_instruction_file_reached_through_a_link_to_a_network_path_is_not_found`
+`verified-by: bravebot_mentions::lib::a_link_to_a_network_path_is_not_followed_by_a_reference`
+`verified-by: bravebot_tui::prompt_files::a_prompt_file_that_is_a_link_to_a_network_path_is_not_looked_up`
 `verified-by: bravebot_agent::workspace::a_directory_the_trust_map_cannot_key_is_refused`
 `verified-by: bravebot_agent::workspace::each_door_that_opens_a_directory_by_name_refuses_one_the_trust_map_cannot_key`
 `verified-by: bravebot_agent::workspace::the_public_doors_admit_an_ordinary_directory_where_a_backslash_separates`

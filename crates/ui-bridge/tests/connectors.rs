@@ -625,6 +625,57 @@ fn editing_a_connector_that_names_choice_arguments_keeps_them_and_approves_them(
     );
 }
 
+/// SERVERS-29: the settings page has no field for the senders whose events a server may hand
+/// over, so editing a connector that lists some keeps them. The fingerprint the page shows and
+/// approves is the digest of the declaration with the list, so a declaration that lost it would be
+/// a different one, and the person's list would be gone.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn editing_a_connector_that_lists_event_senders_keeps_them_and_approves_them() {
+    let scratch = Scratch::new("bridge-connectors-event-senders");
+    std::fs::write(
+        scratch.home().join(".bravebot/mcp.json"),
+        r#"{"servers": {
+            "chat": {"transport": "stdio", "argv": ["chat-server"],
+                "variables": ["PATH"], "event_senders": ["alice"]}}}"#,
+    )
+    .expect("declarations");
+    let mut front = FrontEnd::start(&scratch.home());
+
+    let edited = json!({"alias": "chat", "transport": "stdio", "command": ["chat-server"],
+        "variables": [{"name": "PATH"}, {"name": "LANG"}]});
+    let shown = front.call("connectors.preview", edited.clone());
+    assert_eq!(shown["exists"], true, "{shown}");
+    assert_eq!(shown["same"], false, "{shown}");
+    // The review page draws the list it approves, by name.
+    assert_eq!(shown["event_senders"], json!(["alice"]), "{shown}");
+    let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
+    front.call(
+        "connectors.connect",
+        with(
+            with(edited, "fingerprint", json!(fingerprint)),
+            "replace",
+            json!(true),
+        ),
+    );
+
+    let declared = Declarations::parse(&scratch.file("mcp.json")).expect("declarations");
+    let written = declared
+        .get("chat")
+        .expect("still declared")
+        .declaration
+        .expect("a declaration");
+    assert_eq!(
+        written.event_senders(),
+        ["alice".to_string()].as_slice(),
+        "{}",
+        scratch.file("mcp.json")
+    );
+    // What was approved is the declaration with the list.
+    assert_eq!(written.digest().to_string(), fingerprint);
+    assert!(scratch.file("mcp-approved").contains(fingerprint));
+}
+
 /// SERVERS-3: the settings page has no field for a connector's tool filters, the headers a remote
 /// one sends, or the hosts a local one may reach, so editing a connector keeps them. The
 /// fingerprint the page shows and approves is the digest of the declaration with them, so

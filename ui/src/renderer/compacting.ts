@@ -47,5 +47,5 @@ export function compactionBegun(live: Live): Live {
 
 /** The chat once its compaction has ended, whichever way it ended. */
 export function compactionEnded(live: Live): Live {
-  return { ...live, running: false, compacting: false, phase: null, hook: null }
+  return { ...live, running: false, compacting: false, phase: null, hook: null, renamedInTurn: false }
 }

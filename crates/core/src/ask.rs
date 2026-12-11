@@ -133,6 +133,39 @@ pub struct Asking {
     /// call are asked of a person who has to be there, and closing one on a clock would answer it
     /// for them. A driver-set fact, so nothing in a question decides it.
     pub closes_when_idle: bool,
+    /// Set for the one kind of question that is not the planner's or the system's: a request for
+    /// input an MCP server made while a call waits (SERVERS-28). It names the server, which the
+    /// person gave the alias for, and the time after which an interface closes the form with
+    /// [`Answer::TimedOut`] whatever the person's settings say about idling. Set by the driver, so
+    /// nothing in a question decides it, and `None` for every other question. An answer to one is
+    /// never remembered, never recorded and never reaches the planner.
+    pub server: Option<ServerForm>,
+}
+
+/// A request for input an MCP server made, as an interface is told it is one (SERVERS-28).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerForm {
+    /// The alias the person gave the server.
+    pub alias: String,
+    /// How long the form may stay unanswered before it is closed with [`Answer::TimedOut`].
+    pub closes_after: std::time::Duration,
+    /// For each question of the form, in order, the server's default for it as display text (a
+    /// typed field starts with it, a list says it), or `None` where the server gave none. Released
+    /// for the screen by the driver; nothing reads it but the interface that draws it.
+    pub defaults: Vec<Option<String>>,
+    /// For each question of the form, in order, whether the server requires an answer to it, read
+    /// from the request's `required` list and never from its words. An interface does not take an
+    /// empty answer to a required question.
+    pub required: Vec<bool>,
+    /// For each question of the form, in order, whether its field is a number, read from the
+    /// field's type and never from its words. The protocol takes a number typed as only spaces as
+    /// no answer, so an interface reads it as empty. Text is kept as it was entered.
+    pub numbers: Vec<bool>,
+    /// The server's message where the form has no field to carry it, drawn behind the margin above
+    /// the question that sends. `None` where the form has fields, which each show the message
+    /// themselves. Released for the screen by the driver; nothing reads it but the interface that
+    /// draws it.
+    pub opening: Option<String>,
 }
 
 impl Asking {
@@ -144,6 +177,62 @@ impl Asking {
     /// on. The picker, and the window by way of the bridge, both ask this rather than count.
     pub fn ends_at(&self, at: usize) -> bool {
         at + 1 >= self.prompts.len()
+    }
+
+    /// The answers of a series closed because nobody answered in time (ASK-9, SERVERS-28): what was
+    /// already settled stays, and every question not settled is [`Answer::TimedOut`], so there is
+    /// one answer for each question. A client gives what it had settled and takes this back.
+    pub fn closed_on_the_clock(&self, mut settled: Vec<Answer>) -> Vec<Answer> {
+        settled.resize(self.prompts.len(), Answer::TimedOut);
+        settled
+    }
+}
+
+/// What a server's question becomes where the person gave it no answer (SERVERS-28).
+#[derive(Debug, PartialEq, Eq)]
+pub enum LeftEmpty {
+    /// The server required an answer, so the question is put again.
+    AskAgain,
+    /// The question is settled as this one.
+    Answered(Answer),
+}
+
+impl ServerForm {
+    /// Whether the server requires an answer to the question at `at`, from its `required` list. A
+    /// question the form holds no entry for is not required.
+    pub fn is_required(&self, at: usize) -> bool {
+        self.required.get(at).copied().unwrap_or(false)
+    }
+
+    /// The server's default for the question at `at` as display text, where it gave one.
+    pub fn default_for(&self, at: usize) -> Option<&str> {
+        self.defaults.get(at)?.as_deref()
+    }
+
+    /// The server's message to draw behind the margin above the question that sends, for a form
+    /// that has no field of its own to show it with.
+    pub fn opening(&self) -> Option<&str> {
+        self.opening.as_deref()
+    }
+
+    /// Whether the text typed for the question at `at` is no answer: nothing at all for a text
+    /// field, whose spaces are its answer, and nothing but spaces for a number, which the protocol
+    /// reads as left empty. A question the form holds no entry for is read as text.
+    pub fn is_left_empty(&self, at: usize, typed: &str) -> bool {
+        match self.numbers.get(at).copied().unwrap_or(false) {
+            true => typed.trim().is_empty(),
+            false => typed.is_empty(),
+        }
+    }
+
+    /// What the question at `at` becomes when it is left empty: put again where the server
+    /// required it, and a skipped question where it did not. Decided by the form's list and by
+    /// nothing the person or the server wrote. Both clients call this rather than decide.
+    pub fn settle_empty(&self, at: usize) -> LeftEmpty {
+        match self.is_required(at) {
+            true => LeftEmpty::AskAgain,
+            false => LeftEmpty::Answered(Answer::Declined),
+        }
     }
 }
 
@@ -295,6 +384,7 @@ pub fn asking(series: &Series) -> Asking {
     Asking {
         prompts: series.questions.iter().map(prompt).collect(),
         closes_when_idle: false,
+        server: None,
     }
 }
 
@@ -441,6 +531,7 @@ impl AnswerMemo {
                 .map(|(prompt, _)| prompt.clone())
                 .collect(),
             closes_when_idle: asking.closes_when_idle,
+            server: asking.server.clone(),
         };
         Settled {
             asking,
@@ -666,6 +757,90 @@ mod tests {
             "the last of three did not end the series"
         );
         assert!(asking(&Series::new(vec![question()])).ends_at(0));
+    }
+
+    fn a_form(required: Vec<bool>, defaults: Vec<Option<String>>) -> ServerForm {
+        ServerForm {
+            alias: "weather".into(),
+            closes_after: std::time::Duration::from_secs(300),
+            numbers: vec![false; required.len()],
+            opening: None,
+            defaults,
+            required,
+        }
+    }
+
+    /// SERVERS-28: a text field is left empty by nothing at all, so a line of spaces is its answer,
+    /// and a number is left empty by spaces as well, which the protocol reads as no number. The
+    /// form's list decides, by position. Rejects: spaces read as an answer for a number, so a
+    /// required number is sent as missing and a default is skipped, spaces read as empty for text,
+    /// which discards what was typed, and the kind taken from another position.
+    #[test]
+    fn only_a_number_is_left_empty_by_spaces() {
+        let mut form = a_form(vec![true; 3], vec![None; 3]);
+        form.numbers = vec![false, true, false];
+        for (at, typed, empty) in [
+            (0, "", true),
+            (0, "   ", false),
+            (0, " a ", false),
+            (1, "", true),
+            (1, "   ", true),
+            (1, " 4 ", false),
+            (2, "  ", false),
+            // A question the form holds no entry for is text.
+            (3, "  ", false),
+            (3, "", true),
+        ] {
+            assert_eq!(form.is_left_empty(at, typed), empty, "{at} {typed:?}");
+        }
+    }
+
+    /// SERVERS-28: a question left empty is asked again where the server required it and is a
+    /// skipped one where it did not. The form's own list decides, by position. Rejects: deciding
+    /// from the position of the question in some other way (the last one, the first one), treating
+    /// every empty answer as a skip so a required field is sent empty, and treating every one as
+    /// asked again so an optional field can never be left.
+    #[test]
+    fn a_question_left_empty_is_asked_again_only_where_the_server_required_it() {
+        let form = a_form(vec![true, false, true], vec![None; 3]);
+        assert_eq!(form.settle_empty(0), LeftEmpty::AskAgain);
+        assert_eq!(form.settle_empty(1), LeftEmpty::Answered(Answer::Declined));
+        assert_eq!(form.settle_empty(2), LeftEmpty::AskAgain);
+        assert!(form.is_required(0) && !form.is_required(1) && form.is_required(2));
+        // A question the form holds no entry for was not required by the server.
+        assert_eq!(form.settle_empty(3), LeftEmpty::Answered(Answer::Declined));
+        assert!(!form.is_required(3));
+    }
+
+    /// SERVERS-28: the default of a question is the one at its position, and none where the server
+    /// gave none or the form holds no entry. Rejects: a default read from the wrong position.
+    #[test]
+    fn a_default_is_the_one_at_the_questions_position() {
+        let form = a_form(
+            vec![false; 3],
+            vec![Some("alice".into()), None, Some("bob".into())],
+        );
+        assert_eq!(form.default_for(0), Some("alice"));
+        assert_eq!(form.default_for(1), None);
+        assert_eq!(form.default_for(2), Some("bob"));
+        assert_eq!(form.default_for(3), None);
+    }
+
+    /// ASK-9, SERVERS-28: closing a series on the clock keeps what was settled and closes every
+    /// other question as timed out, so a client that closes a form gives one answer for each
+    /// question. Rejects: dropping the settled answers, leaving the series short, and closing a
+    /// settled answer again.
+    #[test]
+    fn a_series_closed_on_the_clock_keeps_what_was_settled_and_times_out_the_rest() {
+        let series = asking(&Series::new(vec![question(), question(), question()]));
+        assert_eq!(
+            series.closed_on_the_clock(Vec::new()),
+            vec![Answer::TimedOut, Answer::TimedOut, Answer::TimedOut]
+        );
+        assert_eq!(
+            series.closed_on_the_clock(vec![Answer::Chosen(vec![1]), Answer::Declined]),
+            vec![Answer::Chosen(vec![1]), Answer::Declined, Answer::TimedOut]
+        );
     }
 
     #[test]

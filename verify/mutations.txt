@@ -710,6 +710,14 @@ mutation: before_mcp_call_rules lets a denied call through
 file: crates/core/src/policy.rs
 replace: self.refuse_if_denied("mcp_call", decision, &call) => Ok(())
 
+mutation: may_read_an_event lets a denied read through
+file: crates/core/src/policy.rs
+replace: self.refuse_if_denied("event", decision, &what)?; => let _ = &what;
+
+mutation: may_read_an_event lets a read by a rule through without an allow rule
+file: crates/core/src/policy.rs
+replace: && decision != crate::permissions::Decision::Ruled(crate::permissions::Ruling::Allow) => && false
+
 mutation: before_read lets a denied read through
 file: crates/core/src/policy.rs
 replace: self.refuse_if_denied("read", decision, path) => Ok(())
@@ -1333,3 +1341,7 @@ replace: } else if ended { => } else if ended && false {
 mutation: roles_of refuses a call whose option value is no option the entry lists
 file: crates/core/src/pure.rs
 replace: let a_value = at > 0 && takes_next(roles[at - 1]); => if recognised[at].is_none() { return None; } let a_value = at > 0 && takes_next(roles[at - 1]);
+
+mutation: image_prompt_may_be_sent releases a prompt when the context is private
+file: crates/core/src/policy.rs
+replace: prompt.confidentiality.join(context) == Confidentiality::Public => prompt.confidentiality == Confidentiality::Public

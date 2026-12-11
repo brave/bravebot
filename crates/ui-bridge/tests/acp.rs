@@ -892,6 +892,7 @@ fn a_block_that_could_only_be_carried_as_words_is_refused() {
         json!([{"type": "audio", "data": "AAAA", "mimeType": "audio/wav"}]),
         json!([{"type": "resource_link", "uri": "https://example.com/x", "name": "x"}]),
         json!([{"type": "resource_link", "uri": "file://elsewhere/etc/passwd", "name": "x"}]),
+        json!([{"type": "resource_link", "uri": "file:////host/share/x", "name": "x"}]),
     ] {
         let id = editor.prompt(&session, blocks.clone());
         let refused = editor.response(id);

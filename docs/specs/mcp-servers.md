@@ -23,6 +23,8 @@ governs:
   - crates/agent/src/tools.rs
   - crates/agent/src/tools/offered.rs
   - crates/agent/src/mcp.rs
+  - crates/agent/src/server_events.rs
+  - crates/tui/src/render/hint.rs
   - crates/agent/src/permission_mode.rs
   - crates/cli/src/plain.rs
   - crates/cli/src/main.rs
@@ -93,7 +95,11 @@ and records nothing, so a later session asks again. Each call is then put to the
 rule naming the server or the tool ([SERVERS-7](#SERVERS-7)). Bypassing answers both questions and
 records neither ([SERVERS-13](#SERVERS-13)). A declaration can say that every call to its server is
 asked about whatever a rule, an earlier answer or the mode says, and that no answer to one lasts
-([SERVERS-21](#SERVERS-21)).
+([SERVERS-21](#SERVERS-21)). A stdio server the person approved may also ask the person for input
+while a call waits, as a form the person fills or dismisses, in the terminal clients
+([SERVERS-28](#SERVERS-28)). A stdio server whose declaration lists senders may also leave events,
+which are held as quarantined text, said to the person as an alias and a count and read only when
+they ask or a rule they wrote names the server and a fixed question ([SERVERS-29](#SERVERS-29)).
 
 The desktop application starts a session's servers on its first turn or its first plan run
 ([MANIFEST-15](manifest.md#MANIFEST-15)), whichever comes first and after the person has said
@@ -187,7 +193,7 @@ machine asks again, and a deliberate `rm -rf` of the workspace no longer forgets
 ## The command line
 
 ```
-bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--ask-every-call] [--choice <tool>:<argument>]... [--stdio] -- <program> [args...]
+bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--ask-every-call] [--choice <tool>:<argument>]... [--event-sender <name>]... [--stdio] -- <program> [args...]
 bravebot mcp add <alias> [-s <scope>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--ask-every-call] [--bearer-env <name>] [--header-env <header>=<name>...] --http <url>
 bravebot mcp get <alias>
 bravebot mcp list
@@ -228,6 +234,8 @@ either transport ([SERVERS-15](#SERVERS-15)). `--ask-every-call` takes no value 
 to the server is asked about, on either transport ([SERVERS-21](#SERVERS-21)). `--choice
 <tool>:<argument>` names an argument of one tool that a choice may fill, is given once for each
 pair, and takes a program that is also given `--ask-every-call` ([SERVERS-22](#SERVERS-22)).
+`--event-sender <name>` names a sender whose events the server may leave, is given once for each
+sender, and takes a program ([SERVERS-29](#SERVERS-29)).
 
 `forget` takes one path at most, and the current directory without one. The path is read with its
 links followed, as answer 2 recorded it, and one that no longer resolves, a deleted checkout's, is
@@ -256,7 +264,7 @@ was recorded, and leaves every other project's as it was. An incognito session w
 
 | What | Where | Scope | Lifetime |
 |---|---|---|---|
-| A declaration: alias, transport, argv or url, the variable names it needs, the values it stores, the files it may read, its directory, its startup and call bounds, and the HTTP headers read from environment variables | `~/.bravebot/mcp.json` | the person's own directory | until they change it |
+| A declaration: alias, transport, argv or url, the variable names it needs, the values it stores, the files it may read, its directory, its startup and call bounds, the senders whose events it may leave ([SERVERS-29](#SERVERS-29)), and the HTTP headers read from environment variables | `~/.bravebot/mcp.json` | the person's own directory | until they change it |
 | An approval of a server, one digest and the alias it was given about per line, and a `changed` line per alias whose approved declaration changed since | `~/.bravebot/mcp-approved` | the person's own directory | until the declaration changes |
 | An approval of a plugin's server, a `plugin` line holding the digest, the plugin's name and the alias the plugin gave. The digest covers the plugin's name, its install directory, the tree digest recorded at install and the expanded declaration ([SERVERS-27](#SERVERS-27)) | `~/.bravebot/mcp-approved` | the person's own directory | until the plugin's tree or install directory changes, or the plugin is removed |
 | A plugin's servers, `{ "servers": { ... } }` in the format of `mcp.json` | the file the plugin's `plugin.toml` names, inside `~/.bravebot/plugins/<name>` | the plugin's own directory | until the plugin is removed |
@@ -267,6 +275,7 @@ was recorded, and leaves every other project's as it was. An incognito session w
 | What may start, `"mcp": { "allow": [{ "host": "*.corp.example" }], "deny": [{ "command": ["/opt/weather-mcp"] }] }` | the managed layer | the machine | as long as it is pinned |
 | A declaration, an argv, a url, or a variable's value | `.bravebot/settings.json` or `.bravebot/settings.local.json` | **nothing.** [SERVERS-1](#SERVERS-1) | n/a |
 | A variable's value given at `add` as `-e NAME=value` | `~/.bravebot/mcp.json`, under `env` | the person's own directory | until they change it |
+| A server's events | nowhere. Held in memory until the process ends ([SERVERS-29](#SERVERS-29)) | n/a | n/a |
 | A variable's value given by name, or an HTTP header variable | nowhere. The value is the person's own environment at launch | n/a | n/a |
 
 `~/.bravebot` is the state directory, which on Unix is readable only by the user
@@ -500,6 +509,9 @@ nothing and the session continues with the server absent, which is not an error 
 Answer 2 pre-answers this question and no other. It does not grant a capability, it does not
 pre-answer [SERVERS-8](#SERVERS-8)'s question about a list or [SERVERS-7](#SERVERS-7)'s about a
 call, and it does not reach a project other than the one it was given in.
+
+A yes to this question is also what lets a stdio server be told it may ask the person for input while
+a call waits ([SERVERS-28](#SERVERS-28)). A server nobody approved is not started and is told nothing.
 
 Where nobody can be asked, the server is absent and the reason is said, which is
 [LAYER-1](layering.md#LAYER-1)'s constraint on the CLI crate: where nobody can be asked, effects are
@@ -1117,7 +1129,9 @@ granting calls to one server grants nothing about another, and a declaration tha
 granted is reachable by nobody.
 
 Removing a grant takes effect on the next call rather than at the next session, since a grant is the
-thing being asked about and not a property the session recorded.
+thing being asked about and not a property the session recorded. A grant withdrawn while a call is
+waiting also ends what that server may ask: a request for input it sends after that is answered
+`cancel` and no form is put ([SERVERS-28](#SERVERS-28)).
 
 **Why.** A single capability covering everything behind this boundary would make adding a second
 server a widening of what the first may be asked to do, which is the opposite of what adding a
@@ -1708,6 +1722,7 @@ Each of the following holds in that mode exactly as it holds outside it:
 | [SERVERS-9](#SERVERS-9), the capability | A capability is configuration, not a prompt. A server with no grant is called by nobody in this mode either. |
 | [SERVERS-12](#SERVERS-12), the managed allow and deny lists | An administrator's refusal is not a question being put to the person running the program. |
 | [SERVERS-21](#SERVERS-21), a call to a server declared to ask every call is asked | The declaration records the person's own choice, made for that server before this mode was chosen. Answering the call yes would undo it. The call goes to the confirmer behind the mode, and with nobody to ask it is refused. |
+| [SERVERS-28](#SERVERS-28), a server's request for input is not answered | A form asks for information, which is not a permission, so no mode answers it ([MODE-7](permission-modes.md#MODE-7)). Under this mode the server is sent `cancel` with nobody asked, and the person is told in a notice. |
 | [SERVERS-11](#SERVERS-11), the egress gate and the host in the digest | The gate decides on labels. This mode answers three named questions and not every question. Whether a server moved is a fourth, and a yes to it would rewrite the declaration, the one file a session cannot write, to a url a server wrote and nobody read. So it is refused unasked and nothing is sent where the hop pointed. |
 
 **Nothing is recorded.** A skipped question leaves no approval, no vouched list, no project path and
@@ -1752,7 +1767,7 @@ Each call from then on is asked.
 a check being made, since nobody would read the check's verdict. A
 call is made without [SERVERS-7](#SERVERS-7)'s question being drawn, as answer 1 and never answer 2,
 so nothing is written to `mcp-tools`, and out of the mode the next call is asked whatever was
-offered in it. A call to a server declared to ask every call is drawn and asked. A hop off a remote server's declaration is refused without
+offered in it. A call to a server declared to ask every call is drawn and asked. A request for input a server makes while a call waits is answered `cancel` without a form being put, and the notice says why ([SERVERS-28](#SERVERS-28)). A hop off a remote server's declaration is refused without
 [SERVERS-11](#SERVERS-11)'s question being drawn, as the call's or the handshake's, and nothing is
 rewritten. A `deny` rule still refuses a call
 ([MODE-6](permission-modes.md#MODE-6)). Confinement, the named variables and the egress gate are the
@@ -1904,6 +1919,9 @@ to it fails. A server whose handshake ran out of time is left out of the session
 the reason, as one whose handshake failed is ([SERVERS-9](#SERVERS-9)). An HTTP call has the bound as
 its reply bound, in place of the general one, so a hop it follows
 ([SERVERS-11](#SERVERS-11)) is bounded as it is.
+
+The call's bound does not run while a form the server asked is open: the time the person takes over
+it is not charged to the call, and the form has a bound of its own ([SERVERS-28](#SERVERS-28)).
 
 A bound is not part of what an approval binds to ([SERVERS-5](#SERVERS-5)). It is a deadline this
 process keeps, it grants nothing, and no byte a server sends sets it, so editing one leaves the
@@ -2186,6 +2204,12 @@ This spec cannot land without these. Each is named by what the clause says rathe
 | [vetting.md](vetting.md) | [CHECK-10](vetting.md#CHECK-10), a check before every prompt that would promote quarantined content | Extended by a fourth prompt, a server's tool list, whose check reads the whole list as it is drawn. **Applied**. |
 | [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in | Extended by two rows: a server's tool list a person vouched for, or the mode that answers for them, is trusted and public, and so is where a server's reply pointed once a person says it moved there. **Applied**. |
 | [vetting.md](vetting.md) | the table of routes: `~/.bravebot/vetting` holding one word, and `"vetting": { "auto": true }` read from the home layer only | **Unchanged**, and the precedent this spec's storage copies rather than a spec to amend. A standing answer in the person's own directory, and the key that changes behaviour readable from one layer, are both already settled there. |
+| [mcp.md](mcp.md) | [MCP-4](mcp.md#MCP-4), the handshake advertises nothing but the one opt-in, and a notification is ignored | Extended. A notification with the method `notifications/event` is an event ([MCP-17](mcp.md#MCP-17)) from a server whose declaration lists senders, and nothing more is advertised for it. **Applied**. |
+| [mcp.md](mcp.md) | [MCP-12](mcp.md#MCP-12)'s known cost, that a remote server has nowhere to receive a notice | Extended to events, which a remote server cannot leave either. **Applied**. |
+| [permissions.md](permissions.md) | [PERM-1](permissions.md#PERM-1), a rule names a family, and six families exist | Extended. A seventh family, `Event`, written `Event(weather:actionable)`, names a server and one of three fixed questions about its events. An `allow` rule must name the question. **Applied**. |
+| [processors.md](processors.md) | [PROC-16](processors.md#PROC-16), a processor may be asked for one number | Extended by [PROC-17](processors.md#PROC-17), three fixed questions about an event, read by the same reader. **Applied**. |
+| [trust-map.md](trust-map.md) | where the sender list is kept | **Unchanged**: the list is a field of the declaration in `mcp.json`, covered by its digest, and the trust map holds only paths a person vouched for. A cross-reference in trust-map.md says so. **Applied**. |
+| [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in and Known costs | Extended by a row for an event's text and sender, and by the twelfth Known cost, the comparison of a sender with the person's list. **Applied**. |
 
 ## What is deliberately not adopted
 
@@ -2693,6 +2717,14 @@ approves and in the declaration it writes, unless the edit makes it a remote one
 none. `bravebot-browser install --groups` prints the three pairs for `input`
 ([BROWSER-21](browser.md#BROWSER-21)).
 
+A declaration naming `element_number` of `click_element`, `type_text` or `select_option` from
+before a processor's own pick was split into `chosen_number` ([BROWSER-29](browser.md#BROWSER-29))
+is read as naming `chosen_number` too, where the live schema already lists `chosen_number` for that
+tool: nothing about what was approved changes, only which argument name the server's own choice is
+read under, so a rename does not ask the person to declare the server again. Where the live schema
+does not yet list `chosen_number`, the declaration still names only `element_number`, and
+`chosen_number_ref` is sent as written, unresolved, as an undeclared argument's reference is.
+
 **Why.** Whether the program a server is can show the person what a number leads to is a fact only the
 person who declares it knows. A number the person cannot resolve is a field they cannot approve
 alone ([ROUTE-7](routing.md#ROUTE-7)). Asking every call is what keeps a choice from being covered by
@@ -2711,9 +2743,14 @@ an earlier answer or a rule, so the pairs need it.
 `verified-by: bravebot_agent::servers::a_local_server_declared_with_choice_arguments_is_held_with_them`
 `verified-by: bravebot_agent::mcp::an_offer_knows_the_arguments_a_declaration_says_take_a_choice_for_that_tool_only`
 `verified-by: bravebot_agent::browser_group_servers::a_server_that_lists_the_second_name_of_a_choice_itself_keeps_that_argument`
+`verified-by: bravebot_agent::browser_group_servers::an_old_declarations_element_number_choice_still_fills_chosen_number_ref`
+`verified-by: bravebot_agent::browser_group_servers::an_old_schemas_chosen_number_ref_is_sent_as_written_and_not_filled`
+`verified-by: bravebot_agent::browser_group_servers::a_server_under_another_alias_sends_chosen_number_ref_as_written`
+`verified-by: bravebot_agent::browser_group_servers::a_declared_tool_outside_the_legacy_table_sends_chosen_number_ref_as_written`
+`verified-by: bravebot_agent::browser_group_servers::a_server_that_lists_chosen_number_ref_itself_keeps_that_argument`
 `verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_names_choice_arguments_keeps_them_and_approves_them`
-`verified-by: bravebot_browser::install::the_declaration_of_the_input_group_declares_the_element_number_of_its_three_tools_as_taking_a_choice`
-`verified-by: bravebot_browser::install::the_declared_choices_are_the_tools_whose_schema_takes_an_element_number`
+`verified-by: bravebot_browser::install::the_declaration_of_the_input_group_declares_the_chosen_number_of_its_three_tools_as_taking_a_choice`
+`verified-by: bravebot_browser::install::the_declared_choices_are_the_tools_whose_schema_takes_a_chosen_number`
 
 <a id="SERVERS-23"></a>
 ### SERVERS-23: a local declaration may say it runs in an OpenShell sandbox made from one pinned image
@@ -2916,9 +2953,12 @@ cannot add to what plugins request. A server is then put to the person with the 
 [SERVERS-4](#SERVERS-4) describes, with a line naming the plugin that carries it, and its approval is a
 line of its own kind in `~/.bravebot/mcp-approved`: `plugin`, the digest, the plugin's name and the
 alias the plugin gave. The digest is taken over the plugin's name, the directory it is installed in, the
-digest of the plugin's tree recorded at install and the digest of the declaration as expanded, so an
-answer about one install of a plugin is not an answer about another install, another tree or a server
-the person declared. `Approvals::approves` for a declaration reads no `plugin` line, and a person's `mcp
+binding of the install (the digest of the plugin's tree recorded at install, and the install token where
+the record has one) and the digest of the declaration as expanded, so an answer about one install of a
+plugin is not an answer about another install, the same files installed again, another tree or a server
+the person declared. A yes given before install tokens existed is over the tree digest alone: it still
+answers for a record that has no token, since that digest is unchanged, and it answers nothing for a
+record that has one, so that server is asked about again. `Approvals::approves` for a declaration reads no `plugin` line, and a person's `mcp
 add` and `mcp remove` leave the `plugin` lines as they were.
 
 **What differs from a server the person declared.** [SERVERS-13](#SERVERS-13) lets bypassing answer the
@@ -2933,7 +2973,51 @@ each call and prompt, the plugin's directory is hashed again and compared with t
 install. A directory that differs, cannot be read or has lost its record, and a plugin turned off,
 start nothing and stop a running server: nothing is asked and the plugin is named once in the session,
 with a note, for a changed directory. A turned-off plugin's answers stay in `mcp-approved`, and turning
-it on again asks nothing for a directory that still matches. The alias a plugin's file chose is drawn in
+it on again asks nothing for a directory that still matches.
+
+A server a session has reached is held to the install of the plugin that its approval was over: the
+tree digest and a token the record holds that is new at each install and each update that replaces the
+plugin ([PLUGIN-7](plugins.md#PLUGIN-7)). The binding, the enabled state and the tree digest are all
+checked against one read of the plugin's record, and the record is read again after the tree was
+hashed: a record that changed meanwhile stops the server, so the tree of a new install is never taken
+for the tree of the install the server was reached over. At each turn that offers its tools and each call and prompt, a
+record that holds another digest or another token, as after an accepted update or a removal and an
+install of the same files, stops the running server as updated: nothing
+is asked, each call and prompt is refused, its tools are left out, and the plugin is named once in the
+session with a note. The note for a server stopped as updated names the way to be asked in the same
+session: `/mcp disable <alias>` and then `/mcp reconnect <alias>` in the terminal client, and the
+next turn on the desktop. The terminal client drops the stopped server from the session after the `/plugin`
+command that replaced or removed the plugin and says which aliases it dropped, and `/mcp reconnect`
+then asks about a server the plugin still carries against the new tree. The desktop drops it at the
+start of the next turn or plan run, releases the stopped server before it starts the replacement, and
+puts that question to the window there. A turn or run stopped while the question waits leaves the
+replacement to be asked about by the next one. A replacement whose handshake fails or runs out of time
+is not reached and is asked about and tried again at the next turn or plan run, since the earlier
+server is already gone: a yes given to a plugin's server that then did not complete its handshake is
+not kept in `mcp-approved`, so the retry puts the question again: a yes is written to `mcp-approved`
+only for a server that started, and it is added to the file as it is then, so a start that did not
+reach a server leaves the file as it found it and a yes another session saved stays. A yes is also
+written only while the plugin's record still holds the binding the yes was given for: a handshake that
+completes after the plugin was removed, or removed and installed again, writes nothing, so the removal
+keeps what it withdrew. The check of the record, the read of `mcp-approved` and the write of the yes are
+one step under a lock in the state directory that a removal and an update hold from the withdrawal of
+the plugin's approvals to the change of its record, so a removal that overlaps the write is ordered
+wholly before it (the write is refused) or wholly after it (the withdrawal takes the line). The desktop stops asking about a replacement when it was reached, when the
+person answered no to it, or when no installed plugin carries the alias any more. A no the person gave
+stays given when a later question of the same turn or run is stopped, including a stop that arrives as
+the no is received, and an alias not yet answered stays pending. A yes that arrives with the turn
+already stopped approves nothing. A question closed because no connection that can answer it is
+left is answered no to the agent for that turn and is not the person's no: the alias stays pending
+and is asked about again. The alias of a plugin that
+is turned off stays pending and dormant, neither asked about nor reached, until the plugin is turned on again
+or removed, and its note is a note of its own: `/mcp reconnect` cannot start a server of a plugin that is
+turned off, so the note says to turn the plugin on first and to reconnect only if it still carries the
+server, and the note that points to `/mcp reconnect` is for the aliases of enabled plugins alone. This
+includes an alias the plugin's update replaced while it was turned off: it is queued at
+the next turn as the aliases of a plugin that is turned on are, and is asked about once, when the
+plugin is turned on again. A plugin turned off and
+on again keeps its record, digest and token, so nothing is dropped and nothing is asked. The alias a plugin's
+file chose is drawn in
 every note and listing about it as a name a checkout wrote is, with a control character written out.
 Removing a plugin takes its `plugin` lines
 out of `mcp-approved` before the directory is deleted, and a remove that cannot rewrite the file stops
@@ -3012,4 +3096,365 @@ decide what runs under that name.
 `verified-by: bravebot_agent::servers::plugin_tests::a_plugins_local_server_is_unconfined_where_this_host_has_no_confinement_and_asked_about_where_it_has`
 `verified-by: bravebot_cli::mcp::a_joined_alias_at_the_longest_length_lists_as_usable_and_one_more_lists_as_too_long`
 `verified-by: bravebot_cli::mcp::a_plugins_server_no_session_here_starts_says_why_and_fails_nothing`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_its_plugin_is_removed_and_the_same_files_installed`
+`verified-by: bravebot_agent::mcp::a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again`
+`verified-by: bravebot_agent::plugin_servers::a_held_server_is_checked_against_the_one_record_its_binding_was_matched_on`
+`verified-by: bravebot_agent::plugin_servers::a_record_that_changes_while_a_held_server_is_validated_refuses_it`
+`verified-by: bravebot_agent::servers::plugin_tests::a_yes_to_a_server_that_does_not_complete_its_handshake_is_not_kept`
+`verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_does_not_remove_a_yes_another_session_saved`
+`verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_writes_no_approval_and_says_nothing_of_one`
+`verified-by: bravebot_agent::servers::plugin_tests::a_started_server_keeps_a_different_yes_another_session_saved_while_its_question_waited`
+`verified-by: bravebot_agent::servers::plugin_tests::a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes`
+`verified-by: bravebot_agent::servers::plugin_tests::an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written`
+`verified-by: bravebot_agent::servers::plugin_tests::an_approval_over_the_tree_alone_answers_for_a_record_with_no_token_and_not_for_one_with_a_token`
+`verified-by: bravebot_agent::servers::plugin_tests::a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_install`
+`verified-by: bravebot_agent::servers::plugin_tests::an_update_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_earlier_install`
+`verified-by: bravebot_agent::servers::plugin_tests::a_yes_for_a_started_server_is_not_written_and_is_reported_when_the_records_lock_cannot_be_taken`
+`verified-by: bravebot_agent::servers::plugin_tests::reaching_a_plugins_server_keeps_a_project_root_that_is_not_text_apart_from_its_lookalike`
+`verified-by: bravebot_tui::plugin_watch_tests::update_of_a_turned_off_plugin_says_to_turn_it_on_before_reconnecting`
+`verified-by: bravebot_agent::mcp::servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_disabled_then_updated_is_asked_about_once_it_is_turned_on_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_updated_then_disabled_is_asked_about_once_it_is_turned_on_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_received_as_the_turn_is_stopped_is_kept`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_yes_received_as_the_turn_is_stopped_approves_nothing_and_stays_pending`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_refusal_made_because_no_client_can_answer_leaves_the_replacement_pending`
+`verified-by: bravebot_ui_bridge::refusal::a_refused_server_question_is_a_no_to_the_agent`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_after_an_update_asks_again_and_restores_the_alias`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_of_a_server_the_update_removed_asks_nothing`
+`verified-by: bravebot_agent::mcp::a_plugins_server_stopped_as_updated_names_the_plugin_once_in_the_session`
+`verified-by: bravebot_agent::mcp::servers_of_a_plugin_that_was_not_replaced_give_nothing_to_say_or_reach_again`
+`verified-by: bravebot_agent::mcp::servers_dropped_by_an_update_are_split_by_whether_the_plugin_still_carries_them`
+`verified-by: bravebot_agent::mcp::the_notes_after_a_plugin_change_draw_an_alias_a_plugin_chose`
+`verified-by: bravebot_agent::mcp::a_session_reached_after_the_plugin_was_updated_asks_again_and_reaches_the_new_declaration`
+`verified-by: bravebot_agent::mcp::a_call_and_a_prompt_of_a_plugins_server_are_refused_on_the_session_after_an_update`
+`verified-by: bravebot_agent::mcp::an_update_drops_the_plugins_server_from_a_session_and_keeps_the_others`
+`verified-by: bravebot_agent::mcp::a_removal_drops_the_plugins_server_from_a_session`
+`verified-by: bravebot_agent::mcp::turning_a_plugin_off_and_on_again_keeps_its_server_in_a_session`
+`verified-by: bravebot_agent::mcp::a_session_with_no_state_directory_drops_nothing`
+`verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::remove_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_keep_the_plugins_server_in_the_session`
+`verified-by: bravebot_tui::plugin_watch_tests::a_command_that_changed_nothing_keeps_the_plugins_server_in_the_session`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_stays_pending_while_its_plugin_is_turned_off`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_is_forgotten_when_its_plugin_is_removed`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_given_before_the_turn_is_stopped_is_kept_and_the_unanswered_replacement_is_asked_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_accepted_just_before_the_turn_is_stopped_is_kept`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_removal_drops_the_server_and_asks_nothing`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_disable_and_an_enable_keeps_the_server`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`
 `verified-by: by-construction (a session started with --safe reads no plugin server because the reader in crates/agent/src/plugin_servers.rs returns none while the safe flag is engaged, and a plugin server is moved by nothing because the move paths in crates/agent/src/servers.rs and crates/agent/src/mcp.rs decline a plugin's server)`
+
+<a id="SERVERS-28"></a>
+### SERVERS-28: a server may ask the person for input while a call waits, and the answer goes to that server alone
+
+A stdio server a person approved ([SERVERS-4](#SERVERS-4), [SERVERS-9](#SERVERS-9)) is told at the
+handshake that it may ask for input, in a run that can put a question to a person. While a call to it
+waits, the server may send an `elicitation/create` request ([MCP-4](mcp.md#MCP-4)). A request that is a
+flat form, with at most 16 fields, each a string, a number, an integer, a boolean or a string with a
+list of at most 16 options, is put to the person. Anything else is answered `cancel` with nobody
+asked, and the reason is that it is not a form. The driver reads only the structure of a request: the
+type name of each field, whether `required` names it, and counts. It reads none of the server's words.
+
+**What the person sees.** The form goes through the same asker as `ask_user`, as one question for each
+field and a last question that says whether to send the answers to the server or decline. The last
+question is how declining is told from dismissing the form. The server's message, titles,
+descriptions, defaults and the labels of its options are the server's words. They are drawn on the
+person's screen only, behind the margin ([PROMPT-3](prompting.md#PROMPT-3)), with the alias the
+person gave the server beside them, and they never reach the planner. A required field is marked from
+the `required` list. A default fills a text or number field before the person types, and a
+description is shown with its field. The full-screen client draws a default whole, behind the margin,
+until the person types, and again where the person goes back to a default they accepted untouched.
+A field is drawn in at most eight rows, the last ones, where the caret is, so a long text leaves the
+field's keys on screen. A form with no field has no question to carry the message, so the message is
+drawn behind the margin above the question that sends.
+
+**What the answers become.** Each answer is typed by the kind of its field: a number is a JSON number,
+a boolean is a boolean, and a choice is the option's own value and not its label. A text is sent as it
+was typed, spaces included, and only a text with nothing in it is left empty. A number typed as only
+spaces is left empty too, since a number is trimmed. The form says which of its questions are numbers
+from the type of each field, and an interface reads that and no word of the server's. The answer is
+written on the pipe of the server that asked, with the id of that request, and on no other pipe. It is
+never remembered, so the same form put again is asked again. It is not in the transcript, the
+session's record, the trail or any message to the planner, and no rule or earlier answer answers it.
+The trail records the alias, the number of fields and a fixed reason only ([TRACE-1](trace.md#TRACE-1)).
+
+**The three replies.** Escape, Ctrl-C and the end of the input at the form send `cancel`, and nothing
+half-filled is sent. The row that declines on the last question sends `decline`. The row that sends
+the answers sends `accept` with them.
+
+**When nobody is asked.** The server is sent `cancel`, the answer says nobody was asked and does not
+say a person said no, and the person is told in a notice that names the alias and the reason. The
+reasons are:
+
+| Where | Why |
+|---|---|
+| bypassing | No mode answers a request for information ([MODE-7](permission-modes.md#MODE-7)), so the server is not asked on the person's behalf. |
+| a delegate | Its task came from the planner and not from the person ([DELEGATE-12](delegation.md#DELEGATE-12)). |
+| a plan run | A manifest run has no moment to put a question at ([MANIFEST-15](manifest.md#MANIFEST-15)). |
+| a run with no terminal | A one-shot run, a session in lines or in JSON, and a run with nobody at the keyboard. Only the full-screen terminal client and the plain line client, which need a terminal on both standard input and standard output, put the form. The plain line client draws it on standard error, so it needs a terminal there too. |
+| the desktop window and an editor over ACP | No card draws the form, so a server started there is not told it may ask ([`Asker::can_put_a_form`](prompting.md) is false) and gets no notice. A request it sends anyway is answered `cancel` unasked by the transport. See the known costs. |
+| a grant withdrawn during the call | The run no longer holds a grant naming the server ([SERVERS-9](#SERVERS-9)), so nothing is put on its behalf. |
+| a request that is not a form | See above. |
+
+**The bound.** A form is open for 5 minutes, measured on the clock from when it is put. A key or
+anything the server sends does not restart it, and keys still queued when the 5 minutes pass are not
+read: the full-screen client closes the form first. When it passes, the form is closed, the server is sent
+`cancel` and is not stopped, the call goes on, and the person is told in a notice. An answer that
+arrives later is not delivered. The time a person spends on a form is not charged to the call's
+bound ([SERVERS-15](#SERVERS-15)), as the time spent on a list is not charged to the check
+([SERVERS-8](#SERVERS-8)). Only the time a form was open is credited to the call. A `ping`, a method
+this client does not have, a request answered `cancel` unasked and the writing of those replies are
+not, and the call's deadline is checked before each line the server wrote is taken, so a server that
+keeps lines queued cannot hold the call past it. Every line written to a server's input, a reply and
+a request alike, is handed to a thread that writes it and is never written by the thread that waits,
+so a server that stops reading its input cannot hold a call or a look past its bound. At most 1 MiB,
+newlines included, waits unwritten, and a line that would take it past that is refused as not sent,
+while one that lands exactly on it is handed over.
+
+**Why.** A server sometimes needs a fact only the person has, such as a choice among accounts or a
+confirmation code, and without a way to ask it fails the call or guesses. Asking the person directly
+gives the server that fact without the planner relaying it. The planner is not a safe relay: it
+would hold the server's words, and anything it wrote back would be written from content nobody
+vetted. The form is therefore drawn from structure and the server's words go to the screen alone,
+which is the rule for a tool list ([SERVERS-8](#SERVERS-8)). The answer is never kept because it may
+be a secret the person typed for one server, and writing it only to the pipe that asked keeps a second
+server from reading it. No mode answers a form because an answer written for a person is a statement
+of fact the person did not make. The bound and the notices make a form nobody answers end in a
+visible way and not as a call that never returns. This precedent is [SERVERS-21](#SERVERS-21), which
+also puts a question no mode answers and is refused where nobody can ask.
+
+**Known costs.**
+
+- **A remote server and a server in an OpenShell sandbox never ask.** Neither is told it may. A
+  remote server's reply is read whole, so a request inside it could not be answered
+  ([MCP-4](mcp.md#MCP-4), [MCP-12](mcp.md#MCP-12)), and a sandboxed server's tools are offered to
+  manifest runs only ([SERVERS-24](#SERVERS-24)), which put no form. A server that needs input over
+  either transport fails the call or does without it.
+- **The desktop window and the editor cannot ask yet.** No card in `ui/` draws a form, so a server
+  there is not told it may ask, and a request it sends anyway is answered `cancel` unasked with no
+  notice, as [SERVERS-21](#SERVERS-21) is refused there with no card. A person who wants the call to
+  work uses the terminal. The follow-up is a card that draws the form.
+- **The line client puts a form only where it can stop waiting for a line.** It waits on standard
+  input with a limit, so that the five minutes are kept, and only on Unix does it have that wait. On
+  another platform a form is answered `cancel` unasked with the reason of a run with no terminal, and
+  the full-screen client is the one that puts it. The wait also takes a line the client has already
+  read ahead as present, so several answers pasted together are not closed on the clock.
+- **One form is put at a time, with at most 16 fields.** A request with more fields, or a field with
+  more than 16 options, is not a form and is answered `cancel`.
+- **Fields are asked in the alphabetical order of their property names.** A request carries its
+  properties as an object, and the object does not keep the order the server wrote them in, so the
+  order a server meant is lost.
+
+`verified-by: bravebot_agent::mcp::a_delegate_a_bypassing_turn_and_a_plan_run_are_answered_cancel_without_a_form`
+`verified-by: bravebot_agent::mcp::a_confirmer_that_cannot_put_the_form_is_answered_cancel_without_one`
+`verified-by: bravebot_agent::mcp::a_timed_confirmer_says_what_the_one_behind_it_says_about_a_servers_form`
+`verified-by: bravebot_agent::mcp::an_answer_a_field_does_not_take_cancels_the_form_and_a_fitting_one_is_sent`
+`verified-by: bravebot_agent::mcp::a_grant_withdrawn_is_answered_cancel_and_the_form_is_not_put`
+`verified-by: bravebot_agent::mcp::a_turn_that_can_ask_puts_the_form_and_sends_what_the_person_chose`
+`verified-by: bravebot_agent::mcp::a_server_is_told_it_may_ask_only_where_a_person_approved_it_and_the_mode_is_not_bypass`
+`verified-by: bravebot_agent::mcp::an_answer_is_written_to_the_server_that_asked_and_to_no_other`
+`verified-by: bravebot_agent::shared::a_lent_confirmer_says_whether_it_can_put_a_servers_form`
+`verified-by: bravebot_mcp::stdio::an_answer_after_the_limit_is_not_delivered_and_the_server_is_told_cancel_and_not_stopped`
+`verified-by: bravebot_mcp::stdio::the_time_a_person_takes_over_a_question_is_not_charged_to_the_calls_bound`
+`verified-by: bravebot_core::policy::a_servers_request_for_input_is_recorded_as_its_field_count_and_a_fixed_reason`
+`verified-by: bravebot_tui::ask::a_servers_form_is_cancelled_by_escape_and_by_ctrl_c_whatever_was_typed`
+`verified-by: bravebot_tui::ask::the_keys_of_a_servers_form_say_that_escape_cancels_the_form`
+`verified-by: bravebot_tui::ask::a_servers_form_is_closed_on_the_clock_and_a_key_does_not_restart_it`
+`verified-by: bravebot_tui::ask::a_servers_form_closes_at_its_deadline_though_keys_are_still_queued`
+`verified-by: bravebot_tui::ask::a_servers_words_are_drawn_behind_the_margin_on_every_row_they_reach`
+`verified-by: bravebot_tui::ask::a_servers_form_marks_what_is_required_prefills_defaults_and_shows_descriptions`
+`verified-by: bravebot_cli::plain::the_end_of_the_input_at_a_servers_form_cancels_it`
+`verified-by: bravebot_cli::plain::the_end_of_the_input_at_a_servers_form_cancels_it_when_the_read_is_bounded`
+`verified-by: bravebot_cli::plain::a_servers_form_sends_a_fields_text_as_it_was_entered`
+`verified-by: bravebot_cli::plain::a_number_typed_as_only_spaces_is_left_empty_and_not_sent`
+`verified-by: bravebot_tui::ask::a_number_typed_as_only_spaces_is_not_an_answer`
+`verified-by: bravebot_core::ask::only_a_number_is_left_empty_by_spaces`
+`verified-by: bravebot_agent::mcp::a_form_marks_the_questions_whose_fields_are_numbers`
+`verified-by: bravebot_mcp::stdio::a_line_is_refused_only_where_it_would_take_the_waiting_bytes_past_the_cap`
+`verified-by: bravebot_cli::plain::a_servers_form_is_put_again_each_time_and_its_answer_is_kept_nowhere`
+`verified-by: bravebot_cli::plain::a_form_is_put_only_where_both_streams_are_a_terminal_and_input_can_be_waited_on`
+`verified-by: bravebot_tui::confirm::a_servers_form_is_put_only_where_both_streams_are_a_terminal`
+`verified-by: bravebot_tui::confirm::the_terminal_confirmer_puts_a_servers_form_where_both_of_its_streams_are_a_terminal`
+`verified-by: bravebot_tui::remote_confirm::the_full_screen_confirmer_puts_a_servers_form_where_both_of_its_streams_are_a_terminal`
+`verified-by: bravebot_cli::plain::a_form_whose_answers_arrived_together_is_answered_whole_from_the_buffer`
+`verified-by: bravebot_cli::plain::part_of_a_line_in_the_buffer_does_not_stand_for_the_line`
+`verified-by: bravebot_mcp::stdio::a_queued_reply_is_not_taken_once_the_requests_deadline_has_passed`
+`verified-by: bravebot_mcp::stdio::a_server_that_never_reads_its_input_does_not_hold_a_request_past_its_bound`
+`verified-by: bravebot_agent::mcp::a_plan_steps_call_to_an_asking_server_is_answered_cancel_without_a_form`
+`verified-by: bravebot_cli::plain::a_servers_form_closes_when_its_time_passes_and_answers_every_question_timed_out`
+`verified-by: bravebot_tui::app::tests::input_turn::a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript`
+`verified-by: bravebot_ui_bridge::answering_tests::a_servers_form_that_reaches_the_bridge_is_answered_nothing_and_shown_to_nobody`
+`verified-by: bravebot_agent::mcp::what_a_server_asked_and_was_not_answered_is_told_in_the_catalogs_words_with_its_reason`
+`verified-by: bravebot_agent::mcp::a_form_with_no_field_carries_the_servers_message_to_be_drawn_above_the_send_question`
+`verified-by: bravebot_tui::ask::a_form_with_no_field_draws_the_servers_message_behind_the_margin`
+`verified-by: bravebot_tui::ask::an_untouched_default_is_drawn_behind_the_margin_on_every_row_and_a_typed_line_is_not`
+`verified-by: bravebot_tui::ask::a_default_longer_than_the_typing_cap_is_sent_whole_when_it_is_not_touched`
+`verified-by: bravebot_tui::ask::typing_onto_a_servers_default_is_held_to_the_cap_or_the_defaults_length`
+`verified-by: bravebot_tui::ask::a_default_accepted_untouched_keeps_its_margin_when_the_person_goes_back_to_it`
+`verified-by: bravebot_tui::ask::a_long_field_is_drawn_in_a_few_rows_that_keep_its_caret_and_keys_on_screen`
+`verified-by: bravebot_cli::plain::a_form_with_no_field_shows_the_servers_message_behind_the_margin_before_the_send_question`
+`verified-by: bravebot_agent::mcp::a_request_that_is_not_a_form_is_told_to_the_person_with_its_reason`
+`verified-by: bravebot_mcp::stdio::a_request_that_is_not_a_form_tells_the_handler_why_nobody_was_asked`
+`verified-by: bravebot_cli::plain::a_servers_words_are_behind_the_margin_in_lines_and_sending_is_told_from_declining`
+`verified-by: bravebot_agent::mcp::only_a_form_that_was_put_is_credited_to_the_call_as_open_time`
+`verified-by: bravebot_mcp::stdio::the_time_a_handler_takes_without_a_form_open_is_charged_to_the_calls_bound`
+`verified-by: bravebot_agent::servers::a_person_at_the_terminal_offers_a_form_only_where_somebody_is_present`
+`verified-by: bravebot_cli::plain::the_server_asker_in_lines_offers_a_form_only_where_its_confirmer_would_put_one`
+`verified-by: bravebot_cli::plain::text_without_its_newline_does_not_hold_a_form_past_its_time`
+`verified-by: bravebot_cli::plain::no_time_left_does_not_look_at_the_descriptor_but_a_buffered_whole_line_is_still_taken`
+`verified-by: bravebot_tui::input::an_interrupted_wait_for_input_is_repeated_and_a_failed_one_is_not_input`
+`verified-by: bravebot_tui::ask::a_servers_form_whose_drawing_crosses_its_deadline_closes_before_a_queued_key_is_taken`
+`verified-by: bravebot_tui::ask::a_field_left_empty_reopens_empty_and_not_with_the_servers_default`
+`verified-by: bravebot_tui::ask::the_option_labels_of_a_servers_list_are_drawn_behind_the_margin`
+`verified-by: bravebot_tui::ask::delete_and_backspace_skip_a_servers_list_only_where_it_is_not_required`
+`verified-by: bravebot_tui::ask::space_and_o_do_not_open_a_free_text_row_on_a_servers_list`
+`verified-by: bravebot_tui::ask::down_stops_on_the_last_option_of_a_servers_list`
+`verified-by: bravebot_ui_bridge::answering_tests::the_desktop_and_the_editor_answer_a_servers_form_cancel_unasked`
+
+<a id="SERVERS-29"></a>
+### SERVERS-29: a declaration may list the senders a local server may leave events from, and what it leaves is held, counted and read only when a person asks
+
+`bravebot mcp add` takes `--event-sender <name>` for a stdio server, once for each sender, written
+spaced or as `--event-sender=<name>`, and the declaration then holds `"event_senders": ["alice"]`. A
+name is 1 to 128 bytes with no control character and no character that draws as nothing or reorders
+text (a zero-width or bidirectional character, a variation selector, a tag, the blank braille
+pattern), so two names that differ only by one look different on the approval page, at most 32 are
+listed, and one given twice is
+kept once. A remote declaration that lists senders is a problem of that entry, and so is a
+declaration for a server in an OpenShell sandbox: no event reaches a session from either. A
+declaration that lists none leaves no event, and nothing it writes is held or counted.
+
+The list is in the declaration and nowhere else, so a settings layer, a checkout and the managed
+layer cannot widen it ([SERVERS-1](#SERVERS-1)). The list is a field of the declaration and not of
+the trust map, because the map holds the paths a person vouched for ([trust-map.md](trust-map.md))
+and the declaration's digest binds an approval to the list ([SERVERS-5](#SERVERS-5)). A person
+changes it only by editing `mcp.json` or by adding the server again.
+
+The list is part of the declaration's digest only where it is not empty, as a set, so a declaration
+without it digests as it did before and the approval given it stands. Adding or changing it asks
+[SERVERS-4](#SERVERS-4)'s question again and names `event_senders` among the fields that changed.
+That question and `get` say, under the declaration, `may leave events waiting for a session, from
+these senders only: alice, bob`, and `list` and `doctor` say it under the row of that server and of
+no other ([SERVERS-14](#SERVERS-14)). The review page of the desktop window names each sender in a
+row of its own, beside the fingerprint it approves, since that fingerprint covers the list
+([SERVERS-3](#SERVERS-3)).
+
+**What an event is and where it is held.** The wire form, the bounds, the label and the counting are
+[MCP-17](mcp.md#MCP-17)'s. The session holds at most 8 events for each server, applying the same
+bound as the transport, each text in a quarantined slot of its own named `event:N` and the sender
+beside it. The label is the one a tool's result has ([MCP-1](mcp.md#MCP-1)). It names the server's
+alias and not the sender: the sender is content, carried beside the slot, and is in no label and no
+sentence the driver writes. Nothing is written to the session's record or to the state directory, and
+what is held is lost when the process ends. A delegate and a plan run read no event. A person's
+request is read in any other turn, an incognito session and a resumed one included, and a rule's
+reading needs a turn that is not bypassing, not incognito and where a question can be put, as
+[PROC-17](processors.md#PROC-17) says. Where a read is not made the event stays held. No event is
+processed unasked.
+
+**What the person is told.** A look at the servers' pipes says one of two fixed sentences for what it
+took in: `<alias> left an event waiting` or `<alias> left <n> events waiting`, and `<alias> sent an
+event that was dropped: its sender is not on the list, or it was too large or arrived with the queue
+full`, with a number where there is more than one. Each is built from the alias the person gave the
+server and a count. The sentence is the same for two events with different senders, words and
+lengths. No event starts a turn, adds text to a conversation or is sent to the planner. The terminal
+client says the same on its hint line while an event waits ([LOOP-13](loop.md#LOOP-13),
+[WATCH-11](watching.md#WATCH-11)) and looks at the servers' pipes at most once a second while the
+box is at rest, so an event that arrives between turns is on the line within about a second, with
+nothing typed. The look takes events in and starts nothing. One look between requests takes at most
+64 lines the server wrote and leaves the rest for the next, so a server that keeps writing cannot
+keep the box from its input. The read made before a call that holds an elicitation handler is not
+such a look: it takes every line already queued, so a request among them is answered `cancel` as one
+with no request outstanding ([MCP-4](mcp.md#MCP-4)), and it ends the call as a timeout where the
+call's bound passes first. `/event` lists what waits as an alias and
+a count, on the terminal client and in the plain interface, where it is the one line that interface
+takes that is not a prompt ([CLI-14](cli.md#CLI-14)).
+
+**Who reads an event.** A person types `/event <server> <question>` with the question one of
+`actionable`, `urgency` and `kind`, or a rule the person wrote reads the oldest event of a server
+for each question it names: `Event(weather:actionable)` ([PERM-1](permissions.md#PERM-1)). The oldest
+event of that server is read in the next turn by a processor with that fixed question and no
+capability, and the planner is told one sentence whatever the answer was
+([PROC-17](processors.md#PROC-17)). Where a model other than the one `processorModel` names
+answered, the person is told so, naming the model as the setting wrote it
+([PROC-13](processors.md#PROC-13)). A rule's reading happens only where a person could be asked: not
+in bypass, not in an incognito session, not in a delegate, not in a plan run and not where no
+question can be put. Where it cannot, the event stays held and is read by no one.
+
+**A reply** to whoever sent an event is an ordinary call to a tool of the same server, put to the
+person as any call is ([SERVERS-7](#SERVERS-7)). Its routing field is the alias and the tool, and no
+destination is a routing field. An `Event` rule answers no call and an `Mcp` rule answers no read.
+
+**The trail** records, for each look, the alias, the label and the length in bytes of what was held,
+the number dropped, and, for a read, who asked and the question, and no word of an event or sender
+([TRACE-1](trace.md#TRACE-1)).
+
+**Why.** A server writes when it likes, and what it passes on is another party's text, written to be
+read as an instruction if it is read at all. Listing the senders in the declaration the person
+approved means a server has no way to widen who may reach it, and counting what is refused tells the
+person that something was dropped without saying what. The words go to a processor with one of three
+fixed questions and come back as one number, so the planner and the screen get an alias and a count.
+No event wakes a session because a wake would start a turn from content the person has not seen.
+The person decides when an event is read, with a command or a rule they wrote.
+
+**Known costs.**
+
+- **A remote server and a server in an OpenShell sandbox never leave events.** A remote server’s
+  requests are one POST each with no stream between them ([MCP-12](mcp.md#MCP-12)), and a sandboxed
+  server is offered to plan runs only ([SERVERS-24](#SERVERS-24)). Neither is listened to, and a
+  declaration that lists senders for either is refused.
+- **The desktop window and the editor hold events and give no way to read one.** Neither shows a hint
+  line or takes `/event`: the editor's command list is closed ([ACP-13](acp.md#ACP-13)) and the
+  window does not read a slash word from a prompt. A rule's reading needs a front end that can put a
+  question, which neither can ([SERVERS-28](#SERVERS-28)), so an event there stays held. The terminal
+  client and the plain interface are where a person reads one.
+- **The plain interface has no hint line.** An event is said where a call to that server or a turn
+  looks, and by `/event`. It is not said between prompts without one of those.
+- **An event is seen only when the pipe is read.** That is while a call to the server waits, at the
+  start of a turn, and each second the terminal client's box is at rest. A server that writes a burst
+  of more than 16 lines faster than they are read waits on its own pipe.
+- **A sender's name is the server's claim.** A server may name any sender in the list. The list says
+  which names this person trusts the server to use, and the server is still the one that writes them.
+- **What an event says is lost with the process.** Nothing is kept, so a person who is away when the
+  session ends loses the events held for it.
+
+`verified-by: bravebot_config::mcp::an_event_sender_list_holds_plain_names_and_belongs_to_a_local_server`
+`verified-by: bravebot_config::mcp::the_other_builders_keep_the_event_sender_list`
+`verified-by: bravebot_config::mcp::an_event_sender_list_is_part_of_the_digest_and_an_empty_one_is_not_one`
+`verified-by: bravebot_config::mcp::an_event_sender_list_names_the_field_that_changed_and_survives_the_file`
+`verified-by: bravebot_cli::mcp::the_event_sender_flag_lists_each_sender_once_and_takes_one_word`
+`verified-by: bravebot_cli::mcp::add_writes_the_event_senders_and_the_question_get_and_list_say_them`
+`verified-by: bravebot_agent::servers::the_senders_a_declaration_lists_reach_its_plan_and_a_sandboxed_server_may_list_none`
+`verified-by: bravebot_agent::mcp::an_event_is_held_as_the_capabilitys_label_and_told_in_one_sentence_whatever_it_says`
+`verified-by: bravebot_agent::mcp::no_byte_of_an_event_reaches_a_sentence_the_trail_the_log_or_a_file`
+`verified-by: bravebot_agent::mcp::a_run_that_may_not_call_the_server_takes_no_event_and_leaves_it_waiting`
+`verified-by: bravebot_agent::mcp::an_event_a_server_wrote_during_a_call_is_held_as_a_count_and_starts_nothing`
+`verified-by: bravebot_agent::mcp::a_person_asking_has_one_event_read_for_a_fixed_question_and_the_planner_is_told_one_sentence`
+`verified-by: bravebot_agent::mcp::a_rule_has_an_event_read_only_where_it_names_the_server_and_the_question_and_somebody_can_be_asked`
+`verified-by: bravebot_agent::mcp::an_event_read_answered_by_another_model_than_the_configured_one_says_so`
+`verified-by: bravebot_agent::mcp::two_questions_read_in_one_batch_by_another_model_are_said_once`
+`verified-by: bravebot_agent::mcp::a_delegate_reads_no_event_whatever_it_is_given`
+`verified-by: bravebot_agent::mcp::a_reply_to_an_event_is_an_ordinary_call_put_to_the_person`
+`verified-by: bravebot_core::policy::a_servers_event_is_recorded_as_its_alias_its_label_its_length_and_the_counts`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_an_event_is_waiting_as_an_alias_and_a_count`
+`verified-by: bravebot_tui::render::tests::the_events_part_is_the_catalogs_words_around_an_alias_and_a_count_and_nothing_else`
+`verified-by: bravebot_tui::render::tests::the_idle_look_for_events_is_spaced_and_reports_only_a_change_of_the_hint`
+`verified-by: bravebot_mcp::stdio::a_look_between_requests_takes_a_bounded_number_of_lines_and_leaves_the_rest`
+`verified-by: bravebot_mcp::stdio::the_read_before_a_call_takes_every_queued_line_and_stops_at_its_time`
+`verified-by: bravebot_tui::app::tests::commands_words::the_event_command_sets_the_next_turns_read_once_and_is_only_the_whole_word`
+`verified-by: bravebot_tui::app::tests::commands_words::the_event_command_refuses_words_that_are_not_a_server_and_a_fixed_question`
+`verified-by: bravebot_tui::app::tests::commands_words::the_bare_event_command_says_that_nothing_waits_where_nothing_does`
+`verified-by: bravebot_cli::plain::an_event_line_sets_the_next_turns_read_and_is_not_a_prompt`
+`verified-by: bravebot_cli::plain::a_bare_event_line_lists_what_waits_and_sends_nothing`
+`verified-by: bravebot_agent::server_events::an_event_put_back_into_a_full_queue_is_dropped_and_counted`
+`verified-by: bravebot_agent::mcp::an_event_written_while_the_changed_list_is_read_is_counted_by_that_look`
+`verified-by: bravebot_tui::app::tests::commands_words::the_loop_at_rest_looks_for_events_and_asks_for_a_redraw`
+`verified-by: bravebot_cli::plain_retention_tests::the_read_a_person_asked_for_is_carried_by_the_next_prompts_task_and_by_no_later_one`
+`verified-by: bravebot_agent::mcp::the_cost_of_a_processor_request_that_completed_is_charged_though_a_later_one_failed`
+`verified-by: bravebot_ui_bridge::acp::the_editor_and_the_desktop_have_no_event_command`
+`verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_lists_event_senders_keeps_them_and_approves_them`

@@ -38,7 +38,7 @@
 /// here and hands it back; naming it through the same door is what lets it keep one.
 pub use bravebot_aichat::protocol::Effort;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// One prompt as it was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,11 +108,19 @@ const HISTORY_LOCK_FILE: &str = "history.lock";
 /// The chosen model, one line, inside the global state directory.
 const MODEL_FILE: &str = "model";
 
+/// Per-project chosen models, one file per project inside the global state directory, named by the
+/// readable name of the project followed by a digest of its path.
+const PROJECT_MODEL_DIR: &str = "project-model";
+
 /// The chosen theme, one line, inside the global state directory.
 const THEME_FILE: &str = "theme";
 
 /// The chosen effort level, one line, inside the global state directory.
 const EFFORT_FILE: &str = "effort";
+
+/// Per-project chosen effort levels, one file per project inside the global state directory, named
+/// as the project models are.
+const PROJECT_EFFORT_DIR: &str = "project-effort";
 
 /// The chosen style of editing, one line, inside the global state directory.
 ///
@@ -268,6 +276,72 @@ fn forget(file: &str) -> bool {
     match std::fs::remove_file(dir.join(file)) {
         Ok(()) => true,
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// The path of a per-project record under `subdir` in the global state directory.
+///
+/// Filed under [`bravebot_agent::home::exact_key_for`], which ends in a digest of the path, so two
+/// directories whose names reduce to one readable name have two records.
+fn project_file(subdir: &str, project: &Path) -> Option<PathBuf> {
+    Some(directory()?.join(subdir).join(project_key(project)))
+}
+
+/// The key a record of `project` is filed under: [`bravebot_agent::home::exact_key_for`] of the
+/// directory as the file system resolves it, so a directory reached through a link, a relative
+/// path or the terminal's canonical workspace root has one record. A directory that cannot be
+/// resolved, as one that is gone, is keyed as it was spelled.
+fn project_key(project: &Path) -> String {
+    let resolved = project
+        .canonicalize()
+        .unwrap_or_else(|_| project.to_path_buf());
+    bravebot_agent::home::exact_key_for(&resolved)
+}
+
+/// Write `contents` for `project` under `subdir` in the global state directory, and say whether
+/// it was kept.
+fn keep_for_project(subdir: &str, project: &Path, contents: &[u8]) -> bool {
+    let Some(dir) = ready() else {
+        return false;
+    };
+    let parent = dir.join(subdir);
+    if bravebot_agent::home::create_directory(&parent).is_err() {
+        return false;
+    }
+    bravebot_agent::home::replace(&parent.join(project_key(project)), contents).is_ok()
+}
+
+/// What removing a record came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forgotten {
+    /// The record was there and is deleted.
+    Removed,
+    /// There was no record to delete.
+    Absent,
+    /// The record is there and removing it failed for a reason other than its absence.
+    Failed,
+    /// The state directory may not be written, as in an incognito session or with no home, so
+    /// nothing was removed and a record may still be there. A directory that policy allows but
+    /// that could not be prepared is [`Forgotten::Failed`].
+    Unwritable,
+}
+
+/// Remove the record for `project` under `subdir` in the global state directory, and say what
+/// came of it.
+fn forget_for_project(subdir: &str, project: &Path) -> Forgotten {
+    let Some(state) = writable() else {
+        return Forgotten::Unwritable;
+    };
+    // Preparing the directory can fail for a reason that has nothing to do with policy: the record
+    // may still be there, so that is a failure to remove it and not a directory that may not be written.
+    if bravebot_agent::home::create_directory(&state).is_err() {
+        return Forgotten::Failed;
+    }
+    let path = state.join(subdir).join(project_key(project));
+    match std::fs::remove_file(path) {
+        Ok(()) => Forgotten::Removed,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Forgotten::Absent,
+        Err(_) => Forgotten::Failed,
     }
 }
 
@@ -480,6 +554,52 @@ pub fn record_model(config: &bravebot_config::Config, model: &str) {
     save_model(config.name_to_record(model));
 }
 
+/// The model the user chose for `project`, or `None` if they never have.
+///
+/// Stored under `~/.bravebot/project-model/<key>` rather than inside the checkout, so a cloned
+/// repository cannot pick a model ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)). The
+/// key is the readable name of the directory followed by a digest of its path, so two directories
+/// whose names reduce to one readable name have two records.
+pub fn load_project_model(project: &Path) -> Option<String> {
+    let path = project_file(PROJECT_MODEL_DIR, project)?;
+    parse_model(&std::fs::read_to_string(path).ok()?)
+}
+
+/// Record the model the user chose for `project`.
+///
+/// Best-effort like everything else here: nothing is written in an incognito session.
+pub fn save_project_model(project: &Path, model: &str) {
+    keep_for_project(PROJECT_MODEL_DIR, project, format!("{model}\n").as_bytes());
+}
+
+/// Record the model the user chose for `project`, as `config` says it is to be recorded
+/// ([BACKEND-47](../../../docs/specs/backends.md#BACKEND-47)).
+pub fn record_project_model(project: &Path, config: &bravebot_config::Config, model: &str) {
+    save_project_model(project, config.name_to_record(model));
+}
+
+/// Record `model` as the pick that decides a start in `project`: the project's own where its
+/// record is in force over `settings`, and the global one otherwise. A start that reads the pick
+/// back then reads the one just written.
+pub fn record_model_where_it_decides(
+    config: &bravebot_config::Config,
+    project: Option<&Path>,
+    settings: &bravebot_config::Settings,
+    model: &str,
+) {
+    let project_decides = project
+        .and_then(|project| self::model(load_project_model(project), settings).map(|_| project));
+    match project_decides {
+        Some(project) => record_project_model(project, config, model),
+        None => record_model(config, model),
+    }
+}
+
+/// Remove the recorded model for `project`, and say what came of it.
+pub fn clear_project_model(project: &Path) -> Forgotten {
+    forget_for_project(PROJECT_MODEL_DIR, project)
+}
+
 /// The theme the user chose, or `None` if they never have.
 ///
 /// Global rather than per-directory: which inks the interface draws in is not a property of a
@@ -540,6 +660,52 @@ pub fn model(recorded: Option<String>, settings: &bravebot_config::Settings) -> 
     recorded.filter(|_| !settings.model_outranks_a_pick())
 }
 
+/// The saved model picks in force, a project's and the global one, each already put through
+/// [`bravebot_agent::backend::pick`] against `config`.
+///
+/// Both layers are kept so a caller can say which one was set aside, while [`ModelPicks::deciding`]
+/// answers which one decides the model.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ModelPicks {
+    /// The project's pick, or `None` where the project has no record or `settings` outrank a pick.
+    pub project: Option<bravebot_agent::backend::Pick>,
+    /// The global pick, `Absent` where nothing was recorded or `settings` outrank a pick.
+    pub global: bravebot_agent::backend::Pick,
+}
+
+impl ModelPicks {
+    /// The pick that decides the model: the project's where it has one, even one that was set aside
+    /// or refused, so the configured model answers then and the global pick does not
+    /// ([BACKEND-47](../../../docs/specs/backends.md#BACKEND-47)); the global pick otherwise.
+    pub fn deciding(&self) -> &bravebot_agent::backend::Pick {
+        self.project.as_ref().unwrap_or(&self.global)
+    }
+
+    /// [`ModelPicks::deciding`], by value.
+    pub fn into_deciding(self) -> bravebot_agent::backend::Pick {
+        self.project.unwrap_or(self.global)
+    }
+}
+
+/// The saved model picks for a project, where they are in force over the settings.
+///
+/// A project-level pick outranks a global pick, and both yield when `settings` outrank a pick
+/// ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)). The project's pick is resolved
+/// against `config` on its own, so a project pick nothing serves is set aside for the configured
+/// model and does not fall back to the global pick.
+pub fn model_picks(
+    config: &bravebot_config::Config,
+    project_recorded: Option<String>,
+    recorded: Option<String>,
+    settings: &bravebot_config::Settings,
+) -> ModelPicks {
+    ModelPicks {
+        project: model(project_recorded, settings)
+            .map(|recorded| bravebot_agent::backend::pick(config, Some(recorded))),
+        global: bravebot_agent::backend::pick(config, model(recorded, settings)),
+    }
+}
+
 /// The level in force, given the pick that was recorded and the settings in force.
 ///
 /// Ranked as [`model`] is: a checkout's file, or the one `--settings` named, answers over the pick,
@@ -559,6 +725,33 @@ pub fn effort(recorded: Option<Effort>, settings: &bravebot_config::Settings) ->
     }
 }
 
+/// Whether a project's effort record decides the level over the global record: it exists, and
+/// the settings in force do not outrank a pick. The one place the rule is written, so
+/// [`effort_for_project`] and a front end that reports which layer decided cannot differ.
+pub fn project_effort_decides(
+    project_recorded: Option<Option<Effort>>,
+    settings: &bravebot_config::Settings,
+) -> bool {
+    project_recorded.is_some() && !settings.effort_outranks_a_pick()
+}
+
+/// The effort level in force for a project, given the project pick, the global pick, and the
+/// settings in force.
+///
+/// A project-level pick outranks a global pick, and both yield when `settings` outranks a pick
+/// ([BACKEND-43](../../../docs/specs/backends.md#BACKEND-43)). A project pick of no level
+/// (`Some(None)`) is a choice: the level in force is none, not the global one.
+pub fn effort_for_project(
+    project_recorded: Option<Option<Effort>>,
+    recorded: Option<Effort>,
+    settings: &bravebot_config::Settings,
+) -> Option<Effort> {
+    match project_recorded {
+        Some(level) if project_effort_decides(project_recorded, settings) => level,
+        _ => effort(recorded, settings),
+    }
+}
+
 /// Record the effort level the user chose, or forget the choice where they asked for none.
 ///
 /// Best-effort like everything else here.
@@ -570,6 +763,40 @@ pub fn save_effort(effort: Option<Effort>) {
         None => forget(EFFORT_FILE),
         Some(effort) => keep(EFFORT_FILE, format!("{}\n", effort.as_str()).as_bytes()),
     };
+}
+
+/// The word a project record holds where the person chose no level for the project.
+const PROJECT_NO_LEVEL: &str = "none";
+
+/// The effort choice the user made for `project`: `None` if they never made one, `Some(None)` if
+/// they chose no level for the project, and `Some(Some(level))` for a level.
+///
+/// No level is a choice of its own, so it is kept as a record and not as the absence of one: an
+/// absent record leaves the question to the global level.
+pub fn load_project_effort(project: &Path) -> Option<Option<Effort>> {
+    let path = project_file(PROJECT_EFFORT_DIR, project)?;
+    parse_project_effort(&std::fs::read_to_string(path).ok()?)
+}
+
+/// Read a project's choice out of the file's contents. A blank file, or one naming neither a level
+/// nor the no-level word, is no choice at all.
+pub fn parse_project_effort(contents: &str) -> Option<Option<Effort>> {
+    let word = contents.lines().next()?.trim();
+    if word.eq_ignore_ascii_case(PROJECT_NO_LEVEL) {
+        return Some(None);
+    }
+    Effort::named(word).map(Some)
+}
+
+/// Record the effort choice the user made for `project`: a level, or no level.
+pub fn save_project_effort(project: &Path, effort: Option<Effort>) {
+    let word = effort.map_or(PROJECT_NO_LEVEL, Effort::as_str);
+    keep_for_project(PROJECT_EFFORT_DIR, project, format!("{word}\n").as_bytes());
+}
+
+/// Remove the recorded effort level for `project`, and say what came of it.
+pub fn clear_project_effort(project: &Path) -> Forgotten {
+    forget_for_project(PROJECT_EFFORT_DIR, project)
 }
 
 /// The word naming the style of editing the user chose, or `None` if they never chose one.
@@ -1039,8 +1266,21 @@ fn unescape(line: &str) -> String {
 }
 
 #[cfg(test)]
+#[expect(
+    dead_code,
+    reason = "`aliases.rs` is shared with the agent's tests, and the store tests call only its `held_names`"
+)]
+#[expect(
+    clippy::expect_used,
+    reason = "the shared table of names makes files in a test and fails by panicking"
+)]
+#[path = "../../agent/test-support/aliases.rs"]
+mod aliases;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use bravebot_agent::backend::Pick;
 
     /// The prompts of what was parsed, for the tests that are about the prompt surviving rather
     /// than about what is recorded beside it.
@@ -1681,5 +1921,574 @@ and this?
 
         assert!(save_language(None));
         assert_eq!(load_language(), None);
+    }
+
+    /// Project-level model and effort picks round-trip per project, stay isolated between
+    /// projects, and are removed when cleared.
+    #[test]
+    fn project_model_and_effort_round_trip_isolate_and_clear() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let project_a = Path::new("/tmp/bravebot-project-store-a");
+        let project_b = Path::new("/tmp/bravebot-project-store-b");
+        clear_project_model(project_a);
+        clear_project_model(project_b);
+        clear_project_effort(project_a);
+        clear_project_effort(project_b);
+
+        assert_eq!(load_project_model(project_a), None);
+        assert_eq!(load_project_effort(project_a), None);
+
+        save_project_model(project_a, "claude-opus-4-6");
+        save_project_effort(project_a, Some(Effort::High));
+
+        assert_eq!(
+            load_project_model(project_a).as_deref(),
+            Some("claude-opus-4-6")
+        );
+        assert_eq!(load_project_model(project_b), None);
+        assert_eq!(load_project_effort(project_a), Some(Some(Effort::High)));
+        assert_eq!(load_project_effort(project_b), None);
+
+        save_project_model(project_b, "claude-haiku-4-5");
+        assert_eq!(
+            load_project_model(project_a).as_deref(),
+            Some("claude-opus-4-6")
+        );
+        assert_eq!(
+            load_project_model(project_b).as_deref(),
+            Some("claude-haiku-4-5")
+        );
+
+        clear_project_model(project_a);
+        clear_project_effort(project_a);
+        assert_eq!(load_project_model(project_a), None);
+        assert_eq!(load_project_effort(project_a), None);
+        assert_eq!(
+            load_project_model(project_b).as_deref(),
+            Some("claude-haiku-4-5")
+        );
+        clear_project_model(project_b);
+    }
+
+    /// BACKEND-11, BACKEND-43: a project pick outranks a global pick, and both yield when
+    /// settings outrank a pick.
+    #[test]
+    fn project_pick_outranks_global_pick_and_yields_to_outranking_settings() {
+        let own = layered("project-own", r#"{"model": "mine", "effort": "low"}"#, "{}");
+        let config = a_config_serving_two_picks_and_a_default();
+        let in_force = |name: &str| Pick::InForce(name.to_string());
+        assert_eq!(
+            model_picks(
+                &config,
+                Some("proj-served".into()),
+                Some("global-pick".into()),
+                &own
+            )
+            .into_deciding(),
+            in_force("proj-served")
+        );
+        assert_eq!(
+            model_picks(&config, None, Some("global-pick".into()), &own).into_deciding(),
+            in_force("global-pick")
+        );
+        assert_eq!(
+            effort_for_project(Some(Some(Effort::Max)), Some(Effort::Medium), &own),
+            Some(Effort::Max)
+        );
+        assert_eq!(
+            effort_for_project(None, Some(Effort::Medium), &own),
+            Some(Effort::Medium)
+        );
+        assert_eq!(effort_for_project(None, None, &own), Some(Effort::Low));
+
+        let checkout = layered(
+            "project-checkout-effort",
+            r#"{"effort": "low"}"#,
+            r#"{"effort": "xhigh"}"#,
+        );
+        assert_eq!(
+            effort_for_project(Some(Some(Effort::Max)), Some(Effort::Medium), &checkout),
+            Some(Effort::Xhigh)
+        );
+    }
+
+    /// A configuration whose gateway serves `global-pick`, `proj-served` and `configured-default`,
+    /// with `configured-default` as the model a run asks for when no pick is in force. No premium
+    /// host is set, so asking what serves a name opens no credential store. `proj-pick` is named by
+    /// nothing, so nothing serves it.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_config_serving_two_picks_and_a_default() -> bravebot_config::Config {
+        let mut config = bravebot_config::Config::from_lookup(|key| {
+            match key {
+                bravebot_config::env_var::SIGNING_KEY => Some("test-signing-key"),
+                bravebot_config::env_var::KEY_ID => Some("test-key-id"),
+                bravebot_config::env_var::ENDPOINT => Some("https://ai-chat.bsg.brave.com"),
+                _ => None,
+            }
+            .map(str::to_string)
+        })
+        .expect("configured");
+        let root: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+            r#"{"provider": {"gateway": {
+                "env": ["A_TOKEN_VARIABLE"],
+                "options": {"baseURL": "https://gateway.example.invalid/v1"},
+                "models": {"global-pick": {}, "proj-served": {}, "configured-default": {}}
+            }}}"#,
+        )
+        .expect("json");
+        config.providers = bravebot_config::provider::Provider::all(&root);
+        config.default_model = "configured-default".to_string();
+        config
+    }
+
+    /// BACKEND-47: a project pick nothing serves is set aside and the configured model answers. The
+    /// global pick is not consulted in its place, and is still resolved on its own so a caller that
+    /// reports layers can name it.
+    ///
+    /// Rejects: a resolver that falls back to the global pick when the project's is set aside, and
+    /// one that drops the global layer.
+    #[test]
+    fn a_project_pick_that_is_set_aside_leaves_the_configured_model_answering() {
+        let config = a_config_serving_two_picks_and_a_default();
+        let picks = model_picks(
+            &config,
+            Some("proj-pick".into()),
+            Some("global-pick".into()),
+            &bravebot_config::Settings::default(),
+        );
+
+        assert_eq!(picks.deciding(), &Pick::SetAside("proj-pick".into()));
+        assert_eq!(picks.global, Pick::InForce("global-pick".into()));
+        assert_eq!(picks.into_deciding().into_model(), None);
+    }
+
+    /// A project pick that is served wins over the global one, and with no project record the global
+    /// pick decides.
+    #[test]
+    fn a_served_project_pick_wins_and_no_project_record_leaves_the_global_pick() {
+        let config = a_config_serving_two_picks_and_a_default();
+        let settings = bravebot_config::Settings::default();
+        let served = model_picks(
+            &config,
+            Some("proj-served".into()),
+            Some("global-pick".into()),
+            &settings,
+        );
+        assert_eq!(served.deciding(), &Pick::InForce("proj-served".into()));
+        assert_eq!(served.global, Pick::InForce("global-pick".into()));
+
+        let none = model_picks(&config, None, Some("global-pick".into()), &settings);
+        assert_eq!(none.project, None);
+        assert_eq!(none.into_deciding(), Pick::InForce("global-pick".into()));
+
+        let nothing = model_picks(&config, None, None, &settings);
+        assert_eq!(nothing.deciding(), &Pick::Absent);
+    }
+
+    /// BACKEND-11: settings that outrank a pick leave neither pick in force, so a project pick that
+    /// would have been set aside is not consulted either.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn settings_that_outrank_a_pick_leave_neither_layer_in_force() {
+        let config = a_config_serving_two_picks_and_a_default();
+        let root = crate::testutil::scratch_dir("bravebot-store-picks-outranked");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("scratch");
+        let named = root.join("named.json");
+        std::fs::write(&named, r#"{"model": "configured-default"}"#).expect("named file");
+        let outranking = bravebot_config::Settings::layered(None, None, Some(&named));
+        assert!(
+            outranking.model_outranks_a_pick(),
+            "the fixture needs settings that outrank a pick"
+        );
+        let picks = model_picks(
+            &config,
+            Some("proj-pick".into()),
+            Some("global-pick".into()),
+            &outranking,
+        );
+
+        assert_eq!(picks.project, None);
+        assert_eq!(picks.global, Pick::Absent);
+        assert_eq!(picks.into_deciding(), Pick::Absent);
+    }
+
+    /// Directories whose names reduce to one readable name each keep a model and an effort of their
+    /// own, read back independently, and clearing one leaves the others. Names a volume holds
+    /// apart and `key_for` joins are the case: `a/b`, `a-b` and `a b`.
+    ///
+    /// Rejects: records filed under the lossy readable name alone, which share one file between the
+    /// three, so a pick made in one shows in the others and clearing one deletes theirs.
+    #[test]
+    fn directories_whose_names_reduce_to_one_name_keep_separate_records() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let projects = [
+            Path::new("/tmp/bravebot-collide/a/b"),
+            Path::new("/tmp/bravebot-collide/a-b"),
+            Path::new("/tmp/bravebot-collide/a b"),
+        ];
+        let levels = [Effort::Low, Effort::High, Effort::Max];
+        for (index, project) in projects.iter().enumerate() {
+            save_project_model(project, &format!("model-{index}"));
+            save_project_effort(project, Some(levels[index]));
+        }
+
+        for (index, project) in projects.iter().enumerate() {
+            assert_eq!(
+                load_project_model(project).as_deref(),
+                Some(format!("model-{index}").as_str()),
+                "{project:?}"
+            );
+            assert_eq!(
+                load_project_effort(project),
+                Some(Some(levels[index])),
+                "{project:?}"
+            );
+        }
+
+        assert_eq!(clear_project_model(projects[0]), Forgotten::Removed);
+        assert_eq!(clear_project_effort(projects[0]), Forgotten::Removed);
+        assert_eq!(load_project_model(projects[0]), None);
+        assert_eq!(load_project_effort(projects[0]), None);
+        for index in [1, 2] {
+            assert_eq!(
+                load_project_model(projects[index]).as_deref(),
+                Some(format!("model-{index}").as_str()),
+                "clearing one directory removed the record of {:?}",
+                projects[index]
+            );
+            assert_eq!(
+                load_project_effort(projects[index]),
+                Some(Some(levels[index]))
+            );
+        }
+    }
+
+    /// A directory named by each of the awkward names has a record of its own: the readable name
+    /// of two of them can be one, and what a volume holds apart has two records (PATH-007).
+    ///
+    /// Each name is made as a directory first and asked of the volume: a name the volume opens as an
+    /// earlier one is the same directory and shares its record, and every other name is a directory
+    /// of its own, so its key and record are asked to differ from every other one's.
+    ///
+    /// Rejects: a key that reduces names to a lossy readable name alone, and a resolving step that
+    /// joins two directories the volume holds apart, either of which files two of them under one
+    /// record.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn every_awkward_directory_name_has_a_record_of_its_own() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let root = crate::testutil::scratch_dir("bravebot-store-awkward");
+        std::fs::create_dir_all(&root).expect("the scratch directory");
+        let mut made: Vec<(&str, PathBuf, PathBuf)> = Vec::new();
+        for (name, _) in aliases::held_names() {
+            let directory = root.join(name);
+            if std::fs::create_dir_all(&directory).is_err() {
+                continue;
+            }
+            let Ok(resolved) = directory.canonicalize() else {
+                continue;
+            };
+            if made.iter().any(|(_, _, held)| *held == resolved) {
+                continue;
+            }
+            made.push((name, directory, resolved));
+        }
+        assert!(
+            made.len() > 1,
+            "the volume held fewer than two of the names"
+        );
+        for (index, (name, directory, _)) in made.iter().enumerate() {
+            for (other, other_directory, _) in &made[index + 1..] {
+                assert_ne!(
+                    project_key(directory),
+                    project_key(other_directory),
+                    "{name:?} and {other:?} are two directories and have one key"
+                );
+            }
+        }
+        for (index, (_, directory, _)) in made.iter().enumerate() {
+            save_project_model(directory, &format!("model-{index}"));
+        }
+        for (index, (name, directory, _)) in made.iter().enumerate() {
+            assert_eq!(
+                load_project_model(directory).as_deref(),
+                Some(format!("model-{index}").as_str()),
+                "{name:?} read another directory's record"
+            );
+        }
+        let (cleared, first, _) = &made[0];
+        assert_eq!(clear_project_model(first), Forgotten::Removed);
+        for (index, (name, directory, _)) in made.iter().enumerate().skip(1) {
+            assert_eq!(
+                load_project_model(directory).as_deref(),
+                Some(format!("model-{index}").as_str()),
+                "clearing {cleared:?} removed the record of {name:?}"
+            );
+        }
+    }
+
+    /// A removal says what happened: the record is `Removed` once and `Absent` the second time.
+    ///
+    /// Rejects: a result that reports `Removed` for a record that was never there.
+    #[test]
+    fn clearing_a_record_says_removed_then_absent() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let project = Path::new("/tmp/bravebot-forgotten-removed");
+        assert_eq!(clear_project_model(project), Forgotten::Absent);
+        save_project_model(project, "a-model");
+        save_project_effort(project, Some(Effort::Low));
+
+        assert_eq!(clear_project_model(project), Forgotten::Removed);
+        assert_eq!(clear_project_model(project), Forgotten::Absent);
+        assert_eq!(clear_project_effort(project), Forgotten::Removed);
+        assert_eq!(clear_project_effort(project), Forgotten::Absent);
+    }
+
+    /// A record that cannot be removed for a reason other than its absence is `Failed`, not
+    /// `Absent` and not `Removed`. A non-empty directory stands where the record's file would, so
+    /// removing it as a file fails with an error that is not `NotFound`.
+    ///
+    /// Rejects: a result that reads every error as the record being gone.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_record_that_cannot_be_removed_is_reported_as_failed() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let project = Path::new("/tmp/bravebot-forgotten-failed");
+        let path = project_file(PROJECT_MODEL_DIR, project).expect("a state directory");
+        std::fs::create_dir_all(path.join("inside")).expect("a directory at the record");
+
+        assert_eq!(clear_project_model(project), Forgotten::Failed);
+        assert!(path.join("inside").exists(), "the directory was removed");
+    }
+
+    /// Where nothing may be written, as in an incognito session, a removal is `Unwritable` and the
+    /// record stays.
+    ///
+    /// Rejects: a result of `Absent` or `Failed` for a state directory that may not be written.
+    #[test]
+    fn clearing_a_record_where_nothing_may_be_written_is_reported_as_unwritable() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let project = Path::new("/tmp/bravebot-forgotten-incognito");
+        save_project_model(project, "a-model");
+        save_project_effort(project, Some(Effort::Low));
+        bravebot_core::incognito::engage();
+
+        assert_eq!(clear_project_model(project), Forgotten::Unwritable);
+        assert_eq!(clear_project_effort(project), Forgotten::Unwritable);
+        assert_eq!(load_project_model(project).as_deref(), Some("a-model"));
+        assert_eq!(load_project_effort(project), Some(Some(Effort::Low)));
+    }
+
+    /// BACKEND-11: a directory reached through a symbolic link has the record its target has, so the
+    /// terminal, which keys a session by the canonical workspace root, and the window, which keys it
+    /// by the path it was given, read and write one record.
+    ///
+    /// Rejects: a key built from the spelling of the path, which files the record of the same
+    /// directory twice.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_project_reached_through_a_link_has_the_record_of_its_target() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let real = crate::test_profile::project("record-through-a-link-real");
+        std::fs::create_dir_all(&real).expect("the directory");
+        let link = crate::test_profile::project("record-through-a-link-link");
+        std::os::unix::fs::symlink(&real, &link).expect("a link");
+
+        save_project_effort(&real, Some(Effort::High));
+        save_project_model(&link, "a-model");
+
+        assert_eq!(load_project_effort(&link), Some(Some(Effort::High)));
+        assert_eq!(load_project_model(&real).as_deref(), Some("a-model"));
+        assert_eq!(clear_project_model(&real), Forgotten::Removed);
+        assert_eq!(load_project_model(&link), None);
+        assert_eq!(clear_project_effort(&link), Forgotten::Removed);
+        assert_eq!(load_project_effort(&real), None);
+    }
+
+    /// BACKEND-11, PATH-003: a project whose name is not UTF-8 and the project its replacement
+    /// character spells have two keys, so a lossy rendering between the resolved path and the key
+    /// would join their records. The names are built in memory, so this runs where the file system
+    /// cannot hold the first.
+    ///
+    /// Rejects: a key built from the lossy text of the resolved path.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_that_is_not_text_and_its_lossy_lookalike_have_two_keys() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let invalid = Path::new(std::ffi::OsStr::from_bytes(b"/bravebot-key-\xff"));
+        let lookalike = Path::new("/bravebot-key-\u{FFFD}");
+
+        assert_ne!(project_key(invalid), project_key(lookalike));
+    }
+
+    /// BACKEND-11, PATH-003: the two directories of that pair keep two records. A file system that
+    /// holds a name that is not UTF-8 is needed to make the first, which macOS's does not.
+    ///
+    /// Rejects: a record of one directory that is read back as the other's.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_project_that_is_not_text_and_its_lossy_lookalike_keep_two_records() {
+        use std::os::unix::ffi::OsStrExt;
+
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let base = crate::test_profile::project("record-lossy-lookalike");
+        let invalid = base.join(std::ffi::OsStr::from_bytes(b"dir-\xff"));
+        let lookalike = base.join("dir-\u{FFFD}");
+        std::fs::create_dir_all(&invalid).expect("the directory that is not text");
+        std::fs::create_dir_all(&lookalike).expect("the directory its lookalike names");
+
+        save_project_model(&invalid, "model-of-the-bytes");
+        assert_eq!(load_project_model(&lookalike), None);
+        save_project_model(&lookalike, "model-of-the-text");
+
+        assert_eq!(
+            load_project_model(&invalid).as_deref(),
+            Some("model-of-the-bytes")
+        );
+        assert_eq!(
+            load_project_model(&lookalike).as_deref(),
+            Some("model-of-the-text")
+        );
+    }
+
+    /// BACKEND-39: the choice a start that asks which model to use records is written where the start
+    /// reads it back: the project's record where one exists, the global one otherwise.
+    ///
+    /// Rejects: a write that always goes to the global record and so sits under a project's record
+    /// that nothing serves.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_choice_made_at_start_is_recorded_where_the_start_reads_it() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let config = a_config_serving_two_picks_and_a_default();
+        let settings = bravebot_config::Settings::default();
+        let with_a_record = crate::test_profile::project("choice-at-start-with-a-record");
+        let without = crate::test_profile::project("choice-at-start-without-a-record");
+        save_project_model(&with_a_record, "proj-pick");
+
+        record_model_where_it_decides(&config, Some(&with_a_record), &settings, "global-pick");
+        assert_eq!(
+            load_project_model(&with_a_record).as_deref(),
+            Some("global-pick")
+        );
+        assert_eq!(load_model(), None, "the global record must stay unwritten");
+
+        record_model_where_it_decides(&config, Some(&without), &settings, "proj-served");
+        assert_eq!(load_project_model(&without), None);
+        assert_eq!(load_model().as_deref(), Some("proj-served"));
+
+        // Settings that outrank a pick leave the project's record out of force, so the choice goes
+        // to the global record and the project's record is left as it was.
+        let root = crate::testutil::scratch_dir("bravebot-store-choice-outranked");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("scratch");
+        let named = root.join("named.json");
+        std::fs::write(&named, r#"{"model": "configured-default"}"#).expect("named file");
+        let outranking = bravebot_config::Settings::layered(None, None, Some(&named));
+        assert!(
+            outranking.model_outranks_a_pick(),
+            "the fixture needs settings that outrank a pick"
+        );
+        save_project_model(&with_a_record, "proj-pick");
+        record_model_where_it_decides(
+            &config,
+            Some(&with_a_record),
+            &outranking,
+            "configured-default",
+        );
+        assert_eq!(
+            load_project_model(&with_a_record).as_deref(),
+            Some("proj-pick"),
+            "the project's record was rewritten under settings that outrank a pick"
+        );
+        assert_eq!(load_model().as_deref(), Some("configured-default"));
+    }
+
+    /// BACKEND-43: a project's effort record decides the level over the global one, including a
+    /// record of no level, unless the settings in force outrank a pick, and one function answers it
+    /// for the level in force and for a front end that reports which layer decided.
+    ///
+    /// Rejects: a predicate that ignores the outranking settings, and one that treats a project's
+    /// choice of no level as an absent record.
+    #[test]
+    fn the_project_effort_record_decides_unless_settings_outrank_a_pick() {
+        let own = layered("project-decides-own", r#"{"effort": "low"}"#, "{}");
+        assert!(project_effort_decides(Some(Some(Effort::Max)), &own));
+        assert!(project_effort_decides(Some(None), &own));
+        assert!(!project_effort_decides(None, &own));
+        let checkout = layered(
+            "project-decides-checkout",
+            r#"{"effort": "low"}"#,
+            r#"{"effort": "xhigh"}"#,
+        );
+        assert!(!project_effort_decides(Some(Some(Effort::Max)), &checkout));
+        assert_eq!(
+            effort_for_project(Some(Some(Effort::Max)), Some(Effort::Medium), &checkout),
+            Some(Effort::Xhigh)
+        );
+    }
+
+    /// BACKEND-43: a project choice of no level is a choice. The level in force is none while the
+    /// global level is set, the choice survives a round trip through the file as no level and not
+    /// as an absent record, and a setting that outranks a pick still answers over it.
+    ///
+    /// Rejects: a save of no level that deletes the record, which lets the global level answer, and
+    /// a project choice of no level that outranks settings the way a level does not.
+    #[test]
+    fn a_project_choice_of_no_level_is_kept_and_outranks_the_global_level() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let project = Path::new("/tmp/bravebot-project-store-no-level");
+        clear_project_effort(project);
+        assert_eq!(load_project_effort(project), None);
+
+        save_project_effort(project, None);
+        assert_eq!(load_project_effort(project), Some(None));
+        save_project_effort(project, Some(Effort::Low));
+        assert_eq!(load_project_effort(project), Some(Some(Effort::Low)));
+        save_project_effort(project, None);
+
+        let own = layered("project-no-level", r#"{"effort": "high"}"#, "{}");
+        assert_eq!(
+            effort_for_project(load_project_effort(project), Some(Effort::Medium), &own),
+            None,
+            "the global level answered over the project's no level"
+        );
+        let checkout = layered(
+            "project-no-level-checkout",
+            r#"{"effort": "low"}"#,
+            r#"{"effort": "xhigh"}"#,
+        );
+        assert_eq!(
+            effort_for_project(Some(None), Some(Effort::Medium), &checkout),
+            Some(Effort::Xhigh)
+        );
+        assert_eq!(parse_project_effort("none\n"), Some(None));
+        assert_eq!(parse_project_effort("nonsense\n"), None);
+        clear_project_effort(project);
     }
 }

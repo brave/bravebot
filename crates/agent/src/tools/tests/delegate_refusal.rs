@@ -279,7 +279,8 @@ fn a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked
 }
 
 /// What `dispatch` answers when a delegate of `kind_name` calls `name`, how many questions were
-/// put to the confirmer, and how many `delegate_tools` denials the trail holds.
+/// put to the confirmer, how many `delegate_tools` denials the trail holds, and whether the
+/// call changed `written.txt`, which holds "a" before the call.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn called_by_a_delegate(
     name: &str,
@@ -287,8 +288,9 @@ fn called_by_a_delegate(
     confined_to: Option<&[&str]>,
     may_delegate: bool,
     in_checkout: bool,
-) -> (String, usize, usize) {
+) -> (String, usize, usize, bool) {
     let scratch = Scratch::new("delegate-refusal-cases");
+    std::fs::write(scratch.path.join("written.txt"), "a").expect("seed");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let held: &'static CapabilitySet = Box::leak(Box::new(kind(kind_name).capabilities()));
     let confined: Option<&'static [String]> = confined_to.map(|names| {
@@ -299,7 +301,14 @@ fn called_by_a_delegate(
         "id": "a",
         "function": {
             "name": name,
-            "arguments": serde_json::json!({ "why": "test" }).to_string()
+            "arguments": serde_json::json!({
+                "why": "test",
+                "path": "written.txt",
+                "contents": "written",
+                "old_text": "a",
+                "new_text": "b"
+            })
+            .to_string()
         }
     }))
     .expect("a call");
@@ -346,7 +355,11 @@ fn called_by_a_delegate(
             )
         })
         .count();
-    (said, confirmer.asked, denials)
+    let changed = std::fs::read_to_string(scratch.path.join("written.txt"))
+        .ok()
+        .as_deref()
+        != Some("a");
+    (said, confirmer.asked, denials, changed)
 }
 
 /// DELEGATE-35. Each way a delegate can name a tool its kind may not call is refused through
@@ -390,7 +403,21 @@ fn a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_de
         false,
     ));
     cases.push(case("run", "worker", Some(&["read_file"]), true, false));
-
+    // A worker holds the write capability, so only its `tools:` line keeps `write_file` from it.
+    cases.push(case(
+        "write_file",
+        "worker",
+        Some(&["read_file"]),
+        true,
+        false,
+    ));
+    cases.push(case(
+        "edit_file",
+        "worker",
+        Some(&["read_file"]),
+        true,
+        false,
+    ));
     for Case {
         name,
         kind: kind_name,
@@ -399,7 +426,7 @@ fn a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_de
         in_checkout,
     } in cases
     {
-        let (said, asked, denials) =
+        let (said, asked, denials, changed) =
             called_by_a_delegate(name, kind_name, confined_to, may_delegate, in_checkout);
         assert_eq!(
             said,
@@ -411,5 +438,121 @@ fn a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_de
         );
         assert_eq!(asked, 0, "{name}: the refusal came after a question");
         assert_eq!(denials, 1, "{name}: one denial belongs on the trail");
+        assert!(!changed, "{name}: the refused call changed the file");
+    }
+}
+
+/// What a call to the tool `ask` of an asking server answers, through `dispatch_with`, when the run is
+/// a delegate (`delegated`) or in `mode`, on a confirmer that can put a form: the text the server
+/// echoed of what it was sent, the forms the confirmer was put, and the notices the call gave.
+/// `None` where this machine confines nothing.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn asking_server_called_as(
+    name: &str,
+    delegated: bool,
+    mode: crate::PermissionMode,
+) -> Option<(String, Vec<bravebot_core::ask::Asking>, Vec<String>)> {
+    let reached =
+        crate::mcp::tests::reach_asking(name, &["weather"], crate::servers::Asking::Person, true)?;
+    let session = reached
+        .session()
+        .unwrap_or_else(|| panic!("{name}: not reached: {:?}", reached.notes));
+    let offer =
+        crate::mcp::offer_over_for_test(&session, &[("mcp__weather__ask", "weather", "ask")]);
+    let scratch = Scratch::new(name);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let call: ToolCall = serde_json::from_value(serde_json::json!({
+        "id": "a",
+        "function": {"name": "mcp__weather__ask", "arguments": "{}"}
+    }))
+    .expect("a call");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "call a server that asks");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::McpCall(
+            bravebot_core::capability::ServerAlias::new("weather"),
+        )]),
+        &mut sink,
+    )
+    .expect("policy");
+    let mut confirmer = crate::mcp::tests::can();
+    let mut reporter = crate::report::RecordingReporter::default();
+    let output = super::arguments::with_tools_over(
+        &workspace,
+        &[],
+        &crate::skills::Catalogue::default(),
+        None,
+        Some(&offer),
+        |tools| {
+            tools.delegated = delegated;
+            tools.permission_mode = crate::LiveMode::new(mode);
+            dispatch_with(
+                &mut policy,
+                tools,
+                &mut confirmer,
+                &mut reporter,
+                &call,
+                None,
+            )
+        },
+    );
+    let said = told(&mut policy, &output.text);
+    Some((said, confirmer.forms, reporter.notices))
+}
+
+/// SERVERS-28: a form a server puts during a call made through `dispatch_with` is put to the person
+/// only by a turn that is not bypassing, and is answered `cancel` with a notice of the reason in a
+/// delegate and in a bypassing turn, on a confirmer that can put it. The control is a normal turn
+/// on the same confirmer, which puts one form, so the others are not passing because nothing
+/// could ask.
+///
+/// Rejects a dispatch that maps a delegate (`(true, _)`) to `Caller::Turn`, and one that maps a
+/// bypassing turn (`(false, Bypass)`) to `Caller::Turn`: either puts a planner-chosen question to
+/// the person, or answers a request for information that bypass must not answer.
+#[cfg(unix)]
+#[test]
+fn a_form_is_put_by_a_normal_turn_and_answered_cancel_in_a_delegate_and_under_bypass() {
+    use crate::PermissionMode;
+    let cases = [
+        ("form-turn", false, PermissionMode::Ask, true, None),
+        (
+            "form-delegate",
+            true,
+            PermissionMode::Ask,
+            false,
+            Some(crate::mcp::Told::Unasked(
+                bravebot_core::policy::NobodyToAsk::Delegate,
+            )),
+        ),
+        (
+            "form-bypass",
+            false,
+            PermissionMode::Bypass,
+            false,
+            Some(crate::mcp::Told::Unasked(
+                bravebot_core::policy::NobodyToAsk::Bypass,
+            )),
+        ),
+    ];
+    for (name, delegated, mode, put, notice) in cases {
+        let Some((said, forms, notices)) = asking_server_called_as(name, delegated, mode) else {
+            return;
+        };
+        assert_eq!(forms.len(), usize::from(put), "{name}: {said}");
+        match notice {
+            Some(told) => {
+                assert!(said.contains("'action':'cancel'"), "{name}: {said}");
+                assert_eq!(notices, [told.sentence("weather")], "{name}");
+            }
+            None => {
+                assert!(said.contains("'action':'accept'"), "{name}: {said}");
+                assert!(notices.is_empty(), "{name}: {notices:?}");
+            }
+        }
     }
 }

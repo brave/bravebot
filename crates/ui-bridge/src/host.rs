@@ -1118,6 +1118,14 @@ impl Served {
 
     fn new_session(&mut self, connection: u64, request: &Request) -> Result<Value, Failure> {
         let wanted = request.string("directory")?;
+        // On Windows `canonicalize` of a share connects to its host, so a network path is refused
+        // from its text, before the file system is asked anything.
+        if crate::attached::names_a_network_path(&wanted) {
+            return Err(Failure::new(
+                ErrorCode::NotAllowed,
+                "that directory is a network path, which is not one of the host's workspaces",
+            ));
+        }
         // A relative name means what the host's own directory makes it, which is not the client's.
         let directory = std::path::Path::new(&wanted)
             .is_absolute()

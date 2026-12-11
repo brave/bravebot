@@ -235,15 +235,30 @@ impl Models {
     /// As [`Models::refuses`], for a model that is spelled more than one way.
     ///
     /// A gateway model is asked for as `openrouter/z-ai/glm-4.6` and sent to the gateway as
-    /// `z-ai/glm-4.6`, and an entry may be written either way. A deny entry naming any spelling
-    /// refuses it, and an allow entry naming any spelling permits it, so the one model gets one
-    /// answer whichever way the administrator wrote it down.
+    /// `z-ai/glm-4.6`, and an entry may be written either way. Both lists are compared with
+    /// `spellings`. [`Models::refuses_spelled`] is the same check where a deny may name a spelling
+    /// an allow may not.
     pub fn refuses_any(&self, spellings: &[&str]) -> Option<(&Path, ModelRefusal)> {
-        let names = || spellings.iter().map(|name| name.trim());
+        self.refuses_spelled(spellings, spellings)
+    }
+
+    /// A deny entry naming any of `denied_as` refuses the model, and is read before the allow list.
+    /// An allow entry permits the model only when it names one of `allowed_as`.
+    ///
+    /// The two slices differ for a gateway alias. The map key is the person's own settings, so it
+    /// can add a refusal and cannot add a permission for a sent id the allow list never named
+    /// ([BACKEND-48](../../../docs/specs/backends.md#BACKEND-48)).
+    pub fn refuses_spelled(
+        &self,
+        denied_as: &[&str],
+        allowed_as: &[&str],
+    ) -> Option<(&Path, ModelRefusal)> {
+        let denied_names = || denied_as.iter().map(|name| name.trim());
+        let allowed_names = || allowed_as.iter().map(|name| name.trim());
         let refusal = match self
             .denied
             .iter()
-            .any(|denied| names().any(|name| denied == name))
+            .any(|denied| denied_names().any(|name| denied == name))
         {
             true => Some(ModelRefusal::Denied),
             false => self
@@ -252,7 +267,7 @@ impl Models {
                 .filter(|allowed| {
                     !allowed
                         .iter()
-                        .any(|allowed| names().any(|name| allowed == name))
+                        .any(|allowed| allowed_names().any(|name| allowed == name))
                 })
                 .map(|_| ModelRefusal::NotAllowed),
         };

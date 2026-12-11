@@ -485,6 +485,26 @@ onboarding-premium =
 onboarding-where-to-read =
     There are worked examples in https://github.com/brave/bravebot/blob/main/docs/getting-started.md#choosing-a-model-service
 
+# Interactive first-run setup shown when bravebot starts in a terminal with no model service configured.
+inline-select-keys = ↑↓ choose  ·  Enter select  ·  Esc cancel
+onboarding-welcome-title = Welcome to bravebot
+onboarding-welcome-subtitle = No model service is configured yet. Choose how to get started:
+onboarding-option-import = Import from another tool
+onboarding-option-import-desc = Claude Code, opencode, Ollama, LM Studio, or llama-server
+onboarding-option-chatgpt = Sign in with ChatGPT
+onboarding-option-chatgpt-desc = ChatGPT Plus or Pro account (opens browser)
+onboarding-option-xai = Sign in with xAI
+onboarding-option-xai-desc = xAI SuperGrok subscription (device code)
+onboarding-option-gateway = Add an API key
+onboarding-option-gateway-desc = OpenRouter, OpenAI, Anthropic, Google Vertex AI (Gemini), or a custom gateway
+onboarding-option-google = Sign in with Google
+onboarding-option-google-desc = Gemini on Vertex AI (OAuth client or Google Cloud CLI)
+onboarding-option-bedrock = Connect AWS Bedrock
+onboarding-option-bedrock-desc = Sign in to an AWS account for Amazon Bedrock
+onboarding-option-brave = Sign in with Brave
+onboarding-option-brave-desc = Brave's premium service (API key)
+onboarding-welcome-retry = No model service is configured yet. Choose another option or press Esc to exit.
+
 
 ## What a finished one-shot run says beside the reply
 
@@ -836,6 +856,8 @@ doctor-settings-default-model-ignored =
     { $name } in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-advisor-ignored =
     advisorModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-image-model-ignored =
+    imageModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-fallback-ignored =
     fallbackModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-summary-ignored =
@@ -1158,7 +1180,7 @@ permission-rule-unreadable-in = '{ $rule }' in { $path } { $problem }
 permission-rule-not-a-line = is not a rule; a rule is written as a line of text
 permission-rule-empty = is empty
 permission-rule-unclosed-bracket = is missing its closing bracket
-permission-rule-unknown-family = names no family of tools this agent has; use Read, Edit, Bash, WebFetch, WebSearch or Mcp
+permission-rule-unknown-family = names no family of tools this agent has; use Read, Edit, Bash, WebFetch, WebSearch, Mcp or Event
 permission-rule-empty-brackets = has empty brackets; drop them to mean every use
 permission-rule-empty-quoted-name = has double quotes around nothing, and no file has an empty name; drop the brackets to mean every use, or put the file's name between the quotes
 permission-rule-whitespace-at-an-end = has whitespace at the start or end of its path, which would be part of a file's name; remove it, or put the whole path in double quotes to mean the name as written
@@ -1170,6 +1192,8 @@ permission-rule-not-a-domain-rule = needs a domain, written WebFetch(domain:exam
 permission-rule-no-domain-named = names no domain after 'domain:'
 permission-rule-not-a-host = has a port, scheme, path or other text that is not a host after 'domain:'; write a host name or an address alone, as WebFetch(domain:example.com) or WebFetch(domain:[::1])
 permission-rule-not-a-tool-rule = needs a server, or a server and one of its tools, written Mcp(weather) or Mcp(weather:get_forecast)
+# An Event rule that names no server and question of the closed set. Only deny and ask rules may cover every question of a server.
+permission-rule-not-an-event-rule = needs a server and one of the questions actionable, urgency or kind, written Event(weather:actionable); only a deny or ask rule may name the server alone, as Event(weather)
 # A WebSearch rule written with something in brackets. A search has no host a person chooses and its query is the planner's own words, so the family is all a rule can name.
 permission-rule-not-a-search-rule = takes no specifier; write WebSearch alone, which covers every web search
 # A permissions block, or its deny, ask or allow list, written as something other than a list.
@@ -1887,6 +1911,7 @@ mcp-image-refused = its registry answered { $status }, which is so of a private 
 mcp-choice-needs-a-pair = --choice needs a tool and an argument, written <TOOL>:<ARGUMENT>
 mcp-apply-needs-a-kind = --apply needs a tool, an argument and a kind, written <TOOL>:<ARGUMENT>=<entry|entries|new|row>, several kinds joined by commas
 mcp-plan-covers-needs-a-tool = --plan-covers needs the tool whose calls may run on a plan's approval
+mcp-event-sender-needs-a-name = --event-sender needs the name of a sender whose events the server may hand over
 mcp-dir-not-a-directory = { $path } is not a directory
 mcp-dir-not-a-directory-unshown =
     the word after --dir is not a directory, and is not repeated since it may be a value
@@ -1939,6 +1964,7 @@ mcp-problem-apply =
     apply_arguments must be an object of tool names, each with an object of argument names and one or more of entry, entries, new or row joined by commas
 mcp-problem-apply-while-asking = apply_arguments needs ask_every_call to be false
 mcp-problem-plan-covers = covered_tools must list tools that have apply_arguments
+mcp-problem-event-senders = event_senders must list at most 32 sender names, each non-empty, at most 128 bytes and with no control character and no character that draws as nothing or reorders text
 mcp-unreadable = { $path } cannot be read: { $reason }
 mcp-unreadable-too-large = it is larger than a declarations file has any reason to be
 mcp-unreadable-not-read = it could not be read as text
@@ -1970,6 +1996,8 @@ servers-openshell-no-variables = a server that runs in OpenShell is passed no va
 servers-openshell-no-files = a server that runs in OpenShell reads only its image; remove reads and directory from its declaration
 # A server declared to run in OpenShell whose image names no digest, so its approval would cover whatever the name points at later.
 servers-openshell-unpinned = { $image } is not pinned to a digest, so an approval of it would cover whatever it names later; add the server again with bravebot mcp add, which pins it, or write the image as name@sha256:<digest>
+# A server declared to run in OpenShell that lists senders whose events it may hand over. No event reaches a session from a server in a sandbox, so the list is refused and not left to do nothing.
+servers-openshell-no-events = a server in an OpenShell sandbox cannot hand over events, so remove its event senders
 # A server started in an OpenShell sandbox, offered to manifest runs only.
 servers-openshell-started = { $alias } runs in the OpenShell sandbox { $name }, made from { $image }; its tools are offered to manifest runs only
 # Sandboxes deleted at the first OpenShell start of a process, each left by a session that ended without deleting it.
@@ -1986,6 +2014,7 @@ mcp-declaration-asks-every-call = every call is asked about, and no answer to on
 mcp-declaration-choice-arguments = arguments that take a choice: { $pairs }
 mcp-declaration-apply-arguments = arguments a plan's apply step may fill: { $named }
 mcp-declaration-covered-tools = tools an apply step runs on a plan's approval, unasked: { $named }
+mcp-declaration-event-senders = may leave events waiting for a session, from these senders only: { $senders }
 mcp-digest = digest: { $digest }
 # Where a declaration replaced one that was approved, which of its fields differ.
 mcp-changed = changed: { $fields }
@@ -2139,6 +2168,18 @@ servers-plugin-changed =
 servers-plugin-shadowed =
     { $alias } is declared in mcp.json, so the server the plugin { $plugin } carries under that
     name is not used
+servers-plugin-updated =
+    { $alias } was stopped: the plugin { $plugin } was updated after the server was started. If the
+    plugin still carries { $alias }, you have not been asked about it yet: in the terminal client,
+    /mcp disable { $alias } and then /mcp reconnect { $alias } ask about it in this session, and the
+    desktop asks at its next turn. If the update removed { $alias }, nothing asks about it again.
+    Where there is no /mcp command, start a new session
+servers-plugin-stopped-updated =
+    A server of the plugin { $plugin } was stopped: the plugin was updated after the server was
+    started. For a server the plugin still carries, you have not been asked yet: in the terminal
+    client, /mcp disable and then /mcp reconnect with the server's name ask about it in this session,
+    and the desktop asks at its next turn. A server the update removed is not asked about again.
+    Where there is no /mcp command, start a new session.
 servers-plugin-stopped-changed =
     A server of the plugin { $plugin } was stopped: the plugin's files no longer match what was
     installed. Run /plugin update { $plugin } to use its servers again if its source holds the files
@@ -2336,6 +2377,34 @@ mcp-tools-refused = { $alias } offers no tool in this session: { $reason }
 mcp-tools-changed = { $alias } changed its tools: it offers none until the list it gives now is approved
 mcp-tools-reread-failed = { $alias } offers no tool in this session: its changed list could not be read ({ $reason })
 mcp-tools-choice-shadowed = { $alias } lists { $tool } with an argument { $argument }_ref of its own, so { $argument } is not offered as a choice of a processor
+# Events a server handed over (SERVERS-29). The alias is the one the person gave the server and the
+# count is a number. Nothing an event holds, no sender and no word of its text, is in either, and an
+# event never starts a turn.
+mcp-events-waiting =
+    { $count ->
+        [one] { $alias } left an event waiting
+       *[other] { $alias } left { $count } events waiting
+    }
+mcp-events-dropped =
+    { $count ->
+        [one] { $alias } sent an event that was dropped: its sender is not on the list, or it was too large or arrived with the queue full
+       *[other] { $alias } sent { $count } events that were dropped: a sender is not on the list, or one was too large or arrived with the queue full
+    }
+# A person or a rule they wrote asked for a held event to be read by a processor with one of the fixed
+# questions (SERVERS-29). The alias is the one the person gave the server and the question is one of
+# the driver's closed set. Nothing an event holds is in any of these, and the planner is told the same
+# sentence whatever the processor answered.
+mcp-event-read-told = A processor read the oldest event { $alias } left, for the question { $question }. Its answer is not shown to you.
+mcp-event-nothing-waiting = { $alias } has no event waiting that this run may read
+# The command a person types to ask about events a server left (SERVERS-29).
+command-event = List the servers that left events waiting, or have one read
+event-command-takes =
+    /event lists the servers that left events waiting, and /event <server> <question> has the oldest
+    event of that server read in your next message, for one of the questions
+event-command-nothing-waiting = No MCP server has left an event waiting
+event-command-asked = The oldest event { $alias } left will be read for the question { $question } in your next message
+# The person typed a word that is not the name of a question about an event.
+mcp-event-unknown-question = { $question } is not a question about an event; the questions are { $questions }
 
 ## One call to a tool of an MCP server
 
@@ -2357,6 +2426,28 @@ mcp-call-also = { $count ->
 mcp-call-cannot-stand-private-arguments = not offered: this call is asked because something read earlier was private, and no stored answer covers it
 mcp-call-asked-for-private-arguments = This call is asked because something read earlier was private, and no stored answer covers it.
 mcp-call-cannot-be-asked-here = { $tool } was not called: every call to its server is asked about, and this client cannot ask. Run it from the terminal, which can.
+# What a server that asks the person for input while a call waits is told, and what the person is told
+# of it. The alias is the one the person gave the server. Nothing of what the server asked is in any of
+# these sentences.
+mcp-elicit-unasked = { $alias } asked for input and was told nobody could be asked: { $reason }
+mcp-elicit-timed-out = { $alias } asked for input and was told no answer came in time. The call went on.
+mcp-elicit-why-bypass = every check is being bypassed, and no mode answers a request for information
+mcp-elicit-why-headless = this run has no terminal to put it to, or this client cannot draw it yet
+mcp-elicit-why-delegate = a delegate is not asked, since its task came from the planner
+mcp-elicit-why-plan = a plan run has no moment to put it at
+mcp-elicit-why-no-grant = this run may no longer call the server
+mcp-elicit-why-not-a-form = it was not a form this client can put
+# The form a server's request for input is drawn as, one question for each field of it.
+mcp-elicit-required = (required)
+mcp-elicit-default = Default: { $value }
+mcp-elicit-yes = Yes
+mcp-elicit-no = No
+mcp-elicit-send-header = { $alias } asked for input
+mcp-elicit-title-numbered = { $alias } asked for input ({ $at } of { $total })
+mcp-elicit-pick-a-number = Type the number of one of the choices.
+mcp-elicit-send = Send these answers to { $alias }? Skipping this question, or closing the form, sends nothing.
+mcp-elicit-send-row = Send them
+mcp-elicit-decline-row = Decline: tell the server no
 mcp-call-allow-and-remember-explained = Allow and remember records { $tool } in this project: every later call to it, with any arguments, is allowed without asking again.
 # The value of an argument of a call that a processor's choice will fill, as the question draws it.
 mcp-call-choice-drawn = { $number } (chosen by a processor from { $reference }; the number alone does not say what it stands for)
@@ -2444,6 +2535,12 @@ plugin-list-disabled = disabled
 plugin-removed = Removed { $name }
 plugin-enabled = Turned { $name } on
 plugin-disabled = Turned { $name } off
+# After a /plugin command that replaced or removed a plugin, in the same session: the servers of that plugin the session was
+# running that it stopped, as aliases. The first is for servers an enabled plugin still carries, the second for ones whose plugin is turned off, the third for ones it does not carry.
+plugin-servers-stopped = Stopped in this session: { $aliases }. The plugin was changed after the server started, so what you approved is not what it carries now. /mcp reconnect asks about it again and starts it
+plugin-servers-stopped-off = Stopped in this session: { $aliases }. The plugin was changed after the server started, and it is turned off. Turn it on with /plugin enable <name> first, then use /mcp reconnect if it still carries the server
+plugin-servers-stopped-off-desktop = Stopped in this session: { $aliases }. The plugin was changed after the server started, and it is turned off. Turn it on in the Plugins settings; the next turn asks about the server if the plugin still carries it
+plugin-servers-gone = Stopped in this session: { $aliases }. The plugin was removed or no longer carries the server
 plugin-not-a-name = { $name } is not the name of a plugin
 plugin-not-installed = No plugin named { $name } is installed
 plugin-manage-failed = { $name } could not be changed
@@ -2735,8 +2832,13 @@ granted-rules-too-small = y grants nothing: a rule is taller than this box
 theme-picker-title = themes
 theme-picker-keys = ↑↓ choose  ·  Enter select  ·  Esc keep current
 model-picker-heading-every-session = Select model · every session
+model-picker-heading-this-project = Select model · this project
 model-picker-heading-this-session = Select model · this session only
-model-picker-scope-every-session = Enter: every session  ·  Tab: this session only
+image-model-picker-heading-every-session = Select image model · every session
+image-model-picker-heading-this-session = Select image model · this session only
+model-picker-scope-every-session = Enter: every session  ·  Tab: this project
+model-picker-scope-this-project = Enter: this project  ·  Tab: this session only
+image-model-picker-scope-every-session = Enter: every session  ·  Tab: this session only
 model-picker-scope-this-session = Enter: this session only  ·  Tab: every session
 model-picker-keys = ↑↓ PgUp PgDn choose  ·  ←→ fold  ·  Esc keep current
 model-picker-search-placeholder = Search
@@ -2749,8 +2851,10 @@ picker-current = current
 # Choosing how hard to think. The level names are the words sent and stored, so they are not
 # translated; only what each one is for is.
 effort-picker-heading-every-session = effort · every session
+effort-picker-heading-this-project = effort · this project
 effort-picker-heading-this-session = effort · this session only
-effort-picker-scope-every-session = Enter: every session  ·  Tab: this session only
+effort-picker-scope-every-session = Enter: every session  ·  Tab: this project
+effort-picker-scope-this-project = Enter: this project  ·  Tab: this session only
 effort-picker-scope-this-session = Enter: this session only  ·  Tab: every session
 effort-picker-keys = ↑↓ choose  ·  Esc keep current
 effort-unset = default
@@ -2864,6 +2968,9 @@ prompt-unseen =
         [one] ↑↓ { $count } more row to read before a yes
        *[other] ↑↓ { $count } more rows to read before a yes
     }
+# Under a question's body in place of the scroll hint when the question has more rows than can be
+# counted, so no yes is taken however far it is read and it can only be refused.
+prompt-too-long-to-approve = This is too long to approve. Answer no.
 
 
 ## Approving a write
@@ -2883,6 +2990,10 @@ write-hidden-characters = { $count ->
    *[other] { $count } characters in the lines this changes draw as nothing. Each is written out below as ‹U+XXXX›, and a tag character also as the letter it stands for. The file is written with them as they are.
     }
 write-untrusted = untrusted: nobody has read this, and the model never saw it
+write-outgoing =
+    approving sends this request to { $to }. The text below is what is sent, and it is the model's own
+write-outgoing-attribution =
+    This text is the model's own and is sent as it is.
 write-remark =
     what the isolated processor said about this change, which nothing has checked against it
 write-credentials =
@@ -3402,6 +3513,8 @@ status-checkout = Checkout
 status-checkout-note = { $id }, of commit { $commit }, made for delegate { $delegate }
 status-model = Model
 status-model-chosen = chosen with /model
+status-model-chosen-project = chosen with /model project, for this project
+status-model-chosen-session = chosen with /model session, for this session only
 status-model-default = the configured default
 status-model-definitions = the one { $definition } asks for
 # Under the model line when the line gives the name the configuration chose and not what a request
@@ -3412,12 +3525,14 @@ status-agent-every-turn = every turn is addressed to it, named with --agent
 status-agent-by-setting = every turn is addressed to it, chosen by the agent setting
 status-effort = Effort
 status-effort-chosen = chosen with /effort
+status-effort-chosen-project = chosen with /effort project, for this project
 status-effort-chosen-this-session = chosen with /effort session, for this session only
 status-effort-default = whatever the service does on its own
 status-effort-not-read = chosen with /effort, but this model reads none
 # The level shown is the one a ChatGPT session began with, which that account is sent for the whole
 # session. The level chosen since is a level word or the word for the default.
 status-effort-kept-for-account = the level this ChatGPT session began with; { $chosen } was chosen with /effort and applies from the next session
+status-effort-kept-for-account-project = the level this ChatGPT session began with; { $chosen } was chosen with /effort project and applies from the next session
 # The same where the level chosen was chosen with /effort session, which nothing records and which /clear
 # carries into the next ChatGPT session.
 status-effort-kept-for-account-this-session = the level this ChatGPT session began with; { $chosen } was chosen with /effort session, is not recorded and applies from /clear
@@ -3804,6 +3919,7 @@ ask-key-skip = skip
 ask-key-skip-question = skip the question
 ask-key-back-to-options = back to the options
 ask-key-back = back
+ask-key-cancel-form = cancel the form
 ask-key-send = send
 ask-key-change = change an answer
 ask-review-title = review your answers
@@ -4053,8 +4169,9 @@ panel-more-references = +{ $count } more
 # Left in the transcript when a click on the session's name in the info panel finds the line in
 # use, so /rename was not put in it.
 panel-rename-line-in-use = The line is in use, so the session's name was not put in it. Clear the line and click the name again, or type /rename.
-# Under the model in the info panel where it was picked with /model session, and under the effort
-# level where it was chosen with /effort session, so the next session does not open on it.
+# Under the model in the info panel where it was picked with /model session or /model project,
+# and under the effort level where it was chosen with /effort session or /effort project.
+panel-model-this-project = this project
 panel-model-this-session = this session only
 # The reasoning effort and the session's token total in the info panel, one to a row.
 panel-effort = effort { $level }
@@ -4221,6 +4338,15 @@ jobs-hint = { $count ->
     [one] 1 in the background
    *[other] { $count } in the background
     }
+# Said on the bottom line while one MCP server has events waiting, and gone once none does. The
+# alias is the name the person gave the server and the count is a number. Nothing an event holds, no
+# sender and no word of its text, is ever in it. /event lists what waits and reads one.
+events-hint = { $count ->
+    [one] { $alias }: 1 event waiting  ·  /event
+   *[other] { $alias }: { $count } events waiting  ·  /event
+    }
+# The same part where more than one server has events waiting: the aliases, and the total.
+events-hint-several = { $aliases }: { $count } events waiting  ·  /event
 # The row above the box once a turn is over, while something goes on with nobody typing: a loop, a
 # line held by /after, a file watch or a background job. The label opens the row, and the pointer
 # closes it where there is room for the whole of it.
@@ -4266,11 +4392,15 @@ command-open = List the links in the latest reply, and open one by its number
 command-limit = Show the session's spend limit, set it in tokens or credits, or remove it
 command-request = Show the last request sent to the model, and where each part of it came from
 command-model = Choose which model to think with
+command-model-project = Choose a model for this project
+command-model-project-clear = Clear this project's model
 command-model-session = Choose a model for this session only, and record nothing
+command-model-session-clear = Clear this session's model
 command-theme = Choose which theme paints the interface
 command-effort = Choose how hard to think before answering
 command-variant = Pick a named set of options the model offers, list them, or drop the pick
 command-advisor = Name the model the planner may consult, say which it may, or drop the choice
+command-image-model = Choose which model generates images, or turn it off
 command-style = Choose how the planner answers: list the styles, pick one, or clear the pick
 command-mode = Keep a skill applied to every turn: list skills, pick one, or leave
 session-mode-set = the { $skill } skill is in force from the next turn, until you leave it with /mode off
@@ -4666,6 +4796,24 @@ session-effort-set = thinking at { $effort }
 session-effort-unset = thinking as the service decides
 session-no-such-effort = no effort level named { $effort }; try /effort for the list
 session-effort-not-read = this model reads no effort level, so requests carry none
+session-model-session-cleared = cleared session model; using { $model }
+session-model-session-not-set = no session model is set
+session-model-project-cleared = cleared project model; using { $model }
+session-model-project-not-set = no project model is set
+session-model-project-not-removed = cleared project model for this session; the saved project model could not be removed and returns at the next start; using { $model }
+session-effort-session-cleared = cleared session effort; thinking at { $effort }
+session-effort-session-cleared-unset = cleared session effort; thinking as the service decides
+session-effort-session-not-set = no session effort is set
+session-effort-project-cleared = cleared project effort; thinking at { $effort }
+session-effort-project-cleared-unset = cleared project effort; thinking as the service decides
+session-effort-project-not-set = no project effort is set
+session-effort-project-not-removed = cleared project effort for this session; the saved project effort could not be removed and returns at the next start
+session-model-blocked-by-session = a session model is active; run /model session clear first
+session-model-blocked-by-project = a project model is active; run /model project clear first
+session-model-blocked-by-session-and-project = session and project models are active; run /model session clear and /model project clear first
+session-effort-blocked-by-session = a session effort is active; run /effort session clear first
+session-effort-blocked-by-project = a project effort is active; run /effort project clear first
+session-effort-blocked-by-session-and-project = session and project efforts are active; run /effort session clear and /effort project clear first
 # Said where the level chosen is not the one a session on a ChatGPT model began with, because that
 # account is sent one level for a whole session. Both are level words or the word for the default.
 session-effort-kept-for-account = a ChatGPT session keeps the effort level it began with, { $began }, so { $chosen } applies from the next session, which /clear begins
@@ -4711,6 +4859,18 @@ session-advisor-nothing-serves = nothing is configured to answer { $model }, so 
 # The advisor named for a service bravebot knows, where no `provider` block has that id.
 session-advisor-unconfigured = no provider block named { $id } is configured, so { $model } cannot advise. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
 session-advisor-needs-sign-in = { $model } needs a sign-in first, so it cannot advise
+session-image-model-set = image generation now uses { $model }
+session-image-model-set-for-session = image generation uses { $model } for this session only
+session-image-model-set-but-masked = image generation uses { $model } for this session and is saved to ~/.bravebot/settings.json, but the file named with --settings sets imageModel to { $named } and outranks it, so sessions opened from this one and a restart with the same arguments use { $named }
+session-image-model-off = image generation turned off for this session
+session-image-model-off-setting-remains = image generation turned off for this session; the imageModel setting still names { $model }
+session-image-model-not-supported = { $model } does not use an OpenAI-style API-key provider for image generation
+session-image-model-save-failed = image generation uses { $model } for this session, but saving ~/.bravebot/settings.json failed: { $problem }
+session-image-model-settings-not-document = settings.json does not hold a valid JSON object
+session-image-model-settings-too-large = settings.json is larger than the settings reader reads
+session-image-model-settings-changed = settings.json changed before it could be saved
+session-image-model-settings-write-failed = could not write settings.json: { $error }
+session-image-model-home-not-found = could not locate the ~/.bravebot directory
 session-style-set = answering in the { $style } style from the next turn
 session-style-in-force = style: { $style }; available: { $styles }
 session-style-none = no style; available: { $styles }
@@ -5804,6 +5964,7 @@ verb-vet-content = Vet
 verb-fetch-url = Fetch
 verb-web-search = Search
 verb-download-url = Download
+verb-image-generate = Generate image
 verb-job-output = Job
 verb-spawn-agent = Delegate
 verb-schedule-next = Schedule

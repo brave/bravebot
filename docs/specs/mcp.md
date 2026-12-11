@@ -73,12 +73,99 @@ operating-system boundary exists for.
 `verified-by: bravebot_mcp::stdio::a_confined_server_completes_the_handshake_and_lists_tools`
 
 <a id="MCP-4"></a>
-### MCP-4: bravebot advertises no capabilities of its own to a server
+### MCP-4: bravebot advertises nothing to a server but the one capability a caller opts in, and answers what a server asks without acting on it
 
-The handshake offers nothing, so a server cannot ask this process to do anything on its behalf.
+The handshake advertises `capabilities: {}` unless the caller passes the opt-in for elicitation, and
+then it advertises `elicitation` and nothing else, so a server cannot be offered sampling or roots.
+The caller sets the opt-in from the decision that approves and starts the server and only for a
+stdio server. A remote server is never offered it, since its reply is read whole and a request
+inside the reply could not be answered ([MCP-12](#MCP-12) states the same cost for notices).
+
+A stdio transport reads a request a server writes (a line with a `method` and an `id`, the id a
+number or a string) instead of skipping it, and writes the reply on the same pipe with that request's
+own id while the call that is waiting is still outstanding. The call's own reply is matched by its
+own id afterwards. A line is classified by its method and id and by nothing else in it. An
+`elicitation/create` request is handed to a handler the caller supplies, and only while a request of this
+process is outstanding and only for a server the handshake offered it to. An `elicitation/create`
+that arrives with no request outstanding, from a server not offered it, or with no handler is answered
+`cancel` and is never handed on. What the server wrote before a call that holds a handler is read
+before the call's request is written, every line already queued with no cap on their number, so an
+`elicitation/create` among them is answered `cancel` as one that arrived with no request outstanding
+and is not handed to the call's handler. That read stops at the call's bound, and a call whose bound
+passes during it ends as a timeout. A reply the writer refuses to an `elicitation/create` or other
+request the server made between calls, because the server has stopped reading, marks the connection
+failed: the next call is not handed to the writer even where it has room, and ends with the
+transport's failure and not at its bound. A line taken after the call's own clock has reached its
+bound is not acted on, so no request in it reaches the handler and no reply in it is the result.
+A `ping` is answered with an empty result, and every other method
+(sampling, roots, one this client does not know) with the error for a method not found (-32601),
+without its parameters being read, so a server does not wait on a client that skipped its request. A
+notification other than the tool-list notice ([MCP-12](#MCP-12)) and an event ([MCP-17](#MCP-17)) is
+ignored.
+
+An `elicitation/create` request is read as a form, inside `bravebot-mcp`, before any handler sees it.
+It is a form only where its schema is a flat object of properties, at most 16 of them, each a
+`string`, a `number`, an `integer`, a `boolean` or a `string` that lists 1 to 16 options with `enum`
+or `oneOf`, and where `required`, if present, is a list of names (a `null` is not one) and `mode`,
+if present, is `form`.
+Anything else (a nested object, an array, an unknown or missing `type`, a url mode, a schema that is
+not an object, too many fields or options, params that do not parse) is not a form: the handler is
+never called and the transport answers `cancel`. The decisions are taken from the JSON `type` of
+each property, whether `required` names it, whether `enum` or `oneOf` is there, and counts. A
+`required` list that names a property the schema does not declare makes the request not a form,
+since the answer could not hold a value the person had no field to enter. The
+message, titles, descriptions, defaults and option labels are the server's words and decide
+nothing. Each is drawn with every control character and every character that reorders or hides text
+made a space (the filter a tool's description has, [SERVERS-8](mcp-servers.md#SERVERS-8)), cut at
+1024 characters, labelled untrusted and private, and handed on only as a `Labelled` value that a
+display gate releases to the person's screen. A title, a default and an option label are on one
+line; a message and a description keep newlines. The comparison of a property's `type` with that
+list is the eighth entry of Known costs in [labels.md](labels.md), which it extends and is not an
+entry of its own.
+
+The answer to accept a form is built by `ElicitationRequest::reply` from what the person typed, by
+the kind of each field: a text is a string, a number a JSON number (an integer where the field is an
+`integer`, and a whole number up to the largest unsigned 64-bit integer sent exactly, however it is
+written: `12`, `12.0` and `1.2e1` are all the integer 12, and a spelling that is not a whole number
+is refused by an `integer` field), a boolean a
+boolean, and a one-of the option's own value. A field left empty is left
+out, and where `required` names it the answer is refused with an error, which the caller treats as a
+cancel or asks again. A value of another kind, a number that is not finite, an integer field given
+a fraction and a choice that is not an option are refused the same way. `decline` and `cancel`
+carry no content. A number field's default is offered to the person only where the number the
+server wrote is the number that was parsed: a whole number written with a point at or past 2^53 is
+rounded by the parse, so none is offered for it and the person types the value.
 
 `verified-by: bravebot_mcp::protocol::initialize_advertises_no_capabilities`
+`verified-by: bravebot_mcp::protocol::initialize_advertises_elicitation_only_when_the_caller_opts_in`
+`verified-by: bravebot_mcp::protocol::a_line_is_classified_by_its_method_and_its_id`
 `verified-by: bravebot_mcp::protocol::call_params_carry_the_name_and_arguments`
+`verified-by: bravebot_mcp::stdio::the_handshake_a_server_receives_names_elicitation_only_when_the_caller_opted_in`
+`verified-by: bravebot_mcp::stdio::a_server_request_is_answered_with_its_own_id_while_the_call_waits`
+`verified-by: bravebot_mcp::stdio::a_server_request_with_a_string_id_is_answered_with_that_string`
+`verified-by: bravebot_mcp::stdio::any_other_server_request_is_refused_without_reading_its_parameters`
+`verified-by: bravebot_mcp::stdio::an_elicitation_the_server_was_not_offered_is_cancelled_and_not_handed_on`
+`verified-by: bravebot_mcp::stdio::a_server_request_between_calls_is_cancelled_and_the_server_is_not_left_waiting`
+`verified-by: bravebot_mcp::stdio::the_read_before_a_call_takes_every_queued_line_and_stops_at_its_time`
+`verified-by: bravebot_mcp::stdio::a_server_request_queued_before_a_call_is_cancelled_and_not_handed_to_its_handler`
+`verified-by: bravebot_mcp::stdio::an_idle_reply_the_writer_refuses_fails_the_next_call_and_is_not_lost_silently`
+`verified-by: bravebot_mcp::stdio::a_line_taken_after_the_clock_reached_the_deadline_is_not_acted_on`
+`verified-by: bravebot_mcp::stdio::the_look_before_a_call_is_charged_to_the_calls_bound`
+`verified-by: bravebot_mcp::stdio::an_elicitation_that_is_not_a_flat_form_is_cancelled_and_not_handed_on`
+`verified-by: bravebot_mcp::elicitation::a_flat_form_of_the_five_kinds_is_read_with_its_required_flags_and_counts`
+`verified-by: bravebot_mcp::elicitation::a_request_that_is_not_a_flat_form_of_the_known_kinds_is_not_a_form`
+`verified-by: bravebot_mcp::elicitation::what_a_server_writes_in_words_decides_no_field`
+`verified-by: bravebot_mcp::elicitation::a_server_word_is_drawn_without_control_or_hidden_characters`
+`verified-by: bravebot_mcp::elicitation::a_server_word_is_cut_at_the_cap`
+`verified-by: bravebot_mcp::elicitation::every_word_a_form_holds_is_labelled_untrusted_and_private`
+`verified-by: bravebot_mcp::elicitation::typed_values_are_made_into_content_by_the_kind_of_each_field`
+`verified-by: bravebot_mcp::elicitation::an_answer_that_does_not_fit_its_field_cannot_be_accepted`
+`verified-by: bravebot_mcp::elicitation::a_whole_number_above_the_signed_range_is_sent_exactly`
+`verified-by: bravebot_mcp::elicitation::a_whole_number_written_with_a_point_or_an_exponent_is_sent_exactly`
+`verified-by: bravebot_mcp::elicitation::a_zero_or_a_cancelling_mantissa_is_sent_exactly_at_a_large_exponent`
+`verified-by: bravebot_mcp::elicitation::an_exponent_at_the_end_of_the_signed_range_is_refused_and_does_not_panic`
+`verified-by: bravebot_mcp::elicitation::a_decline_and_a_cancel_carry_no_content`
+`verified-by: bravebot_mcp::elicitation::a_number_default_the_parse_has_rounded_is_not_offered`
 
 <a id="MCP-5"></a>
 ### MCP-5: a failure is reported, never treated as an empty result
@@ -92,7 +179,9 @@ holds. A tool-level error, a JSON-RPC error and a reply this client cannot use a
 cannot be used when it does not parse, holds neither a result nor an error, comes with an HTTP
 status that is not a success or a redirect this client cannot follow, or is a line past the bound
 ([MCP-13](#MCP-13)). A server that could not be started or written to, a connection closed before
-any reply, and a request not answered within its bound are not replies. A plan run goes on after a
+any reply, and a request not answered within its bound are not replies. A call to a stdio server that
+is waiting for its reply ends at once with a transport error when a write to the server has failed,
+whether the server is silent or keeps writing other lines, and not at its bound. A plan run goes on after a
 reply and ends at a call that got none ([MANIFEST-15](manifest.md#MANIFEST-15)).
 
 **Why.** An error read as "no results" would have the planner conclude a thing does not exist when
@@ -100,6 +189,8 @@ the truth is that nobody asked successfully.
 
 `verified-by: bravebot_mcp::stdio::a_server_error_is_reported`
 `verified-by: bravebot_mcp::stdio::a_server_that_exits_early_is_an_error`
+`verified-by: bravebot_mcp::stdio::a_failed_write_ends_a_request_while_the_server_keeps_writing_other_lines`
+`verified-by: bravebot_mcp::stdio::a_call_to_a_server_that_closed_its_input_fails_when_the_write_fails_and_not_at_its_bound`
 `verified-by: bravebot_mcp::stdio::a_tool_level_error_is_reported_as_a_failure`
 `verified-by: bravebot_mcp::http::a_tool_level_error_is_reported_as_a_failure`
 `verified-by: bravebot_mcp::protocol::a_tool_level_error_is_visible`
@@ -366,7 +457,8 @@ none of the server's tools. A server that did not declare it is not read as havi
 change, whatever it writes.
 
 The notice's parameters are not read. The one bit taken from it is that the method was named, which
-only ever brings forward a question the person would be asked about a new server anyway.
+only ever brings forward a question the person would be asked about a new server anyway. An event
+notification ([MCP-17](#MCP-17)) is a different method and is not this notice.
 
 **Why.** What a person vouched for was a list as it stood, and a changed list is a different one. A
 tool a server added or redescribed after the vouch must not reach the planner under it. The earlier
@@ -374,7 +466,9 @@ answer is not carried over by comparing the two lists, since that comparison wou
 taken from the server's bytes ([LABEL-8](labels.md#LABEL-8)).
 
 **A known cost.** A remote server is not read this way. Its requests are one POST each and no
-stream is held open between them, so a notice has nowhere to arrive. A prompt a server adds after it
+stream is held open between them, so a notice has nowhere to arrive, and for the same reason a remote
+server cannot ask the person for input ([SERVERS-28](mcp-servers.md#SERVERS-28)) or leave an event
+([SERVERS-29](mcp-servers.md#SERVERS-29)). A prompt a server adds after it
 starts is not offered until it starts again, whether or not it announces the change. It is started
 holding the declaration's filters as a local one is, so a list read again for it would be held to
 them.
@@ -404,11 +498,14 @@ at the cap ([MCP-6](#MCP-6)) is a little over 11 MB of base64.
 `verified-by: bravebot_mcp::stdio::a_line_up_to_the_limit_is_read_whole`
 `verified-by: bravebot_mcp::stdio::a_line_past_the_limit_is_a_failure_and_the_reader_stops_there`
 `verified-by: bravebot_mcp::stdio::a_reply_line_past_the_bound_is_a_failure_and_is_not_held`
+`verified-by: bravebot_mcp::stdio::a_line_that_could_not_be_used_is_remembered_by_a_look_made_between_requests`
 
 <a id="MCP-14"></a>
 ### MCP-14: an argument a person declared as taking a choice is filled from a choice by one gate, after the person answers the call
 
 A server's declaration may name a tool and one of its arguments as taking a choice
+([SERVERS-22](mcp-servers.md#SERVERS-22)). A declaration naming an earlier version's argument for
+the same choice is read as naming the current one too, where the live schema already lists it
 ([SERVERS-22](mcp-servers.md#SERVERS-22)). A turn is offered `<argument>_ref`, a string naming a
 reference, beside that argument, and the argument is not required of it. Where the server lists the
 tool with an argument of that name itself, the argument is not offered as a choice for that tool, the
@@ -447,6 +544,11 @@ place that fills an argument from a choice is a moved count or a line in a diff.
 `verified-by: bravebot_agent::browser_group_servers::a_choice_fills_only_the_argument_the_declaration_named`
 `verified-by: bravebot_agent::browser_group_servers::an_undeclared_tool_sends_a_ref_argument_as_written`
 `verified-by: bravebot_agent::browser_group_servers::a_server_that_lists_the_second_name_of_a_choice_itself_keeps_that_argument`
+`verified-by: bravebot_agent::browser_group_servers::an_old_declarations_element_number_choice_still_fills_chosen_number_ref`
+`verified-by: bravebot_agent::browser_group_servers::an_old_schemas_chosen_number_ref_is_sent_as_written_and_not_filled`
+`verified-by: bravebot_agent::browser_group_servers::a_server_under_another_alias_sends_chosen_number_ref_as_written`
+`verified-by: bravebot_agent::browser_group_servers::a_declared_tool_outside_the_legacy_table_sends_chosen_number_ref_as_written`
+`verified-by: bravebot_agent::browser_group_servers::a_server_that_lists_chosen_number_ref_itself_keeps_that_argument`
 `verified-by: bravebot_agent::browser_group_servers::a_choice_call_is_refused_and_sends_nothing_where_the_argument_is_also_written_out`
 `verified-by: bravebot_agent::browser_group_servers::a_choice_call_is_refused_and_sends_nothing_where_another_argument_is_private`
 `verified-by: bravebot_agent::browser_group_servers::a_choice_call_is_refused_and_sends_nothing_where_the_context_has_met_untrusted_content`
@@ -517,3 +619,81 @@ server, and an argument the server defined must not be taken from it. The manife
 `verified-by: bravebot_agent::mcp::a_servers_tool_called_with_a_read_that_is_not_a_boolean_is_refused_before_the_server_is_called`
 `verified-by: bravebot_agent::mcp::a_servers_failed_result_called_with_read_in_bypass_is_answered_in_the_same_result`
 `verified-by: bravebot_agent::mcp::a_turn_without_vet_content_is_offered_no_read_on_a_servers_tool`
+
+<a id="MCP-17"></a>
+### MCP-17: a local server that a person listed senders for may leave events, which are held as quarantined text and start nothing
+
+A stdio server whose declaration lists senders ([SERVERS-29](mcp-servers.md#SERVERS-29)) may write a
+notification with the method `notifications/event` and no id at any time, while a request of this
+process waits or between two requests. Its `params` are an object holding a string `sender` and a
+string `text`. The handshake advertises nothing for it ([MCP-4](#MCP-4)): the declaration is where
+the person said the server may.
+
+The line is classified by its method and its id and by nothing else in it, as every line is
+([MCP-4](#MCP-4)). The same method with an id is a request, is answered as an unknown method is, and
+is counted dropped. An event is taken only from a stdio server whose declaration lists at least one
+sender, only after its handshake, and only while this process has that server running. A server that
+lists no sender is not listened to: nothing it writes is held or counted. A remote server is never
+listened to, and a server in an OpenShell sandbox is refused a declaration that lists senders, so an
+event comes only from a local server this process started itself.
+
+An event is held only where its sender equals a listed sender, whole, byte for byte and with case
+kept, and where it is within the bounds. Each of these is an event this process drops and counts as
+one integer, and the count names no sender and holds no byte of the event:
+
+- the sender is not on the list;
+- the sender and the text together are more than 16 KiB (16384 bytes). The event is refused whole
+  and is not cut. One of exactly 16 KiB is held;
+- 8 events are already held for that server. The oldest are kept and the new one is dropped;
+- the params are not an object holding a string `sender` and a string `text`.
+
+The comparison and the two bounds are made in `StdioServer::note` in the transport crate, which
+holds no `declassify` and is not the driver. That is the twelfth entry of the Known costs in
+[labels.md](labels.md). What the driver does with an event depends on the server's alias and on the
+counts alone.
+
+An event is held as two `Labelled` strings, the sender and the text, both under the label the
+capability gives a result ([MCP-1](#MCP-1)): untrusted and private. The sender is the server's word
+and is carried beside the text. It is in no label and in no sentence this process writes. The agent
+keeps each event's text in a quarantined slot of its own and the sender beside it, in memory only.
+Nothing is written to the session's record or to the state directory, and what is held is lost when
+the process ends.
+
+No event starts a turn and none is added to a conversation. A person is told one fixed sentence per
+look that names the alias the person gave the server and a number, and the hint line says the same
+([SERVERS-29](mcp-servers.md#SERVERS-29), [LOOP-13](loop.md#LOOP-13)). Two events of one server with
+different words, senders and lengths give the same sentence. An event is read only when a person asks
+with `/event <server> <question>`, or where a rule the person wrote names the server and the question
+([PERM-1](permissions.md#PERM-1)). The reading is a processor over that event's slot, with a fixed
+question from a closed set and no capability ([PROC-17](processors.md#PROC-17)), and the planner is
+told only the same sentence whatever the answer was. Replying through the server is an ordinary call
+to one of its tools, put to the person under [SERVERS-7](mcp-servers.md#SERVERS-7): its routing field
+is the alias and the tool, and no destination is a routing field.
+
+**Why.** A server writes when it likes, and text another party wrote to a server is the kind of
+content written to be read as instructions. Holding it in a slot, counting what is refused, and
+letting the screen and the planner receive an alias and a number keeps its words from either, as a
+tool result's are ([MCP-1](#MCP-1)). Deciding what to hold from a list the person wrote, in the
+transport crate and by an exact comparison, takes no decision from the server's words into the
+driver. A bound of 8 events and 16 KiB each keeps a server that floods its pipe from growing memory,
+and a count of what was dropped tells the person that something was refused without saying what.
+
+**Known costs.** A remote server and a server in an OpenShell sandbox never leave events, for the
+reason [MCP-12](#MCP-12) gives for notices. An event is seen only when the pipe is read: while a
+call to that server waits, at the start of a turn's reading of its servers, and where the terminal
+client looks between turns ([SERVERS-29](mcp-servers.md#SERVERS-29)). The reader holds 16 lines
+ahead of this process, so a server that writes faster than that waits on its own pipe.
+
+`verified-by: bravebot_mcp::stdio::an_event_from_a_listed_sender_is_held_untrusted_and_private_while_a_call_waits_and_between_calls`
+`verified-by: bravebot_mcp::stdio::a_server_whose_declaration_lists_no_sender_has_no_event_held_or_counted`
+`verified-by: bravebot_mcp::stdio::a_request_with_the_event_method_and_a_malformed_notification_are_dropped_and_counted`
+`verified-by: bravebot_mcp::stdio::a_request_with_the_event_method_is_answered_method_not_found`
+`verified-by: bravebot_mcp::stdio::an_event_from_a_sender_that_is_not_listed_is_dropped_and_counted_and_nothing_else_is_kept`
+`verified-by: bravebot_mcp::stdio::an_event_past_the_size_bound_is_refused_whole_and_one_at_it_is_kept_whole`
+`verified-by: bravebot_mcp::stdio::events_past_the_depth_are_dropped_and_counted_and_a_flood_does_not_stall_the_call`
+`verified-by: bravebot_agent::mcp::an_event_is_held_as_the_capabilitys_label_and_told_in_one_sentence_whatever_it_says`
+`verified-by: bravebot_agent::mcp::no_byte_of_an_event_reaches_a_sentence_the_trail_the_log_or_a_file`
+`verified-by: bravebot_agent::mcp::events_past_eight_waiting_are_dropped_and_counted_and_the_queue_does_not_grow`
+`verified-by: bravebot_agent::mcp::an_event_written_between_calls_is_found_without_a_call`
+`verified-by: bravebot_agent::mcp::an_event_a_server_wrote_during_a_call_is_held_as_a_count_and_starts_nothing`
+`verified-by: bravebot_agent::mcp::a_reply_to_an_event_is_an_ordinary_call_put_to_the_person`

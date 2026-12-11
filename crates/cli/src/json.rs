@@ -236,7 +236,10 @@ pub fn refusal_event(refusal: &Refusal) -> String {
 /// What one model request cost on its own, as the `usage` event's `request` object holds it.
 ///
 /// `delegate_depth` is `Some` where a delegate made the request and holds how far below the turn
-/// it sits (one for a delegate the turn spawned).
+/// it sits (one for a delegate the turn spawned). `since_previous_request_ms` is `Some` for every
+/// request after the first of the turn and holds the whole milliseconds from the end of the previous
+/// request to the start of this one; it is left out of the object for the first.
+/// A request that failed is not reported, and one with no clock reading has no value.
 #[derive(Default, PartialEq, Clone, Copy, Debug)]
 pub struct RequestTokens {
     pub input: u64,
@@ -244,6 +247,7 @@ pub struct RequestTokens {
     pub cache_read: u64,
     pub cache_written: u64,
     pub delegate_depth: Option<usize>,
+    pub since_previous_request_ms: Option<u64>,
 }
 
 /// The run's cumulative token usage changed. `request` holds the figures of the request that
@@ -259,6 +263,9 @@ pub fn usage_event(tokens: &Tokens, request: Option<&RequestTokens>) -> String {
         ];
         if let Some(depth) = request.delegate_depth {
             own.push(("delegate_depth", depth.to_string()));
+        }
+        if let Some(since) = request.since_previous_request_ms {
+            own.push(("since_previous_request_ms", since.to_string()));
         }
         fields.push(("request", object(&own)));
     }
@@ -737,10 +744,30 @@ mod tests {
             cache_read: 1,
             cache_written: 0,
             delegate_depth: Some(1),
+            since_previous_request_ms: Some(2500),
         };
         assert_eq!(
             usage_event(&tokens, Some(&request)),
-            r#"{"schema":1,"event":"usage","tokens":{"total":9,"output":2,"context":7,"cache_read":1,"cache_written":0},"request":{"input":7,"output":2,"cache_read":1,"cache_written":0,"delegate_depth":1}}"#
+            r#"{"schema":1,"event":"usage","tokens":{"total":9,"output":2,"context":7,"cache_read":1,"cache_written":0},"request":{"input":7,"output":2,"cache_read":1,"cache_written":0,"delegate_depth":1,"since_previous_request_ms":2500}}"#
+        );
+        // The first request of a run has no earlier one, so the field is absent and not zero: a zero
+        // reads as a request sent the instant the last one ended.
+        let first = RequestTokens {
+            since_previous_request_ms: None,
+            ..request
+        };
+        assert!(
+            !usage_event(&tokens, Some(&first)).contains("since_previous_request_ms"),
+            "the first request has no time since a previous one"
+        );
+        // Overlapping requests read 0, which is a value and is written.
+        let overlapped = RequestTokens {
+            since_previous_request_ms: Some(0),
+            ..request
+        };
+        assert!(
+            usage_event(&tokens, Some(&overlapped)).contains(r#""since_previous_request_ms":0}"#),
+            "a zero was dropped"
         );
         // The result object is the one line that has no `event`.
         assert!(!object.contains(r#""event""#), "{object}");
@@ -880,6 +907,7 @@ mod tests {
                 },
             ],
             closes_when_idle: false,
+            server: None,
         };
 
         assert_eq!(

@@ -340,7 +340,7 @@ fn millis(duration: Duration) -> u64 {
 }
 
 /// A request's original timing boundary, on the process-wide monotonic clock.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Interval {
     pub start: Instant,
     pub end: Instant,

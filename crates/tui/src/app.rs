@@ -95,8 +95,8 @@ pub(crate) use records::coverage_causes;
 use records::*;
 
 mod session_commands;
-pub use session_commands::set_language;
 use session_commands::*;
+pub use session_commands::{set_image_model, set_language};
 
 mod side_requests;
 use side_requests::*;
@@ -201,9 +201,12 @@ fn status_report(
         scratch,
         checkouts: &checkouts,
         model: session.model(),
+        model_for_this_project: session.model_is_for_this_project(),
+        model_for_this_session: session.model_is_for_this_session(),
         agent: session.standing_definition(),
         agent_by_setting: session.standing_is_by_setting(),
         effort: session.effort(),
+        effort_for_this_project: session.effort_is_for_this_project(),
         effort_for_this_session: session.effort_is_for_this_session(),
         model_reads_effort: session.model_reads_effort(),
         account_effort: session.account_level(),
@@ -348,6 +351,9 @@ fn carry_out_while_working(
         Action::SetEffort(level, scope) => {
             session.answer_while_working(|session| set_effort(session, &level, scope));
         }
+        Action::ClearEffort(scope) => {
+            session.answer_while_working(|session| clear_effort(session, scope));
+        }
         Action::Sandbox(word) => session.answer_while_working(|session| {
             let kept = session.sandbox_mode();
             crate::sandbox_command::run(session, &word, beside.managed);
@@ -360,6 +366,12 @@ fn carry_out_while_working(
         }
         Action::Advisor(word) => {
             session.answer_while_working(|session| set_advisor(session, beside.config, &word));
+        }
+        Action::ChooseImageModel(scope) => session.answer_while_working(|session| {
+            open_image_model_picker(session, beside.config, scope);
+        }),
+        Action::ImageModel(word) => {
+            session.answer_while_working(|session| set_image_model(session, beside.config, &word));
         }
         Action::Style(word) => {
             session.answer_while_working(|session| set_style(session, beside.workspace, &word));
@@ -382,6 +394,9 @@ fn carry_out_while_working(
         Action::ChooseModel(scope) => session.answer_while_working(|session| {
             open_model_picker(session, beside.config, scope);
         }),
+        Action::ClearModel(scope) => session.answer_while_working(|session| {
+            clear_model(session, beside.config, scope);
+        }),
         // The sessions beside this one can be looked at, stopped, named, archived and deleted while
         // a turn runs. Opening one ends this session, which a turn in flight does not allow
         // without being stopped, and that is asked once (SCREEN-15).
@@ -392,24 +407,8 @@ fn carry_out_while_working(
             None,
             false,
         ),
-        Action::SessionsScreen(crate::sessions_screen::Effect::Rename { task, name })
-            if task.current =>
-        {
-            session.answer_while_working(|session| {
-                rename_session(session, beside.stored, &name);
-            });
-            sessions_screen::read_sessions_screen(session, Instant::now());
-        }
-        // The question answered, so the turn is stopped as its stop key stops it, and what was
-        // asked waits for the turn to end (SCREEN-15).
-        Action::SessionsScreen(crate::sessions_screen::Effect::StopTurnThen(then)) => {
-            session.hold_for_the_end_of_the_turn(*then);
-            keys::stop_what_is_running(session, cancel);
-        }
-        // Opening, copying and beginning a session end this one, so the question is put before the
-        // turn is touched (SCREEN-15).
         Action::SessionsScreen(effect) => {
-            sessions_screen::ask_to_stop_the_turn(session, beside.root, effect)
+            carry_out_sessions_screen_while_working(session, cancel, beside, effect);
         }
         Action::ChooseTheme => open_theme_picker(session),
         Action::Aside(question, pasted, attached) => session.answer_while_working(|session| {
@@ -420,6 +419,31 @@ fn carry_out_while_working(
         action => return act_while_working(session, action, crate::clipboard::paste),
     }
     Action::None
+}
+
+fn carry_out_sessions_screen_while_working(
+    session: &mut Session,
+    cancel: &Cancel,
+    beside: &mut Beside<'_>,
+    effect: crate::sessions_screen::Effect,
+) {
+    match effect {
+        crate::sessions_screen::Effect::Rename { task, name } if task.current => {
+            session.answer_while_working(|session| {
+                rename_session(session, beside.stored, &name);
+            });
+            sessions_screen::read_sessions_screen(session, Instant::now());
+        }
+        // The question answered, so the turn is stopped as its stop key stops it, and what was
+        // asked waits for the turn to end (SCREEN-15).
+        crate::sessions_screen::Effect::StopTurnThen(then) => {
+            session.hold_for_the_end_of_the_turn(*then);
+            keys::stop_what_is_running(session, cancel);
+        }
+        // Opening, copying and beginning a session end this one, so the question is put before the
+        // turn is touched (SCREEN-15).
+        effect => sessions_screen::ask_to_stop_the_turn(session, beside.root, effect),
+    }
 }
 
 /// Carry out the row a picker was left on, if it was left on one.
@@ -449,6 +473,7 @@ fn carry_out_pick(session: &mut Session, config: &mut Config, picked: crate::pic
     use crate::picking::Picked;
     match picked {
         Picked::Model(model, scope) => model_picked(session, config, model, scope),
+        Picked::ImageModel(model, scope) => image_model_picked(session, config, &model, scope),
         Picked::Theme(theme) => theme_picked(session, &theme.name),
         Picked::Effort(row, scope) => effort_picked(session, row.0, scope),
         Picked::Editing(row) => config_picked(session, row),
@@ -512,6 +537,10 @@ fn carries(line: &str) -> Carries {
 /// Every word [`commands`] names is answered here. The last line is unreachable for any of them and
 /// is a table entry that nobody wired up: `every_command_in_the_table_dispatches` is what says so,
 /// since a word recognised and then quietly dropped would be worse than one never recognised.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one branch for each command word, each a short return"
+)]
 fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -> Action {
     // What the line named survives only as far as the command can take it. For a word the driver
     // carries out itself the marker becomes a sentence saying a picture was pasted, or the dropped
@@ -533,11 +562,13 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
         session.quit();
         return Action::Quit;
     }
-    if line.trim() == MODEL_COMMAND {
-        return ask_which_model(session, crate::model_prompt::Scope::EverySession);
-    }
-    if argument_to(line, MODEL_COMMAND) == Some(crate::command_table::MODEL_SESSION_WORD) {
-        return ask_which_model(session, crate::model_prompt::Scope::ThisSession);
+    if let Some(argument) = argument_to(line, MODEL_COMMAND)
+        && let Some(ask) = crate::command_table::model_request(argument)
+    {
+        return match ask {
+            crate::command_table::ModelAsk::Picker(scope) => ask_which_model(session, scope),
+            crate::command_table::ModelAsk::Clear(scope) => ask_clear_model(session, scope),
+        };
     }
     if let Some(name) = argument_to(line, THEME_COMMAND) {
         return if name.is_empty() {
@@ -548,10 +579,11 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     }
     if let Some(argument) = argument_to(line, EFFORT_COMMAND) {
         return match crate::command_table::effort_request(argument) {
-            crate::command_table::EffortAsk::Picker(scope) => Action::ChooseEffort(scope),
+            crate::command_table::EffortAsk::Picker(scope) => ask_which_effort(session, scope),
             crate::command_table::EffortAsk::Level(level, scope) => {
                 Action::SetEffort(level.to_string(), scope)
             }
+            crate::command_table::EffortAsk::Clear(scope) => Action::ClearEffort(scope),
         };
     }
     if let Some(word) = argument_to(line, VARIANT_COMMAND) {
@@ -559,6 +591,16 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     }
     if let Some(word) = argument_to(line, ADVISOR_COMMAND) {
         return Action::Advisor(word.to_string());
+    }
+    if let Some(word) = argument_to(line, IMAGE_MODEL_COMMAND) {
+        let word = word.trim();
+        if word.is_empty() {
+            return Action::ChooseImageModel(crate::model_prompt::Scope::EverySession);
+        }
+        if word == crate::command_table::MODEL_SESSION_WORD {
+            return Action::ChooseImageModel(crate::model_prompt::Scope::ThisSession);
+        }
+        return Action::ImageModel(word.to_string());
     }
     if let Some(word) = argument_to(line, STYLE_COMMAND) {
         return Action::Style(word.to_string());
@@ -589,6 +631,12 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     }
     if let Some(argument) = argument_to(line, PLUGIN_COMMAND) {
         return Action::Plugin(argument.to_string());
+    }
+    // The words the person typed, read by the shared parser. Nothing is sent: it says what waits
+    // or sets what the next turn reads (SERVERS-29).
+    if let Some(argument) = argument_to(line, EVENT_COMMAND) {
+        session.ask_about_events(argument);
+        return Action::Redraw;
     }
     // A bare word opens the list of modes, at rest and while a turn runs, and says nothing: the
     // picker is a mode of the session, and the choice goes through `sandbox_command::run` as the
@@ -1961,26 +2009,94 @@ fn opened_scratch(session: &mut Session, workspace: &mut Workspace) -> Option<Se
     scratch
 }
 
-/// What asking for the model picker does: the picker, or the note that the definition in force
-/// has already named the model. Shared by `/model`, `/model session` and a click on the panel's
-/// model row, which differ only in the scope the picker opens in.
-pub(crate) fn ask_which_model(session: &mut Session, scope: crate::model_prompt::Scope) -> Action {
-    // Every turn asks for the definition's model, so a pick would change what `/status` says
-    // and not what any turn asks for (CLI-17).
-    if let Some(refused) = session.standing_definition().and_then(|standing| {
+/// Return the refusal message if setting a model at `scope` is blocked by a higher-precedence
+/// override (`session > project > global`).
+pub(super) fn model_scope_blocked(
+    session: &Session,
+    scope: crate::model_prompt::Scope,
+) -> Option<String> {
+    use crate::model_prompt::Scope;
+    match scope {
+        Scope::EverySession => match (session.has_session_model(), session.has_project_model()) {
+            (true, true) => Some(t!(session_model_blocked_by_session_and_project).to_string()),
+            (true, false) => Some(t!(session_model_blocked_by_session).to_string()),
+            (false, true) => Some(t!(session_model_blocked_by_project).to_string()),
+            (false, false) => None,
+        },
+        Scope::ThisProject if session.has_session_model() => {
+            Some(t!(session_model_blocked_by_session).to_string())
+        }
+        Scope::ThisProject | Scope::ThisSession => None,
+    }
+}
+
+/// Return the refusal message if setting an effort level at `scope` is blocked by a
+/// higher-precedence override (`session > project > global`).
+pub(super) fn effort_scope_blocked(
+    session: &Session,
+    scope: crate::model_prompt::Scope,
+) -> Option<String> {
+    use crate::model_prompt::Scope;
+    match scope {
+        Scope::EverySession => match (session.has_session_effort(), session.has_project_effort()) {
+            (true, true) => Some(t!(session_effort_blocked_by_session_and_project).to_string()),
+            (true, false) => Some(t!(session_effort_blocked_by_session).to_string()),
+            (false, true) => Some(t!(session_effort_blocked_by_project).to_string()),
+            (false, false) => None,
+        },
+        Scope::ThisProject if session.has_session_effort() => {
+            Some(t!(session_effort_blocked_by_session).to_string())
+        }
+        Scope::ThisProject | Scope::ThisSession => None,
+    }
+}
+
+fn model_fixed_by_definition(session: &Session) -> Option<String> {
+    session.standing_definition().and_then(|standing| {
         let model = standing.model.as_ref()?;
         Some(t!(
             session_model_is_the_definitions,
             definition = &standing.name,
             model = model
         ))
-    }) {
+    })
+}
+
+/// Open the model picker in `scope`, unless a fixed-model definition or a higher-precedence
+/// override blocks it.
+pub(crate) fn ask_which_model(session: &mut Session, scope: crate::model_prompt::Scope) -> Action {
+    // Every turn asks for the definition's model, so a pick would change what `/status` says
+    // and not what any turn asks for (CLI-17).
+    if let Some(refused) = model_fixed_by_definition(session) {
         session.note(refused);
         // A model a prompt file named has nowhere to open, and is not kept for a later picker.
         session.take_model_to_offer();
         return Action::Redraw;
     }
+    if let Some(refused) = model_scope_blocked(session, scope) {
+        session.note(refused);
+        session.take_model_to_offer();
+        return Action::Redraw;
+    }
     Action::ChooseModel(scope)
+}
+
+/// Clear a project or session model override, unless a fixed-model definition is in force.
+fn ask_clear_model(session: &mut Session, scope: crate::model_prompt::Scope) -> Action {
+    if let Some(refused) = model_fixed_by_definition(session) {
+        session.note(refused);
+        return Action::Redraw;
+    }
+    Action::ClearModel(scope)
+}
+
+/// Open the effort picker in `scope`, unless a higher-precedence override blocks it.
+fn ask_which_effort(session: &mut Session, scope: crate::model_prompt::Scope) -> Action {
+    if let Some(refused) = effort_scope_blocked(session, scope) {
+        session.note(refused);
+        return Action::Redraw;
+    }
+    Action::ChooseEffort(scope)
 }
 
 /// What the idle loop does with one event it has read.
@@ -2851,23 +2967,60 @@ fn watch_files(
 /// page asks the same question ([`bravebot_agent::plugin_hooks::Answers::after_plugin_change`]); the
 /// commands that only flip the enabled flag leave the answers (PLUGIN-11).
 ///
+/// The servers the session holds are brought up to date too ([`without_replaced_plugin_servers`]):
+/// one a plugin carried that an update replaced, or a removal took away, is dropped, and the person
+/// is told which.
+///
 /// What is compared is the command's own result, and the name it carries is one the plugin
 /// commands accepted as a plugin's name. A name that matched nothing drops nothing.
 fn after_a_plugin_command(
     changed: Option<&crate::plugin_command::Changed>,
     home: Option<&Path>,
     directory: &Path,
-    account: &bravebot_agent::chatgpt::AccountSession,
+    session: &mut Session,
     watching: &mut Option<bravebot_agent::hooks::Watching>,
 ) {
     let Some(changed) = changed else {
         return;
     };
+    let account = session.account_session().clone();
     account
         .plugin_hook_answers()
         .after_plugin_change(&changed.plugin, changed.change);
     // The old watcher is dropped when it is replaced, which tells its thread to stop.
-    *watching = watch_files(home, directory, account);
+    *watching = watch_files(home, directory, &account);
+    without_replaced_plugin_servers(session, home);
+}
+
+/// Drop from the session each server of a plugin that is no longer the one it was reached over, and
+/// say which (PLUGIN-7, PLUGIN-9). A server stays connected to the declaration its approval was
+/// about, so after an update the person accepted, or a removal, the connection is not kept. A
+/// plugin turned off or on keeps its record and its digest, so its servers stay (PLUGIN-11).
+///
+/// Nothing is started or asked here. A server the plugin still carries is settled again by
+/// `/mcp reconnect`, which puts the question for the plugin's tree as it is now; a turn reaches no
+/// server. The digests compared were computed by the driver, and the comparison only refuses.
+fn without_replaced_plugin_servers(session: &mut Session, home: Option<&Path>) {
+    let Some(held) = session.servers.session.take() else {
+        return;
+    };
+    let machine = bravebot_agent::servers::Machine {
+        home: bravebot_agent::servers::Home {
+            directory: home.map(Path::to_path_buf),
+            writable: false,
+        },
+        managed: bravebot_config::Managed::default(),
+    };
+    let after = bravebot_agent::servers::after_a_plugin_change(&held, &machine);
+    session.servers.session = after.session;
+    crate::mcp_command::refresh(&mut session.servers);
+    // The servers the plugins still carry are left to `/mcp reconnect`, which puts the question.
+    for said in [after.stopped, after.stopped_off, after.gone]
+        .into_iter()
+        .flatten()
+    {
+        session.note(said);
+    }
 }
 
 /// `/plugin <argument>`: carry out the command, then bring up to date what the interface read from
@@ -2887,13 +3040,7 @@ fn plugin_command<A: bravebot_agent::plugins::Asker + ?Sized>(
     watching: &mut Option<bravebot_agent::hooks::Watching>,
 ) {
     let changed = crate::plugin_command::run(session, home, directory, argument, asker);
-    after_a_plugin_command(
-        changed.as_ref(),
-        home,
-        opened_in,
-        session.account_session(),
-        watching,
-    );
+    after_a_plugin_command(changed.as_ref(), home, opened_in, session, watching);
 }
 
 /// Whether a question about a plugin's `file-changed` entry may be put now: the box holds no draft,
@@ -3103,12 +3250,16 @@ fn event_loop(
                 .asking_about_a_restore(terminal, |held, ask| held.hunks_command(ask, &argument)),
             Action::Show => show_transcript(terminal, held.session)?,
             Action::ChooseModel(scope) => open_model_picker(held.session, config, scope),
+            Action::ClearModel(scope) => clear_model(held.session, config, scope),
             Action::ChooseTheme => choose_theme(terminal, held.session),
             Action::SetTheme(name) => set_theme(held.session, &name),
             Action::ChooseEffort(scope) => choose_effort(terminal, held.session, scope),
             Action::SetEffort(level, scope) => set_effort(held.session, &level, scope),
+            Action::ClearEffort(scope) => clear_effort(held.session, scope),
             Action::Variant(word) => set_variant(held.session, config, &word),
             Action::Advisor(word) => set_advisor(held.session, config, &word),
+            Action::ChooseImageModel(scope) => open_image_model_picker(held.session, config, scope),
+            Action::ImageModel(word) => set_image_model(held.session, config, &word),
             Action::Style(word) => set_style(held.session, held.workspace, &word),
             Action::Mode(word) => set_mode(
                 held.session,
@@ -3129,7 +3280,7 @@ fn event_loop(
             Action::CloseDirectory(directory) => held.close_directory_command(&directory),
             Action::Note(text) => note_session(held.session, held.stored, &text),
             Action::ChangeDirectory(directory) => {
-                if let Some(ended) = held.change_directory_command(terminal, &directory) {
+                if let Some(ended) = held.change_directory_command(terminal, config, &directory) {
                     return Ok(ended);
                 }
             }
@@ -3386,6 +3537,12 @@ fn next_idle_action(
         }
     }
     if a_session_is_owed_a_frame(session, drawn_at.elapsed()) {
+        *needs_draw = true;
+    }
+    // Servers that left events are looked at here, between turns, because a server writes when it
+    // likes and nobody presses a key for that. The look holds what arrived as a count the hint line
+    // says and starts nothing: no event begins a turn (SERVERS-29).
+    if session.look_for_events(Instant::now()) {
         *needs_draw = true;
     }
     // The face on the opening screen blinks and glances without a key, and is

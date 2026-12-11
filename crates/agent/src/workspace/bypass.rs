@@ -148,13 +148,9 @@ impl Workspace {
             return false;
         }
         let write = write.unwrap_or(reach.write);
-        let mut judged = resolved;
-        while !judged.exists() {
-            match judged.parent() {
-                Some(parent) => judged = parent,
-                None => return false,
-            }
-        }
+        let Some(judged) = super::resolve::nearest_existing(resolved) else {
+            return false;
+        };
         if judged_request(
             judged,
             write,

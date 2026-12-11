@@ -41,6 +41,8 @@ use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
 use std::path::Path;
 
+use crate::workspace::leads_to_a_network_path;
+
 /// The file a project or a user states their conventions in.
 pub(crate) const AGENTS_FILE: &str = "AGENTS.md";
 /// The person's rules for one project, under `projects/<dir>` in the state directory (RECALL-2).
@@ -60,6 +62,10 @@ const WORKSPACE_AGENT_FILES: &[&str] = &[AGENTS_FILE, "CLAUDE.md", ".claude/CLAU
 /// path and tested with `is_file` cannot tell the two apart. The directory's own listing holds the
 /// spelling the entry was made with. Only entry names are compared, never what a file holds.
 pub fn lists_entry_named(directory: &Path, name: &str) -> bool {
+    // Before the listing: on Windows reading a directory that is a link to a share connects to it.
+    if leads_to_a_network_path(directory) {
+        return false;
+    }
     let Ok(entries) = std::fs::read_dir(directory) else {
         return false;
     };
@@ -79,7 +85,9 @@ pub(crate) fn names_include(
 /// Whether `directory` holds a file spelled exactly `name` (INSTR-1). A link to a file counts, as
 /// it does for `is_file`.
 pub(crate) fn holds_file_named(directory: &Path, name: &str) -> bool {
-    lists_entry_named(directory, name) && directory.join(name).is_file()
+    lists_entry_named(directory, name)
+        && !leads_to_a_network_path(&directory.join(name))
+        && directory.join(name).is_file()
 }
 
 /// Whether `relative`, a `/`-separated path under `root`, names a file with every component spelled
@@ -92,7 +100,7 @@ fn holds_file_spelled(root: &Path, relative: &str) -> bool {
         }
         at.push(part);
     }
-    at.is_file()
+    !leads_to_a_network_path(&at) && at.is_file()
 }
 
 /// How long a file may be and still be read as a pointer to the real one.
@@ -894,9 +902,15 @@ fn missing_dependency_guidance(scratch: bool, beside: crate::tools::Beside) -> &
 /// directory, so both spellings count: a planner told "no" in a worktree would avoid git in a
 /// checkout that has one.
 fn is_git_repository(directory: &Path) -> bool {
-    directory
-        .ancestors()
-        .any(|candidate| candidate.join(".git").exists())
+    directory.ancestors().any(holds_a_git_marker)
+}
+
+/// Whether `directory` itself holds a `.git`, file or directory, that is not reached through a link
+/// whose target is a network path (TRUST-18). Asked of one directory, so a test can tell the
+/// refusal from a marker in an ancestor of wherever it runs.
+fn holds_a_git_marker(directory: &Path) -> bool {
+    let git = directory.join(".git");
+    !leads_to_a_network_path(&git) && git.exists()
 }
 
 /// The kernel's release string, which is what a person means by the OS version.
@@ -1300,6 +1314,7 @@ fn pick_workspace_agents<S: Sink>(
     // support, and following one is how a cycle becomes a hang.
     let mut pointed = None;
     if let Some(target) = pointer_target(&text, name)
+        && !leads_to_a_network_path(&workspace.root().join(&target))
         && workspace.root().join(&target).is_file()
     {
         if workspace.rule_denies_reading(policy, &target) {
@@ -1491,7 +1506,8 @@ impl<S: Sink> Expansion<'_, '_, S> {
     }
 
     fn import(&mut self, target: &str) -> Option<String> {
-        if !self.workspace.root().join(target).is_file() {
+        let file = self.workspace.root().join(target);
+        if leads_to_a_network_path(&file) || !file.is_file() {
             // Nothing there: a mention of something shaped like an import, not a refusal.
             return None;
         }
@@ -1606,7 +1622,10 @@ pub(crate) fn read_instructions_as<S: Sink>(
 ///
 /// The path is returned, not read. `workspace.read` is what decides whether it may be opened,
 /// so a pointer naming `../../../etc/passwd` is refused there by the same confinement that
-/// governs every other path. This does not need to be the place that knows.
+/// governs every other path. This does not need to be the place that knows, with one exception:
+/// the caller asks the file system whether the target is a file before `workspace.read` runs,
+/// and on Windows that question connects to the host of a network path, so a token spelling one
+/// is not a target (INSTR-8).
 fn pointer_target(text: &str, from: &str) -> Option<String> {
     if text.len() > POINTER_BYTES {
         return None;
@@ -1630,13 +1649,115 @@ fn pointer_target(text: &str, from: &str) -> Option<String> {
                 // pointer. Following one would read the same file twice and report the second
                 // read as the source.
                 && token.trim_start_matches("./") != from
+                && !names_a_network_path(token)
         })
         .map(str::to_string)
+}
+
+/// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which
+/// is a share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or
+/// a device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
+/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path and is not one.
+///
+/// Windows connects to the host of a network path when its type is asked for, so a name that is
+/// one is refused before `is_file` is called on it. It is judged from the text alone, on every
+/// host, so that a pointer is read alike wherever the repository is opened: a host that
+/// separates with `/` only reads `//x` as `/x`.
+fn names_a_network_path(named: &str) -> bool {
+    fn separator(c: char) -> bool {
+        c == '\\' || c == '/'
+    }
+    fn at_a_drive(text: &str) -> bool {
+        let mut chars = text.chars();
+        chars
+            .next()
+            .is_some_and(|letter| letter.is_ascii_alphabetic())
+            && chars.next() == Some(':')
+            && chars.next().is_none_or(separator)
+    }
+    if let Some(rest) = named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix(separator))
+    {
+        let verbatim_drive = rest
+            .strip_prefix('?')
+            .and_then(|tail| tail.strip_prefix(separator))
+            .is_some_and(at_a_drive);
+        return !verbatim_drive;
+    }
+    named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix("??"))
+        .and_then(|rest| rest.strip_prefix(separator))
+        .is_some_and(|tail| !at_a_drive(tail))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `target` with a slash in front of it, built from the native name so a path that is not UTF-8
+    /// stays the same path.
+    #[cfg(unix)]
+    fn doubled_of(target: &Path) -> std::ffi::OsString {
+        let mut doubled = std::ffi::OsString::from("/");
+        doubled.push(target);
+        doubled
+    }
+
+    /// An instruction file, the directory that holds one and a `.git` marker are not asked about
+    /// through a link whose target is a network path. The target is `//<a real path>`, which a Unix
+    /// host reads as that path, so a lookup that follows the link before reading its target finds
+    /// the file and one that reads the target first does not. The same layout with a local target is
+    /// found, so the refusal is the target's.
+    #[cfg(unix)]
+    #[test]
+    fn an_instruction_file_reached_through_a_link_to_a_network_path_is_not_found() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        std::fs::create_dir_all(real.join(".git")).unwrap();
+        std::fs::write(real.join(AGENTS_FILE), "x").unwrap();
+        std::fs::write(real.join("CLAUDE.md"), "x").unwrap();
+
+        // The file is the link.
+        let by_file = base.path().join("by_file");
+        std::fs::create_dir_all(&by_file).unwrap();
+        std::os::unix::fs::symlink(real.join(AGENTS_FILE), by_file.join(AGENTS_FILE)).unwrap();
+        assert!(holds_file_named(&by_file, AGENTS_FILE));
+        std::fs::remove_file(by_file.join(AGENTS_FILE)).unwrap();
+        std::os::unix::fs::symlink(
+            doubled_of(&real.join(AGENTS_FILE)),
+            by_file.join(AGENTS_FILE),
+        )
+        .unwrap();
+        assert!(!holds_file_named(&by_file, AGENTS_FILE));
+
+        // The directory that holds the file is the link.
+        let plain = base.path().join("plain");
+        let doubled = base.path().join("doubled");
+        std::os::unix::fs::symlink(&real, &plain).unwrap();
+        std::os::unix::fs::symlink(doubled_of(&real), &doubled).unwrap();
+        assert!(holds_file_named(&plain, AGENTS_FILE));
+        assert!(!holds_file_named(&doubled, AGENTS_FILE));
+        assert!(lists_entry_named(&plain, AGENTS_FILE));
+        assert!(!lists_entry_named(&doubled, AGENTS_FILE));
+
+        // A component of a spelled path is the link.
+        let nested = base.path().join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::os::unix::fs::symlink(&real, nested.join(".claude")).unwrap();
+        std::fs::write(real.join("CLAUDE.md"), "x").unwrap();
+        assert!(holds_file_spelled(&nested, ".claude/CLAUDE.md"));
+        std::fs::remove_file(nested.join(".claude")).unwrap();
+        std::os::unix::fs::symlink(doubled_of(&real), nested.join(".claude")).unwrap();
+        assert!(!holds_file_spelled(&nested, ".claude/CLAUDE.md"));
+
+        // The repository marker is the link. Asked of the one directory, since a temporary
+        // directory inside a checkout would make the ancestors' answer true.
+        assert!(holds_a_git_marker(&plain));
+        assert!(!holds_a_git_marker(&doubled));
+        assert!(is_git_repository(&plain));
+    }
 
     /// INSTR-1: a listing that holds `agents.md` is not one that holds `AGENTS.md`. Decided on
     /// the names alone, so it holds on a host whose volume does not fold case as well. Rejects a
@@ -2051,6 +2172,53 @@ mod tests {
         );
 
         drop(std::fs::remove_dir_all(&temp));
+    }
+
+    /// INSTR-8: a token spelling a network path is not a pointer target, because the caller asks
+    /// the file system about the target and Windows connects to the host of a network path to
+    /// answer. Rejects a filter that tests only the backslash spelling or only the `//` one, one
+    /// that misses the verbatim, device and native forms, and one that refuses a verbatim drive
+    /// path or an absolute path on this machine, which name no host.
+    #[test]
+    fn a_token_spelling_a_network_path_is_not_a_pointer_target() {
+        for named in [
+            r"\\host\share\x.md",
+            "//host/share/x.md",
+            r"\/host/share/x.md",
+            r"/\host/share/x.md",
+            r"\\?\UNC\host\share\x.md",
+            r"\\.\UNC\host\share\x.md",
+            r"\\.\pipe\x.md",
+            r"\??\UNC\host\share\x.md",
+            "//?/UNC/host/share/x.md",
+            r"\\?\unc\host\share\x.md",
+            "/??/UNC/host/share/x.md",
+            r"\\?\GLOBALROOT\Device\Mup\host\share\x.md",
+            r"\\localhost\C$\work\x.md",
+        ] {
+            for text in [
+                format!("See {named} for the conventions."),
+                format!("See `{named}`."),
+                named.to_string(),
+            ] {
+                assert_eq!(pointer_target(&text, "AGENTS.md"), None, "{text}");
+            }
+        }
+        for named in [
+            "/home/me/x.md",
+            r"C:\work\x.md",
+            "C:/work/x.md",
+            r"\\?\C:\work\x.md",
+            r"\??\C:\work\x.md",
+            "docs/x.md",
+            ".claude/CLAUDE.md",
+        ] {
+            assert_eq!(
+                pointer_target(&format!("See {named}."), "AGENTS.md").as_deref(),
+                Some(named),
+                "{named}"
+            );
+        }
     }
 
     #[test]

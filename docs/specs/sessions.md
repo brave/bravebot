@@ -1117,6 +1117,9 @@ whether or not it is ever read.
 `verified-by: bravebot_session::rewind::one_turns_writes_can_cost_the_session_the_turns_behind_it`
 `verified-by: bravebot_session::rewind::backups_with_no_point_to_hang_them_on_are_dropped`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::a_session_renamed_mid_turn_gives_up_the_running_turns_rewind_point`
+`verified-by: bravebot_ui_bridge::renaming::a_chat_renamed_mid_turn_is_renamed_when_the_turn_saves`
+`verified-by: bravebot_ui_bridge::renaming::an_open_chat_is_renamed_at_once`
+`verified-by: bravebot_ui_bridge::renaming::an_empty_name_renames_nothing_and_keeps_the_rewind_points`
 
 `verified-by: bravebot_tui::undo_tests::oversized_original_preserves_unrelated_grants_after_live_and_resumed_successful_undo`
 `verified-by: bravebot_tui::undo_tests::oversized_original_preserves_unrelated_grants_after_failed_undo`

@@ -253,12 +253,13 @@ NUMBERS = {
     "nine": 9,
     "ten": 10,
     "eleven": 11,
+    "twelve": 12,
 }
 PLACES = re.compile(
     r"\b(" + "|".join(NUMBERS) + r")\s+places?\s+(?:in|do|that)", re.IGNORECASE
 )
-# How the public page counts them: `## Eleven deliberate exceptions`, and a sentence saying that
-# bytes nobody vouched for decide something "in eleven places".
+# How the public page counts them: `## Twelve deliberate exceptions`, and a sentence saying that
+# bytes nobody vouched for decide something "in twelve places".
 EXCEPTIONS_HEADING = re.compile(
     r"^#{1,6}\s+(" + "|".join(NUMBERS) + r")\s+deliberate\s+exceptions\b", re.IGNORECASE
 )
@@ -2491,6 +2492,9 @@ LABEL_BUILDERS_NOT_GATES = {
     "directory, and takes no value that already had a label",
     "read_output": "takes a slot that holds what a program printed and only on a single-use "
     "endorsement for that slot, which an approval mints",
+    "before_event_question": "labels the driver's own fixed words for one of a closed set of "
+    "questions about an event, taken from a `&'static str` of `EventQuestion`; no byte from "
+    "outside reaches the label, and it builds the spec through `before_chooser`",
 }
 
 

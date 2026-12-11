@@ -117,6 +117,14 @@ pub trait Asker {
     /// Whether anybody is there to answer. Where nobody is, neither question is put.
     fn anybody_there(&self) -> bool;
 
+    /// Whether this asker's front end draws a server's form and reads the answer, which is what a
+    /// server approved here is told at its handshake it may ask for (SERVERS-28). Somebody being there
+    /// to approve a start is not enough: the desktop and the editor have somebody and no form card.
+    /// The default is no, so an asker written without a thought for forms offers none.
+    fn can_put_a_form(&self) -> bool {
+        false
+    }
+
     /// SERVERS-4's question about one server.
     fn ask_to_start(&mut self, question: &Question<'_>) -> Answer;
 
@@ -229,6 +237,198 @@ pub fn reconnect_on<A: Asker + ?Sized>(
 pub struct Machine {
     pub home: Home,
     pub managed: Managed,
+}
+
+/// The aliases among `aliases` that the installed, enabled plugins carry now, which a front end
+/// reaches again after [`Session::without_replaced_plugin_servers`] dropped the ones a plugin change
+/// replaced (PLUGIN-9). An alias whose plugin was removed or turned off is not among them.
+pub fn carried_now(aliases: &[String]) -> Vec<String> {
+    carried_now_on(&Machine::current(), aliases)
+}
+
+/// As [`carried_now`], on the state directory `machine` names.
+pub fn carried_now_on(machine: &Machine, aliases: &[String]) -> Vec<String> {
+    plugin_requests(&machine.home, aliases)
+        .into_iter()
+        .map(|(_, alias)| alias)
+        .collect()
+}
+
+/// The aliases among `aliases` that begin with the name of an installed plugin that is turned off on
+/// `machine`. Such a plugin is not read (PLUGIN-11), so whether it still carries the alias is not
+/// known until it is turned on again: a front end keeps the alias to be reached then, and does not
+/// reach it meanwhile. An alias whose plugin was removed is not among them. The comparison is
+/// between a name the installed record holds and the alias, and reads nothing out of a plugin.
+pub fn dormant_on(machine: &Machine, aliases: &[String]) -> Vec<String> {
+    let Some(directory) = machine.home.directory.as_deref() else {
+        return Vec::new();
+    };
+    let read = PluginServers::read(directory);
+    aliases
+        .iter()
+        .filter(|alias| {
+            read.disabled().iter().any(|name| {
+                alias
+                    .strip_prefix(name.as_str())
+                    .is_some_and(|rest| rest.starts_with(plugin_servers::SEPARATOR))
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+/// What a session holds after a plugin change replaced some of its servers, and what each front end
+/// says and does about the ones dropped (PLUGIN-7, PLUGIN-9). Made by [`after_a_plugin_change`].
+pub struct AfterAPluginChange {
+    /// The session that is left: the one given where nothing was replaced, `None` where nothing is
+    /// left.
+    pub session: Option<Session>,
+    /// The aliases dropped that the installed, enabled plugins still carry, and those of a plugin
+    /// that is turned off, whose declarations cannot be read until it is turned on again. A front end
+    /// settles them again (the desktop at once, leaving the dormant ones pending, the terminal at
+    /// `/mcp reconnect`).
+    pub again: Vec<String>,
+    /// The aliases among `again` whose plugin is turned off. `/mcp reconnect` cannot start one until
+    /// the plugin is turned on, and it starts it then only if the plugin still carries it.
+    pub dormant: Vec<String>,
+    /// The note saying the aliases of `again` that the enabled plugins carry were stopped and how to
+    /// start them, where there is one.
+    pub stopped: Option<String>,
+    /// The note saying the aliases among `dormant` were stopped, that the plugin is to be turned on
+    /// first, and that reconnecting is for the servers it still carries, where there is one.
+    pub stopped_off: Option<String>,
+    /// The same note for the desktop, which has neither `/plugin enable` nor `/mcp reconnect`: the
+    /// plugin is turned on in the Plugins settings, and the next turn asks about the server if the
+    /// plugin still carries it.
+    pub stopped_off_desktop: Option<String>,
+    /// The note saying the aliases dropped that no plugin carries now were stopped, where there are
+    /// any.
+    pub gone: Option<String>,
+}
+
+impl AfterAPluginChange {
+    /// Whether any server was dropped.
+    pub fn dropped_any(&self) -> bool {
+        !self.again.is_empty() || self.gone.is_some()
+    }
+}
+
+/// Drop from `held` each server of a plugin that is no longer the one it was reached over
+/// ([`Session::without_replaced_plugin_servers`]), split the aliases dropped into those the
+/// installed, enabled plugins carry on `machine` and those they do not, and word the note for each
+/// group.
+///
+/// The one place the terminal and the desktop do this, so the two say the same words. An alias is
+/// a name a plugin's file chose, so each is drawn with [`shown`] in the notes. Nothing is asked or
+/// started here: the front end decides whether to reach `again` now or leave it to the person.
+pub fn after_a_plugin_change(held: &Session, machine: &Machine) -> AfterAPluginChange {
+    let remaining = held.without_replaced_plugin_servers();
+    if remaining.replaced.is_empty() {
+        return AfterAPluginChange {
+            session: remaining.session,
+            again: Vec::new(),
+            dormant: Vec::new(),
+            stopped: None,
+            stopped_off: None,
+            stopped_off_desktop: None,
+            gone: None,
+        };
+    }
+    let carried = carried_now_on(machine, &remaining.replaced);
+    // An alias of a plugin that is turned off is not read, so whether the plugin still carries it is
+    // not known until it is turned on again. It is kept with the ones to settle again, and a front
+    // end that reaches them leaves it dormant until then (PLUGIN-11).
+    let dormant = dormant_on(machine, &remaining.replaced);
+    let (again, gone): (Vec<String>, Vec<String>) = remaining
+        .replaced
+        .into_iter()
+        .partition(|alias| carried.contains(alias) || dormant.contains(alias));
+    // `/mcp reconnect` starts what an enabled plugin carries, so the note that points to it is for
+    // those, and an alias of a plugin that is turned off is told to turn the plugin on first.
+    let (dormant, carried_again): (Vec<String>, Vec<String>) = again
+        .iter()
+        .cloned()
+        .partition(|alias| dormant.contains(alias));
+    let drawn = |aliases: &[String]| {
+        aliases
+            .iter()
+            .map(|alias| shown(alias))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    AfterAPluginChange {
+        session: remaining.session,
+        stopped: (!carried_again.is_empty())
+            .then(|| t!(plugin_servers_stopped, aliases = drawn(&carried_again)).to_string()),
+        stopped_off: (!dormant.is_empty())
+            .then(|| t!(plugin_servers_stopped_off, aliases = drawn(&dormant)).to_string()),
+        stopped_off_desktop: (!dormant.is_empty()).then(|| {
+            t!(
+                plugin_servers_stopped_off_desktop,
+                aliases = drawn(&dormant)
+            )
+            .to_string()
+        }),
+        gone: (!gone.is_empty())
+            .then(|| t!(plugin_servers_gone, aliases = drawn(&gone)).to_string()),
+        again,
+        dormant,
+    }
+}
+
+/// Reach the servers called `aliases` among those the installed, enabled plugins carry, by the road
+/// a session takes as it opens (SERVERS-4): each is resolved against what the plugin declares now,
+/// and the question is put where no answer covers the declaration of the plugin's tree as it is
+/// (PLUGIN-7, PLUGIN-9). What is reached is a session of its own for
+/// [`Session::joined_by`]. The same road as `/mcp reconnect` takes, for a plugin's server alone, so a
+/// front end that dropped a replaced server settles it again with the question the person is owed.
+pub fn reach_plugin_servers<A: Asker + ?Sized>(
+    root: &Path,
+    aliases: &[String],
+    asking: Asking,
+    asker: &mut A,
+    diagnostics: Stream,
+) -> Reached {
+    reach_plugin_servers_on(
+        &Machine::current(),
+        root,
+        aliases,
+        asking,
+        asker,
+        diagnostics,
+    )
+}
+
+/// As [`reach_plugin_servers`], on the state directory and managed settings `machine` names.
+pub fn reach_plugin_servers_on<A: Asker + ?Sized>(
+    machine: &Machine,
+    root: &Path,
+    aliases: &[String],
+    asking: Asking,
+    asker: &mut A,
+    diagnostics: Stream,
+) -> Reached {
+    let project = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    reach(
+        &plugin_requests(&machine.home, aliases),
+        &project,
+        &machine.home,
+        &machine.managed,
+        asking,
+        asker,
+        diagnostics,
+    )
+}
+
+/// The requests for the servers called `aliases` that the installed, enabled plugins carry. None in a
+/// safe session, which reads no declaration, and where there is no state directory.
+fn plugin_requests(home: &Home, aliases: &[String]) -> Vec<(PathBuf, String)> {
+    match home.directory.as_deref() {
+        Some(directory) if !bravebot_core::safe::engaged() => {
+            only_named(PluginServers::requests(directory, &[]), aliases)
+        }
+        _ => Vec::new(),
+    }
 }
 
 impl Machine {
@@ -363,6 +563,9 @@ pub fn reach<A: Asker + ?Sized>(
         .map(PluginServers::read)
         .unwrap_or_default();
     let mut from_plugins = Vec::new();
+    // The yeses given during this start to servers a plugin carries, which are written to
+    // `mcp-approved` only for a server that then started.
+    let mut unsaved = Vec::new();
     let plans = settle_with(
         requested,
         project,
@@ -372,7 +575,7 @@ pub fn reach<A: Asker + ?Sized>(
         asker,
         &|name| std::env::var_os(name),
         Prelude::current(),
-        (&carried, &mut from_plugins),
+        (&carried, &mut from_plugins, &mut unsaved),
         &mut notes,
     );
     let mut hops = Vec::new();
@@ -385,7 +588,17 @@ pub fn reach<A: Asker + ?Sized>(
         answering.directory.as_deref(),
         &mut notes,
     );
-    let mut started = start(plans, home, diagnostics, &mut notes, &mut hops);
+    let mut started = start_offering(
+        plans,
+        home,
+        diagnostics,
+        &mut notes,
+        &mut hops,
+        // The servers just approved are told they may ask only where a form can be put: the front end
+        // draws one for a person at it, and the mode is not bypass (SERVERS-28, MODE-7). Where it
+        // cannot, a server is told nothing and never asks.
+        asking == Asking::Person && asker.anybody_there() && asker.can_put_a_form(),
+    );
     // A server of a plugin is never rewritten by a move: that would write the plugin's alias into
     // the person's `mcp.json`, where it would then shadow the plugin's server. It is left unstarted,
     // as a move nobody can be asked about is (SERVERS-11).
@@ -429,7 +642,8 @@ pub fn reach<A: Asker + ?Sized>(
     }
     // Each server a plugin carries is held as that plugin's, so a turn hashes the plugin's
     // directory again before it offers the server and before a call reaches it (PLUGIN-7).
-    let started = held_as_their_plugins(started, &from_plugins);
+    let started = held_as_their_plugins(started, &from_plugins, &carried, &mut notes);
+    keep_approvals_of_started(&unsaved, &started, answering, &mut notes);
     let session = (!started.is_empty()).then(|| {
         Session::new(
             started,
@@ -440,6 +654,112 @@ pub fn reach<A: Asker + ?Sized>(
         )
     });
     Reached { session, notes }
+}
+
+/// A yes given during this start to a server a plugin carries, held until that server has started.
+///
+/// Settling a server puts the question and keeps the answer here, and the file is written by
+/// [`keep_approvals`] for the servers that completed their handshake, so a start that does not
+/// reach a server leaves nothing of its yes in `mcp-approved` to take back (PLUGIN-7, SERVERS-27).
+#[derive(Debug)]
+struct Unsaved {
+    /// The joined alias the server is reached by.
+    alias: String,
+    /// The plugin that carries it.
+    plugin: String,
+    /// The alias the plugin's own file gave it.
+    named: String,
+    /// The digest the yes was given for.
+    digest: Digest,
+    /// What the install the yes was given for is bound to ([`plugin_servers::Server::binding`]). The
+    /// yes is written only while the plugin's record still holds it, so a handshake that completes
+    /// after the plugin was removed, or removed and installed again, writes nothing (KEPT-001).
+    binding: String,
+}
+
+/// Write the yes of each of `unsaved` whose server is among `started` to `mcp-approved`, so the
+/// next session does not ask about it, and no other (PLUGIN-7, SERVERS-27): a replacement whose
+/// handshake failed or ran out of time, or whose plugin changed while the question waited, was not
+/// reached on that yes, and the next start asks about it again.
+///
+/// The file is read again here and the approvals are added to what it holds now, so an approval
+/// another session saved meanwhile stays, and nothing is removed from it. A yes is written only for
+/// a server whose plugin's record still holds the binding the yes was given for: removing the
+/// plugin withdrew its approvals, and what completes afterwards does not write one back. Nothing is
+/// read out of the plugin: the comparison is between aliases this start settled and aliases that
+/// started, and between two bindings the driver made at an install.
+fn keep_approvals_of_started(
+    unsaved: &[Unsaved],
+    started: &[crate::mcp::Reached],
+    home: &Home,
+    notes: &mut Vec<String>,
+) {
+    let aliases: Vec<&str> = started.iter().map(crate::mcp::Reached::alias).collect();
+    keep_approvals(unsaved, &aliases, home, notes);
+}
+
+/// [`keep_approvals_of_started`] for the aliases `started`.
+fn keep_approvals(unsaved: &[Unsaved], started: &[&str], home: &Home, notes: &mut Vec<String>) {
+    keep_approvals_between(unsaved, started, home, notes, &mut || {});
+}
+
+/// [`keep_approvals`], calling `between` after the plugins' records were checked and before the file
+/// is read, so a test can run a removal there (SERVERS-27, PLUGIN-7).
+///
+/// The check of each record, the read of the file, the merge and the write are one step under the
+/// lock that removal and an update hold from their withdrawal to the change of the record
+/// ([`crate::plugins::lock_records`]). A removal is therefore either finished before the check, and
+/// the check refuses the yes, or starts after the write, and its withdrawal takes the line written.
+fn keep_approvals_between(
+    unsaved: &[Unsaved],
+    started: &[&str],
+    home: &Home,
+    notes: &mut Vec<String>,
+    between: &mut dyn FnMut(),
+) {
+    let Some(directory) = home.directory.as_deref() else {
+        return;
+    };
+    let path = mcp::approvals_file(directory);
+    let held: Vec<&Unsaved> = unsaved
+        .iter()
+        .filter(|held| started.contains(&held.alias.as_str()))
+        .collect();
+    if held.is_empty() {
+        return;
+    }
+    let not_kept = |held: Vec<&Unsaved>, error: &std::io::Error, notes: &mut Vec<String>| {
+        for held in held {
+            notes.push(t!(
+                servers_not_kept,
+                alias = held.alias.as_str(),
+                reason = t!(
+                    mcp_not_written,
+                    path = crate::confirm::shown_path(&path),
+                    error = error.to_string()
+                )
+            ));
+        }
+    };
+    let _ordered = match crate::plugins::lock_records(directory) {
+        Ok(lock) => lock,
+        Err(error) => return not_kept(held, &error, notes),
+    };
+    let kept: Vec<&Unsaved> = held
+        .into_iter()
+        .filter(|held| !plugin_servers::replaced_since(directory, &held.plugin, &held.binding))
+        .collect();
+    between();
+    if kept.is_empty() {
+        return;
+    }
+    let mut approvals = Approvals::read(directory);
+    for held in &kept {
+        approvals.approve_plugin(&held.plugin, &held.named, held.digest);
+    }
+    if let Err(error) = crate::home::replace(&path, approvals.to_text()) {
+        not_kept(kept, &error, notes);
+    }
 }
 
 /// The planned servers a plugin carries are kept only while the plugin is enabled and its directory,
@@ -470,20 +790,40 @@ fn still_matching_their_plugin(
 }
 
 /// Each server a plugin carries is held as that plugin's, so a turn hashes the plugin's directory
-/// again before it offers the server and before a call reaches it (PLUGIN-7).
+/// again before it offers the server and before a call reaches it (PLUGIN-7), and bound to the tree
+/// digest `carried` read it at, which the approval was over (PLUGIN-9): a record that holds another
+/// digest later, as after an accepted update, stops the server in this session.
+///
+/// A server of a plugin with no tree digest among those `carried` read is dropped with the note for a
+/// plugin that no longer matches its record, since there is no digest to hold it to. `from_plugins`
+/// is built from `carried`, so this is not reached today; it keeps a later change from leaving such
+/// a server reachable with no digest bound to it.
 fn held_as_their_plugins(
     started: Vec<crate::mcp::Reached>,
     from_plugins: &[(String, String)],
+    carried: &PluginServers,
+    notes: &mut Vec<String>,
 ) -> Vec<crate::mcp::Reached> {
     started
         .into_iter()
-        .map(|server| {
-            match from_plugins
+        .filter_map(|server| {
+            let Some((_, plugin)) = from_plugins
                 .iter()
                 .find(|(alias, _)| alias == server.alias())
-            {
-                Some((_, plugin)) => server.of_plugin(plugin),
-                None => server,
+            else {
+                return Some(server);
+            };
+            let tree = carried
+                .servers()
+                .iter()
+                .find(|read| read.alias == server.alias())
+                .map(plugin_servers::Server::binding);
+            match tree {
+                Some(tree) => Some(server.of_plugin(plugin, tree)),
+                None => {
+                    notes.push(stopped_note(Stop::Changed, server.alias(), plugin));
+                    None
+                }
             }
         })
         .collect()
@@ -650,6 +990,9 @@ enum Plan {
         apply_arguments: bravebot_config::mcp::ApplyArguments,
         /// The tools its declaration marks plan-covered in an `apply` step.
         covered_tools: bravebot_config::mcp::CoveredTools,
+        /// The senders whose events its declaration lets it hand over (SERVERS-29). A server in an
+        /// OpenShell sandbox has no such field in its plan: no event reaches this process from one.
+        event_senders: Vec<String>,
     },
     /// A local server that runs in an NVIDIA OpenShell sandbox, offered to manifest runs only.
     OpenShell {
@@ -729,7 +1072,7 @@ fn settle<A: Asker + ?Sized>(
         asker,
         environment,
         prelude,
-        (&PluginServers::default(), &mut Vec::new()),
+        (&PluginServers::default(), &mut Vec::new(), &mut Vec::new()),
         notes,
     )
 }
@@ -753,7 +1096,11 @@ fn settle_with<A: Asker + ?Sized>(
     asker: &mut A,
     environment: &dyn Fn(&str) -> Option<OsString>,
     prelude: Option<Prelude>,
-    plugins: (&PluginServers, &mut Vec<(String, String)>),
+    plugins: (
+        &PluginServers,
+        &mut Vec<(String, String)>,
+        &mut Vec<Unsaved>,
+    ),
     notes: &mut Vec<String>,
 ) -> Vec<(String, Plan)> {
     if requested.is_empty() {
@@ -785,7 +1132,7 @@ fn settle_with<A: Asker + ?Sized>(
     };
     let mut approvals = Approvals::read(directory);
     let mut projects = Projects::read(directory);
-    let (carried, taken) = plugins;
+    let (carried, taken, unsaved) = plugins;
 
     let mut plans = Vec::new();
     for (file, alias) in requested {
@@ -798,6 +1145,7 @@ fn settle_with<A: Asker + ?Sized>(
             asking,
             environment,
             prelude,
+            unsaved: &mut *unsaved,
         };
         match declarations.get(alias) {
             None => {
@@ -994,6 +1342,8 @@ struct PluginWays<'a> {
     asking: Asking,
     environment: &'a dyn Fn(&str) -> Option<OsString>,
     prelude: Option<Prelude>,
+    /// Where a yes to a plugin's server waits until the server has started.
+    unsaved: &'a mut Vec<Unsaved>,
 }
 
 /// The note for a plugin's server that is not started because its plugin is turned off or no longer
@@ -1011,6 +1361,12 @@ pub fn stopped_note(stop: Stop, alias: &str, plugin: &str) -> String {
         .to_string(),
         Stop::Changed => t!(
             servers_plugin_changed,
+            alias = shown(alias),
+            plugin = plugin
+        )
+        .to_string(),
+        Stop::Updated => t!(
+            servers_plugin_updated,
             alias = shown(alias),
             plugin = plugin
         )
@@ -1306,19 +1662,16 @@ fn settle_plugin<A: Asker + ?Sized>(
         notes.push(t!(servers_for_this_session_only, alias = alias));
         return Some(plan);
     }
+    // Held in this start's own view of the approvals, and written to the file only once the server
+    // has started (`keep_approvals_of_started`).
     approvals.approve_plugin(plugin, &server.named, digest);
-    let path = mcp::approvals_file(ways.directory);
-    if let Err(error) = crate::home::replace(&path, approvals.to_text()) {
-        notes.push(t!(
-            servers_not_kept,
-            alias = alias,
-            reason = t!(
-                mcp_not_written,
-                path = crate::confirm::shown_path(&path),
-                error = error.to_string()
-            )
-        ));
-    }
+    ways.unsaved.push(Unsaved {
+        alias: alias.to_string(),
+        plugin: plugin.to_string(),
+        named: server.named.clone(),
+        digest,
+        binding: server.binding().to_string(),
+    });
     if answer == Answer::Project {
         let recorded = projects.add(ways.project)
             && crate::home::replace(&mcp::projects_file(ways.directory), projects.to_text())
@@ -1563,8 +1916,17 @@ pub fn shared_with_openshell(declaration: &Declaration) -> Result<(), String> {
             env,
             reads,
             directory,
+            event_senders,
             ..
-        } => shares_nothing(variables, env, reads, directory.as_deref()),
+        } => {
+            shares_nothing(variables, env, reads, directory.as_deref())?;
+            // No event reaches this process from a server in a sandbox (SERVERS-29), so a list of
+            // senders for one would be a promise nothing keeps.
+            match event_senders.is_empty() {
+                true => Ok(()),
+                false => Err(t!(servers_openshell_no_events).to_string()),
+            }
+        }
         _ => Ok(()),
     }
 }
@@ -1599,6 +1961,9 @@ fn planned_in_openshell(declaration: &Declaration, image: &str) -> Result<Plan, 
         return Err(problem(&mcp::Problem::Remote("backend")));
     };
     shares_nothing(variables, env, reads, directory.as_deref())?;
+    if !declaration.event_senders().is_empty() {
+        return Err(t!(servers_openshell_no_events).to_string());
+    }
     // An approval covers the reference as written, so one that names no digest, a tag or a path
     // whose contents can change, would cover whatever it names later. Only `mcp add` pins one.
     if !crate::images::Reference::parse(image).is_some_and(|reference| reference.digest.is_some()) {
@@ -1662,6 +2027,32 @@ fn openshell_hosts(
         .collect()
 }
 
+/// The headers an HTTP declaration sends, read from this process's environment: the bearer token
+/// first, then each named header whose variable is set.
+fn http_headers(
+    bearer_env: Option<&str>,
+    env_http_headers: &std::collections::BTreeMap<String, String>,
+    environment: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut headers = Vec::new();
+    let bearer = bearer_env.and_then(|var| environment(var).map(|token| (var, token)));
+    if let Some((var, token)) = bearer {
+        let token_str = token
+            .to_str()
+            .ok_or_else(|| problem(&Problem::Value(var.to_string())))?;
+        headers.push(("Authorization".to_string(), format!("Bearer {token_str}")));
+    }
+    for (header, var) in env_http_headers {
+        if let Some(val) = environment(var) {
+            let val_str = val
+                .to_str()
+                .ok_or_else(|| problem(&Problem::Value(var.clone())))?;
+            headers.push((header.clone(), val_str.to_string()));
+        }
+    }
+    Ok(headers)
+}
+
 /// What a declaration starts, read against this process's environment for the variables it names
 /// and with the value it stores for each of the others.
 ///
@@ -1685,24 +2076,7 @@ fn planned(
             exclude_tools,
             ask_every_call,
         } => {
-            let mut headers = Vec::new();
-            let bearer = bearer_env
-                .as_ref()
-                .and_then(|var| environment(var).map(|token| (var, token)));
-            if let Some((var, token)) = bearer {
-                let token_str = token
-                    .to_str()
-                    .ok_or_else(|| problem(&Problem::Value(var.clone())))?;
-                headers.push(("Authorization".to_string(), format!("Bearer {token_str}")));
-            }
-            for (header, var) in env_http_headers {
-                if let Some(val) = environment(var) {
-                    let val_str = val
-                        .to_str()
-                        .ok_or_else(|| problem(&Problem::Value(var.clone())))?;
-                    headers.push((header.clone(), val_str.to_string()));
-                }
-            }
+            let headers = http_headers(bearer_env.as_deref(), env_http_headers, environment)?;
             return Ok(Plan::Http {
                 url: url.clone(),
                 headers,
@@ -1773,6 +2147,7 @@ fn planned(
         choice_arguments: declaration.choice_arguments().clone(),
         apply_arguments: declaration.apply_arguments().clone(),
         covered_tools: declaration.covered_tools().clone(),
+        event_senders: declaration.event_senders().to_vec(),
     })
 }
 
@@ -2274,6 +2649,11 @@ impl<R: BufRead, W: Write> Asker for Person<R, W> {
         self.present
     }
 
+    /// The terminal draws the form wherever somebody is at it.
+    fn can_put_a_form(&self) -> bool {
+        self.present
+    }
+
     /// Draw the question and read the answer. Anything but 1 or 2, and the end of the input, is 3.
     fn ask_to_start(&mut self, question: &Question<'_>) -> Answer {
         say(self, "");
@@ -2383,19 +2763,7 @@ pub fn drawn(alias: &str, declaration: &Declaration, digest: &str) -> Vec<String
             t!(mcp_directory, path = shown(directory))
         ));
     }
-    let mut header_items: Vec<String> = Vec::new();
-    if let Some(bearer) = declaration.bearer_env() {
-        header_items.push(format!("Authorization: Bearer ${bearer}"));
-    }
-    for (header, var) in declaration.env_http_headers() {
-        header_items.push(format!("{header}: ${var}"));
-    }
-    if !header_items.is_empty() {
-        lines.push(format!(
-            "{indent}{}",
-            t!(mcp_headers, headers = header_items.join(", "))
-        ));
-    }
+    lines.extend(headers_line(declaration).map(|line| format!("{indent}{line}")));
     let timeouts = declaration.timeouts();
     if !timeouts.is_default() {
         lines.push(format!(
@@ -2443,8 +2811,22 @@ pub fn drawn(alias: &str, declaration: &Declaration, digest: &str) -> Vec<String
     lines.extend(choices_line(declaration).map(|line| format!("{indent}{line}")));
     lines.extend(applies_line(declaration).map(|line| format!("{indent}{line}")));
     lines.extend(covered_line(declaration).map(|line| format!("{indent}{line}")));
+    lines.extend(event_senders_line(declaration).map(|line| format!("{indent}{line}")));
     lines.push(format!("{indent}{}", t!(mcp_digest, digest = digest)));
     lines
+}
+
+/// The line that names the headers an HTTP declaration sends, each as the variable it reads, or
+/// nothing where it sends none.
+fn headers_line(declaration: &Declaration) -> Option<String> {
+    let mut header_items: Vec<String> = Vec::new();
+    if let Some(bearer) = declaration.bearer_env() {
+        header_items.push(format!("Authorization: Bearer ${bearer}"));
+    }
+    for (header, var) in declaration.env_http_headers() {
+        header_items.push(format!("{header}: ${var}"));
+    }
+    (!header_items.is_empty()).then(|| t!(mcp_headers, headers = header_items.join(", ")))
 }
 
 /// The line that says which arguments of a server's tools take a choice, each as `tool:argument`
@@ -2488,6 +2870,18 @@ pub fn covered_line(declaration: &Declaration) -> Option<String> {
     (!named.is_empty()).then(|| t!(mcp_declaration_covered_tools, named = named.join(", ")))
 }
 
+/// The senders whose events a declaration lets the server hand over, or nothing where it lists
+/// none (SERVERS-29). Shown in the question a person approves under, since an approval of the
+/// server is an approval of what it may leave waiting for a session.
+pub fn event_senders_line(declaration: &Declaration) -> Option<String> {
+    let named: Vec<String> = declaration
+        .event_senders()
+        .iter()
+        .map(|sender| shown(sender))
+        .collect();
+    (!named.is_empty()).then(|| t!(mcp_declaration_event_senders, senders = named.join(", ")))
+}
+
 /// The margin the lines under a declaration's first one start at.
 pub fn indent(alias: &str) -> String {
     " ".repeat(2 + shown(alias).chars().count() + 3)
@@ -2528,6 +2922,7 @@ pub fn problem(found: &Problem) -> String {
         Problem::Apply => t!(mcp_problem_apply).to_string(),
         Problem::ApplyWhileAsking => t!(mcp_problem_apply_while_asking).to_string(),
         Problem::PlanCovers => t!(mcp_problem_plan_covers).to_string(),
+        Problem::EventSenders => t!(mcp_problem_event_senders).to_string(),
     }
 }
 
@@ -3306,9 +3701,27 @@ fn start(
     notes: &mut Vec<String>,
     hops: &mut Vec<Hop>,
 ) -> Vec<crate::mcp::Reached> {
+    start_offering(plans, home, diagnostics, notes, hops, false)
+}
+
+/// [`start`], telling each local server it may ask the person for input where `elicitation` is set
+/// (MCP-4, SERVERS-28).
+///
+/// Set by the one caller that knows a prompt can be put, [`reach`], from the same decision that
+/// approved the servers it starts, and it reaches only a server started on this machine under
+/// confinement: a remote one is never told, and nor is one in an OpenShell sandbox, which a manifest
+/// run calls and a manifest run cannot ask.
+fn start_offering(
+    plans: Vec<(String, Plan)>,
+    home: &Home,
+    diagnostics: Stream,
+    notes: &mut Vec<String>,
+    hops: &mut Vec<Hop>,
+    elicitation: bool,
+) -> Vec<crate::mcp::Reached> {
     let network = bravebot_config::run_network();
     let hosts = bravebot_config::sandbox_network::settled().map(|settled| &settled.hosts);
-    start_under(
+    start_under_offering(
         None,
         (network, hosts),
         plans,
@@ -3316,6 +3729,7 @@ fn start(
         diagnostics,
         notes,
         hops,
+        elicitation,
     )
 }
 
@@ -3334,6 +3748,7 @@ fn start(
 ///
 /// `session` is the network setting and host list the session settled, which each local server is
 /// held to as a stage is (SANDBOX-20, SANDBOX-24).
+#[cfg(all(test, unix))]
 fn start_under(
     granting: Option<Capabilities>,
     session: (bravebot_sandbox::network::Network, Option<&Hosts>),
@@ -3342,6 +3757,33 @@ fn start_under(
     diagnostics: Stream,
     notes: &mut Vec<String>,
     hops: &mut Vec<Hop>,
+) -> Vec<crate::mcp::Reached> {
+    start_under_offering(
+        granting,
+        session,
+        plans,
+        home,
+        diagnostics,
+        notes,
+        hops,
+        false,
+    )
+}
+
+/// [`start_under`], with the opt-in [`start_offering`] describes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "start_under's, with the one opt-in the only caller that can put a prompt sets"
+)]
+fn start_under_offering(
+    granting: Option<Capabilities>,
+    session: (bravebot_sandbox::network::Network, Option<&Hosts>),
+    plans: Vec<(String, Plan)>,
+    home: &Home,
+    diagnostics: Stream,
+    notes: &mut Vec<String>,
+    hops: &mut Vec<Hop>,
+    elicitation: bool,
 ) -> Vec<crate::mcp::Reached> {
     if plans.is_empty() {
         return Vec::new();
@@ -3375,6 +3817,7 @@ fn start_under(
                 choice_arguments,
                 apply_arguments,
                 covered_tools,
+                event_senders,
             } => {
                 reads.retain(|file| state.as_ref().is_none_or(|state| !file.starts_with(state)));
                 let launched = launch_stdio(
@@ -3414,6 +3857,8 @@ fn start_under(
                         timeouts,
                         &tools,
                         &exclude_tools,
+                        elicitation,
+                        event_senders,
                     )
                     .map(|reached| match throwaway {
                         Some(throwaway) => reached.holding(throwaway),
@@ -3485,6 +3930,10 @@ fn start_under(
                                 timeouts,
                                 &tools,
                                 &exclude_tools,
+                                false,
+                                // Nothing an OpenShell server writes between requests is read for
+                                // an event, so its declaration's senders are not passed on.
+                                Vec::new(),
                             )
                             .map(|reached| {
                                 reached
@@ -3738,7 +4187,12 @@ fn wait_for(alias: &str, timeouts: Timeouts) -> (String, Instant, u64) {
 /// A local server's handshake, and then its list, each within the startup bound it was given.
 ///
 /// A request that is not answered in time stops the process. Once the handshake is done the server
-/// is held to its call bound instead.
+/// is held to its call bound instead. `elicitation` tells the server it may ask the person for input
+/// (MCP-4) and is set from the decision that approved and started it, never from the server.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the handshake's own bounds and filters, what it offers the server, and the senders its declaration lists; it has two callers"
+)]
 fn handshake_local(
     mut server: StdioServer,
     declared: Digest,
@@ -3746,9 +4200,14 @@ fn handshake_local(
     timeouts: Timeouts,
     tools: &[String],
     exclude_tools: &[String],
+    elicitation: bool,
+    event_senders: Vec<String>,
 ) -> McpResult<crate::mcp::Reached> {
     server.set_bound(timeouts.startup());
-    server.initialize("bravebot", env!("CARGO_PKG_VERSION"))?;
+    server.initialize_offering("bravebot", env!("CARGO_PKG_VERSION"), elicitation)?;
+    // Listened for from here on and not before: nothing the server wrote during its handshake is an
+    // event (SERVERS-29).
+    server.set_event_senders(event_senders);
     let alias = server.name().to_string();
     let listing =
         bravebot_mcp::listed_or_none(&alias, server.list_tools())?.filtered(tools, exclude_tools);
@@ -4198,6 +4657,7 @@ mod tests {
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -4292,6 +4752,7 @@ mod tests {
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -4541,6 +5002,22 @@ mod tests {
             assert_eq!(settled.notes, vec![reason.to_string()], "{asking:?}");
             assert!(settled.screen.is_empty(), "{asking:?}: {}", settled.screen);
             assert!(!mcp::approvals_file(&home).exists(), "{asking:?}");
+        }
+    }
+
+    /// SERVERS-28: the terminal's asker offers a server a form only where somebody is at it, which is
+    /// what the handshake of a server started through it says. Rejects: a body that is always `true`,
+    /// which tells a server it may ask where nobody could answer, and one that is always `false`,
+    /// which never lets a terminal session offer a form.
+    #[test]
+    fn a_person_at_the_terminal_offers_a_form_only_where_somebody_is_present() {
+        for present in [true, false] {
+            let person = Person {
+                answers: "".as_bytes(),
+                screen: Vec::new(),
+                present,
+            };
+            assert_eq!(person.can_put_a_form(), present, "present: {present}");
         }
     }
 
@@ -5545,6 +6022,7 @@ mod tests {
                 choice_arguments: ChoiceArguments::new(),
                 apply_arguments: Default::default(),
                 covered_tools: Default::default(),
+                event_senders: Vec::new(),
             };
             let mut notes = Vec::new();
             start_under(
@@ -7298,6 +7776,7 @@ mod tests {
     /// cannot name were taken out, and with the rows the declaration made.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     fn a_started_servers_view_is_the_policy_it_was_launched_with() {
         let root = scratch("cli-servers-launch-view")
             .canonicalize()
@@ -7345,6 +7824,7 @@ mod tests {
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let granting = Capabilities {
             network_denial_enforced: true,
@@ -8163,6 +8643,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         Some(start(
             vec![("weather".to_string(), plan)],
@@ -8328,6 +8809,7 @@ while {answering}"#
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -9575,6 +10057,7 @@ while {answering}"#
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -9671,6 +10154,7 @@ while {answering}"#
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -9759,6 +10243,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let home = Home {
             directory: Some(state),
@@ -9858,18 +10343,20 @@ done
     /// answers `initialize` at once and never answers `tools/list` is left out at the startup
     /// bound, with the request named.
     ///
-    /// A wrong implementation switches to the call bound, 120 seconds here, after `initialize`.
-    /// The handshake is then given up on at three times the startup bound and five seconds, 14
-    /// seconds for the 3 seconds given here, and the note says only that the handshake was too
-    /// slow. The startup bound leaves `initialize` a wide margin under load, and the elapsed
-    /// ceiling of 10 seconds is between the 3 seconds `tools/list` is held to and the 14 seconds
-    /// of that give-up.
+    /// A wrong implementation switches to the call bound, 120 seconds here, after `initialize`,
+    /// and keeps the server when `tools/list` answers at 30 seconds, or gives up on the handshake
+    /// as a whole at three times the startup bound and five seconds, 35 seconds for the 10 given
+    /// here, with a note that says only that the handshake was too slow. `initialize` is held to
+    /// the same startup bound, and on a loaded machine starting the sandboxed shell and answering
+    /// takes seconds, so the bound leaves it a wide margin. The elapsed ceiling of 25 seconds is
+    /// above the 10 seconds `tools/list` is held to, with 15 seconds of delay to spare, and below
+    /// the 30 seconds at which a wrong implementation reads its answer.
     #[cfg(unix)]
     #[test]
     fn a_server_not_answering_tools_list_within_its_startup_bound_is_left_out_at_that_bound() {
         let root = scratch("cli-servers-startup-bound-tools-list");
         let mut notes = Vec::new();
-        let timeouts = Timeouts::new(Some(3), None).expect("timeouts");
+        let timeouts = Timeouts::new(Some(10), None).expect("timeouts");
 
         let started = std::time::Instant::now();
         let Some(reached) =
@@ -9880,7 +10367,7 @@ done
 
         assert!(reached.is_empty(), "a server that never listed was kept");
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(25),
             "tools/list was waited on past the startup bound: {:?}",
             started.elapsed()
         );
@@ -9892,7 +10379,7 @@ done
             panic!("notes were {notes:?}");
         };
         assert!(
-            note.contains("weather") && note.contains("tools/list timed out after 3 seconds"),
+            note.contains("weather") && note.contains("tools/list timed out after 10 seconds"),
             "{note}"
         );
     }
@@ -9901,15 +10388,18 @@ done
     /// answers `initialize` and `tools/list` and never answers `prompts/list` is left out at the
     /// startup bound, with the request named.
     ///
-    /// A wrong implementation switches to the call bound once the tools are listed. The startup
-    /// bound is 3 seconds, which leaves `initialize` a wide margin under load, and the elapsed
-    /// ceiling of 10 seconds is below the 14 seconds at which the handshake is given up on.
+    /// A wrong implementation switches to the call bound once the tools are listed, so a server
+    /// that never answers `prompts/list` is kept until it answers at 30 seconds, or the handshake
+    /// is given up on at 35. The startup bound is 10 seconds, which leaves `initialize` and
+    /// `tools/list` a wide margin under load, and the elapsed ceiling of 25 seconds is above the
+    /// 10 seconds `prompts/list` is held to, with 15 seconds of delay to spare, and below the 30
+    /// seconds at which a wrong implementation reads its answer.
     #[cfg(unix)]
     #[test]
     fn a_server_not_answering_prompts_list_within_its_startup_bound_is_left_out_at_that_bound() {
         let root = scratch("cli-servers-startup-bound-prompts-list");
         let mut notes = Vec::new();
-        let timeouts = Timeouts::new(Some(3), None).expect("timeouts");
+        let timeouts = Timeouts::new(Some(10), None).expect("timeouts");
 
         let started = std::time::Instant::now();
         let Some(reached) =
@@ -9920,7 +10410,7 @@ done
 
         assert!(reached.is_empty(), "a server that never listed was kept");
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(25),
             "prompts/list was waited on past the startup bound: {:?}",
             started.elapsed()
         );
@@ -9932,7 +10422,7 @@ done
             panic!("notes were {notes:?}");
         };
         assert!(
-            note.contains("weather") && note.contains("prompts/list timed out after 3 seconds"),
+            note.contains("weather") && note.contains("prompts/list timed out after 10 seconds"),
             "{note}"
         );
     }
@@ -10071,6 +10561,11 @@ done
             .call(
                 &mut policy,
                 &bravebot_net::Egress::new(),
+                (
+                    &mut crate::confirm::Unattended,
+                    crate::mcp::Caller::Turn,
+                    &std::cell::RefCell::new(Vec::new()),
+                ),
                 "weather",
                 "lookup",
                 serde_json::json!({}),
@@ -10156,6 +10651,11 @@ done
             .call(
                 &mut policy,
                 &bravebot_net::Egress::new(),
+                (
+                    &mut crate::confirm::Unattended,
+                    crate::mcp::Caller::Turn,
+                    &std::cell::RefCell::new(Vec::new()),
+                ),
                 "weather",
                 "lookup",
                 serde_json::json!({}),
@@ -10217,6 +10717,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
         let started = start(
@@ -10338,6 +10839,43 @@ done
         };
         assert_eq!(apply_arguments, applies);
         assert_eq!(covered_tools, covered);
+    }
+
+    /// SERVERS-29, I2, D2: the senders a declaration lists reach the plan a local server is
+    /// started from, and a declaration for a server in an OpenShell sandbox that lists any is
+    /// refused before anything starts, since no event reaches a session from one.
+    ///
+    /// The regressions it rejects are a plan that drops the list (the server is then never listened
+    /// to) and a sandboxed server accepted with a list nothing will keep.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_senders_a_declaration_lists_reach_its_plan_and_a_sandboxed_server_may_list_none() {
+        let listing = Declaration::stdio(vec!["/bin/sh".to_string()], Vec::new(), None)
+            .expect("a declaration")
+            .handing_over_events_from(vec!["alice".to_string(), "bob".to_string()])
+            .expect("senders");
+        let environment = |name: &str| match name {
+            "PATH" => Some(OsString::from("/usr/bin:/bin")),
+            _ => None,
+        };
+        let Ok(Plan::Stdio { event_senders, .. }) = planned(&listing, &environment) else {
+            panic!("a local declaration was not planned as a local server");
+        };
+        assert_eq!(event_senders, ["alice", "bob"]);
+
+        let sandboxed = in_openshell(&["server"])
+            .handing_over_events_from(vec!["alice".to_string()])
+            .expect("senders");
+        let refused = t!(servers_openshell_no_events).to_string();
+        assert_eq!(shared_with_openshell(&sandboxed), Err(refused.clone()));
+        assert_eq!(
+            planned(&sandboxed, &|_| None).err(),
+            Some(refused),
+            "a plan was made for a sandboxed server that lists senders"
+        );
+        assert_eq!(shared_with_openshell(&in_openshell(&["server"])), Ok(()));
     }
 
     /// Nothing of this machine's environment or files is passed into a sandbox yet, so a
@@ -10708,6 +11246,7 @@ for line in sys.stdin:
                 choice_arguments: ChoiceArguments::new(),
                 apply_arguments: Default::default(),
                 covered_tools: Default::default(),
+                event_senders: Vec::new(),
             };
             let mut notes = Vec::new();
             let started = start(
@@ -10762,6 +11301,7 @@ for line in sys.stdin:
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -10854,6 +11394,7 @@ for line in sys.stdin:
                 choice_arguments: choices,
                 apply_arguments: Default::default(),
                 covered_tools: Default::default(),
+                event_senders: Vec::new(),
             };
             let mut notes = Vec::new();
             let started = start(
@@ -11239,6 +11780,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
         let started = start(
@@ -11510,6 +12052,7 @@ done
                     choice_arguments: ChoiceArguments::new(),
                     apply_arguments: Default::default(),
                     covered_tools: Default::default(),
+                    event_senders: Vec::new(),
                 },
             )]
         };
@@ -11580,6 +12123,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let hosts = listing(Some(&["mine.example"]), &[]);
         let mut notes = Vec::new();
@@ -11648,6 +12192,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 

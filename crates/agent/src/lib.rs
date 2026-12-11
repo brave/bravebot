@@ -99,6 +99,7 @@ pub mod rules;
 pub mod sandbox_reason;
 pub mod scratch;
 mod server_calls;
+pub mod server_events;
 pub mod servers;
 pub mod settled;
 pub mod shared;

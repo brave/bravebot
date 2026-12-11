@@ -48,7 +48,7 @@ try {
           ] : []),
         ] } }
       }
-      if (method === 'effort.get') return { ok: { recorded: globalThis.modelTest.effort, inForce: globalThis.modelTest.effort, outranked: false, sessionBegan: globalThis.modelTest.sessionBegan } }
+      if (method === 'effort.get') return { ok: { recorded: globalThis.modelTest.effort, inForce: globalThis.modelTest.projectLevel === undefined ? globalThis.modelTest.effort : globalThis.modelTest.projectLevel, outranked: false, overriddenByProject: globalThis.modelTest.projectLevel !== undefined, sessionBegan: globalThis.modelTest.sessionBegan } }
       if (method === 'effort.set') {
         globalThis.modelTest.effort = params?.level ?? null
         globalThis.modelTest.efforts.push(params?.level ?? null)
@@ -364,6 +364,20 @@ try {
   await kept.waitFor()
   await search.press('Escape')
   await page.locator('.model-popover').waitFor({ state: 'hidden' })
+  // The folder's level decides where it has one, so the notice compares the conversation's starting
+  // level with it and not with the editable global record: both are High here and the folder's is
+  // Low, so the note names High as kept and Low for new conversations.
+  await app.evaluate(() => Object.assign(globalThis.modelTest, { effort: 'high', sessionBegan: 'high', projectLevel: 'low' }))
+  await trigger.click()
+  // The picker keeps the previous report until `effort.get` answers, so the wait is for the text of
+  // this report and not for any note.
+  await kept.filter({ hasText: /began with, High\..*Low applies to new conversations/ }).waitFor()
+  const projectKept = await kept.innerText()
+  assert.match(projectKept, /began with, High\./, 'the note names the level the conversation began with')
+  assert.match(projectKept, /Low applies to new conversations/, 'the note names the folder\'s level for new conversations')
+  await search.press('Escape')
+  await page.locator('.model-popover').waitFor({ state: 'hidden' })
+  await app.evaluate(() => { delete globalThis.modelTest.projectLevel; globalThis.modelTest.effort = null })
   // A report that names no open session, as a bot's does, carries no starting level and no note.
   await app.evaluate(() => { delete globalThis.modelTest.sessionBegan })
   await trigger.click()

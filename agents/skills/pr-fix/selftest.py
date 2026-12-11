@@ -547,10 +547,10 @@ def test_only_a_review_comment_still_waiting_on_a_change_is_shown():
             thread(300, False, True, "src/b.rs", 3, ("ann", "x" * 2000)),
         ]},
         "reviews": {"nodes": [
-            {"author": {"login": "ann"}, "authorAssociation": "MEMBER", "state": "CHANGES_REQUESTED", "body": "split this"},
-            {"author": {"login": "bob"}, "authorAssociation": "MEMBER", "state": "COMMENTED", "body": "first thoughts"},
-            {"author": {"login": "bob"}, "authorAssociation": "MEMBER", "state": "APPROVED", "body": "looks good"},
-            {"author": None, "authorAssociation": "NONE", "state": "COMMENTED", "body": ""},
+            {"databaseId": 900, "author": {"login": "ann"}, "authorAssociation": "MEMBER", "state": "CHANGES_REQUESTED", "body": "split this"},
+            {"databaseId": 901, "author": {"login": "bob"}, "authorAssociation": "MEMBER", "state": "COMMENTED", "body": "first thoughts"},
+            {"databaseId": 902, "author": {"login": "bob"}, "authorAssociation": "MEMBER", "state": "APPROVED", "body": "looks good"},
+            {"databaseId": 903, "author": None, "authorAssociation": "NONE", "state": "COMMENTED", "body": ""},
         ]},
     }}}}
     text = "\n".join(pr_fix.open_comments(data))
@@ -559,6 +559,7 @@ def test_only_a_review_comment_still_waiting_on_a_change_is_shown():
     assert "thread 300 on src/b.rs:3 (outdated" in text and "[cut]" in text, text
     assert "201" not in text, "a thread is answered through the comment that started it, not a later one"
     assert "split this" in text, "the latest review of a reviewer who has not approved since"
+    assert "review 900 (changes requested)" in text, "a review is named by its id, which the same words from a later review do not share"
     assert "first thoughts" not in text and "looks good" not in text, "an approval is not a request"
 
 

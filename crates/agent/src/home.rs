@@ -317,16 +317,7 @@ fn files_in(directory: &Path) -> Vec<PathBuf> {
 
 /// The key of `project` as spelled, with no prefix dropped.
 fn key_of(project: &Path) -> String {
-    use sha2::{Digest as _, Sha256};
-    let mangled: String = project
-        .display()
-        .to_string()
-        .chars()
-        .map(|c| match c {
-            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '_' => c,
-            _ => '-',
-        })
-        .collect();
+    let mangled = mangled_name(project);
 
     // A path of only separators would otherwise name the directory holding the keys itself.
     if mangled.trim_matches('-').is_empty() {
@@ -335,15 +326,54 @@ fn key_of(project: &Path) -> String {
     if mangled.len() <= MOST_KEY_BYTES {
         return mangled;
     }
-    let digest: String = Sha256::digest(project.as_os_str().as_encoded_bytes())
+    with_digest(&mangled, project)
+}
+
+/// The readable, lossy name of `project`: every character that is not a plain path character is a
+/// dash, so the name is one path segment on every platform.
+fn mangled_name(project: &Path) -> String {
+    project
+        .display()
+        .to_string()
+        .chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '_' => c,
+            _ => '-',
+        })
+        .collect()
+}
+
+/// The first [`KEY_DIGEST_BYTES`] bytes of the SHA-256 of the path's own bytes, in hex.
+fn path_digest(project: &Path) -> String {
+    use sha2::{Digest as _, Sha256};
+    Sha256::digest(project.as_os_str().as_encoded_bytes())
         .iter()
         .take(KEY_DIGEST_BYTES)
         .map(|byte| format!("{byte:02x}"))
-        .collect();
+        .collect()
+}
+
+/// `mangled` cut to leave room for a dash and the digest of `project`, followed by both, so the
+/// whole is at most [`MOST_KEY_BYTES`] bytes.
+fn with_digest(mangled: &str, project: &Path) -> String {
+    let digest = path_digest(project);
     // The name is ASCII, so a count of characters is a count of bytes.
     let kept = MOST_KEY_BYTES - 1 - digest.len();
     let prefix: String = mangled.chars().take(kept).collect();
     format!("{prefix}-{digest}")
+}
+
+/// The key of `project` that no other path shares, for a record that is read back by the key alone.
+///
+/// The readable name [`key_for`] starts from, cut where it would pass [`MOST_KEY_BYTES`], and then
+/// a dash and a digest of the path's own bytes, always. [`key_for`] returns a short name as it is,
+/// so `/a/b`, `/a-b` and `/a b` have one key there and three here. The `\\?\` prefix on a drive
+/// path is dropped first, as [`key_for`] drops it, so the resolved and the ordinary spelling of one
+/// Windows directory have one key. A record filed under this key needs no adoption of an earlier
+/// one.
+pub fn exact_key_for(project: &Path) -> String {
+    let plain = bravebot_sandbox::rules::without_verbatim_prefix(project.to_path_buf());
+    with_digest(&mangled_name(&plain), &plain)
 }
 
 /// Whether `path` is a directory by its own name, which a link to one is not.
@@ -673,7 +703,7 @@ fn exclusively(path: &Path) -> std::io::Result<std::fs::File> {
 /// calls in one process differ. `vet::random_name` and `plugin_git::Scratch::under` each hash into
 /// a 64-bit name of 16 hexadecimal digits; a name here is 128 bits, 32 digits, so it is made from
 /// two hashes.
-fn unpredictable() -> u128 {
+pub(crate) fn unpredictable() -> u128 {
     use std::hash::{BuildHasher as _, Hasher as _};
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1177,6 +1207,71 @@ mod tests {
         assert_eq!(
             earlier_key_for(Path::new(r"C:\work")),
             earlier_key_for(Path::new(r"\\?\C:\work")),
+        );
+    }
+
+    /// An exact key ends in the digest of the path, so directories whose names reduce to one
+    /// readable name have a key each. `key_for` joins `/a/b`, `/a-b` and `/a b` into one name, and a
+    /// record filed under that name would be read and cleared by all three.
+    #[test]
+    fn directories_whose_names_reduce_to_one_name_have_three_exact_keys() {
+        let keys: Vec<String> = ["/a/b", "/a-b", "/a b"]
+            .iter()
+            .map(|path| exact_key_for(Path::new(path)))
+            .collect();
+        assert_eq!(
+            key_for(Path::new("/a/b")),
+            key_for(Path::new("/a b")),
+            "the fixture needs names the lossy key joins"
+        );
+        assert_ne!(keys[0], keys[1]);
+        assert_ne!(keys[0], keys[2]);
+        assert_ne!(keys[1], keys[2]);
+        assert!(keys[0].starts_with("-a-b-"), "{}", keys[0]);
+        assert_eq!(keys[0], exact_key_for(Path::new("/a/b")));
+    }
+
+    /// The exact key of a path of any length fits a file name beside its `.jsonl` and temporary
+    /// suffixes, and two long paths that differ only after the kept part have two keys.
+    #[test]
+    fn an_exact_key_fits_a_file_name_and_keeps_long_paths_apart() {
+        let stem = "a".repeat(400);
+        let one = exact_key_for(Path::new(&format!("/{stem}/one")));
+        let two = exact_key_for(Path::new(&format!("/{stem}/two")));
+        assert!(one.len() <= MOST_KEY_BYTES, "{} bytes", one.len());
+        assert!(longest_name_for(&one).len() <= 255);
+        assert_ne!(one, two);
+        let exactly = exact_key_for(Path::new(&format!("/{}", "x".repeat(MOST_KEY_BYTES))));
+        assert!(exactly.len() <= MOST_KEY_BYTES, "{} bytes", exactly.len());
+    }
+
+    /// The exact key of the `\\?\` spelling of a drive path is the key of the ordinary spelling,
+    /// and a network path keeps its prefix, as it does for `key_for`.
+    #[test]
+    fn the_verbatim_and_the_ordinary_spelling_of_a_drive_path_have_one_exact_key() {
+        assert_eq!(
+            exact_key_for(Path::new(r"\\?\C:\work")),
+            exact_key_for(Path::new(r"C:\work"))
+        );
+        assert_ne!(
+            exact_key_for(Path::new(r"\\?\UNC\server\share")),
+            exact_key_for(Path::new(r"UNC\server\share"))
+        );
+    }
+
+    /// The same path has the same exact key every time, and a long one stays the key `key_for`
+    /// gives it, since both cut the name the same way before the digest.
+    #[test]
+    fn an_exact_key_is_stable_and_agrees_with_the_bounded_key_of_a_long_path() {
+        let path = format!("/{}", "x".repeat(300));
+        assert_eq!(
+            exact_key_for(Path::new(&path)),
+            exact_key_for(Path::new(&path))
+        );
+        assert_eq!(
+            exact_key_for(Path::new(&path)),
+            key_for(Path::new(&path)),
+            "a long path has the one cut-and-digested key"
         );
     }
 
