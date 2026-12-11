@@ -1329,7 +1329,8 @@ pub fn pick(config: &Config, recorded: Option<String>) -> Pick {
         | Serving::Unconfigured { .. }
         | Serving::ModelVariableUnset { .. } => None,
     };
-    match sets_aside(answered, || serving(config, &egress, &config.default_model)) {
+    let fallback = config.default_model_now();
+    match sets_aside(answered, || serving(config, &egress, &fallback)) {
         // A refused pick with a refused model under it is not set aside, so this is reached only
         // where something will answer, and the refusal a run would report is BACKEND-39's.
         true => match refused {

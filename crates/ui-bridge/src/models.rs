@@ -267,7 +267,14 @@ fn badges(advertised: &Advertised) -> Vec<&'static str> {
 /// `desktop-model-retrieves` and names no file. The file is the only actionable thing in the other
 /// sentences: nobody using this window can write it.
 pub fn refused(config: &Config, model: Option<&str>) -> Option<String> {
-    let asked = model.unwrap_or(&config.default_model);
+    let resolved;
+    let asked = match model {
+        Some(named) => named,
+        None => {
+            resolved = config.default_model_now();
+            resolved.as_str()
+        }
+    };
     let (file, why) = config.model_refused(asked)?;
     let reason = match why {
         ModelRefusal::NotAllowed => "allows only the models its models.allow names",
@@ -291,7 +298,14 @@ pub fn refused(config: &Config, model: Option<&str>) -> Option<String> {
 /// `None` for the model means the configured one, as for [`refused`]. The sentence is the catalog
 /// message the terminal gives for the same name, and the name is the person's own configuration.
 pub fn unconfigured(config: &Config, model: Option<&str>) -> Option<String> {
-    let asked = config.model_named(model.unwrap_or(&config.default_model));
+    let resolved;
+    let asked = config.model_named(match model {
+        Some(named) => named,
+        None => {
+            resolved = config.default_model_now();
+            resolved.as_str()
+        }
+    });
     let id = config.unconfigured_service(&asked)?;
     Some(bravebot_i18n::t!(
         model_service_unconfigured,

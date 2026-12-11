@@ -436,6 +436,30 @@ mod tests {
         );
     }
 
+    /// BACKEND-77: a gateway whose `baseURL` is an unset `{env:NAME}` is not asked. The roster
+    /// records the refusal, and the server the variable would have named receives nothing.
+    #[test]
+    fn an_unresolved_host_is_not_asked_for_its_models() {
+        let (url, received) = a_server_that_records(listing(&["fine"]));
+        let config = configured(&format!(
+            r#"{{"gw": {{"options": {{"baseURL": "{{env:GATEWAY_HOST_UNSET}}"}}}}}}"#
+        ));
+        let (roster, ()) = ask(&config, everything(), &|| NullSink, || ());
+        let said = format!("{roster:?}");
+        assert!(
+            said.contains("unset")
+                || roster
+                    .entries
+                    .iter()
+                    .any(|entry| matches!(entry, Entry::Asked(_, Err(_)))),
+            "{said}"
+        );
+        assert!(
+            received.try_recv().is_err(),
+            "a roster request was sent to {url}"
+        );
+    }
+
     /// BACKEND-64: the entries come back in the order the configuration lists them, with each kind
     /// of gateway told apart: one that names its models, one whose credential nothing holds, one that
     /// is refused, and one that is asked and answers. A scope that names one gateway leaves the

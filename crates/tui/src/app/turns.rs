@@ -1895,8 +1895,8 @@ impl Line<'_> {
         self.addressed
             .and_then(|addressed| addressed.model.as_deref())
             .or(session.model_of_the_turn())
-            .unwrap_or(&config.default_model)
-            .to_string()
+            .map(str::to_string)
+            .unwrap_or_else(|| config.default_model_now())
     }
 }
 

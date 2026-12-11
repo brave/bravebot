@@ -1999,7 +1999,7 @@ impl Config {
         let written_default = lookup(env_var::DEFAULT_MODEL).filter(|m| !m.trim().is_empty());
         let default_model = match written_default.as_deref() {
             Some(written) if provider::env_reference(written.trim()).is_some() => {
-                written.to_string()
+                written.trim().to_string()
             }
             _ => resolved_model_in(
                 &written_default
@@ -2234,8 +2234,15 @@ impl Config {
         model: Option<&str>,
         advertised: impl FnOnce(&str) -> Option<u64>,
     ) -> bool {
-        let in_force = model.unwrap_or(&self.default_model).to_string();
-        self.adopt_window(advertised(&in_force))
+        let resolved;
+        let in_force = match model {
+            Some(named) => named,
+            None => {
+                resolved = self.default_model_now();
+                resolved.as_str()
+            }
+        };
+        self.adopt_window(advertised(in_force))
     }
 
     /// The gateway serving `model`, and the name to ask it for.
@@ -2365,8 +2372,15 @@ impl Config {
     /// any other model needs nothing from it, and asking would send a stored sign-in's token to
     /// the serving host for a session that never uses the account.
     pub fn runs_on_xai_account(&self, model: Option<&str>) -> bool {
-        self.xai_model(model.unwrap_or(&self.default_model))
-            .is_some()
+        let resolved;
+        let name = match model {
+            Some(named) => named,
+            None => {
+                resolved = self.default_model_now();
+                resolved.as_str()
+            }
+        };
+        self.xai_model(name).is_some()
     }
 
     /// Whether the xAI account may be reached at all, which it may not where a `provider` entry has
@@ -2388,8 +2402,15 @@ impl Config {
     /// any other model needs nothing from it, and asking would send a stored sign-in's token to
     /// the serving host for a session that never uses the account.
     pub fn runs_on_chatgpt_account(&self, model: Option<&str>) -> bool {
-        self.chatgpt_model(model.unwrap_or(&self.default_model))
-            .is_some()
+        let resolved;
+        let name = match model {
+            Some(named) => named,
+            None => {
+                resolved = self.default_model_now();
+                resolved.as_str()
+            }
+        };
+        self.chatgpt_model(name).is_some()
     }
 
     /// The accounts a roster asks for the sake of a turn on `model`, or on the configured default
@@ -2458,7 +2479,14 @@ impl Config {
     /// configuration, so a turn on a model it serves waits on no one. Which service that is comes
     /// from [`Config::serves`], the same order a request is routed in.
     pub fn roster_scope_for_a_turn<'a>(&'a self, model: Option<&str>) -> RosterScope<'a> {
-        let name = model.unwrap_or(self.default_model.as_str());
+        let resolved;
+        let name = match model {
+            Some(named) => named,
+            None => {
+                resolved = self.default_model_now();
+                resolved.as_str()
+            }
+        };
         let nothing = RosterScope {
             accounts: RosterAccounts {
                 chatgpt: false,
@@ -2614,6 +2642,7 @@ impl Config {
             self.providers
                 .iter()
                 .filter(|provider| provider.bedrock.is_none() && provider.names_a_credential())
+                .filter(|provider| provider::env_reference(&provider.base_url).is_none())
                 .map(|provider| Held::GatewayToken {
                     host: provider.host(),
                 }),
@@ -7575,6 +7604,31 @@ mod tests {
         );
         assert!(config.model_variable_unset("a-literal-model").is_none());
         assert!(config.model_variable_unset("").is_none());
+
+        // A whole-value `{env:NAME}` in `BRAVEBOT_DEFAULT_MODEL` is kept, and a request reads the
+        // variable. The braces are not the model id.
+        let kept = Config::from_lookup(|name| match name {
+            env_var::DEFAULT_MODEL => Some("{env:CHOSEN_MODEL}".to_string()),
+            other => complete_env(other),
+        })
+        .expect("configured");
+        assert_eq!(kept.default_model, "{env:CHOSEN_MODEL}");
+        assert_eq!(
+            kept.default_model_now(),
+            kept.model_named_in("{env:CHOSEN_MODEL}", |_| None)
+        );
+        let resolved = Config::from_lookup(|name| match name {
+            env_var::DEFAULT_MODEL => Some("  {env:CHOSEN_MODEL}  ".to_string()),
+            "CHOSEN_MODEL" => Some("gateway/chosen".to_string()),
+            other => complete_env(other),
+        })
+        .expect("configured");
+        assert_eq!(resolved.default_model, "{env:CHOSEN_MODEL}");
+        assert_eq!(
+            resolved.model_named_in(&resolved.default_model, |name| (name == "CHOSEN_MODEL")
+                .then(|| "gateway/chosen".to_string())),
+            "gateway/chosen"
+        );
     }
 
     /// What a block with several models guarantees is that the word resolves to one of them, since

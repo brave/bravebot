@@ -1085,7 +1085,14 @@ fn plan<S: Sink, R: Reporter>(
     });
 
     let mut model = String::new();
-    let chosen = task.model.as_deref().unwrap_or(&config.default_model);
+    let resolved;
+    let chosen = match task.model.as_deref() {
+        Some(named) => named,
+        None => {
+            resolved = config.default_model_now();
+            resolved.as_str()
+        }
+    };
 
     // Call one: the goal, in plain words.
     let shape_wire = ask(

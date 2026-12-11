@@ -1299,15 +1299,18 @@ impl Provider {
         // written, as a blank `apiKey` is. Any other value names a credential, even one that is not
         // a path a file can be read from, so that it is refused when a request needs it and never
         // read as the person saying the gateway wants none.
+        // A value holding `{env:` or `{file:` inside a longer string is still a path that was
+        // named. It is not a file that can be read, and dropping it would make the block look like
+        // it named no credential. The request refuses it as a path that is not absolute.
         let key_file = options
             .and_then(|options| string(options.get("keyFile")))
-            .filter(|written| !embedded_substitution(written))
             .map(|written| KeyFile::new(&written));
         let api_key_written = options.and_then(|options| string(options.get("apiKey")));
         let mut value_faults = Vec::new();
         // `options.keyFile` is the file when both are written. The braces are then not a second file.
         let (key_file, api_key) = match (key_file, api_key_written.as_deref()) {
             (Some(file), Some(written)) if file_reference(written).is_some() => (Some(file), None),
+            // The variable is appended below, so it is read before the file. The braces are not a token.
             (Some(file), Some(written)) if env_reference(written).is_some() => (Some(file), None),
             (Some(file), Some(written)) if embedded_substitution(written) => {
                 value_faults.push(ValueField::ApiKey);
@@ -1329,8 +1332,7 @@ impl Provider {
             (None, None) => (None, None),
         };
         let mut env = names(entry.get("env"));
-        if key_file.is_none()
-            && api_key.is_none()
+        if api_key.is_none()
             && let Some(written) = options.and_then(|options| string(options.get("apiKey")))
             && let Some(name) = env_reference(&written)
             && !env.iter().any(|held| held == name)
@@ -2010,6 +2012,11 @@ impl Provider {
     /// into a diagnostic people paste into issues, so the one part of a URL that can be a secret
     /// does not travel with the host.
     pub fn host(&self) -> &str {
+        // A whole-value `{env:NAME}` has no scheme, so this would return the braces. The host a
+        // request uses is `host_in`, which reads the variable.
+        if env_reference(&self.base_url).is_some() {
+            return "";
+        }
         let authority = self
             .base_url
             .split_once("://")
@@ -5673,6 +5680,12 @@ mod tests {
         assert_eq!(source, Some(Source::Variable));
         assert!(matches!(provider.credential(|_| None), Credential::Absent));
         assert!(!format!("{provider:?}").contains("{env:GW_TOKEN}"));
+
+        // The variable is read before the file, so a block that writes both still names it.
+        let both = gateway_with(&[], Some("/tmp/a-key"), Some("{env:GW_TOKEN}"));
+        assert_eq!(both.env, ["GW_TOKEN"]);
+        assert!(both.key_file.is_some());
+        assert_eq!(token(&both.credential(exported)), Some("from-the-variable"));
     }
 
     /// BACKEND-77: a whole-value `{env:NAME}` in `baseURL` is read when a URL is asked for. An
@@ -5704,6 +5717,23 @@ mod tests {
         assert!(provider.completion_url_in(|_| None).is_err());
         assert!(provider.images_generations_url_in(|_| None).is_err());
         assert!(provider.models_url().is_empty() || std::env::var("GATEWAY_HOST").is_ok());
+        assert_eq!(provider.host(), "");
+        assert_eq!(provider.host_in(host), "gateway.example.invalid");
+        assert!(provider.host_in(|_| None).is_empty());
+    }
+
+    /// BACKEND-16: `options.keyFile` that holds `{env:` or `{file:` inside a longer value is still
+    /// a named credential. The request is refused, and a literal `apiKey` is not sent in its place.
+    #[test]
+    fn a_key_file_holding_a_substitution_still_names_a_credential() {
+        let provider = gateway_with(&[], Some("{env:HOME}/key"), Some("stale-api-key"));
+        assert!(provider.names_a_credential());
+        assert!(provider.key_file.is_some());
+        assert!(matches!(
+            provider.credential(|_| None),
+            Credential::KeyFileUnusable(_)
+        ));
+        assert!(!format!("{provider:?}").contains("stale-api-key"));
     }
 
     /// BACKEND-77: `{env:` or `{file:` inside a longer `apiKey` or `baseURL` is refused when the

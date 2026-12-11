@@ -2407,11 +2407,40 @@ mod tests {
         let refusal = invalid
             .err()
             .expect("a header value that is not text must be refused, not dropped");
+
+        let unset_host = serde_json::json!({
+            "imageModel": "openai/gpt-image-1",
+            "provider": {
+                "openai": {
+                    "options": {
+                        "baseURL": "{env:GATEWAY_HOST_UNSET}",
+                        "apiKey": "k"
+                    },
+                    "models": { "gpt-image-1": {} }
+                }
+            }
+        })
+        .to_string();
+        let mut config = config_with_openai_stub("http://127.0.0.1:9/v1", Some("k"));
+        config.providers = Settings::parse(&unset_host).providers().to_vec();
+        let refused = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |_| {
+            Err(std::env::VarError::NotPresent)
+        });
+        let Err(problem) = refused else {
+            panic!("an unset host was an endpoint");
+        };
+        assert!(
+            problem.note.contains("host variable") && !problem.note.contains("GATEWAY_HOST_UNSET"),
+            "{}",
+            problem.note
+        );
         assert!(refusal.note.contains("not text"), "{}", refusal.note);
 
-        let unset = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |_| {
-            Err(std::env::VarError::NotPresent)
-        })
+        let unset = resolve_image_endpoint_with(
+            &config_with_openai_stub("http://127.0.0.1:9/v1", Some("k")),
+            "openai/gpt-image-1",
+            |_| Err(std::env::VarError::NotPresent),
+        )
         .ok()
         .expect("an unset variable only omits the header");
         assert!(unset.extra_headers.is_empty());
@@ -2420,13 +2449,17 @@ mod tests {
         // bytes are. A header value carries ASCII only, so the provider omits it as it omits any
         // non-ASCII value: the refusal tells the invalid bytes from their lossy lookalike, and the
         // lookalike is never sent as if it were the value.
-        let lookalike = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |name| {
-            if name == "GW_ROUTE" {
-                Ok("f\u{fffd}o".to_string())
-            } else {
-                Err(std::env::VarError::NotPresent)
-            }
-        })
+        let lookalike = resolve_image_endpoint_with(
+            &config_with_openai_stub("http://127.0.0.1:9/v1", Some("k")),
+            "openai/gpt-image-1",
+            |name| {
+                if name == "GW_ROUTE" {
+                    Ok("f\u{fffd}o".to_string())
+                } else {
+                    Err(std::env::VarError::NotPresent)
+                }
+            },
+        )
         .ok()
         .expect("a value that is valid text is not refused as a value that is not text");
         assert!(

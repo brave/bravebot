@@ -10298,7 +10298,14 @@ fn vet_content<S: Sink, C: Confirmer, R: Reporter>(
     // kind of file can neither check it nor be given it, and bypassing with no screening makes no
     // check to refuse it in. The list asked for is the one for the model this turn runs on, which
     // is also the model the check runs on.
-    let model = tools.chat.model.unwrap_or(&tools.chat.config.default_model);
+    let resolved;
+    let model = match tools.chat.model {
+        Some(named) => named,
+        None => {
+            resolved = tools.chat.config.default_model_now();
+            resolved.as_str()
+        }
+    };
     let listed = tools.chat.config.listed_inputs(model);
     if let Err(denial) = policy.before_promoting(&slot, tools.slots, listed) {
         return Produced::problem(format!("refused: {denial}"));

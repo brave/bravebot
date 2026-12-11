@@ -318,7 +318,7 @@ pub fn set_language(session: &mut Session, word: &str) {
 pub(super) fn set_variant(session: &mut Session, config: &Config, word: &str) {
     let model = session
         .model()
-        .map_or_else(|| config.default_model.clone(), str::to_string);
+        .map_or_else(|| config.default_model_now(), str::to_string);
     let note = match config.choose_variant(&model, word) {
         VariantChoice::Drop => {
             session.choose_variant(None);

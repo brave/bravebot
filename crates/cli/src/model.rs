@@ -500,7 +500,7 @@ pub(crate) fn model_for_this_run(named: Option<&str>, config: &Config) -> String
         .into_deciding()
         .into_model(),
     )
-    .unwrap_or_else(|| config.default_model.clone())
+    .unwrap_or_else(|| config.default_model_now())
 }
 
 /// The complaint a run has when one model was asked for and another answered, if it has one.
