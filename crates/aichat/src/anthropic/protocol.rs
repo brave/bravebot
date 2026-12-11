@@ -1332,6 +1332,7 @@ mod tests {
     /// above the five-minute rate, so it is carried apart from the total write and the total is not
     /// changed by it.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_one_hour_share_of_a_write_is_carried_apart_and_the_write_stays_whole() {
         let usage = Usage::from(
             serde_json::from_value::<WireUsage>(json!({
@@ -1355,6 +1356,7 @@ mod tests {
     /// one-hour write, so the write is read as the shorter lifetime. A share past the write is cut to
     /// it, so a hand-edited or wrong figure cannot make the one-hour write exceed the whole.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_missing_or_impossible_one_hour_share_reads_as_none_or_the_whole_write() {
         for (split, expected) in [
             (None, 0),

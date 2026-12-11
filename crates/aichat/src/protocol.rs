@@ -3163,6 +3163,7 @@ mod tests {
     /// A record keeps a one-hour share only where there is one, so a record of a service that splits
     /// nothing reads as it did before the field and one that does keeps what it was told.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_zero_one_hour_share_is_left_out_of_a_record_and_a_stated_one_is_kept() {
         let plain = serde_json::to_value(Cached {
             read_tokens: 5,
