@@ -1552,8 +1552,8 @@ mcp-problem-value = la valeur qu'env donne à { $name } n'est pas un texte qu'un
 mcp-problem-twice =
     { $name } est donnée deux fois : une variable a une valeur, enregistrée ou lue dans votre
     environnement
-mcp-problem-reads = reads n'est pas une liste de chemins absolus
-mcp-problem-directory = le répertoire n'est pas un chemin absolu
+mcp-problem-reads = reads n'est pas une liste de chemins absolus locaux
+mcp-problem-directory = le répertoire n'est pas un chemin absolu local
 mcp-problem-url = l'url n'est pas en http ou en https avec un hôte et, si elle écrit un port, un nombre jusqu'à 65535
 mcp-problem-credentials =
     l'url porte un utilisateur ou un mot de passe, ce qui garderait un identifiant en clair
