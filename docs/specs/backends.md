@@ -1651,7 +1651,7 @@ read as the table says.
 | `run.scrubEnv` | home layer, and the file `--settings` names, whose entries are kept together; a project or local layer's list is ignored and reported by `doctor`, and the rest of that layer's `run` block is read as before |
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
-| `language`, `retentionDays` | home layer alone; any other layer naming one is ignored and reported the same way |
+| `language`, `retentionDays`, `tipOfTheDay` | home layer alone; any other layer naming one is ignored and reported the same way |
 | `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `privateValues` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)), for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)) or for `privateValues` ([CRED-27](credential-protection.md#CRED-27)), and `doctor` says so where it names any of them |
 | `webSearch.keyFile`, `webSearch.env` | home layer, and the file `--settings` names; a project or local layer naming either is ignored and reported, and the rest of that layer's `webSearch` block is read as before ([WEBSEARCH-6](tools/web-search.md#WEBSEARCH-6)) |
 | `limit` | home layer, and the file `--settings` names, decide it as they would any key; a project or local layer may only narrow what they settled on (below) |
@@ -1917,6 +1917,7 @@ with it.
 `verified-by: bravebot_config::settings::a_name_more_than_one_layer_set_reports_the_file_that_won`
 `verified-by: bravebot_config::settings::an_override_reports_the_name_and_the_file_and_never_the_value`
 `verified-by: bravebot_config::lib::the_environment_outranks_the_settings_file`
+`verified-by: bravebot_config::settings::tip_of_the_day_home_layer_cannot_be_overridden_by_a_checkout`
 
 
 <a id="BACKEND-25"></a>

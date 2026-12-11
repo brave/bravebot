@@ -1480,3 +1480,98 @@ fn a_caffeinate_file_that_does_not_say_confirmed_still_explains() {
         }
     });
 }
+
+/// What the opening screen draws for `session`, as one string.
+fn opening_screen(session: &bravebot_tui::state::Session) -> String {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(90, 32))
+        .expect("a test terminal");
+    terminal
+        .draw(|frame| {
+            bravebot_tui::render::draw(frame, session);
+        })
+        .expect("a drawn frame");
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect()
+}
+
+/// INPUT-55: `/config` Tip of the Day on a session that persists writes `tipOfTheDay` to the
+/// person's settings file, says the choice was kept, and the opening screen follows it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn picking_tip_of_the_day_in_config_writes_the_settings_file() {
+    with_temp_home("tip-of-the-day-saved", || {
+        let file = bravebot_config::user_settings_file(&store::directory().expect("a home"));
+
+        let mut session = bravebot_tui::state::Session::new("test").with_stored_history();
+        assert!(session.tip_of_the_day());
+        bravebot_tui::app::config_picked(
+            &mut session,
+            bravebot_tui::config_prompt::Row::TipOfTheDay(false),
+        );
+
+        assert!(!session.tip_of_the_day());
+        assert_eq!(
+            last_note(&session),
+            bravebot_i18n::t!(session_tip_of_the_day_off)
+        );
+        let written = std::fs::read_to_string(&file).expect("a settings file");
+        assert!(
+            written.contains("\"tipOfTheDay\": false"),
+            "settings file does not hold the choice: {written}"
+        );
+        assert!(!opening_screen(&session).contains(bravebot_i18n::t!(opening_tip_of_the_day)));
+    });
+}
+
+/// INPUT-55: when the settings file cannot be replaced, `/config` still applies the choice to this
+/// session, hides or shows the tip on the opening screen to match, and says the choice was not
+/// kept. The failure comes from the file system under `save_tip_of_the_day`, so the error the
+/// production setter returns is the one the handler turns into the note.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn picking_tip_of_the_day_when_the_settings_file_cannot_be_written_applies_to_this_session_only() {
+    with_temp_home("tip-of-the-day-unwritable", || {
+        let file = bravebot_config::user_settings_file(&store::directory().expect("a home"));
+        // A directory where the file belongs: opening it as the settings file fails.
+        std::fs::create_dir_all(&file).expect("a directory in place of the file");
+
+        let mut session = bravebot_tui::state::Session::new("test").with_stored_history();
+        assert!(session.tip_of_the_day());
+        assert!(opening_screen(&session).contains(bravebot_i18n::t!(opening_tip_of_the_day)));
+
+        bravebot_tui::app::config_picked(
+            &mut session,
+            bravebot_tui::config_prompt::Row::TipOfTheDay(false),
+        );
+        assert!(
+            !session.tip_of_the_day(),
+            "the choice was not applied to the session"
+        );
+        assert_eq!(
+            last_note(&session),
+            bravebot_i18n::t!(session_tip_of_the_day_unsaved_off)
+        );
+        let screen = opening_screen(&session);
+        assert!(
+            !screen.contains(bravebot_i18n::t!(opening_tip_of_the_day)),
+            "tip heading still drawn after the choice: {screen}"
+        );
+        assert!(file.is_dir(), "the failed save replaced the file");
+
+        bravebot_tui::app::config_picked(
+            &mut session,
+            bravebot_tui::config_prompt::Row::TipOfTheDay(true),
+        );
+        assert!(session.tip_of_the_day());
+        assert_eq!(
+            last_note(&session),
+            bravebot_i18n::t!(session_tip_of_the_day_unsaved_on)
+        );
+        assert!(opening_screen(&session).contains(bravebot_i18n::t!(opening_tip_of_the_day)));
+    });
+}

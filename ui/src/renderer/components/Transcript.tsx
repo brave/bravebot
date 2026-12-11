@@ -136,6 +136,8 @@ interface Props {
   onSetup: () => void
   /** A one-time note for this window, under the welcome's actions or docked on the composer. */
   notice?: React.ReactNode
+  /** Optional Tip of the Day card shown on the welcome screen. */
+  tipOfTheDay?: React.ReactNode
   /** Show or stop showing the model's thinking in this session (VIEW-34). */
   onThinking: (shown: boolean) => void
   storageKey: string
@@ -346,6 +348,7 @@ export function Transcript({
   onDiagnostics,
   onSetup,
   notice,
+  tipOfTheDay,
   onThinking,
   storageKey,
   onNew,
@@ -424,6 +427,7 @@ export function Transcript({
   const [match, setMatch] = useState(0)
   const [recents, setRecents] = useState<string[]>([])
   const [dismissed, setDismissed] = useState<string | null>(null)
+  useEffect(() => { if (problem === null) setDismissed(null) }, [problem])
   const closeFind = (): void => {
     setSearching(false)
     document.querySelector<HTMLElement>('.transcript-head .find-open')?.focus()
@@ -891,6 +895,7 @@ export function Transcript({
             </div>
             {notice}
             {backendReady === false && <BackendTray onSetup={setup} onCheckBackend={checkBackend} onDiagnostics={diagnostics} />}
+            {tipOfTheDay}
             {!!recents.length && (
               <section className="welcome-recents" aria-labelledby="welcome-recents-title">
                 <h2 id="welcome-recents-title" className="bot-view-title">Recent projects</h2>

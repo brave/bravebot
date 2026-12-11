@@ -1168,6 +1168,34 @@ impl Session {
         }
     }
 
+    /// Whether Tip of the Day is shown on the opening screen (default on).
+    pub fn tip_of_the_day(&self) -> bool {
+        self.tip_of_the_day
+    }
+
+    /// Apply the resolved `tipOfTheDay` setting to this session without writing to disk.
+    pub fn set_tip_of_the_day(&mut self, on: bool) {
+        self.tip_of_the_day = on;
+    }
+
+    /// Record whether the person wants Tip of the Day shown, keeping it for later sessions.
+    ///
+    /// Written through to disk only for a session that persists, the same rule the editing style
+    /// and usage ping follow: a test must not rewrite the developer's own choice. Returns an error
+    /// when persistence fails so the caller can tell the person the change applies only to this
+    /// session.
+    pub fn choose_tip_of_the_day(
+        &mut self,
+        on: bool,
+    ) -> Result<(), bravebot_agent::accounts::TipOfTheDayNotSaved> {
+        self.tip_of_the_day = on;
+        if self.persist {
+            bravebot_agent::accounts::save_tip_of_the_day(on)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Open the info panel where it was left open last time, at the width and with the sections
     /// it was left with.
     ///

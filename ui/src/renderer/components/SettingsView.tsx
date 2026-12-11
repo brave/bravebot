@@ -28,7 +28,7 @@ const PAGES: readonly { id: SettingsPage; label: string; icon: IconName; title: 
  * Unsaved hook edits are asked about before the page is left, the question the dialog used to ask
  * when it was closed.
  */
-export function SettingsView({ page, onPage, onBack, session, chosen, running, onAppearance, onChanged }: {
+export function SettingsView({ page, onPage, onBack, session, chosen, running, onAppearance, onTipOfTheDayChanged, onChanged }: {
   page: SettingsPage
   onPage: (page: SettingsPage) => void
   onBack: () => void
@@ -37,6 +37,7 @@ export function SettingsView({ page, onPage, onBack, session, chosen, running, o
   /** A turn is running in the session shown, which a restart would end. */
   running: boolean
   onAppearance: (appearance: Appearance) => void
+  onTipOfTheDayChanged?: (enabled: boolean) => void
   onChanged: () => void
 }): React.JSX.Element {
   const dirty = useRef(false)
@@ -118,7 +119,7 @@ export function SettingsView({ page, onPage, onBack, session, chosen, running, o
                   ? <Connectors onBack={onInner} />
                 : shown === 'plugins'
                   ? <Plugins />
-                : <GeneralSettings chosen={chosen} running={running} onAppearance={onAppearance} />}
+                : <GeneralSettings chosen={chosen} running={running} onAppearance={onAppearance} onTipOfTheDayChanged={onTipOfTheDayChanged} />}
           </div>
         </div>
       </main>

@@ -174,6 +174,9 @@ pub(crate) const CRASH_REPORTS_KEY: &str = "crashReports";
 /// The top-level key naming the model used by `image_generate`.
 pub(crate) const IMAGE_MODEL_KEY: &str = "imageModel";
 
+/// The key that turns Tip of the Day on or off (default on).
+pub(crate) const TIP_OF_THE_DAY_KEY: &str = "tipOfTheDay";
+
 /// The key that turns the daily usage ping off, which only the person's own settings file is asked.
 ///
 /// Named as a constant for the reason [`CRASH_REPORTS_KEY`] is.
@@ -262,6 +265,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // A checkout's file choosing when the person's own records are deleted is the case this key is
     // read from the home layer alone to prevent.
     (RETENTION_KEY, Entitled::Own),
+    // Tip of the Day is a personal preference shared between the terminal and the desktop window,
+    // so only the person's own home settings file decides it and a checkout's file cannot override
+    // it.
+    (TIP_OF_THE_DAY_KEY, Entitled::Own),
     // An entry makes a directory reachable and puts its description in front of the planner, so a
     // checkout's file cannot write one (REFER-2).
     (REFERENCES_BLOCK, Entitled::OwnOrNamed),
@@ -649,6 +656,7 @@ const READ_KEYS: &[&str] = &[
     "style",
     "summaryModel",
     "terminalTitle",
+    TIP_OF_THE_DAY_KEY,
     "tui",
     "updateCheck",
     USAGE_PING_KEY,
@@ -847,6 +855,8 @@ pub struct Settings {
     defer_mcp_tools_above: Option<u64>,
     /// What the top-level `terminalTitle` key said, if it said a boolean.
     terminal_title: Option<bool>,
+    /// What the top-level `tipOfTheDay` key said, if it said a boolean.
+    tip_of_the_day: Option<bool>,
     /// What the top-level `suggestions` key said, if it said a boolean.
     suggestions: Option<bool>,
     /// What the top-level `updateCheck` key said, if it said a boolean.
@@ -2038,6 +2048,24 @@ impl Settings {
         flag(&document.root, USAGE_PING_KEY)
     }
 
+    /// What the person's own settings file says about Tip of the Day, and nothing else the files
+    /// say.
+    ///
+    /// A boolean and nothing else: a quoted `"false"` is absence and Tip of the Day stays on.
+    pub fn written_tip_of_the_day() -> Option<bool> {
+        Self::tip_of_the_day_in(home())
+    }
+
+    /// As [`Settings::written_tip_of_the_day`], for a named home, so a test needs no ambient one.
+    pub fn written_tip_of_the_day_in(home: Option<PathBuf>) -> Option<bool> {
+        Self::tip_of_the_day_in(home)
+    }
+
+    fn tip_of_the_day_in(home: Option<PathBuf>) -> Option<bool> {
+        let document = read(&user_settings_file(&home?))?;
+        flag(&document.root, TIP_OF_THE_DAY_KEY)
+    }
+
     /// As [`Settings::load`], for a named home, working directory and command line, so a test needs
     /// no ambient ones.
     ///
@@ -2277,6 +2305,7 @@ impl Settings {
         settings.limit = limit_stated(root.get("limit"));
         settings.defer_mcp_tools_above = root.get("deferMcpToolsAbove").and_then(count_stated);
         settings.terminal_title = flag(root, "terminalTitle");
+        settings.tip_of_the_day = flag(root, TIP_OF_THE_DAY_KEY);
         settings.suggestions = flag(root, "suggestions");
         settings.update_check = flag(root, "updateCheck");
         settings.retrieval = retrieval_stated(root);
@@ -2541,6 +2570,14 @@ impl Settings {
     /// somebody who wrote something else.
     pub fn terminal_title(&self) -> Option<bool> {
         self.terminal_title
+    }
+
+    /// Whether the settings in force turn Tip of the Day on or off, if they said.
+    ///
+    /// A boolean and nothing else; callers default `None` to on via
+    /// [`crate::tip_of_the_day::enabled`].
+    pub fn tip_of_the_day(&self) -> Option<bool> {
+        self.tip_of_the_day
     }
 
     /// Whether the settings in force turn follow-up suggestions on, if they said (INPUT-43).
@@ -3058,6 +3095,7 @@ impl Settings {
             && self.limit.is_none()
             && self.defer_mcp_tools_above.is_none()
             && self.terminal_title.is_none()
+            && self.tip_of_the_day.is_none()
             && self.suggestions.is_none()
             && self.update_check.is_none()
             && self.retrieval.is_none()
@@ -3443,6 +3481,7 @@ impl Settings {
                     .then_some("deferMcpToolsAbove"),
             )
             .chain(self.terminal_title.is_some().then_some("terminalTitle"))
+            .chain(self.tip_of_the_day.is_some().then_some(TIP_OF_THE_DAY_KEY))
             .chain(self.suggestions.is_some().then_some("suggestions"))
             .chain(self.update_check.is_some().then_some("updateCheck"))
             .chain(self.retrieval.is_some().then_some("retrieval.enabled"))
@@ -11770,6 +11809,7 @@ mod tests {
         ("retrieval", false, false),
         ("language", true, true),
         ("retentionDays", true, true),
+        (TIP_OF_THE_DAY_KEY, true, true),
         ("references", false, false),
         ("attribution", false, false),
         ("askIdleSeconds", false, false),
@@ -11780,6 +11820,19 @@ mod tests {
         ("webSearch.env", false, false),
         ("privateValues", false, false),
     ];
+
+    /// A checkout's `tipOfTheDay` setting cannot override the person's own home layer, so the
+    /// terminal and desktop window always agree on whether tips are on.
+    #[test]
+    fn tip_of_the_day_home_layer_cannot_be_overridden_by_a_checkout() {
+        let settings = Layers::new("tip-of-the-day-conflict")
+            .global(r#"{"tipOfTheDay": false}"#)
+            .project(r#"{"tipOfTheDay": true}"#)
+            .local(r#"{"tipOfTheDay": true}"#)
+            .read();
+        assert_eq!(settings.tip_of_the_day(), Some(false));
+        assert_eq!(settings.not_obeyed(TIP_OF_THE_DAY_KEY).count(), 2);
+    }
 
     /// The text of a layer naming only `key`, inside its block where the key is written
     /// `block.name`.

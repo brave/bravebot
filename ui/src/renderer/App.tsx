@@ -34,6 +34,7 @@ import { Notice, releaseNotesNotice, type ReleaseNotes } from './components/Noti
 import { TooltipLayer } from './components/TooltipLayer'
 import { useEvent, useStableValue } from './hooks'
 import { About, type AboutInfo } from './components/About'
+import { useTipOfTheDay } from './use-tip-of-the-day'
 import { BugReport } from './components/BugReport'
 import { UpdateBanner } from './components/UpdateBanner'
 import { UsagePingNotice } from './components/UsagePingNotice'
@@ -193,6 +194,8 @@ export function App(): React.JSX.Element {
       void call('crash_reports.mark_notice_shown').catch(() => {})
     }).catch(() => {})
   }, [])
+  /** Daily feature tip shown on the welcome screen when `tipOfTheDay` is enabled (default on). */
+  const { tipOfTheDayCard, onTipOfTheDayChanged } = useTipOfTheDay(setProblem)
   // The composer's text lives here rather than in `Transcript` because the Send menu item
   // has to be grey when there is nothing to send, and only this component talks to the menu.
   const draftKey = live ? liveKey(live) : ''
@@ -1371,6 +1374,7 @@ export function App(): React.JSX.Element {
       <div className="workspace">
       <Transcript
         notice={startupNotices}
+        tipOfTheDay={tipOfTheDayCard}
         onAudit={openAudit}
         onTurnDisclosure={discloseTurn}
         backendReady={backendReady}
@@ -1486,6 +1490,7 @@ export function App(): React.JSX.Element {
           chosen={chosen}
           running={live?.running ?? false}
           onAppearance={writeAppearance}
+          onTipOfTheDayChanged={onTipOfTheDayChanged}
           onChanged={() => { void checkBackend() }}
         />
       )}

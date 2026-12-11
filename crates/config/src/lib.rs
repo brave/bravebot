@@ -59,6 +59,7 @@ mod settings;
 #[cfg(test)]
 mod testutil;
 pub mod time;
+pub mod tip_of_the_day;
 pub mod usage_ping;
 pub mod web_search_key;
 pub mod withheld;

@@ -16,10 +16,11 @@ const LABELS: Record<Appearance, () => string> = {
 const AUTOMATIC = 'auto'
 
 /** How this window looks and reads. Each choice is kept as soon as it is made. */
-export function GeneralSettings({ chosen, running, onAppearance }: {
+export function GeneralSettings({ chosen, running, onAppearance, onTipOfTheDayChanged }: {
   chosen: Appearance
   running: boolean
   onAppearance: (appearance: Appearance) => void
+  onTipOfTheDayChanged?: (enabled: boolean) => void
 }): React.JSX.Element {
   return (
     <div className="settings-body">
@@ -44,6 +45,11 @@ export function GeneralSettings({ chosen, running, onAppearance }: {
             </Dropdown>
           </div>
         </div>
+        <PrivacySwitch id="tip-of-the-day" method="tip_of_the_day" title={t.uiSettingsTipOfTheDay()}
+          explained={t.uiSettingsTipOfTheDayExplained()} unread={t.uiSettingsTipOfTheDayUnread()}
+          unsaved={t.uiSettingsTipOfTheDayUnsaved()}
+          locked={() => null}
+          onSaved={onTipOfTheDayChanged} />
       </SettingsGroup>
       <LanguageGroup running={running} />
       <PrivacyGroup />
@@ -146,7 +152,7 @@ function PrivacyGroup(): React.JSX.Element {
  * One privacy switch: on or off, read with `<method>.get` and kept with `<method>.set`. Locked, with
  * the line the bridge's reason gives, where something stronger than the switch decides.
  */
-function PrivacySwitch({ id, method, title, explained, unread: unreadLine, unsaved: unsavedLine, locked: lockedFor }: {
+function PrivacySwitch({ id, method, title, explained, unread: unreadLine, unsaved: unsavedLine, locked: lockedFor, onSaved }: {
   id: string
   method: string
   title: string
@@ -154,6 +160,7 @@ function PrivacySwitch({ id, method, title, explained, unread: unreadLine, unsav
   unread: string
   unsaved: string
   locked: (reason: unknown) => string | null
+  onSaved?: (enabled: boolean) => void
 }): React.JSX.Element {
   const [report, setReport] = useState<Switch<unknown> | null>(null)
   const [unread, setUnread] = useState(false)
@@ -177,6 +184,7 @@ function PrivacySwitch({ id, method, title, explained, unread: unreadLine, unsav
       (on) => window.bravebot.request<Switch<unknown> & { saved: boolean }>(`${method}.set`, { enabled: on }), report, enabled)
     setReport(next.report)
     setUnsaved(next.unsaved)
+    if (!next.unsaved && next.report) onSaved?.(next.report.enabled)
     setBusy(false)
   }
 

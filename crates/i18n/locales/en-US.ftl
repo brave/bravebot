@@ -910,6 +910,8 @@ doctor-settings-attribution-ignored =
 # records are deleted would delete them by being opened. A line that does nothing is worth saying so.
 doctor-settings-retention-ignored =
     retentionDays in { $path } is not obeyed: it is read from ~/.bravebot/settings.json only
+doctor-settings-tip-of-the-day-ignored =
+    tipOfTheDay in { $path } is not obeyed: it is read from the home settings file only
 # A key a checkout may not name that has no message of its own above, so a key added to the table is
 # reported before its words are written.
 doctor-settings-home-only-ignored =
@@ -2894,6 +2896,10 @@ config-usage-ping-reason-incognito = incognito
 config-usage-ping-hint-on = one count a day to Brave that identifies no one
 config-usage-ping-hint-off = nothing is sent
 config-usage-ping-hint-locked = turned off outside this panel, so it cannot be changed here
+config-tip-of-the-day-on = tip of the day on
+config-tip-of-the-day-off = tip of the day off
+config-tip-of-the-day-hint-on = show a daily feature tip on the opening screen
+config-tip-of-the-day-hint-off = hide the daily feature tip on the opening screen
 picker-premium = premium
 # The heading over the models Brave's own endpoint serves. Named rather than left blank, because a
 # list whose other sections name a service reads as though the unlabelled rows came from nowhere.
@@ -4785,6 +4791,10 @@ session-usage-ping-off = usage ping off: nothing is sent
 # Said when the switch was picked but something stronger keeps the ping off. The reason is one of the
 # config-usage-ping-reason messages.
 session-usage-ping-locked = usage ping off ({ $reason }), so it cannot be changed here
+session-tip-of-the-day-on = tip of the day on: shown on the opening screen
+session-tip-of-the-day-off = tip of the day off: hidden on the opening screen
+session-tip-of-the-day-unsaved-on = tip of the day on for this session only (the preference could not be saved)
+session-tip-of-the-day-unsaved-off = tip of the day off for this session only (the preference could not be saved)
 session-effort-set = thinking at { $effort }
 session-effort-unset = thinking as the service decides
 session-no-such-effort = no effort level named { $effort }; try /effort for the list
@@ -5922,6 +5932,51 @@ opening-network-closed = network closed
 opening-filesystem-rules = filesystem rules in force
 opening-path-sockets-reachable = programs reach sockets with a path: D-Bus, SSH agent, docker.sock
 opening-invitation = Ask a question about this workspace.
+opening-tip-of-the-day = Tip of the day
+tip-shell-mode-title = Run your own shell commands with ! or !!
+tip-shell-mode-body = Start a line with ! in the terminal to run a shell command yourself and share its output with the model, or use !! to keep the output on screen and out of the model's context.
+tip-rewind-and-hunks-title = Undo full turns or individual diff hunks
+tip-rewind-and-hunks-body = Use /undo or /rewind to step back to an earlier turn, or /hunks to revert individual diff hunks without discarding the rest of an edit.
+tip-manifest-mode-title = Plan once and run safely with Manifest Mode
+tip-manifest-mode-body = For batch work over untrusted inputs, Manifest Mode lets the model plan every step before anything is read. You approve the plan once and it runs without further model decisions.
+tip-vetting-title = Vet quarantined content before promoting it
+tip-vetting-body = When web pages, PDFs, or untrusted files are quarantined, a separate vetting model can inspect them for prompt injection before you promote anything into context.
+tip-file-watches-title = Arm file watches for automatic turns
+tip-file-watches-body = Set up a watch so matching file changes automatically trigger a new turn, useful for continuous code review, doc checks, or test loops.
+tip-audit-trail-title = Inspect every trust and approval decision
+tip-audit-trail-body = Every read, write, fetch, and approval in a session is recorded in an audit trail you can review to see why an action ran or was refused.
+tip-permission-modes-title = Switch permission modes to match your task
+tip-permission-modes-body = Cycle between Ask, Accept Edits, and Plan modes. Plan mode lets the model explore your repository and propose changes, and refuses its file-write tools. A command you approve can still change files.
+tip-permission-rules-title = Pre-approve or block actions with permission rules
+tip-permission-rules-body = Add permission rules in settings.json to allow trusted test commands or block sensitive paths automatically across sessions.
+tip-sandbox-controls-title = Confine commands and scrub credentials
+tip-sandbox-controls-body = By default, commands executed by the run tool run inside an OS sandbox, and the credentials bravebot holds and any variables your settings name are removed from their environment. The rest of your environment is inherited, so keep anything else you want withheld in run.scrubEnv.
+tip-custom-agents-title = Create specialized bots and delegates
+tip-custom-agents-body = Define reusable agents with standing instructions, tool limits, model choices, and isolated checkouts, then summon them with @ when you need a specialist.
+tip-hooks-title = Automate checks with lifecycle hooks
+tip-hooks-body = Attach your own commands to session, turn, tool, or approval hooks to run formatters, linters, or notifications automatically.
+tip-incognito-title = Use incognito mode for sensitive sessions
+tip-incognito-body = Start an incognito session when you want no prompt history, session records, or audit files written to disk.
+tip-context-attachments-title = Attach files and images with @, paste, or drop
+tip-context-attachments-body = Type @path to attach workspace files, paste images straight from your clipboard, or drag and drop files—each enters with an explicit trust label.
+tip-session-fork-title = Fork a session to explore another approach
+tip-session-fork-body = Fork any conversation from an earlier prompt to try an alternative direction without losing your original thread, or hand off a summary to a fresh chat.
+tip-mcp-connectors-title = Connect Brave Browser, GitHub, Gmail, or Calendar
+tip-mcp-connectors-body = Add scoped MCP servers with per-tool approval and confinement so you can read browser tabs, issues, or mail without exposing untrusted content to the planner.
+tip-plugins-title = Install bundled skills, hooks, and agents as plugins
+tip-plugins-body = Install a plugin from a folder or git URL and review every skill, hook, and MCP server it declares before enabling it.
+tip-skills-and-instructions-title = Keep team conventions in AGENTS.md and skills
+tip-skills-and-instructions-body = Add an AGENTS.md file in your repository for standing instructions, or package multi-step workflows as reusable skills invoked on demand.
+tip-reasoning-effort-title = Tune reasoning effort with /effort
+tip-reasoning-effort-body = Raise reasoning effort for hard debugging or architecture work, or lower it for fast, routine edits.
+tip-local-models-title = Run locally with Ollama, LM Studio, or llama-server
+tip-local-models-body = Point Bravebot at a local model server so requests handled by that model stay on your own machine.
+tip-prompt-queue-and-vi-title = Queue follow-ups and edit in vi mode
+tip-prompt-queue-and-vi-body = Queue follow-up prompts while a turn is still running, or switch to vi keybindings in /config for modal prompt editing.
+tip-headless-automation-title = Script Bravebot in headless mode or from editors
+tip-headless-automation-body = Pipe tasks into bravebot with structured JSON output for CI checks, scheduled runs, or editor integrations over ACP.
+tip-how-it-works-title = Structural prompt-injection protection
+tip-how-it-works-body = Untrusted content from web fetches, files, or MCP servers is carried by the driver without ever entering the planner's context.
 
 
 ## What a turn did, in the words a transcript line begins with
@@ -6947,6 +7002,15 @@ ui-settings-crash-reports-locked-admin = Turned off by your administrator.
 ui-settings-crash-reports-locked-incognito = Off in an incognito session, which keeps no reports.
 ui-settings-crash-reports-unread = Couldn't read the crash reports setting.
 ui-settings-crash-reports-unsaved = Couldn't save the crash reports setting. Try again.
+ui-settings-tip-of-the-day = Tip of the day
+ui-settings-tip-of-the-day-explained = Show a daily tip on the welcome screen highlighting features you might otherwise miss.
+ui-settings-tip-of-the-day-unread = Couldn't read the tip of the day setting.
+ui-settings-tip-of-the-day-unsaved = Couldn't save the tip of the day setting. Try again.
+ui-tip-of-the-day-label = Tip of the day
+ui-tip-of-the-day-docs = Read documentation
+ui-tip-of-the-day-previous = Previous tip
+ui-tip-of-the-day-next = Next tip
+ui-tip-of-the-day-turn-off = Turn off tips
 ui-accounts-heading = Accounts
 ui-accounts-signed-in = Signed in
 ui-accounts-key-stored = Key stored

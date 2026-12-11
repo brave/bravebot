@@ -1851,6 +1851,15 @@ impl Destination {
         }
     }
 
+    /// Set `tipOfTheDay`, which controls whether Tip of the Day is shown at startup (default on).
+    /// Every other key in the file is kept.
+    pub fn set_tip_of_the_day(&mut self, enabled: bool) {
+        self.root.0.insert(
+            crate::settings::TIP_OF_THE_DAY_KEY.to_string(),
+            Value::Bool(enabled),
+        );
+    }
+
     /// Set `retrieval.enabled`, making the block where there is none, and say whether it went in.
     ///
     /// Not where `retrieval` is something other than a block: the settings reader ignores it, and

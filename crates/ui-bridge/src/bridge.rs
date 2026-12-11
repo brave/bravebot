@@ -740,6 +740,8 @@ impl Bridge {
             "usage_ping.set" => crate::usage_ping::set(request),
             "crash_reports.get" => Ok(crate::crash_reports::get()),
             "crash_reports.set" => crate::crash_reports::set(request),
+            "tip_of_the_day.get" => Ok(crate::tip_of_the_day::get()),
+            "tip_of_the_day.set" => crate::tip_of_the_day::set(request),
             "diagnostic_log.set" => crate::diagnostic_log::set(request),
             "usage_ping.notice_due" => {
                 Ok(json!({"due": bravebot_session::store::usage_ping_notice_due()}))

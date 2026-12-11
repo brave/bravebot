@@ -834,6 +834,30 @@ pub fn write_settings(
     Ok(())
 }
 
+/// Why [`save_tip_of_the_day`] could not write the preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TipOfTheDayNotSaved {
+    /// No writable state directory is available (for example, incognito mode).
+    NoDirectory,
+    /// The settings file could not be opened or replaced.
+    Unwritable,
+}
+
+/// Write `tipOfTheDay` into the person's own settings file, leaving every other key as it is.
+pub fn save_tip_of_the_day(enabled: bool) -> Result<(), TipOfTheDayNotSaved> {
+    let state = home::writable().ok_or(TipOfTheDayNotSaved::NoDirectory)?;
+    save_tip_of_the_day_in(&state, enabled)
+}
+
+/// As [`save_tip_of_the_day`], for a named state directory, so a test needs no ambient one.
+pub fn save_tip_of_the_day_in(state: &Path, enabled: bool) -> Result<(), TipOfTheDayNotSaved> {
+    let file = bravebot_config::user_settings_file(state);
+    let mut destination = bravebot_config::import::Destination::open(&file)
+        .map_err(|_| TipOfTheDayNotSaved::Unwritable)?;
+    destination.set_tip_of_the_day(enabled);
+    write_settings(&destination).map_err(|_| TipOfTheDayNotSaved::Unwritable)
+}
+
 /// A service a gateway key can be stored for.
 #[derive(Clone)]
 pub struct Offer<'c> {
