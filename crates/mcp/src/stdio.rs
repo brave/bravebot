@@ -1411,33 +1411,67 @@ mod tests {
     /// writing lines that are not its reply, since a receive that returns a line never reaches a
     /// timeout.
     ///
-    /// Three notifications and then a reply are queued and the writer has failed. Rejects: a check
-    /// of the writer made only when a receive slice times out, which returns the reply.
+    /// The writer starts working after the request was handed over: it blocks on its first write
+    /// until the test lets it go, and then fails it. The server writes a notification every
+    /// millisecond from then on, so the receive never times out and only the check made at the top
+    /// of each pass of the loop can see the failure. No reply is ever written, so a call that does
+    /// not see it runs to its bound and is a timeout.
+    /// Rejects: no check of the writer inside the loop, and a check made only when a receive slice
+    /// times out, which both leave the call waiting for its bound.
     #[test]
     fn a_failed_write_ends_a_request_while_the_server_keeps_writing_other_lines() {
+        struct FailsWhenLetGo(mpsc::Receiver<()>);
+        impl Write for FailsWhenLetGo {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                self.0.recv().ok();
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
         let Some((mut server, sender)) = serving_with("/bin/cat", &[], LINES_AHEAD) else {
             eprintln!("SKIPPED (no confinement backend)");
             return;
         };
         server.set_bound(Duration::from_secs(10));
-        for _ in 0..3 {
-            sender
-                .send(Ok(
-                    r#"{"jsonrpc":"2.0","method":"notifications/message","params":{}}"#.to_string(),
-                ))
-                .ok();
-        }
-        sender.send(Ok(A_QUEUED_REPLY.to_string())).ok();
-        server.writer.failed.store(true, Ordering::SeqCst);
+        let (release, held) = mpsc::channel();
+        server.writer = Writer::start(FailsWhenLetGo(held));
+        let unwritten = Arc::clone(&server.writer.unwritten);
+        let over = Arc::new(AtomicBool::new(false));
+        let ended = Arc::clone(&over);
+        let server_writing = std::thread::spawn(move || {
+            // The request counts as waiting from the time it is handed to the writer, which is
+            // after the call has made its own check of the writer.
+            while unwritten.load(Ordering::SeqCst) == 0 {
+                if ended.load(Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            release.send(()).ok();
+            while !ended.load(Ordering::SeqCst) {
+                sender
+                    .try_send(Ok(
+                        r#"{"jsonrpc":"2.0","method":"notifications/message","params":{}}"#
+                            .to_string(),
+                    ))
+                    .ok();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
 
         let started = Instant::now();
         let result = server.send_request("ping", None);
+        let took = started.elapsed();
+        over.store(true, Ordering::SeqCst);
+        server_writing.join().ok();
 
         assert!(
             matches!(&result, Err(McpError::Transport(why)) if why.contains("input is closed")),
             "{result:?}"
         );
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(took < Duration::from_secs(5), "the call took {took:?}");
     }
 
     /// SERVERS-28, E24: a line taken after the clock has reached the call's deadline is not acted

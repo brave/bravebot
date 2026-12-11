@@ -3279,6 +3279,9 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_mcp::stdio::a_line_is_refused_only_where_it_would_take_the_waiting_bytes_past_the_cap`
 `verified-by: bravebot_cli::plain::a_servers_form_is_put_again_each_time_and_its_answer_is_kept_nowhere`
 `verified-by: bravebot_cli::plain::a_form_is_put_only_where_both_streams_are_a_terminal_and_input_can_be_waited_on`
+`verified-by: bravebot_tui::confirm::a_servers_form_is_put_only_where_both_streams_are_a_terminal`
+`verified-by: bravebot_tui::confirm::the_terminal_confirmer_puts_a_servers_form_where_both_of_its_streams_are_a_terminal`
+`verified-by: bravebot_tui::remote_confirm::the_full_screen_confirmer_puts_a_servers_form_where_both_of_its_streams_are_a_terminal`
 `verified-by: bravebot_cli::plain::a_form_whose_answers_arrived_together_is_answered_whole_from_the_buffer`
 `verified-by: bravebot_cli::plain::part_of_a_line_in_the_buffer_does_not_stand_for_the_line`
 `verified-by: bravebot_mcp::stdio::a_queued_reply_is_not_taken_once_the_requests_deadline_has_passed`
