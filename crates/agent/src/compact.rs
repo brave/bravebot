@@ -126,9 +126,10 @@ pub fn named_model_or_session<'a>(
     session_model: Option<&'a str>,
 ) -> Result<std::borrow::Cow<'a, str>, SideModelRefusal> {
     let Some(named) = named else {
-        return Ok(std::borrow::Cow::Borrowed(
-            session_model.unwrap_or(&config.default_model),
-        ));
+        return Ok(match session_model {
+            Some(named) => std::borrow::Cow::Borrowed(named),
+            None => std::borrow::Cow::Owned(config.default_model_now()),
+        });
     };
     // The same question `--model` and `--advisor` are put, through the same call, because a name
     // means the same model wherever it was written down. It answers the machine-level refusal
