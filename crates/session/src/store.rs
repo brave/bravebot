@@ -660,7 +660,6 @@ pub fn model(recorded: Option<String>, settings: &bravebot_config::Settings) -> 
     recorded.filter(|_| !settings.model_outranks_a_pick())
 }
 
-<<<<<<< HEAD
 /// The saved model picks in force, a project's and the global one, each already put through
 /// [`bravebot_agent::backend::pick`] against `config`.
 ///
