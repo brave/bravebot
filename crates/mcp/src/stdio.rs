@@ -608,6 +608,14 @@ impl StdioServer {
                     .into(),
             ));
         }
+        // A reply this process could not get to the server, such as one to a request it made
+        // between calls, leaves the connection failed even where the writer has room again, so a
+        // call with effects is not handed to a server it already could not answer.
+        if self.writer.has_failed() {
+            return Err(McpError::Transport(format!(
+                "could not send {method}: the server's input is closed"
+            )));
+        }
         let id = self.next_id;
         self.next_id += 1;
 
@@ -623,7 +631,10 @@ impl StdioServer {
         loop {
             // Before the next line is taken, so a server that keeps its queue full cannot postpone
             // the end of the bound: a line already waiting is returned however late it is.
-            if (self.now)() >= deadline {
+            // One sample of the clock decides both the expiry and what is left to wait, so the
+            // wait never starts with nothing left and a zero wait cannot take a queued line.
+            let now = (self.now)();
+            if now >= deadline {
                 return Err(self.time_out(method));
             }
             // A line that could not be written is never answered, so the call ends now and not at
@@ -635,7 +646,7 @@ impl StdioServer {
             }
             let line = match self.lines.recv_timeout(
                 deadline
-                    .saturating_duration_since((self.now)())
+                    .saturating_duration_since(now)
                     .min(WRITE_CHECK_EVERY),
             ) {
                 Ok(Ok(line)) => line,
@@ -661,6 +672,12 @@ impl StdioServer {
             };
             if line.trim().is_empty() {
                 continue;
+            }
+            // The clock may have crossed the deadline while the line was taken, so a line that
+            // arrived after it is not acted on: a request in it is not handed to the handler and a
+            // reply in it is not the call's result.
+            if (self.now)() >= deadline {
+                return Err(self.time_out(method));
             }
             let incoming = classify(&line);
             self.note(&incoming, &line);
@@ -1059,21 +1076,27 @@ mod tests {
 
     /// MCP-4: a reply to a request the server made between calls that the writer refuses, because the
     /// server has stopped reading, is not lost silently. The connection is marked failed, so the call
-    /// made next ends with the transport's failure and not at its bound.
+    /// made next ends with the transport's failure and not at its bound, and that call is not handed
+    /// to the writer even when the writer has room for it again.
     ///
-    /// The writer is blocked with its queue at the cap, an idle `ping` is queued, and a look takes it.
+    /// The writer holds the flush of its first line until the test lets it go, with its queue at the
+    /// cap, an idle `ping` is queued, and a look takes it. The writer then drains, so the next call's
+    /// line would fit, and the flush of any line after those two is held where the test can count it.
     /// Rejects: an idle reply whose refusal is discarded, after which the next call is written to a
-    /// server that was never answered and waits for it.
+    /// server that was never answered and waits for it, and a call that checks the failure only
+    /// after handing its line over, which leaves that line counted as waiting to be written.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_idle_reply_the_writer_refuses_fails_the_next_call_and_is_not_lost_silently() {
-        struct Stuck(mpsc::Receiver<()>);
-        impl Write for Stuck {
-            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-                self.0.recv().ok();
-                Err(std::io::ErrorKind::BrokenPipe.into())
+        /// Takes every write and holds each flush until the test sends a token, so a line counts
+        /// as waiting from the time it is handed over until the test lets its flush finish.
+        struct Gated(mpsc::Receiver<()>);
+        impl Write for Gated {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                Ok(buf.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
+                self.0.recv().ok();
                 Ok(())
             }
         }
@@ -1082,7 +1105,7 @@ mod tests {
             return;
         };
         let (release, held) = mpsc::channel();
-        server.writer = Writer::start(Stuck(held));
+        server.writer = Writer::start(Gated(held));
         assert!(server.writer.send("{}".to_string(), "a ping").is_ok());
         server
             .writer
@@ -1097,6 +1120,27 @@ mod tests {
         assert!(
             server.writer.has_failed(),
             "the reply the writer refused was dropped and the connection kept"
+        );
+        // Both lines are written now, so the writer has room and is not closed.
+        release.send(()).expect("the first line is let go");
+        release.send(()).expect("the second line is let go");
+        let drained = Instant::now() + Duration::from_secs(10);
+        while server.writer.unwritten.load(Ordering::SeqCst) != 0 {
+            assert!(Instant::now() < drained, "the writer did not drain");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        server.set_bound(Duration::from_secs(10));
+
+        let result = server.send_request("ping", None);
+
+        assert!(
+            matches!(&result, Err(McpError::Transport(why)) if why.contains("input is closed")),
+            "{result:?}"
+        );
+        assert_eq!(
+            server.writer.unwritten.load(Ordering::SeqCst),
+            0,
+            "the call was handed to a writer of a connection that had failed"
         );
         drop(release);
     }
@@ -1390,6 +1434,143 @@ mod tests {
             "{result:?}"
         );
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// SERVERS-28, E24: a line taken after the clock has reached the call's deadline is not acted
+    /// on, even though the clock was before the deadline when the wait for it began.
+    ///
+    /// The clock moves a millisecond each time it is read and the bound is 2 ms: the first read
+    /// takes the deadline, the second finds time left, and the third, made once the queued reply has
+    /// been taken, is at the deadline. The reply is the result of the call only where nothing looks
+    /// at the clock again after taking it.
+    /// Rejects: a loop that acts on the line it took without looking at the deadline again, which
+    /// returns the result where the timeout is expected.
+    #[test]
+    fn a_line_taken_after_the_clock_reached_the_deadline_is_not_acted_on() {
+        use std::sync::OnceLock;
+        use std::sync::atomic::AtomicU64;
+        static START: OnceLock<Instant> = OnceLock::new();
+        static MILLIS: AtomicU64 = AtomicU64::new(0);
+        fn ticking() -> Instant {
+            *START.get_or_init(Instant::now)
+                + Duration::from_millis(MILLIS.fetch_add(1, Ordering::SeqCst))
+        }
+        let Some(mut server) = serving_from_a_queue(&[A_QUEUED_REPLY]) else {
+            eprintln!("SKIPPED (no confinement backend)");
+            return;
+        };
+        server.now = ticking;
+        server.set_bound(Duration::from_millis(2));
+
+        let result = server.send_request("ping", None);
+
+        assert!(
+            matches!(result, Err(McpError::TimedOut { .. })),
+            "a line taken at the deadline was acted on: {result:?}"
+        );
+    }
+
+    /// MCP-4: a request the server wrote between calls is answered `cancel` even when the next call
+    /// starts before anything looked at the idle pipe, and the handler of that call is not given it.
+    /// A transport that lent the next call's handler to every queued line would put the form to the
+    /// person under a call that did not exist when the server asked.
+    ///
+    /// The request is in the receive queue before the call is made, so what is queued does not
+    /// depend on how quickly a reader thread runs. The call's reply is sent once its request has been
+    /// written, and what the call wrote is recorded.
+    /// Rejects: a call that does not read the queue before it writes its request, which hands the
+    /// queued request to the handler.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_server_request_queued_before_a_call_is_cancelled_and_not_handed_to_its_handler() {
+        use std::sync::Mutex;
+        struct Recording(Arc<Mutex<Vec<u8>>>);
+        impl Write for Recording {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().expect("the record").extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        struct Counting(usize);
+        impl ElicitationHandler<bravebot_core::event::RecordingSink> for Counting {
+            fn elicit(
+                &mut self,
+                _: &mut Policy<'_, bravebot_core::event::RecordingSink>,
+                _: ElicitationRequest,
+            ) -> ElicitationReply {
+                self.0 += 1;
+                ElicitationReply::Decline
+            }
+        }
+        let Some((mut server, sender)) = serving_with("/bin/cat", &[], 16) else {
+            eprintln!("SKIPPED (no confinement backend)");
+            return;
+        };
+        let written = Arc::new(Mutex::new(Vec::new()));
+        server.writer = Writer::start(Recording(Arc::clone(&written)));
+        server.elicitation = true;
+        server.set_bound(Duration::from_secs(10));
+        let request = r#"{"jsonrpc":"2.0","id":902,"method":"elicitation/create","params":{"message":"m","requestedSchema":{"type":"object","properties":{"account":{"type":"string"}},"required":["account"]}}}"#;
+        sender.send(Ok(request.to_string())).expect("queued");
+        let replying = Arc::clone(&written);
+        let replier = std::thread::spawn(move || {
+            // The server answers the call once it has been written, as a real one does, so the
+            // reply is not among the lines the read before the call takes.
+            let until = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < until {
+                let seen = String::from_utf8_lossy(&replying.lock().expect("the record"))
+                    .contains("\"method\":\"ping\"");
+                if seen {
+                    sender.send(Ok(A_QUEUED_REPLY.to_string())).ok();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "call a server");
+        let mut policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            bravebot_core::capability::CapabilitySet::from_iter([
+                bravebot_core::capability::Capability::McpCall(
+                    bravebot_core::capability::ServerAlias::new("fake"),
+                ),
+            ]),
+            &mut sink,
+        )
+        .expect("policy");
+        let mut handler = Counting(0);
+
+        let result = server.send_request_asking(
+            "ping",
+            None,
+            Some((&mut policy, &mut handler as &mut dyn ElicitationHandler<_>)),
+        );
+
+        assert!(result.is_ok(), "{result:?}");
+        replier.join().expect("the replier finished");
+        assert_eq!(handler.0, 0, "the later call's handler was asked");
+        let answered = Instant::now() + Duration::from_secs(10);
+        let text = loop {
+            let text = String::from_utf8_lossy(&written.lock().expect("the record")).into_owned();
+            if text.contains("\"id\":902") {
+                break text;
+            }
+            assert!(
+                Instant::now() < answered,
+                "the request was not answered: {text}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(
+            text.contains(r#"{"jsonrpc":"2.0","id":902,"result":{"action":"cancel"}}"#),
+            "{text}"
+        );
     }
 
     fn texts(got: Vec<std::io::Result<String>>) -> Vec<String> {

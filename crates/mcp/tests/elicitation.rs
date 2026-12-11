@@ -387,6 +387,38 @@ fn content_of(reply: ElicitationReply) -> Value {
     reply.into_result()["content"].clone()
 }
 
+/// A number field's default is offered only where the number the server wrote can be recovered
+/// from what was parsed. A whole number the schema spells with a point that is at or past 2^53 is
+/// rounded when it is parsed, so offering it would let an untouched default send a different
+/// integer than the server's. A default that survives is offered as the server's number.
+/// Rejects: a default taken from the parsed number whatever its size, which offers
+/// `9223372036854775808` for the server's `9223372036854775809.0`.
+#[test]
+fn a_number_default_the_parse_has_rounded_is_not_offered() {
+    // The schema is written as text, since a `json!` literal would round the number itself.
+    let line = r#"{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{"message":"m","requestedSchema":{"type":"object","properties":{"a_rounded":{"type":"integer","default":9223372036854775809.0},"b_exact":{"type":"integer","default":30},"c_fraction":{"type":"number","default":2.5},"d_large_whole":{"type":"integer","default":18446744073709551615}}}}}"#;
+    let request = ElicitationRequest::from_line(line).expect("a form");
+
+    let defaults: Vec<Option<String>> = request
+        .fields()
+        .iter()
+        .map(|field| match field.default() {
+            FieldDefault::Text(text) => Some(shown(text)),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        defaults,
+        [
+            None,
+            Some("30".to_string()),
+            Some("2.5".to_string()),
+            Some("18446744073709551615".to_string()),
+        ]
+    );
+}
+
 /// A typed answer is built by the kind of its field: a number is a JSON number and not a string, a
 /// boolean is a boolean, and a choice is the option's own value and not its label or its position.
 #[test]

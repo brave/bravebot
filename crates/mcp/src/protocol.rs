@@ -1168,6 +1168,25 @@ fn exponent_of(text: &str) -> Option<i64> {
     )
 }
 
+/// The spelling a number field's default is offered with, or `None` where the digits the server
+/// wrote cannot be recovered.
+///
+/// A default that parsed as a signed or unsigned 64-bit integer is spelled from that integer. One
+/// that parsed as a float is spelled as the float, which is the number the server wrote except for
+/// a whole number at or past 2^53, where the float holds fewer digits than were written
+/// (`9223372036854775809.0` is `9223372036854775808`). Accepting such a default untouched would
+/// send a different integer than the server's, so none is offered and the person types the value.
+fn exact_default(number: &serde_json::Number) -> Option<String> {
+    if number.is_i64() || number.is_u64() {
+        return Some(number.to_string());
+    }
+    let float = number.as_f64()?;
+    if float.fract() == 0.0 && float.abs() >= 9_007_199_254_740_992.0 {
+        return None;
+    }
+    Some(number.to_string())
+}
+
 /// One property of a form, or `None` for one this client cannot put to a person.
 ///
 /// Reads the JSON type, whether options are listed and how many, and nothing a server wrote in
@@ -1190,9 +1209,10 @@ fn field(key: &str, property: &Value, required: bool) -> Option<ElicitationField
     };
     let default = match (kind, property.get("default")) {
         (FieldKind::Boolean, Some(Value::Bool(yes))) => FieldDefault::Boolean(*yes),
-        (FieldKind::Number { .. }, Some(Value::Number(number))) => {
-            FieldDefault::Text(shown(&number.to_string(), false))
-        }
+        (FieldKind::Number { .. }, Some(Value::Number(number))) => match exact_default(number) {
+            Some(spelled) => FieldDefault::Text(shown(&spelled, false)),
+            None => FieldDefault::None,
+        },
         (FieldKind::Text | FieldKind::OneOf, Some(Value::String(text))) => {
             FieldDefault::Text(shown(text, false))
         }

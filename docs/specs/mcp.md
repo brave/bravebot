@@ -92,7 +92,12 @@ that arrives with no request outstanding, from a server not offered it, or with 
 before the call's request is written, every line already queued with no cap on their number, so an
 `elicitation/create` among them is answered `cancel` as one that arrived with no request outstanding
 and is not handed to the call's handler. That read stops at the call's bound, and a call whose bound
-passes during it ends as a timeout. A `ping` is answered with an empty result, and every other method
+passes during it ends as a timeout. A reply the writer refuses to an `elicitation/create` or other
+request the server made between calls, because the server has stopped reading, marks the connection
+failed: the next call is not handed to the writer even where it has room, and ends with the
+transport's failure and not at its bound. A line taken after the call's own clock has reached its
+bound is not acted on, so no request in it reaches the handler and no reply in it is the result.
+A `ping` is answered with an empty result, and every other method
 (sampling, roots, one this client does not know) with the error for a method not found (-32601),
 without its parameters being read, so a server does not wait on a client that skipped its request. A
 notification other than the tool-list notice ([MCP-12](#MCP-12)) and an event ([MCP-17](#MCP-17)) is
@@ -127,7 +132,9 @@ boolean, and a one-of the option's own value. A field left empty is left
 out, and where `required` names it the answer is refused with an error, which the caller treats as a
 cancel or asks again. A value of another kind, a number that is not finite, an integer field given
 a fraction and a choice that is not an option are refused the same way. `decline` and `cancel`
-carry no content.
+carry no content. A number field's default is offered to the person only where the number the
+server wrote is the number that was parsed: a whole number written with a point at or past 2^53 is
+rounded by the parse, so none is offered for it and the person types the value.
 
 `verified-by: bravebot_mcp::protocol::initialize_advertises_no_capabilities`
 `verified-by: bravebot_mcp::protocol::initialize_advertises_elicitation_only_when_the_caller_opts_in`
@@ -140,6 +147,9 @@ carry no content.
 `verified-by: bravebot_mcp::stdio::an_elicitation_the_server_was_not_offered_is_cancelled_and_not_handed_on`
 `verified-by: bravebot_mcp::stdio::a_server_request_between_calls_is_cancelled_and_the_server_is_not_left_waiting`
 `verified-by: bravebot_mcp::stdio::the_read_before_a_call_takes_every_queued_line_and_stops_at_its_time`
+`verified-by: bravebot_mcp::stdio::a_server_request_queued_before_a_call_is_cancelled_and_not_handed_to_its_handler`
+`verified-by: bravebot_mcp::stdio::an_idle_reply_the_writer_refuses_fails_the_next_call_and_is_not_lost_silently`
+`verified-by: bravebot_mcp::stdio::a_line_taken_after_the_clock_reached_the_deadline_is_not_acted_on`
 `verified-by: bravebot_mcp::stdio::the_look_before_a_call_is_charged_to_the_calls_bound`
 `verified-by: bravebot_mcp::stdio::an_elicitation_that_is_not_a_flat_form_is_cancelled_and_not_handed_on`
 `verified-by: bravebot_mcp::elicitation::a_flat_form_of_the_five_kinds_is_read_with_its_required_flags_and_counts`
@@ -155,6 +165,7 @@ carry no content.
 `verified-by: bravebot_mcp::elicitation::a_zero_or_a_cancelling_mantissa_is_sent_exactly_at_a_large_exponent`
 `verified-by: bravebot_mcp::elicitation::an_exponent_at_the_end_of_the_signed_range_is_refused_and_does_not_panic`
 `verified-by: bravebot_mcp::elicitation::a_decline_and_a_cancel_carry_no_content`
+`verified-by: bravebot_mcp::elicitation::a_number_default_the_parse_has_rounded_is_not_offered`
 
 <a id="MCP-5"></a>
 ### MCP-5: a failure is reported, never treated as an empty result
