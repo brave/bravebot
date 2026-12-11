@@ -109,6 +109,10 @@ fn a_line_that_is_not_a_bare_start_is_refused_naming_both_flags() {
         (&["--layout", "bots", "-c"][..], "-c"),
         (&["--layout", "bots", "--fork", "x"][..], "--fork"),
         (&["--layout", "bots", "-i", "task"][..], "-i"),
+        (
+            &["--layout", "bots", "--handle-uri", "bravebot://open"][..],
+            "--handle-uri",
+        ),
         (&["--layout", "bots", "--plain"][..], "--plain"),
         (&["--layout", "bots", "--bg", "task"][..], "--bg"),
         (&["--layout", "bots", "doctor"][..], "doctor"),

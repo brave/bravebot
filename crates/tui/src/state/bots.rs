@@ -126,9 +126,32 @@ impl Session {
     }
 
     /// A bot turn refused before it was sent is not a turn. The prompt goes back before the refusal
-    /// is noted: a note first is another transcript entry, and the prompt then stays sent.
+    /// is noted, unless the box already holds a draft: a note first is another transcript entry,
+    /// and the prompt then stays sent. A stop recorded because the box or the queue was taken is
+    /// removed. Putting the prompt back onto the queue would send it again as soon as the session
+    /// is idle.
     pub fn unwind_a_refused_bot_turn(&mut self, prompt: &str, why: impl Into<String>) {
-        self.restore(prompt);
+        let queued = !self.queued.is_empty();
+        let draft = !self.input.trim().is_empty();
+        if !self.restore(prompt) && (queued || draft) {
+            if self
+                .transcript
+                .last()
+                .is_some_and(|entry| entry.speaker == Speaker::Stopped)
+            {
+                self.transcript.pop();
+            }
+            if !draft {
+                let at = self.turn_start.transcript_len;
+                if at < self.transcript.len() {
+                    self.transcript.remove(at);
+                }
+                let returning = self
+                    .shown_exactly(prompt)
+                    .unwrap_or_else(|| self.folded(prompt));
+                self.set_input(returning);
+            }
+        }
         self.note(why);
         self.turns = self.turn_start.turns;
         self.turn_in_flight = false;

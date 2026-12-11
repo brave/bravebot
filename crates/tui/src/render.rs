@@ -1246,7 +1246,7 @@ fn draw_without_a_session(frame: &mut Frame, session: &Session) -> Laid {
     } else {
         t!(bots_hint_without_panes).to_string()
     };
-    draw_line_beside_the_note(frame, hint_row, session, &hint);
+    let hint_targets = draw_line_beside_the_note(frame, hint_row, session, &hint);
 
     let mut laid = Laid {
         columns,
@@ -1263,6 +1263,7 @@ fn draw_without_a_session(frame: &mut Frame, session: &Session) -> Laid {
     };
     laid.offered_first = offered_first;
     laid.targets.extend(input_targets);
+    laid.targets.extend(hint_targets);
     laid.targets.extend(offered_picks(
         session,
         body.width,

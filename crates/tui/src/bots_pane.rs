@@ -766,6 +766,9 @@ pub fn line_about_width() -> String {
 }
 
 fn draw_conversations(buffer: &mut Buffer, area: Rect, state: &State, focused: bool) {
+    let height = usize::from(area.height);
+    let under = state.under_the_list(usize::from(area.width).max(1));
+    let notice = under.len();
     let mut lines = vec![Line::from(Span::styled(
         t!(bots_conversations).to_string(),
         Style::default()
@@ -784,18 +787,33 @@ fn draw_conversations(buffer: &mut Buffer, area: Rect, state: &State, focused: b
             Style::default().fg(theme::muted()),
         )));
     } else {
-        let room = usize::from(area.height).saturating_sub(1).max(1);
-        let first = state.conversation_window(conversations.len(), room);
-        for (index, conversation) in conversations.iter().enumerate().skip(first).take(room) {
-            let mark = if focused && index == state.conversation_at {
-                MARKER
-            } else {
-                NO_MARKER
-            };
-            let folder = crate::render::printable(&conversation.directory);
-            let id = crate::render::printable(&conversation.id);
-            lines.push(Line::from(Span::raw(format!("{mark}{folder} {id}"))));
+        let room = if notice == 0 {
+            height.saturating_sub(1).max(1)
+        } else {
+            height.saturating_sub(1 + notice)
+        };
+        if room > 0 {
+            let first = state.conversation_window(conversations.len(), room);
+            for (index, conversation) in conversations.iter().enumerate().skip(first).take(room) {
+                let mark = if focused && index == state.conversation_at {
+                    MARKER
+                } else {
+                    NO_MARKER
+                };
+                let folder = crate::render::printable(&conversation.directory);
+                let id = crate::render::printable(&conversation.id);
+                lines.push(Line::from(Span::raw(format!("{mark}{folder} {id}"))));
+            }
         }
+    }
+    if notice > 0 {
+        lines.resize(height.saturating_sub(notice), Line::raw(""));
+        lines.extend(
+            under
+                .into_iter()
+                .map(|(text, colour)| Line::from(Span::styled(text, Style::default().fg(colour)))),
+        );
+        lines.truncate(height);
     }
     Paragraph::new(lines).render(area, buffer);
 }
@@ -1459,8 +1477,7 @@ pub fn claim(session: &mut Session, key: KeyEvent) -> Option<Action> {
         }
         return Some(withdrawn);
     }
-    if in_the_panes
-        && drawn
+    if drawn
         && is_ctrl_c(key)
         && let Some(action) = ctrl_c_on_an_open_form(session)
     {
@@ -1628,6 +1645,44 @@ mod tests {
         assert!(
             !text.contains("/talk/11"),
             "switching back kept the old window:\n{text}"
+        );
+    }
+
+    /// BOT-17. A notice under the conversations takes rows from the window, and the selected
+    /// conversation stays in what is left.
+    #[test]
+    fn a_notice_under_the_conversations_keeps_the_selected_row() {
+        let conversations = (0..12)
+            .map(|n| Conversation {
+                id: "same".to_string(),
+                directory: format!("/talk/{n:02}"),
+            })
+            .collect();
+        let mut state = State::listing(
+            Listing {
+                rows: vec![row("keeper", "Keeper", 0.0, conversations)],
+                ..Listing::default()
+            },
+            None,
+        );
+        state.set_focus(Focus::Panes);
+        state.press(key(KeyCode::Tab));
+        for _ in 0..11 {
+            state.press(key(KeyCode::Char('j')));
+        }
+        state.say("Choose a bot first".to_string());
+        let text = drawn(&state, 40, 6);
+        assert!(
+            text.contains("/talk/11"),
+            "the selected conversation was pushed off by the notice:\n{text}"
+        );
+        assert!(
+            text.contains("Choose a bot first"),
+            "the notice was not drawn:\n{text}"
+        );
+        assert!(
+            !text.contains("/talk/00"),
+            "a conversation above the window was drawn:\n{text}"
         );
     }
 

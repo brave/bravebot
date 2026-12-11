@@ -393,13 +393,10 @@ recorded there as a cost.
 
 ## Unresolved questions
 
-Slice 3a of [PLAN.md](../PLAN.md) raised these questions. None is decided and none is a Known cost. The
-plan lists each one, with the slice that raised it, under "Questions slice 3a raised for the owner".
+Slice 3a of [PLAN.md](../PLAN.md) raised these questions. None of these is decided, and none is a
+Known cost. The plan lists each one, with the slice that raised it, under "Questions slice 3a
+raised for the owner".
 
-- Which operation of the module takes the row write of `migrate` and the counter writes of
-  `noteBotMemory`, `keepingMemoryMark` and `noteBotNudged` in the GUI, or whether those writes are
-  removed. The first slice that removes the replace method needs the answer.
-- Whether `bot.define` and `bot.redefine` leave the bridge once no client calls them.
 - What the GUI shows when a make or an edit saves the row and the home folder cannot be made. The
   module reports it ([BOT-4](../specs/bots.md#BOT-4)) and the GUI does not show it.
 - Whether the model picker's default entry clears a bot's model. Today it writes the string of the

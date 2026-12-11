@@ -5,6 +5,7 @@ export async function settleBotModelWrite(
   setProblem: (problem: string | null) => void,
   readBots: () => void | Promise<void>,
 ): Promise<boolean> {
+  let refusal: string
   try {
     const saved = await written
     if (saved) {
@@ -13,10 +14,11 @@ export async function settleBotModelWrite(
       await readBots()
       return true
     }
-    setProblem(String(new Error('Could not save the bot’s model.')))
+    refusal = String(new Error('Could not save the bot’s model.'))
   } catch (error) {
-    setProblem(String(error))
+    refusal = String(error)
   }
   await readBots()
+  setProblem(refusal)
   return false
 }
