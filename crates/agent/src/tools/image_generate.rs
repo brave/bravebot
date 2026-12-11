@@ -2423,12 +2423,11 @@ mod tests {
         .to_string();
         let mut config = config_with_openai_stub("http://127.0.0.1:9/v1", Some("k"));
         config.providers = Settings::parse(&unset_host).providers().to_vec();
-        let problem = match resolve_image_endpoint_with(&config, "openai/gpt-image-1", |_| {
+        let problem = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |_| {
             Err(std::env::VarError::NotPresent)
-        }) {
-            Err(problem) => problem,
-            Ok(_) => return,
-        };
+        })
+        .err()
+        .expect("an unset host was an endpoint");
         assert!(
             problem.note.contains("host variable") && !problem.note.contains("GATEWAY_HOST_UNSET"),
             "{}",
