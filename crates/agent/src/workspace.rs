@@ -1071,6 +1071,14 @@ impl Workspace {
     fn resolve_attachment(&self, named: &str, reach: Reach) -> Result<PathBuf, WorkspaceError> {
         let candidate = Path::new(named);
         let resolved = if matches!(reach, Reach::Dropped) && candidate.is_absolute() {
+            // On Windows `canonicalize` on a network path connects to its host, so it is refused
+            // from its text, and a link on the way to one from its target, before the call.
+            if leads_to_a_network_path(candidate) {
+                return Err(WorkspaceError::Invalid {
+                    path: named.to_string(),
+                    reason: "is a network path, which a drop does not reach",
+                });
+            }
             candidate.canonicalize().map_err(|e| WorkspaceError::Io {
                 path: named.to_string(),
                 detail: e.to_string(),

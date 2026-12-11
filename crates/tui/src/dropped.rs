@@ -14,6 +14,7 @@
 //! each name is comes from `bravebot_filetype::by_name`, which the desktop window asks as well.
 
 use bravebot_filetype::by_name::{Kind, kind_of};
+use bravebot_filetype::network_path::{is_network_path, reaches_a_network_path};
 use std::path::Path;
 
 /// A file the user dropped.
@@ -24,10 +25,31 @@ pub struct Dropped {
     pub kind: Kind,
 }
 
+/// Whether `path` names a file, asking `exists` only when its text is not a network path.
+///
+/// On Windows a call on `\\host\share\x` connects to the host it names, and the text of a paste is
+/// chosen by whoever wrote it, so such a name is refused from its text on every host before any
+/// call is made on it (DROP-7).
+fn names_a_file(path: &str, exists: &impl Fn(&str) -> bool) -> bool {
+    !is_network_path(path) && exists(path)
+}
+
+/// Whether the way to `path` leads to a network path: its text is one, or a link on the way has one
+/// as its target. Reads each link one at a time and follows none of them.
+fn leads_to_a_network_path(path: &str) -> bool {
+    reaches_a_network_path(Path::new(path), |link| std::fs::read_link(link).ok())
+}
+
+/// Whether `path` names a regular file on this machine, which is the question a paste is asked
+/// with. A network path, or one that goes through a link to one, is not asked about.
+pub fn is_a_file(path: &str) -> bool {
+    !leads_to_a_network_path(path) && Path::new(path).is_file()
+}
+
 /// The files a paste names, or nothing at all when the paste is not a drop.
 ///
 /// `exists` answers whether a path names a file, taken as an argument so the decision can be
-/// tested without touching a disk.
+/// tested without touching a disk. It is not asked about a network path.
 pub fn dropped_with(text: &str, exists: impl Fn(&str) -> bool) -> Vec<Dropped> {
     let tokens = tokenise(text);
     if tokens.is_empty() {
@@ -39,7 +61,7 @@ pub fn dropped_with(text: &str, exists: impl Fn(&str) -> bool) -> Vec<Dropped> {
     let mut found = Vec::new();
     for token in tokens {
         let path = unwrap_uri(&token);
-        if !exists(&path) {
+        if !names_a_file(&path, &exists) {
             return Vec::new();
         }
         // An unrecognised type is still a drop, and the caller writes its path out. Refusing the
@@ -138,7 +160,10 @@ pub fn uri_list(text: &str) -> Option<Vec<String>> {
 /// nothing in it was attachable: that is the case where the path is written out.
 pub fn is_drop(text: &str, exists: impl Fn(&str) -> bool) -> bool {
     let tokens = tokenise(text);
-    !tokens.is_empty() && tokens.iter().all(|token| exists(&unwrap_uri(token)))
+    !tokens.is_empty()
+        && tokens
+            .iter()
+            .all(|token| names_a_file(&unwrap_uri(token), &exists))
 }
 
 /// Split a dropped line into paths, undoing the quoting terminals apply.
@@ -253,6 +278,9 @@ fn percent_decoded_exactly(text: &str) -> Option<String> {
 /// trust map and everything a user reads are in workspace-relative terms, and an absolute path for
 /// a file two directories away would be the odd one out.
 pub fn name_for(root: &Path, path: &str) -> Option<String> {
+    if leads_to_a_network_path(path) {
+        return None;
+    }
     let canonical = Path::new(path).canonicalize().ok()?;
     if !canonical.is_file() {
         return None;
@@ -502,6 +530,116 @@ mod tests {
                     file://localhostile/tmp/a.png\r\n/tmp/bare.png\r\n";
 
         assert_eq!(uri_list(list), Some(Vec::new()));
+    }
+
+    /// The spellings of one share that a paste can carry. On Windows a call on any of them connects
+    /// to the host, and the text is whatever the page that was copied from chose, so none is a drop
+    /// and none is asked about: a paste is told from its text before the file system is consulted.
+    const NETWORK_PASTES: &[&str] = &[
+        r"'\\host\share\x.png'",
+        r#""\\host\share\x.png""#,
+        "//host/share/x.png",
+        "file:////host/share/x.png",
+        "file:///%2F%2Fhost/share/x.png",
+        r"'\\?\UNC\host\share\x.png'",
+        r"'\\.\pipe\x'",
+    ];
+
+    /// What the file system was asked about, for a test that holds it to nothing but local names.
+    fn asked_of(text: &str) -> (bool, Vec<Dropped>, Vec<String>) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let exists = |path: &str| {
+            asked.borrow_mut().push(path.to_string());
+            true
+        };
+        let is = is_drop(text, exists);
+        let found = dropped_with(text, exists);
+        (is, found, asked.into_inner())
+    }
+
+    #[test]
+    fn a_paste_naming_a_network_path_is_not_a_drop_and_the_file_system_is_not_asked() {
+        for pasted in NETWORK_PASTES {
+            let (is, found, asked) = asked_of(pasted);
+            assert!(!is, "{pasted} was taken for a drop");
+            assert!(found.is_empty(), "{pasted} was taken");
+            assert!(asked.is_empty(), "{pasted} was asked about: {asked:?}");
+        }
+    }
+
+    /// The same recorder on a local name is asked, so the empty answer above is the refusal and not
+    /// a recorder that never records.
+    #[test]
+    fn a_local_name_is_asked_about_by_the_same_recorder() {
+        let (is, found, asked) = asked_of("/tmp/shot.png");
+        assert!(is);
+        assert_eq!(found.len(), 1);
+        assert_eq!(asked, vec!["/tmp/shot.png".to_string(); 2]);
+    }
+
+    /// One network word in a line of local ones is not a drop either, and it is the word that is
+    /// not asked about: the local word before it is, since nothing says yet the line is refused.
+    #[test]
+    fn a_network_word_beside_a_local_one_is_never_asked_about() {
+        let (is, found, asked) = asked_of(r"/tmp/a.png '\\host\share\x.png' /tmp/b.png");
+        assert!(!is);
+        assert!(found.is_empty());
+        assert_eq!(asked, vec!["/tmp/a.png".to_string(); 2]);
+    }
+
+    /// A name a Unix host reads as a local file, with a second leading separator. It is a network
+    /// path on Windows, so it names nothing here either, and a name that is not one still does.
+    #[cfg(unix)]
+    #[test]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the scratch directory is removed best-effort"
+    )]
+    fn a_name_with_two_leading_separators_is_refused_where_the_host_would_read_it_as_local() {
+        let directory = crate::testutil::scratch_dir("dropped-network-name-for");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("shot.png"), b"x").unwrap();
+        let local = directory.join("shot.png").to_string_lossy().into_owned();
+
+        let named = name_for(&directory, &local);
+        let doubled = name_for(&directory, &format!("/{local}"));
+
+        let _ = std::fs::remove_dir_all(&directory);
+        assert_eq!(named.as_deref(), Some("shot.png"));
+        assert_eq!(doubled, None);
+    }
+
+    /// A link in a pasted path whose target is a network path is not followed: a repository chooses
+    /// the target, and the call that follows a link on Windows connects to its host.
+    #[cfg(unix)]
+    #[test]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the scratch directory is removed best-effort"
+    )]
+    fn a_path_through_a_link_to_a_network_path_is_not_followed() {
+        let directory = crate::testutil::scratch_dir("dropped-network-link");
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(directory.join("real")).unwrap();
+        std::fs::write(directory.join("real/shot.png"), b"x").unwrap();
+        let target = format!("/{}", directory.join("real").to_string_lossy());
+        std::os::unix::fs::symlink(&target, directory.join("link")).unwrap();
+        let through = directory
+            .join("link/shot.png")
+            .to_string_lossy()
+            .into_owned();
+        let beside = directory
+            .join("real/shot.png")
+            .to_string_lossy()
+            .into_owned();
+
+        let through_link = (is_a_file(&through), name_for(&directory, &through));
+        let beside_link = (is_a_file(&beside), name_for(&directory, &beside));
+
+        let _ = std::fs::remove_dir_all(&directory);
+        assert_eq!(through_link, (false, None));
+        assert_eq!(beside_link, (true, Some("real/shot.png".to_string())));
     }
 
     /// A name that is not UTF-8 refuses the whole list, and its lookalikes are other names. The

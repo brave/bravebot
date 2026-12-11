@@ -247,6 +247,17 @@ escaped or `file://` path counts, several at once count, and a percent sign in a
 word of prose, a path naming nothing, an unterminated quote, an empty paste, or more than one line
 makes it a paste instead.
 
+A word that spells a network path is not a path that exists, whatever is at the other end. A word
+that starts with two separators, each `\` or `/`, after the terminal's quoting and a `file://` URI
+are undone, is one on Windows (`\\host\share\x.png`, `//host/share/x.png`, `file:////host/share/x.png`,
+`\\?\UNC\host\share\x.png`, `\\.\pipe\x`), and asking the file system about it connects to the host the
+word names. The paste's text is whatever its author wrote, so the word is refused from its text, on
+every host and before `is_file` or `canonicalize` is called, and the line is a paste. A path whose
+way goes through a link whose target is one is refused the same way, the links read one at a time
+and none followed. The agent's read of a dropped file ([DROP-3](#DROP-3)) refuses such an absolute
+name before `canonicalize` as well, so a name that reaches it by another road is not asked about
+either. The verbatim form of a drive (`\\?\C:\work`) is a drive path and is not refused for that.
+
 **Why.** Guessing wrong in the permissive direction would attach a file because somebody mentioned
 its name, which is a path nobody's gesture put there.
 
@@ -263,6 +274,13 @@ its name, which is a path nobody's gesture put there.
 `verified-by: bravebot_tui::dropped::an_unterminated_quote_is_not_a_drop`
 `verified-by: bravebot_tui::dropped::an_empty_paste_is_not_a_drop`
 `verified-by: bravebot_tui::drop::pasting_prose_about_a_real_file_is_still_prose`
+`verified-by: bravebot_tui::dropped::a_paste_naming_a_network_path_is_not_a_drop_and_the_file_system_is_not_asked`
+`verified-by: bravebot_tui::dropped::a_local_name_is_asked_about_by_the_same_recorder`
+`verified-by: bravebot_tui::dropped::a_network_word_beside_a_local_one_is_never_asked_about`
+`verified-by: bravebot_tui::dropped::a_name_with_two_leading_separators_is_refused_where_the_host_would_read_it_as_local`
+`verified-by: bravebot_tui::dropped::a_path_through_a_link_to_a_network_path_is_not_followed`
+`verified-by: bravebot_tui::drop::a_pasted_network_path_is_text_even_where_the_host_would_find_a_file_under_it`
+`verified-by: bravebot_agent::workspace::a_dropped_name_that_spells_a_network_path_is_refused_before_the_file_system_is_asked`
 
 <a id="DROP-8"></a>
 ### DROP-8: a file dropped onto a line queued mid-turn is named, not carried

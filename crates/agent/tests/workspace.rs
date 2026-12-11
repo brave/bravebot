@@ -8221,6 +8221,79 @@ fn a_dropped_attachment_may_come_from_outside_the_workspace() {
         .expect("a dropped file is carried wherever it came from");
 }
 
+/// A dropped file's name is the one a person's gesture produced, and a drop reads it where it
+/// lands. A name that spells a network path is refused from its text before `canonicalize`, which on
+/// Windows connects to the host. A Unix host reads `//dir/x` as the local `/dir/x`, so the file that
+/// exists under it shows that only the text decides.
+#[cfg(unix)]
+#[test]
+#[expect(
+    clippy::expect_used,
+    reason = "a test fixture that cannot be set up fails the test"
+)]
+fn a_dropped_name_that_spells_a_network_path_is_refused_before_the_file_system_is_asked() {
+    let elsewhere = Scratch::new("dropped-network-elsewhere");
+    std::fs::write(elsewhere.path.join("shot.png"), [0x89u8, 0x50]).unwrap();
+    std::fs::write(elsewhere.path.join("notes.md"), "the note").unwrap();
+    let scratch = Scratch::new("dropped-network-here");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let local = |name: &str| elsewhere.path.join(name).to_string_lossy().to_string();
+
+    let named = format!("/{}", local("shot.png"));
+    {
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing(),
+            ReleasePlan::new(),
+            all_file_capabilities(),
+            &mut sink,
+        )
+        .expect("policy");
+        let error = workspace
+            .read_dropped_attachment(&mut policy, &Labelled::trusted(named.clone()), "image/png")
+            .expect_err("a network path is not read as a drop");
+        assert!(
+            matches!(&error, WorkspaceError::Invalid { reason, .. } if reason.contains("network path")),
+            "{named}: {error:?}"
+        );
+    }
+
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        all_file_capabilities(),
+        &mut sink,
+    )
+    .expect("policy");
+    let error = workspace
+        .read_dropped_text(
+            &mut policy,
+            &Labelled::trusted(format!("/{}", local("notes.md"))),
+        )
+        .expect_err("a network path is not read as a dropped text file");
+    assert!(
+        matches!(&error, WorkspaceError::Invalid { reason, .. } if reason.contains("network path")),
+        "{error:?}"
+    );
+
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        all_file_capabilities(),
+        &mut sink,
+    )
+    .expect("policy");
+    workspace
+        .read_dropped_attachment(
+            &mut policy,
+            &Labelled::trusted(local("shot.png")),
+            "image/png",
+        )
+        .expect("the local spelling of the same file is still read");
+}
+
 /// And that reach is the dropped read's alone. Every other way into the workspace stays exactly
 /// as confined as it was, so attaching a file lets that file be carried and grants nothing else.
 #[test]
