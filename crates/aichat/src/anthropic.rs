@@ -240,7 +240,7 @@ impl<'a> AnthropicClient<'a> {
 
     /// What a refusal is remembered against: the service, and the name the model goes out under.
     fn refusal_key(&self) -> String {
-        learned_key(&self.provider.completion_url(), &self.model)
+        learned_key(&self.provider.messages_url(), &self.model)
     }
 
     /// The order a refusal of the body is answered in by [`AnthropicClient::complete`]: the level,

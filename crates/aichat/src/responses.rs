@@ -299,7 +299,7 @@ impl<'a> ResponsesClient<'a> {
 
     /// What a refusal is remembered against: the service, and the name the model goes out under.
     fn refusal_key(&self) -> String {
-        learned_key(&self.provider.completion_url(), &self.model)
+        learned_key(&self.provider.responses_url(), &self.model)
     }
 
     /// The ceiling somebody stated for this model, exported or in its block.

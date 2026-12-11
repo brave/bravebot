@@ -738,7 +738,7 @@ pub fn rows_for_named_models(provider: &bravebot_config::provider::Provider) -> 
             premium: false,
             provider: Some(provider.display_name().to_string()),
             conversation_tokens: Some(provider.budget_of(model)),
-            reads_effort: crate::reads_effort(&provider.completion_url(), &model.id),
+            reads_effort: crate::reads_effort(&provider.learned_route_for(&model.key), &model.id),
             advertised: Advertised::default(),
         })
         .collect()

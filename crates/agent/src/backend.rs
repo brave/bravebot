@@ -980,9 +980,10 @@ pub fn refused_a_level(config: &Config, model: &str) -> bool {
         return !bedrock_reads_effort(model);
     }
     match config.provider_for(model) {
-        Some(route) => {
-            !bravebot_aichat::reads_effort(&route.provider.completion_url(), route.sent.as_ref())
-        }
+        Some(route) => !bravebot_aichat::reads_effort(
+            &route.provider.learned_route_for(route.key.as_ref()),
+            route.sent.as_ref(),
+        ),
         None => match config.chatgpt_model(model) {
             Some(wire_model) => !bravebot_aichat::reads_effort(
                 &crate::chatgpt::account_provider().completion_url(),

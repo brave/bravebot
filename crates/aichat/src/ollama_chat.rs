@@ -171,7 +171,7 @@ impl<'a> OllamaChatClient<'a> {
     }
 
     fn refusal_key(&self) -> String {
-        learned_key(&self.provider.completion_url(), &self.model)
+        learned_key(&self.provider.ollama_chat_url(), &self.model)
     }
 
     /// The ceiling somebody stated for this model, exported or in its block.

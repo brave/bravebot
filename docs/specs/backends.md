@@ -916,12 +916,15 @@ opencode names the SDK for a gateway, is an OpenAI-compatible gateway like any o
 endpoint of its own, since the address compiled in is the one the other protocol is spoken at. Its models are asked for as [BACKEND-19](#BACKEND-19) says, and
 [Known costs](#known-costs) records what that offers for this service.
 
-An entry naming `@ai-sdk/openai` in `npm`, or a model under one naming it where the entry names
-none or names another SDK, is reached in the Responses protocol whatever its id, except
-`google-vertex`, whose id fixes its protocols ([BACKEND-61](#BACKEND-61)). Under the id `anthropic` it states an endpoint of its own, as one naming
+An entry naming `@ai-sdk/openai` in `npm` is reached in the Responses protocol whatever its id,
+except `google-vertex`, whose id fixes its protocols ([BACKEND-61](#BACKEND-61)). Under the id `anthropic` it states an endpoint of its own, as one naming
 `@ai-sdk/openai-compatible` does, since the address compiled in is the one the Messages API is spoken at.
 A model's own `npm` outranks its entry's and reaches only that model, so one entry may list a model
-reached in the Responses protocol beside one reached in chat completions.
+reached in the Responses protocol beside one reached in chat completions. Under `openai`, whose own
+host already speaks both, a model naming it needs no endpoint either; under any other known id or a
+Cloudflare one, naming it on a model needs a stated `baseURL`, since that id's own compiled or
+generated address does not speak the Responses protocol, and a model naming it with none keeps the
+entry's protocol instead.
 
 One thing differs for `openai` and `anthropic`: the name a reply reports is not compared with the name
 asked for, as [BACKEND-18](#BACKEND-18) compares a gateway's. A name such as `gpt-4o` or
@@ -966,6 +969,7 @@ what keeps a known name usable against a proxy or a private deployment.
 `verified-by: bravebot_config::lib::a_name_qualified_with_a_known_service_that_has_no_block_is_flagged`
 `verified-by: bravebot_config::lib::a_name_for_amazon_bedrock_is_flagged_where_only_the_tier_variables_configure_the_account`
 `verified-by: bravebot_config::provider::a_models_own_npm_moving_it_off_messages_with_no_stated_endpoint_keeps_the_entrys_protocol`
+`verified-by: bravebot_config::provider::a_models_own_npm_moving_it_to_a_protocol_the_ids_compiled_address_does_not_speak_keeps_the_entrys_protocol`
 
 <a id="BACKEND-18"></a>
 ### BACKEND-18: a model name may say which gateway is meant, and only the rest of it is sent
@@ -5993,11 +5997,14 @@ Ollama's own protocol, whatever its id: a turn is `POST {baseURL}/chat`, the lis
 without one of those SDKs, the bare `ollama` entry at `/v1` among them, keeps the protocol it had.
 
 A model the block lists whose own `npm` names one of those SDKs is reached there too, at the same
-route, whatever its entry's own protocol ([BACKEND-61](#BACKEND-61)); and one under an entry already
-in Ollama's own protocol that names another SDK moves off it the same way, under the same rule a
-model's own `npm` moves it in or out of Messages by ([BACKEND-57](#BACKEND-57)). `google-vertex` is
-excepted outright whatever a model there names, as it is from every other protocol
-([BACKEND-58](#BACKEND-58)).
+route, where its entry states a `baseURL` of its own: a known id's or a Cloudflare one's own
+compiled or generated address does not speak this protocol, so a model there naming one of those
+SDKs with no endpoint of its own keeps the entry's protocol instead, under the same
+stated-endpoint rule [BACKEND-17](#BACKEND-17) states for naming `@ai-sdk/openai` on a model. One
+under an entry already in Ollama's own protocol that names another SDK moves off it the same way,
+under the rule a model's own `npm` moves it in or out of Messages by
+([BACKEND-57](#BACKEND-57)). `google-vertex` is excepted outright whatever a model there names, as
+it is from every other protocol ([BACKEND-58](#BACKEND-58)).
 
 The request carries the conversation as `messages`, the system prompt first; images as bare base64
 on the message; a call as `tool_calls` with its arguments as an object; and each result as a message
@@ -6044,6 +6051,7 @@ short rather than refused.
 `verified-by: bravebot_aichat::ollama_chat::protocol::a_call_in_a_reply_is_given_an_id_and_its_arguments_as_a_string`
 `verified-by: bravebot_aichat::ollama_chat::protocol::an_error_line_is_a_failure_and_not_a_reply`
 `verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
+`verified-by: bravebot_config::provider::a_models_own_npm_moving_it_to_a_protocol_the_ids_compiled_address_does_not_speak_keeps_the_entrys_protocol`
 
 <a id="BACKEND-71"></a>
 ### BACKEND-71: the desktop window keeps which models each service shows in its picker, and in what order

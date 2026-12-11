@@ -1393,8 +1393,7 @@ impl Provider {
     /// ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
     ///
     /// A name this block does not list is not a model it can answer this about: a row a listing
-    /// fetched cannot say which protocol it takes, so it is offered under the entry's, as
-    /// [`Self::protocol`] alone gave before a model could state its own.
+    /// fetched cannot say which protocol it takes, so it is offered under the entry's.
     pub fn protocol_for(&self, key: &str) -> Protocol {
         self.model(key)
             .map_or(self.protocol, |model| model.protocol)
@@ -1433,12 +1432,29 @@ impl Provider {
 
     /// The URL one request for a reply goes to, whichever protocol it is written in.
     ///
-    /// The one a refusal is remembered against and a diagnostic names, so neither says a route this
-    /// service does not have. This is the entry's own protocol; a client sending a particular
-    /// model's request reaches it by the fixed route its own protocol gives
-    /// ([`Self::protocol_for`]), since a model's `npm` may have moved it to another one.
+    /// A diagnostic names this for the entry, and before a model's own `npm` could move it, this
+    /// was also where a refusal was remembered against: [`Self::learned_route_for`] is that one
+    /// now, since a client sending a particular model's request reaches it by the fixed route its
+    /// own protocol gives ([`Self::protocol_for`]), not necessarily this one.
     pub fn completion_url(&self) -> String {
-        match self.protocol() {
+        self.url_for(self.protocol())
+    }
+
+    /// The URL a refusal of a field is remembered against for the model listed under `key`: the
+    /// fixed route its own protocol speaks at ([`Self::protocol_for`]), not necessarily the
+    /// entry's.
+    ///
+    /// [`Self::completion_url`] alone served this before a model's own `npm` could move it to
+    /// another protocol than the entry's: two models that share one sent id and speak different
+    /// protocols there are learned apart, as they are addressed apart, rather than one's refusal
+    /// of a field answering for the other's.
+    pub fn learned_route_for(&self, key: &str) -> String {
+        self.url_for(self.protocol_for(key))
+    }
+
+    /// The URL a request in `protocol` goes to.
+    fn url_for(&self, protocol: Protocol) -> String {
+        match protocol {
             Protocol::ChatCompletions => self.chat_completions_url(),
             Protocol::Messages => self.messages_url(),
             Protocol::GenerateContent => {
@@ -2113,11 +2129,11 @@ pub(crate) fn protocol_of(id: &str, npm: Option<&str>, stated: Option<&str>) -> 
 /// no address for.
 ///
 /// The last of those is [BACKEND-17](#BACKEND-17)'s requirement applied to a model rather than the
-/// entry: a stated endpoint speaks whatever protocol the block says, but with none, an `anthropic`
-/// entry has only the compiled Messages endpoint and every other id has none for Messages, so a
-/// model naming an SDK that would move it there, or away from it, with no endpoint of its own to
-/// reach is left on `entry_protocol`, exactly as the whole entry would be dropped for the same
-/// mismatch in [`Provider::one`].
+/// entry: a stated endpoint speaks whatever protocol the block says, but with none, every id's
+/// compiled or generated address speaks only the protocols [`compiled_endpoint_speaks`] lists for
+/// it, so a model naming an SDK that would move it to any other protocol, with no endpoint of its
+/// own to reach, is left on `entry_protocol`, exactly as the whole entry would be dropped for the
+/// same mismatch in [`Provider::one`].
 fn model_protocol(
     gateway_id: &str,
     npm: Option<&str>,
@@ -2131,13 +2147,37 @@ fn model_protocol(
         return entry_protocol;
     }
     let protocol = protocol_of(gateway_id, Some(npm), stated);
-    if stated.is_none()
-        && ((gateway_id == ANTHROPIC_ID && protocol != Protocol::Messages)
-            || (gateway_id != ANTHROPIC_ID && protocol == Protocol::Messages))
-    {
+    if stated.is_none() && !compiled_endpoint_speaks(gateway_id, protocol) {
         return entry_protocol;
     }
     protocol
+}
+
+/// Whether `id`'s own compiled or generated address, reached with no stated `baseURL`, speaks
+/// `protocol`.
+///
+/// `anthropic`'s compiled address speaks Messages alone ([BACKEND-57](#BACKEND-57)). `openai`'s
+/// speaks the Responses protocol as well as chat completions, both at the one host
+/// ([BACKEND-17](#BACKEND-17), [BACKEND-61](#BACKEND-61)). Every other id with
+/// [an endpoint of its own](has_an_endpoint_of_its_own), a known name or a Cloudflare one, speaks
+/// chat completions alone there: the protocol [`protocol_of`] gives such an id naming no SDK of its
+/// own. An id with no address of its own speaks whatever is asked of it, since
+/// [`Provider::one`] already refuses such an entry unless it is one of these, or states a
+/// `baseURL`, which this is never asked about.
+///
+/// Used only to decide whether a model's own `npm` may move it to `protocol` with no endpoint of
+/// the model's own: an `openai` model naming an Ollama SDK, or any other id's naming the Responses
+/// one, would otherwise keep that id's compiled address and reach a route it does not speak there.
+fn compiled_endpoint_speaks(id: &str, protocol: Protocol) -> bool {
+    if id == ANTHROPIC_ID {
+        protocol == Protocol::Messages
+    } else if id == OPENAI_ID {
+        matches!(protocol, Protocol::Responses | Protocol::ChatCompletions)
+    } else if has_an_endpoint_of_its_own(id) {
+        protocol == Protocol::ChatCompletions
+    } else {
+        true
+    }
 }
 
 /// Whether `url` reaches the same host and port as the endpoint compiled in for [`OPENAI_ID`].
@@ -5176,6 +5216,62 @@ mod tests {
         assert_eq!(provider.protocol(), Protocol::Messages);
         assert_eq!(provider.protocol_for("responds"), Protocol::Messages);
         assert_eq!(provider.protocol_for("compatible"), Protocol::Messages);
+    }
+
+    /// BACKEND-17 applied to a model naming an Ollama SDK or `@ai-sdk/openai`, not only the
+    /// Anthropic one: a known id's compiled address, reached with no `baseURL` of its own, speaks
+    /// only the protocols that id's own `npm` could already reach there. An `openai` model naming
+    /// an Ollama SDK would otherwise keep the compiled `https://api.openai.com/v1` and reach a
+    /// `/chat` route that host does not serve, and an `openrouter` model naming `@ai-sdk/openai`
+    /// would reach a `/responses` route its own compiled host does not serve either; both keep the
+    /// entry's protocol instead. The reverse, naming `@ai-sdk/openai` under `openai` itself, is not
+    /// a mismatch: that host speaks the Responses protocol as well as chat completions.
+    #[test]
+    fn a_models_own_npm_moving_it_to_a_protocol_the_ids_compiled_address_does_not_speak_keeps_the_entrys_protocol()
+     {
+        let openai = one(r#"{"provider": {"openai": {
+                "env": ["A_KEY"],
+                "models": {
+                    "ollama-named": {"npm": "ollama-ai-provider-v2"},
+                    "responds": {"npm": "@ai-sdk/openai"}
+                }
+            }}}"#);
+        assert_eq!(openai.protocol(), Protocol::Responses);
+        assert_eq!(
+            openai.protocol_for("ollama-named"),
+            Protocol::Responses,
+            "a model naming an Ollama SDK kept the compiled host meant for OpenAI's own API"
+        );
+        assert_eq!(
+            openai.protocol_for("responds"),
+            Protocol::Responses,
+            "openai's own compiled host does not speak another protocol for naming itself"
+        );
+
+        let openrouter = one(r#"{"provider": {"openrouter": {
+                "env": ["A_KEY"],
+                "models": {
+                    "ollama-named": {"npm": "ollama-ai-provider-v2"},
+                    "responds": {"npm": "@ai-sdk/openai"}
+                }
+            }}}"#);
+        assert_eq!(openrouter.protocol(), Protocol::ChatCompletions);
+        assert_eq!(
+            openrouter.protocol_for("ollama-named"),
+            Protocol::ChatCompletions
+        );
+        assert_eq!(
+            openrouter.protocol_for("responds"),
+            Protocol::ChatCompletions
+        );
+
+        // A stated `baseURL` is the person's own address, so no mismatch applies to it.
+        let proxied = one(r#"{"provider": {"openrouter": {
+                "env": ["A_KEY"],
+                "options": {"baseURL": "http://localhost:11434/v1"},
+                "models": {"ollama-named": {"npm": "ollama-ai-provider-v2"}}
+            }}}"#);
+        assert_eq!(proxied.protocol_for("ollama-named"), Protocol::Ollama);
     }
 
     /// BACKEND-17 and BACKEND-61: an `openai` entry is reached in the Responses protocol where it is
