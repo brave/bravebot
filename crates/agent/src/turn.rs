@@ -4656,6 +4656,7 @@ where
                         .file_wait_by_tool
                         .add(crate::timing::share_by_tool(
                             &waits,
+                            &[],
                             crate::timing::Interval::since(started),
                             blocked,
                         ));
@@ -4763,6 +4764,7 @@ where
             let file_wait = crate::timing::blocked_since(waits.clone(), ran_at);
             let file_wait_by_tool = crate::timing::share_by_tool(
                 &waits,
+                &[],
                 crate::timing::Interval::since(ran_at),
                 file_wait,
             );

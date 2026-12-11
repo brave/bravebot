@@ -738,6 +738,7 @@ which tool it went to.
 `verified-by: bravebot_agent::timing::collected_credits_file_wait_to_the_tool_a_blocked_span_names`
 `verified-by: bravebot_agent::timing::collected_splits_file_wait_between_two_tools_blocked_in_disjoint_spans`
 `verified-by: bravebot_agent::timing::collected_credits_an_overlapping_instant_to_one_tool_in_the_fixed_order`
+`verified-by: bravebot_agent::timing::collected_excludes_a_requests_coverage_from_the_tool_it_covers_before_dividing`
 `verified-by: bravebot_agent::timing::file_wait_by_tool_capped_to_shrinks_in_the_fixed_order`
 `verified-by: bravebot_agent::timing::file_wait_by_tool_is_left_out_while_empty_and_survives_a_round_trip`
 `verified-by: bravebot_tui::status::the_panel_breaks_the_file_wait_down_by_tool`

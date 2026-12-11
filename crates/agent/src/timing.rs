@@ -164,16 +164,22 @@ impl FileWaitByTool {
 /// however many of the four's spans cover it: a later tool in the order is credited only for what
 /// an earlier one does not already, so the four together are never more than `total`.
 ///
+/// `requests` is claimed before any tool, so a span's part that a request also covers adds nothing
+/// to that tool's share: `total` already excludes it (a request wins over a blocked span, see
+/// [`DelegateWait::collected`]), and crediting it to whichever tool's span happens to come first in
+/// the fixed order would move time that was never file wait into a tool's figure.
+///
 /// `total` is handed in rather than read off `spans` itself, because a caller clamps the raw union
 /// of a wait against other figures first (the call it ran inside, or an earlier join's charge);
 /// this divides whatever that clamp left, so the parts of this breakdown stay parts of that figure
 /// and not of some larger one `spans` alone would union to.
 pub(crate) fn share_by_tool(
     spans: &[bravebot_core::file_authority::Wait],
+    requests: &[Interval],
     window: Interval,
     total: Duration,
 ) -> FileWaitByTool {
-    let mut claimed: Vec<Interval> = Vec::new();
+    let mut claimed: Vec<Interval> = requests.to_vec();
     let mut remaining = total;
     let mut out = FileWaitByTool::default();
     for tool in FILE_WAIT_TOOLS {
@@ -547,7 +553,7 @@ impl DelegateWait {
         let added = Collected {
             inference: inference_total.saturating_sub(self.charged),
             file_wait: added_file_wait,
-            by_tool: share_by_tool(&blocked, wait, added_file_wait),
+            by_tool: share_by_tool(&blocked, &self.requests, wait, added_file_wait),
         };
         self.charged = inference_total;
         self.charged_blocked = blocked_total;
@@ -795,6 +801,38 @@ mod tests {
         assert_eq!(
             added.by_tool.search_ms, 100,
             "search leads write_file in the fixed order: {:?}",
+            added.by_tool
+        );
+    }
+
+    /// A request covering part of a window where two different tools were blocked wins over the
+    /// span it covers, as the combined `file_wait` total already reflects (a request wins where it
+    /// overlaps a blocked span). The breakdown must agree: the tool whose span the request covers
+    /// is not credited for that part, and the credit lands on the tool actually blocked once the
+    /// request's coverage is excluded, not on whichever of the four happens to come first in the
+    /// fixed order (FILEWAIT-1).
+    #[test]
+    fn collected_excludes_a_requests_coverage_from_the_tool_it_covers_before_dividing() {
+        let base = Instant::now();
+        let mut waits = DelegateWait::default();
+        let added = waits.collected(
+            interval(base, 0, 100),
+            vec![interval(base, 0, 50)],
+            vec![
+                wait(base, 0, 50, Some("read_file")),
+                wait(base, 50, 100, Some("write_file")),
+            ],
+        );
+        assert_eq!(added.file_wait, Duration::from_millis(50));
+        assert_eq!(
+            added.by_tool.write_file_ms, 50,
+            "the span not covered by the request was not credited to its own tool: {:?}",
+            added.by_tool
+        );
+        assert_eq!(
+            added.by_tool.read_file_ms, 0,
+            "the request's own coverage over read_file's span was credited to a tool as file \
+             wait: {:?}",
             added.by_tool
         );
     }
