@@ -2,6 +2,7 @@
 //! it reads effort or structured output.
 
 use super::*;
+use crate::state::ProjectClear;
 use bravebot_config::{Gateways, RosterAccounts, RosterScope};
 
 /// The model a request names now: the pick where there is one, and otherwise the configured default,
@@ -584,6 +585,30 @@ pub(super) fn adopt_budget_for_current_model(session: &mut Session, config: &mut
 /// roster is allowed to take, and no longer.
 pub(super) const BUDGET_WAIT: std::time::Duration = bravebot_aichat::models::LISTING_TIMEOUTS.reply;
 
+/// Put what the session knows about the model in force back to what a session starts with, and ask
+/// the roster again, for a change of the model in force that no roster row came with: clearing a
+/// project or session pick, and a directory change that reads another project's pick.
+///
+/// What the configuration alone answers is settled at once, so a roster that cannot be fetched
+/// leaves nothing of the replaced model: which service answers it, and whether it refuses the cache
+/// breakpoints. The level flag is true until a listing says otherwise, so the model restored does
+/// not inherit the flag learned from the one it replaces. The window goes back to the configured
+/// default, which a budget set by hand survives, so a listing that cannot be fetched does not leave
+/// the replaced model's window in force over a smaller one. The listing taken from the loop's next
+/// pass settles the level flag and the window.
+///
+/// A caller asks only where the model that answers a request changed, which is a comparison of
+/// [`model_in_force`] before and after, since a pick that names the configured default and the
+/// absence of a pick are the same model.
+pub(super) fn ask_again_about_the_model_in_force(session: &mut Session, config: &mut Config) {
+    note_whether_the_model_in_force_is_the_accounts(session, config);
+    note_breakpoints_given_up(session, config);
+    session.note_model_reads_effort(true);
+    config.adopt_window(None);
+    session.update_budget(config.context_budget, config.budget_is_guessed());
+    ask_for_the_budget_of_the_model_in_force(session, config);
+}
+
 /// Take what a roster says about the model in force: its window, what it takes, and whether it
 /// reads an effort level.
 pub(super) fn adopt_listing(
@@ -913,6 +938,10 @@ pub(super) fn model_picked(
     chosen: bravebot_aichat::models::Model,
     scope: crate::model_prompt::Scope,
 ) {
+    if let Some(refused) = super::model_scope_blocked(session, scope) {
+        session.note(refused);
+        return;
+    }
     // The listing is the only place a window is ever reported, so the budget is taken
     // here, while the entry that named it is in hand. Said once when it changes, since
     // a budget belongs to the model rather than to a turn.
@@ -943,6 +972,9 @@ pub(super) fn model_picked(
     say_if_kept_for_account(session);
     match scope {
         crate::model_prompt::Scope::EverySession => session.choose_model(chosen.key, config),
+        crate::model_prompt::Scope::ThisProject => {
+            session.choose_model_for_this_project(chosen.key, config)
+        }
         crate::model_prompt::Scope::ThisSession => {
             session.choose_model_for_this_session(chosen.key)
         }
@@ -1124,7 +1156,8 @@ pub(super) fn apply_image_model(
             }
             config.image_model = Some(model.to_string());
         }
-        crate::model_prompt::Scope::ThisSession => {}
+        // `/image-model` has no project scope, so a project pick is kept for this session only.
+        crate::model_prompt::Scope::ThisProject | crate::model_prompt::Scope::ThisSession => {}
     }
     Ok(Applied::Plain)
 }
@@ -1181,7 +1214,7 @@ pub(super) fn image_model_picked(
             crate::model_prompt::Scope::EverySession => {
                 session.note(t!(session_image_model_set, model = chosen.key.as_str()));
             }
-            crate::model_prompt::Scope::ThisSession => {
+            crate::model_prompt::Scope::ThisProject | crate::model_prompt::Scope::ThisSession => {
                 session.note(t!(
                     session_image_model_set_for_session,
                     model = chosen.key.as_str()
@@ -1189,6 +1222,59 @@ pub(super) fn image_model_picked(
             }
         },
     }
+}
+
+/// Clear the model override for `scope` (`ThisProject` or `ThisSession`) and report the result.
+pub(super) fn clear_model(
+    session: &mut Session,
+    config: &mut Config,
+    scope: crate::model_prompt::Scope,
+) {
+    let model_before = model_in_force(session.model(), config).to_string();
+    let cleared = match scope {
+        crate::model_prompt::Scope::ThisSession => {
+            if session.clear_model_for_this_session() {
+                ProjectClear::Cleared
+            } else {
+                ProjectClear::NotSet
+            }
+        }
+        crate::model_prompt::Scope::ThisProject => session.clear_model_for_this_project(),
+        crate::model_prompt::Scope::EverySession => return,
+    };
+    if cleared == ProjectClear::NotSet {
+        session.note(match scope {
+            crate::model_prompt::Scope::ThisSession => t!(session_model_session_not_set),
+            crate::model_prompt::Scope::ThisProject => t!(session_model_project_not_set),
+            crate::model_prompt::Scope::EverySession => return,
+        });
+        return;
+    }
+    let active = session.model().unwrap_or(&config.default_model).to_string();
+    session.note_model_is_account(config.chatgpt_model(&active).is_some());
+    session.note_breakpoints_given_up(breakpoints_given_up_for(config, &active));
+    // Only a change of the model that answers a request is a transition: clearing a pick beneath a
+    // session pick, or a pick that names the configured default, leaves the model, and what is
+    // known about it, as it was.
+    if model_in_force(session.model(), config) != model_before {
+        ask_again_about_the_model_in_force(session, config);
+    }
+    let shown = session
+        .model_label()
+        .unwrap_or(&config.default_model)
+        .to_string();
+    session.note(match scope {
+        crate::model_prompt::Scope::ThisSession => {
+            t!(session_model_session_cleared, model = shown.as_str())
+        }
+        crate::model_prompt::Scope::ThisProject if cleared == ProjectClear::SavedRecordKept => {
+            t!(session_model_project_not_removed, model = shown.as_str())
+        }
+        crate::model_prompt::Scope::ThisProject => {
+            t!(session_model_project_cleared, model = shown.as_str())
+        }
+        crate::model_prompt::Scope::EverySession => return,
+    });
 }
 
 /// The models a unit test says the backend crate's record holds as refusing the cache breakpoints,

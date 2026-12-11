@@ -194,8 +194,16 @@ fn a_choice_applies_to_the_session_and_is_not_recorded() {
     assert_eq!(store::load_language().as_deref(), Some("fr"));
 
     store::save_model("some-other-model");
+    store::save_project_model(
+        std::path::Path::new("/tmp/incognito-project"),
+        "project-model",
+    );
     store::save_theme("brave");
     store::save_effort(Some(bravebot_aichat::protocol::Effort::Xhigh));
+    store::save_project_effort(
+        std::path::Path::new("/tmp/incognito-project"),
+        Some(bravebot_aichat::protocol::Effort::High),
+    );
     store::save_editing(bravebot_tui::vim::Editing::Vi.as_str());
     // The language is the one choice that applies from the next start, so a save that reports
     // having kept it is the only sign of a choice nothing recorded.

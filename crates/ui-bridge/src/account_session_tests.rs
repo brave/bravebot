@@ -455,6 +455,75 @@ fn a_desktop_turn_and_plan_run_started_through_the_bridge_ask_for_the_recorded_l
         [("turn", Some("max")), ("manifest", Some("max"))]
     );
     call("turn.cancel", json!({"session": handle}));
+
+    // Where the project's file names nothing, the level recorded for the project answers over the
+    // global one, and a project that chose no level asks for none.
+    std::fs::remove_file(directory.path().join(".bravebot/settings.json")).unwrap();
+    bravebot_session::store::save_project_effort(
+        workspace.root(),
+        Some(bravebot_session::store::Effort::Low),
+    );
+    call(
+        "turn.send",
+        crate::message_ids::with_fresh(json!({"session": handle, "prompt": "say hello"})),
+    );
+    assert_eq!(levels_after(5)[4..], [("turn", Some("low"))]);
+    call("turn.cancel", json!({"session": handle}));
+    call(
+        "manifest.run",
+        json!({"session": handle, "task": "tidy the notes"}),
+    );
+    assert_eq!(
+        levels_after(6)[4..],
+        [("turn", Some("low")), ("manifest", Some("low"))]
+    );
+    call("turn.cancel", json!({"session": handle}));
+    bravebot_session::store::save_project_effort(workspace.root(), None);
+    call(
+        "turn.send",
+        crate::message_ids::with_fresh(json!({"session": handle, "prompt": "say hello"})),
+    );
+    assert_eq!(levels_after(7)[6..], [("turn", None)]);
+    call("turn.cancel", json!({"session": handle}));
+}
+
+/// A session opened in a project that has a level recorded for it begins with that level, and one
+/// whose project chose no level begins with none, though the global record names a level. The
+/// regression it rejects is a session that begins with the global record alone, which holds the
+/// ChatGPT account at a level the project asked not to send.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_session_opens_with_the_level_recorded_for_its_project() {
+    use bravebot_session::store::{self, Effort};
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let with_a_level = tempfile::tempdir().expect("a project directory");
+    let with_none = tempfile::tempdir().expect("a project directory");
+    let with_nothing = tempfile::tempdir().expect("a project directory");
+    let mut bridge = Bridge::new(Box::new(|_| {}));
+    bridge
+        .dispatch(
+            &Request::parse(r#"{"id":1,"method":"effort.set","params":{"level":"low"}}"#).unwrap(),
+        )
+        .unwrap();
+    // The bridge keys a project by the directory the request names.
+    store::save_project_effort(with_a_level.path(), Some(Effort::Max));
+    store::save_project_effort(with_none.path(), None);
+    let mut open = |directory: &std::path::Path| {
+        let line = json!({"id": 1, "method": "session.new", "params": {"directory": directory}});
+        let made = bridge
+            .dispatch(&Request::parse(&line.to_string()).unwrap())
+            .expect("a session opens");
+        made["session"].as_str().unwrap().to_string()
+    };
+    let leveled = open(with_a_level.path());
+    let none = open(with_none.path());
+    let plain = open(with_nothing.path());
+    let level = |handle: &str| bridge.open[handle].state.lock().unwrap().account.effort();
+    assert_eq!(level(&leveled), Some(Effort::Max));
+    assert_eq!(level(&none), None);
+    assert_eq!(level(&plain), Some(Effort::Low));
 }
 
 /// The ChatGPT account is sent one level for a whole session (BACKEND-22), so a session opened in a

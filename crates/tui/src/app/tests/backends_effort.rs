@@ -54,6 +54,7 @@ fn the_status_of_a_session_names_the_scope_of_a_level_chosen_with_effort_session
     );
 
     session.note_model_is_account(false);
+    carry_out_effort_line(&mut session, "/effort session clear");
     carry_out_effort_line(&mut session, "/effort medium");
     assert_eq!(
         shown(&session),
