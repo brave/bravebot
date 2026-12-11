@@ -288,6 +288,7 @@ impl Held<'_> {
     pub(super) fn change_directory_command(
         &mut self,
         terminal: &mut Tty,
+        config: &mut Config,
         directory: &str,
     ) -> Option<Ended> {
         // The record moves with the working directory, so the snapshot describes a
@@ -302,6 +303,15 @@ impl Held<'_> {
             |asking, carried| crate::trust_prompt::ask_granted(terminal, asking, carried),
         );
         if changed != Changed::Stayed {
+            // The project's saved model and level are read again for the new directory, by the rules
+            // the session's start applied to the first one. A model that changes with them brings
+            // its own window and level support, so the roster is asked about it.
+            let model_before =
+                super::models::model_in_force(self.session.model(), config).to_string();
+            self.session.reload_project_overrides(self.settings, config);
+            if super::models::model_in_force(self.session.model(), config) != model_before {
+                super::models::ask_again_about_the_model_in_force(self.session, config);
+            }
             with_standing(
                 self.session,
                 self.conversation,

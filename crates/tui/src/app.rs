@@ -201,9 +201,12 @@ fn status_report(
         scratch,
         checkouts: &checkouts,
         model: session.model(),
+        model_for_this_project: session.model_is_for_this_project(),
+        model_for_this_session: session.model_is_for_this_session(),
         agent: session.standing_definition(),
         agent_by_setting: session.standing_is_by_setting(),
         effort: session.effort(),
+        effort_for_this_project: session.effort_is_for_this_project(),
         effort_for_this_session: session.effort_is_for_this_session(),
         model_reads_effort: session.model_reads_effort(),
         account_effort: session.account_level(),
@@ -348,6 +351,9 @@ fn carry_out_while_working(
         Action::SetEffort(level, scope) => {
             session.answer_while_working(|session| set_effort(session, &level, scope));
         }
+        Action::ClearEffort(scope) => {
+            session.answer_while_working(|session| clear_effort(session, scope));
+        }
         Action::Sandbox(word) => session.answer_while_working(|session| {
             let kept = session.sandbox_mode();
             crate::sandbox_command::run(session, &word, beside.managed);
@@ -387,6 +393,9 @@ fn carry_out_while_working(
         }),
         Action::ChooseModel(scope) => session.answer_while_working(|session| {
             open_model_picker(session, beside.config, scope);
+        }),
+        Action::ClearModel(scope) => session.answer_while_working(|session| {
+            clear_model(session, beside.config, scope);
         }),
         // The sessions beside this one can be looked at, stopped, named, archived and deleted while
         // a turn runs. Opening one ends this session, which a turn in flight does not allow
@@ -528,6 +537,10 @@ fn carries(line: &str) -> Carries {
 /// Every word [`commands`] names is answered here. The last line is unreachable for any of them and
 /// is a table entry that nobody wired up: `every_command_in_the_table_dispatches` is what says so,
 /// since a word recognised and then quietly dropped would be worse than one never recognised.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one branch for each command word, each a short return"
+)]
 fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -> Action {
     // What the line named survives only as far as the command can take it. For a word the driver
     // carries out itself the marker becomes a sentence saying a picture was pasted, or the dropped
@@ -549,11 +562,13 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
         session.quit();
         return Action::Quit;
     }
-    if line.trim() == MODEL_COMMAND {
-        return ask_which_model(session, crate::model_prompt::Scope::EverySession);
-    }
-    if argument_to(line, MODEL_COMMAND) == Some(crate::command_table::MODEL_SESSION_WORD) {
-        return ask_which_model(session, crate::model_prompt::Scope::ThisSession);
+    if let Some(argument) = argument_to(line, MODEL_COMMAND)
+        && let Some(ask) = crate::command_table::model_request(argument)
+    {
+        return match ask {
+            crate::command_table::ModelAsk::Picker(scope) => ask_which_model(session, scope),
+            crate::command_table::ModelAsk::Clear(scope) => ask_clear_model(session, scope),
+        };
     }
     if let Some(name) = argument_to(line, THEME_COMMAND) {
         return if name.is_empty() {
@@ -564,10 +579,11 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     }
     if let Some(argument) = argument_to(line, EFFORT_COMMAND) {
         return match crate::command_table::effort_request(argument) {
-            crate::command_table::EffortAsk::Picker(scope) => Action::ChooseEffort(scope),
+            crate::command_table::EffortAsk::Picker(scope) => ask_which_effort(session, scope),
             crate::command_table::EffortAsk::Level(level, scope) => {
                 Action::SetEffort(level.to_string(), scope)
             }
+            crate::command_table::EffortAsk::Clear(scope) => Action::ClearEffort(scope),
         };
     }
     if let Some(word) = argument_to(line, VARIANT_COMMAND) {
@@ -1987,26 +2003,94 @@ fn opened_scratch(session: &mut Session, workspace: &mut Workspace) -> Option<Se
     scratch
 }
 
-/// What asking for the model picker does: the picker, or the note that the definition in force
-/// has already named the model. Shared by `/model`, `/model session` and a click on the panel's
-/// model row, which differ only in the scope the picker opens in.
-pub(crate) fn ask_which_model(session: &mut Session, scope: crate::model_prompt::Scope) -> Action {
-    // Every turn asks for the definition's model, so a pick would change what `/status` says
-    // and not what any turn asks for (CLI-17).
-    if let Some(refused) = session.standing_definition().and_then(|standing| {
+/// Return the refusal message if setting a model at `scope` is blocked by a higher-precedence
+/// override (`session > project > global`).
+pub(super) fn model_scope_blocked(
+    session: &Session,
+    scope: crate::model_prompt::Scope,
+) -> Option<String> {
+    use crate::model_prompt::Scope;
+    match scope {
+        Scope::EverySession => match (session.has_session_model(), session.has_project_model()) {
+            (true, true) => Some(t!(session_model_blocked_by_session_and_project).to_string()),
+            (true, false) => Some(t!(session_model_blocked_by_session).to_string()),
+            (false, true) => Some(t!(session_model_blocked_by_project).to_string()),
+            (false, false) => None,
+        },
+        Scope::ThisProject if session.has_session_model() => {
+            Some(t!(session_model_blocked_by_session).to_string())
+        }
+        Scope::ThisProject | Scope::ThisSession => None,
+    }
+}
+
+/// Return the refusal message if setting an effort level at `scope` is blocked by a
+/// higher-precedence override (`session > project > global`).
+pub(super) fn effort_scope_blocked(
+    session: &Session,
+    scope: crate::model_prompt::Scope,
+) -> Option<String> {
+    use crate::model_prompt::Scope;
+    match scope {
+        Scope::EverySession => match (session.has_session_effort(), session.has_project_effort()) {
+            (true, true) => Some(t!(session_effort_blocked_by_session_and_project).to_string()),
+            (true, false) => Some(t!(session_effort_blocked_by_session).to_string()),
+            (false, true) => Some(t!(session_effort_blocked_by_project).to_string()),
+            (false, false) => None,
+        },
+        Scope::ThisProject if session.has_session_effort() => {
+            Some(t!(session_effort_blocked_by_session).to_string())
+        }
+        Scope::ThisProject | Scope::ThisSession => None,
+    }
+}
+
+fn model_fixed_by_definition(session: &Session) -> Option<String> {
+    session.standing_definition().and_then(|standing| {
         let model = standing.model.as_ref()?;
         Some(t!(
             session_model_is_the_definitions,
             definition = &standing.name,
             model = model
         ))
-    }) {
+    })
+}
+
+/// Open the model picker in `scope`, unless a fixed-model definition or a higher-precedence
+/// override blocks it.
+pub(crate) fn ask_which_model(session: &mut Session, scope: crate::model_prompt::Scope) -> Action {
+    // Every turn asks for the definition's model, so a pick would change what `/status` says
+    // and not what any turn asks for (CLI-17).
+    if let Some(refused) = model_fixed_by_definition(session) {
         session.note(refused);
         // A model a prompt file named has nowhere to open, and is not kept for a later picker.
         session.take_model_to_offer();
         return Action::Redraw;
     }
+    if let Some(refused) = model_scope_blocked(session, scope) {
+        session.note(refused);
+        session.take_model_to_offer();
+        return Action::Redraw;
+    }
     Action::ChooseModel(scope)
+}
+
+/// Clear a project or session model override, unless a fixed-model definition is in force.
+fn ask_clear_model(session: &mut Session, scope: crate::model_prompt::Scope) -> Action {
+    if let Some(refused) = model_fixed_by_definition(session) {
+        session.note(refused);
+        return Action::Redraw;
+    }
+    Action::ClearModel(scope)
+}
+
+/// Open the effort picker in `scope`, unless a higher-precedence override blocks it.
+fn ask_which_effort(session: &mut Session, scope: crate::model_prompt::Scope) -> Action {
+    if let Some(refused) = effort_scope_blocked(session, scope) {
+        session.note(refused);
+        return Action::Redraw;
+    }
+    Action::ChooseEffort(scope)
 }
 
 /// What the idle loop does with one event it has read.
@@ -3160,10 +3244,12 @@ fn event_loop(
                 .asking_about_a_restore(terminal, |held, ask| held.hunks_command(ask, &argument)),
             Action::Show => show_transcript(terminal, held.session)?,
             Action::ChooseModel(scope) => open_model_picker(held.session, config, scope),
+            Action::ClearModel(scope) => clear_model(held.session, config, scope),
             Action::ChooseTheme => choose_theme(terminal, held.session),
             Action::SetTheme(name) => set_theme(held.session, &name),
             Action::ChooseEffort(scope) => choose_effort(terminal, held.session, scope),
             Action::SetEffort(level, scope) => set_effort(held.session, &level, scope),
+            Action::ClearEffort(scope) => clear_effort(held.session, scope),
             Action::Variant(word) => set_variant(held.session, config, &word),
             Action::Advisor(word) => set_advisor(held.session, config, &word),
             Action::ChooseImageModel(scope) => open_image_model_picker(held.session, config, scope),
@@ -3188,7 +3274,7 @@ fn event_loop(
             Action::CloseDirectory(directory) => held.close_directory_command(&directory),
             Action::Note(text) => note_session(held.session, held.stored, &text),
             Action::ChangeDirectory(directory) => {
-                if let Some(ended) = held.change_directory_command(terminal, &directory) {
+                if let Some(ended) = held.change_directory_command(terminal, config, &directory) {
                     return Ok(ended);
                 }
             }

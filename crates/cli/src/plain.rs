@@ -273,11 +273,15 @@ fn permissions_for_a_start(
 fn model_in_force(
     config: &Config,
     settings: &bravebot_config::Settings,
+    project: &std::path::Path,
 ) -> (Option<String>, Option<(String, Option<String>)>) {
-    let pick = bravebot_agent::backend::pick(
+    let pick = bravebot_session::store::model_picks(
         config,
-        bravebot_session::store::model(bravebot_session::store::load_model(), settings),
-    );
+        bravebot_session::store::load_project_model(project),
+        bravebot_session::store::load_model(),
+        settings,
+    )
+    .into_deciding();
     let set_aside = match &pick {
         bravebot_agent::backend::Pick::SetAside(recorded) => Some((recorded.clone(), None)),
         bravebot_agent::backend::Pick::Refused { recorded, reason } => {
@@ -717,7 +721,7 @@ fn begin(
 
     let mode = mode_of(hosting.as_ref(), skip_permissions);
 
-    let (model, set_aside) = model_in_force(&config, settings);
+    let (model, set_aside) = model_in_force(&config, settings, workspace.root());
     // A hosted session is a background process, which no person started as a launch.
     if hosting.is_none() {
         crate::usage_ping(&config, model.as_deref());
@@ -800,7 +804,11 @@ fn begin(
     // BACKEND-43 ranks them. Resolved once, here, beside the other answers this session reads out
     // of a file, because a file edited mid-session describes the next one and this mode has no
     // command that changes the level.
-    let effort = bravebot_session::store::effort(bravebot_session::store::load_effort(), settings);
+    let effort = bravebot_session::store::effort_for_project(
+        bravebot_session::store::load_project_effort(workspace.root()),
+        bravebot_session::store::load_effort(),
+        settings,
+    );
     say_effort_and_sign_in(
         &mut asking,
         &config,

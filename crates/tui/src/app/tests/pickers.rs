@@ -82,7 +82,9 @@ fn a_second_press_on_a_row_of_the_effort_picker_takes_it_in_the_scope_in_force()
     for (opened_in, tabs, taken_in) in [
         (Scope::ThisSession, 0, Scope::ThisSession),
         (Scope::EverySession, 0, Scope::EverySession),
-        (Scope::EverySession, 1, Scope::ThisSession),
+        (Scope::ThisProject, 0, Scope::ThisProject),
+        (Scope::EverySession, 1, Scope::ThisProject),
+        (Scope::EverySession, 2, Scope::ThisSession),
         (Scope::ThisSession, 1, Scope::EverySession),
     ] {
         let (mut session, _) = a_session_beside_the_panel();
