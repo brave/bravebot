@@ -273,6 +273,11 @@ Run it for a change to the session view or the client.
 
 `make check-mobile` runs `cargo check` of the crates the phone apps link for `aarch64-linux-android`, `x86_64-linux-android`, `aarch64-apple-ios` and `aarch64-apple-ios-sim`, failing on any warning, with `contrib/check-mobile.py` deciding what this machine can check. A pure Rust crate (today `bravebot-view-wire` and `bravebot-session-presenter`) needs only each target's standard library, which the target installs with `rustup`, and is checked for every target on any machine. A crate whose build compiles C (today `bravebot-session-client`, whose `bravebot-listener` brings in `ring`, and `bravebot-session-bindings`, which links it) needs Apple's SDK for the iOS targets, which only macOS has, and the Android NDK's clang for the Android targets, found from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT` or `ANDROID_NDK_LATEST_HOME`; it is checked for the targets the machine has, and the script names the ones it left out, so `make check-all-local` passes on a machine with neither. `MOBILE_REQUIRED` names targets a run must check, and the run fails if it skipped one. The Mobile app CI job runs on macOS, which has both, with all four required, for any change the classifier gives to the Rust jobs. Add a crate to `MOBILE_PURE_CRATES` or `MOBILE_NATIVE_CRATES` in the Makefile when the phone first links it. The same target formats, lints with warnings failing, and runs UniFFI's generator, `bravebot-uniffi-bindgen` under `uniffi-bindgen/`, the build tool that writes the phone apps' Kotlin and Swift code. It is a workspace of its own with its own lockfile, so no build of the root workspace compiles it, a release included, and `make check-deps` checks its graph as it checks the fuzz package's. Last, `contrib/check-bindings.py` fails where the root lockfile and the generator's hold different releases of a UniFFI crate, builds `bravebot-session-bindings` for the machine it runs on, generates the Kotlin bindings from that library with Cargo offline, and fails where the Kotlin does not declare each object and interface the crate exports, or holds a pattern known not to compile: a method named `close`, which every generated class already has, or a field named `message` in an error. Compiling that Kotlin waits for the Android app's Gradle build.
 
+`make check-sdk` builds `bravebot`, then installs, type-checks, builds and tests `packages/sdk`. Its
+tests run that binary against a model service of their own, an empty home and a scratch project, so
+they need no credentials and no desktop session. The SDK CI job runs it, and the classifier gives it
+to any change under `packages/sdk/` or under `crates/`.
+
 `make check-scripts` checks that every required gate runs, that UI, installer and lockfile
 failures reach the caller, and that scanner failures cannot pass as empty scans. The installer
 half also holds `check-npm` to reaching the npm tests and the lockfile lint's own cases before
@@ -476,7 +481,7 @@ gap makes fail, and is the one to read while translating. Run the check before a
 `crates/i18n/locales`.
 
 `make check-versions` holds every file that states the version to the workspace manifest: the
-published wrapper and the desktop application, each of which states it in its own
+published wrapper, the desktop application and the unpublished SDK, each of which states it in its own
 `package.json`; a pnpm lockfile records no version for the project it locks. `make
 check` runs it and so does CI, because the tagging path's own refusal fires on release day, which
 is long after the pull request that moved one file and not the others. It carries a `--selftest`,

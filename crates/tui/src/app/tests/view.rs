@@ -27,6 +27,11 @@ fn tab_in_an_open_effort_picker_switches_the_scope_at_rest_and_under_a_turn() {
     handle_key(&mut session, key(KeyCode::Tab));
     assert_eq!(
         the_scope_of_the_open_effort_picker(&session),
+        Scope::ThisProject
+    );
+    handle_key(&mut session, key(KeyCode::Tab));
+    assert_eq!(
+        the_scope_of_the_open_effort_picker(&session),
         Scope::ThisSession
     );
     handle_key(&mut session, key(KeyCode::Tab));
@@ -51,6 +56,11 @@ fn tab_in_an_open_effort_picker_switches_the_scope_at_rest_and_under_a_turn() {
     let mut working = a_turn_running_on("first");
     working.choose_effort(Some(Effort::High));
     open_effort_picker(&mut working, Scope::EverySession);
+    handle_key_while_working(&mut working, key(KeyCode::Tab));
+    assert_eq!(
+        the_scope_of_the_open_effort_picker(&working),
+        Scope::ThisProject
+    );
     handle_key_while_working(&mut working, key(KeyCode::Tab));
     assert_eq!(
         the_scope_of_the_open_effort_picker(&working),
@@ -81,8 +91,8 @@ fn the_effort_picker_opened_at_rest_records_by_the_scope_tab_left_it_in() {
     }
     for (start, tabs, recorded) in [
         (Scope::EverySession, 0, true),
-        (Scope::EverySession, 1, false),
-        (Scope::EverySession, 2, true),
+        (Scope::EverySession, 2, false),
+        (Scope::EverySession, 3, true),
         (Scope::ThisSession, 0, false),
         (Scope::ThisSession, 1, true),
     ] {
@@ -133,8 +143,8 @@ fn the_effort_picker_opened_at_rest_takes_a_second_press_in_the_scope_tab_left_i
     }
     for (start, tabs, recorded) in [
         (Scope::EverySession, 0, true),
-        (Scope::EverySession, 1, false),
-        (Scope::EverySession, 2, true),
+        (Scope::EverySession, 2, false),
+        (Scope::EverySession, 3, true),
         (Scope::ThisSession, 0, false),
         (Scope::ThisSession, 1, true),
     ] {
@@ -142,7 +152,7 @@ fn the_effort_picker_opened_at_rest_takes_a_second_press_in_the_scope_tab_left_i
         let mut session = Session::new("none").with_stored_history();
         session.choose_effort(Some(Effort::Low));
         // The rows are the unset one, then low, medium, high, xhigh and max.
-        let in_scope = (0..tabs).fold(start, |scope, _| scope.other());
+        let in_scope = (0..tabs).fold(start, |scope, _| scope.next());
         let shown = crate::effort_prompt::placed(
             ratatui::layout::Rect::new(0, 0, 80, 24),
             &crate::effort_prompt::Picker::new(Some(Effort::Low)).starting_in(in_scope),

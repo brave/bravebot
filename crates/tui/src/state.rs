@@ -61,7 +61,7 @@ pub use hover::Hovered;
 pub use menu::{Choice, Menu};
 pub use queue::{Bound, Queued};
 pub use scroller::{Bar, Footer, HintRow, Laid, Panel, Popup, Scroller, TopOfView};
-pub use settings::wheel_rows_named;
+pub use settings::{ProjectClear, wheel_rows_named};
 pub use targets::{Discard, Hit, Scrolled, Space, Target};
 pub use vi::Spelled;
 pub use watching::{AsideDone, AsideFlight, WatchScope, Watching};
@@ -1205,14 +1205,21 @@ pub struct Session {
     /// An `Instant` rather than a stored elapsed value so the display advances between redraws
     /// without anything having to tick it.
     started: Option<Instant>,
-    /// The model the user chose, or `None` to use the configured default.
+    /// The effective model in force, or `None` to use the configured default.
     ///
-    /// Read from `~/.bravebot` at startup and rewritten when `/model` picks one, so the choice outlives
-    /// the session that made it and applies in every directory.
+    /// Synchronized from `session_model`, `project_model`, and `base_model` in precedence order
+    /// (`session > project > global`).
     model: Option<String>,
-    /// Whether `model` was picked for this session only (`/model session`), so it is not the one
-    /// the next session opens on. Set by that pick and cleared by a pick that is recorded.
-    model_is_for_this_session: bool,
+    /// The global/configured/CLI model layer, or `None` for the configured default.
+    base_model: Option<String>,
+    /// The project-level model override (`/model project`), if set.
+    project_model: Option<String>,
+    /// Whether the project has a saved model pick that was set aside or refused, so that the
+    /// configured model answers below the session layer and the global layer does not show through
+    /// (BACKEND-47).
+    project_model_set_aside: bool,
+    /// The session-only model override (`/model session`), if set. Recorded nowhere.
+    session_model: Option<String>,
     /// The model the turn in flight was begun with.
     ///
     /// `/model` is carried out while a turn runs and changes `model` for the turn after, so what the
@@ -1221,16 +1228,24 @@ pub struct Session {
     /// The name the configuration gives each Bedrock model, by request name, for the panel to draw
     /// `model` by. Empty where no account is configured.
     model_labels: Vec<(String, String)>,
-    /// How hard to think, or `None` to leave the service its own default.
+    /// The effective effort level in force, or `None` to leave the service its own default.
     ///
-    /// Read from `~/.bravebot` at startup and rewritten when `/effort` picks one, the same as the
-    /// model: how hard to think is a preference about the work rather than a property of a
-    /// checkout. A level chosen with `/effort session` is held here and written nowhere.
+    /// Synchronized from `session_effort`, `project_effort`, and `base_effort` in precedence order
+    /// (`session > project > global`).
     effort: Option<Effort>,
-    /// Whether `effort` was chosen for this session only (`/effort session`), so it is not the
-    /// level the next session opens on. Set by that choice and cleared by a choice that is
-    /// recorded, by `--effort` and by settling the level from the files.
-    effort_is_for_this_session: bool,
+    /// The global/settings/CLI effort layer.
+    base_effort: Option<Effort>,
+    /// The project-level effort choice (`/effort project`), if made (`Some(None)` means the project
+    /// explicitly sends no level).
+    project_effort: Option<Option<Effort>>,
+    /// Whether the command line named the model (`--model`), which holds saved picks off for the
+    /// run (CLI-31). A directory change reads no project pick then.
+    model_named: bool,
+    /// Whether the command line named the level (`--effort`), on the same footing.
+    effort_named: bool,
+    /// The session-only effort override (`/effort session`), if set (`Some(None)` means explicitly
+    /// no level for this session). Recorded nowhere.
+    session_effort: Option<Option<Effort>>,
     /// Whether the model in force reads the effort level, as its roster row stated.
     ///
     /// True until a listing says otherwise, so a session that has never reached one sends what the
@@ -1263,6 +1278,9 @@ pub struct Session {
     /// Kept for the session only: the `advisorModel` setting is the saved route, and a turn that
     /// finds none here leaves it to that.
     advisor: Option<String>,
+    /// The image-generation model `/image-model` chose for this session, or `Some("")` when
+    /// `/image-model off` turned it off for this session. `None` inherits `config.image_model()`.
+    image_model: Option<String>,
     /// The named option set `/variant` picked for the model in force, which each request carries
     /// as the model's `options` are (BACKEND-45).
     ///
@@ -1607,17 +1625,25 @@ impl Session {
             said: Vec::new(),
             started: None,
             model: None,
-            model_is_for_this_session: false,
+            base_model: None,
+            project_model: None,
+            project_model_set_aside: false,
+            session_model: None,
             turn_model: None,
             model_labels: Vec::new(),
             effort: None,
-            effort_is_for_this_session: false,
+            base_effort: None,
+            project_effort: None,
+            model_named: false,
+            effort_named: false,
+            session_effort: None,
             model_reads_effort: true,
             breakpoints_given_up: false,
             awaited_listing: None,
             model_is_account: false,
             account: bravebot_agent::chatgpt::AccountSession::begin(),
             advisor: None,
+            image_model: None,
             variant: None,
             spend_limit: bravebot_agent::SpendLimit::default(),
             style: None,
@@ -3805,14 +3831,15 @@ impl Session {
     /// a person who wants the planner back starts a new session.
     ///
     /// A model the definition names becomes the session's model, because every turn asks for it,
-    /// so the window, the effort level and `/status` have to be that model's. It is not recorded
-    /// as a pick, so a later session without `--agent` opens on the model it would have.
+    /// so the window, the effort level and `/status` have to be that model's. It ranks above the
+    /// session, project and global layers ([`Session::sync_model`] settles the model from all of
+    /// them), so a directory change that reads another project's pick leaves it in force. It is
+    /// not recorded as a pick, so a later session without `--agent` opens on the model it would
+    /// have.
     pub fn work_under(&mut self, definition: Addressed) {
-        if let Some(model) = &definition.model {
-            self.model = Some(model.clone());
-        }
         self.standing = Some(definition);
         self.standing_by_setting = false;
+        self.sync_model();
     }
 
     /// Carry these words in the system prompt of every turn this session sends (CLI-19).

@@ -210,6 +210,13 @@ named the path, and `/status` lists the directories. The decision reads the path
 routing, the live mode, the sandbox mode, the person's rules and facts about the path. It reads no
 byte of a file and no program output.
 
+The source of a redirection (`<`) is judged as a read by the same refusals in every permission mode,
+where the path leads, and bypass does not lift them. Where `permissions.readsStayInWorkspace` is set,
+a source outside the workspace and the directories opened beside it is refused for leaving it
+([PERM-16](../permissions.md#PERM-16)). Where it is not set, leaving the workspace does not refuse a
+source ([CMDLINE-5](command-line.md#CMDLINE-5)). A file tool can name a path outside the workspace
+only through the reach above.
+
 A redirection into a reachable directory needs no `unconfined` argument. `unconfined` is unchanged:
 it is asked about every time, since the permission mode does not widen the sandbox mode
 ([SANDBOX-22](../sandboxing.md#SANDBOX-22), [SANDBOX-29](../sandboxing.md#SANDBOX-29)).
@@ -267,6 +274,8 @@ delegate, which has a workspace of its own under `isolation: checkout`.
 `verified-by: bravebot_agent::workspace::the_refusals_hold_for_a_file_a_reference_stands_for`
 `verified-by: bravebot_agent::workspace::reading_under_the_reach_judges_a_read_and_gives_the_call_its_own_reach_back`
 `verified-by: bravebot_agent::tools::tests::confinement::a_redirection_outside_the_workspace_is_recorded_as_a_refusal`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_in_every_mode`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_place_no_request_is_granted_for_is_refused`
 `verified-by: bravebot_agent::turn::leaving_bypass_with_the_key_ends_the_reach_to_a_sibling_directory`
 `verified-by: bravebot_agent::turn::under_bypass_a_path_in_each_refusal_category_is_still_refused_and_reaches_nothing`
 `verified-by: bravebot_agent::turn::under_bypass_with_read_only_a_sibling_directory_is_read_and_not_written`

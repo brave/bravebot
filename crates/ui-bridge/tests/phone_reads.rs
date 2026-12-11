@@ -48,6 +48,7 @@ fn write(remark: Option<Remark>) -> WriteRequest {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     }
 }
 

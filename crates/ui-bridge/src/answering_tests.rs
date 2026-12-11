@@ -976,9 +976,9 @@ fn an_approved_unconfined_run_tells_the_scope_watch_and_a_confined_one_does_not(
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it() {
-    use bravebot_agent::confirm::{Intent, Remark, WriteRequest};
+    use bravebot_agent::confirm::{Intent, Outgoing, Remark, WriteRequest};
     use bravebot_agent::diff::Diff;
-    let a_write = |untrusted: bool, remarked: bool| WriteRequest {
+    let a_write = |untrusted: bool, remarked: bool, sending: bool| WriteRequest {
         written_since_checkout: false,
         path: "notes.md".to_string(),
         contents: "new\n".to_string(),
@@ -996,12 +996,20 @@ fn an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: sending.then(|| Outgoing {
+            to: "gpt-image-1 @ api.example".into(),
+            text: "a prompt".into(),
+        }),
     };
-    for (untrusted, remarked, local, asked) in [
-        (true, false, false, false),
-        (false, true, false, false),
-        (true, false, true, true),
-        (false, false, false, true),
+    // A write that sends a request out is refused to a device on its own: the third and fourth
+    // rows are trusted and unremarked, so only `outgoing` tells them from an ordinary write.
+    for (untrusted, remarked, sending, local, asked) in [
+        (true, false, false, false, false),
+        (false, true, false, false, false),
+        (false, false, true, false, false),
+        (false, false, true, true, true),
+        (true, false, false, true, true),
+        (false, false, false, false, true),
     ] {
         let answerers = Answerers::default();
         let mut turn = a_turn(&answerers);
@@ -1016,7 +1024,7 @@ fn an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it() {
             .answered_locally_by(Some(locally));
         let (done, decided) = mpsc::channel();
         std::thread::spawn(move || {
-            done.send(confirmer.confirm_write(&a_write(untrusted, remarked)))
+            done.send(confirmer.confirm_write(&a_write(untrusted, remarked, sending)))
                 .ok();
         });
         if asked {
@@ -1035,7 +1043,7 @@ fn an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it() {
                 .expect("the write was left waiting");
             assert!(
                 !decision.approved(),
-                "untrusted {untrusted}, remarked {remarked}, local {local}"
+                "untrusted {untrusted}, remarked {remarked}, sending {sending}, local {local}"
             );
             assert!(turn.nothing_was_published(), "the question was shown");
             assert_eq!(turn.ids.load(Ordering::SeqCst), 0);
@@ -1065,6 +1073,7 @@ fn a_question_only_a_local_connection_may_answer_is_refused_when_the_last_one_go
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     for untrusted in [true, false] {
         let answerers = Answerers::default();
@@ -1252,6 +1261,7 @@ fn a_noted_write_answer_reaches_the_agent_with_its_note() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     for sent in [
         WriteDecision::reject().with_note("use config.toml"),

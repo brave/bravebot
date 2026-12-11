@@ -384,6 +384,34 @@ pub(super) fn draw_saying(
         ));
     }
 
+    // What approving sends out. The person answers for the request that leaves the machine as much
+    // as for the file it is saved to, and the text is the model's, so it is drawn in full behind the
+    // margin like other content and not as the interface's own words, with the characters that draw
+    // as nothing written out. Unbounded on purpose: a yes sends all of it, and the keys are not
+    // taken until everything above the diff has been drawn, which `pinned::draw` refuses to count
+    // for a question with more rows than it can number.
+    if let Some(outgoing) = &request.outgoing {
+        lines.extend(marked_rows(
+            &margin,
+            &[Span::styled(
+                t!(write_outgoing, to = outgoing.to.as_str()).to_string(),
+                marked,
+            )],
+            inside.width as usize,
+        ));
+        // Split at line feeds only: `lines()` would drop the carriage return of a CRLF pair before
+        // it could be pictured, and the request sends it. A final line feed is pictured on the last
+        // line, since the request sends it.
+        for line in bravebot_agent::confirm::sent_lines(&outgoing.text) {
+            lines.extend(marked_rows(
+                &margin,
+                &[Span::raw(format!("  {line}"))],
+                inside.width as usize,
+            ));
+        }
+        lines.push(Line::raw(""));
+    }
+
     // The driver's own words about what the person just tried, where it did not work. Drawn in the
     // margin column like the other rows the answer waits on, so it is on the screen with them.
     if let Some(said) = said {
@@ -940,6 +968,197 @@ mod tests {
         );
     }
 
+    /// A write request that sends `text` to an image service, for the tests of what that approval
+    /// shows.
+    fn a_request_sending(text: String) -> WriteRequest {
+        WriteRequest {
+            written_since_checkout: false,
+            path: "out.png".into(),
+            diff: Diff::compute("", ""),
+            contents: String::new(),
+            existing: None,
+            intent: Intent::Create,
+            untrusted: true,
+            remark: None,
+            protected: false,
+            credentials: Vec::new(),
+            may_always: false,
+            record: None,
+            may_edit: false,
+            outgoing: Some(bravebot_agent::confirm::Outgoing {
+                to: "gpt-image-1 @ api.example".into(),
+                text,
+            }),
+        }
+    }
+
+    /// An approval that sends a request out puts the destination and the whole text on the screen
+    /// the person answers from, under the heading that names the file and before the body. The text
+    /// is long enough to need more rows than a fixed cap would keep, its last line is asserted so a
+    /// draw that clips it fails, and a character that draws as nothing in it is written out, since
+    /// the person reads this text before it is sent as it is.
+    #[test]
+    fn an_approval_that_sends_a_request_shows_where_and_every_line_of_it() {
+        let mut text = (0..12)
+            .map(|n| format!("prompt line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        text.push_str("\nhidden\u{202e}tail");
+        let request = a_request_sending(text);
+        // Tall enough to hold the whole text, which the question otherwise makes the person scroll
+        // through before a yes is taken.
+        let mut terminal = Terminal::new(TestBackend::new(80, 40)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw(frame, &request, 0, &mut Seen::default());
+            })
+            .expect("draw");
+        let output: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            output.contains("sends this request to gpt-image-1 @ api.example"),
+            "the destination of the request was not drawn: {output}"
+        );
+        assert!(output.contains("prompt line 0"), "{output}");
+        assert!(
+            output.contains("prompt line 11"),
+            "the end of the outgoing text was clipped: {output}"
+        );
+        assert!(
+            output.contains("hidden\u{2039}U+202E\u{203a}tail"),
+            "a bidirectional control in the outgoing text was drawn as it is: {output}"
+        );
+        let heading = output.find("out.png");
+        let destination = output.find("sends this request to");
+        let first_line = output.find("prompt line 0");
+        assert!(
+            heading.is_some() && heading < destination && destination < first_line,
+            "the heading, the destination and the text are not in that order: {output}"
+        );
+    }
+
+    /// A prompt with `\r\n` and one with `\n` are sent as different bytes, so the terminal draws them
+    /// differently: the carriage return is pictured on its row.
+    #[test]
+    fn a_carriage_return_before_a_line_feed_in_the_text_a_write_sends_is_pictured() {
+        let drawn = |text: &str| {
+            let request = a_request_sending(text.to_string());
+            let mut terminal = Terminal::new(TestBackend::new(80, 40)).expect("terminal");
+            terminal
+                .draw(|frame| {
+                    draw(frame, &request, 0, &mut Seen::default());
+                })
+                .expect("draw");
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        let with_cr = drawn("first\r\nsecond");
+        assert!(
+            with_cr.contains("first\u{240d}"),
+            "the carriage return was not pictured: {with_cr}"
+        );
+        assert!(!drawn("first\nsecond").contains('\u{240d}'));
+        // A final line feed is sent too, so it is pictured on the last row and the same text
+        // without it is drawn differently.
+        let with_lf = drawn("first\nsecond\n");
+        assert!(
+            with_lf.contains("second\u{240a}"),
+            "the final line feed was not pictured: {with_lf}"
+        );
+        assert!(!drawn("first\nsecond").contains('\u{240a}'));
+    }
+
+    /// A text with more rows than the layout can count takes no yes. The row counts are 16-bit and
+    /// saturate, so every row the layout can number could be drawn and the rows past it never would
+    /// be, which a yes would then send unseen.
+    #[test]
+    fn an_outgoing_text_too_long_to_count_its_rows_is_never_answerable() {
+        let text = (0..70_000).map(|_| "x").collect::<Vec<_>>().join("\n");
+        let request = a_request_sending(text);
+        let mut terminal = Terminal::new(TestBackend::new(80, 1000)).expect("terminal");
+        let mut seen = Seen::default();
+        let mut scroll = 0u16;
+        let mut reached_the_end = false;
+        let said = t!(prompt_too_long_to_approve).to_string();
+        for _ in 0..200 {
+            let mut drawn = Drawn::default();
+            terminal
+                .draw(|frame| drawn = draw(frame, &request, scroll, &mut seen))
+                .expect("draw");
+            assert!(
+                !drawn.answerable(),
+                "a yes was taken for a text whose rows cannot all be reached (scroll {scroll})"
+            );
+            let output: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            assert!(
+                output.contains(&said),
+                "the question did not say it is too long to approve (scroll {scroll}): {output}"
+            );
+            let next = drawn.moved(scroll, drawn.page());
+            reached_the_end = next == scroll;
+            if reached_the_end {
+                break;
+            }
+            scroll = next;
+        }
+        assert!(reached_the_end, "the scroll never reached the end");
+    }
+
+    /// A prompt of ordinary length that a short box cannot show at once takes no yes until its last
+    /// row has been drawn, because a yes sends all of it. Rejects counting the outgoing rows with
+    /// the body below the deciding rows, which leaves a yes available while the end of the prompt is
+    /// still off the screen.
+    #[test]
+    fn a_yes_waits_for_the_end_of_an_outgoing_prompt_that_does_not_fit_the_box() {
+        let text = (0..30)
+            .map(|n| format!("prompt line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let request = a_request_sending(text);
+        let mut terminal = Terminal::new(TestBackend::new(80, 14)).expect("terminal");
+        let mut seen = Seen::default();
+        let mut scroll = 0u16;
+        let mut answerable_before_the_end = false;
+        let mut answerable_at_the_end = false;
+        for _ in 0..100 {
+            let mut drawn = Drawn::default();
+            terminal
+                .draw(|frame| drawn = draw(frame, &request, scroll, &mut seen))
+                .expect("draw");
+            let next = drawn.moved(scroll, drawn.page());
+            if next == scroll {
+                answerable_at_the_end = drawn.answerable();
+                break;
+            }
+            answerable_before_the_end |= drawn.answerable();
+            scroll = next;
+        }
+        assert!(
+            !answerable_before_the_end,
+            "a yes was taken while the end of the prompt had not been drawn"
+        );
+        assert!(
+            answerable_at_the_end,
+            "a yes was still refused once every row of the prompt had been drawn"
+        );
+    }
+
     #[test]
     fn a_new_file_prompt_shows_the_path_and_body() {
         let output = rendered(&request("fn main() {}", None));
@@ -1040,6 +1259,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
         };
         assert!(
@@ -1069,6 +1289,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
         };
         assert!(
@@ -1100,6 +1321,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         });
 
         assert!(output.contains("Edit"));
@@ -1134,6 +1356,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         });
 
         assert!(
@@ -1170,6 +1393,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         });
 
         assert!(
@@ -1230,6 +1454,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let drawn = rows_of(60, 24, |frame| {
             draw(frame, &request, 0, &mut Seen::default());
@@ -1262,6 +1487,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let output = rendered(&request);
 
@@ -1311,6 +1537,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let drawn = rows_of(60, 24, |frame| {
             draw(frame, &request, 0, &mut Seen::default());
@@ -1352,6 +1579,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
 
         for (width, height) in [(80, 24), (100, 30)] {
@@ -1417,6 +1645,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let output = rendered(&request);
 
@@ -1509,6 +1738,7 @@ mod tests {
     fn every_key_label_is_drawn_whole_beside_the_editor_and_both_standing_answers() {
         let request = WriteRequest {
             may_edit: true,
+            outgoing: None,
             ..a_credential_write(true, true)
         };
         let rows = rows_of(100, 30, |frame| {
@@ -1632,6 +1862,7 @@ mod tests {
     fn a_final_newline_the_editor_added_is_not_an_edit() {
         let bare = WriteRequest {
             may_edit: true,
+            outgoing: None,
             ..request("new line", Some("old line"))
         };
         let mut edits = Vec::new();
@@ -1655,6 +1886,7 @@ mod tests {
         ] {
             let request = WriteRequest {
                 may_edit: true,
+                outgoing: None,
                 ..request(shown, Some("old line"))
             };
             let mut edits = Vec::new();
@@ -1696,6 +1928,7 @@ mod tests {
         let long: String = (1..=80).map(|n| format!("line {n:02}\n")).collect();
         let request = WriteRequest {
             may_edit: true,
+            outgoing: None,
             ..request(&long, None)
         };
         let mut edits = Vec::new();

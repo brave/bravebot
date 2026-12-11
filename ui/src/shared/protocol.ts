@@ -178,6 +178,16 @@ export interface NotedSession {
   notes: SessionNote[]
 }
 
+/**
+ * `session.rename`'s answer: `now` when the record has the new name, `afterTurn` when a turn is
+ * running and the name is written when that turn saves. `title` is the name as the record keeps it,
+ * trimmed and cut to a title's length.
+ */
+export interface RenamedSession {
+  renamed: 'now' | 'afterTurn'
+  title: string
+}
+
 /** An `allow` rule a project's settings file wrote, which answers no question here. */
 export interface ProposedRule {
   rule: string
@@ -655,11 +665,17 @@ export interface ModelCatalogue {
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type EffortLevel = typeof EFFORT_LEVELS[number]
 
-/** `effort.get`: the level recorded, the level a turn here asks for, and whether a checkout's settings outrank a pick. */
+/**
+ * `effort.get`: the level recorded for the machine, the level a turn here asks for, whether a
+ * checkout's settings outrank a pick, and whether the folder's own level decides over the record.
+ */
 export interface EffortReport {
+  /** The machine's record, the one `effort.set` writes, whatever the folder has of its own. */
   recorded: EffortLevel | null
   inForce: EffortLevel | null
   outranked: boolean
+  /** The folder has a level of its own (possibly none) that decides `inForce` over `recorded`. */
+  overriddenByProject: boolean
   /**
    * The level the open session began with, which a model of the ChatGPT account is sent for the
    * whole session (CHATGPT-10); absent where the window named no open session.
@@ -793,6 +809,14 @@ export interface VetRequest {
 
 export interface ConfirmRequest {
   remark?: { preview: string[]; lines: number; label: string; labelAxes: LabelAxes } | null
+  /**
+   * What approving also sends to an external service: where it goes and the text sent. Drawn above
+   * the diff, since the answer is about the request that leaves the machine as much as the file.
+   * `heading` and `attribution` are the sentences around the text in the catalog's words, and
+   * `text` is a display copy with the characters that draw as nothing written out, so the window
+   * composes none of them and the request itself is unchanged.
+   */
+  outgoing?: { to: string; heading: string; text: string; attribution: string } | null
   /**
    * What the credential scan inferred about this body, where it inferred anything: the reason a
    * write the path's own rule would have let through unasked is being asked about. Each entry is

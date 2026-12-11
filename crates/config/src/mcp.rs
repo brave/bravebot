@@ -1552,17 +1552,18 @@ impl Declaration {
     ///
     /// The digest of the declaration as the plugin's reader returns it, with `${PLUGIN_ROOT}`
     /// already replaced (PLUGIN-13), and with the plugin's name, the directory it is installed in
-    /// and the digest of its tree the install recorded.
+    /// and what the install is bound to (`bound`: the digest of its tree, and the install's token
+    /// where the record has one).
     /// Two plugins declaring the same server, or one plugin installed in two places, digest apart
     /// even where the declaration never names its own directory, so an answer about one is not an
     /// answer about the other. The same declaration in `mcp.json` digests as [`Self::digest`] says,
     /// so a home approval is no answer about a plugin's server either.
-    pub fn plugin_digest(&self, plugin: &str, install_dir: &str, tree: &str) -> Digest {
+    pub fn plugin_digest(&self, plugin: &str, install_dir: &str, bound: &str) -> Digest {
         let form = serde_json::json!([
             PLUGIN_DIGEST_FORM,
             plugin,
             install_dir,
-            tree,
+            bound,
             self.digest().to_string()
         ]);
         Digest(Sha256::digest(form.to_string().as_bytes()).into())

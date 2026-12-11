@@ -251,6 +251,12 @@ the workspace is refused there, and an untrusted directory's instructions never 
 all: they are a notice and no text. A pointer naming a file a `deny` rule covers is read as itself,
 the file it names is not read, and the person is told why ([PERM-7](permissions.md#PERM-7)).
 
+A token that spells a network path (`\\host\share\x.md`, `//host/share/x.md`, `\\?\UNC\host\share\x.md`,
+`\\.\pipe\x.md`, `\??\UNC\host\share\x.md`) is not a pointer target, on every host. The file system is
+asked whether a target is a file before `workspace.read` runs, and Windows connects to the host of a
+network path to answer, so a repository's author could make opening it connect to a host of their
+choosing. The verbatim form of a drive (`\\?\C:\work\x.md`) names no host and is not refused here.
+
 **Why.** Repositories that support several agents keep one real document and point the other names
 at it. Handed the pointer, a planner spends a call reading what it was about to be given anyway:
 a whole round trip, which is the expensive part of a turn, to learn nothing. This was measured: a
@@ -267,6 +273,7 @@ exactly that.
 `verified-by: bravebot_agent::preamble::a_pointer_in_an_untrusted_directory_is_a_notice_and_no_text`
 `verified-by: bravebot_agent::preamble::punctuation_around_the_name_is_not_part_of_it`
 `verified-by: bravebot_agent::preamble::a_short_file_naming_nothing_is_not_a_pointer`
+`verified-by: bravebot_agent::preamble::a_token_spelling_a_network_path_is_not_a_pointer_target`
 `verified-by: bravebot_agent::turn::a_denied_file_an_agents_file_points_at_does_not_reach_the_system_prompt`
 
 <a id="INSTR-9"></a>
@@ -723,12 +730,20 @@ session as on any other, through the trust map. A fork carries the names with th
 copies ([SESSION-3](sessions.md#SESSION-3)). [INSTR-16](#INSTR-16) reads the files of the same
 record.
 
-A delegate carries a nested `AGENTS.md` only as its parent's system message held it at the start of
-the round that spawned it ([DELEGATE-35](delegation.md#DELEGATE-35)): the delegate's system message is
-the parent's, so a file the parent read earlier in the session is in it where the parent's turn
-began after the read, and a file read in the round that spawned the delegate is in neither. The
-delegate's own reads add nothing to its system message either. The spelling rule above holds for a
-delegate as for its parent.
+A delegate carries a nested `AGENTS.md` as its parent's next request holds it, which is the parent's
+system message as it stood at the start of the round that spawned the delegate
+([DELEGATE-35](delegation.md#DELEGATE-35)): the delegate's system message is the parent's, so a file
+the parent read in an earlier turn is in it, and a file read in the round that spawned the delegate
+is in neither the delegate's message nor the parent's next request, because a file read in a turn
+takes effect from the next turn. The delegate's own reads add nothing to its system message either.
+The spelling rule above holds for a delegate as for its parent.
+
+A file read in the spawning round is left out of the delegate on purpose. Carrying it would make the
+delegate's system message differ from the parent's next request, which ends the prefix the two share
+at the system message ([DELEGATE-35](delegation.md#DELEGATE-35)), and it would read the file for the
+delegate when the turn that read it keeps the instructions it started with
+([INSTR-7](#INSTR-7)). A rule file of [INSTR-16](#INSTR-16) is the other case: the parent appends it
+before its next request, so the delegate carries it too.
 
 **Why.** A package in a monorepo has conventions the project's root file cannot state without
 every turn carrying every package's. Reading downward only into directories the planner chose, and
@@ -756,6 +771,7 @@ which file is read.
 `verified-by: bravebot_agent::preamble::a_linked_root_file_with_an_import_is_still_the_same_file_as_the_nested_one`
 `verified-by: bravebot_agent::preamble::a_distrusted_nested_file_repeating_the_prompt_is_still_reported`
 `verified-by: bravebot_agent::turn::a_delegate_carries_a_repeated_nested_agents_file_once`
+`verified-by: bravebot_agent::turn::a_delegates_system_message_is_the_planners_next_one_with_a_nested_file_read_now_or_before`
 `verified-by: bravebot_agent::skills::a_nested_skill_is_offered_after_the_session_works_in_its_directory`
 `verified-by: bravebot_agent::skills::a_deeper_nested_skill_shadows_a_shallower_one_of_its_name`
 `verified-by: bravebot_agent::skills::a_foreign_skills_directory_under_a_touched_directory_is_not_a_source`

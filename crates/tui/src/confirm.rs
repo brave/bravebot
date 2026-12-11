@@ -556,6 +556,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         }
     }
 
@@ -2493,6 +2494,7 @@ mod tests {
     pub(super) fn an_editable_write() -> WriteRequest {
         WriteRequest {
             may_edit: true,
+            outgoing: None,
             ..request("new line\n", Some("old line\n"))
         }
     }

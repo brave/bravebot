@@ -144,7 +144,7 @@ pub fn backend(config: &Config, model: Option<&str>) -> Backend {
     }
     match config.serves(model) {
         Serves::Bedrock(_) => Backend::Bedrock,
-        Serves::Gateway(provider, _) => Backend::of_gateway(&provider.id),
+        Serves::Gateway(route) => Backend::of_gateway(&route.provider.id),
         Serves::Chatgpt(_) => Backend::Chatgpt,
         Serves::Xai(_) => Backend::Xai,
         Serves::Aichat => Backend::Brave,

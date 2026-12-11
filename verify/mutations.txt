@@ -1333,3 +1333,7 @@ replace: } else if ended { => } else if ended && false {
 mutation: roles_of refuses a call whose option value is no option the entry lists
 file: crates/core/src/pure.rs
 replace: let a_value = at > 0 && takes_next(roles[at - 1]); => if recognised[at].is_none() { return None; } let a_value = at > 0 && takes_next(roles[at - 1]);
+
+mutation: image_prompt_may_be_sent releases a prompt when the context is private
+file: crates/core/src/policy.rs
+replace: prompt.confidentiality.join(context) == Confidentiality::Public => prompt.confidentiality == Confidentiality::Public

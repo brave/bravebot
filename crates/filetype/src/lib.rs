@@ -13,10 +13,15 @@
 //! A file dropped on the terminal or on the desktop window, and a picture the agent is asked to
 //! read, are judged by name in [`by_name`], so every front end attaches the same files under the
 //! same markers.
+//!
+//! A name that is a network path, and a path whose links lead to one, are told in
+//! [`network_path`] from text and from what each link points at, so a caller refuses before a call
+//! that would follow them.
 #![forbid(unsafe_code)]
 
 pub mod by_name;
 pub mod markers;
+pub mod network_path;
 
 /// Bytes inspected when deciding whether a file is text.
 pub const SNIFF_BYTES: usize = 8_192;
