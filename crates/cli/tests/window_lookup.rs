@@ -605,8 +605,33 @@ fn an_incognito_session_reads_a_window_an_earlier_session_kept() {
 /// refusal of BACKEND-63 ([`INCOG-5`](../../../docs/specs/incognito.md#INCOG-5)).
 ///
 /// The gateway states [`WINDOW`] for `held/m`, which a session that could write one would keep.
+///
+/// The write this rejects happens once the process has read the listing's reply, after the
+/// gateway has already marked it answered, so a wait bounded only by that event would pass on a
+/// write that simply had not landed yet. An ordinary (non-incognito) run of the same start is
+/// made first, polled with [`kept_window_file_shows`] until it finds the write that run makes:
+/// `bound` is how long that write has ever needed to land by. The incognito run below polls for
+/// the same length before the absence is checked, so it is given as long to write as a write has
+/// ever taken, and not a moment less.
 #[test]
 fn an_incognito_session_writes_no_kept_window() {
+    let bound = Duration::from_secs(10);
+
+    let ordinary_gateway = Gateway::holding_its_listing(Duration::from_secs(2));
+    let ordinary_home = home_on("cli-window-lookup-kept-ordinary-control", &ordinary_gateway);
+    let ordinary_stand_in = StandIn::new(vec![]);
+    let mut ordinary_command =
+        in_a_sized_terminal(&["-i", "hello", "--dangerously-skip-permissions"]);
+    environment(&mut ordinary_command, &ordinary_home, &ordinary_stand_in);
+    let ordinary_terminal = Terminal::start(ordinary_command);
+    let wrote = kept_window_file_shows(&ordinary_home, "held/m", bound);
+    let ordinary_ran = ordinary_terminal.finish(Duration::from_millis(200));
+    assert!(
+        wrote,
+        "an ordinary session never wrote a kept window within {bound:?}: {}",
+        ordinary_ran.shown
+    );
+
     let gateway = Gateway::holding_its_listing(Duration::from_secs(2));
     let home = home_on("cli-window-lookup-kept-incognito-write", &gateway);
     let stand_in = StandIn::new(vec![]);
@@ -620,9 +645,15 @@ fn an_incognito_session_writes_no_kept_window() {
     let terminal = Terminal::start(command);
 
     let answered = gateway.saw("listing answered", Duration::from_secs(60));
+    let wrote_while_incognito = kept_window_file_shows(&home, "held/m", bound);
     let ran = terminal.finish(Duration::from_millis(200));
 
     assert!(answered, "the listing never answered: {}", ran.shown);
+    assert!(
+        !wrote_while_incognito,
+        "an incognito session wrote a kept window within the bound an ordinary one needed: {}",
+        ran.shown
+    );
     assert_eq!(
         kept_window_file(&home),
         None,
