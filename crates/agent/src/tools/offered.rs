@@ -2322,7 +2322,8 @@ pub fn offer_image_generate(tools: &mut Vec<Tool>) {
          sending the prompt or writing the file unless the permission mode answers (plan \
          mode refuses, bypass mode approves). The saved image is marked untrusted and \
          quarantined, and only its path and byte count are returned; you cannot read it back. \
-         Never pass private content in the prompt.",
+         Never pass private content in the prompt. A still image is the default. An animated GIF \
+         is asked for with output_format \"gif\" and works only where the user has turned it on.",
         json!({
             "type": "object",
             "properties": {
@@ -2335,6 +2336,25 @@ pub fn offer_image_generate(tools: &mut Vec<Tool>) {
                     "type": "string",
                     "description": "Text description of the image to generate. Must not contain \
                                     private content."
+                },
+                "output_format": {
+                    "type": "string",
+                    "enum": ["gif"],
+                    "description": "Leave out for a still image. \"gif\" asks for an animated GIF, \
+                                    needs a path ending in .gif, frame_count and \
+                                    frame_duration_ms."
+                },
+                "frame_count": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 16,
+                    "description": "Frames in the animated GIF. Only with output_format gif."
+                },
+                "frame_duration_ms": {
+                    "type": "integer",
+                    "minimum": 20,
+                    "maximum": 2000,
+                    "description": "Milliseconds each frame lasts. Only with output_format gif."
                 }
             },
             "required": ["path", "prompt"]

@@ -28,6 +28,94 @@ use std::time::Duration;
 /// How long one `/images/generations` response may take to arrive.
 const IMAGE_GENERATE_WITHIN: Duration = Duration::from_secs(300);
 
+/// The frames an animated GIF may have (IMAGEGEN-11).
+const FRAME_COUNTS: std::ops::RangeInclusive<u64> = 2..=16;
+
+/// The milliseconds one frame of an animated GIF may last (IMAGEGEN-11).
+const FRAME_DURATIONS_MS: std::ops::RangeInclusive<u64> = 20..=2000;
+
+/// The animated GIF a call asks for: how many frames and how long each lasts.
+///
+/// Both numbers are JSON literals read off the call, held to a fixed range, and shown to the person
+/// with the model and host, so nothing here is content (IMAGEGEN-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Animation {
+    frame_count: u64,
+    frame_duration_ms: u64,
+}
+
+/// Read `output_format`, `frame_count` and `frame_duration_ms` from the call.
+///
+/// `Ok(None)` is a still image. A GIF is asked for only where the person's own settings allow it
+/// (`imageGif`), the destination ends in `.gif`, and both numbers are given inside their range. The
+/// refusal is decided from the call and the settings alone, before the person is asked and before
+/// any request is sent.
+fn animation_requested(
+    config: &bravebot_config::Config,
+    arguments: &Value,
+    proposed_path: &str,
+) -> Result<Option<Animation>, Box<Produced>> {
+    let refuse = |text: String| Box::new(Produced::problem(text));
+    let count = arguments.get("frame_count").filter(|v| !v.is_null());
+    let duration = arguments.get("frame_duration_ms").filter(|v| !v.is_null());
+    let wants_gif = match arguments.get("output_format") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(word)) if word.trim().is_empty() => false,
+        Some(Value::String(word)) if word == "gif" => true,
+        Some(_) => {
+            return Err(refuse(
+                "error: 'output_format' is \"gif\", or left out for a still image".to_string(),
+            ));
+        }
+    };
+    if !wants_gif {
+        if count.is_some() || duration.is_some() {
+            return Err(refuse(
+                "error: 'frame_count' and 'frame_duration_ms' apply only with \
+                 output_format \"gif\""
+                    .to_string(),
+            ));
+        }
+        return Ok(None);
+    }
+    if !config.image_gif {
+        return Err(refuse(
+            "refused: animated GIF output is not enabled. The person turns it on with imageGif \
+             in ~/.bravebot/settings.json; do not retry until they have."
+                .to_string(),
+        ));
+    }
+    if !proposed_path.to_ascii_lowercase().ends_with(".gif") {
+        return Err(refuse(
+            "error: an animated GIF is saved to a path ending in .gif, so nothing was sent"
+                .to_string(),
+        ));
+    }
+    let within = |value: Option<&Value>, range: &std::ops::RangeInclusive<u64>| {
+        value.and_then(Value::as_u64).filter(|n| range.contains(n))
+    };
+    let Some(frame_count) = within(count, &FRAME_COUNTS) else {
+        return Err(refuse(format!(
+            "error: 'frame_count' is required with output_format \"gif\" and is a whole number \
+             from {} to {}",
+            FRAME_COUNTS.start(),
+            FRAME_COUNTS.end()
+        )));
+    };
+    let Some(frame_duration_ms) = within(duration, &FRAME_DURATIONS_MS) else {
+        return Err(refuse(format!(
+            "error: 'frame_duration_ms' is required with output_format \"gif\" and is a whole \
+             number of milliseconds from {} to {}",
+            FRAME_DURATIONS_MS.start(),
+            FRAME_DURATIONS_MS.end()
+        )));
+    };
+    Ok(Some(Animation {
+        frame_count,
+        frame_duration_ms,
+    }))
+}
+
 /// Driver-worded refusal for an egress failure, never quoting server prose or error bodies.
 fn egress_failure(error: &EgressError) -> Produced {
     match error {
@@ -169,8 +257,9 @@ fn resolve_image_endpoint_with(
 fn build_image_request(
     endpoint: &ImageEndpoint,
     prompt: &str,
+    animation: Option<Animation>,
 ) -> Result<bravebot_net::Request, Box<Produced>> {
-    let body = if needs_b64_json_response_format(&endpoint.wire_model) {
+    let mut body = if needs_b64_json_response_format(&endpoint.wire_model) {
         serde_json::json!({
             "model": endpoint.wire_model,
             "prompt": prompt,
@@ -182,6 +271,14 @@ fn build_image_request(
             "prompt": prompt,
         })
     };
+    if let (Some(animation), Some(fields)) = (animation, body.as_object_mut()) {
+        fields.insert("output_format".into(), "gif".into());
+        fields.insert("frame_count".into(), animation.frame_count.into());
+        fields.insert(
+            "frame_duration_ms".into(),
+            animation.frame_duration_ms.into(),
+        );
+    }
     let Ok(payload) = serde_json::to_vec(&body) else {
         return Err(Box::new(Produced::problem(
             "error: could not encode the image generation request, so nothing was saved.",
@@ -232,6 +329,7 @@ struct Approval<'a> {
     proposed_path: &'a str,
     replaces: bool,
     prompt: &'a str,
+    animation: Option<Animation>,
 }
 
 fn confirm_image_generate<S: Sink, C: Confirmer>(
@@ -246,7 +344,17 @@ fn confirm_image_generate<S: Sink, C: Confirmer>(
         proposed_path,
         replaces,
         prompt,
+        animation,
     } = *approval;
+    // The format and both numbers are part of what the person approves, beside the model and host.
+    let format = animation
+        .map(|a| {
+            format!(
+                " [output_format=gif frame_count={} frame_duration_ms={}]",
+                a.frame_count, a.frame_duration_ms
+            )
+        })
+        .unwrap_or_default();
     // Always put to the person, whatever the trust map would have said about the path: the
     // generated bytes are untrusted and the call spends money at an external service.
     let request = WriteRequest {
@@ -267,7 +375,7 @@ fn confirm_image_generate<S: Sink, C: Confirmer>(
         may_edit: false,
         // The prompt is what the approval sends, so it is on the screen the person answers.
         outgoing: Some(crate::confirm::Outgoing {
-            to: format!("{configured_model} @ {host}"),
+            to: format!("{configured_model} @ {host}{format}"),
             text: prompt.to_string(),
         }),
     };
@@ -453,6 +561,10 @@ fn refuse_a_destination_that_cannot_be_saved<S: Sink>(
     )))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one call's checks in the order the spec gives them, each before the next can run"
+)]
 pub(super) fn image_generate<S: Sink, C: Confirmer>(
     policy: &mut Policy<'_, S>,
     tools: &mut Tools<'_>,
@@ -505,6 +617,11 @@ pub(super) fn image_generate<S: Sink, C: Confirmer>(
         return refusal;
     }
 
+    let animation = match animation_requested(tools.chat.config, arguments, &proposed_path) {
+        Ok(animation) => animation,
+        Err(refusal) => return *refusal,
+    };
+
     // What the file holds now is not read: it is replaced whole, and the person is told so.
     let (replaces, approved_at) = policy.capture_files(|_, capture| {
         (
@@ -524,13 +641,14 @@ pub(super) fn image_generate<S: Sink, C: Confirmer>(
             proposed_path: &proposed_path,
             replaces,
             prompt: &prompt,
+            animation,
         },
     ) {
         Ok(asked) => asked,
         Err(refusal) => return *refusal,
     };
 
-    let http = match build_image_request(&endpoint, &prompt) {
+    let http = match build_image_request(&endpoint, &prompt, animation) {
         Ok(http) => http,
         Err(problem) => return *problem,
     };
@@ -2251,7 +2369,7 @@ mod tests {
         })
         .ok()
         .expect("endpoint");
-        let http = build_image_request(&endpoint, "a mountain")
+        let http = build_image_request(&endpoint, "a mountain", None)
             .ok()
             .expect("http");
 
@@ -2600,5 +2718,202 @@ mod tests {
         );
         assert!(confirmer.writes.is_empty());
         assert_eq!(server.hits.load(Ordering::SeqCst), 0);
+    }
+
+    /// IMAGEGEN-11. Every call that asks for a GIF wrongly is refused before the person is asked
+    /// and before a request is sent. Rejects: a GIF allowed with `imageGif` off, a destination that
+    /// is not `.gif`, a count or duration outside its range, a missing control, a control given for
+    /// a still image, and an `output_format` other than `gif` being treated as a still image.
+    #[test]
+    fn image_generate_refuses_a_badly_asked_gif_before_prompting_or_sending() {
+        let server = StubServer::start(vec![]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let mut enabled = config_with_openai_stub(&server.base_url, Some("k"));
+        enabled.image_gif = true;
+        let disabled = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+
+        let gif = |path: &str, count: Value, ms: Value| {
+            serde_json::json!({
+                "path": path, "prompt": "a cat", "why": "test",
+                "output_format": "gif", "frame_count": count, "frame_duration_ms": ms
+            })
+        };
+        let cases = [
+            (&disabled, gif("a.gif", 4.into(), 100.into()), "not enabled"),
+            (
+                &enabled,
+                gif("a.png", 4.into(), 100.into()),
+                "ending in .gif",
+            ),
+            (
+                &enabled,
+                gif("a.gif", 1.into(), 100.into()),
+                "'frame_count'",
+            ),
+            (
+                &enabled,
+                gif("a.gif", 17.into(), 100.into()),
+                "'frame_count'",
+            ),
+            (
+                &enabled,
+                gif("a.gif", 4.into(), 19.into()),
+                "'frame_duration_ms'",
+            ),
+            (
+                &enabled,
+                gif("a.gif", 4.into(), 2001.into()),
+                "'frame_duration_ms'",
+            ),
+            (
+                &enabled,
+                gif("a.gif", "4".into(), 100.into()),
+                "'frame_count'",
+            ),
+            (
+                &enabled,
+                gif("a.gif", Value::Null, 100.into()),
+                "'frame_count'",
+            ),
+            (
+                &enabled,
+                gif("a.gif", 4.into(), Value::Null),
+                "'frame_duration_ms'",
+            ),
+            (
+                &enabled,
+                serde_json::json!({
+                    "path": "a.png", "prompt": "a cat", "why": "test", "frame_count": 4
+                }),
+                "apply only with",
+            ),
+            (
+                &enabled,
+                serde_json::json!({
+                    "path": "a.gif", "prompt": "a cat", "why": "test", "output_format": "webp"
+                }),
+                "'output_format' is",
+            ),
+        ];
+        for (config, args, expected) in cases {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let mut confirmer = RecordingConfirmer::approving();
+            let out = run_dispatch(
+                &mut policy,
+                &workspace,
+                config,
+                &egress,
+                &mut confirmer,
+                Some("openai/gpt-image-1"),
+                false,
+                None,
+                crate::PermissionMode::default(),
+                false,
+                bravebot_sandbox::SandboxMode::default(),
+                DOWNLOAD_CAP,
+                &cancel,
+                &call_json("image_generate", &args),
+            );
+            let text = text_of(&mut policy, &out);
+            assert!(text.contains(expected), "{args}: {text}");
+            assert!(confirmer.writes.is_empty(), "{args} reached the person");
+        }
+        assert_eq!(server.hits.load(Ordering::SeqCst), 0);
+        assert!(!dir.path().join("a.gif").exists());
+    }
+
+    /// IMAGEGEN-11. An enabled GIF call shows its format, count and duration to the person with the
+    /// model and host, sends them in the request, and saves the result untrusted and unread, while
+    /// a still call sends none of the three. Rejects: controls dropped from the request, controls
+    /// left out of the approval, a still image sent GIF controls, and a GIF left trusted.
+    #[test]
+    fn image_generate_sends_and_shows_the_gif_controls_and_quarantines_the_result() {
+        let gif_bytes = b"GIF89a\x01\x00\x01\x00FAKE_GIF_PAYLOAD";
+        let b64 = base64::engine::general_purpose::STANDARD.encode(gif_bytes);
+        let body = serde_json::json!({ "data": [{ "b64_json": b64 }] }).to_string();
+        let server = StubServer::start(vec![
+            StubResponse::new(200, body.clone()),
+            StubResponse::new(200, body),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let mut config = config_with_openai_stub(&server.base_url, Some("k"));
+        config.image_gif = true;
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut confirmer = RecordingConfirmer::approving();
+        let out = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            &call_json(
+                "image_generate",
+                &serde_json::json!({
+                    "path": "spin.gif", "prompt": "a spinning cat", "why": "test",
+                    "output_format": "gif", "frame_count": 6, "frame_duration_ms": 120
+                }),
+            ),
+        );
+        let text = text_of(&mut policy, &out);
+        assert!(text.contains("created spin.gif"), "{text}");
+        assert!(!text.contains("FAKE_GIF_PAYLOAD"), "{text}");
+        let outgoing = confirmer.writes[0].outgoing.as_ref().expect("outgoing");
+        assert!(
+            outgoing.to.contains("output_format=gif")
+                && outgoing.to.contains("frame_count=6")
+                && outgoing.to.contains("frame_duration_ms=120"),
+            "{}",
+            outgoing.to
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("spin.gif")).expect("saved"),
+            gif_bytes
+        );
+        assert!(policy.read_is_quarantined("spin.gif"));
+
+        let still = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            &call_json(
+                "image_generate",
+                &serde_json::json!({ "path": "still.png", "prompt": "a cat", "why": "test" }),
+            ),
+        );
+        assert!(text_of(&mut policy, &still).contains("still.png"));
+        assert!(
+            !confirmer.writes[1]
+                .outgoing
+                .as_ref()
+                .expect("outgoing")
+                .to
+                .contains("gif")
+        );
+
+        let bodies = server.captured_body.lock().unwrap();
+        let sent: Value = serde_json::from_str(&bodies[0]).expect("gif json");
+        assert_eq!(sent["output_format"], "gif");
+        assert_eq!(sent["frame_count"], 6);
+        assert_eq!(sent["frame_duration_ms"], 120);
+        let sent_still: Value = serde_json::from_str(&bodies[1]).expect("still json");
+        for key in ["output_format", "frame_count", "frame_duration_ms"] {
+            assert!(
+                sent_still.get(key).is_none(),
+                "{key} sent for a still: {sent_still}"
+            );
+        }
     }
 }
