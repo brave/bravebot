@@ -693,6 +693,7 @@ const ALLOWED = new Set([
   'session.agent',
   'session.rewind',
   'session.note',
+  'session.rename',
   // The folders a chat has open beside its project, and closing one (TRUST-9). Opening one is not
   // here: `session.folders.add` is called only by `bravebot:folders:add` below, with the folder the
   // native picker returned, so the window cannot name a folder for the agent to open and trust.
@@ -884,6 +885,14 @@ if (primary) app.whenReady().then(() => {
     // A spend report that names no directory totals every project (CLI-37). One that names a
     // directory is held to the same folders.
     if (method === 'session.stats') {
+      const directory = (params as { directory?: unknown } | null)?.directory
+      if (directory !== undefined && directory !== null && !mayOpenSessionIn(directory)) {
+        return { error: { code: 'bad_request', message: 'that is not a folder this app offered' } }
+      }
+    }
+    // A rename by handle names no directory. One by directory and id rewrites a stored record there,
+    // so it is held to the same folders as a delete.
+    if (method === 'session.rename') {
       const directory = (params as { directory?: unknown } | null)?.directory
       if (directory !== undefined && directory !== null && !mayOpenSessionIn(directory)) {
         return { error: { code: 'bad_request', message: 'that is not a folder this app offered' } }

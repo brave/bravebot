@@ -92,10 +92,13 @@ export function listSessions({ sessions, opened, conversations, bots, now, curre
     // A chat a background process holds cannot be opened here, so its row says why.
     const status: SessionStatus | undefined = current ? sessionStatus(current)
       : heldInBackground(summary) ? 'background' : undefined
-    if (!bot && !status) continue
+    // A draft kept with no chat open has no record and no handle, so nothing can be named.
+    const unsent = !current && summary.id.startsWith('draft:')
+    if (!bot && !status && !unsent) continue
     info[conversationKey(summary.directory, summary.id)] = {
       bot: bot ? { name: bot.name, avatar: bot.avatar } : undefined,
       status,
+      ...(unsent ? { unsent: true } : {}),
     }
   }
   const attention = Object.entries(info).filter(([key, each]) =>
