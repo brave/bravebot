@@ -261,7 +261,7 @@ covered by this paragraph.
 The reason in the sentence for a checkout's refused filesystem entry (SANDBOX-25) is chosen from
 the entry's spelling by `resolve` in `bravebot-sandbox`, which already decides from that spelling
 whether the entry is refused. It is a branch on bytes a checkout wrote whose result reaches the
-planner. It is one of five sentences the driver wrote, it carries no byte of the entry, and it
+planner. It is one of six sentences the driver wrote, it carries no byte of the entry, and it
 changes no effect, so it is recorded under Known costs in
 [specs/labels.md](../specs/labels.md) and is not counted among the twelve. A sentence that put any part of the
 spelling in it, a reason outside the closed set, or a choice made from the spelling for another
