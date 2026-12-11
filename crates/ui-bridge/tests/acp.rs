@@ -341,7 +341,11 @@ fn a_cwd_that_spells_a_network_path_is_refused_before_the_bridge_is_asked() {
         r"\\?\UNC\host\share\x".to_string(),
     ];
     if cfg!(unix) {
-        spellings.push(format!("/{}", project.path().display()));
+        let parent = project
+            .path()
+            .to_str()
+            .expect("the temporary directory path is UTF-8");
+        spellings.push(format!("/{parent}"));
     }
     for cwd in spellings {
         let (sent, written) = mpsc::channel();
