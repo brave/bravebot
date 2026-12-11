@@ -160,6 +160,12 @@ pub fn side_model_refusal(
         crate::backend::Serving::Refused { .. } => {
             Some(SideModelRefusal::Refused(named.to_string()))
         }
+        crate::backend::Serving::ModelVariableUnset { name } => {
+            Some(SideModelRefusal::Unconfigured {
+                model: named.to_string(),
+                id: name,
+            })
+        }
         crate::backend::Serving::Unconfigured { id } => Some(SideModelRefusal::Unconfigured {
             model: named.to_string(),
             id,

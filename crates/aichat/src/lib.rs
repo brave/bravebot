@@ -105,6 +105,10 @@ pub enum ChatError {
     Reported {
         failure: anthropic::protocol::Failure,
     },
+    /// `options.baseURL` is a whole-value `{env:NAME}` and the variable holds nothing, or holds a
+    /// value that is not an `http` or `https` URL. Nothing was sent. The braces and the value are
+    /// not carried.
+    UnresolvedHost,
     /// The model was cut off at the token ceiling with nothing to show for it.
     ///
     /// Distinct from [`ChatError::Incomplete`], which is a connection that died: this reply ended
@@ -129,6 +133,9 @@ impl fmt::Display for ChatError {
             Self::WentQuiet => f.write_str(
                 "the reply went quiet for longer than the gap allowed before the server said it \
                  was finished",
+            ),
+            Self::UnresolvedHost => f.write_str(
+                "the gateway host is a variable that is unset or is not an http URL, so nothing was sent",
             ),
             Self::Cancelled => f.write_str("the reply was stopped while it was being waited for"),
             Self::Reported { failure } => {
@@ -774,7 +781,13 @@ impl<'a> AichatClient<'a> {
     /// What a refusal is remembered against: the service, and the name the model goes out under.
     fn refusal_key(&self, request: &ChatRequest) -> String {
         match self.gateway.as_ref() {
-            Some(gateway) => learned_key(&gateway.provider.chat_completions_url(), &gateway.model),
+            Some(gateway) => learned_key(
+                &gateway
+                    .provider
+                    .chat_completions_url_in(|name| std::env::var(name).ok())
+                    .unwrap_or_default(),
+                &gateway.model,
+            ),
             None => learned_key(&self.config.chat_completions_url(), &request.model),
         }
     }
@@ -871,7 +884,11 @@ impl<'a> AichatClient<'a> {
                     .collect();
                 merge_options(&mut body, &merged, &protocol::TOOL_KEYS);
             }
-            let mut http = Request::post(gateway.provider.chat_completions_url(), encode(&body)?)
+            let url = gateway
+                .provider
+                .chat_completions_url_in(|name| std::env::var(name).ok())
+                .map_err(|_| ChatError::UnresolvedHost)?;
+            let mut http = Request::post(url, encode(&body)?)
                 .for_purpose(Purpose::Reply)
                 .with_client_certificate()
                 .header("content-type", "application/json");
@@ -1973,6 +1990,25 @@ mod tests {
             assert_eq!(cut_off.to_string(), want);
             assert_eq!(ChatError::TooLong(cut_off.clone()).to_string(), want);
         }
+    }
+
+    /// BACKEND-77: a whole-value `{env:NAME}` host that does not resolve is refused before a
+    /// request is built. `prepare` returns `UnresolvedHost` and no `Request`, so an empty URL is
+    /// never handed to the transport.
+    #[test]
+    fn an_unresolved_host_is_not_a_request() {
+        let root: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+            r#"{"provider": {"gw": {"options": {"baseURL": "{env:GATEWAY_HOST_UNSET}"}}}}"#,
+        )
+        .expect("json");
+        let provider = bravebot_config::provider::Provider::all(&root).remove(0);
+        let config = config();
+        let egress = Egress::new();
+        let mut client = AichatClient::new(&config, &egress).for_gateway(&provider, "a-model", None);
+        let error = client
+            .prepare(&protocol::ChatRequest::new("a-model", vec![]))
+            .expect_err("an unset host is a request");
+        assert!(matches!(error, ChatError::UnresolvedHost), "{error}");
     }
 
     fn config() -> Config {
