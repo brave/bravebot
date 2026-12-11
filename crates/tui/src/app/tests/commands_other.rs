@@ -3290,6 +3290,7 @@ fn resuming_ends_the_loop_the_goal_the_watches_and_the_checkouts_the_session_kep
             candidates: Default::default(),
             size: None,
             left_out: Vec::new(),
+            identity: None,
         };
         assert!(
             workspace

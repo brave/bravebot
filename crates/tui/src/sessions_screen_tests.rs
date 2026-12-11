@@ -1702,3 +1702,117 @@ fn a_second_click_on_show_more_asks_for_more_where_the_click_is_taken() {
         Some(2 * crate::sessions_screen::PAGE)
     );
 }
+
+/// WORKTREE-7, TS-004: opening the Sessions screen from the picker (`--resume`/`--from-pr`)
+/// permits opening a worktree record, and closing the screen clears that picker flag so reopening
+/// it via `/resume` refuses the same worktree record.
+#[test]
+fn sessions_screen_allows_worktree_from_picker_but_refuses_after_close_and_slash_resume() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = project("sessions-screen-worktree-picker-vs-resume");
+    std::fs::create_dir_all(&root).expect("project dir");
+
+    // Save a session record that names a worktree (`w1`) under `root`.
+    let mut wt_handle = Handle::begin(&root, Front::Terminal, bravebot_stamp::BUILD);
+    wt_handle.set_worktree(Some("w1".to_string()));
+    let wt_kept = bravebot_agent::workspace::SessionCheckout {
+        id: "w1".into(),
+        path: root.join("checkouts/w1"),
+        commit: "0123456789abcdef0123456789abcdef01234567".into(),
+        delegate: None,
+        name: Some("topic".into()),
+        worked_in: false,
+        candidates: Default::default(),
+        repository: root.join(".git"),
+        size: None,
+        applied: false,
+        left_out: Vec::new(),
+        identity: None,
+    };
+    let snapshot = Conversation::new().snapshot();
+    wt_handle.save(
+        "worktree task",
+        Standing {
+            history: None,
+            conversation: &snapshot,
+            turns: 1,
+            tokens: 0,
+            split: Default::default(),
+            spend: &BTreeMap::new(),
+            timing: &BTreeMap::new(),
+            model: None,
+            todos: &BTreeMap::new(),
+            asides: &[],
+            trust: &TrustStore::new(&root),
+            programs: &TrustedPrograms::default(),
+            directories: &[],
+            manifest: None,
+            rewind: &[],
+            checkouts: std::slice::from_ref(&wt_kept),
+            touched: None,
+            answered_by_mode: false,
+        },
+    );
+    let wt_id = wt_handle.id().to_string();
+    drop(wt_handle);
+
+    let mut here = Loop::in_a_directory(&root);
+    save(&mut here.stored, &root, "current session");
+
+    // 1. Open the Sessions screen from the CLI picker (`--resume` / `--from-pr`).
+    super::sessions_screen::open_sessions_screen(
+        &mut here.session,
+        here.stored.id(),
+        &root,
+        None,
+        true,
+    );
+    here.session.mark_sessions_screen_from_picker();
+    assert!(here.session.sessions_screen_from_picker());
+
+    let wt_task = here.find("worktree task");
+    assert_eq!(wt_task.id, wt_id);
+
+    let mut servers = Servers::default();
+    let mut switch = None;
+    let picker_open = here.held().open_task(&mut servers, &mut switch, &wt_task);
+    assert!(
+        picker_open.is_some() && switch.is_some(),
+        "picker must allow opening a worktree record: ended={picker_open:?}"
+    );
+    assert_eq!(
+        switch.as_ref().and_then(|s| s.record.worktree.as_deref()),
+        Some("w1")
+    );
+
+    // 2. Close the Sessions screen with Esc, then reopen via `/resume` (no picker flag).
+    let close_action = handle_key(&mut here.session, press(KeyCode::Esc));
+    assert_eq!(close_action, Action::Redraw);
+    assert!(!here.session.showing_sessions());
+    assert!(
+        !here.session.sessions_screen_from_picker(),
+        "closing the Sessions screen must clear the picker flag"
+    );
+
+    let mut switch_second = None;
+    let resume_open = here.held().resume(&mut servers, &mut switch_second, "");
+    assert!(resume_open.is_none());
+    assert!(here.session.showing_sessions());
+    assert!(!here.session.sessions_screen_from_picker());
+
+    let wt_task_again = here.find("worktree task");
+    let refused = here
+        .held()
+        .open_task(&mut servers, &mut switch_second, &wt_task_again);
+    assert!(
+        refused.is_none() && switch_second.is_none(),
+        "reopening via /resume must refuse the worktree record: {refused:?}"
+    );
+    let notice = here.says();
+    assert!(
+        notice.contains("bravebot --resume") && notice.contains(&wt_id),
+        "expected worktree refusal naming bravebot --resume <id>, got: {notice}"
+    );
+}

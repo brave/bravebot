@@ -158,8 +158,8 @@ pub use bypass::{BypassReach, Reached};
 pub use carry::{Carried, CarryBound, CarryPlan, NotCarried, StatusRead};
 pub use checkouts::{
     Candidates, CheckoutInfo, CheckoutRead, Happened, MAX_WORKTREE_NAME_LEN, Retired,
-    SessionCheckout, Unremoved, WorktreeRestoreError, record_checkout, sanitize_worktree_name,
-    worktree_name_valid,
+    SessionCheckout, Unremoved, WorktreeIdentity, WorktreeRestoreError, record_checkout,
+    sanitize_worktree_name, worktree_name_valid,
 };
 use checkouts::{Made, TemporaryCheckouts, WorkingWrites};
 use reach::HostGrants;
@@ -5012,6 +5012,7 @@ impl Workspace {
         if let Ok(mut listed) = self.kept.checkouts.lock() {
             listed.push(target.clone());
         }
+        let identity = WorktreeIdentity::of(&target);
         let entry = Made {
             id,
             path: target.clone(),
@@ -5022,8 +5023,9 @@ impl Workspace {
             git_dir,
             record: Arc::default(),
             after: locked(&self.kept.working_writes).count,
-            _claim: made.claim.clone(),
+            claim: Arc::new(Mutex::new(made.claim)),
             left_out: made.left_out.clone(),
+            identity,
         };
         locked(&self.kept.session_checkouts).push(entry.clone());
 
@@ -5151,8 +5153,9 @@ impl Workspace {
             git_dir: self.root.join(".git"),
             record: Arc::default(),
             after: locked(&self.kept.working_writes).count,
-            _claim: made.claim.clone(),
+            claim: Arc::new(Mutex::new(made.claim)),
             left_out: made.left_out.clone(),
+            identity: None,
         };
         locked(&self.kept.session_checkouts).push(entry.clone());
 
@@ -7135,8 +7138,9 @@ mod tests {
             git_dir: workspace.root.join(".git"),
             record: Arc::default(),
             after: 0,
-            _claim: None,
+            claim: Arc::new(Mutex::new(None)),
             left_out: Vec::new(),
+            identity: None,
         });
     }
 

@@ -650,8 +650,26 @@ pub enum ReclaimError {
     Unreadable,
 }
 
+/// Classify the outcome of a non-blocking exclusive `flock` on an already-opened directory.
+///
+/// Matches [`create_claimed`]: `WOULDBLOCK` means another live session holds the directory, while
+/// any other errno (for example `EOPNOTSUPP`, `ENOLCK`, or `ENOSYS` on a filesystem that refuses
+/// directory locks) leaves the directory unlocked (`Ok(None)`) rather than refusing the resume.
+#[cfg(unix)]
+fn classify_flock_outcome(
+    directory: std::fs::File,
+    result: Result<(), rustix::io::Errno>,
+) -> Result<Option<std::sync::Arc<std::fs::File>>, ReclaimError> {
+    match result {
+        Ok(()) => Ok(Some(std::sync::Arc::new(directory))),
+        Err(rustix::io::Errno::WOULDBLOCK) => Err(ReclaimError::Locked),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Take the lock on a checkout's directory a resume brought back, distinguishing a lock held by
-/// another live session from an unreadable directory. Always `Ok(None)` on Windows.
+/// another live session from an unreadable directory. Returns `Ok(None)` on Windows or on a Unix
+/// filesystem that refuses directory locks after a successful `open` (matching [`create_claimed`]).
 #[cfg(unix)]
 pub fn reclaim_checked(
     target: &Path,
@@ -669,10 +687,11 @@ pub fn reclaim_checked(
         )
         .map_err(|_| ReclaimError::Unreadable)?,
     );
-    match rustix::fs::flock(&directory, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(std::sync::Arc::new(directory))),
-        Err(rustix::io::Errno::WOULDBLOCK) => Err(ReclaimError::Locked),
-        Err(_) => Err(ReclaimError::Unreadable),
+    loop {
+        match rustix::fs::flock(&directory, FlockOperation::NonBlockingLockExclusive) {
+            Err(rustix::io::Errno::INTR) => {}
+            other => return classify_flock_outcome(directory, other),
+        }
     }
 }
 
@@ -1359,4 +1378,48 @@ fn index(rows: &[Row<'_>]) -> Result<Vec<u8>, Refused> {
     let sum = hasher.try_finalize().map_err(|_| Refused::Unwritable)?;
     out.extend_from_slice(sum.as_bytes());
     Ok(out)
+}
+
+#[cfg(all(test, unix))]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+mod reclaim_checked_tests {
+    use super::*;
+
+    #[test]
+    fn reclaim_checked_maps_non_wouldblock_flock_errors_to_unlocked_not_unreadable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let open_dir = || std::fs::File::open(dir.path()).expect("open dir");
+
+        assert!(
+            classify_flock_outcome(open_dir(), Ok(()))
+                .expect("ok")
+                .is_some()
+        );
+        assert_eq!(
+            classify_flock_outcome(open_dir(), Err(rustix::io::Errno::WOULDBLOCK)).unwrap_err(),
+            ReclaimError::Locked
+        );
+        assert!(
+            classify_flock_outcome(open_dir(), Err(rustix::io::Errno::OPNOTSUPP))
+                .expect("unsupported flock must match create_claimed and yield Ok(None)")
+                .is_none()
+        );
+        assert!(
+            classify_flock_outcome(open_dir(), Err(rustix::io::Errno::NOLCK))
+                .expect("ENOLCK must yield Ok(None)")
+                .is_none()
+        );
+
+        // Missing path and symlink are still reported as Unreadable (open fails).
+        assert_eq!(
+            reclaim_checked(&dir.path().join("missing")).unwrap_err(),
+            ReclaimError::Unreadable
+        );
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).expect("symlink");
+        assert_eq!(
+            reclaim_checked(&link).unwrap_err(),
+            ReclaimError::Unreadable
+        );
+    }
 }

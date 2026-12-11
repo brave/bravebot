@@ -466,13 +466,19 @@ fn find_target_dirs(root: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Advisory lock guards held while a verified `target/` directory is removed.
+struct TargetLocks {
+    _checkout: Option<Arc<std::fs::File>>,
+    _cargo_locks: Vec<std::fs::File>,
+}
+
 fn verify_target(
     target: &Path,
     options: &Options,
     active_procs: &[PathBuf],
     live_checkout_cache: &mut HashMap<String, Option<HashSet<String>>>,
     live_project_cache: &mut HashMap<PathBuf, Option<bool>>,
-) -> Result<Option<Arc<std::fs::File>>, &'static str> {
+) -> Result<TargetLocks, &'static str> {
     if !is_plain_dir(target) {
         return Err("not a plain directory");
     }
@@ -527,11 +533,84 @@ fn verify_target(
         }
     }
 
+    let cargo_locks = check_cargo_locks(target)?;
+
     if is_path_in_use_by_proc(target, active_procs) {
         return Err("in use by a running process");
     }
     is_old_enough(target, options.now, options.min_age)?;
-    Ok(held_lock)
+    Ok(TargetLocks {
+        _checkout: held_lock,
+        _cargo_locks: cargo_locks,
+    })
+}
+
+/// Non-blockingly lock any Cargo `.cargo-lock` files in `target/`, `target/<profile>/`, or
+/// `target/<triple>/<profile>/` without following symlinks, so an active `cargo build` (including
+/// on macOS where `/proc` is unavailable) keeps the target directory untouched (RECLAIM-4).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn check_cargo_locks(target: &Path) -> Result<Vec<std::fs::File>, &'static str> {
+    let mut candidates = Vec::new();
+    candidates.push(target.join(".cargo-lock"));
+    if let Ok(entries) = std::fs::read_dir(target) {
+        for entry in entries.flatten() {
+            let child = entry.path();
+            if !is_plain_dir(&child) {
+                continue;
+            }
+            candidates.push(child.join(".cargo-lock"));
+            if let Ok(nested) = std::fs::read_dir(&child) {
+                for sub in nested.flatten() {
+                    let sub_path = sub.path();
+                    if is_plain_dir(&sub_path) {
+                        candidates.push(sub_path.join(".cargo-lock"));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut held = Vec::new();
+    for lock_path in candidates {
+        let meta = match std::fs::symlink_metadata(&lock_path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err("cargo lock file unreadable"),
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let file = lock_cargo_file(&lock_path)?;
+        held.push(file);
+    }
+    Ok(held)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn lock_cargo_file(path: &Path) -> Result<std::fs::File, &'static str> {
+    use rustix::fs::{FlockOperation, Mode, OFlags};
+
+    let file = std::fs::File::from(
+        rustix::fs::open(
+            path,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        )
+        .map_err(|_| "cargo lock file unreadable")?,
+    );
+    loop {
+        match rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(rustix::io::Errno::INTR) => {}
+            Err(rustix::io::Errno::WOULDBLOCK) => return Err("cargo lock held by an active build"),
+            Err(_) => return Err("could not check cargo lock"),
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn check_cargo_locks(_target: &Path) -> Result<Vec<std::fs::File>, &'static str> {
+    Ok(Vec::new())
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -541,7 +620,8 @@ fn acquire_checkout_lock(checkout_dir: &Path) -> Result<Option<Arc<std::fs::File
     let lock_deadline = Instant::now() + CLOEXEC_GRACE;
     loop {
         match reclaim_checked(checkout_dir) {
-            Ok(guard) => return Ok(guard),
+            Ok(Some(guard)) => return Ok(Some(guard)),
+            Ok(None) => return Err("could not lock checkout directory"),
             Err(ReclaimError::Locked) if Instant::now() < lock_deadline => {
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -1447,6 +1527,52 @@ mod tests {
             !is_path_in_use_by_proc(&target, &active_after),
             "expected closed file no longer flagged by /proc"
         );
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// RECLAIM-4: an active Cargo build holding `flock` on `target/<profile>/.cargo-lock` or
+    /// `target/.cargo-lock` keeps the target directory even when `/proc` checks are disabled (as
+    /// on macOS).
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn reclaim_keeps_target_when_cargo_lock_is_held() {
+        use rustix::fs::FlockOperation;
+
+        let root = temp_dir("cargo-lock");
+        let sessions_root = root.join("sessions");
+        std::fs::create_dir_all(&sessions_root).expect("sessions");
+        let project = root.join("proj");
+        let target = make_cachedir_target(&project);
+        let profile_dir = target.join("debug");
+        std::fs::create_dir_all(&profile_dir).expect("debug dir");
+        let lock_path = profile_dir.join(".cargo-lock");
+        let held_lock = std::fs::File::create(&lock_path).expect("create .cargo-lock");
+        rustix::fs::flock(&held_lock, FlockOperation::NonBlockingLockExclusive)
+            .expect("lock .cargo-lock");
+
+        let mut opts = test_options(&project, &sessions_root);
+        opts.filter = Filter::Targets;
+        opts.check_procs = false;
+
+        let dry = scan(&opts);
+        assert!(
+            dry.items.is_empty(),
+            "locked cargo target must not be items"
+        );
+        assert!(
+            dry.kept.iter().any(|k| k.why.contains("cargo lock")),
+            "expected cargo lock keep reason: {:?}",
+            dry.kept
+        );
+        let cleaned = clean(&opts);
+        assert!(cleaned.removed.is_empty());
+        assert!(target.exists());
+
+        drop(held_lock);
+        let cleaned_after = clean(&opts);
+        assert_eq!(cleaned_after.removed.len(), 1);
+        assert!(!target.exists());
 
         std::fs::remove_dir_all(&root).ok();
     }

@@ -205,6 +205,7 @@ In the worktree the same file has another full path, which no rule names unless 
 beyond the worktree's entry. The person, or a line they approve, makes a branch with git.
 
 `verified-by: bravebot_agent::workspace::session_worktree_uses_w_ids_distinct_from_c_and_copies_trust_rules`
+`verified-by: bravebot_tui::app::opening::open_session_worktree_persists_made_audit_event`
 `verified-by: bravebot_agent::confine::tests::a_session_worktree_under_the_state_directory_is_admitted_while_the_rest_stays_refused`
 `verified-by: bravebot_agent::confine::a_confined_run_in_a_session_worktree_writes_there_and_cannot_read_the_rest_of_the_state_directory`
 `verified-by: bravebot_agent::turn::a_delegate_in_a_session_worktree_inherits_copied_rules_and_project_style`
@@ -276,6 +277,8 @@ directory the resume starts in. A rule vouching for `src/a.rs` in the worktree w
 for the person's own `src/a.rs`, a file nobody vouched for.
 
 `verified-by: bravebot_session::sessions::session_record_persists_worktree_under_project_and_sanitizes_name`
+`verified-by: bravebot_session::sessions::session_handle_persists_worktree_under_project_with_full_trust_rules`
+`verified-by: bravebot_session::sessions::old_format_stored_checkout_deserializes_with_delegate_and_empty_worktree_fields`
 
 <a id="WORKTREE-7"></a>
 ### WORKTREE-7: a resume returns to the worktree, and is refused where it cannot
@@ -317,7 +320,9 @@ sign. That is the outcome [WORKTREE-1](#WORKTREE-1) refuses at the start.
 conversation's id, and the copy it makes is a new session that says where it works.
 
 `verified-by: bravebot_agent::workspace::restore_session_worktree_verifies_claims_and_unix_lock`
+`verified-by: bravebot_tui::app::opening::resumed_worktree_retains_language_server_rewind_gap`
 `verified-by: bravebot_tui::resume::resume_refuses_worktree_record_for_slash_resume_but_allows_picker`
+`verified-by: bravebot_tui::sessions_screen_tests::sessions_screen_allows_worktree_from_picker_but_refuses_after_close_and_slash_resume`
 `verified-by: bravebot_cli::continued::one_shot_continue_refuses_worktree_record`
 `verified-by: bravebot_ui_bridge::bridge::bridge_refuses_opening_worktree_record`
 `verified-by: bravebot_session::sessions::fork_drops_worktree_and_its_trust_rules`
@@ -396,6 +401,7 @@ list it, which are the reasons [CHECKOUT-16](checkouts.md#CHECKOUT-16) and
 directory, which is the worktree itself.
 
 `verified-by: bravebot_agent::workspace::session_worktree_refuses_change_root_remove_and_apply`
+`verified-by: bravebot_agent::turn::session_worktree_refuses_apply_checkout_tool_and_typed_apply`
 `verified-by: bravebot_tui::app::opening::clear_session_stays_in_worktree_and_switch_session_leaves_it`
 `verified-by: bravebot_tui::app::actions::clear_worktree_trust_preserves_distrust_rules_on_worktree_files`
 `verified-by: bravebot_tui::app::actions::background_handover_releases_worktree_lock_before_resume`

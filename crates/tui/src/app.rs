@@ -1619,7 +1619,7 @@ pub enum Ended {
     /// session record was written.
     LeftWorktree {
         left: Option<bravebot_session::sessions::Resumable>,
-        worktree: LeftWorktree,
+        worktree: Box<LeftWorktree>,
     },
     /// The person handed the session to a background process (BG-2). Its record is written, and
     /// the caller starts the process in `mode` once the terminal is handed back.
@@ -1924,27 +1924,26 @@ fn left_behind(stored: &bravebot_session::sessions::Handle, workspace: &Workspac
     if let Some(wt) = workspace.session_worktree() {
         return Ended::LeftWorktree {
             left,
-            worktree: LeftWorktree {
+            worktree: Box::new(LeftWorktree {
                 id: wt.id().to_owned(),
                 name: wt.name().map(str::to_owned),
                 path: wt.path().to_path_buf(),
-            },
+            }),
         };
     }
     Ended::Left(left)
 }
 
 /// Restore the session worktree a resumed record names, or refuse with a message naming the
-/// worktree and why (WORKTREE-7).
+/// worktree and why (WORKTREE-7). Returns the transcript note to append once replay finishes.
 pub(crate) fn restore_worktree_for_resume(
-    session: &mut Session,
     workspace: &mut Workspace,
     record: &bravebot_session::sessions::Record,
     state: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     use bravebot_agent::workspace::WorktreeRestoreError;
     let Some(wt_id) = record.worktree.as_deref() else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(state) = state else {
         return Err(t!(worktree_resume_no_state, id = wt_id));
@@ -1962,13 +1961,13 @@ pub(crate) fn restore_worktree_for_resume(
     };
     match workspace.restore_session_worktree(state, &kept) {
         Ok(wt_workspace) => {
-            if let Some(wt) = wt_workspace.session_worktree() {
+            let note = wt_workspace.session_worktree().map(|wt| {
                 let label = format_label(wt.id(), wt.name());
                 let shown_path = crate::render::printable(&wt.path().display().to_string());
-                session.note(t!(worktree_resumed, worktree = label, path = shown_path));
-            }
+                t!(worktree_resumed, worktree = label, path = shown_path)
+            });
             *workspace = wt_workspace;
-            Ok(())
+            Ok(note)
         }
         Err(WorktreeRestoreError::Missing { id, name }) => Err(t!(
             worktree_resume_missing,
@@ -1985,6 +1984,40 @@ pub(crate) fn restore_worktree_for_resume(
             why = why
         )),
     }
+}
+
+/// Restore a resumed session together with its worktree (when the record names one).
+///
+/// Restores the worktree workspace *before* [`restore_resumed`] runs so rewind coverage gaps
+/// (such as `CoverageGap::LanguageServer`), rewind points, and open loops attach to the active
+/// worktree workspace rather than the project workspace that would otherwise be discarded.
+pub(crate) fn restore_resumed_with_worktree(
+    session: &mut Session,
+    config: &Config,
+    workspace: &mut Workspace,
+    record: &bravebot_session::sessions::Record,
+    state: Option<&Path>,
+    left_worktree: bool,
+) -> Result<
+    (
+        Conversation,
+        bravebot_session::sessions::Handle,
+        TrustedPrograms,
+    ),
+    Ended,
+> {
+    let worktree_note =
+        restore_worktree_for_resume(workspace, record, state).map_err(Ended::Refused)?;
+    let restored = restore_resumed(session, config, workspace, record)
+        .map_err(|held| Ended::Refused(held.refusal()))?;
+    if let Some(note) = worktree_note {
+        session.note(note);
+    }
+    if left_worktree && workspace.session_worktree().is_none() {
+        let shown_path = crate::render::printable(&workspace.project_root().display().to_string());
+        session.note(t!(worktree_left_for_project, path = shown_path));
+    }
+    Ok(restored)
 }
 
 /// Announce a newly created session worktree in the transcript (WORKTREE-5).
@@ -2039,6 +2072,9 @@ pub(crate) fn open_session_worktree(
     let mut trail = Trail::new();
     match workspace.make_session_worktree(state, trust, permissions, worktree_name, &mut trail) {
         Ok(wt_workspace) => {
+            if !trail.events().is_empty() {
+                stored.append_audit(session.turns, trail.events());
+            }
             if let Some(wt) = wt_workspace.session_worktree() {
                 stored.set_worktree(Some(wt.id().to_owned()));
                 note_worktree_started(session, wt);
@@ -2277,7 +2313,7 @@ fn restore_resumed(
     bravebot_session::sessions::Held,
 > {
     let mut handle = bravebot_session::sessions::Handle::resuming(
-        workspace.root(),
+        workspace.project_root(),
         record,
         bravebot_session::sessions::Front::Terminal,
         bravebot_stamp::BUILD,
@@ -2287,7 +2323,7 @@ fn restore_resumed(
     // the user cannot see is one they will contradict without meaning to. The trail comes
     // out of the audit beside the record, so Ctrl-T answers for the whole session rather
     // than only for the turns this process ran.
-    let recalled = bravebot_session::sessions::recall(workspace.root(), record);
+    let recalled = bravebot_session::sessions::recall(workspace.project_root(), record);
     session.replay(&conversation, &record.title, &recalled);
     session.restore_accounts(record);
     session.restore_references(handle.references());
@@ -2328,7 +2364,7 @@ fn restore_resumed(
     // The programs go the way the map does and for the same reason: the person resuming
     // is the person who vouched for them. Unlike the map there is nothing to ask about an
     // absent list, since an empty one simply means every run asks.
-    let vouched = record.trusted_programs(workspace.root());
+    let vouched = record.trusted_programs(workspace.project_root());
     // The other half of `/add-dir`, which the map cannot carry: a directory has to be
     // open for an absolute path in it to resolve at all. Restored here so the rule and
     // the reach come back together, rather than the rule alone.
@@ -2844,26 +2880,14 @@ fn begin_session(
             // A session that was never asked vouches for nothing, exactly as with the map.
             TrustedPrograms::new(),
         ),
-        Start::Resuming(record) => {
-            let restored = match restore_resumed(&mut session, config, &mut workspace, &record) {
-                Ok(restored) => restored,
-                Err(held) => return Err(Ended::Refused(held.refusal())),
-            };
-            if let Err(refused) = restore_worktree_for_resume(
-                &mut session,
-                &mut workspace,
-                &record,
-                bravebot_agent::home::directory().as_deref(),
-            ) {
-                return Err(Ended::Refused(refused));
-            }
-            if left_worktree && workspace.session_worktree().is_none() {
-                let shown_path =
-                    crate::render::printable(&workspace.project_root().display().to_string());
-                session.note(t!(worktree_left_for_project, path = shown_path));
-            }
-            restored
-        }
+        Start::Resuming(record) => restore_resumed_with_worktree(
+            &mut session,
+            config,
+            &mut workspace,
+            &record,
+            bravebot_agent::home::directory().as_deref(),
+            left_worktree,
+        )?,
     };
 
     // Settled once, before any turn. Nothing means the user left at the question, and a session

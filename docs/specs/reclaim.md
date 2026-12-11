@@ -46,11 +46,11 @@ lock across the removal. If an item's state changed between `scan` and `clean`, 
 reported in `kept` with the reason rather than removed. Any removal error is reported in `failed`
 and causes `bravebot reclaim --clean` to exit non-zero.
 
-Live session checks resolve records through `sessions_root()` (honouring a chosen sessions root)
-and `adopt_earlier_key`. When no sessions root can be determined or a sessions directory cannot be
-read, reclaim fails closed and keeps the candidate. On Linux, reclaim also inspects `/proc` file
-descriptors and working directories of other processes and keeps any directory held open by a
-running process.
+Live session checks resolve records through `sessions_root()` (honouring a chosen sessions root),
+checking both the current project key and any earlier key without mutating the filesystem. When no
+sessions root can be determined or a sessions directory cannot be read, reclaim fails closed and
+keeps the candidate. On Linux, reclaim also inspects `/proc` file descriptors and working
+directories of other processes and keeps any directory held open by a running process.
 
 `verified-by: bravebot_session::reclaim::reclaim_re_verifies_before_deleting_on_clean_and_keeps_modified_target`
 `verified-by: bravebot_session::reclaim::reclaim_keeps_target_when_sessions_root_missing_or_live_session_in_chosen_root`
@@ -80,6 +80,8 @@ hold:
   the directory if any entry is unreadable or the directory exceeds the entry inspection cap.
 - No live session holds its enclosing project or checkout, and when inside `<state>/checkouts/` the
   checkout's advisory lock is acquired and held across removal.
+- No active Cargo build holds a `.cargo-lock` advisory lock inside it (checked non-blockingly on
+  Unix without following symlinks).
 - No running process holds a working directory or open file descriptor inside it on Linux.
 
 When `--path <dir>` is given, scanning is bounded to `<dir>` (depth 4, 20,000 directories). Without
@@ -91,6 +93,7 @@ or any ancestor of `$HOME` unless that directory itself directly holds `.git` or
 `verified-by: bravebot_session::reclaim::reclaim_keeps_target_when_entry_cap_exceeded_fail_closed`
 `verified-by: bravebot_session::reclaim::reclaim_handles_large_target_debug_deps_over_two_thousand_files`
 `verified-by: bravebot_session::reclaim::reclaim_keeps_target_in_locked_checkout_and_removes_when_unlocked`
+`verified-by: bravebot_session::reclaim::reclaim_keeps_target_when_cargo_lock_is_held`
 `verified-by: bravebot_session::reclaim::reclaim_resolve_target_root_refuses_home_without_explicit_path`
 
 <a id="RECLAIM-5"></a>

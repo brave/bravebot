@@ -6000,6 +6000,7 @@ fn the_checkouts_report_names_what_was_done_in_each() {
         candidates: Candidates::default(),
         size: None,
         left_out: Vec::new(),
+        identity: None,
     };
     let written = SessionCheckout {
         applied: false,
@@ -6079,6 +6080,7 @@ fn the_checkouts_report_says_what_each_takes_and_whether_it_is_pushed() {
         candidates: Default::default(),
         size,
         left_out: Vec::new(),
+        identity: None,
     };
     let checkouts = [
         checkout(

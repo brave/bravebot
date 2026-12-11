@@ -10,7 +10,7 @@ use std::io::Write;
 pub(crate) const SHELLS: [&str; 3] = ["bash", "zsh", "fish"];
 
 /// The subcommands, as the usage table lists them.
-pub(crate) const COMMANDS: [&str; 17] = [
+pub(crate) const COMMANDS: [&str; 18] = [
     "acp",
     "doctor",
     "update",
@@ -18,6 +18,7 @@ pub(crate) const COMMANDS: [&str; 17] = [
     "auth",
     "mcp",
     "permissions",
+    "reclaim",
     "sessions",
     "stats",
     "schedule",
@@ -68,8 +69,9 @@ const fn flag(long: &'static str, short: Option<char>, value: bool) -> Flag {
     Flag { long, short, value }
 }
 
-const FLAGS: [Flag; 56] = [
+const FLAGS: [Flag; 57] = [
     flag("interactive", Some('i'), true),
+    flag("worktree", None, false),
     flag("plain", None, false),
     flag("handle-uri", None, true),
     flag("bg", None, false),

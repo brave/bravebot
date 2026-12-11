@@ -1267,6 +1267,7 @@ fn kept_checkout(worked_in: bool) -> bravebot_agent::workspace::SessionCheckout 
         candidates: Default::default(),
         size: None,
         left_out: Vec::new(),
+        identity: None,
     }
 }
 

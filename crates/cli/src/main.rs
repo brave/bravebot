@@ -112,14 +112,21 @@ struct Settled {
     worktree: Option<WorktreeFlag>,
 }
 
-/// Validate that `--worktree` may start a session given the settled arguments and environment
-/// (WORKTREE-1, WORKTREE-3, WORKTREE-10).
 /// Check the directory-level preconditions for `--worktree` that need no trust answers, so they
 /// are refused before taking the terminal (WORKTREE-1, WORKTREE-3).
 fn validate_worktree_directory(cwd: &Path, state_dir: Option<&Path>) -> Result<(), String> {
     let dot_git = cwd.join(".git");
     match std::fs::symlink_metadata(&dot_git) {
-        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(meta) if meta.file_type().is_dir() => {
+            if std::fs::symlink_metadata(dot_git.join("commondir")).is_ok() {
+                return Err(t!(cli_worktree_in_linked_worktree).to_string());
+            }
+            let has_head = std::fs::symlink_metadata(dot_git.join("HEAD"))
+                .is_ok_and(|head| head.file_type().is_file());
+            if !has_head {
+                return Err(t!(cli_worktree_not_a_repo).to_string());
+            }
+        }
         Ok(meta) if meta.file_type().is_file() => {
             return Err(t!(cli_worktree_in_linked_worktree).to_string());
         }
@@ -127,12 +134,12 @@ fn validate_worktree_directory(cwd: &Path, state_dir: Option<&Path>) -> Result<(
     }
     if let Some(state) = state_dir {
         let canonical_cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-        let checkouts = state
+        let checkouts_root = state
             .canonicalize()
             .unwrap_or_else(|_| state.to_path_buf())
-            .join("checkouts")
-            .join(bravebot_agent::home::key_for(&canonical_cwd));
-        if checkouts.starts_with(&canonical_cwd) {
+            .join("checkouts");
+        let checkouts = checkouts_root.join(bravebot_agent::home::key_for(&canonical_cwd));
+        if checkouts.starts_with(&canonical_cwd) || canonical_cwd.starts_with(&checkouts_root) {
             return Err(t!(cli_worktree_overlaps_checkouts).to_string());
         }
     }
@@ -147,6 +154,8 @@ struct WorktreeStartContext<'a> {
     is_terminal: bool,
 }
 
+/// Validate that `--worktree` may start a session given the settled arguments and environment
+/// (WORKTREE-1, WORKTREE-3, WORKTREE-10).
 fn validate_worktree_start(
     remaining_args: &[String],
     ctx: &WorktreeStartContext<'_>,
@@ -7385,17 +7394,33 @@ mod tests {
 
         let home_repo = dir.join("home-repo");
         std::fs::create_dir_all(home_repo.join(".git")).expect(".git dir");
+        std::fs::write(home_repo.join(".git/HEAD"), "ref: refs/heads/main\n").expect("HEAD");
         let state_inside_repo = home_repo.join(".bravebot");
         std::fs::create_dir_all(&state_inside_repo).expect("state inside repo");
         let err = validate_worktree_directory(&home_repo, Some(&state_inside_repo))
             .expect_err("overlapping checkouts directory must be refused before terminal");
         assert!(err.contains("checkouts directory"), "{err}");
 
+        let empty_dot_git = dir.join("empty-dot-git");
+        std::fs::create_dir_all(empty_dot_git.join(".git")).expect("empty .git dir");
+        let err = validate_worktree_directory(&empty_dot_git, None)
+            .expect_err("directory with empty .git and no HEAD must be refused");
+        assert!(err.contains("root of a git repository"), "{err}");
+
         let good_repo = dir.join("good-repo");
         let separate_state = dir.join("separate-state");
         std::fs::create_dir_all(good_repo.join(".git")).expect(".git dir");
+        std::fs::write(good_repo.join(".git/HEAD"), "ref: refs/heads/main\n").expect("HEAD");
         std::fs::create_dir_all(&separate_state).expect("separate state");
         assert!(validate_worktree_directory(&good_repo, Some(&separate_state)).is_ok());
+
+        // Subdirectory inside a git repo is not the repository root (WORKTREE-3).
+        let subdir = good_repo.join("nested");
+        std::fs::create_dir_all(&subdir).expect("subdir");
+        let err = validate_worktree_directory(&subdir, Some(&separate_state))
+            .expect_err("subdirectory inside a git repo must be refused before terminal");
+        assert!(err.contains("root of a git repository"), "{err}");
+
         std::fs::remove_dir_all(&dir).ok();
     }
 }

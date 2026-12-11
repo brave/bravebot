@@ -125339,3 +125339,107 @@ fn a_delegate_in_a_session_worktree_inherits_copied_rules_and_project_style() {
         "worktree style file must never be read as a source: {body_all}"
     );
 }
+
+/// WORKTREE-5, WORKTREE-9, CHECKOUT-14: both the `apply_checkout` tool and typed
+/// `/checkouts apply` (`apply_kept_checkout`) refuse the session's active worktree `w1` and write
+/// nothing to the project directory, and `lsp` is withheld from the tools offered in a worktree.
+#[expect(
+    clippy::expect_used,
+    reason = "end-to-end turn test sets up repo, worktree, mock model, and apply refusal checks"
+)]
+#[test]
+fn session_worktree_refuses_apply_checkout_tool_and_typed_apply() {
+    let scratch = Scratch::new("wt-refuse-apply-tool");
+    let home = Scratch::new("wt-refuse-apply-home");
+    repository::commit_files(&scratch.path, &[("README.md", "hello\n")], "first");
+
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let permissions = bravebot_core::permissions::Permissions::default();
+    let mut setup_sink = RecordingSink::new();
+    let wt = workspace
+        .make_session_worktree(
+            &home.path,
+            &mut trust,
+            &permissions,
+            Some("topic".to_string()),
+            &mut setup_sink,
+        )
+        .expect("session worktree");
+
+    // Create and record a real candidate in w1 so removing either `!kept.is_session_worktree()`
+    // guard would ask the approving confirmer and write `edited.txt`.
+    std::fs::write(wt.root().join("edited.txt"), "worktree change\n").expect("write in worktree");
+    wt.checkout()
+        .expect("active worktree")
+        .record_typed("edited.txt");
+
+    let (endpoint, received) = serve_by_marker(vec![(
+        "APPLY-OWN-WORKTREE",
+        vec![
+            tool_request(
+                "load_tool",
+                r#"{"name":"apply_checkout","why":"bring back w1"}"#,
+            ),
+            tool_request("apply_checkout", r#"{"checkout":"w1"}"#),
+            reply_with("done"),
+        ],
+    )]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut confirmer = RecordingConfirmer::approving();
+    let task = Task::new("APPLY-OWN-WORKTREE").with_home(Some(home.path.clone()));
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &wt,
+        &task,
+        &mut confirmer,
+        &mut sink,
+        trust.clone(),
+    )
+    .expect("turn runs");
+
+    let asked = every_request(&received);
+    let body_all = asked.join("\n");
+    assert!(
+        body_all.contains("w1 is the worktree this session works in"),
+        "apply_checkout tool did not refuse active session worktree w1: {body_all}"
+    );
+    assert!(
+        confirmer.seen.is_empty(),
+        "refused apply_checkout must not ask for write approval"
+    );
+    assert!(
+        !workspace.root().join("edited.txt").exists(),
+        "refused apply_checkout must write nothing to the project directory"
+    );
+    // WORKTREE-5 / CHECKOUT-20: `lsp` is never offered in a session worktree.
+    assert!(
+        !asked[0].contains(r#""name":"lsp""#),
+        "lsp tool must not be offered in a session worktree"
+    );
+
+    // Typed `/checkouts apply w1` (`apply_kept_checkout`) must also refuse w1 and ask nothing.
+    let mut typed_confirmer = RecordingConfirmer::approving();
+    let mut typed_sink = RecordingSink::new();
+    let Err(err) = turn::apply_checkout_asked_for(
+        &config,
+        &egress,
+        &wt,
+        &task,
+        "w1",
+        &[],
+        &mut typed_confirmer,
+        &mut typed_sink,
+        trust,
+    ) else {
+        panic!("apply_kept_checkout must refuse w1");
+    };
+    assert!(err.contains("w1"), "{err}");
+    assert!(err.contains("worktree"), "{err}");
+    assert!(typed_confirmer.seen.is_empty());
+    assert!(!workspace.root().join("edited.txt").exists());
+}

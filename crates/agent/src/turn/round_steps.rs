@@ -2329,7 +2329,7 @@ pub(super) fn tools_for_a_call<'a>(
         home: task.home.as_deref(),
         profile: task.profile.as_deref(),
         cache: task.cache.as_deref(),
-        remembering: if workspace.checkout().is_some() {
+        remembering: if workspace.session_worktree().is_some() {
             None
         } else {
             task.remembering.as_deref()

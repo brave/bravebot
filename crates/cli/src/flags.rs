@@ -108,17 +108,60 @@ pub(crate) struct WorktreeFlag {
     pub(crate) name: Option<String>,
 }
 
+/// Flags whose immediately following argument is their own value rather than another option,
+/// so [`take_worktree`] skips their value instead of mistaking it for `--worktree`.
+const VALUED_FLAGS_BEFORE_WORKTREE: [&str; 29] = [
+    "-i",
+    "--interactive",
+    "--handle-uri",
+    "--from-pr",
+    "--file",
+    "--session-ref",
+    "--add-dir",
+    "--settings",
+    "--run-network",
+    "--sandbox",
+    "--sandbox-allow-read",
+    "--sandbox-deny-read",
+    "--sandbox-allow-write",
+    "--sandbox-deny-write",
+    "--log-level",
+    "--agent",
+    "--issue",
+    "--pr",
+    "--system-prompt",
+    "--append-system-prompt",
+    "--mode",
+    "--model",
+    "--effort",
+    "--advisor",
+    "--processor-model",
+    "--tools",
+    "--input-format",
+    "--event",
+    "--output-schema",
+];
+
 /// Take `--worktree` and `--worktree=<name>` out of `args`.
 ///
 /// Never consumes a following word (`--worktree foo` leaves `foo` in `args` so `--worktree`
-/// refuses it as a task, WORKTREE-2, WORKTREE-10). Validates `<name>` against
-/// [`bravebot_agent::workspace::worktree_name_valid`].
+/// refuses it as a task, WORKTREE-2, WORKTREE-10). Stops scanning at `--`, at `-p` / `--print`,
+/// and at any positional prompt or subcommand word, and skips values belonging to other valued
+/// flags so a literal token like `bravebot -p --worktree=x` is never consumed as a CLI flag.
+/// Validates `<name>` against [`bravebot_agent::workspace::worktree_name_valid`].
 pub(crate) fn take_worktree(args: &mut Vec<String>) -> Result<Option<WorktreeFlag>, String> {
     let mut found: Option<WorktreeFlag> = None;
     let mut kept = Vec::with_capacity(args.len());
-    for arg in args.iter() {
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--" || arg == "-p" || arg == "--print" || !arg.starts_with('-') {
+            kept.extend_from_slice(&args[index..]);
+            break;
+        }
         if arg == "--worktree" {
             found = Some(WorktreeFlag { name: None });
+            index += 1;
         } else if let Some(name) = arg.strip_prefix("--worktree=") {
             if !bravebot_agent::workspace::worktree_name_valid(name) {
                 return Err(t!(cli_worktree_invalid_name).to_string());
@@ -126,8 +169,18 @@ pub(crate) fn take_worktree(args: &mut Vec<String>) -> Result<Option<WorktreeFla
             found = Some(WorktreeFlag {
                 name: Some(name.to_string()),
             });
+            index += 1;
+        } else if VALUED_FLAGS_BEFORE_WORKTREE.contains(&arg.as_str()) {
+            kept.push(arg.clone());
+            if let Some(value) = args.get(index + 1) {
+                kept.push(value.clone());
+                index += 2;
+            } else {
+                index += 1;
+            }
         } else {
             kept.push(arg.clone());
+            index += 1;
         }
     }
     *args = kept;
@@ -806,6 +859,24 @@ mod tests {
                 take_worktree(&mut args).is_err(),
                 "expected error for {bad}"
             );
+        }
+
+        // Literal tokens after `-p`, `--print`, `--`, a positional prompt, or a valued flag's
+        // argument must never be consumed as `--worktree`.
+        for untouched in [
+            words(&["-p", "--worktree=x"]),
+            words(&["--print", "--worktree=bad/name"]),
+            words(&["--", "--worktree=x"]),
+            words(&["explain", "--worktree=x"]),
+            words(&["--system-prompt", "--worktree=x"]),
+        ] {
+            let mut args = untouched.clone();
+            assert_eq!(
+                take_worktree(&mut args).expect("must not fail on untouched token"),
+                None,
+                "must not consume worktree token in {untouched:?}"
+            );
+            assert_eq!(args, untouched);
         }
     }
 }

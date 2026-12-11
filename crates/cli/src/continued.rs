@@ -330,6 +330,7 @@ mod tests {
                 size: None,
                 applied: false,
                 left_out: Vec::new(),
+                identity: None,
             }],
             worktree: Some("w1".into()),
             touched: Default::default(),

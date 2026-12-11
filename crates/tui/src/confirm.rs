@@ -773,6 +773,7 @@ mod tests {
             },
             size: None,
             left_out: Vec::new(),
+            identity: None,
         }
     }
 

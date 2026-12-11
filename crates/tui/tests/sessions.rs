@@ -6379,6 +6379,7 @@ fn a_kept_checkout() -> bravebot_agent::workspace::SessionCheckout {
             whole: false,
         }),
         left_out: Vec::new(),
+        identity: None,
     }
 }
 

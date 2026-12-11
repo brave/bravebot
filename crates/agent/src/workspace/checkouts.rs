@@ -55,6 +55,57 @@ pub enum WorktreeRestoreError {
     Locked { id: String, name: Option<String> },
 }
 
+/// Filesystem identity of a worktree directory, recorded when the worktree is created and checked
+/// on resume so a directory removed and recreated at the same `checkouts/<key>/w<n>` path never
+/// inherits the prior worktree's trust grants (KEPT-001, WORKTREE-7).
+///
+/// Mirrors [TRUST-23](../../../../docs/specs/trust-map.md#TRUST-23): keeps the creation timestamp
+/// when the filesystem reports one and, on Unix, the `(device, inode)` pair. Neither alone is
+/// enough everywhere (Linux reuses freed inodes; macOS lets owners adjust birth times), while both
+/// remain stable across commits made inside the worktree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorktreeIdentity {
+    pub made_secs: Option<u64>,
+    pub made_nanos: Option<u32>,
+    pub device: Option<u64>,
+    pub inode: Option<u64>,
+}
+
+impl WorktreeIdentity {
+    /// Capture the directory identity of `directory` without following symlinks, or `None` if it
+    /// is not a plain directory or the filesystem reports neither creation time nor Unix inode.
+    pub fn of(directory: &Path) -> Option<Self> {
+        let found = std::fs::symlink_metadata(directory).ok()?;
+        if !found.file_type().is_dir() {
+            return None;
+        }
+        let made = found
+            .created()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+        let (made_secs, made_nanos) = match made {
+            Some(duration) => (Some(duration.as_secs()), Some(duration.subsec_nanos())),
+            None => (None, None),
+        };
+        #[cfg(unix)]
+        let (device, inode) = {
+            use std::os::unix::fs::MetadataExt as _;
+            (Some(found.dev()), Some(found.ino()))
+        };
+        #[cfg(not(unix))]
+        let (device, inode) = (None, None);
+        if made_secs.is_none() && inode.is_none() {
+            return None;
+        }
+        Some(Self {
+            made_secs,
+            made_nanos,
+            device,
+            inode,
+        })
+    }
+}
+
 /// A checkout the session made and has not removed, as the driver recorded it (CHECKOUT-21,
 /// WORKTREE-6).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +133,9 @@ pub struct SessionCheckout {
     /// Relative paths left out of the checkout when it was made because a deny rule covered them
     /// (CHECKOUT-5, WORKTREE-5).
     pub left_out: Vec<String>,
+    /// Filesystem identity of the worktree directory when it was created, checked on resume so a
+    /// replaced directory at the same path cannot inherit its trust grants (KEPT-001).
+    pub identity: Option<WorktreeIdentity>,
 }
 
 impl SessionCheckout {
@@ -115,13 +169,21 @@ pub(super) struct Made {
     pub(super) record: Arc<Record>,
     /// How many working-directory writes had been recorded when it was made (CHECKOUT-14).
     pub(super) after: u64,
-    /// The lock on its directory, held for as long as the session keeps it (CHECKOUT-16).
-    pub(super) _claim: Option<Arc<std::fs::File>>,
+    /// The lock on its directory, held for as long as the session keeps it (CHECKOUT-16), wrapped
+    /// in a shared mutex so `/bg` and leaving a worktree can release the underlying file
+    /// descriptor immediately even if clones of `Workspace` still exist (WORKTREE-9).
+    pub(super) claim: Arc<Mutex<Option<Arc<std::fs::File>>>>,
     /// Relative paths left out when the checkout was created because a deny rule covered them.
     pub(super) left_out: Vec<String>,
+    /// Filesystem identity of the worktree directory when it was created (KEPT-001).
+    pub(super) identity: Option<WorktreeIdentity>,
 }
 
 impl Made {
+    pub(super) fn release_claim(&self) {
+        *locked(&self.claim) = None;
+    }
+
     pub(super) fn listed(&self) -> SessionCheckout {
         SessionCheckout {
             id: self.id.clone(),
@@ -135,6 +197,7 @@ impl Made {
             size: *locked(&self.record.size),
             applied: self.record.applied.load(Ordering::SeqCst),
             left_out: self.left_out.clone(),
+            identity: self.identity,
         }
     }
 
@@ -508,10 +571,26 @@ impl Workspace {
         self.sources().root()
     }
 
-    /// Leave the session worktree and return the project directory workspace, dropping the
-    /// worktree entry (and its directory lock once the old workspace is dropped) while leaving
-    /// the worktree on disk (WORKTREE-9).
+    /// Explicitly release the directory lock on the session's active worktree (if any), closing
+    /// the underlying file descriptor immediately even if clones of this `Workspace` still exist
+    /// (WORKTREE-9).
+    pub fn release_worktree_lock(&self) {
+        if let Some(worktree) = self.session_worktree() {
+            worktree.made.release_claim();
+            let id = worktree.id();
+            for made in locked(&self.kept.session_checkouts).iter() {
+                if made.id == id {
+                    made.release_claim();
+                }
+            }
+        }
+    }
+
+    /// Leave the session worktree and return the project directory workspace, explicitly releasing
+    /// the worktree directory lock and removing its entry from the active list while leaving the
+    /// worktree on disk (WORKTREE-9).
     pub fn leave_session_worktree(&self) -> Workspace {
+        self.release_worktree_lock();
         if let Some(worktree) = self.session_worktree() {
             let id = worktree.id();
             locked(&self.kept.session_checkouts).retain(|made| made.id != id);
@@ -606,31 +685,16 @@ impl Workspace {
             .is_some_and(|last| *last > after)
     }
 
-    /// Bring back the checkouts a resumed session's record kept (CHECKOUT-16), and say which of
-    /// them it could not.
-    ///
-    /// What the record says is read as a claim and not as an answer: a checkout is taken back only
-    /// where its directory is the one this session would have made for that number, under
-    /// `state`'s `checkouts/` for this working directory, is a directory and not a link, and has
-    /// the `worktrees/<id>` entry in this repository's `.git`. Removing a checkout deletes that
-    /// directory and that entry, so a record that named any other path would otherwise point the
-    /// deletion at it. The commit has to be a full object id, since it is shown to the person and
-    /// handed to the planner. The repository removing it is always this one, never one the record
-    /// names.
-    ///
-    /// The numbers it holds are not made again. The rules a checkout needs came back with the
-    /// map. A write to the working directory after the resume reads as one made since the
-    /// checkout (CHECKOUT-14): the writes before it are not known, and saying too much is the safe
-    /// way to be wrong.
     /// Restore a resumed session's worktree, treating the record as a claim (WORKTREE-7).
     ///
     /// Verifies the worktree id (`w<number>`), canonical path under `state/checkouts/<project-key>`,
-    /// plain directory (not a symlink), plain `.git/worktrees/<id>` entry (not a symlink), full
-    /// commit object id, and (on Unix) acquires the exclusive directory lock so no two live
-    /// sessions share one worktree.
+    /// plain directory (not a symlink), plain `.git/worktrees/<id>` entry (not a symlink),
+    /// bidirectional `.git` <-> `.git/worktrees/<id>/gitdir` linkage, directory identity
+    /// (`WorktreeIdentity`, KEPT-001), full commit object id, and (on Unix) acquires the exclusive
+    /// directory lock so no two live sessions share one worktree.
     #[expect(
         clippy::too_many_lines,
-        reason = "claim validation checks (id, path, directory, git entry, commit, Unix lock) and workspace assembly stay sequential in one place"
+        reason = "claim validation checks (id, path, directory, git entry, backlink, identity, commit, Unix lock) and workspace assembly stay sequential in one place"
     )]
     pub fn restore_session_worktree(
         &self,
@@ -721,6 +785,32 @@ impl Workspace {
                 });
             }
         }
+        verify_worktree_git_linkage(&kept.path, &worktree_entry).map_err(|why| {
+            WorktreeRestoreError::Invalid {
+                id: kept.id.clone(),
+                name: name.clone(),
+                why,
+            }
+        })?;
+        let current_identity = WorktreeIdentity::of(&kept.path);
+        match (kept.identity, current_identity) {
+            (Some(recorded), Some(current)) if recorded == current => {}
+            (Some(_), _) => {
+                return Err(WorktreeRestoreError::Invalid {
+                    id: kept.id.clone(),
+                    name,
+                    why: "the worktree directory was replaced since this session wrote its record",
+                });
+            }
+            (None, Some(_)) => {
+                return Err(WorktreeRestoreError::Invalid {
+                    id: kept.id.clone(),
+                    name,
+                    why: "the recorded worktree carries no directory identity",
+                });
+            }
+            (None, None) => {}
+        }
         let claim = match crate::git::checkout::reclaim_checked(&kept.path) {
             Ok(claim) => claim,
             Err(crate::git::checkout::ReclaimError::Locked) => {
@@ -755,8 +845,9 @@ impl Workspace {
             git_dir,
             record: Arc::new(record),
             after: 0,
-            _claim: claim,
+            claim: Arc::new(Mutex::new(claim)),
             left_out: kept.left_out.clone(),
+            identity: current_identity,
         };
         {
             let mut held = locked(&source.kept.session_checkouts);
@@ -784,6 +875,22 @@ impl Workspace {
         Ok(worktree)
     }
 
+    /// Bring back the checkouts a resumed session's record kept (CHECKOUT-16), and say which of
+    /// them it could not.
+    ///
+    /// What the record says is read as a claim and not as an answer: a checkout is taken back only
+    /// where its directory is the one this session would have made for that number, under
+    /// `state`'s `checkouts/` for this working directory, is a directory and not a link, and has
+    /// the `worktrees/<id>` entry in this repository's `.git`. Removing a checkout deletes that
+    /// directory and that entry, so a record that named any other path would otherwise point the
+    /// deletion at it. The commit has to be a full object id, since it is shown to the person and
+    /// handed to the planner. The repository removing it is always this one, never one the record
+    /// names.
+    ///
+    /// The numbers it holds are not made again. The rules a checkout needs came back with the
+    /// map. A write to the working directory after the resume reads as one made since the
+    /// checkout (CHECKOUT-14): the writes before it are not known, and saying too much is the safe
+    /// way to be wrong.
     pub fn restore_session_checkouts(&self, state: &Path, kept: &[SessionCheckout]) -> Vec<String> {
         let project = self.project_root();
         let directory = state
@@ -841,8 +948,9 @@ impl Workspace {
                 git_dir: git_dir.clone(),
                 record: Arc::new(record),
                 after: 0,
-                _claim: crate::git::checkout::reclaim(&one.path),
+                claim: Arc::new(Mutex::new(crate::git::checkout::reclaim(&one.path))),
                 left_out: one.left_out.clone(),
+                identity: one.identity,
             });
             if let Ok(mut listed) = self.kept.checkouts.lock() {
                 listed.push(one.path.clone());
@@ -934,6 +1042,103 @@ impl Workspace {
             None => checkout.record_through_a_reference(),
         }
     }
+}
+
+/// Read a small plain file without following symlinks or blocking on a FIFO, returning `None` if
+/// it is not a plain file, exceeds 4 KiB, or is not valid UTF-8.
+fn read_small_plain_file(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    const LIMIT: u64 = 4096;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > LIMIT {
+        return None;
+    }
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{Mode, OFlags};
+        std::fs::File::from(
+            rustix::fs::open(
+                path,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+                Mode::empty(),
+            )
+            .ok()?,
+        )
+    };
+    #[cfg(not(unix))]
+    let file = std::fs::File::open(path).ok()?;
+    let opened_meta = file.metadata().ok()?;
+    if !opened_meta.file_type().is_file() || opened_meta.len() > LIMIT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > LIMIT {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// Verify bidirectional linkage between `<worktree>/.git` and `<project>/.git/worktrees/<id>/gitdir`
+/// without following symlinks (KEPT-001, WORKTREE-7).
+fn verify_worktree_git_linkage(
+    worktree_path: &Path,
+    worktree_entry: &Path,
+) -> Result<(), &'static str> {
+    let expected_entry = worktree_entry
+        .canonicalize()
+        .map_err(|_| "the repository worktree entry could not be resolved")?;
+    let dot_git = worktree_path.join(".git");
+    let expected_dot_git = dot_git
+        .canonicalize()
+        .map_err(|_| "the worktree .git file could not be resolved")?;
+
+    let dot_git_text = read_small_plain_file(&dot_git)
+        .ok_or("the worktree .git file is missing or not a plain file")?;
+    let pointed = dot_git_text
+        .trim()
+        .strip_prefix("gitdir:")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("the worktree .git file does not name a gitdir")?;
+    let pointed_path = {
+        let raw = Path::new(pointed);
+        if raw.is_absolute() {
+            raw.to_path_buf()
+        } else {
+            worktree_path.join(raw)
+        }
+    };
+    let canonical_pointed = pointed_path
+        .canonicalize()
+        .map_err(|_| "the worktree .git gitdir target could not be resolved")?;
+    if canonical_pointed != expected_entry {
+        return Err("the worktree .git file does not point to this repository's worktree entry");
+    }
+
+    let admin_gitdir = worktree_entry.join("gitdir");
+    let admin_text = read_small_plain_file(&admin_gitdir)
+        .ok_or("the repository worktree gitdir file is missing or not a plain file")?;
+    let back = admin_text.trim();
+    if back.is_empty() {
+        return Err("the repository worktree gitdir file is empty");
+    }
+    let back_path = {
+        let raw = Path::new(back);
+        if raw.is_absolute() {
+            raw.to_path_buf()
+        } else {
+            worktree_entry.join(raw)
+        }
+    };
+    let canonical_back = back_path
+        .canonicalize()
+        .map_err(|_| "the repository worktree gitdir target could not be resolved")?;
+    if canonical_back != expected_dot_git {
+        return Err("the repository worktree entry does not point back to this worktree");
+    }
+
+    Ok(())
 }
 
 #[cfg(all(test, unix))]

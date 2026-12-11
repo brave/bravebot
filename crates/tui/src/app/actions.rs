@@ -1117,12 +1117,13 @@ impl Held<'_> {
 
 /// Release the foreground worktree entry and its directory lock after writing the record and
 /// before handing off to `/bg` so the background process's resume never races into `Locked`
-/// (WORKTREE-9).
+/// (WORKTREE-9). Releases only the session worktree's lock explicitly without dropping delegate
+/// checkouts prematurely.
 pub(crate) fn release_worktree_for_background(workspace: &mut Workspace) {
     if workspace.session_worktree().is_some() {
+        workspace.release_worktree_lock();
         *workspace = workspace.leave_session_worktree();
     }
-    workspace.forget_session_checkouts();
 }
 
 /// Copy opening project trust rules into `worktree_key` for `/clear` and `/handoff` while
@@ -1197,13 +1198,17 @@ mod worktree_action_tests {
         );
     }
 
-    /// WORKTREE-9: `/bg` releases the foreground worktree directory lock before handover so a
-    /// subsequent `restore_session_worktree` in the background process succeeds immediately.
+    /// WORKTREE-9, TS-004: driving the real `/bg` handover through `Held::background` releases the
+    /// foreground worktree directory lock explicitly (even if another `Workspace` clone is still
+    /// alive) so a subsequent `restore_session_worktree` in the background process succeeds
+    /// immediately.
     #[test]
     fn background_handover_releases_worktree_lock_before_resume() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let repo = dir.path().join("repo");
-        let state = dir.path().join("state");
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let repo = crate::test_profile::project("bg-worktree-handover");
+        let state = bravebot_agent::home::directory().expect("state dir");
         std::fs::create_dir_all(&repo).expect("repo");
         std::fs::create_dir_all(&state).expect("state");
         let run_git = |args: &[&str]| {
@@ -1225,7 +1230,7 @@ mod worktree_action_tests {
         run_git(&["commit", "-m", "init"]);
 
         let base = Workspace::new(&repo).expect("workspace");
-        let mut trust = bravebot_agent::workspace::trust_store(&repo);
+        let mut trust = bravebot_agent::workspace::trust_store(base.root());
         trust.trust(".");
         let mut sink = RecordingSink::new();
         let mut wt = base
@@ -1238,6 +1243,45 @@ mod worktree_action_tests {
             )
             .expect("make worktree");
         let kept = wt.session_checkouts()[0].clone();
+
+        // Keep an extra clone alive across `/bg` to prove lock release is explicit rather than
+        // relying on the last `Arc` dropping.
+        let extra_clone = wt.clone();
+
+        // Save a resumable session record so `Held::background` sees a recorded session.
+        let mut session = Session::new("none");
+        let mut conversation = bravebot_agent::Conversation::new();
+        let mut stored = bravebot_session::sessions::Handle::begin(
+            base.project_root(),
+            bravebot_session::sessions::Front::Terminal,
+            bravebot_stamp::BUILD,
+        );
+        stored.set_worktree(Some("w1".into()));
+        let snapshot = conversation.snapshot();
+        stored.save(
+            "bg handover",
+            bravebot_session::sessions::Standing {
+                history: None,
+                conversation: &snapshot,
+                turns: 1,
+                tokens: 0,
+                split: Default::default(),
+                spend: &std::collections::BTreeMap::new(),
+                timing: &std::collections::BTreeMap::new(),
+                model: None,
+                todos: &std::collections::BTreeMap::new(),
+                asides: &[],
+                trust: &trust,
+                programs: &bravebot_core::programs::TrustedPrograms::default(),
+                directories: &[],
+                manifest: None,
+                rewind: &[],
+                checkouts: std::slice::from_ref(&kept),
+                touched: None,
+                answered_by_mode: false,
+            },
+        );
+        assert!(stored.to_resume().is_some());
 
         // While foreground holds the worktree, another session's restore is refused as Locked.
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1252,14 +1296,52 @@ mod worktree_action_tests {
             );
         }
 
-        // `/bg` releases the foreground worktree lock before handover.
-        release_worktree_for_background(&mut wt);
-        assert!(wt.session_worktree().is_none());
+        // Drive the real `/bg` handover through `Held::background`.
+        let settings = bravebot_config::Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        let mut answers = super::super::opening::Answers::opening(
+            trust,
+            bravebot_core::programs::TrustedPrograms::new(),
+            super::super::opening::Rules {
+                sources: super::super::opening::RuleSources {
+                    state: Some(state.clone()),
+                    named: None,
+                    managed: bravebot_config::Managed::default(),
+                },
+                permissions: Permissions::new(),
+            },
+        );
+        let mut scratch = None;
+        let ended = Held {
+            session: &mut session,
+            conversation: &mut conversation,
+            stored: &mut stored,
+            answers: &mut answers,
+            workspace: &mut wt,
+            scratch: &mut scratch,
+            settings: &settings,
+            run_settings: &run_settings,
+        }
+        .background();
 
-        // Now the background process's restore succeeds cleanly.
-        let resumed = base
-            .restore_session_worktree(&state, &kept)
-            .expect("background restore must succeed once foreground releases lock");
-        assert!(resumed.session_worktree().is_some());
+        #[cfg(unix)]
+        {
+            assert!(
+                matches!(ended, Some(Ended::Background { .. })),
+                "expected Ended::Background from Held::background, got {ended:?}"
+            );
+            assert!(wt.session_worktree().is_none());
+
+            // Background process's restore succeeds even while `extra_clone` is still alive.
+            let resumed = base
+                .restore_session_worktree(&state, &kept)
+                .expect("background restore must succeed once foreground releases lock");
+            assert!(resumed.session_worktree().is_some());
+            drop(extra_clone);
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (ended, extra_clone);
+        }
     }
 }

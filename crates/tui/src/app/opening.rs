@@ -769,6 +769,11 @@ mod worktree_opening_tests {
         assert!(ws.session_worktree().is_none());
         assert_eq!(stored.worktree(), None);
         assert!(
+            std::mem::size_of::<super::super::Ended>() <= 96,
+            "Ended grew to {} bytes (Windows clippy result_large_err threshold is 128)",
+            std::mem::size_of::<super::super::Ended>()
+        );
+        assert!(
             !state.join("checkouts").exists(),
             "no worktree directory should be created when trust is declined"
         );
@@ -812,6 +817,205 @@ mod worktree_opening_tests {
         assert!(
             !all_notes.contains('\x1b'),
             "control sequence leaked into transcript: {all_notes}"
+        );
+    }
+
+    /// WORKTREE-4, CHECKOUT-19, SP-004: `open_session_worktree` persists the `Happened::Made`
+    /// checkout audit event to the session record's audit trail.
+    #[test]
+    fn open_session_worktree_persists_made_audit_event() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let project = crate::test_profile::project("wt-audit-made");
+        let state = bravebot_agent::home::directory().expect("state dir");
+        std::fs::create_dir_all(&project).expect("project");
+        std::fs::create_dir_all(&state).expect("state");
+        let run = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-c")
+                .arg("commit.gpgsign=false")
+                .args(args)
+                .current_dir(&project)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@e")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@e")
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?}");
+        };
+        run(&["init", "-b", "main"]);
+        std::fs::write(project.join("README"), "hi\n").expect("readme");
+        run(&["add", "README"]);
+        run(&["commit", "-m", "init"]);
+
+        let mut ws = Workspace::new(&project).expect("ws");
+        let mut session = Session::new("none");
+        let mut stored = bravebot_session::sessions::Handle::begin(
+            ws.project_root(),
+            bravebot_session::sessions::Front::Terminal,
+            bravebot_stamp::BUILD,
+        );
+        let mut trust = bravebot_agent::workspace::trust_store(ws.root());
+        trust.trust(".");
+        let permissions = bravebot_core::permissions::Permissions::default();
+
+        super::super::open_session_worktree(
+            &mut session,
+            &mut ws,
+            &mut stored,
+            &mut trust,
+            &permissions,
+            Some(&state),
+            Some("audit-wt".to_string()),
+        )
+        .expect("worktree opens");
+
+        let wt_path = ws
+            .session_worktree()
+            .expect("active worktree")
+            .path()
+            .display()
+            .to_string();
+        let audit = bravebot_session::sessions::audit_of(ws.project_root(), stored.id());
+        let expected_detail = format!("made {wt_path}");
+        assert!(
+            audit.values().flatten().any(|line| {
+                !line.blocked
+                    && line.text.contains("checkout")
+                    && line.text.contains(&expected_detail)
+            }),
+            "expected persisted checkout Made event ({expected_detail:?}) in audit: {audit:?}"
+        );
+    }
+
+    /// WORKTREE-7: resuming into a worktree retains the `CoverageGap::LanguageServer` rewind gap
+    /// recorded when `record.server_children_may_run()` is true, rather than wiping it when the
+    /// worktree workspace is swapped in.
+    #[test]
+    fn resumed_worktree_retains_language_server_rewind_gap() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let project = crate::test_profile::project("wt-resume-lsp-gap");
+        let state = bravebot_agent::home::directory().expect("state dir");
+        std::fs::create_dir_all(&project).expect("project");
+        std::fs::create_dir_all(&state).expect("state");
+        let run = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-c")
+                .arg("commit.gpgsign=false")
+                .args(args)
+                .current_dir(&project)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@e")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@e")
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?}");
+        };
+        run(&["init", "-b", "main"]);
+        std::fs::write(project.join("README"), "hi\n").expect("readme");
+        run(&["add", "README"]);
+        run(&["commit", "-m", "init"]);
+
+        let base = Workspace::new(&project).expect("ws");
+        let mut trust = bravebot_agent::workspace::trust_store(base.root());
+        trust.trust(".");
+        let permissions = bravebot_core::permissions::Permissions::default();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let wt = base
+            .make_session_worktree(
+                &state,
+                &mut trust,
+                &permissions,
+                Some("lsp".into()),
+                &mut sink,
+            )
+            .expect("worktree");
+        let kept = wt.session_checkouts()[0].clone();
+
+        // Save a record whose rewind coverage carries `CoverageGap::LanguageServer`, then release
+        // the foreground worktree and session handle so resume can acquire both.
+        let mut handle = bravebot_session::sessions::Handle::begin(
+            base.project_root(),
+            bravebot_session::sessions::Front::Terminal,
+            bravebot_stamp::BUILD,
+        );
+        handle.set_worktree(Some("w1".into()));
+        let mut lsp_coverage = bravebot_agent::rewind::RewindCoverage::default();
+        lsp_coverage.record([bravebot_agent::rewind::CoverageGap::LanguageServer]);
+        handle.retain_rewind_coverage(&lsp_coverage);
+        let snapshot = Conversation::new().snapshot();
+        handle.save(
+            "lsp gap session",
+            bravebot_session::sessions::Standing {
+                history: None,
+                conversation: &snapshot,
+                turns: 1,
+                tokens: 0,
+                split: Default::default(),
+                spend: &std::collections::BTreeMap::new(),
+                timing: &std::collections::BTreeMap::new(),
+                model: None,
+                todos: &std::collections::BTreeMap::new(),
+                asides: &[],
+                trust: &trust,
+                programs: &bravebot_core::programs::TrustedPrograms::default(),
+                directories: &[],
+                manifest: None,
+                rewind: &[],
+                checkouts: std::slice::from_ref(&kept),
+                touched: None,
+                answered_by_mode: false,
+            },
+        );
+        let id = handle.id().to_string();
+        drop(handle);
+        let _ = wt.leave_session_worktree();
+        drop(wt);
+
+        let record = bravebot_session::sessions::load(base.project_root(), &id)
+            .expect("saved worktree record");
+        assert!(
+            record.server_children_may_run(),
+            "saved record must report server_children_may_run"
+        );
+
+        let mut resumed_ws = Workspace::new(&project).expect("fresh ws");
+        let mut resumed_session = Session::new("none");
+        let config = Config::from_lookup(|key| match key {
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:1".into()),
+            _ => None,
+        })
+        .expect("config");
+
+        let (_conv, _stored, _programs) = super::super::restore_resumed_with_worktree(
+            &mut resumed_session,
+            &config,
+            &mut resumed_ws,
+            &record,
+            Some(&state),
+            false,
+        )
+        .expect("resuming worktree record must succeed");
+
+        assert!(resumed_ws.session_worktree().is_some());
+        assert!(
+            resumed_ws
+                .rewind_coverage()
+                .gaps()
+                .contains(&bravebot_agent::rewind::CoverageGap::LanguageServer),
+            "resumed worktree workspace must retain CoverageGap::LanguageServer, got {:?}",
+            resumed_ws.rewind_coverage().gaps()
         );
     }
 }

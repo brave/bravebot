@@ -4280,6 +4280,7 @@ mod tests {
                 candidates: Default::default(),
                 size: None,
                 left_out: Vec::new(),
+                identity: None,
             },
             SessionCheckout {
                 applied: false,
@@ -4293,6 +4294,7 @@ mod tests {
                 candidates: Default::default(),
                 size: None,
                 left_out: Vec::new(),
+                identity: None,
             },
         ];
         let added = [std::path::PathBuf::from("/tmp/beside")];
@@ -4773,6 +4775,7 @@ mod tests {
             candidates: Default::default(),
             size: None,
             left_out: Vec::new(),
+            identity: None,
         };
         let mut with_wt = facts(&config, &trust);
         with_wt.checkouts = std::slice::from_ref(&wt);

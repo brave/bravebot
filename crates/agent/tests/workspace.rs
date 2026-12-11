@@ -19139,7 +19139,19 @@ fn restore_session_worktree_verifies_claims_and_unix_lock() {
         restored.session_worktree().expect("wt").name(),
         Some("bugfix")
     );
+    // Advancing the worktree's HEAD (as a commit made inside the worktree does) moves HEAD
+    // without changing directory identity, so resuming into it still succeeds.
+    std::fs::write(restored.root().join("README"), "updated\n").expect("edit README");
+    let wt_head = workspace.root().join(".git/worktrees/w1/HEAD");
+    std::fs::write(&wt_head, "fedcba9876543210fedcba9876543210fedcba98\n")
+        .expect("advance worktree HEAD");
+    let _ = restored.leave_session_worktree();
     drop(restored);
+    let after_commit = second
+        .restore_session_worktree(&state.path, &kept)
+        .expect("restore must still succeed after commits advance worktree HEAD");
+    let _ = after_commit.leave_session_worktree();
+    drop(after_commit);
 
     // A bogus path is rejected as Invalid.
     let mut bad_path = kept.clone();
@@ -19147,6 +19159,49 @@ fn restore_session_worktree_verifies_claims_and_unix_lock() {
     assert!(matches!(
         second.restore_session_worktree(&state.path, &bad_path),
         Err(WorktreeRestoreError::Invalid { .. })
+    ));
+
+    // Tampering with `<worktree>/.git` so it points elsewhere is refused (KEPT-001).
+    let original_dot_git = std::fs::read(kept.path.join(".git")).expect("read .git");
+    std::fs::write(kept.path.join(".git"), "gitdir: /nonexistent/elsewhere\n")
+        .expect("tamper .git");
+    assert!(matches!(
+        second.restore_session_worktree(&state.path, &kept),
+        Err(WorktreeRestoreError::Invalid { .. })
+    ));
+    std::fs::write(kept.path.join(".git"), &original_dot_git).expect("restore .git");
+
+    // Tampering with `<project>/.git/worktrees/w1/gitdir` is refused (KEPT-001).
+    let admin_gitdir = workspace.root().join(".git/worktrees/w1/gitdir");
+    let original_admin_gitdir = std::fs::read(&admin_gitdir).expect("read admin gitdir");
+    std::fs::write(&admin_gitdir, "/nonexistent/elsewhere/.git\n").expect("tamper admin gitdir");
+    assert!(matches!(
+        second.restore_session_worktree(&state.path, &kept),
+        Err(WorktreeRestoreError::Invalid { .. })
+    ));
+    std::fs::write(&admin_gitdir, &original_admin_gitdir).expect("restore admin gitdir");
+
+    // Replacing the worktree directory at the exact same `checkouts/<key>/w1` path (even when
+    // copying `.git` back into the replacement) is refused so trust grants never carry onto a
+    // different directory (KEPT-001).
+    if let Ok(first_made) = std::fs::symlink_metadata(&kept.path).and_then(|m| m.created()) {
+        let probe = state.path.join("clock-probe");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            std::fs::create_dir(&probe).expect("probe");
+            let made = std::fs::symlink_metadata(&probe).and_then(|m| m.created());
+            std::fs::remove_dir(&probe).expect("remove probe");
+            if made.ok() != Some(first_made) || std::time::Instant::now() >= deadline {
+                break;
+            }
+        }
+    }
+    std::fs::remove_dir_all(&kept.path).expect("remove original worktree");
+    std::fs::create_dir(&kept.path).expect("recreate directory at same path");
+    std::fs::write(kept.path.join(".git"), &original_dot_git).expect("copy .git into replacement");
+    assert!(matches!(
+        second.restore_session_worktree(&state.path, &kept),
+        Err(WorktreeRestoreError::Invalid { ref id, .. }) if id == "w1"
     ));
 
     // Removing the worktree directory makes restore return Missing.
@@ -19213,6 +19268,44 @@ fn session_worktree_refuses_change_root_remove_and_apply() {
     assert_eq!(
         wt.remove_session_checkout("w1", &mut trust),
         Err(Unremoved::WorkedFrom)
+    );
+
+    // Record a real candidate file in w1 so removing the `!kept.is_session_worktree()` guard in
+    // `apply_kept_checkout` would attempt to apply it instead of failing for lack of candidates.
+    std::fs::write(wt.root().join("edited.txt"), "from worktree\n").expect("write edited.txt");
+    wt.checkout()
+        .expect("active worktree")
+        .record_typed("edited.txt");
+
+    let config = bravebot_config::Config::from_lookup(|key| match key {
+        "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+        "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+        "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:1".into()),
+        _ => None,
+    })
+    .expect("config");
+    let egress = bravebot_net::Egress::new();
+    let task =
+        bravebot_agent::turn::Task::new("/checkouts apply w1").with_home(Some(state.path.clone()));
+    let mut apply_sink = RecordingSink::new();
+    let Err(err) = bravebot_agent::turn::apply_checkout_asked_for(
+        &config,
+        &egress,
+        &wt,
+        &task,
+        "w1",
+        &[],
+        &mut bravebot_agent::confirm::Unattended,
+        &mut apply_sink,
+        trust.clone(),
+    ) else {
+        panic!("/checkouts apply must refuse the active session worktree");
+    };
+    assert!(err.contains("w1"), "{err}");
+    assert!(err.contains("worktree"), "{err}");
+    assert!(
+        !workspace.root().join("edited.txt").exists(),
+        "refused apply must write nothing to the project directory"
     );
 }
 
