@@ -263,8 +263,8 @@ Compose from these before inventing a new pattern.
   of service marks as `IconButton`s, the list, and a second column of choices, with a footnote on
   `--surface-app`. It sizes itself to the room beside its trigger and scrolls only its lists. The
   foot is on the search field's left edge. In a conversation it starts with the "Use for new chats"
-  label in primary ink and a small `Toggle` at the right, on each time the picker opens, with a
-  caption note in secondary ink under the label where the window's settings file outranks the pick,
+  label in primary ink and a small `Toggle` at the right, on in a chat where it has not been turned
+  off and off while that chat stays open once turned off, with a caption note in secondary ink under the label where the window's settings file outranks the pick,
   then the footnote in tertiary ink `--leo-spacing-m` below. A short window keeps the toggle row and
   one caption line, so the lists keep their rows.
 - **Agent control** (`AgentPicker.tsx`, `composer.css`): in a project chat's composer toolbar, a
