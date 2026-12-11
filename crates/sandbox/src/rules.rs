@@ -3170,6 +3170,59 @@ mod tests {
         }
     }
 
+    /// A share whose name holds bytes that are not text is still a share: the text of a name is
+    /// judged without losing the bytes, so a name that is not UTF-8 is refused before the file
+    /// system is asked, as the name spelling its replacement character is. A name that is not text
+    /// and has the separators later than its start is not one. Rejects a classifier that reads
+    /// `to_str()` and answers `false` for a name that is not text, which lets
+    /// `//host/share/<invalid byte>` reach `canonicalize`.
+    #[cfg(unix)]
+    #[test]
+    fn a_share_whose_name_is_not_text_is_refused_as_its_lossy_lookalike_is() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let home = fresh("request-network-not-text-home");
+        let rules = Rules::none();
+        let invalid = PathBuf::from(OsStr::from_bytes(b"//host/share/\xff"));
+        let lookalike = PathBuf::from("//host/share/\u{FFFD}");
+        let invalid_backslashes = PathBuf::from(OsStr::from_bytes(b"\\\\host\\share\\\xff"));
+        let later = PathBuf::from(OsStr::from_bytes(b"\xff//host"));
+
+        for named in [&invalid, &lookalike, &invalid_backslashes] {
+            assert!(names_a_network_path(named), "{named:?}");
+            for write in [false, true] {
+                let asked = std::cell::RefCell::new(Vec::<PathBuf>::new());
+                let refused = judged_request_through(
+                    named,
+                    write,
+                    Some(&home),
+                    None,
+                    &rules,
+                    |here| {
+                        asked.borrow_mut().push(here.to_path_buf());
+                        fs::canonicalize(here)
+                    },
+                    |here| {
+                        asked.borrow_mut().push(here.to_path_buf());
+                        here.exists()
+                    },
+                );
+                assert_eq!(
+                    refused,
+                    Err(RequestRefusal::NetworkPath),
+                    "{named:?} (write {write})"
+                );
+                assert_eq!(
+                    asked.borrow().as_slice(),
+                    &[] as &[PathBuf],
+                    "{named:?} (write {write}) asked the file system before it was refused"
+                );
+            }
+        }
+        assert!(!names_a_network_path(&later), "{later:?}");
+    }
+
     /// The control for the network-path request test above: a name that is not a network path
     /// does reach the recorded file system calls, so an empty record there means the refusal came
     /// first and not that the record sees nothing.
