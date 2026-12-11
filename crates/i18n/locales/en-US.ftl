@@ -5171,6 +5171,10 @@ desktop-chatgpt-models-not-permitted = Could not load models from ChatGPT becaus
 # The model picker's warning for the xAI account's models, said where a sign-in is stored and its listing
 # could not be had. The window draws { $command } as code.
 desktop-xai-models-unreadable = Could not load models from xAI, so try again, or run { $command } in a terminal to sign in again.
+# Said in the window's question about the accounts' models where an account's listing was read and offered
+# no model this machine allows, so the account has no row to choose.
+desktop-chatgpt-models-empty = The ChatGPT account offers no model this machine allows, so none of its models can be chosen.
+desktop-xai-models-empty = The xAI account offers no model this machine allows, so none of its models can be chosen.
 
 ## What the desktop window says of the xAI account
 
@@ -6991,6 +6995,20 @@ ui-unconfigured-body = Sign in to an account, or set up a gateway or AWS Bedrock
 ui-unconfigured-open-settings = Open Agent settings
 ui-unconfigured-continue = Continue browsing
 ui-unconfigured-details = Technical details
+# The window's question where nothing configured serves a conversation's model and a sign-in is
+# stored: the start heading is the line under the title, the account's models are listed under it, and
+# Use picks the one selected.
+ui-pick-account-model-title = Choose a model
+ui-pick-account-model-use = Use
+ui-pick-account-model-not-now = Not now
+# The button beside the composer's model picker that opens that question; it does not open by itself.
+ui-pick-account-model-open = Choose a model
+ui-pick-account-model-open-hint = Nothing configured serves this conversation's model. Choose one of your accounts' models.
+# The toast's title where no account offered a model to choose; its line says why.
+ui-pick-account-model-none-title = No model to choose
+# The toast's title and line after a pick in that dialog. The name is the model's.
+ui-pick-account-model-picked = This conversation will use { $name }
+ui-pick-account-model-picked-hint = You can change it in the model picker.
 
 # The line under a reply whose turn recalled earlier messages, and its rows (RETRIEVE-27)
 ui-recalled-title = { $count ->

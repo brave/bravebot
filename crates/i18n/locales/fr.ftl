@@ -3752,6 +3752,8 @@ desktop-chatgpt-models-compiled = Impossible de charger les modèles de ChatGPT,
 desktop-chatgpt-models-usage-limit = Impossible de charger les modèles de ChatGPT parce que le compte a atteint sa limite d'utilisation, donc réessayez plus tard.
 desktop-chatgpt-models-not-permitted = Impossible de charger les modèles de ChatGPT parce qu'OpenAI n'autorise pas ce compte à être utilisé de cette façon, donc utilisez un autre compte ou un modèle d'un autre service.
 desktop-xai-models-unreadable = Impossible de charger les modèles de xAI, donc réessayez, ou lancez { $command } dans un terminal pour vous reconnecter.
+desktop-chatgpt-models-empty = Le compte ChatGPT ne propose aucun modèle que cette machine autorise, donc aucun de ses modèles ne peut être choisi.
+desktop-xai-models-empty = Le compte xAI ne propose aucun modèle que cette machine autorise, donc aucun de ses modèles ne peut être choisi.
 
 ## Ce que la fenêtre dit du compte xAI
 
@@ -5227,6 +5229,14 @@ ui-unconfigured-body = Connectez-vous à un compte, ou configurez une passerelle
 ui-unconfigured-open-settings = Ouvrir les réglages de l'agent
 ui-unconfigured-continue = Continuer la navigation
 ui-unconfigured-details = Détails techniques
+ui-pick-account-model-title = Choisir un modèle
+ui-pick-account-model-use = Utiliser
+ui-pick-account-model-not-now = Pas maintenant
+ui-pick-account-model-open = Choisir un modèle
+ui-pick-account-model-open-hint = Rien de ce qui est configuré ne sert le modèle de cette conversation. Choisissez l'un des modèles de vos comptes.
+ui-pick-account-model-none-title = Aucun modèle à choisir
+ui-pick-account-model-picked = Cette conversation utilisera { $name }
+ui-pick-account-model-picked-hint = Vous pouvez en changer dans le sélecteur de modèle.
 ui-usage-ping-notice = Une fois par jour, BraveBot envoie à Brave un signal d'utilisation anonyme avec la version, votre système d'exploitation, la façon dont il a été installé, l'interface et le type de service que vous utilisez, si vous avez premium, et s'il s'agit de votre première utilisation du jour, de la semaine et du mois. Il ne contient jamais vos invites, vos fichiers ni vos clés. Vous pouvez le désactiver dans les réglages, sous Général.
 ui-usage-ping-notice-short = Une fois par jour, BraveBot envoie à Brave un signal d'utilisation anonyme. Il ne contient jamais vos invites, vos fichiers ni vos clés.
 ui-usage-ping-notice-more = Plus…

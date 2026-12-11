@@ -271,6 +271,9 @@ pub const DENIED: &[&str] = &[
     "session.folders.add",
     "session.folders.close",
     "models.list",
+    // Asks the stored accounts for their listings as `models.list` does, which can renew or remove
+    // the sign-in file.
+    "models.startOn",
     // Change how the host's own sessions behave, which a person at the host decides.
     "session.mode",
     "session.sandbox",

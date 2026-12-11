@@ -112,6 +112,8 @@ const TAKES_NO_DIRECTORY = [
   'plugins.list', 'plugins.enable', 'plugins.disable', 'plugins.remove', 'plugins.update', 'plugins.reply', 'plugins.cancel',
   'settings.inspect', 'watches.list', 'watches.add', 'watches.stop', 'update.status',
   'accounts.list', 'accounts.signOut', 'effort.set',
+  // Names the open session, whose project the bridge reads the settings of, and a model.
+  'models.startOn',
   // Reads the roster of every project and opens nothing; the bridge takes no parameter for it.
   'background.list',
   // Takes a record's whole id and stops the process holding it; the session record is not touched.

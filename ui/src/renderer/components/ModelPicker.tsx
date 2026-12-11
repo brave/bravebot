@@ -7,8 +7,11 @@ import { setExperience, useExperience } from '../experience'
 import { rememberCatalogue } from '../context-window'
 import { afterPick, effortNote } from '../effort-report'
 import { useDelayedFlag, useFocusReturn } from '../hooks'
+import { knownModelName } from '../models'
+import { useAccountModelState, withUnserved } from '../account-model-offer'
 import { Alert, Button, ButtonMenu, Hr, Icon, Input, type IconName } from '../nala'
 import { IconButton } from './IconButton'
+import { ModelOptionBody } from './ModelOptionBody'
 import { ModelWarnings } from './ModelWarnings'
 import { Skeleton } from './Skeleton'
 
@@ -80,6 +83,8 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   const [open, setOpen] = useState(false)
   const preferences = useExperience()
   const [catalogue, setCatalogue] = useState<ModelCatalogue | null>(null)
+  // Why no account offered a model, kept here after the toast that said it once has gone.
+  const { unserved } = useAccountModelState()
   const [loading, setLoading] = useState(false)
   const showLoading = useDelayedFlag(loading)
   const [problem, setProblem] = useState<string | null>(null)
@@ -213,7 +218,7 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
 
   const heading = scope === 'bot' ? 'Bot model' : 'Conversation model'
   const selected = catalogue?.models.find((row) => row.id === model)
-  const label = selected?.name ?? model ?? 'Configured default'
+  const label = selected?.name ?? knownModelName(model) ?? model ?? 'Configured default'
   const compactLabel = label.split('/').pop() || label
   const inUse = catalogue?.models.find((row) => row.id === (model ?? catalogue.defaultModel))
   const takesNoLevel = inUse?.readsEffort === false
@@ -375,7 +380,8 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
         <Hr />
         <div className="model-notices">
           {problem && <Alert type="error" size="small" className="model-status" role="alert">{problem}</Alert>}
-          {catalogue && <ModelWarnings warnings={catalogue.warnings} commands={catalogue.warningCommands} session={session} onSignedIn={() => setRevision((n) => n + 1)} />}
+          {/* Why no account offered a model is said, with its way to sign in, even where the listing failed. */}
+          {(catalogue || unserved) && <ModelWarnings {...withUnserved(catalogue?.warnings ?? [], catalogue?.warningCommands, unserved)} session={session} onSignedIn={() => setRevision((n) => n + 1)} />}
         </div>
         <div className="model-columns">
           <div className="model-rail" role="toolbar" aria-orientation="vertical" aria-label="Model services" data-test="model-rail">
@@ -400,17 +406,9 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => { setZone('models'); setActive(index) }}
                   onClick={() => choose(row, 'stay')}>
-                  {marked && <Icon className="model-provider-mark" name={providerLogo(row.providerKey) as IconName} aria-hidden="true" data-test="model-provider-mark" />}
-                  <span className="model-description">
-                    <span className="model-name" data-tooltip={row.name}>{row.name}</span>
-                    <span className="model-detail">{[
-                      row.id === catalogue?.defaultModel ? 'Default' : null,
-                      row.premium ? 'Premium' : null,
-                      row.contextWindow ? `${row.contextWindow.toLocaleString()} context tokens` : null,
-                      preferences.recentModels.includes(row.id) ? 'Recent' : null,
-                    ].filter(Boolean).join(' · ')}</span>
-                  </span>
-                  <span className="model-check" aria-hidden="true">{row.id === model ? <Icon name="check-normal" /> : null}</span>
+                  <ModelOptionBody row={row} marked={marked} selected={row.id === model}
+                    before={[row.id === catalogue?.defaultModel ? 'Default' : null, row.premium ? 'Premium' : null]}
+                    after={[preferences.recentModels.includes(row.id) ? 'Recent' : null]} />
                 </leo-option>
               ))}
             </leo-menu-section>

@@ -675,6 +675,8 @@ function createWindow(): void {
 const ALLOWED = new Set([
   'agent.info',
   'models.list',
+  // Asked of the session's bridge, which knows the session's recorded model and project.
+  'models.startOn',
   'session.list',
   'background.list',
   'session.open',

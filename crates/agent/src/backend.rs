@@ -1176,6 +1176,142 @@ fn serving_with(
     }
 }
 
+/// The accounts whose models a front end that asks which to use would list, each a stored sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredAccounts {
+    /// Whether the ChatGPT sign-in is stored.
+    pub chatgpt: bool,
+    /// Whether the xAI sign-in is stored.
+    pub xai: bool,
+}
+
+/// The accounts to ask about, where `serving` calls for asking which of the accounts' models to use
+/// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)): nothing serves the model in force, no
+/// model was `named`, and a stored sign-in, ChatGPT's or xAI's or both, is the way out. Whether a
+/// person can be asked, and whether an account lists a model, are for the caller to decide.
+pub fn accounts_to_ask(serving: &Serving, named: Option<&str>) -> Option<StoredAccounts> {
+    let Serving::NothingConfigured { chatgpt, xai, .. } = serving else {
+        return None;
+    };
+    let accounts = StoredAccounts {
+        chatgpt: *chatgpt == crate::chatgpt::AccountFile::Stored,
+        xai: *xai == crate::chatgpt::AccountFile::Stored,
+    };
+    (named.is_none() && (accounts.chatgpt || accounts.xai)).then_some(accounts)
+}
+
+/// What the stored accounts offer a start nothing serves, from the listings each account gave
+/// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)). The terminal's start and the desktop
+/// window's question both read it, so the rows, their order and the heading are the same in both, and
+/// only the words for an account that gave no row are each front end's own.
+#[derive(Debug, PartialEq)]
+pub struct ToStartOn {
+    /// The ChatGPT account's rows, or the listing that gave none. `None` where it was not asked.
+    pub chatgpt: Option<Result<Vec<bravebot_aichat::models::Model>, crate::chatgpt::AccountModels>>,
+    /// The xAI account's rows, or the listing that gave none. `None` where it was not asked.
+    pub xai: Option<Result<Vec<bravebot_aichat::models::Model>, crate::xai::AccountModels>>,
+}
+
+impl ToStartOn {
+    /// The accounts in `accounts` asked with `chatgpt` and `xai`, each of which asks for its account's
+    /// listing and is called only for an account `accounts` names.
+    pub fn asked(
+        config: &Config,
+        accounts: StoredAccounts,
+        chatgpt: impl FnOnce() -> crate::chatgpt::AccountModels,
+        xai: impl FnOnce() -> crate::xai::AccountModels,
+    ) -> Self {
+        Self {
+            chatgpt: accounts
+                .chatgpt
+                .then(|| chatgpt_rows_to_start_on(config, chatgpt())),
+            xai: accounts.xai.then(|| xai_rows_to_start_on(config, xai())),
+        }
+    }
+
+    /// The accounts that offered a row.
+    pub fn offered(&self) -> StoredAccounts {
+        StoredAccounts {
+            chatgpt: matches!(self.chatgpt, Some(Ok(_))),
+            xai: matches!(self.xai, Some(Ok(_))),
+        }
+    }
+
+    /// What is said above the rows, which names the accounts that offered them, or `None` where none
+    /// did and nothing is asked.
+    pub fn heading(&self) -> Option<&'static str> {
+        let offered = self.offered();
+        match (offered.chatgpt, offered.xai) {
+            (true, true) => Some(t!(accounts_start_heading)),
+            (true, false) => Some(t!(chatgpt_start_heading)),
+            (false, true) => Some(t!(xai_start_heading)),
+            (false, false) => None,
+        }
+    }
+}
+
+/// The rows of the ChatGPT account that a start nothing serves offers, from the listing it gave
+/// (BACKEND-39): only rows the service listed, without the models the machine-level layer refuses
+/// (BACKEND-48), in [`in_reading_order`]. Where there is none, the listing that gave none: a compiled
+/// list stands in for a listing that could not be had and could name a model the account does not
+/// serve, so it is no row here, and a listing read and emptied by the refusals is an empty one.
+pub fn chatgpt_rows_to_start_on(
+    config: &Config,
+    listing: crate::chatgpt::AccountModels,
+) -> Result<Vec<bravebot_aichat::models::Model>, crate::chatgpt::AccountModels> {
+    match listing {
+        crate::chatgpt::AccountModels::Offered(rows) => match requestable_rows(config, rows) {
+            rows if rows.is_empty() => Err(crate::chatgpt::AccountModels::Offered(Vec::new())),
+            rows => Ok(rows),
+        },
+        none => Err(none),
+    }
+}
+
+/// The rows of the xAI account that a start nothing serves offers, as
+/// [`chatgpt_rows_to_start_on`] gives the ChatGPT account's.
+pub fn xai_rows_to_start_on(
+    config: &Config,
+    listing: crate::xai::AccountModels,
+) -> Result<Vec<bravebot_aichat::models::Model>, crate::xai::AccountModels> {
+    match listing {
+        crate::xai::AccountModels::Offered(rows) => match requestable_rows(config, rows) {
+            rows if rows.is_empty() => Err(crate::xai::AccountModels::Offered(Vec::new())),
+            rows => Ok(rows),
+        },
+        none => Err(none),
+    }
+}
+
+/// `rows` without the models the machine-level layer refuses (BACKEND-48), in [`in_reading_order`]
+/// around the configured default.
+fn requestable_rows(
+    config: &Config,
+    rows: Vec<bravebot_aichat::models::Model>,
+) -> Vec<bravebot_aichat::models::Model> {
+    let rows = rows
+        .into_iter()
+        .filter(|row| config.model_refused(&row.key).is_none())
+        .collect();
+    in_reading_order(rows, &config.default_model)
+}
+
+/// A listed roster in the order a person should meet it: `chosen` first, then everything else by
+/// key, so the provider id groups the rows and a name somebody half-remembers is where they would
+/// look for it.
+pub fn in_reading_order(
+    mut models: Vec<bravebot_aichat::models::Model>,
+    chosen: &str,
+) -> Vec<bravebot_aichat::models::Model> {
+    models.sort_by(|left, right| {
+        let ranked = |model: &bravebot_aichat::models::Model| model.key != chosen;
+        ranked(left)
+            .cmp(&ranked(right))
+            .then_with(|| left.key.cmp(&right.key))
+    });
+    models
+}
+
 /// The model `planModel` names, where a turn that begins in plan mode may be sent to it
 /// (BACKEND-56).
 ///
@@ -2735,6 +2871,189 @@ mod tests {
                 "{configured}"
             );
         }
+    }
+
+    /// BACKEND-39: `accounts_to_ask` names the stored accounts only where nothing serves the model in
+    /// force and no model was named. The regressions it rejects are asking about a model that is
+    /// served, refused or written for an unconfigured service, asking where a model was named, asking
+    /// an account whose sign-in cannot be read, and asking beside a Bedrock or gateway block.
+    #[test]
+    fn accounts_to_ask_names_the_stored_accounts_only_where_nothing_serves_and_nothing_was_named() {
+        let nothing = |chatgpt, xai| Serving::NothingConfigured {
+            a_service_is_configured: chatgpt == AccountFile::Stored || xai == AccountFile::Stored,
+            chatgpt,
+            xai,
+        };
+        let accounts = |chatgpt, xai| Some(StoredAccounts { chatgpt, xai });
+        for (chatgpt, xai, asked) in [
+            (
+                AccountFile::Stored,
+                AccountFile::NotStored,
+                accounts(true, false),
+            ),
+            (
+                AccountFile::NotStored,
+                AccountFile::Stored,
+                accounts(false, true),
+            ),
+            (
+                AccountFile::Stored,
+                AccountFile::Stored,
+                accounts(true, true),
+            ),
+            (
+                AccountFile::Stored,
+                AccountFile::Unreadable,
+                accounts(true, false),
+            ),
+            (AccountFile::NotStored, AccountFile::NotStored, None),
+            (AccountFile::Unreadable, AccountFile::NotStored, None),
+            (AccountFile::Unreadable, AccountFile::Unreadable, None),
+        ] {
+            assert_eq!(
+                accounts_to_ask(&nothing(chatgpt, xai), None),
+                asked,
+                "{chatgpt:?} {xai:?}"
+            );
+            assert_eq!(
+                accounts_to_ask(&nothing(chatgpt, xai), Some("chatgpt/gpt-5.5")),
+                None,
+                "a named model, {chatgpt:?} {xai:?}"
+            );
+        }
+        for serving in [
+            Serving::Configured,
+            Serving::Refused {
+                file: None,
+                why: ModelRefusal::Retrieves,
+            },
+            Serving::Unconfigured {
+                id: "openrouter".to_string(),
+            },
+        ] {
+            assert_eq!(accounts_to_ask(&serving, None), None, "{serving:?}");
+        }
+
+        // Beside a Bedrock or gateway block the sign-in files read `NotStored`, so nothing is asked
+        // whatever they hold.
+        let egress = Egress::new();
+        let beside_a_gateway = serving_with(
+            &braves_endpoint_with_a_gateway(),
+            &egress,
+            DEFAULT_MODEL,
+            || AccountFile::Stored,
+            || AccountFile::Stored,
+        );
+        assert_eq!(accounts_to_ask(&beside_a_gateway, None), None);
+        let alone = serving_with(
+            &braves_endpoint_without_premium(),
+            &egress,
+            DEFAULT_MODEL,
+            || AccountFile::Stored,
+            || AccountFile::NotStored,
+        );
+        assert_eq!(accounts_to_ask(&alone, None), accounts(true, false));
+    }
+
+    /// BACKEND-39: what the accounts offer a start is one rule for the terminal and the window: the
+    /// rows a listing offered without the refused ones, the configured default first and the rest by
+    /// key, a compiled or emptied listing as the listing that gave none, only the accounts named
+    /// asked, and the heading naming the accounts that offered a row. The regressions it rejects are a
+    /// front end ordering the rows by name, offering a refused or compiled row, asking an account not
+    /// named, and a heading over a question that offers nothing.
+    #[test]
+    fn what_the_accounts_offer_a_start_is_one_rule_for_every_front_end() {
+        use crate::chatgpt::AccountModels as ChatGpt;
+        use crate::xai::AccountModels as Xai;
+        let row = |key: &str, name: &str| bravebot_aichat::models::Model {
+            key: key.to_string(),
+            display_name: name.to_string(),
+            premium: false,
+            reads_effort: true,
+            provider: None,
+            conversation_tokens: None,
+            advertised: bravebot_aichat::models::Advertised::default(),
+        };
+        let (models, _file) = models_from(
+            "backend-models-start-on",
+            r#"{"models": {"deny": ["chatgpt/refused"]}}"#,
+        );
+        let mut config = braves_endpoint_without_premium();
+        config.default_model = "chatgpt/z-default".to_string();
+        config.models = models;
+        let keys = |rows: &[bravebot_aichat::models::Model]| -> Vec<String> {
+            rows.iter().map(|row| row.key.clone()).collect()
+        };
+
+        let both = StoredAccounts {
+            chatgpt: true,
+            xai: true,
+        };
+        let start = ToStartOn::asked(
+            &config,
+            both,
+            || {
+                ChatGpt::Offered(vec![
+                    row("chatgpt/b", "A by name"),
+                    row("chatgpt/refused", "Refused"),
+                    row("chatgpt/z-default", "Z"),
+                    row("chatgpt/a", "B by name"),
+                ])
+            },
+            || Xai::Offered(Vec::new()),
+        );
+        let rows = match &start.chatgpt {
+            Some(Ok(rows)) => keys(rows),
+            gave_none => vec![format!("no row: {gave_none:?}")],
+        };
+        assert_eq!(
+            rows,
+            ["chatgpt/z-default", "chatgpt/a", "chatgpt/b"],
+            "the default first, the rest by key, the refused one dropped"
+        );
+        assert_eq!(start.xai, Some(Err(Xai::Offered(Vec::new()))));
+        assert_eq!(start.heading(), Some(t!(chatgpt_start_heading)));
+
+        let refused_only = || ChatGpt::Offered(vec![row("chatgpt/refused", "Refused")]);
+        assert_eq!(
+            chatgpt_rows_to_start_on(&config, refused_only()),
+            Err(ChatGpt::Offered(Vec::new())),
+            "a listing emptied by the refusals was not said to be empty"
+        );
+        assert!(matches!(
+            chatgpt_rows_to_start_on(&config, ChatGpt::Compiled(vec![row("chatgpt/a", "A")])),
+            Err(ChatGpt::Compiled(_))
+        ));
+
+        let chatgpt_asked = std::cell::Cell::new(false);
+        let xai_alone = ToStartOn::asked(
+            &config,
+            StoredAccounts {
+                chatgpt: false,
+                xai: true,
+            },
+            || {
+                chatgpt_asked.set(true);
+                ChatGpt::Unreadable
+            },
+            || Xai::Offered(vec![row("xai/grok", "Grok")]),
+        );
+        assert!(
+            !chatgpt_asked.get(),
+            "an account that was not named was asked"
+        );
+        assert_eq!(xai_alone.chatgpt, None);
+        assert_eq!(xai_alone.heading(), Some(t!(xai_start_heading)));
+
+        let nothing = ToStartOn::asked(&config, both, || ChatGpt::Unreadable, || Xai::Unlisted);
+        assert_eq!(nothing.heading(), None);
+        assert_eq!(
+            nothing.offered(),
+            StoredAccounts {
+                chatgpt: false,
+                xai: false
+            }
+        );
     }
 
     /// A model a configured service serves has a service, whatever the aichat fields hold. The

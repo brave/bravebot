@@ -8,6 +8,7 @@ import type { PanelName } from '../shared/state'
 import type {
   BridgeEvent,
   ForkedSession,
+  ModelOption,
   NotedSession,
   RenamedSession,
   BackgroundedSession,
@@ -30,6 +31,11 @@ import { FOLD_MS, shown } from './columns'
 import { TrustPrompt } from './components/TrustPrompt'
 import { FolderPrompt, RulesPrompt } from './components/ProjectQuestions'
 import { Unconfigured } from './components/Unconfigured'
+import { PickAccountModel } from './components/PickAccountModel'
+import { Declined, parseStartOn, shouldAsk, withAsk, type Asks } from './account-model-ask'
+import { setAccountModelOffer, setAccountModelUnserved } from './account-model-offer'
+import { t as words } from './i18n'
+import { visibleFormatting } from './visible-text'
 import { Notice, releaseNotesNotice, type ReleaseNotes } from './components/Notice'
 import { TooltipLayer } from './components/TooltipLayer'
 import { useEvent, useStableValue } from './hooks'
@@ -39,7 +45,7 @@ import { UpdateBanner } from './components/UpdateBanner'
 import { UsagePingNotice } from './components/UsagePingNotice'
 import { CrashReportsNotice } from './components/CrashReportsNotice'
 import { bannerShown, parseUpdateStatus, type UpdateStatus } from '../shared/update'
-import { pickModel, pickedModel, rememberPickedModel, reopenedModel } from './models'
+import { nameModel, pickModel, pickedModel, rememberPickedModel, reopenedModel } from './models'
 import { canSend, canStart } from './can-send'
 import { planPrefill } from '../shared/manifest'
 import { useCommandRouter, usePublishedQueue, usePublishedState } from './commands'
@@ -542,6 +548,134 @@ export function App(): React.JSX.Element {
       setLive((old) => old?.handle === current.handle && !old.running ? pickModel(old, model) : old)
     } catch (error) { setProblem(String(error)) }
   }, [readBots])
+
+  /**
+   * Counts changes to the accounts: a sign-in wherever it ended, and a key or a sign-out on the
+   * Providers page of Settings. Each one asks every conversation again which of the stored accounts'
+   * models it uses (CHATGPT-16, BACKEND-39). A change on another page, such as a run override, is
+   * not one, so a conversation that declined is not asked again for it.
+   */
+  const [accountsRevision, setAccountsRevision] = useState(0)
+  /** Conversations the person answered "Not now" for in this accounts revision. */
+  const declinedAccountModel = useRef(new Declined(0))
+  /** Conversations the bridge already answered for in this accounts revision, so each lists the accounts once. */
+  const askedAccountModel = useRef(new Declined(0))
+  /**
+   * The questions while they are out, each kept under its conversation's handle, so switching to
+   * another conversation and back still offers the first one's question.
+   */
+  const [accountModelAsks, setAccountModelAsks] = useState<Asks<{
+    handle: string; keys: readonly string[]; heading: string; rows: ModelOption[]; warnings: string[]; warningCommands?: (string | null)[]
+  }>>({})
+  /** The open conversation's question, where one is out. */
+  const accountModelAsk = (live && accountModelAsks[live.handle]) || null
+  const dropAccountModelAsk = (handle: string) => setAccountModelAsks((asks) => withAsk(asks, handle, null))
+  /** The accounts revision under which the window last said that no account offered a model. */
+  const toldNoAccountModel = useRef<number | null>(null)
+  /**
+   * The conversation as `shouldAsk` reads it, with its saved record's key and its draft's as what
+   * a decline is kept under, so closing and opening it again under a new handle does not forget one.
+   */
+  const askedAs = (conversation: Live) => ({ ...conversation, keys: [liveKey(conversation), preIdKey(conversation)] })
+  /** Whether the question may be shown or answered for `conversation` now. */
+  const mayAskNow = (conversation: Live | null | undefined) =>
+    !!conversation && shouldAsk(askedAs(conversation), declinedAccountModel.current.at(accountsRevision))
+  // A sign-in that ends signed in, wherever it was started (Settings, an error card, the model
+  // picker, this question's own warnings), changes the accounts.
+  useEffect(() => window.bravebot.onSignIn((notice) => {
+    if (notice.kind === 'ended' && notice.outcome === 'signedIn') {
+      void checkBackend()
+      setAccountsRevision((n) => n + 1)
+    }
+  }), [checkBackend])
+  // A question asked under accounts that have since changed may list a model no longer offered.
+  // Nor is a reason no account offered a model known to hold under them.
+  useEffect(() => { setAccountModelAsks({}); setAccountModelUnserved(null) }, [accountsRevision])
+  // Asked when a conversation opens with no model picked and after Settings change, never on a
+  // poll: `models.startOn` lists the accounts, which can renew or remove a sign-in.
+  useEffect(() => {
+    const current = liveRef.current
+    if (settings || !current || current.handle !== live?.handle) return
+    if (!shouldAsk(askedAs(current), declinedAccountModel.current.at(accountsRevision))) return
+    if (askedAccountModel.current.at(accountsRevision).has(current.handle)) return
+    const revision = accountsRevision
+    let stale = false
+    void call('models.startOn', { session: current.handle }).then((reply) => {
+      const answer = parseStartOn(reply)
+      if (stale || !answer) return
+      askedAccountModel.current.add(revision, current.handle)
+      const warnings = answer.warnings ?? []
+      const now = liveRef.current
+      if (!answer.asks) {
+        dropAccountModelAsk(current.handle)
+        // Where no account offered a row there is nothing to choose, so nothing waits on the person:
+        // why is said in a toast, once for these accounts and not for each conversation, and the
+        // model picker says it again with the way to sign in for as long as these accounts stand.
+        // A reply that names no reason keeps the one already said: listing the accounts again after
+        // an ended sign-in was removed finds none to ask and says nothing new about it.
+        if (warnings.length > 0) {
+          setAccountModelUnserved({ warnings, commands: answer.warningCommands ?? warnings.map(() => null) })
+        }
+        if (warnings.length > 0 && toldNoAccountModel.current !== revision && now?.handle === current.handle) {
+          toldNoAccountModel.current = revision
+          showToast(words.uiPickAccountModelNoneTitle(), warnings.join(' '), 'note')
+        }
+        return
+      }
+      setAccountModelUnserved(null)
+      if (!now || now.handle !== current.handle) return
+      const asked = askedAs(now)
+      if (!shouldAsk(asked, declinedAccountModel.current.at(revision))) return
+      setAccountModelAsks((asks) => withAsk(asks, current.handle, {
+        handle: current.handle, keys: asked.keys, heading: answer.heading, rows: answer.rows,
+        warnings, warningCommands: answer.warningCommands,
+      }))
+    }).catch(() => {})
+    return () => { stale = true }
+  }, [live?.handle, live?.running, live?.modelPicked, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, accountsRevision, settings])
+  // The pick is the conversation's own, as a pick in the model picker is (BACKEND-33).
+  const pickAccountModel = useCallback((model: string) => {
+    const ask = accountModelAsk
+    const now = liveRef.current
+    if (!ask || now?.handle !== ask.handle) return
+    // A turn sent while the dialog was open (from the Chat menu, say) makes the conversation one
+    // that is not asked; the question stays unanswered and is shown again once the turn ends.
+    if (!mayAskNow(now)) return
+    dropAccountModelAsk(ask.handle)
+    const name = visibleFormatting(ask.rows.find((row) => row.id === model)?.name ?? model)
+    // The model picker's button shows the name the dialog showed before its own list is loaded.
+    nameModel(model, name)
+    void chooseModel(model).then(() => {
+      const now = liveRef.current
+      if (now?.handle === ask.handle && now.modelPicked && now.model === model) {
+        showToast(words.uiPickAccountModelPicked({ name }), words.uiPickAccountModelPickedHint())
+      }
+    })
+  }, [accountModelAsk, chooseModel, accountsRevision])
+  const declineAccountModel = useCallback(() => {
+    if (!accountModelAsk) return
+    declinedAccountModel.current.add(accountsRevision, accountModelAsk.keys)
+    dropAccountModelAsk(accountModelAsk.handle)
+  }, [accountModelAsk, accountsRevision])
+  /**
+   * The conversation whose question is out, which the composer offers beside its model picker. The
+   * chooser opens only when the person presses that, so a reply that comes while they type does not
+   * take the composer's focus (UI-003).
+   */
+  const offeredAccountModel = accountModelAsk && live?.handle === accountModelAsk.handle && !settings && mayAskNow(live)
+    ? accountModelAsk.handle : null
+  /** The conversation whose chooser the person opened. */
+  const [accountModelOpened, setAccountModelOpened] = useState<string | null>(null)
+  useEffect(() => {
+    // A chooser hidden by a turn sent from the Chat menu stays closed when the turn ends, and the
+    // offer comes back beside the model picker instead.
+    if (offeredAccountModel === null) setAccountModelOpened(null)
+    setAccountModelOffer(offeredAccountModel === null ? null : {
+      handle: offeredAccountModel,
+      open: () => setAccountModelOpened(offeredAccountModel),
+    })
+  }, [offeredAccountModel])
+  useEffect(() => () => setAccountModelOffer(null), [])
 
   // Allowed while a turn runs: the running turn follows the mode chosen last (MODE-8). What the bridge answered is what is drawn.
   const chooseMode = useCallback(async (mode: PermissionMode) => {
@@ -1487,6 +1621,7 @@ export function App(): React.JSX.Element {
           running={live?.running ?? false}
           onAppearance={writeAppearance}
           onChanged={() => { void checkBackend() }}
+          onAccountsChanged={() => { setAccountsRevision((n) => n + 1) }}
         />
       )}
       {aboutInfo && <About info={aboutInfo} update={updateStatus} onDownload={download}
@@ -1537,6 +1672,11 @@ export function App(): React.JSX.Element {
       )}
       {keepAwake.asking && (
         <CaffeinateConfirm onCancel={() => setKeepAwake(KEPT_OFF)} onEnable={() => void enableCaffeinate()} />
+      )}
+      {accountModelAsk && offeredAccountModel === accountModelAsk.handle && accountModelOpened === offeredAccountModel && (
+        <PickAccountModel heading={accountModelAsk.heading} rows={accountModelAsk.rows} warnings={accountModelAsk.warnings}
+          warningCommands={accountModelAsk.warningCommands} session={accountModelAsk.handle}
+          onUse={pickAccountModel} onDecline={declineAccountModel} />
       )}
       {unconfigured && <Unconfigured detail={unconfigured} onClose={() => setUnconfigured(null)} onSettings={() => { setUnconfigured(null); openSettingsPage('providers') }} />}
       {rewinding && live?.handle === rewinding.handle && (() => {
