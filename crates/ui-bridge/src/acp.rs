@@ -376,15 +376,33 @@ impl Acp {
                 ))?
                 .iter()
                 .map(|entry| {
-                    entry
-                        .as_str()
-                        .filter(|path| Path::new(path).is_absolute())
-                        .map(str::to_string)
-                        .ok_or((
+                    let not_absolute = || {
+                        (
                             INVALID_PARAMS,
                             "every entry of `additionalDirectories` must be an absolute path"
                                 .to_string(),
-                        ))
+                        )
+                    };
+                    let path = entry.as_str().ok_or_else(not_absolute)?;
+                    // From the text, before the file system is asked, by the policy a settings
+                    // file's names are held to: this machine's own share is refused with the rest,
+                    // since what an editor sends is not a name a person typed here (ACP-9,
+                    // TRUST-18). The workspace decides, and this only words it as invalid params.
+                    if let Err(refused) =
+                        bravebot_agent::workspace::refuse_network_path_from_settings(path)
+                    {
+                        return Err((
+                            INVALID_PARAMS,
+                            format!(
+                                "an entry of `additionalDirectories` was refused: {}",
+                                refused.describe(path)
+                            ),
+                        ));
+                    }
+                    if !Path::new(path).is_absolute() {
+                        return Err(not_absolute());
+                    }
+                    Ok(path.to_string())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             session_params["directories"] = json!(directories);

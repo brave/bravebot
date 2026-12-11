@@ -336,7 +336,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // The same for `--add-dir`, which is read here without taking it out of `args`, since the
     // invocation parses it again. Counted before the load below because the host list, the git
     // identities and the proxy are settled from it once and keep that answer.
-    crate::workspace::count_written_roots(&crate::workspace::add_dir_values(args), false);
+    crate::workspace::count_added_directories(&crate::workspace::add_dir_values(args));
     bravebot_config::settle_sandbox_filesystem(&sandbox_lists);
 
     // The host list a stage is held to and the key each owner's repositories are pushed with,
@@ -1221,7 +1221,7 @@ fn prepare_the_run(
     // matched, because the model it asks for is the definition's where the definition names one.
     // A continued session may be recorded as having worked under one, which is not known until its
     // record is read.
-    crate::workspace::count_written_roots(&directories, false);
+    crate::workspace::count_added_directories(&directories);
     let settings = bravebot_config::Settings::load();
     // The `agent` setting stands in for `--agent` where there is none, except in a manifest run,
     // which no definition addresses (ADDRESS-13).
@@ -6359,6 +6359,27 @@ mod tests {
             notices[0].contains("no delegate is given a checkout while it is open"),
             "{notices:?}"
         );
+    }
+
+    /// CLI-11, TRUST-18: `--add-dir` names a network path and the run stops with the name's kind
+    /// said, before the file system is asked about it. `//<path>` is an existing directory on a Unix
+    /// host, so a door that resolved the name first would open it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_network_path_named_by_add_dir_stops_the_run_before_it_is_resolved() {
+        let scratch = Scratch::new("add-dir-network");
+        let mut workspace = Workspace::new(scratch.directory("project")).expect("a workspace");
+        let beside = scratch
+            .directory("beside")
+            .canonicalize()
+            .expect("canonical");
+        let doubled = format!("/{}", beside.display());
+
+        for name in [doubled.as_str(), "//attacker-host/share/x"] {
+            let err = open_directories(&mut workspace, &[name.to_string()]).expect_err(name);
+            assert!(err.contains("network or device path"), "{name}: {err}");
+        }
+        assert!(workspace.added_directories().is_empty());
     }
 
     /// A script that asked to reach a directory and did not would otherwise fail somewhere further

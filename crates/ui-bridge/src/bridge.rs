@@ -9205,6 +9205,43 @@ mod additional_directories_tests {
         assert!(bridge.open.is_empty(), "a refused session.new minted one");
     }
 
+    /// TRUST-18, ACP-9: a `directories` entry that is a network path is refused from its text before
+    /// the file system is asked about it, so a session is not minted and on Windows no call reaches
+    /// the host the name gives. `//host/share/x` is an ordinary absolute path on a Unix host, and
+    /// `\\host\share` is a relative name there, so each name is asserted to be refused as a network
+    /// path and not as "does not exist" or "must be an absolute path".
+    #[test]
+    fn session_new_refuses_a_network_path_before_resolving_it() {
+        let project = tempfile::tempdir().unwrap();
+        let beside = tempfile::tempdir().unwrap();
+        let doubled = format!("/{}", beside.path().canonicalize().unwrap().display());
+        let mut bridge = Bridge::new(Box::new(|_| {}));
+        // Built in two pieces: tests/layering.rs cuts a line at its first two slashes, and a
+        // string literal holding them would leave that scan inside a string for the rest of the module.
+        let share = concat!("/", "/attacker-host/share/x");
+        for name in [doubled.as_str(), share, r"\\attacker-host\share\x"] {
+            let request = Request::parse(
+                &json!({"id": 1, "method": "session.new", "params": {
+                    "directory": project.path(),
+                    "directories": [name],
+                }})
+                .to_string(),
+            )
+            .unwrap();
+            let refused = bridge.dispatch(&request).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::BadRequest, "{name}");
+            assert!(
+                refused.message.contains("network or device path"),
+                "{name}: {}",
+                refused.message
+            );
+            assert!(
+                bridge.open.is_empty(),
+                "a refused session.new minted one: {name}"
+            );
+        }
+    }
+
     /// PERM-16. While `permissions.readsStayInWorkspace` holds, every turn's workspace refuses a
     /// directory beside the project, so `session.new` refuses one before a session is minted, and
     /// says which key refused it. The failure this rejects is a session opened with the directory

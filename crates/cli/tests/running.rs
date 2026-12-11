@@ -32557,6 +32557,14 @@ fn a_link_that_asks_for_more_or_is_switched_off_starts_nothing() {
             "dir and prompt",
         ),
         ("bravebot://open?dir=relative&prompt=hi", "absolute"),
+        (
+            "bravebot://open?dir=%5C%5Cattacker-host%5Cshare%5Cx&prompt=hi",
+            "network",
+        ),
+        (
+            "bravebot://open?dir=%2F%2Fattacker-host%2Fshare%2Fx&prompt=hi",
+            "network",
+        ),
         ("bravebot://open?prompt=%ZZ", "percent-encoded"),
     ] {
         let output = bravebot(&scratch.path, AT_A_GATEWAY, &["--handle-uri", link]);
@@ -32565,7 +32573,9 @@ fn a_link_that_asks_for_more_or_is_switched_off_starts_nothing() {
         assert!(stderr.contains(says), "{link}: {stderr}");
         assert!(stdout.is_empty(), "{link}: {stdout}");
         assert!(
-            !stderr.contains("mode=bypass") && !stderr.contains("relative"),
+            !stderr.contains("mode=bypass")
+                && !stderr.contains("relative")
+                && !stderr.contains("attacker-host"),
             "{link}: the refusal repeated the link's own text: {stderr}"
         );
     }

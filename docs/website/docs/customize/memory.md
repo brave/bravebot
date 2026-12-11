@@ -30,6 +30,40 @@ Where your file and the project's disagree, the project's wins, and the system p
 project is named by its origin once you have vouched for the workspace, and by its path before. See
 [Instructions](instructions.md) for how the files are found and sized.
 
+A linked worktree or submodule whose `.git` file names its git directory by a network path (a share on
+another machine), or whose git directory's `commondir` file names the common directory by one, is named
+by its path and not followed, from the release after 0.25.0. This holds for a worktree whose `.git` file
+points at an ordinary local directory as well, where only the `commondir` is refused. Rules and facts
+kept for it under its origin are not deleted and are not read there. To keep them under the path, find
+the directory the path names, then copy the origin's rules and facts to it if that one does not exist yet.
+Other clones of the same repository still use the origin's directory, so it stays where it is, and the
+steps below read neither the `.git` file nor the `commondir`:
+
+1. In the checkout's top directory (the one that holds the `.git` file), on macOS or Linux, run
+   the two lines below, or the same with `sha256sum` in place of `shasum -a 256` where `shasum` is
+   not installed. The first keeps every byte of the path, including a newline at its end, and the
+   second prints the first sixteen hex characters of its SHA-256, which is the name of the path's
+   directory in the state directory's `projects` directory. Neither reads anything the `.git` file
+   names. This recovery is not documented for Windows, where the name is the hash of the `\\?\C:\...`
+   form of the checkout's path.
+
+   ```sh
+   p=$(pwd -P; echo x)
+   printf %s "${p%??}" | shasum -a 256 | cut -c1-16
+   ```
+
+2. The state directory is `~/.bravebot`, or `$BRAVEBOT_HOME` where that is set. In its `projects`
+   directory, the origin's directory is the one whose `id` file holds the origin written the way
+   bravebot names a project: the remote URL with its scheme, any credentials and a trailing `.git`
+   taken off, SSH syntax such as `git@github.com:brave/bravebot.git` read as a host and a path, and
+   the host in lower case. `https://user@GitHub.com/brave/bravebot.git` and
+   `git@github.com:brave/bravebot.git` both give `github.com/brave/bravebot`. `git remote get-url
+   origin` prints the URL to start from.
+3. If the directory from step 1 does not exist in that same `projects` directory, copy the origin's
+   directory to that name (`cp -R`), leaving the origin's directory in place.
+4. Replace the contents of the copy's `id` file with the checkout's path, as `pwd -P` prints it, so
+   the directory is labelled with the path it is now read under and not with the origin.
+
 The planner can propose a rule with [`propose_rule`](../reference/tools.md#propose_rule). You are
 asked, shown the text, the file and the reason, and only your yes writes it. You can type your own
 wording instead. Each rule is one line, `- <text> (<date>) why: <reason>`, and `/undo` takes it back.

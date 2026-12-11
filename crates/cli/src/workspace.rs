@@ -192,14 +192,14 @@ pub(crate) fn open_directories(
                 t!(
                     session_directory_not_added,
                     directory = directory,
-                    problem = problem.to_string()
+                    problem = problem.for_a_person()
                 )
             })?;
         let added = workspace.add_directory(&named).map_err(|problem| {
             t!(
                 session_directory_not_added,
                 directory = directory,
-                problem = problem.to_string()
+                problem = problem.for_a_person()
             )
         })?;
         if workspace.ends_checkouts(&added) {
@@ -224,6 +224,46 @@ pub(crate) fn add_dir_values(args: &[String]) -> Vec<String> {
         .map(|pair| pair[1].trim())
         .filter(|path| !path.is_empty())
         .map(str::to_string)
+        .collect()
+}
+
+/// [`count_written_roots`] for the names `--add-dir` gave, which skips every name that is a
+/// network or device path other than this machine's own share, which [`open_directories`] opens as
+/// the drive path it names, so it is counted under that path.
+///
+/// The text decides, before the name is joined to the working directory or resolved, because on
+/// Windows `canonicalize` of `\\host\share` connects to the host it names, and this runs before
+/// [`open_directories`] refuses the name (CLI-11, TRUST-18). The decision is the one
+/// `existing_directory` applies, through
+/// [`bravebot_agent::workspace::is_refused_as_a_typed_network_path`], so a name skipped here is
+/// refused there, and a name counted here is one that is opened.
+pub(crate) fn count_added_directories(names: &[String]) {
+    count_written_roots(&startup_names(names), false);
+}
+
+/// The names the startup count looks at, in the spelling it looks at them: every name that is not
+/// refused as a network or device path, and on Windows this machine's own share as the drive path it
+/// names ([`bravebot_core::spelling::own_share_drive_path`]), which is the root [`open_directories`]
+/// records and the one a settings file's withholding is compared with.
+///
+/// The conversion is Windows only. `//localhost/C$/work` is an absolute native path on another
+/// host and `C:\work` a relative filename with a backslash in it, so there the name is counted as
+/// it is, which is the directory [`open_directories`] opens.
+fn startup_names(names: &[String]) -> Vec<String> {
+    startup_names_on(names, cfg!(windows))
+}
+
+/// [`startup_names`] for a host that reads an own-share name as a drive path (`windows`) or not.
+fn startup_names_on(names: &[String], windows: bool) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| !bravebot_agent::workspace::is_refused_as_a_typed_network_path(name))
+        .map(|name| match windows {
+            true => {
+                bravebot_core::spelling::own_share_drive_path(name).unwrap_or_else(|| name.clone())
+            }
+            false => name.clone(),
+        })
         .collect()
 }
 
@@ -401,6 +441,192 @@ mod tests {
         assert!(counted.contains(&real), "{counted:?}");
         assert!(!counted.contains(&spelled), "{counted:?}");
         assert!(!counted.contains(&missing), "{counted:?}");
+    }
+
+    /// CLI-11, TRUST-18: the startup count looks at a name `open_directories` will open, which
+    /// includes this machine's own share and not a share on another host. The count and
+    /// `existing_directory` take one decision, so a name opened is a name recorded as a written
+    /// root before the settings load (#2599).
+    ///
+    /// On Windows the own share is counted as the drive path it names, which is the root it is
+    /// recorded under once opened. On any other host the name is counted as it was typed, since the
+    /// slash form is an absolute path there and the backslash form a relative filename, and the drive
+    /// spelling would name another directory than the one `open_directories` opens.
+    ///
+    /// The names are those `count_added_directories` passes to the count, so a count that goes back
+    /// to skipping every network path drops the own share here, and one that converts on every host
+    /// changes the Unix names.
+    #[test]
+    fn the_startup_count_looks_at_this_machines_own_share_and_not_another_host() {
+        let names: Vec<String> = [
+            r"\\localhost\C$\work",
+            "//localhost/C$/work",
+            r"C:\work",
+            r"\\attacker-host\share\x",
+            r"\\.\pipe\x",
+            "notes",
+        ]
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+        assert_eq!(
+            startup_names_on(&names, true),
+            [r"C:\work", r"C:\work", r"C:\work", "notes"]
+        );
+        assert_eq!(
+            startup_names_on(&names, false),
+            [
+                r"\\localhost\C$\work",
+                "//localhost/C$/work",
+                r"C:\work",
+                "notes"
+            ]
+        );
+        assert_eq!(
+            startup_names(&names),
+            startup_names_on(&names, cfg!(windows))
+        );
+    }
+
+    /// CLI-11, TRUST-18: the spelling of a drive path on this machine's own administrative share,
+    /// and none for a path that has no drive letter, such as one on another share. A checkout on a
+    /// share canonicalizes to such a path, so the Windows registration test below has to choose its
+    /// fixture by this answer and not slice a drive letter from whatever the path is.
+    ///
+    /// The failure this rejects: a drive letter sliced from a path that has none, which builds a name
+    /// the recognizer does not accept and leaves the registration test checking nothing.
+    #[test]
+    fn the_own_share_spelling_of_a_path_needs_a_drive_letter() {
+        assert_eq!(
+            own_share_spelling(r"C:\a\b").as_deref(),
+            Some(r"\\localhost\C$\a\b")
+        );
+        assert_eq!(
+            own_share_spelling(r"d:\").as_deref(),
+            Some(r"\\localhost\d$\")
+        );
+        for not_a_drive in [
+            r"\\server\share\x",
+            r"UNC\server\share",
+            r"1:\a",
+            r"C:a",
+            r"C",
+            "",
+            "relative",
+        ] {
+            assert_eq!(own_share_spelling(not_a_drive), None, "{not_a_drive}");
+        }
+    }
+
+    /// `drive_path` (`C:\a\b`) on this machine's own administrative share (`\\localhost\C$\a\b`), or
+    /// `None` where it does not start with a drive letter, a colon and a separator.
+    fn own_share_spelling(drive_path: &str) -> Option<String> {
+        let letter = drive_path
+            .chars()
+            .next()
+            .filter(char::is_ascii_alphabetic)?;
+        let rest = drive_path
+            .get(1..)?
+            .strip_prefix(':')
+            .filter(|rest| rest.starts_with('\\'))?;
+        Some(format!(r"\\localhost\{letter}${rest}"))
+    }
+
+    /// CLI-11, TRUST-18: on Windows a name on this machine's own share is recorded as a written
+    /// root under the drive path it names, before the settings load, so a `--settings` file inside
+    /// it is compared with a root that holds it (#2599). Selected by the `names-windows` CI job.
+    ///
+    /// The fixture is a directory this run creates under the first parent whose canonical name has a
+    /// drive letter: a checkout on a share has none to build the share spelling from, so the temp
+    /// directory is the fallback, and the test stops with that said when neither has one. The name
+    /// carries the process id and is made with `create_dir`, which fails on a name that exists, so a
+    /// directory this run did not create is never reused or removed, and only the one it made is
+    /// removed.
+    ///
+    /// The failure this rejects is the count skipping every network path, which leaves the own
+    /// share to be opened without having been recorded.
+    #[cfg(windows)]
+    #[test]
+    fn an_own_share_name_is_counted_as_the_drive_path_it_names() {
+        let name = format!("bravebot-workspace-own-share-{}", std::process::id());
+        let parents = [
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-scratch"),
+            std::env::temp_dir(),
+        ];
+        let mut created = None;
+        for parent in &parents {
+            let fixture = parent.join(&name);
+            if std::fs::create_dir_all(parent).is_err() || std::fs::create_dir(&fixture).is_err() {
+                continue;
+            }
+            let on_a_drive = fixture.canonicalize().ok().and_then(|base| {
+                let text = base.display().to_string();
+                // `\\?\C:\a\b` is `C:\a\b`, which this machine's own share spells
+                // `\\localhost\C$\a\b`.
+                let share = own_share_spelling(text.strip_prefix(r"\\?\").unwrap_or(&text))?;
+                Some((base, share))
+            });
+            match on_a_drive {
+                Some(found) => {
+                    created = Some((fixture, found));
+                    break;
+                }
+                None => {
+                    let _ = std::fs::remove_dir(&fixture);
+                }
+            }
+        }
+        let Some((fixture, (base, share))) = created else {
+            panic!("no scratch directory is on a drive: {parents:?}");
+        };
+
+        count_added_directories(&[share]);
+        let counted = bravebot_config::added_writable_directories();
+        bravebot_config::close_writable_directory(&base);
+        let _ = std::fs::remove_dir(&fixture);
+
+        assert!(counted.contains(&base), "{counted:?}");
+    }
+
+    /// CLI-11, TRUST-18: a name `--add-dir` gave that is a network or device path is not looked at
+    /// before `open_directories` refuses it, since on Windows resolving `\\host\share` connects to
+    /// the host. `//<path>` is an existing directory on a Unix host, so a count that resolved the
+    /// name first would record it as a directory a stage may write. The same directory named
+    /// plainly is counted, so the first is skipped for its spelling and not for another reason.
+    ///
+    /// The failure this rejects is the startup count taking `count_written_roots` for `--add-dir`
+    /// names without the text check.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_network_path_named_by_add_dir_is_not_resolved_by_the_startup_count() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-scratch/workspace-added-network");
+        std::fs::remove_dir_all(&base).ok();
+        std::fs::create_dir_all(base.join("real")).expect("create the scratch directory");
+        let base = base.canonicalize().expect("canonical directory");
+        let real = base.join("real");
+        let doubled = format!("/{}", real.display());
+        assert!(
+            std::path::Path::new(&doubled).is_dir(),
+            "the fixture must name a directory that exists on a Unix host"
+        );
+
+        count_added_directories(&[doubled, "//attacker-host/share/x".to_string()]);
+        let after_the_network_name = bravebot_config::added_writable_directories();
+        count_added_directories(&[real.display().to_string()]);
+        let after_the_plain_name = bravebot_config::added_writable_directories();
+        bravebot_config::close_writable_directory(&real);
+        std::fs::remove_dir_all(&base).ok();
+
+        assert!(
+            !after_the_network_name.contains(&real),
+            "a network path was resolved and counted: {after_the_network_name:?}"
+        );
+        assert!(
+            after_the_plain_name.contains(&real),
+            "the plain name was not counted: {after_the_plain_name:?}"
+        );
     }
 
     /// `--add-dir` values are read from the line without taking them out of it, so the roots can

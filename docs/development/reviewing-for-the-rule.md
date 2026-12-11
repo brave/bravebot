@@ -259,6 +259,39 @@ part of the target reaches the planner, a sentence or a label, and no label is b
 change that put part of a target in a sentence, or chose from it anything but whether to follow,
 would be a violation of shape 1.
 
+Whether a `gitdir:` or `commondir` value in a checkout's `.git` file is a network path decides one
+thing: whether that value is followed (`is_network_path` in `bravebot-core`, used by `find_git` and
+`origin_of` in `bravebot-session` and by `linked_git_directory` in `bravebot-agent`). It is a branch
+on the text of a value a checkout wrote, taken before any call is made on it, and the text is
+already what those functions branch on to find the file's `gitdir:` line. Its only effect is that a
+read does not happen, because on Windows a call on a share connects to the host it names. No byte of
+the value reaches the planner, a label or an effect, and no label is built or changed. A change that
+put any part of the value in a sentence, or chose from it anything but whether to read, would be a
+violation of shape 1.
+
+Whether a directory name is refused as a network path (`is_network_path`, in
+`existing_directory` through `is_refused_as_a_typed_network_path`, and in
+`refuse_network_path_from_settings`, both in `bravebot-agent`, which `opening::named_to_open`, the ACP
+`additionalDirectories` adapter and `request_path` call) is the same shape. The name is a typed one or
+an entry of
+`additionalDirectories`, which a checkout may have written, and the branch is on its text alone,
+taken before the name is joined, expanded or resolved. Its only effect is that the file system is
+not asked about the name, which on Windows would connect to the host it names, and a refusal that
+the session reports with the name and a fixed reason. No byte of a file is read, no label is built or
+changed, and the reason is a sentence the driver wrote that holds no part of the name. A change that
+chose the reason from the name, read the name's host, or let the text decide anything but whether to
+resolve, would be a violation of shape 1.
+
+Whether a `bravebot://open` link's `dir` is refused as a network path (`parse` in
+`crates/cli/src/deep_link.rs`, and `place`, which sends one home without asking `listed` or the file
+system) is the same shape. The link is the person's own command-line argument, decoded in the
+command-line program, and is not content any context holds. The branch is on the text of `dir` alone,
+`bravebot_core::spelling::is_network_path`, taken before a `Path` is made of it. Its effect is that the
+link starts nothing, with a sentence the driver wrote that holds no part of the path, and that the file
+system is not asked about the name, which on Windows would connect to the host it names. No label is
+built or changed. A change that put the path in that sentence, or chose from it anything but whether to
+refuse, would be a violation of shape 1.
+
 `Workspace::landing` answering `NotText` for a name that lands on a name that is not UTF-8, and the
 `hard_links()` arm that answers `None`, decide from file-system metadata (link status and whether a
 file name is UTF-8). They only add a refusal or a question, and neither reads file bytes. A change

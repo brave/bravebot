@@ -113,6 +113,7 @@ mod touched;
 mod tree_mark;
 mod volume;
 
+pub(crate) use error::NETWORK_PATH_REASON;
 use error::{ENDS_CHECKOUTS, io_detail, read_failure};
 pub use error::{Remedy, WorkspaceError};
 use named_settings::{
@@ -162,7 +163,10 @@ pub use checkouts::{
 };
 use checkouts::{Made, TemporaryCheckouts, WorkingWrites};
 use reach::HostGrants;
-pub use reach::{Moved, PathReach, ReferenceProblem, Referenced, named_directory};
+pub use reach::{
+    Moved, PathReach, ReferenceProblem, Referenced, is_refused_as_a_typed_network_path,
+    named_directory, refuse_network_path_from_settings,
+};
 
 /// What a write was prepared against: the path's stamp when the write was drawn, and whether a
 /// person was asked about it in between (TRUST-4).
@@ -7575,6 +7579,139 @@ mod tests {
             .resolve_directory(r"\\?\C:\other")
             .expect_err("a drive-letter name was admitted where a backslash does not separate");
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A directory named through a network path is refused from its text before the file system is
+    /// asked about it, by every door that opens or moves to a directory by name (TRUST-18). The
+    /// resolver is the real one here: a test that supplies its own replaces the function that does
+    /// the refusing.
+    ///
+    /// The directory exists and is named `//<its path>`, which a Unix host reads as an ordinary
+    /// absolute path to it, so a door that resolved the name first would admit it. Where a backslash
+    /// is the first separator the name is relative on Unix and a refusal after resolution reports
+    /// another reason, so each is checked for the reason it is given.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn every_door_refuses_a_network_path_before_the_file_system_is_asked() {
+        let base = crate::testutil::scratch_dir("bravebot-network-path-doors");
+        std::fs::remove_dir_all(&base).ok();
+        let project = base.join("project");
+        let beside = base.join("beside");
+        std::fs::create_dir_all(&project).expect("create the project");
+        std::fs::create_dir_all(&beside).expect("create a directory beside it");
+        let beside = beside.canonicalize().expect("canonical name");
+        let doubled = format!("/{}", beside.to_str().expect("utf-8 path"));
+        #[cfg(unix)]
+        assert!(
+            Path::new(&doubled).is_dir(),
+            "the fixture must name a directory that exists on a Unix host"
+        );
+
+        let refused_for_its_kind = |error: &WorkspaceError, name: &str| {
+            assert!(
+                matches!(error, WorkspaceError::NetworkPath { path } if path == name),
+                "{name}: {error:?}"
+            );
+        };
+        let mut workspace = Workspace::new(&project).expect("workspace");
+        let root = workspace.root().to_path_buf();
+        for name in [
+            doubled.as_str(),
+            r"\\host\share\x",
+            "//host/share/x",
+            r"\\?\UNC\host\share\x",
+            r"\\.\C:\other",
+            r"\/host\share",
+        ] {
+            refused_for_its_kind(&workspace.resolve_directory(name).expect_err(name), name);
+            refused_for_its_kind(&workspace.add_directory(name).expect_err(name), name);
+            refused_for_its_kind(&workspace.open_directory(name).expect_err(name), name);
+            refused_for_its_kind(
+                &workspace.reopen_directory(name, None).expect_err(name),
+                name,
+            );
+            refused_for_its_kind(&workspace.change_root(name).expect_err(name), name);
+        }
+        assert_eq!(workspace.root(), root, "a refused move changed the root");
+        assert!(workspace.added_directories().is_empty());
+
+        // The same directory named plainly is admitted, so the refusals above are the name's.
+        assert_eq!(
+            workspace
+                .add_directory(beside.to_str().expect("utf-8 path"))
+                .expect("an ordinary directory was refused"),
+            beside
+        );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A name this machine's own share gives, `\\localhost\C$\work`, is keyed as the drive path it
+    /// names (TRUST-18), so a person who types it is not refused as a network path: it goes on to the
+    /// checks that follow. A share on another host and a device path are refused whoever typed them.
+    /// On a host where such a name is relative the next check is "must be an absolute path", which
+    /// is the reason this test looks for.
+    #[test]
+    fn a_typed_name_on_this_machines_own_share_is_not_refused_as_a_network_path() {
+        for own in [
+            r"\\localhost\C$\work",
+            r"\\LOCALHOST.\c$\work",
+            r"\\?\UNC\localhost\C$\work",
+            r"\\127.0.0.1\C$\work",
+            "//localhost/C$/work",
+        ] {
+            let error = reach::existing_directory(own);
+            assert!(
+                !matches!(&error, Err(WorkspaceError::NetworkPath { .. })),
+                "{own} was refused as a network path: {error:?}"
+            );
+        }
+        for other in [
+            r"\\server\C$\work",
+            r"\\localhost\share\work",
+            r"\\.\C:\work",
+        ] {
+            assert!(
+                matches!(
+                    reach::existing_directory(other),
+                    Err(WorkspaceError::NetworkPath { .. })
+                ),
+                "{other} was not refused as a network path"
+            );
+        }
+    }
+
+    /// A name a settings file gave is refused whole when it is a network path, this machine's own
+    /// share included, since a checkout supplies it and a person who wants a drive writes the drive
+    /// letter (TRUST-18, PERM-13). The text alone decides, and an ordinary name is left to the
+    /// door.
+    #[test]
+    fn a_network_path_named_by_settings_is_refused_whatever_share_it_names() {
+        for name in [
+            r"\\host\share\x",
+            "//host/share/x",
+            r"\\localhost\C$\work",
+            r"\\?\UNC\localhost\C$\work",
+            r"\\.\pipe\x",
+        ] {
+            assert!(
+                matches!(refuse_network_path_from_settings(name), Err(WorkspaceError::NetworkPath { path })
+                    if path == name),
+                "{name} was not refused"
+            );
+        }
+        for name in [
+            "../shared",
+            "/opt/other",
+            r"C:\work",
+            r"\\?\C:\work",
+            "~/notes",
+            "",
+        ] {
+            assert!(
+                refuse_network_path_from_settings(name).is_ok(),
+                "{name} was refused as a network path"
+            );
+        }
     }
 
     /// Windows hands back a directory it canonicalised as `\\?\C:\...`, and a planner names one as

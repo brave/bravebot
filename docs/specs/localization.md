@@ -43,6 +43,7 @@ that reaches a request is not.
 `verified-by: bravebot_agent::audience::a_lookup_is_recognised_however_it_is_written`
 `verified-by: bravebot_agent::turn::delegate_end::the_note_for_a_delegate_that_did_not_finish_is_said_in_the_chosen_catalog`
 `verified-by: bravebot_agent::turn::delegate_end::the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog`
+`verified-by: bravebot_agent::network_path_refusal_in_french::a_network_path_refusal_is_one_french_sentence_on_the_terminal_and_fixed_english_to_a_tool`
 
 <a id="LOCALE-2"></a>
 ### LOCALE-2: a message is chosen by a name written in the source, never by a value

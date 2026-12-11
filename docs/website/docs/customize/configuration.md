@@ -1629,7 +1629,11 @@ whichever tool got there.
 **`additionalDirectories` asks before it opens.** Each name is put to you as its own question when the
 session opens, and one you accept is opened by the route [`/add-dir`](../reference/commands.md) takes
 and trusted for the session on the same terms. One you decline is neither reachable nor trusted. A
-relative name means a path under the workspace. See
+relative name means a path under the workspace. A name that starts with two slashes or two
+backslashes, such as `//srv/shared`, is refused and reported rather than put to you, on every system:
+it is a network path on Windows, and a name from a project file is refused the same way wherever it is
+read. Releases up to 0.25.0 opened `//srv/shared` as `/srv/shared` on macOS and Linux, so after
+upgrading, write the entry with one leading slash. See
 [Trusted directories](../security/trust.md#every-way-a-rule-gets-written).
 
 `defaultMode` is parsed so that a file carrying it is not rejected, and **acted on by nothing**: if

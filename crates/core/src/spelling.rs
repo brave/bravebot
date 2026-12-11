@@ -18,6 +18,9 @@ use std::path::{Component, Path};
 
 use crate::trust::canonical_key;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// `path` with `/` between its segments, for a name below a root.
 ///
 /// A name that carries a root of its own is left exactly as it arrived, because this changes the
@@ -142,6 +145,93 @@ fn drive_rooted(path: &str) -> Option<Cow<'_, str>> {
 /// every other name.
 pub fn own_share_drive_path(path: &str) -> Option<String> {
     loopback_share(path)
+}
+
+/// Whether `path` names a share on another machine or a device, read from its text alone, so the
+/// answer is the same on every host and holds before any call that would reach it (RECALL-1).
+///
+/// A name is one when it starts with two separators, each `\` or `/`: a share (`\\host\share`,
+/// `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) and the device forms
+/// (`\\.\UNC\host\share`, `\\.\pipe\x`), in any case. The same holds for the native form
+/// `\??\UNC\host\share`. The verbatim form of a drive, `\\?\C:\work` and `\??\C:\work`, is the
+/// platform's own spelling of a directory on this machine and is not one. A name rooted at a drive
+/// letter (`C:\work`), at the current drive (`\work`) or relative to a drive (`C:work`) is not one
+/// either, and neither is a relative name. A drive letter that the machine maps to a share cannot
+/// be told from its text.
+///
+/// This machine's own administrative share (`\\localhost\C$\work`) is one, so a caller that opens
+/// it as the drive path it names asks [`own_share_drive_path`] first. A host that separates with
+/// `/` alone reads `//x` as the ordinary path `/x`, and this answers `true` for it all the same, so
+/// that a name is refused alike wherever it is read.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_network_path(path@),
+))]
+pub fn is_network_path(path: &str) -> bool {
+    let chars = crate::trust::chars_of(path);
+    is_network_path_of(&chars)
+}
+
+/// [`is_network_path`] over the characters of a name.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_network_path(chars@),
+))]
+fn is_network_path_of(chars: &[char]) -> bool {
+    if chars.len() >= 2 && is_separator(chars[0]) && is_separator(chars[1]) {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let verbatim_drive = chars.len() >= 4
+            && chars[2] == '?'
+            && is_separator(chars[3])
+            && names_a_drive_at(chars, 4);
+        return !verbatim_drive;
+    }
+    chars.len() >= 4
+        && is_separator(chars[0])
+        && chars[1] == '?'
+        && chars[2] == '?'
+        && is_separator(chars[3])
+        && !names_a_drive_at(chars, 4)
+}
+
+/// Whether `c` separates the segments of a name in some spelling a host reads.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_separator(c),
+))]
+fn is_separator(c: char) -> bool {
+    // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+    let backslash = c == '\\';
+    backslash || c == '/'
+}
+
+/// Whether `c` is an ASCII letter, which names a drive.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads a comparison and not a range, and this function's contract is proved"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_drive_letter(c),
+))]
+fn is_drive_letter(c: char) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+/// Whether `chars` names a drive from offset `at`: a drive letter and its colon, and then the end
+/// or a separator.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::names_a_drive_at(chars@, at as int),
+))]
+fn names_a_drive_at(chars: &[char], at: usize) -> bool {
+    if chars.len() < 2 || at > chars.len() - 2 {
+        return false;
+    }
+    if !is_drive_letter(chars[at]) || chars[at + 1] != ':' {
+        return false;
+    }
+    at + 2 == chars.len() || is_separator(chars[at + 2])
 }
 
 /// The drive path a name on this machine's own administrative share names: `C:\work` for
@@ -351,6 +441,74 @@ mod tests {
             to_key(r"\\localhost\C$\work", false),
             r"\\localhost\C$\work"
         );
+    }
+
+    /// A checkout chooses the text of a `gitdir:` and a `commondir` value, and on Windows a call
+    /// on a share connects to its host, so every spelling of a share, a verbatim share and a device
+    /// path is told from its text alone before any call is made. The answer reads no host, so the
+    /// table holds on each one. A name on this machine's own share is one too: the caller that
+    /// opens it as the drive path asks for that first.
+    #[test]
+    fn a_name_starting_with_two_separators_is_a_network_path() {
+        for named in [
+            r"\\host\share\x",
+            "//host/share/x",
+            r"\/host\share",
+            r"/\host/share",
+            r"\\192.0.2.55\share\x",
+            r"\\?\UNC\host\share\x",
+            r"\\?\unc\host\share\x",
+            r"\\?\Unc/host/share",
+            r"\\.\UNC\host\share\x",
+            r"\\.\unc\host\share\x",
+            r"\\.\pipe\x",
+            r"\\.\C:\other",
+            r"\??\UNC\host\share\x",
+            r"\\localhost\C$\work",
+            r"\\?\UNC\localhost\C$\work",
+            r"\\",
+            "//",
+            r"\\?\C:work",
+            "\\\\?\\UN\u{e9}\\host\\share",
+        ] {
+            assert!(
+                is_network_path(named),
+                "'{named}' was not told to be a network path"
+            );
+        }
+    }
+
+    /// A directory on this machine is named by a drive letter, by the verbatim form of one that the
+    /// platform resolves a name to, by a root, or relatively, and a worktree's `.git` file holds
+    /// such a path where `git worktree add` wrote it. Refusing any of them would end the use of a
+    /// linked worktree, so none is a network path.
+    #[test]
+    fn a_name_on_this_machine_is_not_a_network_path() {
+        for named in [
+            "",
+            "x",
+            r"..\.git\modules\sub",
+            "../.git/modules/sub",
+            "/work/repo/.git/worktrees/linked",
+            r"\work\repo",
+            r"C:\work\repo",
+            "C:/work/repo",
+            r"c:\work",
+            r"C:work",
+            r"\\?\C:\work\repo",
+            r"\\?\c:\work",
+            "//?/C:/work",
+            r"\\?\C:",
+            r"\??\C:\work",
+            r"a\\b",
+            "work//repo",
+            r"\x\\y",
+        ] {
+            assert!(
+                !is_network_path(named),
+                "'{named}' was told to be a network path"
+            );
+        }
     }
 
     /// A root the platform resolved to `\\?\C:\proj` holds a name typed through this machine's own

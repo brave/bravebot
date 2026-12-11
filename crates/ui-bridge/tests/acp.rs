@@ -326,6 +326,50 @@ fn additional_directories_refuses_an_entry_it_cannot_open() {
     assert_eq!(response["error"]["code"], -32602, "{response}");
 }
 
+/// ACP-9, TRUST-18: an entry of `additionalDirectories` that is a network path is refused from its
+/// text with invalid parameters, this machine's own share (`\\localhost\C$\work`) included, since
+/// an editor's list is not a name a person typed. Each name is asserted to be refused as a network
+/// path, because `\\host\share` is a relative name on a Unix host and `/` + `/host/share` an
+/// ordinary absolute one, and either would be refused for another reason by a later check.
+///
+/// The failure this rejects is the person-typed rule, which lets the own share through to the file
+/// system, applied to what an editor sends.
+#[test]
+fn additional_directories_refuses_a_network_path_including_this_machines_own_share() {
+    let project = std::env::temp_dir();
+    for name in [
+        r"\\attacker-host\share\x",
+        concat!("/", "/attacker-host/share/x"),
+        r"\\localhost\C$\work",
+        concat!("/", "/127.0.0.1/C$/work"),
+    ] {
+        let (sent, written) = mpsc::channel();
+        let mut editor = Editor {
+            acp: Acp::new(
+                Box::new(move |message| drop(sent.send(message))),
+                Box::new(|| {}),
+                None,
+            ),
+            written,
+            seen: Vec::new(),
+            cursor: 0,
+            next: 0,
+        };
+        let id = editor.request(
+            "session/new",
+            json!({"cwd": project, "mcpServers": [], "additionalDirectories": [name]}),
+        );
+        let response = editor.response(id);
+        assert_eq!(response["error"]["code"], -32602, "{name}: {response}");
+        let message = response["error"]["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("an entry of `additionalDirectories` was refused")
+                && message.contains("network or device path"),
+            "{name} was refused for another reason, or by the bridge and not the ACP gate: {response}"
+        );
+    }
+}
+
 /// An approval the editor selects lets the write land, which is what makes the refusals below
 /// mean something: the same script writes the file when it is approved.
 #[test]

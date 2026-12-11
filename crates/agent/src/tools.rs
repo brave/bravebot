@@ -11208,11 +11208,26 @@ fn request_path<S: Sink, C: Confirmer>(
         Ok(path) => path,
         Err(denial) => return Produced::problem(format!("refused: {denial}")),
     };
-    if path.chars().any(char::is_control) {
-        return Produced::problem(
+    // From the text, before the sandbox judges it: judging a name resolves it, and on Windows
+    // resolving `\\host\share` connects to the host it names. A name a person did not type here is
+    // held to the strict rule, so this machine's own share is refused with the rest (TRUST-18).
+    let unusable = if path.chars().any(char::is_control) {
+        Some(
             "error: 'path' holds a control character, which the person could not be shown; \
-             nothing was asked.",
-        );
+             nothing was asked."
+                .to_string(),
+        )
+    } else if crate::workspace::refuse_network_path_from_settings(&path).is_err() {
+        Some(format!(
+            "refused: 'path' {}; nothing was asked. Name a directory on this machine by its drive \
+             letter or its path.",
+            crate::workspace::NETWORK_PATH_REASON
+        ))
+    } else {
+        None
+    };
+    if let Some(said) = unusable {
+        return Produced::problem(said);
     }
     // Drawn and recorded, and decided on by nothing: a call without a reason asks the person all the
     // same (TOOL-5), and the screen is the one to say whether there is anything to draw.
@@ -11393,6 +11408,7 @@ fn open_for_the_file_tools<S: Sink>(
         .open_directory(text)
         .map_err(|error| match error {
             crate::WorkspaceError::Invalid { reason, .. } => reason,
+            crate::WorkspaceError::NetworkPath { .. } => crate::workspace::NETWORK_PATH_REASON,
             _ => "cannot be opened",
         })?;
     policy.vouch_for_opened_directory(&crate::workspace::key_of(&opened), mode);

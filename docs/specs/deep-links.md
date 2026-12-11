@@ -84,10 +84,27 @@ for them. A session the person then opens with `/resume` reads the setting as an
 <a id="LINK-3"></a>
 ### LINK-3: a link starts in the directory it names only where a person already vouched for it
 
-`dir` must be an absolute path. The session starts there only when it is a directory that a kept
-answer to the startup question covers ([TRUST-23](trust-map.md#TRUST-23)), that is the answer a
-session started there by hand would have settled on without asking. Otherwise the session starts in
-the person's home directory, and its first line says that the link named a directory that is not
+`dir` must be an absolute path, and not a network or device path. A `dir` that
+[TRUST-18](trust-map.md#TRUST-18) defines as one, which covers a share (`\\host\share`), the verbatim
+form of one (`\\?\UNC\host\share`), a device path (`\\.\pipe\x`) and the native `\??\` forms, is refused
+with the link ([LINK-1](#LINK-1)), before a path is made of it and before any file-system call, so the
+refusal does not repeat it. It is told from the text by `bravebot_core::spelling::is_network_path`,
+the same on every host, because on Windows `is_dir` and `canonicalize` of a share connect to the host it
+names, and `Path` knows those prefixes only where it is compiled for Windows. The verbatim form of a
+drive (`\\?\C:\work`) is a directory on this machine and is not refused for that. `//host/share` is
+refused on a host that reads it as an ordinary path as well, so a link is refused alike wherever it is
+read. `place` asks neither `listed` nor the file system about a network path. For any other directory
+it asks `listed` before it makes a file-system call of its own, so `place` makes none on a directory
+nobody vouched for. The lookup `listed` stands for, `bravebot_agent::trusted::honoured`, resolves the
+directory to find the record of an answer about it: a kept answer is compared with the directory as it
+is now, and resolving it is how its identity and the root of its worktree are found. It resolves a name
+that passed the text check, which is not a guarantee that the name stays on this machine: a drive
+letter that the machine maps to a share cannot be told from its text, and resolving it may connect to
+the host the drive maps to (the known cost in [TRUST-18](trust-map.md#TRUST-18)). The session starts
+there only when it is a
+directory that a kept answer to the startup question covers ([TRUST-23](trust-map.md#TRUST-23)), that
+is the answer a session started there by hand would have settled on without asking. Otherwise the
+session starts in the person's home directory, and its first line says that the link named a directory that is not
 trusted here, quoting the path escaped so a control character in it is not written to the terminal. A
 link naming no directory starts in the home directory, and says nothing. The startup question is asked
 of the directory the session did start in, as it is for any session, so a link can neither grant trust
@@ -99,6 +116,12 @@ any directory would choose where somebody else's files are read from, one a pers
 
 `verified-by: bravebot_cli::deep_link::a_directory_nobody_vouched_for_starts_in_home_and_says_so`
 `verified-by: bravebot_cli::deep_link::a_relative_directory_is_refused`
+`verified-by: bravebot_cli::deep_link::a_network_path_as_the_directory_is_refused_from_its_text`
+`verified-by: bravebot_cli::deep_link::the_refusal_of_a_network_path_does_not_repeat_it`
+`verified-by: bravebot_cli::deep_link::the_list_of_vouched_directories_is_asked_before_the_directory_is_looked_at`
+`verified-by: bravebot_cli::deep_link::a_network_path_is_not_looked_at_or_listed_by_place`
+`verified-by: bravebot_cli::deep_link::a_real_directory_spelled_with_two_leading_separators_is_not_entered`
+`verified-by: bravebot_cli::running::a_link_that_asks_for_more_or_is_switched_off_starts_nothing`
 `verified-by: bravebot_cli::deep_link::the_note_does_not_carry_a_control_character_raw`
 
 <a id="LINK-4"></a>

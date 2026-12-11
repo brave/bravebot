@@ -1139,7 +1139,12 @@ session opens and again where it moves to another directory. The address is that
 in the `config` file of the git directory the checkout names, or of the repository a linked worktree
 was made from, read as the file is written and with no program started. A value written with a quote,
 a backslash, `#` or `;` is not read, and neither is a configuration with an `include` or `includeIf`
-section, since the file it names can set another remote, or one larger than a megabyte. The address is used to choose
+section, since the file it names can set another remote, or one larger than a megabyte. A `gitdir:` or
+`commondir` value that is a network path (`\\host\share`, `//host/share`, `\\?\UNC\host\share`, a
+`\\.\` device path, in any case, with `\` or `/`) is not followed: it is refused from its text before it
+is joined or any file-system call is made on it, because on Windows such a call connects to the host
+the checkout named, and the checkout then has no remote. An absolute path on a local drive or root is
+followed, since `git worktree add` writes one. The address is used to choose
 what is shown and decides nothing: nothing in the driver reads it or a number, and a number is carried
 to the screen as styling only. The host has to be `github.com`, compared as a whole, in the
 `https://`, `http://`, `ssh://`, `git://` and `user@github.com:{owner}/{repository}` spellings.
@@ -1188,6 +1193,9 @@ from naming a program to start, as [GIT-1](tools/read-git.md#GIT-1) does for the
 `verified-by: bravebot_session::sessions::an_origin_not_written_plainly_is_not_read`
 `verified-by: bravebot_session::sessions::a_checkout_with_no_configuration_has_no_origin`
 `verified-by: bravebot_session::sessions::a_configuration_past_the_limit_is_not_read`
+`verified-by: bravebot_session::sessions::a_gitdir_that_is_a_network_path_is_not_followed`
+`verified-by: bravebot_session::sessions::a_refused_gitdir_does_not_leave_the_checkout_above_to_answer`
+`verified-by: bravebot_session::sessions::a_commondir_that_is_a_network_path_is_not_followed`
 
 
 <a id="VIEW-33"></a>

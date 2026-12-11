@@ -142,6 +142,15 @@ empty name is refused. The issue and the pull request the person said the sessio
 restores both, `bravebot --fork` copies both, `/clear` begins a session with neither, and a record
 written before they were kept reads as having neither.
 
+The branch is read out of the checkout's own files when the session begins, resumes or moves to
+another directory. A `gitdir:` value in a `.git` file that is a network path (`\\host\share`,
+`//host/share`, `\\?\UNC\host\share`, a `\\.\` device path, in any case, with `\` or `/`) is refused
+from its text before it is joined or any file-system call is made on it, because on Windows such a
+call connects to the host the checkout named before the person has been asked about the directory
+([TRUST-7](trust-map.md#TRUST-7)). The session then records no branch, and the walk up from the
+directory ends at that file. An absolute path on a local drive or root is followed, since
+`git worktree add` writes one ([VIEW-32](terminal-transcript.md#VIEW-32) holds the same for the remote).
+
 The list carries the branch and both links beside the title, as optional fields, so a record
 without them is listed as before and the desktop list ([SESSION-28](#SESSION-28)) is unaffected. The
 Sessions screen narrows on what is typed against the title, the branch and either link, without
@@ -192,6 +201,9 @@ names the kind settles.
 `verified-by: bravebot_tui::sessions::an_empty_name_is_refused`
 `verified-by: bravebot_session::sessions::a_link_is_written_at_once_and_a_resume_and_a_fork_keep_it`
 `verified-by: bravebot_session::sessions::a_record_from_before_the_links_reads_as_having_none`
+`verified-by: bravebot_session::sessions::a_gitdir_that_is_a_network_path_is_not_followed`
+`verified-by: bravebot_session::sessions::a_refused_gitdir_does_not_leave_the_checkout_above_to_answer`
+`verified-by: bravebot_session::sessions::a_commondir_that_is_a_network_path_is_not_followed`
 `verified-by: bravebot_session::sessions::setting_a_link_neither_makes_nor_gives_up_a_rewind_point`
 `verified-by: bravebot_tui::app::tests::sessions_records::a_cleared_session_has_neither_link`
 `verified-by: bravebot_session::sessions::the_list_carries_the_links_and_lists_a_record_without_them`
@@ -1937,6 +1949,16 @@ stay behind because they were given for work that the brief describes only in wo
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/handoff.test.mjs asserts that a handoff is armed with the brief, keeps the draft it replaced, is dropped by Escape or an emptied box and is taken on send, and reads the Composer, Transcript, App and use-handoff sources to assert that Escape in the box reaches the rule that drops the brief and puts the draft back; make check-ui runs it)`
 
 ## Known costs
+
+- **A local absolute `gitdir:` is followed wherever it leads.** A `.git` file whose `gitdir:` value
+  is a network path is refused from its text ([SESSION-3](#SESSION-3)), so no call reaches the host
+  it names. Any other absolute path, on this machine's drives, is followed when the session opens,
+  before the startup question is answered, because `git worktree add` writes one and the text
+  cannot tell a worktree's directory from another. A checkout can therefore choose which local
+  directory's `HEAD` supplies the branch shown, and which `config` supplies the remote a link in a
+  reply opens ([VIEW-32](terminal-transcript.md#VIEW-32)). A drive-relative (`C:x`) or rooted
+  (`\x`) value is followed as well. The same is recorded for the project id in
+  [RECALL-1](recall.md#RECALL-1).
 
 - **The desktop rewind does not put back a protected name, and the terminal's question does not
   show the bytes.** A path a rewind or `/hunks` would put back that is a protected name, or lands on
