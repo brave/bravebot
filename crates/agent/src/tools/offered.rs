@@ -41,6 +41,10 @@ pub enum Scheduling {
     /// A line the person typed while this session works towards a goal. The goal sends the work
     /// back on its own, and a wait this turn asked for would be dropped, so the tool is withheld.
     UnderAGoal,
+    /// A line the person typed while this session runs a peer review loop. The peer review runs
+    /// its next round on its own, and a wait this turn asked for would be dropped, so the tool is
+    /// withheld.
+    UnderAPeerReview,
     /// A line the person typed while this session holds a standing watch. The watch starts a turn
     /// when its file changes, and a wait this turn asked for would be dropped, so the tool is
     /// withheld.
@@ -1030,6 +1034,9 @@ fn look_again(scheduling: Scheduling, arming_offered: bool) -> &'static str {
         }
         Scheduling::UnderAGoal => {
             "This session's goal sends the work back for another turn while its condition is unmet, and this turn does not set the wait. Where asked to watch something or be told when it changes, report what this look found and say that the goal's next turn, while its condition is unmet, looks again only at what the condition asks about; where the condition does not ask about what was asked here, say plainly that no later look at it is coming. What the goal's instructions say about waiting for the condition inside a turn still holds."
+        }
+        Scheduling::UnderAPeerReview => {
+            "This session's peer review runs another review round after this turn while changes remain open, and this turn does not set the wait. Where asked to watch something or be told when it changes, report what this look found and say that the peer review's next round checks only the changes under review; for anything else, say plainly that no later look at it is coming, and do not wait in this turn for the peer review's next round."
         }
         // The turn is not told which files the session's watches cover, and a session may hold
         // several, so neither wording asks it to compare. Where it may arm a watch, arming one of

@@ -115,6 +115,8 @@ pub enum Action {
     /// map and the network, which the loop owns, and gives the conversation nothing and takes
     /// nothing from it.
     CommitMessage(crate::commit_message_command::Asked),
+    /// Start a multi-round peer review loop with the reviewer model and target the person typed.
+    StartPeerReview(bravebot_agent::peer_review::LoopAsked),
     /// Plan this task in full and then walk it. Needs the workspace, the trust map and the
     /// network, which the loop owns, and gives the conversation nothing back.
     ///
@@ -1211,6 +1213,11 @@ pub fn handle_key(session: &mut Session, key: KeyEvent) -> Action {
         // reaching for the key that stops things must be able to stop it without leaving.
         KeyCode::Char('c') if ctrl && session.goal().is_some() => {
             session.clear_goal();
+            Action::Redraw
+        }
+        // Same rung for a running peer review loop: Ctrl-C stops it before leaving the session.
+        KeyCode::Char('c') if ctrl && session.peer_review().is_some() => {
+            session.stop_peer_review();
             Action::Redraw
         }
         // The last rung before leaving, for the reason the loop and the goal are rungs at all:

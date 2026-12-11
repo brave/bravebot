@@ -1140,3 +1140,166 @@ pub(super) fn goal_checked(
         done => session.goal_judged(done.map(|assessed| assessed.verdict)),
     }
 }
+
+/// Interpret a key press while a peer-review check is out.
+///
+/// Modes open over the session answer stop keys first, as during a goal check. Otherwise Ctrl-C or
+/// Escape stops both the in-flight check and the peer review loop behind it.
+pub(super) fn peer_review_check_key(
+    session: &mut Session,
+    key: KeyEvent,
+    cancel: &Cancel,
+) -> Action {
+    if key.kind == KeyEventKind::Release {
+        return Action::None;
+    }
+
+    if !stops_the_turn(session, key) {
+        let action = handle_key_while_working(session, key);
+        if sessions_screen::say_why_it_waits(session, &action, sessions_screen::Busy::Request) {
+            return Action::None;
+        }
+        return act_while_working(session, action, crate::clipboard::paste);
+    }
+
+    if session.peer_review().is_some() {
+        session.stop_peer_review();
+    }
+    stop_what_is_running(session, cancel);
+    Action::None
+}
+
+/// Whether a peer-review round should run now. When `after_turn` is true, an unanswered turn
+/// (stopped by the person or failed) is skipped so the loop stays armed for the next completed
+/// turn or `/peer-review stop`.
+pub(super) fn peer_review_should_check(session: &Session, after_turn: bool) -> bool {
+    if after_turn && session.finished.is_none_or(|turn| turn.ending.unanswered()) {
+        return false;
+    }
+    session.peer_review().is_some()
+}
+
+/// Run one animated peer-review check on a worker thread and return the next driver-written prompt
+/// when the reviewer requested changes and rounds remain.
+///
+/// `after_turn` is `true` when invoked automatically at the end of an authoring turn: an
+/// unanswered turn (failed or stopped by the person) is not reviewed, leaving the peer review loop
+/// in place for the next completed turn or `/peer-review stop`.
+pub(super) fn peer_review_check_animated(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    session: &mut Session,
+    config: &Config,
+    conversation: &Conversation,
+    workspace: &Workspace,
+    trust: &TrustStore,
+    after_turn: bool,
+) -> io::Result<(Option<String>, Vec<Stamped>)> {
+    if !peer_review_should_check(session, after_turn) {
+        return Ok((None, Vec::new()));
+    }
+    let Some(running) = session.peer_review() else {
+        return Ok((None, Vec::new()));
+    };
+    let check = bravebot_agent::peer_review::Check::of(
+        conversation,
+        running.target().clone(),
+        running.focus().map(str::to_string),
+        running.round(),
+        running.max_rounds(),
+        Some(running.model().to_string()),
+        session.advisor().map(str::to_string),
+        running.record(),
+    );
+
+    let (to_main, from_worker) = mpsc::channel::<crate::remote_confirm::ToMain>();
+
+    let worker_config = config.clone();
+    let worker_workspace = workspace.clone();
+    let worker_trust = trust.clone();
+    let model = session.model().map(str::to_string);
+    let account = session.account_session().clone();
+    let cancel = Cancel::new();
+    let worker_cancel = cancel.clone();
+
+    session.begin_aside();
+
+    let worker = thread::spawn(move || {
+        check_peer_review_on_a_worker(
+            &worker_config,
+            &account,
+            &worker_workspace,
+            check,
+            model.as_deref(),
+            worker_trust,
+            &worker_cancel,
+            to_main,
+        )
+    });
+
+    drive_worker(
+        terminal,
+        session,
+        &from_worker,
+        |session, key| peer_review_check_key(session, key, &cancel),
+        |_, session, message| match message {
+            crate::remote_confirm::ToMain::Phase(phase) => session.set_phase(phase),
+            crate::remote_confirm::ToMain::Notice(text) => session.note_once(text),
+            _ => {}
+        },
+    )?;
+
+    let (done, sink) = worker.join().unwrap_or_else(|_| {
+        (
+            Err(t!(peer_review_ended_unexpectedly).to_string()),
+            Trail::new(),
+        )
+    });
+
+    Ok((
+        peer_review_checked(session, done, cancel.is_cancelled()),
+        sink.events().to_vec(),
+    ))
+}
+
+/// Run one peer-review round on a worker thread, separated from [`peer_review_check_animated`] so
+/// tests can exercise it without a terminal.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "worker inputs mirror check_the_goal_on_a_worker plus the workspace for trust-gated diff reading"
+)]
+pub(super) fn check_peer_review_on_a_worker(
+    config: &Config,
+    account: &bravebot_agent::chatgpt::AccountSession,
+    workspace: &Workspace,
+    check: bravebot_agent::peer_review::Check,
+    model: Option<&str>,
+    trust: TrustStore,
+    cancel: &Cancel,
+    to_main: mpsc::Sender<crate::remote_confirm::ToMain>,
+) -> (Result<bravebot_agent::peer_review::Reviewed, String>, Trail) {
+    let _ends_with_the_worker = to_main;
+    let mut sink = Trail::new();
+    let egress = Egress::new();
+    let done = turn::peer_review(
+        config, &egress, account, workspace, check, model, &mut sink, trust, cancel,
+    )
+    .map_err(|e| e.to_string());
+    (done, sink)
+}
+
+/// Apply the result of a peer-review round to `session`, charging its token usage and returning
+/// the next driver-written authoring prompt when changes were requested and rounds remain.
+pub(super) fn peer_review_checked(
+    session: &mut Session,
+    done: Result<bravebot_agent::peer_review::Reviewed, String>,
+    stopped: bool,
+) -> Option<String> {
+    session.end_aside_of(
+        done.as_ref()
+            .map_or_else(|_| Default::default(), |reviewed| reviewed.usage),
+    );
+    match done {
+        Err(_) if stopped => None,
+        done => session.peer_review_judged(done.map(|reviewed| reviewed.verdict)),
+    }
+}

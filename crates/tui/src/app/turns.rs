@@ -338,11 +338,20 @@ pub(super) fn was_stopped(
     outcome.is_err() && cancel.is_cancelled()
 }
 
-/// Whether a queued command line ends the goal, or sets, pauses or clears one: `/exit`, `/clear`
-/// and `/goal` in any form.
+/// Whether a queued command line ends a standing goal or peer review loop: `/exit`, `/clear`,
+/// `/goal`, or `/peer-review stop`. A queued `/peer-review <start>` does not pre-empt an active
+/// loop, since starting a second loop would only report that one is already running.
 fn ends_or_changes_a_goal(line: &str) -> bool {
     let line = line.trim();
-    line == EXIT_COMMAND || line == CLEAR_COMMAND || argument_to(line, GOAL_COMMAND).is_some()
+    line == EXIT_COMMAND
+        || line == CLEAR_COMMAND
+        || argument_to(line, GOAL_COMMAND).is_some()
+        || argument_to(line, PEER_REVIEW_COMMAND).is_some_and(|arg| {
+            matches!(
+                bravebot_agent::peer_review::parse(arg),
+                Ok(bravebot_agent::peer_review::Asked::Stop)
+            )
+        })
 }
 
 /// What goes out once a turn has ended, and whose line it is, with `judge` being what puts the goal
@@ -1397,7 +1406,7 @@ pub(super) enum Wrote {
 ///
 /// Split out from `App::submit` so it can be tested: that function needs a terminal.
 pub(super) fn whose_line(session: &Session) -> Wrote {
-    if session.watch_is_firing() {
+    if session.watch_is_firing() || session.peer_review_is_carrying_on() {
         Wrote::TheDriver
     } else {
         Wrote::ThePerson
@@ -1457,6 +1466,7 @@ pub(super) fn will_look_again(session: &Session, wrote: Wrote) -> turn::LaterLoo
         the_persons: wrote == Wrote::ThePerson && !session.driver_prompt_is_pending(),
         sent_again_after_a_wait: true,
         loop_live: session.looping().is_some(),
+        peer_review_live: bravebot_agent::peer_review::refuses_a_turns_loop(session.peer_review()),
         goal: bravebot_agent::goal::held(session.goal()),
         watch_live: !session.watches().is_empty(),
     })

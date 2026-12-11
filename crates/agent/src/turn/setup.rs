@@ -69,6 +69,7 @@ pub(super) fn scheduling_for(task: &Task) -> tools::Scheduling {
             LaterLook::ThisTurnArranges => tools::Scheduling::ArrangingALook,
             LaterLook::UnderALoop => tools::Scheduling::UnderALoop,
             LaterLook::UnderAGoal => tools::Scheduling::UnderAGoal,
+            LaterLook::UnderAPeerReview => tools::Scheduling::UnderAPeerReview,
             LaterLook::UnderAWatch => tools::Scheduling::UnderAWatch,
             LaterLook::Nothing => tools::Scheduling::NoLaterLook,
         },

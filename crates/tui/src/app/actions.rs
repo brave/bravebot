@@ -28,6 +28,7 @@ use super::records::{
 };
 use super::side_requests::{
     compact_animated, goal_check_animated, handoff_answered, handoff_refusal,
+    peer_review_check_animated,
 };
 use super::turns::{Continued, next_after_a_turn, run_turn_animated, whose_line};
 use super::{
@@ -945,6 +946,35 @@ impl Held<'_> {
         Ok(())
     }
 
+    /// Start a multi-round peer review loop, validating the reviewer model up front and running
+    /// round 1 immediately. When round 1 requests changes and rounds remain, the findings go to the
+    /// authoring planner as a driver-written turn and subsequent rounds run automatically when each
+    /// authoring turn finishes.
+    pub(super) fn start_peer_review(
+        &mut self,
+        terminal: &mut Tty,
+        config: &mut Config,
+        asked: &bravebot_agent::peer_review::LoopAsked,
+    ) -> io::Result<Option<Suggesting>> {
+        if !arm_peer_review(self.session, config, &Egress::new(), asked) {
+            return Ok(None);
+        }
+        let (carry_on, checked) = peer_review_check_animated(
+            terminal,
+            self.session,
+            config,
+            self.conversation,
+            self.workspace,
+            &self.answers.trust,
+            false,
+        )?;
+        self.stored.append_audit(self.session.turns, &checked);
+        if let Some(prompt) = carry_on {
+            return self.submit(terminal, config, prompt);
+        }
+        Ok(None)
+    }
+
     /// Send `prompt` and every turn that follows it before the person is next asked anything.
     ///
     /// Returns the request for a suggestion of what to send next, where one went out.
@@ -1048,6 +1078,19 @@ impl Held<'_> {
             self.stored.append_audit(self.session.turns, &events);
 
             sending = next_after_a_turn(self.session, |session| {
+                if session.peer_review().is_some() {
+                    let (carrying_on, checked) = peer_review_check_animated(
+                        terminal,
+                        session,
+                        config,
+                        self.conversation,
+                        self.workspace,
+                        &self.answers.trust,
+                        true,
+                    )?;
+                    self.stored.append_audit(session.turns, &checked);
+                    return Ok(carrying_on);
+                }
                 let (carrying_on, checked) = goal_check_animated(
                     terminal,
                     session,
@@ -1098,4 +1141,35 @@ impl Held<'_> {
         self.stored.append_audit(self.session.turns, &events);
         Ok(())
     }
+}
+
+/// Validate the reviewer model and arm the peer-review loop on `session`, returning `false` with a
+/// refusal note and leaving the loop unarmed if the model cannot be used (PEERREV-2).
+pub(super) fn arm_peer_review(
+    session: &mut Session,
+    config: &Config,
+    egress: &Egress,
+    asked: &bravebot_agent::peer_review::LoopAsked,
+) -> bool {
+    let model = match bravebot_agent::peer_review::resolve_model(
+        config,
+        egress,
+        asked.model.as_deref(),
+        session.advisor(),
+        session.model(),
+    ) {
+        Ok(model) => model,
+        Err(refusal) => {
+            session.note(bravebot_agent::report::peer_review_model_refusal(&refusal));
+            return false;
+        }
+    };
+    session.start_peer_review(
+        model,
+        asked.target.clone(),
+        asked.focus.clone(),
+        asked.rounds,
+    );
+    session.rewind.close();
+    true
 }

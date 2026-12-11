@@ -365,6 +365,7 @@ fn only_the_commands_that_touch_nothing_the_turn_holds_skip_the_queue() {
             OPEN_COMMAND,
             OUTPUTS_COMMAND,
             PANEL_COMMAND,
+            PEER_REVIEW_COMMAND,
             PR_COMMAND,
             PRS_COMMAND,
             REDRAW_COMMAND,

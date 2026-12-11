@@ -208,6 +208,7 @@ GATES = (
     "Policy::read_planner_argument",
     "Policy::read_a_number",
     "Policy::before_advice",
+    "Policy::before_peer_review",
     "Policy::before_processor",
     "Policy::before_chooser",
     "Policy::before_vetting",

@@ -351,6 +351,7 @@ pub(crate) const INIT_COMMAND: &str = "/init";
 /// Starts an ordinary turn with words the driver wrote around the target the person named. See
 /// [`crate::review_command`] and CMD-18.
 pub(crate) const REVIEW_COMMAND: &str = "/review";
+pub(crate) const PEER_REVIEW_COMMAND: &str = "/peer-review";
 
 /// The line that has a commit message drafted from changes and put in the box.
 ///
@@ -402,6 +403,12 @@ impl Command {
             REVIEW_COMMAND => {
                 use crate::review_command::{COMMIT, PULL_REQUEST, SINCE, STAGED};
                 format!("[{STAGED} | {SINCE} <ref> | {COMMIT} <ref> | {PULL_REQUEST} <n>] [focus]")
+            }
+            PEER_REVIEW_COMMAND => {
+                use bravebot_agent::peer_review::{COMMIT, SINCE, STAGED, STOP};
+                format!(
+                    "[model=<name>] [rounds=<n>] [{STAGED} | {SINCE} <ref> | {COMMIT} <ref> | {STOP}] [focus]"
+                )
             }
             MCP_COMMAND => format!("[{MCP_LIST} | {MCP_RECONNECT} | {MCP_DISABLE} | {MCP_REMOVE}]"),
             PLUGIN_COMMAND => format!(
@@ -862,6 +869,12 @@ pub fn commands() -> Vec<Command> {
             mid_turn: MidTurn::Waits,
         },
         Command {
+            name: PEER_REVIEW_COMMAND,
+            argument: "[target] [focus]",
+            description: t!(command_peer_review),
+            mid_turn: MidTurn::RunsUnlessItStarts,
+        },
+        Command {
             name: COMMIT_MESSAGE_COMMAND,
             argument: "[source] [format]",
             description: t!(command_commit_message),
@@ -1262,6 +1275,11 @@ pub(crate) fn runs_while_working(line: &str) -> bool {
                 ),
                 SCHEDULE_COMMAND => bravebot_schedule::words::reads_only(argument),
                 MCP_COMMAND => crate::mcp_command::only_lists(argument),
+                PEER_REVIEW_COMMAND => matches!(
+                    bravebot_agent::peer_review::parse(argument),
+                    Ok(bravebot_agent::peer_review::Asked::Bare
+                        | bravebot_agent::peer_review::Asked::Stop)
+                ),
                 _ => false,
             }
         }
@@ -2173,6 +2191,7 @@ mod tests {
             (UNFINISHED_COMMAND, false, false, false, false, false),
             (INIT_COMMAND, false, true, true, true, true),
             (REVIEW_COMMAND, false, true, true, true, true),
+            (PEER_REVIEW_COMMAND, false, true, true, true, true),
             (COMMIT_MESSAGE_COMMAND, false, true, true, true, true),
             (HELP_COMMAND, false, true, true, true, true),
             (UNDO_COMMAND, false, false, true, false, true),

@@ -369,6 +369,7 @@ fn what_a_watch_request_is_told_about_the_next_look_matches_what_this_turn_can_a
         for (scheduling, which) in [
             (Scheduling::UnderALoop, "loop"),
             (Scheduling::UnderAGoal, "goal"),
+            (Scheduling::UnderAPeerReview, "peer review"),
             (Scheduling::UnderAWatch, "watch"),
         ] {
             let under = described(scheduling, name);

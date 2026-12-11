@@ -1654,7 +1654,7 @@ turn. Pressed in NORMAL mode with nothing waiting, Escape is claimed and does no
 | NORMAL, nothing waiting | stops the turn ([INPUT-4](#INPUT-4)) |
 
 Ctrl-`[` is Escape there too, and Ctrl-C stops the turn on the first press from every mode. A summary,
-an aside, a goal check and a manifest run read Escape the same way, so it reaches them only from NORMAL mode with
+an aside, a goal check, a peer review check ([peer-review.md](peer-review.md)) and a manifest run read Escape the same way, so it reaches them only from NORMAL mode with
 nothing waiting. A command run from shell mode takes no press at the box, so Escape stops one from
 every mode, and so does Ctrl-`[`. Discarding a half-typed line is still Ctrl-C. In the ordinary style
 Escape discards the line as it always has and stops a turn on the first press (INPUT-4).

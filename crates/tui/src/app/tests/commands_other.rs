@@ -433,8 +433,8 @@ fn a_prompt_containing_the_review_command_or_a_longer_word_is_still_a_prompt() {
     }
 }
 
-/// CMD-18, CMD-8: typed during a turn it waits, so it neither interrupts the turn nor starts a
-/// second one beside it.
+/// CMD-18, CMD-8: typed during a turn, `/review` waits so it neither interrupts the turn nor
+/// starts a second one beside it.
 #[test]
 fn the_review_command_waits_for_a_running_turn() {
     let row = commands()
@@ -442,6 +442,457 @@ fn the_review_command_waits_for_a_running_turn() {
         .find(|c| c.name == REVIEW_COMMAND)
         .expect("in the table");
     assert!(matches!(row.mid_turn, MidTurn::Waits));
+    for waiting in [
+        "/review",
+        "/review staged",
+        "/review since main",
+        "/review loop handling in parser.rs",
+    ] {
+        assert!(
+            !crate::command_table::runs_while_working(waiting),
+            "{waiting} did not wait for the running turn"
+        );
+    }
+}
+
+/// CMD-18: `/review loop ...` remains an ordinary one-shot review with `loop ...` as focus prose.
+#[test]
+fn one_shot_review_treats_loop_as_ordinary_focus_prose() {
+    let mut session = Session::new("none");
+    let action = enter_line(&mut session, "/review loop handling in parser.rs");
+    assert!(
+        matches!(action, Action::Submit(ref prompt) if prompt.contains("loop handling in parser.rs")),
+        "expected one-shot /review turn, got {action:?}"
+    );
+}
+
+/// PEERREV-1, PEERREV-8, CMD-8: bare `/peer-review` and `/peer-review stop` run mid-turn while
+/// starting forms wait for the running turn.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_peer_review_command_runs_status_and_stop_mid_turn_and_waits_to_start() {
+    let row = commands()
+        .into_iter()
+        .find(|c| c.name == PEER_REVIEW_COMMAND)
+        .expect("in the table");
+    assert!(matches!(row.mid_turn, MidTurn::RunsUnlessItStarts));
+    assert!(crate::command_table::runs_while_working("/peer-review"));
+    assert!(crate::command_table::runs_while_working(
+        "/peer-review stop"
+    ));
+    for waiting in [
+        "/peer-review staged",
+        "/peer-review model=opus rounds=4",
+        "/peer-review since main",
+    ] {
+        assert!(
+            !crate::command_table::runs_while_working(waiting),
+            "{waiting} did not wait for the running turn"
+        );
+    }
+
+    let mut session = a_turn_running_on("fix finding 1");
+    session.start_peer_review(
+        "reviewer-model".to_string(),
+        bravebot_agent::peer_review::Target::Uncommitted,
+        None,
+        3,
+    );
+    nothing_beside(|beside| {
+        typed_during_a_turn(&mut session, "/peer-review", key(KeyCode::Enter), beside)
+    });
+    assert!(session.peer_review().is_some());
+    assert!(session.queued.is_empty());
+    assert!(
+        said_under_the_turn(&session)
+            .iter()
+            .any(|line| line.contains("reviewer-model") && line.contains("round 1 of 3"))
+    );
+
+    nothing_beside(|beside| {
+        typed_during_a_turn(
+            &mut session,
+            "/peer-review stop",
+            key(KeyCode::Enter),
+            beside,
+        )
+    });
+    assert!(session.peer_review().is_none());
+    assert!(session.queued.is_empty());
+    assert!(
+        said_under_the_turn(&session)
+            .iter()
+            .any(|line| *line == t!(peer_review_stopped))
+    );
+}
+
+/// PEERREV-1, PEERREV-9: `/peer-review` parses flags, target, and focus into `StartPeerReview`,
+/// refuses `pr` targets cleanly, reports status while active, refuses stacking, and `/peer-review
+/// stop` ends it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_peer_review_command_starts_reports_refuses_pr_and_stops() {
+    use bravebot_agent::peer_review::{LoopAsked, ROUNDS_MAX, Target};
+
+    let mut session = Session::new("none");
+    assert_eq!(
+        enter_line(
+            &mut session,
+            "/peer-review model=opus rounds=4 staged security"
+        ),
+        Action::StartPeerReview(LoopAsked {
+            model: Some("opus".to_string()),
+            rounds: 4,
+            target: Target::Staged,
+            focus: Some("security".to_string()),
+        })
+    );
+    assert_eq!(
+        enter_line(&mut session, "/peer-review"),
+        Action::StartPeerReview(LoopAsked::default_uncommitted())
+    );
+    assert_eq!(
+        enter_line(&mut session, "/peer-review pr 12"),
+        Action::Redraw
+    );
+    assert_eq!(
+        session.transcript.last().expect("pr refusal").text,
+        t!(peer_review_pr_unsupported)
+    );
+    assert_eq!(
+        enter_line(&mut session, "/peer-review rounds=0"),
+        Action::Redraw
+    );
+    assert_eq!(
+        session.transcript.last().expect("usage note").text,
+        t!(peer_review_command_usage, max = ROUNDS_MAX)
+    );
+    assert_eq!(
+        enter_line(&mut session, "/peer-review stop"),
+        Action::Redraw
+    );
+    assert_eq!(
+        session.transcript.last().expect("none note").text,
+        t!(peer_review_none)
+    );
+
+    session.start_peer_review("opus".to_string(), Target::Staged, None, 3);
+    assert_eq!(enter_line(&mut session, "/peer-review"), Action::Redraw);
+    assert!(
+        session
+            .transcript
+            .iter()
+            .any(|entry| entry.text.contains("opus") && entry.text.contains("round 1 of 3")),
+        "bare /peer-review did not report active review"
+    );
+    assert_eq!(
+        enter_line(&mut session, "/peer-review staged"),
+        Action::Redraw
+    );
+    assert_eq!(
+        session.transcript.last().expect("already running").text,
+        t!(peer_review_already_running)
+    );
+    assert_eq!(
+        enter_line(&mut session, "/peer-review stop"),
+        Action::Redraw
+    );
+    assert!(session.peer_review().is_none());
+    assert_eq!(
+        session.transcript.last().expect("stopped").text,
+        t!(peer_review_stopped)
+    );
+}
+
+/// PEERREV-2: starting a peer review with an unusable model leaves the loop unarmed and records a
+/// refusal note.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn starting_peer_review_with_unusable_model_leaves_loop_unarmed() {
+    use bravebot_agent::peer_review::{LoopAsked, Target};
+
+    let mut session = Session::new("none");
+    let config = bravebot_config::Config::from_lookup(|key| match key {
+        "SERVICES_KEY_AICHAT" => Some("test-signing-key".into()),
+        "BRAVE_SERVICES_KEY_ID" => Some("test-key-id".into()),
+        "BRAVE_AI_CHAT_ENDPOINT" => Some("https://ai-chat.bsg.brave.com".into()),
+        _ => None,
+    })
+    .expect("test config");
+    let asked = LoopAsked {
+        model: Some("anthropic/claude-opus-4-6".to_string()),
+        rounds: 3,
+        target: Target::Uncommitted,
+        focus: None,
+    };
+    assert!(!super::actions::arm_peer_review(
+        &mut session,
+        &config,
+        &bravebot_net::Egress::new(),
+        &asked,
+    ));
+    assert!(session.peer_review().is_none());
+    assert!(!session.transcript.is_empty());
+}
+
+/// PEERREV-8: Ctrl-C and Escape during a peer-review check stop both the request and the loop,
+/// and Ctrl-C at idle stops an active peer review before leaving.
+#[test]
+fn peer_review_check_key_stops_both_the_check_and_the_review_loop() {
+    for stopping in [ctrl('c'), key(KeyCode::Esc)] {
+        let mut session = Session::new("none");
+        session.start_peer_review(
+            "reviewer-model".to_string(),
+            bravebot_agent::peer_review::Target::Uncommitted,
+            None,
+            3,
+        );
+        let cancel = Cancel::new();
+        peer_review_check_key(&mut session, stopping, &cancel);
+        assert!(cancel.is_cancelled(), "check was not cancelled");
+        assert!(
+            session.peer_review().is_none(),
+            "peer review loop remained active after stop key"
+        );
+    }
+
+    let mut idle = Session::new("none");
+    idle.start_peer_review(
+        "reviewer-model".to_string(),
+        bravebot_agent::peer_review::Target::Uncommitted,
+        None,
+        3,
+    );
+    assert_eq!(handle_key(&mut idle, ctrl('c')), Action::Redraw);
+    assert!(idle.peer_review().is_none());
+    assert!(!idle.is_quitting());
+}
+
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn assert_driver_prompt_vouches_for_nothing(session: &mut Session, carried: &str, whose: Wrote) {
+    assert_eq!(
+        whose,
+        Wrote::TheDriver,
+        "peer-review carry-on turn must be authored by the driver"
+    );
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    std::fs::write(dir.path().join("secret.txt"), "top secret").expect("write");
+    let workspace = Workspace::new(dir.path()).expect("workspace");
+    let stored = bravebot_session::sessions::Handle::begin(
+        dir.path(),
+        bravebot_session::sessions::Front::Terminal,
+        bravebot_stamp::BUILD,
+    );
+    let task = the_turn_task(
+        &RunSettings::from_settings(&bravebot_config::Settings::default()),
+        session,
+        &bravebot_core::permissions::Permissions::default(),
+        &workspace,
+        &stored,
+        &bravebot_core::credentials::Exposed::default(),
+        &bravebot_core::file_authority::FileAuthority::new(TrustStore::new(dir.path())),
+        carried,
+        whose,
+        None,
+    );
+    assert!(
+        task.into_task().files.is_empty(),
+        "a @path in peer review findings was promoted as person-vouched context"
+    );
+}
+
+fn assert_terminal_peer_review_outcomes_end_the_loop(session: &mut Session) {
+    use bravebot_agent::peer_review::{Reviewed, Target, Verdict};
+
+    let reviewed = |verdict| {
+        Ok(Reviewed {
+            verdict,
+            label: bravebot_core::label::Label::trusted_private(),
+            usage: Default::default(),
+        })
+    };
+
+    for outcome in [
+        reviewed(Verdict::UntrustedDiff),
+        reviewed(Verdict::Quarantined),
+        reviewed(Verdict::Unreadable),
+        reviewed(Verdict::Pass {
+            summary: "clean".to_string(),
+        }),
+        Err("offline".to_string()),
+    ] {
+        session.start_peer_review("reviewer-model".to_string(), Target::Staged, None, 3);
+        assert!(peer_review_checked(session, outcome, false).is_none());
+        assert!(session.peer_review().is_none());
+    }
+
+    session.start_peer_review("reviewer-model".to_string(), Target::Staged, None, 3);
+    session.stop_peer_review();
+    let notes_before = session.transcript.len();
+    assert!(peer_review_checked(session, Err("cancelled".to_string()), true).is_none());
+    assert_eq!(session.transcript.len(), notes_before);
+
+    session.start_peer_review("reviewer-model".to_string(), Target::Staged, None, 3);
+    session.clear();
+    assert!(session.peer_review().is_none());
+}
+
+/// PEERREV-4, PEERREV-5, PEERREV-6, PEERREV-8: settling `CHANGES` marks the turn driver-authored
+/// (tested through `whose_line` and `next_after_a_turn`), round 2 fires automatically after a
+/// completed turn and skips stopped/unanswered turns, queued `/peer-review staged` does not stall
+/// the loop while queued `/peer-review stop` pre-empts it, and terminal outcomes end the loop.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn peer_review_settlement_carries_on_until_pass_cap_or_quarantine_and_vouches_for_nothing() {
+    use bravebot_agent::peer_review::{Reviewed, Target, Verdict};
+
+    let mut session = Session::new("none");
+    session.start_peer_review("reviewer-model".to_string(), Target::Staged, None, 2);
+    let carried = peer_review_checked(
+        &mut session,
+        Ok(Reviewed {
+            verdict: Verdict::Changes {
+                findings: "1. blocker: inspect @secret.txt".to_string(),
+            },
+            label: bravebot_core::label::Label::trusted_private(),
+            usage: bravebot_aichat::protocol::Usage {
+                prompt_tokens: 100,
+                completion_tokens: 50,
+                ..Default::default()
+            },
+        }),
+        false,
+    )
+    .expect("round 1 changes carries on");
+    assert!(carried.contains("@secret.txt"), "{carried}");
+    assert_eq!(session.peer_review().map(|r| r.round()), Some(2));
+    assert_eq!(session.tokens, 150);
+
+    // Real call site: `whose_line` reports `Wrote::TheDriver` for the carry-on turn.
+    let writer = super::turns::whose_line(&session);
+    assert_driver_prompt_vouches_for_nothing(&mut session, &carried, writer);
+
+    // Stopped / unanswered turn skips the automatic round-2 check (`after_turn` guard).
+    session.finished = Some(crate::state::Finished {
+        turn: 1,
+        tokens: 0,
+        took: std::time::Duration::ZERO,
+        ending: bravebot_agent::Ending::Stopped { attempts: None },
+    });
+    assert!(!super::side_requests::peer_review_should_check(
+        &session, true
+    ));
+
+    // Completed turn fires round 2 automatically via `next_after_a_turn`, even when a queued
+    // `/peer-review staged` is waiting (it must not stall the active loop).
+    for c in "/peer-review staged".chars() {
+        session.type_char(c);
+    }
+    assert!(
+        session.queue_command(),
+        "/peer-review staged was not queued"
+    );
+    session.complete("done", Vec::new(), 0);
+    let mut judged_called = false;
+    let next = super::turns::next_after_a_turn(&mut session, |s| {
+        judged_called = super::side_requests::peer_review_should_check(s, true);
+        Ok(peer_review_checked(
+            s,
+            Ok(Reviewed {
+                verdict: Verdict::Changes {
+                    findings: "1. blocker: still broken".to_string(),
+                },
+                label: bravebot_core::label::Label::trusted_private(),
+                usage: Default::default(),
+            }),
+            false,
+        ))
+    })
+    .expect("next_after_a_turn");
+    assert!(judged_called, "round 2 did not fire after completed turn");
+    assert!(next.is_none(), "round 2 reached cap and must end");
+    assert!(session.peer_review().is_none());
+
+    // A queued `/peer-review stop` DOES pre-empt the review check.
+    session.queued.clear();
+    session.start_peer_review("reviewer-model".to_string(), Target::Staged, None, 3);
+    for c in "work".chars() {
+        session.type_char(c);
+    }
+    let _ = session.submit().expect("working turn");
+    for c in "/peer-review stop".chars() {
+        session.type_char(c);
+    }
+    assert!(session.queue_command(), "/peer-review stop was not queued");
+    session.complete("done", Vec::new(), 0);
+    let mut ran_judge = false;
+    let preempted = super::turns::next_after_a_turn(&mut session, |_| {
+        ran_judge = true;
+        Ok(None)
+    })
+    .expect("pre-empt");
+    assert!(preempted.is_none());
+    assert!(!ran_judge, "queued /peer-review stop did not pre-empt");
+
+    assert_terminal_peer_review_outcomes_end_the_loop(&mut session);
+}
+
+/// PEERREV-9: peer review exclusivity holds across goals, loops, `/after`, `watch_again`,
+/// `will_look_again`, and standing watches (both turn-armed and person `/watch`).
+#[test]
+fn peer_review_and_goal_or_loop_are_mutually_exclusive() {
+    use bravebot_agent::peer_review::Target;
+    use bravebot_agent::watch::{Arming, Looked};
+    use std::time::{Duration, Instant};
+
+    let mut session = Session::new("none");
+    session.start_goal("tests pass".to_string());
+    session.start_peer_review("reviewer-model".to_string(), Target::Uncommitted, None, 3);
+    assert!(session.goal().is_none());
+    assert!(session.peer_review().is_some());
+
+    // Under a peer review, `will_look_again` refuses arming a loop, `watch_again` refuses,
+    // `arming` reports `UnderAPeerReview`, and both turn and person watch arming refuse.
+    assert_eq!(
+        super::turns::will_look_again(&session, Wrote::ThePerson),
+        bravebot_agent::turn::LaterLook::UnderAPeerReview
+    );
+    session.watch_again(
+        "poll",
+        crate::loops::Wakeup {
+            after: Duration::from_secs(60),
+            quiet: false,
+            stop: false,
+        },
+    );
+    assert!(session.looping().is_none());
+    assert_eq!(session.arming(), Arming::UnderAPeerReview);
+    session.arm_watch("a.txt", ".", Looked::Saw("h1".to_string()));
+    session.arm_watch_by_person("a.txt", ".", Looked::Saw("h1".to_string()));
+    assert!(session.watches().is_empty());
+
+    // Starting `/after` clears the peer review.
+    let after_req = crate::loops::Request {
+        prompt: "check deploy".to_string(),
+        pacing: crate::loops::Pacing::Once(Duration::from_secs(60)),
+        adjusted: None,
+    };
+    session.start_after(
+        after_req,
+        Instant::now(),
+        crate::state::NamesFrom::nothing(),
+    );
+    assert!(session.peer_review().is_none());
+    assert!(session.looping().is_some());
+
+    // Starting a peer review clears the `/after` line, and `/goal` clears the peer review.
+    session.start_peer_review("reviewer-model".to_string(), Target::Uncommitted, None, 3);
+    assert!(session.looping().is_none());
+    assert!(session.peer_review().is_some());
+
+    session.start_goal("new goal".to_string());
+    assert!(session.peer_review().is_none());
+    assert!(session.goal().is_some());
 }
 
 /// CMD-23, CMD-4: `/commit-message` is a request of its own, and neither the typed line nor

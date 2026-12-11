@@ -106,6 +106,9 @@ pub enum LaterLook {
     /// The person typed the line while this session works towards a goal. The goal sends the
     /// work back on its own, and a wait this turn asked for would be dropped.
     UnderAGoal,
+    /// The person typed the line while this session runs a peer review loop. The peer review
+    /// runs its next round on its own, and a wait this turn asked for would be dropped.
+    UnderAPeerReview,
     /// The person typed the line while this session holds a standing watch. The watch starts a
     /// turn when its file changes, and a wait this turn asked for would be dropped.
     UnderAWatch,
@@ -130,6 +133,8 @@ impl LaterLook {
             LaterLook::Nothing
         } else if line.loop_live {
             LaterLook::UnderALoop
+        } else if line.peer_review_live {
+            LaterLook::UnderAPeerReview
         } else {
             match line.goal {
                 GoalHeld::InForce => LaterLook::UnderAGoal,
@@ -165,6 +170,8 @@ pub struct AboutTheLine {
     pub sent_again_after_a_wait: bool,
     /// A loop is live in the session.
     pub loop_live: bool,
+    /// A peer review loop is live in the session.
+    pub peer_review_live: bool,
     /// What the session holds of a goal.
     pub goal: GoalHeld,
     /// A standing watch is live in the session.
