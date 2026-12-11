@@ -152,14 +152,12 @@ fn resolve_image_endpoint_with(
             )));
         }
     };
-    let url = provider
-        .images_generations_url_in(reading)
-        .map_err(|_| {
-            Box::new(Produced::problem(
-                "refused: the configured image model's provider names a host variable that is \
+    let url = provider.images_generations_url_in(reading).map_err(|_| {
+        Box::new(Produced::problem(
+            "refused: the configured image model's provider names a host variable that is \
                  unset or is not an http URL, so nothing was sent.",
-            )) as Box<Produced>
-        })?;
+        )) as Box<Produced>
+    })?;
     let host = bravebot_core::url::host_of(&url).unwrap_or_default();
     let auth_header = credential
         .as_ref()

@@ -1970,7 +1970,8 @@ mod tests {
         let provider = bravebot_config::provider::Provider::all(&root).remove(0);
         let config = config();
         let egress = Egress::new();
-        let mut client = AichatClient::new(&config, &egress).for_gateway(&provider, "a-model", None);
+        let mut client =
+            AichatClient::new(&config, &egress).for_gateway(&provider, "a-model", None);
         let error = client
             .prepare(&protocol::ChatRequest::new("a-model", vec![]))
             .expect_err("an unset host is a request");

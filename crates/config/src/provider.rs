@@ -750,7 +750,9 @@ pub(crate) fn embedded_substitution(value: &str) -> bool {
     if env_reference(value).is_some() || file_reference(value).is_some() {
         return false;
     }
-    ["{env:", "{file:"].iter().any(|opening| value.contains(opening))
+    ["{env:", "{file:"]
+        .iter()
+        .any(|opening| value.contains(opening))
 }
 
 /// A field whose value held a substitution inside a longer string.
@@ -790,10 +792,7 @@ pub(crate) fn profile_directory(
 ///
 /// `~user` is left as written. No profile variable leaves `~` in place, and the result is then not
 /// absolute.
-pub fn expand_file_reference(
-    path: &str,
-    lookup: impl Fn(&str) -> Option<String>,
-) -> String {
+pub fn expand_file_reference(path: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
     if path == "~" {
         return profile_directory(lookup)
             .map(|home| home.display().to_string())
@@ -5609,19 +5608,17 @@ mod tests {
         let with_home = |name: &str| (name == "HOME").then(|| home.display().to_string());
         let brace = |path: &str| {
             let api_key = format!("{{file:{path}}}");
-            one(
-                &serde_json::json!({"provider": {"gw": {"options": {
-                    "baseURL": "https://example.invalid/v1",
-                    "apiKey": api_key
-                }}}})
-                .to_string(),
-            )
+            one(&serde_json::json!({"provider": {"gw": {"options": {
+                "baseURL": "https://example.invalid/v1",
+                "apiKey": api_key
+            }}}})
+            .to_string())
         };
         // The braces stay on the block. Expansion happens when the credential is read, through the
         // lookup a request uses, so a profile directory named later is the one that is read.
         let expanded = brace("~/key.txt");
         assert_eq!(
-            token(&expanded.credential(&with_home)),
+            token(&expanded.credential(with_home)),
             Some("from-the-home-file")
         );
         let setting = gateway_with(&[], Some("~/key.txt"), None);
@@ -5630,10 +5627,7 @@ mod tests {
             Credential::KeyFileUnusable(KeyFileFault::NotAbsolute)
         ));
         for (written, provider) in [
-            (
-                "{file:~/absent.txt}",
-                brace("~/absent.txt"),
-            ),
+            ("{file:~/absent.txt}", brace("~/absent.txt")),
             ("{file:~other/key.txt}", brace("~other/key.txt")),
             ("{file:key.txt}", brace("key.txt")),
         ] {
@@ -5690,7 +5684,10 @@ mod tests {
                 .is_err()
         );
         let said = format!("{:?}", provider.endpoint(|_| Some("not-a-url".to_string())));
-        assert!(!said.contains("not-a-url") && !said.contains("GATEWAY_HOST"), "{said}");
+        assert!(
+            !said.contains("not-a-url") && !said.contains("GATEWAY_HOST"),
+            "{said}"
+        );
         assert!(provider.chat_completions_url_in(|_| None).is_err());
         assert!(provider.completion_url_in(|_| None).is_err());
         assert!(provider.images_generations_url_in(|_| None).is_err());
@@ -5716,7 +5713,10 @@ mod tests {
         let root: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(text).expect("json");
         let said = format!("{:?} {:?}", provider, Provider::value_faults(&root));
-        assert!(!said.contains("SECRET_TOKEN") && !said.contains("Bearer"), "{said}");
+        assert!(
+            !said.contains("SECRET_TOKEN") && !said.contains("Bearer"),
+            "{said}"
+        );
 
         let host = r#"{"provider": {"gone": {"options": {"baseURL": "https://{env:SECRET_HOST}/v1", "apiKey": "literal"}}}}"#;
         assert!(
@@ -5724,7 +5724,11 @@ mod tests {
             "a refused baseURL still named a host"
         );
         let faults = Provider::value_faults(&serde_json::from_str(host).expect("json"));
-        assert!(faults.iter().any(|(_, field, _)| *field == ValueField::BaseUrl));
+        assert!(
+            faults
+                .iter()
+                .any(|(_, field, _)| *field == ValueField::BaseUrl)
+        );
         assert!(!format!("{faults:?}").contains("SECRET_HOST"));
 
         let model = r#"{"provider": {"gw": {"options": {"baseURL": "https://example.invalid/v1"}, "models": {"gpt-{env:SECRET_MODEL}": {}}}}}"#;

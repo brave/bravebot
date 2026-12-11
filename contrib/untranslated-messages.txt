@@ -21,6 +21,7 @@ fr:ask-key-scroll
 fr:ask-more-question
 fr:ask-question-end
 fr:auth-status-gateway-key-file-unusable
+fr:backend-model-variable-unset
 fr:backend-no-gateway-key-file
 fr:btw-no-files-beside-a-turn
 fr:btw-nothing-sent-yet
@@ -85,6 +86,7 @@ fr:doctor-embeddings-unconfigured
 fr:doctor-ends-search-key
 fr:doctor-gateway-token-key-file
 fr:doctor-gateway-token-key-file-unusable
+fr:doctor-model-substitution
 fr:doctor-openshell
 fr:doctor-openshell-gateway
 fr:doctor-openshell-gateway-down
@@ -94,6 +96,7 @@ fr:doctor-openshell-servers
 fr:doctor-openshell-too-old
 fr:doctor-openshell-unsupported
 fr:doctor-openshell-version
+fr:doctor-provider-substitution
 fr:doctor-retrieval
 fr:doctor-retrieval-off
 fr:doctor-retrieval-off-from

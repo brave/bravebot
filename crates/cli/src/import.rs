@@ -2181,7 +2181,8 @@ mod tests {
         );
         let file = written(&scratch);
         assert!(
-            file.contains("keyFile") && file.contains(&secret.display().to_string().replace('\\', "\\\\")),
+            file.contains("keyFile")
+                && file.contains(&secret.display().to_string().replace('\\', "\\\\")),
             "{file}"
         );
         assert!(

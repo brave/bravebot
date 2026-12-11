@@ -1549,9 +1549,8 @@ mod tests {
         assert!(gateways[0].key_file.is_none());
         assert!(gateways[0].api_key.is_none());
         assert_eq!(gateways[0].base_url, "{env:GATEWAY_HOST}");
-        let host = |name: &str| {
-            (name == "GATEWAY_HOST").then(|| "https://gateway.example/v1".to_string())
-        };
+        let host =
+            |name: &str| (name == "GATEWAY_HOST").then(|| "https://gateway.example/v1".to_string());
         assert_eq!(
             gateways[0].endpoint(host).as_deref(),
             Ok("https://gateway.example/v1")

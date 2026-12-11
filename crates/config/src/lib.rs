@@ -7531,9 +7531,11 @@ mod tests {
         });
         assert_eq!(named, "gateway/chosen");
         assert_eq!(config.model_named_in("{env:CHOSEN_MODEL}", |_| None), "");
-        assert!(!config
-            .model_named_in("{env:CHOSEN_MODEL}", |_| None)
-            .contains('{'));
+        assert!(
+            !config
+                .model_named_in("{env:CHOSEN_MODEL}", |_| None)
+                .contains('{')
+        );
     }
 
     /// What a block with several models guarantees is that the word resolves to one of them, since

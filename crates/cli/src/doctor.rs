@@ -641,10 +641,7 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
         |(id, fault)| refused_provider_port(id, &fault.port),
     );
     if settings.model_fault() {
-        fact(
-            t!(doctor_settings_ignored),
-            t!(doctor_model_substitution).to_string(),
-        );
+        fact(t!(doctor_settings_ignored), t!(doctor_model_substitution));
     }
     // Every key of the table of keys a checkout may not name, from the table itself, so a row
     // added to it is reported without an edit here.
@@ -1760,10 +1757,7 @@ fn report_gateway(provider: &bravebot_config::provider::Provider) {
         fact(t!(doctor_settings_ignored), refused_header(name, *fault));
     }
     for field in &provider.value_faults {
-        fact(
-            t!(doctor_settings_ignored),
-            refused_provider_value(*field),
-        );
+        fact(t!(doctor_settings_ignored), refused_provider_value(*field));
     }
     if let Some(bedrock) = provider.bedrock.as_ref() {
         // A block naming no profile is on the one the `aws` it starts inherits, and asked about
@@ -5192,10 +5186,11 @@ mod tests {
         );
         let line = refused_provider_value(provider.value_faults[0]);
         assert!(line.contains("options.apiKey"), "{line}");
-        assert!(!line.contains("SECRET_TOKEN") && !line.contains("Bearer"), "{line}");
-        let settings = bravebot_config::Settings::parse(
-            r#"{"model": "gpt-{env:SECRET_MODEL}"}"#,
+        assert!(
+            !line.contains("SECRET_TOKEN") && !line.contains("Bearer"),
+            "{line}"
         );
+        let settings = bravebot_config::Settings::parse(r#"{"model": "gpt-{env:SECRET_MODEL}"}"#);
         assert!(settings.model_fault());
         assert!(settings.model().is_none());
         let model_line = t!(doctor_model_substitution);

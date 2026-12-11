@@ -431,9 +431,9 @@ impl BackendError {
             Self::GoogleAccount(_) => return Diagnosis::of(Category::Unauthorized).after(0),
             Self::Aichat(error) => match error {
                 // Callers handle cancellation separately; its fallback diagnosis stays internal.
-                ChatError::Encode(_)
-                | ChatError::Cancelled
-                | ChatError::UnresolvedHost => Category::Internal,
+                ChatError::Encode(_) | ChatError::Cancelled | ChatError::UnresolvedHost => {
+                    Category::Internal
+                }
                 ChatError::Account(failure) => category_of_account(failure),
                 ChatError::Decode { .. } | ChatError::NoContent => Category::Undecodable,
                 ChatError::Incomplete => Category::Incomplete,

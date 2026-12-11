@@ -540,7 +540,7 @@ pub enum Key {
     /// A key the source holds in plain text.
     Held(Secret),
     /// A `{file:path}` reference, stored as `options.keyFile` once the import writes it. The file is
-/// not read. A path that is not absolute after `~` expansion stays here and is declined.
+    /// not read. A path that is not absolute after `~` expansion stays here and is declined.
     File(String),
     /// A command the source runs to get the key, which is never run. The entry names the variable
     /// to export what it prints as.
@@ -1496,9 +1496,8 @@ fn gateway(
                     }
                 }
                 Some(Reference::File(path)) => {
-                    let expanded = provider::expand_file_reference(&path, |name| {
-                        std::env::var(name).ok()
-                    });
+                    let expanded =
+                        provider::expand_file_reference(&path, |name| std::env::var(name).ok());
                     key = Key::File(if std::path::Path::new(&expanded).is_absolute() {
                         expanded
                     } else {
@@ -2432,9 +2431,9 @@ mod tests {
         kept_ids.sort();
         assert_eq!(found_ids, kept_ids);
         assert!(
-            left(&found).iter().any(|(name, reason)| {
-                *name == "substituted" && *reason == Reason::NoEndpoint
-            }),
+            left(&found)
+                .iter()
+                .any(|(name, reason)| { *name == "substituted" && *reason == Reason::NoEndpoint }),
             "{:?}",
             left(&found)
         );
