@@ -18,7 +18,7 @@ Ways to sign in to a model service:
   1. brave    Brave's premium service, with a key typed here and kept by bravebot
   2. bedrock  An AWS account, for Amazon Bedrock
   3. import   A model service Claude Code, opencode, Ollama, LM Studio or llama-server has, imported into settings
-  4. gateway  A key for openrouter, openai, anthropic, google-vertex (Gemini on Google Vertex AI) or a gateway a provider block in settings names, typed here and kept by bravebot
+  4. gateway  A key for openrouter, openai, anthropic, deepseek, fireworks-ai, moonshotai, huggingface, zai, nebius, baseten, google-vertex (Gemini on Google Vertex AI) or a gateway a provider block in settings names, typed here and kept by bravebot
   5. chatgpt  A ChatGPT Plus or Pro account, signed in to in a browser
   6. xai      An xAI SuperGrok subscription, signed in to with a code entered on any device
   7. google   Google, for Gemini on Vertex AI, signed in to in a browser with an OAuth client of your own or with the Google Cloud CLI, and a project named here, with no API key kept by bravebot
@@ -217,9 +217,10 @@ there.
 
 ## Gateway
 
-`gateway` stores an API key for `openrouter`, `openai`, `anthropic` or `google-vertex` (Gemini on
+`gateway` stores an API key for `openrouter`, `openai`, `anthropic`, `deepseek`, `fireworks-ai`,
+`moonshotai`, `huggingface`, `zai`, `nebius`, `baseten` or `google-vertex` (Gemini on
 Google Vertex AI), which bravebot knows how to reach, or for a gateway a provider block names, such as an
-[OpenAI-compatible gateway](providers/openai-compatible.md). A key for one of the four needs no
+[OpenAI-compatible gateway](providers/openai-compatible.md). A key for one of those needs no
 block written first:
 
 ```
@@ -229,14 +230,23 @@ Services a key can be stored for:
   2. openrouter     openrouter.ai
   3. openai         api.openai.com
   4. anthropic      api.anthropic.com
-  5. google-vertex  aiplatform.googleapis.com (Gemini on Google Vertex AI)
+  5. deepseek       api.deepseek.com
+  6. fireworks-ai   api.fireworks.ai
+  7. moonshotai     api.moonshot.ai
+  8. huggingface    router.huggingface.co
+  9. zai            api.z.ai
+  10. nebius        api.tokenfactory.nebius.com
+  11. baseten       inference.baseten.co
+  12. google-vertex aiplatform.googleapis.com (Gemini on Google Vertex AI)
 Which one? Type its number or its id, or nothing to stop: 3
 
 Key for openai, sent to api.openai.com (not shown as you type):
 the key for openai is stored in /home/you/.bravebot/gateway-keys.json, and /home/you/.bravebot/settings.json names openai under provider now, so sessions started from now on send it to api.openai.com
 ```
 
-The list is the gateways your settings name, then each of `openrouter`, `openai` and `anthropic` that no
+The list is the gateways your settings name, then each known name (`openrouter`, `openai`,
+`anthropic`, `deepseek`, `fireworks-ai`, `moonshotai`, `huggingface`, `zai`, `nebius` and
+`baseten`) that no
 block names, then `google-vertex` where no block and no variable names it, each with the host its key
 is sent to. A block with the id of one of them is listed once, with its own host. Where the
 machine-level file names the gateways, only those are offered, since an entry written in your settings
@@ -250,7 +260,7 @@ has a key stored asks before replacing it.
 
 The key is kept in `~/.bravebot/gateway-keys.json`, readable only by your account, under the
 service's id. It holds no host, so a key goes only where the provider block with that id sends
-requests. For one of the three that no block names, the sign-in adds `"provider": {"openai": {}}`
+requests. For a known name that no block names, the sign-in adds `"provider": {"openai": {}}`
 to `~/.bravebot/settings.json` once the key is stored, so sessions send the key to the host built
 into bravebot. The file is rewritten whole, so its keys come out in order of name and its spacing is
 replaced. A file with a comment in it is refused before the key is asked for, and is never

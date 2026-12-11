@@ -136,9 +136,10 @@ read nowhere, because the person pointed the tool somewhere other than the defau
 profile directory reads nothing.
 
 **Exported keys.** The process environment is read for the variable [IMPORT-3](#IMPORT-3) names for
-each service whose endpoint is compiled in (`OPENROUTER_API_KEY`, `OPENAI_API_KEY` and
-`ANTHROPIC_API_KEY`), and for the variables that service's own tools read a host from
-(`OPENAI_BASE_URL`, `OPENAI_API_BASE` and `ANTHROPIC_BASE_URL`). Only whether one is set is read. The
+each id in the compiled endpoint table (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`,
+`ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `FIREWORKS_API_KEY`, `MOONSHOT_API_KEY`, `HF_TOKEN`,
+`ZHIPU_API_KEY`, `NEBIUS_API_KEY` and `BASETEN_API_KEY`), and for the variables that service's own
+tools read a host from (`OPENAI_BASE_URL`, `OPENAI_API_BASE` and `ANTHROPIC_BASE_URL`). Only whether one is set is read. The
 value is held as a secret for that check, cleared, and never kept, shown or written. A variable that
 is set and blank is not set. No file is opened for this source.
 
@@ -204,7 +205,7 @@ A proxy the environment names carries this request as it carries every other
 | opencode | a `provider` entry bravebot's own reading keeps, whose `npm` is absent, `@ai-sdk/openai-compatible`, `@openrouter/ai-sdk-provider` for `openrouter`, `@ai-sdk/amazon-bedrock` for `amazon-bedrock`, `@ai-sdk/google-vertex` for `google-vertex`, `@ai-sdk/anthropic` under any id but `amazon-bedrock` or `google-vertex` and with a `baseURL` of its own if the id already reaches somewhere without one, or `@ai-sdk/openai` for `openai` where it states no `baseURL` or OpenAI's | that entry under `provider`, holding only the fields bravebot reads: `name`, `npm` where the entry names `@ai-sdk/anthropic` under an id other than `anthropic`, `env`, `models`, `options.baseURL`, `options.region`, `options.profile`, `options.project`, `options.location`, and the credential as [IMPORT-6](#IMPORT-6) says |
 | opencode | an `auth.json` entry of `type: "api"` for an id whose endpoint is compiled in, with no config entry for that id | a `provider` entry for that id, with the credential as [IMPORT-6](#IMPORT-6) says |
 | opencode | a top-level `model` of the form `provider/model`, where the import writes that provider's entry | `model`, in the form that names the gateway; for `amazon-bedrock`, the model's own id, added to that entry's `models` |
-| Environment | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` exported and not blank, with none of that service's host variables exported ([IMPORT-2](#IMPORT-2)) | `provider.<id>`, at the endpoint compiled in: `{"env": ["<variable>"]}` |
+| Environment | the variable the compiled endpoint table names for an id (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `FIREWORKS_API_KEY`, `MOONSHOT_API_KEY`, `HF_TOKEN`, `ZHIPU_API_KEY`, `NEBIUS_API_KEY` or `BASETEN_API_KEY`) exported and not blank, with none of that service's host variables exported ([IMPORT-2](#IMPORT-2)) | `provider.<id>`, at the endpoint compiled in: `{"env": ["<variable>"]}` |
 | Ollama | a server answering [IMPORT-10](#IMPORT-10)'s request with a model it can serve | `provider.ollama`: `{"name": "Ollama (local)", "npm": "ollama-ai-provider-v2", "options": {"baseURL": "<address>/api"}}`, reached in Ollama's own protocol ([BACKEND-72](backends.md#BACKEND-72)), and `model: "ollama/<name>"` for the model [IMPORT-10](#IMPORT-10) chooses |
 | LM Studio | a server answering [IMPORT-12](#IMPORT-12)'s request with a language model trained for tool use | `provider.lmstudio`: `{"name": "LM Studio (local)", "options": {"baseURL": "<address>/v1"}}`, with `"contextWindow": <tokens>` added to `options` where [IMPORT-5](#IMPORT-5) says, and `model: "lmstudio/<key>"` for the model [IMPORT-12](#IMPORT-12) chooses |
 | llama-server | a server answering [IMPORT-12](#IMPORT-12)'s request with a listing it owns | `provider.llama-server`: `{"name": "llama-server (local)", "options": {"baseURL": "<address>/v1"}}`, and `model: "llama-server/<id>"` for the entry [IMPORT-12](#IMPORT-12) chooses |

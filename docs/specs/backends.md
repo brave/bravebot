@@ -171,6 +171,7 @@ list they read, and a model's own output never reaches it.
 
 **A name qualified with a service that has no block is served by none.** A name written
 `<id>/<name>` where `<id>` is one of the ids bravebot recognises (`openrouter`, `openai`, `anthropic`,
+`deepseek`, `fireworks-ai`, `moonshotai`, `huggingface`, `zai`, `nebius`, `baseten`,
 `ollama`, `lmstudio`, `llama-server`, `google-vertex`, the two Cloudflare ids and `amazon-bedrock`)
 and no `provider` entry has that id is not left to the aichat endpoint, because no configured service
 serves it. Every route that picks a model by name refuses it before a request is sent: the session's
@@ -795,7 +796,8 @@ layer's gateways ([BACKEND-38](#BACKEND-38)) take one as a person's own do.
 ([BACKEND-17](#BACKEND-17)) before any block names it, and then adds an entry that holds no field to
 the person's own settings file ([cli.md](cli.md)). The entry names the name and nothing else, so the
 key is sent to the host compiled in for it, as [BACKEND-17](#BACKEND-17) says that name is reached:
-as `authorization: Bearer` for `openrouter` and `openai`, and as `x-api-key` for `anthropic`. It
+as `authorization: Bearer` for every known name except `anthropic`, and as `x-api-key` for
+`anthropic`. It
 names no variable, so the variable that name's own service reads, such as `OPENAI_API_KEY` for
 `openai`, is not read: a variable is read only where a block names it. The sign-in offers no known
 name where the machine-level layer names the gateways, since a block recorded in the person's file
@@ -878,10 +880,18 @@ constant of the account ([CHATGPT-2](chatgpt-sign-in.md#CHATGPT-2)), and an entr
 an endpoint is a gateway like any other and keeps the name. No other entry takes it by listing a model
 whose name begins `chatgpt/` ([BACKEND-18](#BACKEND-18)).
 
-The set of known names is compiled in: `openrouter`, reached at `https://openrouter.ai/api/v1`,
-`openai`, reached at `https://api.openai.com/v1`, and `anthropic`, reached at
-`https://api.anthropic.com/v1` in the protocol [BACKEND-57](#BACKEND-57) states. Nothing is fetched to
-resolve one, and no service is asked what its own endpoint is.
+The set of known names is compiled in, in this order: `openrouter`, reached at
+`https://openrouter.ai/api/v1`; `openai`, reached at `https://api.openai.com/v1`; `anthropic`,
+reached at `https://api.anthropic.com/v1` in the protocol [BACKEND-57](#BACKEND-57) states;
+`deepseek`, reached at `https://api.deepseek.com`; `fireworks-ai`, reached at
+`https://api.fireworks.ai/inference/v1`; `moonshotai`, reached at `https://api.moonshot.ai/v1`;
+`huggingface`, reached at `https://router.huggingface.co/v1`; `zai`, reached at
+`https://api.z.ai/api/paas/v4`; `nebius`, reached at `https://api.tokenfactory.nebius.com/v1`;
+and `baseten`, reached at `https://inference.baseten.co/v1`. `openai` at its own host is reached in
+the Responses protocol, as this clause says below. `anthropic` is reached in the Messages
+protocol ([BACKEND-57](#BACKEND-57)). Every other known name speaks chat completions. Every known
+name but `anthropic` sends its key as `authorization: Bearer`, and `anthropic` sends it as
+`x-api-key`. Nothing is fetched to resolve one, and no service is asked what its own endpoint is.
 
 An entry that states no endpoint and is no known name configures no service, and so does not count as
 a block for [BACKEND-3](#BACKEND-3): a model written for its id (`ollama: {}` with `ollama/x`) is refused
@@ -941,6 +951,7 @@ what keeps a known name usable against a proxy or a private deployment.
 `verified-by: bravebot_config::provider::the_known_ids_are_the_ids_an_endpoint_is_compiled_in_for_and_no_other`
 `verified-by: bravebot_config::provider::a_known_id_asked_for_alone_is_read_as_an_entry_that_names_nothing`
 `verified-by: bravebot_config::provider::an_id_with_no_row_in_the_table_is_not_a_known_provider`
+`verified-by: bravebot_config::provider::each_known_id_resolves_to_its_endpoint_and_variable_and_a_stated_base_url_wins`
 `verified-by: bravebot_config::provider::a_stated_endpoint_beats_the_one_compiled_in`
 `verified-by: bravebot_config::provider::an_openai_entry_is_reached_at_openais_host_like_any_other_gateway`
 `verified-by: bravebot_config::provider::an_openai_entry_is_reached_in_the_responses_protocol_at_openais_own_api_only`

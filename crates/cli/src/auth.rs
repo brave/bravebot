@@ -2498,7 +2498,7 @@ mod golden {
         "gateway local: signed in: none needed (the block names none)",
         "gateway openrouter: signed in: found (never printed)",
         "gateway work: unusable: the file of gateway keys cannot be read",
-        "refused Argument: that is not the id of a gateway a key can be stored for; they are local, openrouter, work, openai, anthropic, google-vertex",
+        "refused Argument: that is not the id of a gateway a key can be stored for; they are local, openrouter, work, openai, anthropic, deepseek, fireworks-ai, moonshotai, huggingface, zai, nebius, baseten, google-vertex",
         "gateway work: not signed in: none found (set a variable its `env` names, or run bravebot auth login gateway work)",
         "gateway corp: signed in: none needed (the block names none)",
         "gateway corp: signed in: none needed (the block names none)",
