@@ -595,11 +595,9 @@ fn keep_window(model: &str, advertised: Option<u64>) {
     let Some(home) = bravebot_agent::home::writable() else {
         return;
     };
-    let _ = bravebot_agent::model_windows::Store::new(&home).keep(
-        model,
-        window,
-        std::time::SystemTime::now(),
-    );
+    bravebot_agent::model_windows::Store::new(&home)
+        .keep(model, window, std::time::SystemTime::now())
+        .ok();
 }
 
 /// Adopt the budget asked for by [`ask_for_the_budget_of_the_model_in_force`], if its answer has

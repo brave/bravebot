@@ -180,7 +180,7 @@ mod tests {
     fn scratch(name: &str) -> PathBuf {
         let directory =
             crate::testutil::scratch_dir(&format!("model-windows-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::remove_dir_all(&directory).ok();
         directory
     }
 
@@ -190,6 +190,7 @@ mod tests {
     /// The fault this rejects: an entry read for every model once any is kept, or a window kept
     /// and never read back, which spends the default budget every session regardless.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_window_kept_by_one_session_is_read_by_the_next_for_that_model_only() {
         let home = scratch("read-back");
         assert_eq!(Store::new(&home).window(MODEL, at(1_000)), None);
@@ -210,6 +211,7 @@ mod tests {
     /// The faults this rejects: no expiry, which uses a window forever, and a bound off by one,
     /// which keeps a window a period old.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_window_is_believed_for_thirty_days_and_not_after() {
         let home = scratch("period");
         let found = 5_000_000;
@@ -229,6 +231,7 @@ mod tests {
     /// back for a day does not lose the window and a stamp far ahead, from a wrong clock or a
     /// file edited by hand, does not pin it for good.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_stamp_in_the_future_is_believed_for_the_period_and_no_longer() {
         let home = scratch("future");
         std::fs::create_dir_all(&home).expect("directory");
@@ -257,6 +260,7 @@ mod tests {
 
     /// BACKEND-64: a window of zero is not kept, since it states nothing (BACKEND-14).
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_window_of_zero_is_not_kept() {
         let home = scratch("zero");
         Store::new(&home).keep(MODEL, 0, at(1_000)).expect("kept");
@@ -270,13 +274,15 @@ mod tests {
     /// BACKEND-64: a file that cannot be read as this record holds nothing, and the next finding
     /// replaces it. A session is never failed by the file.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn a_file_that_is_not_this_record_holds_nothing_and_is_replaced_by_the_next_finding() {
         let home = scratch("unreadable");
         std::fs::create_dir_all(&home).expect("directory");
         let file = home.join(FILE);
         let too_large = format!(
             r#"{{"windows":{{"{MODEL}":{{"window":131072,"found":1000}}}},"padding":"{}"}}"#,
-            "x".repeat(LARGEST_FILE as usize)
+            "x".repeat(usize::try_from(LARGEST_FILE).unwrap_or(usize::MAX))
         );
 
         for (what, text) in [
@@ -314,6 +320,7 @@ mod tests {
     /// BACKEND-64: the file names at most sixty-four models, dropping the oldest, and a write
     /// drops the entries no longer believed.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_file_keeps_the_newest_sixty_four_models_and_none_that_expired() {
         let home = scratch("bounded");
         let store = Store::new(&home);
@@ -348,6 +355,7 @@ mod tests {
     /// BACKEND-64: the file holds only the three documented fields, a model name as the key, the
     /// window, and the time it was found. Nothing else a service sent.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_file_holds_only_the_documented_fields() {
         let home = scratch("shape");
         Store::new(&home)
