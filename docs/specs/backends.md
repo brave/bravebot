@@ -4818,15 +4818,16 @@ A model the block lists may name its own `npm` too, which outranks the entry's f
 alone ([BACKEND-61](#BACKEND-61)). Naming the Anthropic SDK there moves only that model to
 Messages, under the same rule as the entry's own naming it above: a known id, or a Cloudflare one,
 moves only where that model's entry states a `baseURL`, since the compiled address is not
-Messages's and the model names no address of its own there; an id of someone's choosing has none to
-move to either way. An `anthropic` entry's model naming another SDK moves off Messages only where
-the entry states a `baseURL`, for the reason the entry's own doing so needs one
-([BACKEND-17](#BACKEND-17)): the compiled address speaks Messages alone. Where a model's own `npm`
-would move it to a protocol its entry has no address for, that model is reached in the entry's
-protocol instead. The request such a model carries is signed and headed by its own protocol, not
-the entry's: `x-api-key` and `anthropic-version` go on a model's request there whether or not the
-entry's own protocol is Messages, and a block naming either as a header of its own is refused the
-same way once one of its listed models reaches Messages ([BACKEND-60](#BACKEND-60)).
+Messages's and the model names no address of its own there. An id of someone's choosing has no
+entry without a `baseURL` to begin with, so it moves there the same way, always. An `anthropic`
+entry's model naming another SDK moves off Messages only where the entry states a `baseURL`, for
+the reason the entry's own doing so needs one ([BACKEND-17](#BACKEND-17)): the compiled address
+speaks Messages alone. Where a model's own `npm` would move it to a protocol its entry has no
+address for, that model is reached in the entry's protocol instead. The request such a model
+carries is signed and headed by its own protocol, not the entry's: `x-api-key` and
+`anthropic-version` go on a model's request there whether or not the entry's own protocol is
+Messages, and a block naming either as a header of its own is refused the same way once one of its
+listed models reaches Messages ([BACKEND-60](#BACKEND-60)).
 
 The conversation is restated as turns of blocks by the function a Bedrock request uses as well: the
 system prompt is a top-level list, a tool result is a block on a user turn, turns of one role are
@@ -5205,6 +5206,7 @@ credential into wherever the output goes.
 `verified-by: bravebot_config::provider::the_header_a_credential_goes_in_is_refused_only_where_one_is_named`
 `verified-by: bravebot_config::provider::a_vertex_block_refuses_the_header_its_key_goes_in`
 `verified-by: bravebot_config::provider::an_anthropic_block_refuses_the_header_its_key_goes_in`
+`verified-by: bravebot_config::provider::an_anthropic_block_also_refuses_a_header_a_listed_models_own_protocol_fixes`
 `verified-by: bravebot_config::provider::an_anthropic_block_refuses_the_version_header_the_api_requires`
 `verified-by: bravebot_config::provider::a_header_value_naming_a_variable_is_resolved_at_the_point_of_use`
 `verified-by: bravebot_config::provider::a_reference_inside_a_longer_header_value_is_refused`

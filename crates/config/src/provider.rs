@@ -6164,6 +6164,39 @@ mod tests {
         );
     }
 
+    /// BACKEND-60, BACKEND-61: the reverse of the test above, a model of the same block overridden
+    /// off Messages to chat completions. That model's own request signs in `authorization`, so a
+    /// block naming it as a header of its own is refused beside `x-api-key`, not sent as the test
+    /// above sends it where no listed model moves off the entry's own protocol.
+    #[test]
+    fn an_anthropic_block_also_refuses_a_header_a_listed_models_own_protocol_fixes() {
+        let provider = one(r#"{"provider": {"anthropic": {
+                "env": ["ANTHROPIC_API_KEY"],
+                "options": {
+                    "baseURL": "https://example.invalid/v1",
+                    "headers": {"x-api-key": "another", "authorization": "Bearer another"}
+                },
+                "models": {"compatible": {"npm": "@ai-sdk/openai-compatible"}}
+            }}}"#);
+        assert!(
+            provider.request_headers(|_| None).is_empty(),
+            "a header the entry's own or a listed model's own protocol fixes was sent configured"
+        );
+        let mut refused: Vec<&str> = provider
+            .headers_refused
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        refused.sort_unstable();
+        assert_eq!(refused, ["authorization", "x-api-key"]);
+        assert!(
+            provider
+                .headers_refused
+                .iter()
+                .all(|(_, fault)| *fault == HeaderFault::Reserved)
+        );
+    }
+
     /// `Provider::fixed_headers` attaches `anthropic-version` to every Messages request before a
     /// configured header is, whatever the block names: a second value under that name would go
     /// out beside the first rather than in place of it, since `Request::header` appends.
