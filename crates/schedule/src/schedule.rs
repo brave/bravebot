@@ -2416,9 +2416,12 @@ mod tests {
         }
     }
 
-    /// The variable that names the entry is on the child's command and not on this process, so
-    /// a session that runs `run-now` never holds it. Rejects `std::env::set_var` before the start,
-    /// and a run that does not carry it.
+    /// The firing and quiet variables are set on the child's command and not on this process, so a
+    /// session that runs `run-now` never holds them. Non-quiet entries must explicitly strip
+    /// `QUIET_VARIABLE` so an inherited value cannot silence a non-quiet run, while `--quiet`
+    /// entries must pass `QUIET_VARIABLE=1` so the child evaluates `[SILENT]` (SCHEDULE-9).
+    /// Rejects `std::env::set_var` before the start, omitting either variable, or failing to
+    /// remove `QUIET_VARIABLE` on a non-quiet entry.
     #[test]
     fn the_firing_variable_is_set_on_the_child_only() {
         let entry = Entry {
@@ -2444,9 +2447,37 @@ mod tests {
                 Some(std::ffi::OsStr::new("7"))
             )]
         );
+        let quiet_non_quiet: Vec<_> = command
+            .get_envs()
+            .filter(|(name, _)| *name == std::ffi::OsStr::new(QUIET_VARIABLE))
+            .collect();
+        assert_eq!(
+            quiet_non_quiet,
+            vec![(std::ffi::OsStr::new(QUIET_VARIABLE), None)]
+        );
+        let quiet_entry = Entry {
+            quiet: true,
+            ..entry
+        };
+        let quiet_command = run_command(&quiet_entry, "7", &me);
+        let quiet_set: Vec<_> = quiet_command
+            .get_envs()
+            .filter(|(name, _)| *name == std::ffi::OsStr::new(QUIET_VARIABLE))
+            .collect();
+        assert_eq!(
+            quiet_set,
+            vec![(
+                std::ffi::OsStr::new(QUIET_VARIABLE),
+                Some(std::ffi::OsStr::new("1"))
+            )]
+        );
         assert!(
             std::env::var_os(FIRING_VARIABLE).is_none(),
             "this process holds the variable"
+        );
+        assert!(
+            std::env::var_os(QUIET_VARIABLE).is_none(),
+            "this process holds the quiet variable"
         );
     }
 
@@ -3998,8 +4029,10 @@ mod tests {
         assert_eq!(runs[0].outcome, RunOutcome::Failed);
     }
 
-    /// SCHEDULE-10: each entry keeps at most the newest 20 non-skipped outcome records, and reads
-    /// three-field lines without outcome or duration.
+    /// SCHEDULE-10: an unbounded history file grows without limit on frequent schedules, while
+    /// dropping three-field lines on upgrade would erase pre-upgrade runs and hide an existing
+    /// failure streak. Rejects retaining more than `MAX_HISTORY` non-skipped runs or misreading
+    /// legacy `<when> <status> <session>` lines.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn outcome_history_is_bounded_to_twenty_runs_and_reads_legacy_lines() {
@@ -4267,9 +4300,10 @@ mod tests {
         assert_eq!(runs.len(), 12, "concurrent writers lost records: {runs:?}");
     }
 
-    /// SCHEDULE-11: three consecutive non-skipped failures or refusals escalate the schedule's
-    /// standing to `failing`, skipped runs do not interrupt or count toward the streak, and a
-    /// subsequent `reported` or `quiet` run clears the failing standing immediately.
+    /// SCHEDULE-11: letting a transient overlap skip reset the failure counter would hide a
+    /// broken schedule behind healthy standing, while failing to clear the streak on a `reported`
+    /// or `quiet` run would leave a recovered job flagged as failing. Also holds that `list`
+    /// surfaces the quiet mark and failing standing while keeping paused entries labeled paused.
     #[test]
     fn three_consecutive_non_skipped_failures_escalate_and_a_success_clears_it() {
         let rec = |when: u64, outcome: RunOutcome| HistoryRecord {
@@ -4342,8 +4376,10 @@ mod tests {
         }
     }
 
-    /// SCHEDULE-10, SCHEDULE-11: the structured listing returns entries with their standing,
-    /// pending question, and newest-first outcome history from the shared store.
+    /// SCHEDULE-10, SCHEDULE-11, SCHEDULE-12: returning `recent` oldest-first would make the
+    /// desktop window render stale outcome pills at the front of the row, and dropping health,
+    /// quiet or pending state from `list_entries_in` would leave Settings out of sync with the
+    /// shared store.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn list_entries_returns_structured_entries_with_health_and_recent_outcomes() {

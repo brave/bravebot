@@ -51,7 +51,7 @@ const MODE_LABEL: Record<ScheduleMode, string> = {
 export function Schedules(): React.JSX.Element {
   const [list, setList] = useState<ScheduleList | null>(null)
   const [problem, setProblem] = useState('')
-  const [status, setStatus] = useState<{ tone: 'success' | 'info' | 'error'; text: string } | null>(null)
+  const [status, setStatus] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
   const [loading, setLoading] = useState(false)
   const [mutating, setMutating] = useState(false)
   // Entry id -> Unix seconds when `runNow` started it, so a refresh clears only runs whose new
@@ -69,8 +69,6 @@ export function Schedules(): React.JSX.Element {
   // can never leave controls stuck disabled.
   const loadingCount = useRef(0)
   const mutatingCount = useRef(0)
-  // Entries whose `schedule.finished` arrived before `schedule.run` resolved (matching `Plugins.tsx`).
-  const ended = useRef(new Set<string>())
 
   const fetchList = useCallback(async (clearProblem = true) => {
     const seq = ++fetchSeq.current
@@ -115,7 +113,6 @@ export function Schedules(): React.JSX.Element {
       if (!alive.current || message.event !== 'schedule.finished') return
       const finished = parseScheduleFinished(message.data)
       if (!finished) return
-      ended.current.add(finished.id)
       setRunningSince((old) => {
         if (!old.has(finished.id)) return old
         const next = new Map(old)
@@ -158,15 +155,12 @@ export function Schedules(): React.JSX.Element {
   }
 
   const runNow = async (entry: ScheduleEntry) => {
-    ended.current.delete(entry.id)
     setProblem('')
     setStatus(null)
     const startedAt = Math.floor(Date.now() / 1000)
     setRunningSince((old) => new Map(old).set(entry.id, startedAt))
     try {
       await call<unknown>('schedule.run', { id: entry.id })
-      if (!alive.current || ended.current.has(entry.id)) return
-      setStatus({ tone: 'info', text: `Started schedule ${entry.id}. Outcomes update when the run ends.` })
     } catch (error) {
       if (!alive.current) return
       setRunningSince((old) => {

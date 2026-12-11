@@ -313,7 +313,8 @@ never read by the driver.
 
 `schedule add --quiet` stores `quiet=true` in the entry. Entries without a `quiet=` key read as
 `false` and deliver under [SCHEDULE-7](#SCHEDULE-7). A repeated `--quiet` flag is refused, and a
-stored `quiet=` value other than `true` or `false` makes the entry unreadable. When a `--quiet`
+stored `quiet=` value other than `true` or `false` makes the entry unreadable. `schedule list`
+marks a `--quiet` entry's row as `quiet` before its destination. When a `--quiet`
 entry fires, its one-shot `-p` prompt tells the planner to reply with `[SILENT]` if nothing is worth
 reporting, and `run-now` sets `BRAVEBOT_SCHEDULE_QUIET=1` alongside `BRAVEBOT_SCHEDULE_ENTRY` on the
 child's environment (not as a command-line flag, keeping [SCHEDULE-6](#SCHEDULE-6)); non-quiet
