@@ -5370,7 +5370,7 @@ fn dropped_paths_on(
     let mut paths = Vec::new();
     for named in entries.iter().filter_map(Value::as_str) {
         // Before the file system is asked anything: on Windows `is_dir` on a share connects to its host.
-        if crate::attached::names_a_network_path(named) {
+        if bravebot_filetype::network_path::is_network_path(named) {
             return Err(Failure::bad_request(format!(
                 "{named} is a network path, and dropping one is refused"
             )));

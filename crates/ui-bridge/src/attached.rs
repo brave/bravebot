@@ -10,6 +10,7 @@ use base64::Engine;
 use bravebot_agent::turn::{MAX_PASTED_IMAGE_BYTES, PASTED_IMAGE_MEDIA, PastedImage};
 use bravebot_agent::workspace::{MAX_SCALABLE_PICTURE_BYTES, dropped_size_limit};
 use bravebot_filetype::by_name::{Kind, kind_of, media_for};
+use bravebot_filetype::network_path::is_network_path;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -237,14 +238,6 @@ pub fn dropped(request: &Request) -> Result<Vec<(String, &'static str)>, Failure
         .collect()
 }
 
-/// Whether `named` spells a network path, which is refused before the file system is asked
-/// anything about it. The policy is [`bravebot_sandbox::rules::names_a_network_path`], the one
-/// `request_path` also judges by; this takes the text the bridge's readers hold and leaves each
-/// caller's refusal to the caller.
-pub(crate) fn names_a_network_path(named: &str) -> bool {
-    bravebot_sandbox::rules::names_a_network_path(Path::new(named))
-}
-
 /// The questions a dropped name is asked of the file system. Every one can make Windows connect to
 /// the host of a network path, so the sinks ask them through this trait, which a test replaces
 /// with one that records the questions.
@@ -302,7 +295,8 @@ fn dropped_attachment(named: &str) -> Result<&'static str, Failure> {
 }
 
 fn dropped_attachment_on(disk: &impl FileSystem, named: &str) -> Result<&'static str, Failure> {
-    if names_a_network_path(named) {
+    // Before the file system is asked anything: on Windows `is_dir` on a share connects to its host.
+    if is_network_path(named) {
         return Err(Failure::bad_request(format!(
             "{named} is a network path, and dropping one is refused"
         )));
@@ -503,20 +497,30 @@ mod tests {
         }
     }
 
-    /// Rejects an adapter that does not judge by the sandbox's function: the spellings of a share
-    /// and of the verbatim drive are in `bravebot_sandbox::rules`, and one of each is checked here
-    /// to show the bridge's readers reach it.
+    /// Rejects a bridge reader that does not judge by `bravebot_filetype::network_path::is_network_path`:
+    /// the spellings of a share and of the verbatim drive are tested there, and the ones checked
+    /// here show the dropped-file checks reach it.
     #[test]
-    fn a_name_is_a_network_path_as_the_sandbox_judges_it() {
+    fn a_name_is_a_network_path_as_the_shared_function_judges_it() {
         for named in [
             "//host/share/x",
             r"\\?\UNC\host\share",
             r"\??\UNC\host\share",
         ] {
-            assert!(names_a_network_path(named), "{named}");
+            assert!(is_network_path(named), "{named}");
         }
-        for named in ["/home/me/a.png", r"C:\work\a.png", r"\\?\C:\work\a.png"] {
-            assert!(!names_a_network_path(named), "{named}");
+        for named in [
+            "/home/me/a.png",
+            "/home//me/a.png",
+            r"C:\work\a.png",
+            r"C:/work/a.png",
+            r"\work\a.png",
+            r"\\?\C:\work\a.png",
+            r"\??\C:\work\a.png",
+            "a.png",
+            "",
+        ] {
+            assert!(!is_network_path(named), "{named}");
         }
     }
 

@@ -338,7 +338,9 @@ a list of strings is refused too.
 A path that starts with two separators, each `\` or `/`, is a network path on Windows (`\\host\share`,
 `//host/share`, `\\?\UNC\host\share`, `\\.\pipe\x`, `\??\UNC\host\share`), and asking the file
 system about it connects to the host the path names. It is refused from its text, on every host and
-before `is_dir`, `is_file` or `metadata` is called, in `dropped` and in `attachments`. The verbatim
+before `is_dir`, `is_file` or `metadata` is called, in `dropped` and in `attachments`, by the one
+function every refusal of a network path shares
+([`is_network_path`](../../crates/filetype/src/network_path.rs), [TRUST-18](trust-map.md#TRUST-18)). The verbatim
 form of a drive (`\\?\C:\work`) is a drive path like `C:\work` and is not refused for that; the text
 does not say whether the letter is a local disk or a mapped share. An ACP `resource_link` whose
 decoded path is one (`file:////host/share/x`, `file:///%2F%2Fhost/share/x`)
