@@ -613,6 +613,15 @@ impl Workspace {
         relative: &str,
         home: Option<&Path>,
     ) -> Result<PathBuf, WorkspaceError> {
+        // Before `spelled`, which asks the file system about a name that climbs, and before
+        // anything else does: Windows connects to the host a network path names when it is asked
+        // about it, so the name is refused from its text alone.
+        if bravebot_filetype::network_path::is_network_path(relative) {
+            return Err(WorkspaceError::Escapes {
+                path: relative.to_string(),
+                remedy: Remedy::Nothing,
+            });
+        }
         let expanded = self
             .spelled(relative, home)
             .map_err(|reason| WorkspaceError::Invalid {
