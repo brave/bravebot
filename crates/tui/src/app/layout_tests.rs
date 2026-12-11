@@ -149,7 +149,11 @@ fn cell_of(buffer: &Buffer, needle: &str) -> (u16, u16) {
             .map(|column| buffer[(column, row)].symbol())
             .collect();
         if let Some(at) = line.find(needle) {
-            return (row, line[..at].chars().count() as u16);
+            let column = line
+                .char_indices()
+                .position(|(index, _)| index == at)
+                .expect("the match begins on a character");
+            return (row, u16::try_from(column).expect("a column fits in a cell"));
         }
     }
     panic!("{needle} was not drawn:\n{}", screen_text(buffer));
