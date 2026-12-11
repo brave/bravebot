@@ -449,7 +449,8 @@ impl Workspace {
     ///
     /// The link count says how many names the file has. The names are found by walking the open
     /// directories for the same device and inode, as [`Workspace::hard_links`] does, and the set
-    /// is complete where as many were found as the link count says and the walk did not stop. A
+    /// is complete where as many different names were found as the link count says and the walk did
+    /// not stop. A name met under more than one open directory is one name. A
     /// file with a link in a directory that is not open, or one that the walk could not finish
     /// looking for, is not complete, and the caller does not read that as "no other name". A name
     /// found that is not UTF-8 is left out and the set is not complete, since no rule can be
@@ -481,6 +482,11 @@ impl Workspace {
             }
             Some(())
         });
+        // An open directory can hold the working directory or lie inside another, and the walk
+        // meets a file under each. The paths are canonical, so a file met twice has one path, and
+        // it is one name of the file.
+        names.sort();
+        names.dedup();
         let counted = u64::try_from(names.len()).ok() == Some(found.nlink());
         LinkedNames {
             all_found: walked.is_some() && spellable && counted,

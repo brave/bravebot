@@ -1932,6 +1932,49 @@ fn a_redirection_reading_from_a_file_whose_every_name_is_found_and_allowed_still
     }
 }
 
+/// CMDLINE-5: a `<` source with two names, both found and allowed, runs where the open directories
+/// overlap, so that the walk meets a file under more than one of them. The working directory is
+/// held by a directory added above it, and a directory is added inside another added one; the
+/// names are in the overlap in both. Each name is one name however many open directories reach it,
+/// so the count of names found is the file's link count. The regression it rejects is a name
+/// counted once for each directory that reaches it, which leaves the set looking incomplete and
+/// refuses a source whose names are all found and allowed.
+#[cfg(unix)]
+#[test]
+fn a_redirection_source_whose_names_lie_under_overlapping_open_directories_still_runs() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-overlapping-directories");
+    let _held = scripted_filesystem::hold(fixture.lists());
+    std::fs::hard_link(
+        fixture.project.join("in.txt"),
+        fixture.project.join("again.txt"),
+    )
+    .unwrap();
+    // The directory above the working directory, which holds it and the home directory.
+    let above = fixture.project.parent().unwrap().to_owned();
+    let inner = above.join("shared").join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(inner.join("one.txt"), "plain one").unwrap();
+    std::fs::hard_link(inner.join("one.txt"), inner.join("two.txt")).unwrap();
+    let mut workspace = Workspace::new(&fixture.project).unwrap();
+    for directory in [&above, &above.join("shared"), &inner] {
+        workspace.add_directory(utf8(directory)).unwrap();
+    }
+    for mode in [Bypass, Ask] {
+        for (source, bytes) in [
+            (one_word(&fixture.project.join("again.txt")), "plain input"),
+            (one_word(&fixture.project.join("in.txt")), "plain input"),
+            (one_word(&inner.join("two.txt")), "plain one"),
+            (one_word(&inner.join("one.txt")), "plain one"),
+        ] {
+            let arguments = json!({ "command": format!("cat < {source} > copied") });
+            let (said, ran, copied) = fixture.run_as(&workspace, mode, &arguments, |_| {});
+            assert!(ran, "{mode:?}: {source}: {said}");
+            assert_eq!(copied.as_deref(), Some(bytes), "{mode:?}: {source}: {said}");
+        }
+    }
+}
+
 /// CMDLINE-5: where the names of a `<` source cannot all be found, a source is refused if a rule
 /// could be about one of the names that were not found, and runs if none could. Two cases of an
 /// incomplete set are run: the walk stops at the search cap, and the other name is a file outside
@@ -2473,10 +2516,10 @@ fn a_redirection_source_on_this_machines_own_share_of_a_drive_is_refused() {
 /// the other file as well, which is the cost of an entry that names one path and a source the
 /// volume may open as it. The control file is not refused. The names are asked about whether or
 /// not the volume holds the two apart, and twice: as files that exist and as names nothing is at.
-/// The first part passed with the comparison that folds canonical decomposition only when it was
-/// tried on macOS, so it is a pin there. The names nothing is at keep the spelling typed on every
-/// volume, so the second part is the regression test. Rejects a `denies` that folds canonical
-/// decomposition only.
+/// On APFS the existing-file part also passes with a `denies` that folds canonical decomposition
+/// only, so it is a pin there. The names nothing is at keep the spelling typed on every volume, so
+/// the not-made part fails on every volume without the case fold. Rejects a `denies` that folds
+/// canonical decomposition only.
 #[cfg(unix)]
 #[test]
 fn a_redirection_source_is_refused_under_the_other_spelling_of_a_letter_whose_case_is_two_letters()
@@ -2648,6 +2691,61 @@ fn a_source_whose_name_is_not_text_is_not_judged_as_its_lossy_lookalike() {
         judged(&invalid),
         None,
         "the name that is not text was refused for the entry that spells its lookalike"
+    );
+}
+
+/// CMDLINE-5, PATH-001, PATH-003: a `<` source that has another name that is not text is refused as
+/// a file with a name that was not found, and not as the file its lossy lookalike names. A harmless
+/// file is hard-linked as `caf` and the byte 0xE9, a separate harmless file stands beside it named
+/// `caf` and U+FFFD, and the person's `denyRead` covers the second (an entry is text, so it can spell
+/// only the second). A read of the linked file by its other name is refused with the reason that a
+/// name was not found, and the reason is not the deny list. With no `denyRead` entry and no
+/// profile no rule could be about the missing name, so the same read runs. The regression it
+/// rejects is a name that is not text kept as its lossy rendering, which matches the entry of the
+/// lookalike and refuses the file for a rule about another file, or one dropped and the set read as
+/// complete. Linux only, because other hosts refuse the bytes in a file name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_source_with_another_name_that_is_not_text_is_refused_as_having_an_unfound_name() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixture = HomeWithSecrets::new("run-read-not-text-link");
+    let vendor = fixture.project.join("vendor");
+    std::fs::create_dir_all(&vendor).unwrap();
+    let source = vendor.join("source.txt");
+    let linked = vendor.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    let lookalike = vendor.join("caf\u{fffd}");
+    std::fs::write(&source, "plain bytes").unwrap();
+    std::fs::hard_link(&source, &linked).unwrap();
+    std::fs::write(&lookalike, "plain text").unwrap();
+    let workspace = Workspace::new(&fixture.project).unwrap();
+    let judged = |profile: Option<&'static std::path::Path>| {
+        with_tools(&workspace, |tools| {
+            tools.profile = profile;
+            refused_source(tools, &source)
+        })
+    };
+
+    let held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists {
+        deny_read: vec![bravebot_sandbox::rules::Entry {
+            path: utf8(&lookalike).to_owned(),
+            by: None,
+            pinned: false,
+            from_a_checkout: false,
+        }],
+        ..bravebot_sandbox::rules::Lists::default()
+    });
+    let why = judged(Some(fixture.home));
+    assert!(
+        why.is_some_and(|why| why.contains("other names") && !why.contains("deny list")),
+        "the file with a name that is not text was not refused as having an unfound name: {why:?}"
+    );
+    drop(held);
+
+    let _without_entries = scripted_filesystem::hold(bravebot_sandbox::rules::Lists::default());
+    assert_eq!(
+        judged(None),
+        None,
+        "the control: no entry and no profile, so no rule could be about the name"
     );
 }
 
