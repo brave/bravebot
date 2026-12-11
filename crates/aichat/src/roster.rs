@@ -441,9 +441,7 @@ mod tests {
     #[test]
     fn an_unresolved_host_is_not_asked_for_its_models() {
         let (url, received) = a_server_that_records(listing(&["fine"]));
-        let config = configured(&format!(
-            r#"{{"gw": {{"options": {{"baseURL": "{{env:GATEWAY_HOST_UNSET}}"}}}}}}"#
-        ));
+        let config = configured(r#"{"gw": {"options": {"baseURL": "{env:GATEWAY_HOST_UNSET}"}}}"#);
         let (roster, ()) = ask(&config, everything(), &|| NullSink, || ());
         let said = format!("{roster:?}");
         assert!(
