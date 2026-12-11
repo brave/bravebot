@@ -115790,25 +115790,22 @@ fn bodies_of_a_line_over_raw_names(
     let eilseq = rustix::io::Errno::ILSEQ.raw_os_error();
     let scratch = Scratch::new(tag);
     for name in names {
-        match std::fs::write(
+        if let Err(error) = std::fs::write(
             scratch.path.join(std::ffi::OsStr::from_bytes(name)),
             "one\n",
         ) {
-            Ok(()) => {}
-            Err(error)
-                if error.kind() == std::io::ErrorKind::InvalidInput
-                    || error.kind() == std::io::ErrorKind::InvalidFilename
-                    || error.raw_os_error() == Some(eilseq) =>
-            {
-                eprintln!(
-                    "skipped: {} does not accept a name that is not UTF-8: {error}",
-                    scratch.path.display()
-                );
-                return None;
-            }
-            Err(error) => {
-                panic!("the name could not be created for a reason other than its bytes: {error}")
-            }
+            let refused_for_its_bytes = error.kind() == std::io::ErrorKind::InvalidInput
+                || error.kind() == std::io::ErrorKind::InvalidFilename
+                || error.raw_os_error() == Some(eilseq);
+            assert!(
+                refused_for_its_bytes,
+                "the name could not be created for a reason other than its bytes: {error}"
+            );
+            eprintln!(
+                "skipped: {} does not accept a name that is not UTF-8: {error}",
+                scratch.path.display()
+            );
+            return None;
         }
     }
     let workspace = Workspace::new(&scratch.path).expect("workspace");

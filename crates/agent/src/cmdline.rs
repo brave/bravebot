@@ -4268,22 +4268,19 @@ mod tests {
             } else {
                 std::fs::write(&path, b"x")
             };
-            match made {
-                Ok(()) => {}
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::InvalidInput
-                        || error.kind() == std::io::ErrorKind::InvalidFilename
-                        || error.raw_os_error() == Some(eilseq) =>
-                {
-                    eprintln!(
-                        "skipped: {} does not accept a name that is not UTF-8: {error}",
-                        tree.root.display()
-                    );
-                    return None;
-                }
-                Err(error) => panic!(
+            if let Err(error) = made {
+                let refused_for_its_bytes = error.kind() == std::io::ErrorKind::InvalidInput
+                    || error.kind() == std::io::ErrorKind::InvalidFilename
+                    || error.raw_os_error() == Some(eilseq);
+                assert!(
+                    refused_for_its_bytes,
                     "the name could not be created for a reason other than its bytes: {error}"
-                ),
+                );
+                eprintln!(
+                    "skipped: {} does not accept a name that is not UTF-8: {error}",
+                    tree.root.display()
+                );
+                return None;
             }
         }
         Some(tree)
@@ -4315,14 +4312,19 @@ mod tests {
         );
         // Without the lookalike the name that is not text is refused as well, so the refusal does
         // not depend on the lookalike being there to collide with it.
-        let alone = tree_of_raw_names("not-text-alone", &[b"tool-\xff"]).expect("as above");
+        let Some(alone) = tree_of_raw_names("not-text-alone", &[b"tool-\xff"]) else {
+            return;
+        };
         assert_eq!(
             expansion_refused("echo tool-*", 1, &alone.root).reason,
             Reason::NameNotText
         );
         // The lookalike alone is a name that is text, and expands as itself.
-        let lookalike = tree_of_raw_names("not-text-lookalike", &["tool-\u{FFFD}".as_bytes()])
-            .expect("as above");
+        let Some(lookalike) =
+            tree_of_raw_names("not-text-lookalike", &["tool-\u{FFFD}".as_bytes()])
+        else {
+            return;
+        };
         assert_eq!(
             expanded("echo tool-*", 1, &lookalike.root),
             ["tool-\u{FFFD}"]
@@ -4399,8 +4401,10 @@ mod tests {
         // The first part of this pattern does not match `dir-\xff`, so the directory is not read.
         assert_eq!(expanded("echo ok*/x", 1, &tree.root), ["ok/x"]);
 
-        let hidden = tree_of_raw_names("not-text-hidden-directory", &[b".dir-\xff/", b"ok/"])
-            .expect("as above");
+        let Some(hidden) = tree_of_raw_names("not-text-hidden-directory", &[b".dir-\xff/", b"ok/"])
+        else {
+            return;
+        };
         assert_eq!(expanded("echo **/x", 1, &hidden.root), ["ok/x"]);
     }
 
