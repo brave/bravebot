@@ -178,7 +178,8 @@ Then:
 branch or on a push to `main`. It runs in two places:
 
 - CI's `Verus` job in `ci.yml` runs it on a version tag (`v*`) and on a manual run of the CI
-  workflow. A release is checked there. On a pull request, the merge queue and a push to `main` the
+  workflow. A release tag is checked there, but the release pipeline does not wait for the job, so
+  the person tagging confirms it ([releasing.md](releasing.md)). On a pull request, the merge queue and a push to `main` the
   job is skipped, which reports as passing, so the required `Verus` context does not hold a merge.
 - The [Verus nightly](../../.github/workflows/verus-nightly.yml) workflow runs it against `main`
   every day, and on a manual dispatch. When the run fails it opens an issue titled

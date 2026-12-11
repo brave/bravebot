@@ -569,13 +569,14 @@ check-fuzz: fuzz-prerequisites check-fuzz-lints
 # on a change Verus still verifies that verify/survivors.txt does not list.
 # verify/history.rs holds the fixes from the history that are not yet contracts in their crates,
 # each refused under the `before_<commit>` cfg that restores the code before the fix. Verus brings
-# its own toolchain, so `check` does not run this; the Verus job in ci.yml does.
+# its own toolchain, so `check` does not run this; the Verus job in ci.yml runs it on a version tag
+# and verus-nightly.yml runs it every day.
 VERUS_VERSION = 0.2026.11.02.8bf68ee
 # The Rust toolchain this release of Verus runs on, which `verus --version` reports and rustup has to
 # hold. Bumped with VERUS_VERSION, never on its own.
 VERUS_TOOLCHAIN = 1.99.1
 # The x86_64 Linux release CI installs, checked against this digest before it is unpacked, since the
-# job runs what it downloads on every pull request that reaches it.
+# job runs what it downloads on every tag and every night.
 VERUS_SHA256 = f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c
 VERUS_HOME = $(HOME)/.cache/bravebot-verus/$(VERUS_VERSION)
 VERUS ?= verus
@@ -601,8 +602,8 @@ check-verus: check-verus-contracts
 		echo "verus: verify/history.rs --cfg $$cfg refused, as it must be"; \
 	done
 
-# The release and the toolchain it runs on, for the Verus job in ci.yml to read without writing
-# either twice.
+# The release and the toolchain it runs on, for the Verus job in ci.yml and verus-nightly.yml to read
+# without writing either twice.
 .PHONY: verus-version verus-toolchain
 verus-version:
 	@echo $(VERUS_VERSION)

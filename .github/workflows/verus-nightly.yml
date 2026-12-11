@@ -78,11 +78,14 @@ jobs:
         run: make check-verus
 
   # Files one issue for a failing run, and adds a comment to the issue already open for it, so a
-  # failure that lasts a week is one issue with seven runs listed and not seven issues. The issue is
-  # found by its exact title among the open ones. A closed issue is not reopened: a failure after it
-  # was closed is a new one.
+  # failure that lasts a week is one issue with a comment for each later run and not seven issues. The
+  # issue is found by its exact title among the open ones. A closed issue is not reopened: a failure
+  # after it was closed is a new one.
   #
-  # Runs for a failed or timed out verification, and for none that was cancelled. It is the only job
+  # Runs for a failed or timed out verification, and for none that was cancelled, and only for a run
+  # of `main`. A manual dispatch on another branch is how an author checks a change before merging
+  # (docs/development/verification.md), and its failure is in that run's log, not in an issue that
+  # says `main` fails. It is the only job
   # here holding `issues: write`, and it runs `gh` and nothing from the dependency tree. It checks
   # out nothing.
   #
@@ -92,7 +95,7 @@ jobs:
   file:
     name: File an issue for a failed run
     needs: verify
-    if: ${{ !cancelled() && needs.verify.result == 'failure' }}
+    if: ${{ !cancelled() && needs.verify.result == 'failure' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -132,6 +135,7 @@ jobs:
           workflow are the candidates, and a change under \`crates/core/\`, \`crates/sandbox-rules/\` or
           \`verify/\` is the likeliest.
 
-          A release tag runs the same check in \`ci.yml\`, so a tag cut while this is open fails there.
+          A release tag runs the same check in \`ci.yml\`. The tagged commit has to pass it, whether or not
+          this issue is open, and a release pipeline run does not wait for it.
           Close this issue when a run of the workflow passes.
           EOF
