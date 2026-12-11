@@ -4949,6 +4949,21 @@ mod tests {
             config.unconfigured_service("cloudflare-workers-ai/x"),
             Some("cloudflare-workers-ai")
         );
+        for id in [
+            "deepseek",
+            "fireworks-ai",
+            "moonshotai",
+            "huggingface",
+            "zai",
+            "nebius",
+            "baseten",
+        ] {
+            assert_eq!(
+                config.unconfigured_service(&format!("{id}/some-model")),
+                Some(id),
+                "{id}"
+            );
+        }
         // A block with the id keeps the name, whatever it lists, for a gateway and for Bedrock.
         assert_eq!(config.unconfigured_service("lmstudio/anything"), None);
         assert_eq!(config.unconfigured_service("amazon-bedrock/anything"), None);

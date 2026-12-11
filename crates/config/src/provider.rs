@@ -4210,7 +4210,9 @@ mod tests {
         for (id, endpoint, variable) in rows {
             assert_eq!(known_endpoint(id), Some(endpoint), "{id}");
             assert_eq!(known_variable(id), Some(variable), "{id}");
-            let alone = Provider::known(id).unwrap_or_else(|| panic!("{id} is not known"));
+            let Some(alone) = Provider::known(id) else {
+                panic!("{id} is not known");
+            };
             assert_eq!(alone.base_url, endpoint, "{id}");
             assert!(!endpoint.ends_with('/'), "{id} compiles a trailing slash");
             if id != "openai" && id != "anthropic" {

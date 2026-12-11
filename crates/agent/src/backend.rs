@@ -2795,6 +2795,21 @@ mod tests {
             Serving::Configured,
             "a name with an unrecognised leading segment was refused"
         );
+        for id in [
+            "deepseek",
+            "fireworks-ai",
+            "moonshotai",
+            "huggingface",
+            "zai",
+            "nebius",
+            "baseten",
+        ] {
+            assert_eq!(
+                serving(&premium, &egress, &format!("{id}/some-model")),
+                Serving::Unconfigured { id: id.to_string() },
+                "{id}"
+            );
+        }
 
         let mut served_default = braves_endpoint_with_a_gateway();
         served_default.default_model = "z-ai/glm-4.6".to_string();

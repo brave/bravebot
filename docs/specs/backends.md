@@ -887,9 +887,11 @@ reached at `https://api.anthropic.com/v1` in the protocol [BACKEND-57](#BACKEND-
 `https://api.fireworks.ai/inference/v1`; `moonshotai`, reached at `https://api.moonshot.ai/v1`;
 `huggingface`, reached at `https://router.huggingface.co/v1`; `zai`, reached at
 `https://api.z.ai/api/paas/v4`; `nebius`, reached at `https://api.tokenfactory.nebius.com/v1`;
-and `baseten`, reached at `https://inference.baseten.co/v1`. Every one of them but `anthropic`
-speaks chat completions and sends its key as `authorization: Bearer`. Nothing is fetched to
-resolve one, and no service is asked what its own endpoint is.
+and `baseten`, reached at `https://inference.baseten.co/v1`. `openai` at its own host is reached in
+the Responses protocol, as this clause says below. `anthropic` is reached in the Messages
+protocol ([BACKEND-57](#BACKEND-57)). Every other known name speaks chat completions. Every known
+name but `anthropic` sends its key as `authorization: Bearer`, and `anthropic` sends it as
+`x-api-key`. Nothing is fetched to resolve one, and no service is asked what its own endpoint is.
 
 An entry that states no endpoint and is no known name configures no service, and so does not count as
 a block for [BACKEND-3](#BACKEND-3): a model written for its id (`ollama: {}` with `ollama/x`) is refused
