@@ -986,7 +986,7 @@ pub fn read_entry(spelled: &str, home: Option<&Path>, base: &Path) -> Result<Ent
     if starts_with_a_variable(spelled) {
         return Err(Reason::NamesAVariable);
     }
-    if names_a_network_path(spelled) {
+    if names_a_network_path(Path::new(spelled)) {
         return Err(Reason::NamesANetworkPath);
     }
     let (anchor, rest, absolute) = match spelled.strip_prefix('~') {
@@ -1100,50 +1100,6 @@ fn one(
     kept.sort();
     kept.dedup();
     Ok(kept)
-}
-
-/// Whether `spelled` names a network path: two separators, each `\` or `/`, at its start, which is
-/// a share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or a
-/// device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
-/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path, as `C:\work` is, and is not one. The
-/// text does not say whether a drive letter is a local disk or a mapped share, so a name under a
-/// letter is judged as every other drive path is.
-///
-/// Windows connects to the host a network path names when the path is resolved or opened, and a
-/// checkout's settings file chooses the text of an entry, so an entry that is one is refused before
-/// [`resolved`] or a glob's listing asks the file system about it. It is judged from the text
-/// alone, on every host, so an entry is refused alike wherever it is read: a host that separates
-/// with `/` only reads `//x` as `/x`.
-///
-/// `bravebot_filetype::network_path::is_network_path` holds the same grammar for the readers that
-/// may depend on `bravebot-filetype`. This crate's only dependency is `bravebot-sandbox-rules`.
-pub fn names_a_network_path(spelled: &str) -> bool {
-    fn separator(c: char) -> bool {
-        c == '\\' || c == '/'
-    }
-    fn at_a_drive(text: &str) -> bool {
-        let mut chars = text.chars();
-        chars
-            .next()
-            .is_some_and(|letter| letter.is_ascii_alphabetic())
-            && chars.next() == Some(':')
-            && chars.next().is_none_or(separator)
-    }
-    if let Some(rest) = spelled
-        .strip_prefix(separator)
-        .and_then(|rest| rest.strip_prefix(separator))
-    {
-        let verbatim_drive = rest
-            .strip_prefix('?')
-            .and_then(|tail| tail.strip_prefix(separator))
-            .is_some_and(at_a_drive);
-        return !verbatim_drive;
-    }
-    spelled
-        .strip_prefix(separator)
-        .and_then(|rest| rest.strip_prefix("??"))
-        .and_then(|rest| rest.strip_prefix(separator))
-        .is_some_and(|tail| !at_a_drive(tail))
 }
 
 /// Whether an entry starts with a variable the way a shell (`$HOME`, `${HOME}`) or Windows
