@@ -846,9 +846,9 @@ fn narrations_of_a_summary_the_account_could_not_make(machine: Machine) -> Vec<V
 fn the_windows_narrations_of_a_missing_sign_in() -> [Value; 2] {
     [
         json!({"text": "The conversation could not be summarised, so the turn goes on with the messages it has.",
-               "command": null}),
+               "command": null, "kind": "summary-failed"}),
         json!({"text": "You are not signed in to ChatGPT, so run bravebot auth login chatgpt in a terminal to sign in.",
-               "command": "bravebot auth login chatgpt"}),
+               "command": "bravebot auth login chatgpt", "kind": "summary-failed"}),
     ]
 }
 
@@ -919,7 +919,11 @@ fn a_move_to_the_fallback_model_reaches_the_window_as_a_narration() {
         .collect();
     assert_eq!(
         narrations,
-        [json!({"text": "stub-model failed as unavailable; this turn moves to fallback-model"})],
+        [json!({
+            "text": "stub-model failed as unavailable; this turn moves to fallback-model",
+            "command": null,
+            "kind": "fallback",
+        })],
         "{narrations:?}"
     );
 }

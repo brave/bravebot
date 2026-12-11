@@ -1250,6 +1250,7 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
         kept: 2,
         model: "a-model".to_string(),
         usage,
+        summary: "a summary".to_string(),
     };
     compact_ended(&mut compacted, 100_000, &Ok(Some(summary)), false);
     assert_eq!(charged(&compacted), expected, "/compact");

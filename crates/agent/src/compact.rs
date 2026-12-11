@@ -187,6 +187,12 @@ pub struct Compacted {
     pub model: String,
     /// What the summary cost, so a turn can report the whole of what it spent.
     pub usage: Usage,
+    /// The adopted summary itself, released for a screen exactly as the model's own reply is
+    /// ([`crate::report::Reporter::streaming`]): already past [`bravebot_core::policy::Policy::adopt_summary`],
+    /// already in the conversation the person's transcript draws, and carried nowhere the trail
+    /// or the record do not already carry it (COMPACT-6, COMPACT-10 are both about those, and
+    /// neither is touched by this field).
+    pub summary: String,
 }
 
 #[derive(Debug)]
@@ -349,6 +355,7 @@ pub fn compact<S: Sink>(
         kept,
         model: completion.model,
         usage: completion.usage,
+        summary,
     }))
 }
 

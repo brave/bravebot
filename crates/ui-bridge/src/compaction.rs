@@ -49,9 +49,10 @@ impl Compacting {
 /// The `compact.done` event's data for what the request came back with, and what it cost in tokens.
 ///
 /// `status` is `compacted` (with `summarised` and `kept`, the counts of messages that stopped being
-/// sent and of those still sent word for word), `nothing` (there was nothing worth shortening, and
-/// nothing was asked), `stopped`, or `failed` (with `message`). `cancelled` is whether the person
-/// stopped the request, which is what tells a stop from a failure. A summary that came back is kept
+/// sent and of those still sent word for word, and `summary`, the adopted summary itself, released
+/// for a screen as the model wrote it), `nothing` (there was nothing worth shortening, and nothing
+/// was asked), `stopped`, or `failed` (with `message`). `cancelled` is whether the person stopped
+/// the request, which is what tells a stop from a failure. A summary that came back is kept
 /// whether or not a stop arrived after it, as in the terminal.
 pub fn settle(done: Result<Option<Compacted>, CompactError>, cancelled: bool) -> (Value, u64) {
     match done {
@@ -60,6 +61,7 @@ pub fn settle(done: Result<Option<Compacted>, CompactError>, cancelled: bool) ->
                 "status": "compacted",
                 "summarised": compacted.summarised,
                 "kept": compacted.kept,
+                "summary": compacted.summary,
             }),
             compacted.usage.total(),
         ),
@@ -100,6 +102,7 @@ mod tests {
             kept,
             model: "stub-model".to_string(),
             usage: Default::default(),
+            summary: "a summary of the earlier messages".to_string(),
         }
     }
 
@@ -117,7 +120,12 @@ mod tests {
         let (event, _) = settle(Ok(Some(compacted(6, 4))), false);
         assert_eq!(
             event,
-            json!({"status": "compacted", "summarised": 6, "kept": 4})
+            json!({
+                "status": "compacted",
+                "summarised": 6,
+                "kept": 4,
+                "summary": "a summary of the earlier messages",
+            })
         );
         assert_eq!(
             settle(Ok(Some(compacted(6, 4))), true).0["status"],

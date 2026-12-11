@@ -485,11 +485,15 @@ impl BridgeReporter {
     }
 
     /// A narration the bridge words itself: the sentence, and the words of it that are a command,
-    /// or `null`, so the window draws them as code without reading the sentence for them.
-    fn narrate_said(&self, said: &crate::account_words::Said) {
+    /// or `null`, so the window draws them as code without reading the sentence for them. Tagged
+    /// with `kind`, which of the catalog's notices this is, chosen by which caller this is and
+    /// never by the sentence, so a consumer that tells a notice from an ordinary narration (the
+    /// ACP bridge, [ACP-14](../../../docs/specs/acp.md#ACP-14)) reads the tag rather than the
+    /// text.
+    fn narrate_said(&self, kind: &'static str, said: &crate::account_words::Said) {
         self.say(
             "narration",
-            json!({ "text": said.sentence, "command": said.command }),
+            json!({ "text": said.sentence, "command": said.command, "kind": kind }),
         );
     }
 }
@@ -603,10 +607,15 @@ impl Reporter for BridgeReporter {
         match why {
             Why::Account(failure) => {
                 for said in crate::account_words::of_summary_failure(failure) {
-                    self.narrate_said(&said);
+                    self.narrate_said("summary-failed", &said);
                 }
             }
-            Why::Category(_) => self.narration(report::summary_failed_in_the_terminals_words(why)),
+            Why::Category(_) => self.narrate_said(
+                "summary-failed",
+                &crate::account_words::Said::plain(report::summary_failed_in_the_terminals_words(
+                    why,
+                )),
+            ),
         }
     }
 
@@ -615,11 +624,17 @@ impl Reporter for BridgeReporter {
     fn fell_back(&mut self, from: &str, to: &str, why: Why) {
         match why {
             Why::Account(failure) => {
-                self.narrate_said(&crate::account_words::of_fall_back(failure, from, to));
+                self.narrate_said(
+                    "fallback",
+                    &crate::account_words::of_fall_back(failure, from, to),
+                );
             }
-            Why::Category(_) => {
-                self.narration(report::fell_back_in_the_terminals_words(from, to, why));
-            }
+            Why::Category(_) => self.narrate_said(
+                "fallback",
+                &crate::account_words::Said::plain(report::fell_back_in_the_terminals_words(
+                    from, to, why,
+                )),
+            ),
         }
     }
 

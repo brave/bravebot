@@ -106,6 +106,10 @@ struct Session {
     compacting: bool,
     tools: Vec<Tool>,
     next_tool: u64,
+    /// How many compactions this session has told the editor of, which names the next one's
+    /// `compactionId` (ACP-14). Unique within the session, as the protocol requires, because it
+    /// never goes back.
+    next_compaction: u64,
     /// How many prompts this session has sent, which names the next one's `messageId`.
     sent: u64,
     /// What to tell the editor before the first prompt's answer: the file `--settings` named is read
@@ -153,6 +157,11 @@ struct Shared {
     asked: HashMap<u64, Asked>,
     next: u64,
     queued: Vec<Queued>,
+    /// Whether the client advertised `session.compaction` at `initialize` (ACP-14). Read once,
+    /// since capabilities are negotiated before any session opens and do not change after.
+    wants_compaction: bool,
+    /// Whether the client advertised `session.notices` at `initialize` (ACP-14), the same way.
+    wants_notices: bool,
 }
 
 impl Shared {
@@ -215,6 +224,8 @@ impl Acp {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
         }));
         // A home-only key: no checkout's file is read for it, so no project is passed.
         let slash_commands = crate::settings::layers(None, settings.as_deref()).slash_commands();
@@ -288,7 +299,7 @@ impl Acp {
 
     fn request(&mut self, id: Value, method: &str, params: Value) {
         let outcome = match method {
-            "initialize" => Ok(initialized()),
+            "initialize" => Ok(self.initialize(&params)),
             "authenticate" => Ok(json!({})),
             "session/new" => self.new_session(&params),
             "session/set_mode" => self.set_mode(&params),
@@ -354,6 +365,19 @@ impl Acp {
         } else {
             let _ = self.call("turn.cancel", json!({ "session": session }));
         }
+    }
+
+    /// Record which of the two capabilities ACP-14 reads the client advertised, the same way
+    /// `additionalDirectories` is a capability the agent advertises for `session/new`'s own list:
+    /// read once, from the field named for it, and nothing here reads a sentence to decide
+    /// anything. Presence as an object is what the schema has supplying `{}` mean; absence and
+    /// `null` both mean the client advertised neither.
+    fn initialize(&mut self, params: &Value) -> Value {
+        let session = &params["clientCapabilities"]["session"];
+        let mut shared = self.lock();
+        shared.wants_compaction = session["compaction"].is_object();
+        shared.wants_notices = session["notices"].is_object();
+        initialized()
     }
 
     fn new_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
@@ -876,6 +900,18 @@ fn status_text(report: &Value) -> String {
         .join("\n")
 }
 
+/// A `notice` update for one of the catalog's two cases a narration is tagged with (ACP-14):
+/// `title` is the sentence as the catalog wrote it, read for nothing but which words it holds,
+/// and `severity` is chosen from `kind` alone, which the caller that emitted the narration chose
+/// and not from `title`, so the driver never picks a severity from a sentence a turn read.
+fn notice(kind: &str, title: &str) -> Value {
+    let severity = match kind {
+        "fallback" => "info",
+        _ => "warning",
+    };
+    json!({ "sessionUpdate": "notice", "severity": severity, "title": title })
+}
+
 /// What a `compact.done` event says, in the words the terminal ends `/compact` with.
 fn compact_text(done: &Value) -> String {
     let count = |key: &str| {
@@ -1025,7 +1061,17 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
         }
         "narration" => {
             if let Some(text) = data["text"].as_str() {
-                say(&mut shared, &session, text);
+                // The tag names which of the catalog's two notices this is, chosen by the
+                // caller that emitted it and never read out of `text` (ACP-14). A client that
+                // advertised `session.notices` is told it as a `notice`, which the editor keeps
+                // out of the session's history, and not as a line in the agent's reply.
+                match data["kind"].as_str() {
+                    Some(kind @ ("summary-failed" | "fallback")) if shared.wants_notices => {
+                        let update = notice(kind, text);
+                        shared.notify(&session, update);
+                    }
+                    _ => say(&mut shared, &session, text),
+                }
             }
         }
         "todos" => {
@@ -1161,17 +1207,44 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             }
             shared.notify(&session, update);
         }
-        // The end of a `/compact` the editor's prompt ran (ACP-13): said once, in the terminal's
-        // words, and the prompt ends as a turn does. Nothing in the event is read to decide
-        // anything but which of four sentences to say.
+        // The end of a `/compact` the editor's prompt ran (ACP-13): said once, and the prompt
+        // ends as a turn does. Nothing in the event is read to decide anything but which of
+        // four endings this is and, with the setting on, whether to mint an id (ACP-14).
         "compact.done" => {
+            let wants_compaction = shared.wants_compaction;
             let Some(held) = shared.sessions.get_mut(&session) else {
                 return;
             };
             if !std::mem::take(&mut held.compacting) {
                 return;
             }
-            say(&mut shared, &session, &compact_text(data));
+            if wants_compaction && data["status"].as_str() == Some("compacted") {
+                held.next_compaction += 1;
+                let id = format!("compaction-{}", held.next_compaction);
+                let summary = data["summary"].as_str().unwrap_or_default();
+                shared.notify(
+                    &session,
+                    json!({
+                        "sessionUpdate": "compaction_update",
+                        "compactionId": id,
+                        "status": "completed",
+                    }),
+                );
+                shared.notify(
+                    &session,
+                    json!({
+                        "sessionUpdate": "compaction_summary_chunk",
+                        "compactionId": id,
+                        "content": { "type": "text", "text": plain(summary) },
+                    }),
+                );
+            } else {
+                // Said once, in the terminal's words: a client that advertised neither
+                // capability, and a client that advertised `session.compaction` where there was
+                // nothing to shorten, the request was stopped, or it failed, none of which is a
+                // compaction with a summary to show as one.
+                say(&mut shared, &session, &compact_text(data));
+            }
             finish(&mut shared, &session, "end_turn");
         }
         "turn.done" => {
@@ -2618,6 +2691,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
         }));
         on_event(
             &shared,
@@ -2680,6 +2755,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
         }));
         let rows = json!({ "rows": [
             { "content": "a", "status": "active" },
@@ -2711,6 +2788,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
         }));
         let data = json!({
             "call": 1,
@@ -2750,6 +2829,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
         }));
         let started = json!({"call": 1, "verb": "Download", "target": "https://example.com/blob",
             "shownTarget": "https://example.com/blob"});
@@ -2792,6 +2873,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
         }));
         (shared, written)
     }
@@ -2998,6 +3081,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
         }));
         let event = |name: &'static str, call: Value, failed: bool| {
             let data = json!({"call": call, "verb": "Read", "target": "a.rs", "failed": failed});
@@ -3278,6 +3363,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
         };
         question(
             &mut shared,
@@ -3323,6 +3410,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
         };
         question(
             &mut shared,
@@ -3368,6 +3457,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
         };
         question(
             &mut shared,
@@ -3474,6 +3565,8 @@ mod tests {
                 asked: HashMap::new(),
                 next: 0,
                 queued: Vec::new(),
+                wants_compaction: false,
+                wants_notices: false,
             }));
 
             on_event(&shared, Event::new("turn.error", "s", data));
@@ -3517,6 +3610,188 @@ mod tests {
         assert!(
             !not_permitted.contains("HTTP") && !not_permitted.contains("429"),
             "{not_permitted}"
+        );
+    }
+
+    /// A shared state with one session named `s`, and the lines it wrote.
+    fn shared_with(
+        wants_compaction: bool,
+        wants_notices: bool,
+        session: Session,
+    ) -> (Arc<Mutex<Shared>>, Arc<Mutex<Vec<Value>>>) {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), session)]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+            wants_compaction,
+            wants_notices,
+        }));
+        (shared, written)
+    }
+
+    /// ACP-14: `initialize` reads `session.compaction` and `session.notices` as objects under
+    /// `clientCapabilities.session`, and nothing else named there, absent, or `null` turns either
+    /// on.
+    #[test]
+    fn initialize_reads_the_two_capabilities_and_nothing_else_turns_them_on() {
+        let flags = |capabilities: Value| {
+            let mut acp = Acp::new(Box::new(|_| {}), Box::new(|| {}), None);
+            acp.initialize(&json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {"session": capabilities},
+            }));
+            let shared = acp
+                .shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (shared.wants_compaction, shared.wants_notices)
+        };
+        assert_eq!(flags(json!({})), (false, false));
+        assert_eq!(flags(json!({"compaction": null})), (false, false));
+        assert_eq!(flags(json!({"compaction": {}})), (true, false));
+        assert_eq!(flags(json!({"notices": {}})), (false, true));
+        assert_eq!(
+            flags(json!({"compaction": {}, "notices": {}})),
+            (true, true)
+        );
+    }
+
+    /// ACP-14: a narration tagged `summary-failed` or `fallback` is a `notice` for a client that
+    /// advertised `session.notices`, with `severity` chosen from the tag alone, never from the
+    /// sentence: two different sentences tagged `summary-failed` both carry `warning`. A client
+    /// that did not advertise it, and a narration with no tag at all (the model's own, which is
+    /// never a notice), both get the line of text they always did.
+    #[test]
+    fn a_tagged_narration_is_a_notice_where_advertised_and_text_otherwise() {
+        let said = |wants_notices: bool, data: Value| {
+            let (shared, written) = shared_with(false, wants_notices, Session::default());
+            on_event(&shared, Event::new("narration", "s", data));
+            written.lock().unwrap().clone()
+        };
+
+        let first = said(
+            true,
+            json!({"text": "the conversation could not be summarised", "command": null, "kind": "summary-failed"}),
+        );
+        assert_eq!(
+            first,
+            [json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {"sessionId": "s", "update": {
+                    "sessionUpdate": "notice",
+                    "severity": "warning",
+                    "title": "the conversation could not be summarised",
+                }},
+            })]
+        );
+        let second = said(
+            true,
+            json!({"text": "you are not signed in, so run bravebot auth login chatgpt", "command": "bravebot auth login chatgpt", "kind": "summary-failed"}),
+        );
+        assert_eq!(
+            second[0]["params"]["update"]["severity"], "warning",
+            "{second:?}"
+        );
+
+        let fallback = said(
+            true,
+            json!({"text": "this turn moves to the fallback model", "command": null, "kind": "fallback"}),
+        );
+        assert_eq!(
+            fallback[0]["params"]["update"]["severity"], "info",
+            "{fallback:?}"
+        );
+
+        // Not advertised: the same tagged narration is the line of text it always was.
+        let as_text = said(
+            false,
+            json!({"text": "the conversation could not be summarised", "command": null, "kind": "summary-failed"}),
+        );
+        assert_eq!(
+            as_text,
+            [json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {"sessionId": "s", "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "the conversation could not be summarised"},
+                }},
+            })]
+        );
+
+        // No tag at all, which is the model's own narration and never a notice, whatever the
+        // client advertised.
+        let model_said = said(true, json!({"text": "reading the test now"}));
+        assert_eq!(
+            model_said[0]["params"]["update"]["sessionUpdate"], "agent_message_chunk",
+            "{model_said:?}"
+        );
+    }
+
+    /// ACP-14: a `compact.done` that adopted a summary is a `compaction_update` completed and its
+    /// summary in one `compaction_summary_chunk` addressed by the same id, for a client that
+    /// advertised `session.compaction`, cut as a reply is. A client that did not, and a
+    /// `compact.done` with nothing to shorten, stopped, or failed, whatever was advertised, are
+    /// all the one line of text they always were.
+    #[test]
+    fn a_compaction_a_client_advertised_is_one_update_and_text_otherwise() {
+        let settled = |wants_compaction: bool, data: Value| {
+            let session = Session {
+                compacting: true,
+                ..Session::default()
+            };
+            let (shared, written) = shared_with(wants_compaction, false, session);
+            on_event(&shared, Event::new("compact.done", "s", data));
+            written.lock().unwrap().clone()
+        };
+
+        let done = json!({
+            "status": "compacted",
+            "summarised": 6,
+            "kept": 4,
+            "summary": "what the earlier exchanges covered <script>steal()</script>",
+        });
+        let advertised = settled(true, done.clone());
+        assert_eq!(advertised.len(), 2, "{advertised:?}");
+        assert_eq!(
+            advertised[0]["params"]["update"]["sessionUpdate"],
+            "compaction_update"
+        );
+        assert_eq!(advertised[0]["params"]["update"]["status"], "completed");
+        let id = advertised[0]["params"]["update"]["compactionId"].clone();
+        assert!(id.is_string(), "{advertised:?}");
+        assert_eq!(
+            advertised[1]["params"]["update"],
+            json!({
+                "sessionUpdate": "compaction_summary_chunk",
+                "compactionId": id,
+                // Cut as a reply is (ACP-6): `<script>` and `</script>` are both cut, loading
+                // or not, exactly as a model's own reply would be.
+                "content": {"type": "text", "text": "what the earlier exchanges covered < script>steal()< /script>"},
+            })
+        );
+
+        // Not advertised: the terminal's one sentence, as agent text.
+        let as_text = settled(false, done);
+        assert_eq!(as_text.len(), 1, "{as_text:?}");
+        assert_eq!(
+            as_text[0]["params"]["update"]["sessionUpdate"],
+            "agent_message_chunk"
+        );
+
+        // Nothing to shorten, advertised or not: there is no compaction to show as one.
+        let nothing = settled(true, json!({"status": "nothing"}));
+        assert_eq!(nothing.len(), 1, "{nothing:?}");
+        assert_eq!(
+            nothing[0]["params"]["update"]["sessionUpdate"],
+            "agent_message_chunk"
         );
     }
 }

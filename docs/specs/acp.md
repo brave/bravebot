@@ -233,7 +233,8 @@ sentence, which the terminal's line for a failed turn has, and the wait it asked
 [CHATGPT-8](chatgpt-sign-in.md#CHATGPT-8) has it. For a failure of any other service it is the name of the
 failure's category. A summary of the conversation the account could not make, which the turn goes on
 without, and a move to the fallback model after the account failed are told as lines of text in the
-window's sentences, as the window narrates them, and not in the terminal's.
+window's sentences, as the window narrates them, and not in the terminal's, unless the client
+advertised `session.notices`, which tells them as a `notice` each instead ([ACP-14](#ACP-14)).
 
 **Why.** The name of a category says an editor's user nothing they can act on where a sign-in has ended or an
 account has reached its usage limit, and the sentence is chosen from a closed value and quotes nothing a
@@ -350,11 +351,15 @@ advertises the commands is the table the dispatch reads, so a word is run only i
 
 **The result.** No model request is made for the command itself. `/status` says the session's
 title, id, directory, directories also open, model, agent, permission mode, sandbox mode, turns and
-tokens, one `Label: value` line each in the terminal's labels, and no line for a value the session does not have yet (a session that has sent nothing has no id or title). `/compact` is the bridge's own
-compaction ([COMPACT-1](compaction.md#COMPACT-1)) and says the sentence the terminal ends it
-with once it ends. Each is one `agent_message_chunk`, and the prompt ends `end_turn`. The editor is
-sent no notice: ACP v1 has no capability for one, so there is nothing to read and the result is
-agent text. A command that fails says why as agent text and ends the prompt the same way.
+tokens, one `Label: value` line each in the terminal's labels, and no line for a value the session
+does not have yet (a session that has sent nothing has no id or title), always as one
+`agent_message_chunk`: it is not a notice, and nothing here reads `session.notices`. `/compact` is
+the bridge's own compaction ([COMPACT-1](compaction.md#COMPACT-1)). Where it adopted a summary and
+the client advertised `session.compaction`, the result is a `compaction_update` and the summary in
+`compaction_summary_chunk` updates ([ACP-14](#ACP-14)); otherwise, and where it found nothing to
+shorten, was stopped, or failed, the result is the sentence the terminal ends it with, as one
+`agent_message_chunk`. Either way the prompt ends `end_turn`. A command that fails says why as agent
+text and ends the prompt the same way.
 
 **While a prompt runs.** A prompt, a command or not, sent while another is running is refused with
 invalid parameters, and the running prompt goes on. The refusal does not depend on the text: the
@@ -391,3 +396,41 @@ field is empty, as the emptiness check of `say()` is.
 `verified-by: bravebot_config::settings::only_a_boolean_true_under_acp_turns_the_slash_commands_on`
 `verified-by: bravebot_config::settings::a_checkout_layer_cannot_turn_the_slash_commands_on`
 `verified-by: bravebot_config::settings::a_managed_file_cannot_turn_the_slash_commands_on`
+
+<a id="ACP-14"></a>
+### ACP-14: a client that advertises `session.compaction` or `session.notices` is told a compaction and the program's notices as such
+
+`initialize`'s `clientCapabilities.session` is read once, the way `additionalDirectories` is a
+capability this agent advertises for the same request: `compaction` present as an object means the
+client advertises `session.compaction`, and `notices` present as an object means it advertises
+`session.notices`. Absent, `null`, or any other shape means neither, on the footing a client that
+named neither capability already has from [ACP-8](#ACP-8) and ACP-13.
+
+**A compaction.** Where `/compact` adopts a summary and the client advertised `session.compaction`,
+the editor is sent one `compaction_update` naming a compaction id this agent mints and unique within
+the session, with `status` `completed`, and the summary itself in one `compaction_summary_chunk`
+naming the same id, cut as a reply is ([ACP-6](#ACP-6)). Finding nothing to shorten, being stopped,
+and failing are none of them a compaction with a summary to show as one, and are told exactly as
+ACP-13 has them, whatever the client advertised.
+
+**A notice.** Where the client advertised `session.notices`, the sentence [ACP-8](#ACP-8) narrates
+for a summary the account could not make and for a move to the fallback model after the account
+failed is sent as one `notice` each, with `severity` and `title` the sentence, and no
+`description`. `severity` is chosen from which of the two this is and never from the sentence:
+`warning` for a summary that could not be made, `info` for a move to the fallback model. A client
+that advertised neither capability is told both exactly as it always was, in the lines of text
+[ACP-8](#ACP-8) and ACP-13 describe.
+
+**Why.** A `notice` is read by the person and is no part of the session's history, so a sentence an
+editor would otherwise store and show as the agent's own words is read for what it is instead: news
+about the program, and not something the agent said. A `compaction_update` and the summary it
+carries let a client that understands compaction show one happening, rather than reading it out of
+a line in the agent's reply.
+
+`verified-by: bravebot_ui_bridge::acp::initialize_reads_the_two_capabilities_and_nothing_else_turns_them_on`
+`verified-by: bravebot_ui_bridge::acp::a_tagged_narration_is_a_notice_where_advertised_and_text_otherwise`
+`verified-by: bravebot_ui_bridge::acp::a_compaction_a_client_advertised_is_one_update_and_text_otherwise`
+`verified-by: bravebot_ui_bridge::acp::a_client_advertising_compaction_is_told_the_summary_as_a_compaction_update`
+`verified-by: bravebot_ui_bridge::acp::a_client_advertising_notices_is_told_a_summary_failure_as_notices`
+`verified-by: bravebot_ui_bridge::notice_tests::a_move_to_the_fallback_after_the_account_failed_reaches_the_window_as_its_own_sentence`
+`verified-by: bravebot_ui_bridge::notice_tests::a_summary_that_could_not_be_made_is_tagged_summary_failed_whoever_failed`

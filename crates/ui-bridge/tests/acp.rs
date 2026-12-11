@@ -1530,6 +1530,179 @@ fn compact_after_exchanges(name: &str, summary: &str) -> (String, Value, Vec<Str
     (said, done, sent)
 }
 
+/// [`compact_after_exchanges`], but the editor first advertises `capabilities` under
+/// `clientCapabilities.session`, so ACP-14 reads them before the session opens. Says every
+/// message the editor was sent, instead of only its agent text, so a test can look for a
+/// `compaction_update` and not only a line of text.
+fn compact_after_exchanges_advertising(
+    name: &str,
+    summary: &str,
+    capabilities: &Value,
+) -> (Vec<Value>, Value) {
+    let project = project(name);
+    let mut replies = vec![endpoint::answer(); 4];
+    replies.push(summary.to_string());
+    // Held requests are dropped when the stand-in ends, so one more reply keeps it listening.
+    replies.push(endpoint::answer());
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on_settings(commands_on(), &config.endpoint, &project);
+    let init = editor.request(
+        "initialize",
+        json!({"protocolVersion": 1, "clientCapabilities": {"session": capabilities}}),
+    );
+    editor.response(init);
+    let session = editor.session(&project);
+    let long = format!(
+        "an early question about the parser: {}",
+        "the parser drops a token. ".repeat(200)
+    );
+    for (index, words) in [
+        long.as_str(),
+        long.as_str(),
+        "how does fetch_page work?",
+        "and the tests?",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let prompt = editor.prompt(&session, text(words));
+        if index == 0 {
+            editor.answer_next(selected("allow-once"));
+        }
+        let done = editor.response(prompt);
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    }
+    let before = std::iter::from_fn(|| requests.try_recv().ok()).count();
+    assert_eq!(before, 4, "the four exchanges were not four requests");
+    let prompt = editor.prompt(&session, text("/compact"));
+    let done = editor.response(prompt);
+    let _sent: Vec<String> = std::iter::from_fn(|| requests.try_recv().ok()).collect();
+    (editor.seen.clone(), done)
+}
+
+/// ACP-14. A client that advertises `session.compaction` is told `/compact`'s adopted summary as
+/// a `compaction_update` completed and the summary itself in one `compaction_summary_chunk`,
+/// addressed by the same id, instead of the terminal's sentence reaching it as agent text.
+///
+/// Rejects: the summary still reaching the editor only as the agent's words, and the two updates
+/// naming different ids.
+#[test]
+fn a_client_advertising_compaction_is_told_the_summary_as_a_compaction_update() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let summary = "the work so far, summarised";
+    let (seen, done) = compact_after_exchanges_advertising(
+        "slash-compact-advertised",
+        &format!(
+            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{summary}\"}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
+        ),
+        &json!({"compaction": {}}),
+    );
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+
+    let updates: Vec<Value> = seen
+        .iter()
+        .filter(|message| message["method"] == "session/update")
+        .map(|message| message["params"]["update"].clone())
+        .collect();
+    assert!(
+        !updates.iter().any(|update| {
+            update["sessionUpdate"] == "agent_message_chunk"
+                && update["content"]["text"].as_str() == Some(summary)
+        }),
+        "the summary still reached the editor as agent text: {updates:?}"
+    );
+
+    let compaction: Vec<&Value> = updates
+        .iter()
+        .filter(|update| update["sessionUpdate"] == "compaction_update")
+        .collect();
+    assert_eq!(compaction.len(), 1, "{updates:?}");
+    assert_eq!(compaction[0]["status"], "completed");
+    let id = compaction[0]["compactionId"].clone();
+    assert!(id.is_string(), "{updates:?}");
+
+    let chunks: Vec<&Value> = updates
+        .iter()
+        .filter(|update| update["sessionUpdate"] == "compaction_summary_chunk")
+        .collect();
+    assert_eq!(chunks.len(), 1, "{updates:?}");
+    assert_eq!(chunks[0]["compactionId"], id);
+    assert_eq!(
+        chunks[0]["content"],
+        json!({"type": "text", "text": "the work so far, summarised"})
+    );
+}
+
+/// ACP-14. A client that advertises `session.notices` is told a summary that could not be made on
+/// the ChatGPT account as `notice` updates, one for each of the account's two sentences, and not
+/// as lines in the agent's reply. `severity` is the same for both, since it is chosen from which
+/// of the catalog's two cases this is and never from which account failure it was.
+///
+/// Rejects: the sentences still reaching the editor as agent text, and the `title` quoting
+/// anything the sentence did not already hold.
+#[test]
+fn a_client_advertising_notices_is_told_a_summary_failure_as_notices() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let long = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5000000,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n";
+    let project = project("account-summary-notice");
+    let (config, _requests, server) = endpoint::endpoint(vec![long.into(); 4], None);
+    let mut editor = Editor::on_settings(
+        json!({"model": "acp-test/test", "summaryModel": "chatgpt/gpt-6-sol"}),
+        &config.endpoint,
+        &project,
+    );
+    let init = editor.request(
+        "initialize",
+        json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}}}}),
+    );
+    editor.response(init);
+    let session = editor.session(&project);
+    for words in ["one", "two", "three", "four"] {
+        let prompt = editor.prompt(&session, text(words));
+        if words == "one" {
+            editor.answer_next(selected("allow-once"));
+        }
+        let done = editor.response(prompt);
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{words}: {done}");
+    }
+    server.join().unwrap();
+
+    let notices: Vec<Value> = editor
+        .seen
+        .iter()
+        .filter(|message| message["method"] == "session/update")
+        .map(|message| message["params"]["update"].clone())
+        .filter(|update| update["sessionUpdate"] == "notice")
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            json!({
+                "sessionUpdate": "notice",
+                "severity": "warning",
+                "title": "The conversation could not be summarised, so the turn goes on with the messages it has.",
+            }),
+            json!({
+                "sessionUpdate": "notice",
+                "severity": "warning",
+                "title": "You are not signed in to ChatGPT, so run bravebot auth login chatgpt in a terminal to sign in.",
+            }),
+        ],
+        "{notices:?}"
+    );
+    let texts = editor.texts();
+    assert!(
+        texts.iter().all(|said| {
+            !said.contains("could not be summarised") && !said.contains("not signed in to ChatGPT")
+        }),
+        "{texts:?}"
+    );
+}
+
 /// ACP-13. `/compact` over a conversation with something to summarise makes one request to the
 /// model with no tools, says how many messages it summarised and kept in the terminal's words, and
 /// ends the prompt as `end_turn`.
