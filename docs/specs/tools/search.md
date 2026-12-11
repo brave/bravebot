@@ -615,3 +615,4 @@ for the same reason [read-file.md](read-file.md) gives.
 `verified-by: bravebot_agent::turn::a_search_finds_the_directory_whose_space_is_another_kind`
 `verified-by: bravebot_agent::turn::a_search_of_a_directory_that_is_there_or_matches_nothing_is_not_respelled`
 `verified-by: bravebot_agent::turn::a_quarantined_search_of_a_respelled_directory_does_not_name_the_disk_spelling`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_the_spelling_opened_refuses_the_search`

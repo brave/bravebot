@@ -333,3 +333,5 @@ types the space it sees, and the file holds another.
 
 `verified-by: bravebot_agent::turn::an_edit_finds_the_file_whose_space_is_another_kind`
 `verified-by: bravebot_agent::turn::an_edit_of_a_name_that_is_there_or_matches_nothing_is_not_respelled`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_the_spelling_opened_refuses_the_edit`
+`verified-by: bravebot_agent::turn::no_trust_store_refuses_the_edit_of_the_spelling_opened_as_closed_to_editing`

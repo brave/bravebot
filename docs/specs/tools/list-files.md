@@ -475,3 +475,4 @@ holds one, fails the same way a file does, for the same reason [read-file.md](re
 `verified-by: bravebot_agent::turn::a_listing_finds_the_directory_whose_space_is_another_kind`
 `verified-by: bravebot_agent::turn::a_listing_of_a_directory_that_is_there_or_matches_nothing_is_not_respelled`
 `verified-by: bravebot_agent::turn::a_quarantined_listing_of_a_respelled_directory_does_not_name_the_disk_spelling`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_the_spelling_opened_refuses_the_listing`

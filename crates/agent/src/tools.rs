@@ -6421,10 +6421,10 @@ fn list_files<S: Sink>(
     let typed_dir = workspace.climbed_to(&proposed_dir).unwrap_or(proposed_dir);
 
     // A name that matches no directory but differs from one only in the kind of space in its
-    // last component is listed as that directory (READ-11, extended from `read_file` to
-    // `list_files`: a directory is only ever read here, never created, so there is no "create a
-    // new one" reading of a miss for this tool to lose). The candidates are made from the typed
-    // name and probed by path, so no directory is listed and nothing read decides it.
+    // last component is listed as that directory (LIST-8, as READ-11 does for `read_file`: a
+    // directory is only ever read here, never created, so there is no "create a new one" reading
+    // of a miss for this tool to lose). The candidates are made from the typed name and probed by
+    // path, so no directory is listed and nothing read decides it.
     let mut respelled = None;
     if let Some(other) = workspace.respelled_directory_when_missing(&typed_dir) {
         if let Err(refusal) =
@@ -8389,10 +8389,10 @@ fn edit_file<S: Sink, C: Confirmer>(
     // The name the planner typed, which is the only name a not-found hint may be about.
     let typed = found.released.clone();
     // A name that matches no file but differs from one only in the kind of space in its last
-    // component is edited as that file (READ-11, extended from `read_file` to `edit_file`:
-    // both always read an existing file before they write, so there is no "create a new file"
-    // reading of a miss for either of them to lose). The candidates are made from the typed
-    // name and probed by path, so no directory is listed and nothing read decides it.
+    // component is edited as that file (EDIT-9, as READ-11 does for `read_file`: this tool
+    // always reads an existing file first, so a miss is never the start of a new one). The
+    // candidates are made from the typed name and probed by path, so no directory is listed and
+    // nothing read decides it.
     let mut respelled = None;
     if found.destination == Destination::Named
         && let Some(other) = workspace.respelled_when_missing(&found.released)
@@ -17225,10 +17225,10 @@ fn search<S: Sink>(
         .unwrap_or(proposed_where);
 
     // A name that matches no directory but differs from one only in the kind of space in its
-    // last component is searched as that directory (READ-11, extended from `read_file` to
-    // `search`: a directory is only ever read here, never created, so there is no "create a new
-    // one" reading of a miss for this tool to lose). The candidates are made from the typed name
-    // and probed by path, so no directory is listed and nothing read decides it.
+    // last component is searched as that directory (SEARCH-15, as READ-11 does for `read_file`:
+    // a directory is only ever read here, never created, so there is no "create a new one"
+    // reading of a miss for this tool to lose). The candidates are made from the typed name and
+    // probed by path, so no directory is listed and nothing read decides it.
     let mut respelled = None;
     if let Some(other) = workspace.respelled_directory_when_missing(&typed_where) {
         if let Err(refusal) =
