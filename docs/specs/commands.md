@@ -716,6 +716,13 @@ does not read:
   ([PLUGIN-1](plugins.md#PLUGIN-1)), so every form waits. The line says so under the turn, naming
   `/plugin`. The command is typed: no tool installs a plugin, and a line that arrives by paste is
   text in the box.
+- **`/event`, in every form.** The bare word lists the servers that left events waiting, as an alias and
+  a count each, and `/event <server> <question>` has the oldest event of that server read in the next
+  turn for one of the three fixed questions ([SERVERS-29](mcp-servers.md#SERVERS-29),
+  [PROC-17](processors.md#PROC-17)). It sets what the next turn carries, as `/plugin` does, so every form
+  waits and the line says so under the turn, naming `/event`. Which form it is depends on the words the
+  person typed and on nothing an event holds. The plain interface takes the same line
+  ([CLI-14](cli.md#CLI-14)); the desktop window and an editor do not read it.
 - **`/status`.** It reads what the session keeps, the workspace and the configuration the turn was
   started with, none of which it changes. The trust map and the vouched programs are the turn's: it
   answers into both as it runs, so a copy taken when it began would state "every run is asked" about

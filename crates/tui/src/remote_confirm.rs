@@ -187,6 +187,8 @@ pub struct RemoteConfirmer {
     /// is matched to a question the worker is blocked on, and this arrives whenever a person felt
     /// like typing.
     typed: Interjections,
+    /// Whether stdin and stdout are a terminal, where a test says so. `None` asks the process.
+    terminals: Option<[bool; 2]>,
 }
 
 impl RemoteConfirmer {
@@ -195,7 +197,16 @@ impl RemoteConfirmer {
             outbound,
             answers,
             typed,
+            terminals: None,
         }
+    }
+
+    /// The same, where stdin and stdout are a terminal as `terminals` says, for a test that cannot
+    /// give the process a terminal.
+    #[cfg(test)]
+    fn on_terminals(mut self, terminals: [bool; 2]) -> Self {
+        self.terminals = Some(terminals);
+        self
     }
 
     /// Send a question and block for its reply.
@@ -370,6 +381,12 @@ impl Confirmer for RemoteConfirmer {
             Some(Reply::Ask(answers)) => answers,
             _ => Vec::new(),
         }
+    }
+
+    /// The main thread draws the form, but only where stdin and stdout are both a terminal
+    /// (SERVERS-28).
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        crate::confirm::a_terminal_is_there_on(self.terminals)
     }
 
     /// Whatever is waiting, without waiting for anything to arrive. Nothing there is the ordinary
@@ -602,6 +619,32 @@ mod tests {
             WriteDecision::approve()
         );
         responder.join().expect("responder finished");
+    }
+
+    /// SERVERS-28: the full-screen turn's confirmer puts a server's form only where both of its
+    /// streams are a terminal, and says nobody is there for any other pair.
+    /// Rejects: dropping the override, which leaves the trait default that answers every form
+    /// `cancel` and fails the both-terminals case, and reading one stream for both flags, which
+    /// fails a mixed pair.
+    #[test]
+    fn the_full_screen_confirmer_puts_a_servers_form_where_both_of_its_streams_are_a_terminal() {
+        use bravebot_core::policy::NobodyToAsk;
+        for (stdin, stdout, expected) in [
+            (true, true, Ok(())),
+            (true, false, Err(NobodyToAsk::Headless)),
+            (false, true, Err(NobodyToAsk::Headless)),
+            (false, false, Err(NobodyToAsk::Headless)),
+        ] {
+            let (outbound, _inbound) = channel::<ToMain>();
+            let (_answer_tx, answer_rx) = channel();
+            let confirmer = RemoteConfirmer::new(outbound, answer_rx, Interjections::new())
+                .on_terminals([stdin, stdout]);
+            assert_eq!(
+                confirmer.can_put_a_server_question(),
+                expected,
+                "{stdin} {stdout}"
+            );
+        }
     }
 
     /// The confirmer a turn is handed reports the lines the terminal adds to the buffer it was made

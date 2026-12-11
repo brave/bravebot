@@ -2804,6 +2804,20 @@ pub trait Confirmer {
         false
     }
 
+    /// Whether a request for input an MCP server made while a call waits is put to a person through
+    /// [`Confirmer::ask_user`] (SERVERS-28), and where it is not, why not.
+    ///
+    /// Not a question, and no method here asks one for the server: the form is put through
+    /// `ask_user`, which every front end that can ask already draws, so this adds no moment to
+    /// implement. The default is `Err(Headless)`, so a confirmer written without a thought for
+    /// servers that ask answers `cancel` for them and nobody is asked: a front end opts in by
+    /// returning `Ok`, and only one that draws the form and reads the answer may. A mode that answers
+    /// no question about information answers `Err(Bypass)` here, whatever the confirmer behind it
+    /// says (MODE-7). Read each time a server asks, and never from anything a server wrote.
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        Err(bravebot_core::policy::NobodyToAsk::Headless)
+    }
+
     /// Ask whether a hook a plugin carries may fire, naming the plugin, the moment and the argv
     /// (PLUGIN-7). Implementations must refuse when they cannot ask.
     ///
@@ -4001,6 +4015,10 @@ impl<C: Confirmer + ?Sized> Confirmer for Timed<'_, C> {
         self.inner.can_ask_about_a_hook()
     }
 
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        self.inner.can_put_a_server_question()
+    }
+
     fn confirm_hook(&mut self, request: &HookRequest) -> Decision {
         self.timing(|inner| inner.confirm_hook(request))
     }
@@ -4052,6 +4070,17 @@ mod tests {
     /// The JSON text of a string value, as a call carries an argument.
     fn json_text(text: &str) -> String {
         serde_json::Value::String(text.to_string()).to_string()
+    }
+
+    /// SERVERS-28: a confirmer written without servers in mind has nobody to put a server's form
+    /// to, so the default answers that nobody is there. `Unattended` does not override it.
+    /// Rejects: a default of `Ok(())`, which would let a form be put where nobody can answer it.
+    #[test]
+    fn a_confirmer_that_says_nothing_about_servers_forms_has_nobody_to_ask() {
+        assert!(matches!(
+            Unattended.can_put_a_server_question(),
+            Err(bravebot_core::policy::NobodyToAsk::Headless)
+        ));
     }
 
     /// SERVERS-7, PROMPT-13: a string argument that holds a line feed is drawn one numbered row to

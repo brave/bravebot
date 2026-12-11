@@ -901,12 +901,30 @@ interface that draws is not exposed to this because bracketed paste tells it whe
 and ends, which is one of the modes this mode does not take: reading the queue ahead of a question
 needs the terminal put in a state a session in lines does not put it in.
 
+**A server's form has a time.** A request for input an MCP server makes while a call waits is put as
+lines like any other question, and it closes 5 minutes after it is put ([SERVERS-28](mcp-servers.md#SERVERS-28)).
+When the time passes the end of the input is read at the question, every question of the form is
+answered as timed out, the server is sent `cancel` and the person is told in a notice. A line that is
+already in the read buffer is read however late it is.
+
 **A known cost.** A line that is only `exit` or `quit` is sent as a prompt and starts a turn, where
 the interface that draws says so in the row under the box while the turn runs
-([CMD-2](commands.md#CMD-2)). This mode has no slash commands and no row, and the end of the input
-is its only way out.
+([CMD-2](commands.md#CMD-2)). This mode has no slash commands, except the one word below, and no
+row, and the end of the input is its only way out.
 
+**One word that is not a prompt.** A line that is `/event`, or `/event` followed by an MCP server's
+alias and one of the three fixed questions ([SERVERS-29](mcp-servers.md#SERVERS-29)), is read here as
+it is in the interface that draws and is not sent as a prompt. The bare word lists the servers that
+left events waiting as an alias and a count each. With a server and a question it has the oldest event
+of that server read in the next turn, once. Any other words after it are refused in the driver's
+words and set nothing. This is the one slash word this mode takes. The mode has no hint line, so an
+event is said only by this word, and where a call to that server or a turn looks at its pipe.
+
+`verified-by: bravebot_cli::plain::a_servers_form_closes_when_its_time_passes_and_answers_every_question_timed_out`
 `verified-by: bravebot_cli::plain::a_session_in_lines_asks_the_terminal_for_nothing`
+`verified-by: bravebot_cli::plain::an_event_line_sets_the_next_turns_read_and_is_not_a_prompt`
+`verified-by: bravebot_cli::plain::a_bare_event_line_lists_what_waits_and_sends_nothing`
+`verified-by: bravebot_cli::plain_retention_tests::the_read_a_person_asked_for_is_carried_by_the_next_prompts_task_and_by_no_later_one`
 `verified-by: bravebot_cli::plain::the_reply_is_the_only_thing_on_the_reply_stream`
 `verified-by: bravebot_cli::plain::the_end_of_the_input_ends_the_session`
 `verified-by: bravebot_cli::plain::a_blank_line_is_not_a_turn`

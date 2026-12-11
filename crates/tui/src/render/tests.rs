@@ -6750,6 +6750,183 @@ fn the_hint_line_says_nothing_about_a_loop_in_a_session_with_none() {
     assert!(!hint.contains(&t!(loop_hint).to_string()), "{hint}");
 }
 
+/// SERVERS-29: an event a server left waiting is on the hint line as the server's alias and a count,
+/// in the ordinary line and in shell mode, and gone once none waits. Nothing starts by itself for
+/// it, so this line is the only thing that says one is there.
+///
+/// The wrong implementations it rejects: no part at all (a person never learns an event waits), a
+/// part that stays after the count falls to nothing, a part drawn in shell mode only or in the
+/// ordinary line only, and a count that is not the one the servers gave.
+#[test]
+fn the_hint_line_says_an_event_is_waiting_as_an_alias_and_a_count() {
+    let mut session = Session::new("kernel-enforced");
+    let before = hint_row_at(&session, 140, 24);
+    assert!(!before.contains("event"), "{before}");
+
+    session.note_events_waiting(vec![("weather".to_string(), 1)]);
+    let one = hint_row_at(&session, 140, 24);
+    assert!(
+        one.contains(&t!(events_hint, alias = "weather", count = 1usize)),
+        "{one}"
+    );
+
+    session.note_events_waiting(vec![("weather".to_string(), 8)]);
+    let eight = hint_row_at(&session, 140, 24);
+    assert!(
+        eight.contains(&t!(events_hint, alias = "weather", count = 8usize)),
+        "{eight}"
+    );
+
+    session.note_events_waiting(vec![("weather".to_string(), 2), ("build".to_string(), 3)]);
+    let several = hint_row_at(&session, 140, 24);
+    assert!(
+        several.contains(&t!(
+            events_hint_several,
+            aliases = "weather, build",
+            count = 5usize
+        )),
+        "{several}"
+    );
+
+    session.shell = true;
+    let shell = hint_row_at(&session, 140, 24);
+    assert!(
+        shell.contains(&t!(
+            events_hint_several,
+            aliases = "weather, build",
+            count = 5usize
+        )),
+        "{shell}"
+    );
+    session.shell = false;
+
+    session.note_events_waiting(Vec::new());
+    let gone = hint_row_at(&session, 140, 24);
+    assert!(!gone.contains("event"), "{gone}");
+}
+
+/// SERVERS-29, WATCH-11: a narrow terminal gives up the events part after the parts a person learns
+/// once and before the jobs and the loop, in the ordinary line and in shell mode. The line is drawn
+/// at each width from wide to narrow with an event waiting, a job and a loop, and the width at which
+/// each part first goes missing gives the order.
+///
+/// The wrong implementations it rejects: `EVENTS` moved ahead of the shortcuts in the ordinary list
+/// or of the cancel hint in the shell list, and `EVENTS` moved behind the jobs or the loop.
+#[test]
+fn a_narrow_terminal_gives_up_the_events_part_after_the_shortcuts_and_before_the_jobs_and_the_loop()
+{
+    let events = t!(events_hint, alias = "weather", count = 2usize).to_string();
+    let jobs = "1 in the background".to_string();
+    let looping = t!(loop_hint).to_string();
+    for shell in [false, true] {
+        let mut session = Session::new("kernel-enforced");
+        session.shell = shell;
+        session.start_loop(
+            crate::loops::request("5m check the deploy"),
+            Vec::new(),
+            Vec::new(),
+            crate::state::NamesFrom::nothing(),
+        );
+        job_event(&mut session, started("job:1"));
+        session.note_events_waiting(vec![("weather".to_string(), 2)]);
+        let wide = hint_row_at(&session, 200, 24);
+        for part in [&events, &jobs, &looping] {
+            assert!(
+                wide.contains(part.as_str()),
+                "shell {shell}: {part:?} is not drawn: {wide}"
+            );
+        }
+        let first = if shell {
+            "esc to cancel"
+        } else {
+            SHORTCUTS_HINT
+        };
+        let gone_at = |part: &str| {
+            (10..=200u16)
+                .rev()
+                .find(|width| !hint_row_at(&session, *width, 24).contains(part))
+                .unwrap_or(0)
+        };
+        let (first_gone, events_gone, jobs_gone, loop_gone) = (
+            gone_at(first),
+            gone_at(&events),
+            gone_at(&jobs),
+            gone_at(&looping),
+        );
+        assert!(
+            first_gone > events_gone,
+            "shell {shell}: {first:?} is kept to {first_gone} and the events part to {events_gone}"
+        );
+        assert!(
+            events_gone > jobs_gone,
+            "shell {shell}: the events part is kept to {events_gone} and the jobs to {jobs_gone}"
+        );
+        assert!(
+            jobs_gone > loop_gone,
+            "shell {shell}: the jobs are kept to {jobs_gone} and the loop to {loop_gone}"
+        );
+    }
+}
+
+/// SERVERS-29: the part is the same for any events of one server whatever they say, because the
+/// line is drawn from an alias and a count and never from an event. Two sessions that hold the same
+/// count give the same part, and the part holds no word but the alias, the count and the fixed
+/// catalog words.
+///
+/// The wrong implementations it rejects: a part that names the sender or quotes the text (the
+/// figures here carry neither, so such a part could only appear by the signature taking them), and
+/// a count that depends on how long an event is rather than on how many wait.
+#[test]
+fn the_events_part_is_the_catalogs_words_around_an_alias_and_a_count_and_nothing_else() {
+    let waiting = vec![("weather".to_string(), 3)];
+    assert_eq!(
+        super::hint::events_part(&waiting),
+        t!(events_hint, alias = "weather", count = 3usize)
+    );
+    assert_eq!(super::hint::events_part(&[]), "");
+    // The same part whatever was sent: nothing but the alias and the count are inputs.
+    assert_eq!(
+        super::hint::events_part(&waiting),
+        super::hint::events_part(&[("weather".to_string(), 3)])
+    );
+    // A part's text holds the digits of the count and of nothing else: not the length of anything.
+    let part = super::hint::events_part(&[("weather".to_string(), 3)]);
+    let digits: String = part.chars().filter(char::is_ascii_digit).collect();
+    assert_eq!(digits, "3", "{part}");
+}
+
+/// SERVERS-29: the loop at rest looks at the servers at most once in the spacing, and the figure it
+/// gives the hint line follows what the servers hold. With no servers there is nothing to count, so
+/// a figure left from before is cleared, and the look reports that the line changed only when it did.
+///
+/// The wrong implementations it rejects: a look on every pass of the loop (the spacing is ignored),
+/// a figure that is kept when the servers are gone, and a look that reports a change every time.
+#[test]
+fn the_idle_look_for_events_is_spaced_and_reports_only_a_change_of_the_hint() {
+    let mut session = Session::new("none");
+    let start = std::time::Instant::now();
+    assert!(
+        !session.look_for_events(start),
+        "nothing waited, nothing changed"
+    );
+
+    session.note_events_waiting(vec![("weather".to_string(), 2)]);
+    let soon = start + crate::state::EVENT_LOOK_EVERY / 2;
+    assert!(
+        !session.look_for_events(soon),
+        "a look inside the spacing was taken"
+    );
+    assert_eq!(session.events_waiting().len(), 1);
+
+    let later = start + crate::state::EVENT_LOOK_EVERY;
+    assert!(session.look_for_events(later), "the figure was not cleared");
+    assert!(session.events_waiting().is_empty());
+    assert!(
+        !session.look_for_events(later + crate::state::EVENT_LOOK_EVERY),
+        "a look that changes nothing reported a change"
+    );
+}
+
 /// Shell mode replaces this row rather than adding to it, and a loop goes on spending turns
 /// while somebody works in a shell. It is the mode where a live loop is easiest to forget about,
 /// so it is the one where saying nothing costs the most.
@@ -7425,6 +7602,7 @@ fn every_command_row_reads_the_label_the_spec_table_gives_it() {
         "/hunks",
         "/exit",
         "/plugin",
+        "/event",
     ];
     let commands = crate::command_table::commands();
     for command in &commands {

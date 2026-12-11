@@ -52,6 +52,9 @@ pub struct Lent<'a, T: ?Sized> {
     /// Whether the lent confirmer puts the question about a plugin's hook to a person, taken before
     /// it was lent for the reason `unasked` is: reading it never waits on another run's question.
     asks_about_hooks: bool,
+    /// Whether the lent confirmer puts a MCP server's request for input to a person, and where it
+    /// does not, why not, taken before it was lent for the reason `asks_about_hooks` is (SERVERS-28).
+    puts_server_questions: Result<(), bravebot_core::policy::NobodyToAsk>,
     totals: Mutex<Totals>,
 }
 
@@ -100,6 +103,7 @@ impl<'a, T: ?Sized> Lent<'a, T> {
             inner: Mutex::new(inner),
             unasked: None,
             asks_about_hooks: false,
+            puts_server_questions: Err(bravebot_core::policy::NobodyToAsk::Headless),
             totals: Mutex::new(Totals::default()),
         }
     }
@@ -112,9 +116,11 @@ impl<'a, T: ?Sized> Lent<'a, T> {
     {
         let unasked = inner.answering_unasked();
         let asks_about_hooks = inner.can_ask_about_a_hook();
+        let puts_server_questions = inner.can_put_a_server_question();
         Self {
             unasked,
             asks_about_hooks,
+            puts_server_questions,
             ..Self::new(inner)
         }
     }
@@ -642,6 +648,12 @@ impl<T: Confirmer + ?Sized> Confirmer for Borrowed<'_, '_, T> {
 
     fn can_ask_about_a_hook(&self) -> bool {
         self.lent.asks_about_hooks
+    }
+
+    /// What the lent confirmer said when it was lent. Without this a turn's handle would take the
+    /// default and every server's request would be answered `cancel` whatever the front end draws.
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        self.lent.puts_server_questions
     }
 
     fn confirm_hook(&mut self, request: &crate::confirm::HookRequest) -> Decision {
@@ -1720,6 +1732,28 @@ mod tests {
                 "{mode:?} must answer unasked without reaching inner confirmer"
             );
         }
+    }
+
+    /// SERVERS-28, E13, E31: the handle a turn is given forwards what the lent confirmer says about
+    /// putting a server's form, and why not, and a delegate's handle says the same. Rejects: a handle
+    /// that takes the trait's default, which answers every server `Headless` whatever the confirmer
+    /// behind it says, so bypass would be reported as a run with no terminal.
+    #[test]
+    fn a_lent_confirmer_says_whether_it_can_put_a_servers_form() {
+        use bravebot_core::policy::NobodyToAsk;
+        let mut over = crate::confirm::Unattended;
+        let mut bypassing =
+            crate::permission_mode::Confining::new(&mut over, PermissionMode::Bypass, false);
+        let lent = Lent::confirming(&mut bypassing);
+        assert_eq!(
+            lent.turn().can_put_a_server_question(),
+            Err(NobodyToAsk::Bypass)
+        );
+        assert_eq!(
+            lent.delegate(DelegateId::nth(1))
+                .can_put_a_server_question(),
+            Err(NobodyToAsk::Bypass)
+        );
     }
 
     /// A reporter and a sink that count the calls open at once. A call opens when the handle says
