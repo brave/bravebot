@@ -8,6 +8,7 @@ governs:
   - crates/agent/src/remembered.rs
   - crates/agent/src/reach.rs
   - crates/agent/src/bedrock_refusals.rs
+  - crates/agent/src/model_windows.rs
   - crates/agent/src/trusted.rs
   - crates/config/src/settings.rs
   - crates/session/src/store.rs
@@ -47,7 +48,7 @@ session, the reach somebody remembered for a command, the command lines a shell 
 somebody asked to be kept all live here, and so does the record of the definitions' memories a
 session left untrusted, `untrusted/` ([MEMORY-5](definition-memory.md#MEMORY-5)). The rules and facts a person's sessions remember live here too, as `projects/<id>/` and `facts/` ([recall.md](recall.md)), written readable by their owner alone and refused to programs like the rest of the directory.
 The diagnostic logs, `logs/`, are written there too ([diagnostic-log.md](diagnostic-log.md)). Which Bedrock models refused the ask to show thinking is kept there as `bedrock-refusals.json`
-([BACKEND-63](backends.md#BACKEND-63)). The directories a confined stage may write are kept there as `stage-writes`, one line each, so that a later process leaves them out of the search for programs ([sandboxing.md](sandboxing.md#SANDBOX-30)). `bravebot bug-report` writes into the working directory and adds nothing here.
+([BACKEND-63](backends.md#BACKEND-63)). The window a listing last reported for a model is kept there as `model-windows.json` ([BACKEND-64](backends.md#BACKEND-64)). The directories a confined stage may write are kept there as `stage-writes`, one line each, so that a later process leaves them out of the search for programs ([sandboxing.md](sandboxing.md#SANDBOX-30)). `bravebot bug-report` writes into the working directory and adds nothing here.
 An OpenShell sandbox's policy files are written in `openshell-policies/`, a directory of its own
 that is created with mode 0700 and not under `sessions/`, so a confined stage cannot write it
 ([SANDBOX-33](sandboxing.md#SANDBOX-33)); the record of the sandboxes made is kept beside it as
