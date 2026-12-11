@@ -1361,6 +1361,14 @@ impl Confirmer for BridgeConfirmer {
         self.asks_about_hooks && self.answerers.draws_plugin_hooks()
     }
 
+    /// Never: no card draws a server's form in the window or the editor yet, so a request for input
+    /// is answered `cancel` with nobody asked and the person is told (SERVERS-28, a known cost, as
+    /// SERVERS-21 is for a call the window cannot draw). Stated here and not left to the default, so
+    /// that putting the form to a client is a change to this line.
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        Err(bravebot_core::policy::NobodyToAsk::Headless)
+    }
+
     /// Ask whether a hook a plugin carries may run (HOOK-11).
     ///
     /// Refused unasked where [`Confirmer::can_ask_about_a_hook`] is false. The agent records a yes
@@ -1544,6 +1552,12 @@ impl Confirmer for BridgeConfirmer {
     /// an entry it cannot use as one and that is what the planner is told. A question nobody could
     /// be asked, or that the reply has no entry for, stays unsettled.
     fn ask_user(&mut self, asking: &Asking) -> Vec<Answer> {
+        // A server's form is never put here: no card draws it, and what a person typed in one would
+        // be kept in the session's memory by the lines below. Nobody could be asked, which is no
+        // answers (SERVERS-28). Out of reach today, since `can_put_a_server_question` says no.
+        if asking.server.is_some() {
+            return Vec::new();
+        }
         // A planner that loops back over a decision does not make the person restate it, and a
         // series where some are settled puts only the rest (ASK-8).
         let settled = self.memo().read(asking);
@@ -1594,6 +1608,14 @@ impl Confirmer for BridgeConfirmer {
 impl bravebot_agent::servers::Asker for BridgeConfirmer {
     fn anybody_there(&self) -> bool {
         true
+    }
+
+    /// Never: the window has a person to approve a start and no card that draws a server's form, so
+    /// a server started here is not told it may ask (SERVERS-28, a known cost). Stated here and not
+    /// left to the default, so that drawing the form is a change to this line, beside
+    /// [`Confirmer::can_put_a_server_question`].
+    fn can_put_a_form(&self) -> bool {
+        false
     }
 
     /// Ask whether to use a server a project requests (SERVERS-4).

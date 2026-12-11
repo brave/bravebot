@@ -390,6 +390,16 @@ saying so, which is the case the hint exists for.
 **Why only there.** One key named twice on one screen, once beside the spinner and once at the
 foot, reads as two things to press. The line that is always drawn is the one to put it on.
 
+**An event waiting.** While an MCP server has left events that nobody has read
+([SERVERS-29](mcp-servers.md#SERVERS-29)), the hint line also says so, in the ordinary line and in
+shell mode: the alias the person gave the server and how many events wait, and the way to list them,
+`/event`. With more than one server it names each alias and gives the total. It is read from the
+servers' session as an alias and a number and holds no sender and no word of an event, and the same
+words stand for any two events whatever they say. It has no key and no click. A narrow terminal gives
+it up before the jobs and the loop and after the parts a person learns once. The row above the box
+does not name it ([WATCH-25](#WATCH-25)), since an event waiting is not something that goes on with
+nobody typing: it starts nothing.
+
 `verified-by: bravebot_tui::render::tests::the_footer_says_which_delegate_this_is_and_whether_it_is_working`
 `verified-by: bravebot_tui::render::tests::the_footer_says_q_closes_a_row_the_list_did_not_open`
 `verified-by: bravebot_tui::render::tests::stepping_from_one_kind_of_row_to_another_changes_the_header_and_the_footer`
@@ -401,6 +411,9 @@ foot, reads as two things to press. The line that is always drawn is the one to 
 `verified-by: bravebot_tui::render::tests::the_list_names_every_delegate_and_what_each_was_asked`
 `verified-by: bravebot_tui::render::tests::the_row_that_would_open_is_filled_edge_to_edge`
 `verified-by: bravebot_tui::render::tests::a_narrow_row_keeps_the_count_and_loses_the_end_of_the_task`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_an_event_is_waiting_as_an_alias_and_a_count`
+`verified-by: bravebot_tui::render::tests::the_events_part_is_the_catalogs_words_around_an_alias_and_a_count_and_nothing_else`
+`verified-by: bravebot_tui::render::tests::a_narrow_terminal_gives_up_the_events_part_after_the_shortcuts_and_before_the_jobs_and_the_loop`
 `verified-by: bravebot_tui::render::tests::the_row_that_says_what_the_turn_is_doing_leaves_the_key_to_the_hint_line`
 `verified-by: bravebot_tui::render::tests::the_hint_line_names_the_delegate_key_once_one_has_run`
 `verified-by: bravebot_tui::render::tests::the_hint_line_counts_what_each_way_into_the_view_opens`

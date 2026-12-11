@@ -237,44 +237,12 @@ pub fn dropped(request: &Request) -> Result<Vec<(String, &'static str)>, Failure
         .collect()
 }
 
-/// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which
-/// is a share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or a
-/// device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
-/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path, as `C:\work` is, and is not one.
-/// The text does not say whether a drive letter is a local disk or a mapped share; a name under
-/// a letter is judged as every other drive path is.
-///
-/// Windows connects to the host a network path names when the path is opened or its type is asked
-/// for, so a path that is one is refused before `is_dir`, `is_file` or `metadata` is called on it.
-/// It is judged from the text alone, on every host, so that a name is refused alike wherever it
-/// is read: a host that separates with `/` only reads `//x` as `/x`.
+/// Whether `named` spells a network path, which is refused before the file system is asked
+/// anything about it. The policy is [`bravebot_sandbox::rules::names_a_network_path`], the one
+/// `request_path` also judges by; this takes the text the bridge's readers hold and leaves each
+/// caller's refusal to the caller.
 pub(crate) fn names_a_network_path(named: &str) -> bool {
-    fn separator(c: char) -> bool {
-        c == '\\' || c == '/'
-    }
-    fn at_a_drive(text: &str) -> bool {
-        let mut chars = text.chars();
-        chars
-            .next()
-            .is_some_and(|letter| letter.is_ascii_alphabetic())
-            && chars.next() == Some(':')
-            && chars.next().is_none_or(separator)
-    }
-    if let Some(rest) = named
-        .strip_prefix(separator)
-        .and_then(|rest| rest.strip_prefix(separator))
-    {
-        let verbatim_drive = rest
-            .strip_prefix('?')
-            .and_then(|tail| tail.strip_prefix(separator))
-            .is_some_and(at_a_drive);
-        return !verbatim_drive;
-    }
-    named
-        .strip_prefix(separator)
-        .and_then(|rest| rest.strip_prefix("??"))
-        .and_then(|rest| rest.strip_prefix(separator))
-        .is_some_and(|tail| !at_a_drive(tail))
+    bravebot_sandbox::rules::names_a_network_path(Path::new(named))
 }
 
 /// The questions a dropped name is asked of the file system. Every one can make Windows connect to
@@ -535,38 +503,19 @@ mod tests {
         }
     }
 
-    /// Rejects a network-path test that misses a share spelling, including the spellings of this
-    /// machine's own share of a drive, or refuses a drive path spelled in its verbatim form.
+    /// Rejects an adapter that does not judge by the sandbox's function: the spellings of a share
+    /// and of the verbatim drive are in `bravebot_sandbox::rules`, and one of each is checked here
+    /// to show the bridge's readers reach it.
     #[test]
-    fn a_name_is_a_network_path_when_it_starts_with_two_separators() {
+    fn a_name_is_a_network_path_as_the_sandbox_judges_it() {
         for named in [
             "//host/share/x",
-            r"\\host\share\x",
-            r"\/host/share",
-            r"/\host/share",
             r"\\?\UNC\host\share",
-            r"\\.\UNC\host\share",
-            r"\\.\pipe\x",
             r"\??\UNC\host\share",
-            r"//?/UNC/host/share",
-            r"\\localhost\C$\work\a.png",
-            r"\\127.0.0.1\C$\work\a.png",
-            r"\\?\UNC\localhost\C$\work\a.png",
-            "//",
         ] {
             assert!(names_a_network_path(named), "{named}");
         }
-        for named in [
-            "/home/me/a.png",
-            "/home//me/a.png",
-            r"C:\work\a.png",
-            r"C:/work/a.png",
-            r"\work\a.png",
-            r"\\?\C:\work\a.png",
-            r"\??\C:\work\a.png",
-            "a.png",
-            "",
-        ] {
+        for named in ["/home/me/a.png", r"C:\work\a.png", r"\\?\C:\work\a.png"] {
             assert!(!names_a_network_path(named), "{named}");
         }
     }

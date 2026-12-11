@@ -7,21 +7,31 @@ use crate::state::{Bound, Session, Status};
 
 /// The line that opens the model picker instead of starting a turn.
 pub(crate) const MODEL_COMMAND: &str = "/model";
-/// The one word `/model` takes: it opens the picker in the scope that records nothing. No model
+/// The word `/model` takes to open the picker for this project (CMD-17).
+pub(crate) const MODEL_PROJECT_WORD: &str = "project";
+/// The word `/model` takes to open the picker in the scope that records nothing. No model
 /// name is accepted, so `/model <name>` stays a prompt (CMD-17).
 pub(crate) const MODEL_SESSION_WORD: &str = "session";
-/// The line the one word makes with the command, which the completion list offers once `/model `
-/// is typed (CMD-10).
+/// The word after `project` or `session` that clears the override for that scope.
+pub(crate) const MODEL_CLEAR_WORD: &str = "clear";
+/// The lines offered in the completion list once `/model ` is typed (CMD-10).
+pub(crate) const MODEL_PROJECT_LINE: &str = "/model project";
 pub(crate) const MODEL_SESSION_LINE: &str = "/model session";
+pub(crate) const MODEL_PROJECT_CLEAR_LINE: &str = "/model project clear";
+pub(crate) const MODEL_SESSION_CLEAR_LINE: &str = "/model session clear";
 
 /// The line that opens the theme picker, or applies a theme named after the word.
 pub(crate) const THEME_COMMAND: &str = "/theme";
 
 /// The line that opens the effort picker, or takes a level named after the word.
 pub(crate) const EFFORT_COMMAND: &str = "/effort";
+/// The word `/effort` takes for this project, the same word `/model` takes.
+pub(crate) const EFFORT_PROJECT_WORD: &str = MODEL_PROJECT_WORD;
 /// The word `/effort` takes to mean the scope that records nothing, the same word `/model` takes.
 /// Alone it opens the picker in that scope, and it is matched whole and in lower case.
 pub(crate) const EFFORT_SESSION_WORD: &str = MODEL_SESSION_WORD;
+/// The word after `project` or `session` that clears the effort override for that scope.
+pub(crate) const EFFORT_CLEAR_WORD: &str = MODEL_CLEAR_WORD;
 /// Picks one of the named option sets the model in force carries (BACKEND-45).
 pub(crate) const VARIANT_COMMAND: &str = "/variant";
 
@@ -91,6 +101,11 @@ pub(crate) const REACH_COMMAND: &str = "/reach";
 /// The line that lists the MCP servers, starts one that is not running, or turns one off for the
 /// session (SERVERS-19).
 pub(crate) const MCP_COMMAND: &str = "/mcp";
+
+/// The line that lists the servers that left events waiting, or has the oldest event of one read in
+/// the next turn for one of the fixed questions (SERVERS-29). Carried out by the driver from the
+/// words the person typed, and starts no turn itself.
+pub(crate) const EVENT_COMMAND: &str = bravebot_agent::server_events::COMMAND;
 
 /// The line that installs a plugin from a local path, lists the installed plugins, and removes,
 /// enables or disables one (PLUGIN-1). The words are written here and read from no file.
@@ -396,7 +411,7 @@ impl Command {
     /// stays narrow.
     pub fn typed_hint(&self) -> String {
         match self.name {
-            MODEL_COMMAND => format!("[{MODEL_SESSION_WORD}]"),
+            MODEL_COMMAND => format!("[{MODEL_PROJECT_WORD} | {MODEL_SESSION_WORD}]"),
             EFFORT_COMMAND => format!("[{}]", effort_first_words().join(" | ")),
             SANDBOX_COMMAND => format!("[{}]", sandbox_words().join(" | ")),
             LIMIT_COMMAND => format!("[<n>[k|m] | <n> credits | {LIMIT_OFF}]"),
@@ -441,29 +456,44 @@ fn effort_words() -> Vec<&'static str> {
         .collect()
 }
 
-/// The words `/effort` takes first: [`EFFORT_SESSION_WORD`], then the levels. The hint drawn after
+/// The words `/effort` takes first: `project`, `session`, then the levels. The hint drawn after
 /// `/effort ` and Tab on the first word read this one list, so a level added to the type appears
 /// in both (CMD-21).
 fn effort_first_words() -> Vec<&'static str> {
-    with_the_session_word(&effort_words())
+    with_the_scope_words(&effort_words())
 }
 
-/// [`EFFORT_SESSION_WORD`] followed by `levels`: the one place the first word's list is made.
-fn with_the_session_word<'a>(levels: &[&'a str]) -> Vec<&'a str> {
-    std::iter::once(EFFORT_SESSION_WORD)
+/// [`EFFORT_PROJECT_WORD`], [`EFFORT_SESSION_WORD`], followed by `levels`.
+fn with_the_scope_words<'a>(levels: &[&'a str]) -> Vec<&'a str> {
+    [EFFORT_PROJECT_WORD, EFFORT_SESSION_WORD]
+        .into_iter()
         .chain(levels.iter().copied())
         .collect()
 }
 
-/// What is drawn after `/effort session ` once the space is typed, or `None` for any other line
-/// of two words. `typed` is the line without the spaces at its end.
-///
-/// The levels, which are the words Tab finishes after `session`, from the one list
-/// [`effort_words`] gives (CMD-21).
+/// [`EFFORT_CLEAR_WORD`] followed by `levels`, for what follows `/effort project ` or
+/// `/effort session `.
+fn with_the_clear_word<'a>(levels: &[&'a str]) -> Vec<&'a str> {
+    std::iter::once(EFFORT_CLEAR_WORD)
+        .chain(levels.iter().copied())
+        .collect()
+}
+
+/// What is drawn after `/model project `, `/model session `, `/effort project `, or
+/// `/effort session ` once the space is typed, or `None` for any other line of two words.
+/// `typed` is the line without the spaces at its end (CMD-21).
 pub(crate) fn typed_hint_after_word(typed: &str) -> Option<String> {
     let (command, word) = typed.split_once(' ')?;
-    (command == EFFORT_COMMAND && word == EFFORT_SESSION_WORD)
-        .then(|| format!("[{}]", effort_words().join(" | ")))
+    if command == MODEL_COMMAND && matches!(word, MODEL_PROJECT_WORD | MODEL_SESSION_WORD) {
+        return Some(format!("[{MODEL_CLEAR_WORD}]"));
+    }
+    if command == EFFORT_COMMAND && matches!(word, EFFORT_PROJECT_WORD | EFFORT_SESSION_WORD) {
+        return Some(format!(
+            "[{}]",
+            with_the_clear_word(&effort_words()).join(" | ")
+        ));
+    }
+    None
 }
 
 /// The modes `/sandbox` takes, in the order the picker lists them.
@@ -929,6 +959,12 @@ pub fn commands() -> Vec<Command> {
             mid_turn: MidTurn::RunsUnlessItStarts,
         },
         Command {
+            name: EVENT_COMMAND,
+            argument: "[<server> <question>]",
+            description: t!(command_event),
+            mid_turn: MidTurn::Waits,
+        },
+        Command {
             name: PLUGIN_COMMAND,
             argument: "[action]",
             description: t!(command_plugin),
@@ -960,18 +996,41 @@ pub fn commands() -> Vec<Command> {
 /// line that is not a command at all completes to nothing, which is what closes the list.
 pub fn completions(line: &str) -> Vec<Command> {
     let trimmed = line.trim_start();
-    // The one word `/model` takes, offered as a row of its own once the command is settled by a
-    // space, with its own description. Only while what follows the space is the start of the word,
-    // so `/model gpt-5`, which is a prompt, is offered nothing.
+    // The fixed words `/model` takes, offered as rows once the command is settled by a space.
+    // Only while what follows the space is the start of an accepted word, so `/model gpt-5`,
+    // which is a prompt, is offered nothing.
     if let Some(typed) = trimmed
         .strip_prefix(MODEL_COMMAND)
         .and_then(|rest| rest.strip_prefix(' '))
     {
-        return if MODEL_SESSION_WORD.starts_with(typed) {
-            vec![model_session_row()]
-        } else {
-            Vec::new()
-        };
+        if let Some(rest) = typed
+            .strip_prefix(MODEL_PROJECT_WORD)
+            .and_then(|after| after.strip_prefix(' '))
+        {
+            return if MODEL_CLEAR_WORD.starts_with(rest) {
+                vec![model_project_clear_row()]
+            } else {
+                Vec::new()
+            };
+        }
+        if let Some(rest) = typed
+            .strip_prefix(MODEL_SESSION_WORD)
+            .and_then(|after| after.strip_prefix(' '))
+        {
+            return if MODEL_CLEAR_WORD.starts_with(rest) {
+                vec![model_session_clear_row()]
+            } else {
+                Vec::new()
+            };
+        }
+        let mut rows = Vec::new();
+        if MODEL_PROJECT_WORD.starts_with(typed) {
+            rows.push(model_project_row());
+        }
+        if MODEL_SESSION_WORD.starts_with(typed) {
+            rows.push(model_session_row());
+        }
+        return rows;
     }
     if !trimmed.starts_with('/') || trimmed.contains(char::is_whitespace) {
         return Vec::new();
@@ -986,8 +1045,26 @@ pub fn completions(line: &str) -> Vec<Command> {
     offered
 }
 
-/// The row the list offers after `/model `: the line `/model session` and what it does. It is not
-/// a command of the table, which has `/model` once, but it is carried out as `/model` is.
+/// The rows the list offers after `/model `. They are not separate entries in the table, which has
+/// `/model` once, but they are carried out as `/model` is.
+fn model_project_row() -> Command {
+    Command {
+        name: MODEL_PROJECT_LINE,
+        argument: "",
+        description: t!(command_model_project),
+        mid_turn: MidTurn::Changes,
+    }
+}
+
+fn model_project_clear_row() -> Command {
+    Command {
+        name: MODEL_PROJECT_CLEAR_LINE,
+        argument: "",
+        description: t!(command_model_project_clear),
+        mid_turn: MidTurn::Changes,
+    }
+}
+
 fn model_session_row() -> Command {
     Command {
         name: MODEL_SESSION_LINE,
@@ -997,12 +1074,25 @@ fn model_session_row() -> Command {
     }
 }
 
+fn model_session_clear_row() -> Command {
+    Command {
+        name: MODEL_SESSION_CLEAR_LINE,
+        argument: "",
+        description: t!(command_model_session_clear),
+        mid_turn: MidTurn::Changes,
+    }
+}
+
 /// Whether Enter on `line`, with `offered` the row the list has under the cursor, takes the row
-/// before doing what the line says. Not for `/model ` with nothing after the space, which is still
-/// the bare command and opens the picker; Tab and a click take the row there.
+/// before doing what the line says. Not for `/model `, `/model project `, or `/model session `
+/// with nothing after the space, which are still the bare or scoped picker commands; Tab and a
+/// click take the row there.
 pub(crate) fn enter_takes_the_row(line: &str, offered: &Command) -> bool {
     let line = line.trim();
-    offered.name != line && line != MODEL_COMMAND
+    offered.name != line
+        && line != MODEL_COMMAND
+        && line != MODEL_PROJECT_LINE
+        && line != MODEL_SESSION_LINE
 }
 
 /// The line `/effort `, `/sandbox ` or `/mode ` plus the start of one of its words becomes, or
@@ -1017,7 +1107,7 @@ pub(crate) fn complete_argument(line: &str, skills: &[&str]) -> Option<String> {
     let line = line.trim_start();
     // Before `/mode`, which is a prefix of `/model`.
     if let Some(typed) = line.strip_prefix(MODEL_COMMAND) {
-        return complete_word(MODEL_COMMAND, typed, &[MODEL_SESSION_WORD]);
+        return complete_model(typed);
     }
     if let Some(typed) = line.strip_prefix(IMAGE_MODEL_COMMAND) {
         return complete_word(
@@ -1060,25 +1150,54 @@ fn complete_word(command: &str, after: &str, words: &[&str]) -> Option<String> {
     complete(command, after, words, str::to_ascii_lowercase)
 }
 
-/// [`complete_word`] for what follows `/effort`: the first word from the scope word and the levels
-/// together, and the word after [`EFFORT_SESSION_WORD`] from the levels alone, so `session` is not
-/// offered as a level.
+fn complete_model(after: &str) -> Option<String> {
+    let first = after.strip_prefix(' ')?;
+    if let Some(rest) = first.strip_prefix(MODEL_PROJECT_WORD)
+        && rest.starts_with(' ')
+    {
+        return complete_word(MODEL_PROJECT_LINE, rest, &[MODEL_CLEAR_WORD]);
+    }
+    if let Some(rest) = first.strip_prefix(MODEL_SESSION_WORD)
+        && rest.starts_with(' ')
+    {
+        return complete_word(MODEL_SESSION_LINE, rest, &[MODEL_CLEAR_WORD]);
+    }
+    complete_word(
+        MODEL_COMMAND,
+        after,
+        &[MODEL_PROJECT_WORD, MODEL_SESSION_WORD],
+    )
+}
+
+/// [`complete_word`] for what follows `/effort`: the first word from the scope words and the
+/// levels together, and the word after `project` or `session` from `clear` and the levels alone.
 fn complete_effort(after: &str) -> Option<String> {
     complete_effort_among(after, &effort_words())
 }
 
-/// [`complete_effort`] over `levels`, so the first word is completed from the scope word and the
-/// levels as one list: a start that fits `session` and a level is carried as far as they agree.
+/// [`complete_effort`] over `levels`, so the first word is completed from the scope words and the
+/// levels as one list, and the second word after a scope word from `clear` and the levels.
 fn complete_effort_among(after: &str, levels: &[&str]) -> Option<String> {
     let first = after.strip_prefix(' ')?;
-    match first.strip_prefix(EFFORT_SESSION_WORD) {
-        Some(level) if level.starts_with(' ') => complete_word(
-            &format!("{EFFORT_COMMAND} {EFFORT_SESSION_WORD}"),
-            level,
-            levels,
-        ),
-        _ => complete_word(EFFORT_COMMAND, after, &with_the_session_word(levels)),
+    if let Some(rest) = first.strip_prefix(EFFORT_PROJECT_WORD)
+        && rest.starts_with(' ')
+    {
+        return complete_word(
+            &format!("{EFFORT_COMMAND} {EFFORT_PROJECT_WORD}"),
+            rest,
+            &with_the_clear_word(levels),
+        );
     }
+    if let Some(rest) = first.strip_prefix(EFFORT_SESSION_WORD)
+        && rest.starts_with(' ')
+    {
+        return complete_word(
+            &format!("{EFFORT_COMMAND} {EFFORT_SESSION_WORD}"),
+            rest,
+            &with_the_clear_word(levels),
+        );
+    }
+    complete_word(EFFORT_COMMAND, after, &with_the_scope_words(levels))
 }
 
 /// [`complete_word`] for names that are matched as typed, because `/mode` takes a skill's name
@@ -1159,6 +1278,42 @@ pub(crate) fn argument_to<'a>(line: &'a str, command: &str) -> Option<&'a str> {
     bravebot_core::slash_word::argument_to(line, command)
 }
 
+/// What the words typed after `/model` ask for (CMD-17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModelAsk {
+    /// The model picker, opened in the scope given.
+    Picker(crate::model_prompt::Scope),
+    /// Clear the override for the scope given (`ThisProject` or `ThisSession`).
+    Clear(crate::model_prompt::Scope),
+}
+
+/// Read what `argument`, the text after `/model`, asks for, or `None` where the line is a prompt.
+///
+/// Only the exact lowercase words `project`, `session`, `project clear`, and `session clear` are
+/// accepted; any other text after `/model` stays a prompt (CMD-17).
+pub(crate) fn model_request(argument: &str) -> Option<ModelAsk> {
+    use crate::model_prompt::Scope;
+    let argument = argument.trim();
+    if argument.is_empty() {
+        return Some(ModelAsk::Picker(Scope::EverySession));
+    }
+    if argument == MODEL_PROJECT_WORD {
+        return Some(ModelAsk::Picker(Scope::ThisProject));
+    }
+    if argument == MODEL_SESSION_WORD {
+        return Some(ModelAsk::Picker(Scope::ThisSession));
+    }
+    match argument.split_once(char::is_whitespace) {
+        Some((MODEL_PROJECT_WORD, rest)) if rest.trim() == MODEL_CLEAR_WORD => {
+            Some(ModelAsk::Clear(Scope::ThisProject))
+        }
+        Some((MODEL_SESSION_WORD, rest)) if rest.trim() == MODEL_CLEAR_WORD => {
+            Some(ModelAsk::Clear(Scope::ThisSession))
+        }
+        _ => None,
+    }
+}
+
 /// What the words typed after `/effort` ask for (CMD-35).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EffortAsk<'a> {
@@ -1167,6 +1322,8 @@ pub(crate) enum EffortAsk<'a> {
     /// The level named, taken in the scope given. The text is not yet known to be a level: a word
     /// that is not one is refused where the level is taken, naming this text.
     Level(&'a str, crate::model_prompt::Scope),
+    /// Clear the effort override for the scope given (`ThisProject` or `ThisSession`).
+    Clear(crate::model_prompt::Scope),
 }
 
 /// Read what `argument`, the text after `/effort`, asks for.
@@ -1176,22 +1333,39 @@ pub(crate) enum EffortAsk<'a> {
 /// disagree about what a line means. Nothing after `/effort` is a prompt, so every text has an
 /// answer.
 ///
-/// No words opens the picker for every session. [`EFFORT_SESSION_WORD`] alone opens it for this
-/// session only, and followed by more text it names a level for this session only. The word is
-/// matched whole and in lower case, as [`MODEL_SESSION_WORD`] is, so `sessions`, `sessionhigh`,
-/// `Session high` and `sess high` are texts that name a level, none of which is one. Any other
-/// text names a level to record. The level is read as `/effort <level>` reads it, in any case.
+/// No words opens the picker for every session. `project` or `session` alone opens it for that
+/// scope; followed by `clear` clears that scope's override; followed by another word names a level
+/// for that scope. The scope and clear words are matched whole and in lower case. Any other text
+/// names a level to record globally.
 pub(crate) fn effort_request(argument: &str) -> EffortAsk<'_> {
     use crate::model_prompt::Scope;
     let argument = argument.trim();
     if argument.is_empty() {
         return EffortAsk::Picker(Scope::EverySession);
     }
+    if argument == EFFORT_PROJECT_WORD {
+        return EffortAsk::Picker(Scope::ThisProject);
+    }
     if argument == EFFORT_SESSION_WORD {
         return EffortAsk::Picker(Scope::ThisSession);
     }
     match argument.split_once(char::is_whitespace) {
-        Some((EFFORT_SESSION_WORD, level)) => EffortAsk::Level(level.trim(), Scope::ThisSession),
+        Some((EFFORT_PROJECT_WORD, rest)) => {
+            let rest = rest.trim();
+            if rest == EFFORT_CLEAR_WORD {
+                EffortAsk::Clear(Scope::ThisProject)
+            } else {
+                EffortAsk::Level(rest, Scope::ThisProject)
+            }
+        }
+        Some((EFFORT_SESSION_WORD, rest)) => {
+            let rest = rest.trim();
+            if rest == EFFORT_CLEAR_WORD {
+                EffortAsk::Clear(Scope::ThisSession)
+            } else {
+                EffortAsk::Level(rest, Scope::ThisSession)
+            }
+        }
         _ => EffortAsk::Level(argument, Scope::EverySession),
     }
 }
@@ -1224,10 +1398,11 @@ fn row_typed(line: &str) -> Option<Command> {
         })
 }
 
-/// Whether `argument` is the one fixed word a command that takes no argument accepts: `/model
-/// session`. Only that exact word, so `/model <name>` and `/model session now` are prompts.
+/// Whether `argument` is one of the fixed words a command that takes no argument accepts:
+/// `/model project`, `/model project clear`, `/model session`, `/model session clear`.
+/// Only those exact forms, so `/model <name>` and `/model session now` are prompts.
 fn is_the_word_a_command_takes(command: &str, argument: &str) -> bool {
-    command == MODEL_COMMAND && argument == MODEL_SESSION_WORD
+    command == MODEL_COMMAND && model_request(argument).is_some()
 }
 
 /// Whether the line is a command that takes no argument, followed by words.
@@ -1673,7 +1848,8 @@ mod tests {
             .iter()
             .map(|level| level.as_str())
             .collect();
-        let first_words: Vec<&str> = std::iter::once(EFFORT_SESSION_WORD)
+        let first_words: Vec<&str> = [EFFORT_PROJECT_WORD, EFFORT_SESSION_WORD]
+            .into_iter()
             .chain(levels.iter().copied())
             .collect();
         let modes: Vec<&str> = bravebot_sandbox::SandboxMode::ALL
@@ -1702,19 +1878,33 @@ mod tests {
         }
     }
 
-    /// R6. `/model` takes exactly one fixed word, `session`, and no model name. `/model session`
-    /// is the command and is carried out at once; every other line with words after `/model` is a
-    /// prompt, so `/model gpt-5`, `/model sessions`, `/model session now`, `/model Session` and
-    /// `/models` stay sent to the model. The faults it rejects are a prefix match on the word, a
-    /// case-insensitive one, trailing words ignored, and any word accepted as a model name.
+    /// R6, CMD-17. `/model` takes four fixed lines and no model name: `project`, `project clear`,
+    /// `session` and `session clear`. Each is the command and is carried out at once; every other
+    /// line with words after `/model` is a prompt, so `/model gpt-5`, `/model projects`,
+    /// `/model clear`, `/model sessions`, `/model session now`, `/model project now`,
+    /// `/model Project`, `/model Session` and `/models` stay sent to the model. The faults it
+    /// rejects are a prefix match on a word, a case-insensitive one, trailing words ignored, `clear`
+    /// accepted without a scope word, and any word accepted as a model name.
     #[test]
-    fn model_takes_exactly_the_word_session_and_nothing_else() {
-        for line in ["/model", "/model session", "/model   session  "] {
+    fn model_takes_exactly_the_scope_words_with_or_without_clear_and_nothing_else() {
+        for line in [
+            "/model",
+            "/model project",
+            "/model   project  ",
+            "/model project clear",
+            "/model session",
+            "/model   session  ",
+            "/model session clear",
+        ] {
             assert!(command_typed(line).is_some(), "{line:?} is not a command");
             assert!(!is_a_command_given_words(line), "{line:?} is a prompt");
         }
         for line in [
             "/model gpt-5",
+            "/model projects",
+            "/model Project",
+            "/model project now",
+            "/model clear",
             "/model sessions",
             "/model sess",
             "/model Session",
@@ -1727,6 +1917,10 @@ mod tests {
         }
         for line in [
             "/model gpt-5",
+            "/model projects",
+            "/model Project",
+            "/model project now",
+            "/model clear",
             "/model sessions",
             "/model Session",
             "/model session now",
@@ -1737,22 +1931,31 @@ mod tests {
         assert!(command_typed("/models").is_none());
     }
 
-    /// CMD-35. The one parse of the text after `/effort`: no words asks for
-    /// the every-session picker, `session` alone for the this-session picker, `session <text>` for
-    /// the text taken for this session only, and every other text for the text taken and recorded.
-    /// The word is matched whole and in lower case, and the level that follows it is left as typed
-    /// so it is read as `/effort <level>` reads it. The faults it rejects are a prefix match on the
-    /// word (`sessions`, `sessionhigh`, `sess high`), a case-insensitive one (`Session high`), the
-    /// scope lost so that `session high` records, the whole text kept as the level so that the
-    /// refusal names `session highest`, and the level lower-cased or checked here so that
-    /// `session HIGH` is read differently from `HIGH`.
+    /// CMD-35. The one parse of the text after `/effort`: no words asks for the every-session
+    /// picker, `project` or `session` alone for the picker of that scope, `project clear` or
+    /// `session clear` for clearing that scope's level, `project <text>` or `session <text>` for
+    /// the text taken for that scope only, and every other text for the text taken and recorded.
+    /// The scope words and `clear` are matched whole and in lower case, and the level that follows
+    /// a scope word is left as typed so it is read as `/effort <level>` reads it. The faults it
+    /// rejects are a prefix match on a scope word (`sessions`, `projects`, `sessionhigh`,
+    /// `sess high`), a case-insensitive one (`Session high`, `Project high`), the scope lost so
+    /// that `project high` or `session high` records for every session, `clear` read as a level
+    /// so that it is refused as one, the whole text kept as the level so that the refusal names
+    /// `session highest`, and the level lower-cased or checked here so that `session HIGH` is read
+    /// differently from `HIGH`.
     #[test]
-    fn effort_takes_session_and_a_level_and_reads_the_rest_as_a_level_to_record() {
-        use crate::model_prompt::Scope::{EverySession, ThisSession};
+    fn effort_takes_a_scope_word_then_clear_or_a_level_and_reads_the_rest_as_a_level_to_record() {
+        use crate::model_prompt::Scope::{EverySession, ThisProject, ThisSession};
         for (argument, asked) in [
             ("", EffortAsk::Picker(EverySession)),
+            ("project", EffortAsk::Picker(ThisProject)),
+            ("project ", EffortAsk::Picker(ThisProject)),
+            ("project clear", EffortAsk::Clear(ThisProject)),
+            ("project high", EffortAsk::Level("high", ThisProject)),
+            ("project HIGH", EffortAsk::Level("HIGH", ThisProject)),
             ("session", EffortAsk::Picker(ThisSession)),
             ("session ", EffortAsk::Picker(ThisSession)),
+            ("session clear", EffortAsk::Clear(ThisSession)),
             ("session high", EffortAsk::Level("high", ThisSession)),
             ("session   high  ", EffortAsk::Level("high", ThisSession)),
             ("session\thigh", EffortAsk::Level("high", ThisSession)),
@@ -1765,6 +1968,11 @@ mod tests {
             ("high", EffortAsk::Level("high", EverySession)),
             ("HIGH", EffortAsk::Level("HIGH", EverySession)),
             ("highest", EffortAsk::Level("highest", EverySession)),
+            ("projects", EffortAsk::Level("projects", EverySession)),
+            (
+                "Project high",
+                EffortAsk::Level("Project high", EverySession),
+            ),
             ("sessions", EffortAsk::Level("sessions", EverySession)),
             ("sessionhigh", EffortAsk::Level("sessionhigh", EverySession)),
             ("sess high", EffortAsk::Level("sess high", EverySession)),
@@ -1787,27 +1995,57 @@ mod tests {
         }
     }
 
-    /// R17, R18, R53. Typing `/model ` offers `session` as a row with its own description, Tab
-    /// finishes a start of the word, the hint after the word is `[session]`, and a model name
-    /// after the space is offered nothing. Enter on the bare `/model ` keeps opening the picker,
-    /// while Enter on the offered row of a longer line takes the row. The faults it rejects are
-    /// no row offered, a row offered for any word after `/model`, a missing description, no Tab
-    /// completion (or `/mode` swallowing `/model`), and Enter on `/model ` taking the row.
+    /// R17, R18, R53, CMD-17. Typing `/model ` offers `project` and `session` as rows with their
+    /// own descriptions, and `/model project ` or `/model session ` offers `clear` as one row.
+    /// Tab finishes a start of each word, the hint after `/model ` is `[project | session]`, and a
+    /// model name after the space is offered nothing. Enter on `/model `, `/model project ` or
+    /// `/model session ` keeps opening the picker, while Enter on the offered row of a longer line
+    /// takes the row. The faults it rejects are no row offered, a row offered for any word after
+    /// `/model`, a missing description, `clear` not offered after a scope word or offered after
+    /// none, no Tab completion (or `/mode` swallowing `/model`), and Enter on a scope word with a
+    /// trailing space taking the row.
     #[test]
-    fn typing_model_and_a_space_offers_the_session_word() {
+    fn typing_model_and_a_space_offers_the_scope_words_and_then_clear() {
         let rows = completions("/model ");
-        assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!(rows[0].name, MODEL_SESSION_LINE);
-        assert_eq!(rows[0].description, t!(command_model_session));
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].name, MODEL_PROJECT_LINE);
+        assert_eq!(rows[0].description, t!(command_model_project));
+        assert_eq!(rows[1].name, MODEL_SESSION_LINE);
+        assert_eq!(rows[1].description, t!(command_model_session));
         assert!(!rows[0].description.is_empty());
+        assert!(!rows[1].description.is_empty());
         assert_eq!(rows[0].mid_turn, MidTurn::Changes);
+        assert_eq!(rows[1].mid_turn, MidTurn::Changes);
+        assert_eq!(completions("/model pro").len(), 1);
         assert_eq!(completions("/model ses").len(), 1);
+        assert_eq!(completions("/model project ").len(), 1);
+        assert_eq!(
+            completions("/model project ")[0].name,
+            MODEL_PROJECT_CLEAR_LINE
+        );
+        assert_eq!(completions("/model session ").len(), 1);
+        assert_eq!(
+            completions("/model session ")[0].name,
+            MODEL_SESSION_CLEAR_LINE
+        );
         assert!(completions("/model gpt-5").is_empty());
         assert!(completions("/model sessions").is_empty());
 
         assert_eq!(
+            complete_argument("/model p", &[]),
+            Some("/model project".to_string())
+        );
+        assert_eq!(
             complete_argument("/model s", &[]),
             Some("/model session".to_string())
+        );
+        assert_eq!(
+            complete_argument("/model project c", &[]),
+            Some("/model project clear".to_string())
+        );
+        assert_eq!(
+            complete_argument("/model session c", &[]),
+            Some("/model session clear".to_string())
         );
         assert_eq!(complete_argument("/model session", &[]), None);
         assert_eq!(complete_argument("/model x", &[]), None);
@@ -1817,25 +2055,37 @@ mod tests {
             .find(|command| command.name == MODEL_COMMAND)
             .copied()
             .expect("/model is in the table");
-        assert_eq!(model.typed_hint(), "[session]");
+        assert_eq!(model.typed_hint(), "[project | session]");
 
         assert!(!enter_takes_the_row("/model ", &rows[0]));
-        assert!(enter_takes_the_row("/model ses", &rows[0]));
-        assert!(!enter_takes_the_row("/model session", &rows[0]));
+        assert!(!enter_takes_the_row("/model ", &rows[1]));
+        assert!(enter_takes_the_row("/model ses", &rows[1]));
+        assert!(!enter_takes_the_row("/model session", &rows[1]));
+        let clear_row = &completions("/model session ")[0];
+        assert!(!enter_takes_the_row("/model session ", clear_row));
+        assert!(enter_takes_the_row("/model session cl", clear_row));
+        let project_clear_row = &completions("/model project ")[0];
+        assert_eq!(project_clear_row.name, MODEL_PROJECT_CLEAR_LINE);
+        assert!(
+            !enter_takes_the_row("/model project ", project_clear_row),
+            "Enter on `/model project ` took the clear row instead of opening the picker"
+        );
+        assert!(enter_takes_the_row("/model project cl", project_clear_row));
     }
 
-    /// CMD-21. Typing `/effort ` offers the word `session` and the
-    /// five levels as the hint, and `session ` then offers the levels alone. The completion list
-    /// keeps the short `[level]` and offers no row for `/effort `, as it does for the levels. Tab
-    /// finishes `s` to `session`, leaves `/effort ` and `/effort session` as typed, and after
-    /// `session` finishes a level by the same rule as the levels. The faults it rejects
-    /// are the word `session` left out of the hint, the levels left out of the second hint or the
-    /// word repeated there, a row offered for `/effort ` that Enter would take, `s` finished to a
-    /// level or not at all, `session` finished from `/effort session`, the first word's list used
-    /// for the second word so `session` completes there, and the second word completed from the
-    /// wrong list so `m` becomes `medium` or `max`.
+    /// CMD-21. Typing `/effort ` offers `project`, `session` and the five levels as the hint, and
+    /// `project ` or `session ` then offers `clear` and the levels; `/model project ` and
+    /// `/model session ` offer `clear` alone. The completion list keeps the short `[level]` and
+    /// offers no row for `/effort `, as it does for the levels. Tab finishes `p` to `project` and
+    /// `s` to `session`, leaves `/effort `, `/effort project` and `/effort session` as typed, and
+    /// after a scope word finishes `clear` or a level by the same rule as the levels. The faults it
+    /// rejects are a scope word left out of the hint, `clear` or the levels left out of the second
+    /// hint or a scope word repeated there, a row offered for `/effort ` that Enter would take, `p`
+    /// or `s` finished to a level or not at all, a scope word finished from a line that already
+    /// holds it, the first word's list used for the second word so a scope word completes there,
+    /// and the second word completed from the wrong list so `m` becomes `medium` or `max`.
     #[test]
-    fn typing_effort_and_a_space_offers_the_session_word_and_the_levels() {
+    fn typing_effort_and_a_space_offers_the_scope_words_and_then_clear_and_the_levels() {
         let effort = commands()
             .iter()
             .find(|command| command.name == EFFORT_COMMAND)
@@ -1843,20 +2093,32 @@ mod tests {
             .expect("/effort is in the table");
         assert_eq!(
             effort.typed_hint(),
-            "[session | low | medium | high | xhigh | max]"
+            "[project | session | low | medium | high | xhigh | max]"
         );
         assert_eq!(effort.argument, "[level]");
         assert_eq!(
+            typed_hint_after_word("/effort project").as_deref(),
+            Some("[clear | low | medium | high | xhigh | max]")
+        );
+        assert_eq!(
             typed_hint_after_word("/effort session").as_deref(),
-            Some("[low | medium | high | xhigh | max]")
+            Some("[clear | low | medium | high | xhigh | max]")
+        );
+        assert_eq!(
+            typed_hint_after_word("/model project").as_deref(),
+            Some("[clear]")
+        );
+        assert_eq!(
+            typed_hint_after_word("/model session").as_deref(),
+            Some("[clear]")
         );
         for line in [
             "/effort",
             "/effort sessions",
             "/effort Session",
+            "/effort Project",
             "/effort high",
             "/effort session high",
-            "/model session",
             "/loop session",
             "session",
         ] {
@@ -1867,13 +2129,20 @@ mod tests {
         assert!(completions("/effort session ").is_empty());
 
         for (line, finished) in [
+            ("/effort p", Some("/effort project")),
+            ("/effort pr", Some("/effort project")),
             ("/effort s", Some("/effort session")),
             ("/effort se", Some("/effort session")),
             ("/effort sessio", Some("/effort session")),
             ("/effort S", Some("/effort session")),
             ("/effort ", None),
+            ("/effort project", None),
+            ("/effort project ", None),
+            ("/effort project c", Some("/effort project clear")),
+            ("/effort project h", Some("/effort project high")),
             ("/effort session", None),
             ("/effort session ", None),
+            ("/effort session c", Some("/effort session clear")),
             ("/effort sessions", None),
             ("/effort x", Some("/effort xhigh")),
             ("/effort h", Some("/effort high")),
@@ -1968,15 +2237,20 @@ mod tests {
             .iter()
             .map(|level| level.as_str().to_string())
             .collect();
-        assert_eq!(words(&second), levels, "the second hint");
-        let mut with_session = vec![EFFORT_SESSION_WORD.to_string()];
-        with_session.extend(levels.clone());
-        assert_eq!(words(&first), with_session, "the first hint");
-        for word in &with_session {
+        let mut with_clear = vec![EFFORT_CLEAR_WORD.to_string()];
+        with_clear.extend(levels.clone());
+        assert_eq!(words(&second), with_clear, "the second hint");
+        let mut with_scopes = vec![
+            EFFORT_PROJECT_WORD.to_string(),
+            EFFORT_SESSION_WORD.to_string(),
+        ];
+        with_scopes.extend(levels.clone());
+        assert_eq!(words(&first), with_scopes, "the first hint");
+        for word in &with_scopes {
             let started = &word[..word.len() - 1];
             let line = format!("{EFFORT_COMMAND} {started}");
             let finished = complete_argument(&line, &[]);
-            if with_session
+            if with_scopes
                 .iter()
                 .filter(|w| w.starts_with(started))
                 .count()
@@ -2201,6 +2475,7 @@ mod tests {
             (MCP_COMMAND, false, false, false, false, true),
             (WATCH_COMMAND, false, false, false, false, false),
             (PLUGIN_COMMAND, false, true, true, true, true),
+            (EVENT_COMMAND, false, true, true, true, true),
             (LOOP_COMMAND, false, true, true, true, true),
             (AFTER_COMMAND, false, false, true, false, false),
             (GOAL_COMMAND, false, true, true, true, true),

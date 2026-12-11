@@ -731,7 +731,7 @@ impl Bridge {
                     .optional_string("session")
                     .and_then(|handle| self.open.get(&handle))
                     .map(|open| open.account.effort());
-                Ok(crate::effort::get(&settings, began))
+                Ok(crate::effort::get(directory.as_deref(), &settings, began))
             }
             "effort.set" => crate::effort::set(request),
             "language.get" => Ok(crate::language::get(request)),
@@ -1367,7 +1367,10 @@ impl Bridge {
         project: &std::path::Path,
     ) -> bravebot_agent::chatgpt::AccountSession {
         let settings = crate::settings::layers(Some(project), self.settings.as_deref());
-        bravebot_agent::chatgpt::AccountSession::begin_with(recorded_effort(&settings))
+        bravebot_agent::chatgpt::AccountSession::begin_with(recorded_effort(
+            Some(project),
+            &settings,
+        ))
     }
 
     /// The spend limit a session opened in `project` starts with: the `limit` setting, where a
@@ -2554,7 +2557,7 @@ impl Bridge {
             deadlines,
             sandbox,
             mcp_requested,
-        } = RunSettings::read(&settings, open.sandbox);
+        } = RunSettings::read(Some(&open.project), &settings, open.sandbox);
         // The variant the window picked for this session, read when the turn starts so a pick
         // made while a turn runs applies to the next one (BACKEND-66).
         let variant = open.variant.clone();
@@ -3374,7 +3377,7 @@ impl Bridge {
             deadlines,
             sandbox,
             mcp_requested,
-        } = RunSettings::read(&settings, open.sandbox);
+        } = RunSettings::read(Some(&open.project), &settings, open.sandbox);
         // The session's own handle, as a turn holds it (MODE-8).
         let permission_mode = open.permission_mode.clone();
         let workspace = session_workspace(open, &settings)?;
@@ -4390,8 +4393,9 @@ impl Bridge {
     fn permissions_check(&mut self, request: &Request) -> Result<Value, Failure> {
         use bravebot_agent::granted::Proposed;
         use bravebot_agent::rule_check::Call;
-        const USAGE: &str = "Name a call as a family (Read, Edit, Bash, WebFetch, WebSearch or Mcp) \
-            and its words: a path, a command line, a host or URL, nothing, or server:tool.";
+        const USAGE: &str = "Name a call as a family (Read, Edit, Bash, WebFetch, WebSearch, Mcp or Event) \
+            and its words: a path, a command line, a host or URL, nothing, server:tool or \
+            server:question.";
         let handle = request.string("session")?;
         self.reap(&handle);
         let open = self
@@ -5982,8 +5986,15 @@ fn take_back_touched(
 
 /// The effort level a turn or plan run in this window asks for: the one recorded with `/effort` or
 /// this window's picker, ranked against `settings` as BACKEND-43 ranks them.
-pub(crate) fn recorded_effort(settings: &Settings) -> Option<bravebot_session::store::Effort> {
-    bravebot_session::store::effort(bravebot_session::store::load_effort(), settings)
+pub(crate) fn recorded_effort(
+    project: Option<&std::path::Path>,
+    settings: &Settings,
+) -> Option<bravebot_session::store::Effort> {
+    bravebot_session::store::effort_for_project(
+        project.and_then(bravebot_session::store::load_project_effort),
+        bravebot_session::store::load_effort(),
+        settings,
+    )
 }
 
 /// What a turn or a plan run reads from the settings layers when it starts, so a setting a turn
@@ -6007,10 +6018,14 @@ struct RunSettings {
 }
 
 impl RunSettings {
-    fn read(settings: &Settings, chosen_sandbox: Option<SandboxMode>) -> Self {
+    fn read(
+        project: Option<&std::path::Path>,
+        settings: &Settings,
+        chosen_sandbox: Option<SandboxMode>,
+    ) -> Self {
         Self {
             attribution: settings.attribution().clone(),
-            effort: recorded_effort(settings),
+            effort: recorded_effort(project, settings),
             output_cap: settings.run_output_cap(),
             deadlines: bravebot_agent::exec::Deadlines::from_settings(settings),
             sandbox: bravebot_config::sandbox::for_a_window_choosing(
@@ -9283,7 +9298,7 @@ mod run_settings_tests {
                 "run": {"maxOutput": 4321, "defaultSeconds": 77, "maxSeconds": 999}}"#,
         );
 
-        let read = RunSettings::read(&settings, Some(SandboxMode::Strict));
+        let read = RunSettings::read(None, &settings, Some(SandboxMode::Strict));
 
         assert_eq!(read.attribution.commit.as_deref(), Some("commit words"));
         assert_eq!(read.attribution.pr.as_deref(), Some("pr words"));

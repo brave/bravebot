@@ -3894,6 +3894,16 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
                             egress,
                             confirmer,
                             reporter,
+                            // What decides whether a server's question may be put is the run that
+                            // made the call and never the server: a delegate's task came from a
+                            // planner, and bypass answers no request for information (SERVERS-28).
+                            match (tools.delegated, tools.permission_mode.get()) {
+                                (true, _) => crate::mcp::Caller::Delegate,
+                                (false, crate::PermissionMode::Bypass) => {
+                                    crate::mcp::Caller::Bypassing
+                                }
+                                (false, _) => crate::mcp::Caller::Turn,
+                            },
                             alias,
                             tool,
                             &sent,
@@ -11262,6 +11272,12 @@ fn request_path<S: Sink, C: Confirmer>(
                 "error: 'path' names one path and takes no pattern; nothing was asked.",
             );
         }
+        Err(RequestRefusal::NetworkPath) => {
+            return Produced::problem(
+                "refused: 'path' names a share on another machine or a device, which cannot be \
+                 lent to a program; nothing was asked. Name a path on this machine.",
+            );
+        }
         Err(refusal) => {
             // Said, because a refusal that names nothing leaves the planner asking for the
             // directory above, then the file, then trying another tool. Only what is true of the
@@ -11861,6 +11877,8 @@ fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static 
          or a directory above it, or a path holding a wildcard";
     const UNPLACED: &str = "cannot be followed to where it lands (a link that loops, or a \
          directory that cannot be searched), so no command line reads it";
+    const NETWORK: &str =
+        "names a share on another machine or a device, which no command line reads";
     let Some(resolved) = crate::workspace::destination(path) else {
         return Some(UNPLACED);
     };
@@ -11912,6 +11930,8 @@ fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static 
         // A plan's path is absolute, and the landing is: not reached, and a path that is not as it
         // was a moment ago is not one to open.
         Err(RequestRefusal::NotAbsolute) => Some(UNPLACED),
+        // A share or a device: refused from its text, as a request for the path is.
+        Err(RequestRefusal::NetworkPath) => Some(NETWORK),
         // Refusals of a request to write, and of a list's entry, which a read of a path does not
         // meet. Named so that a new one is a compile error here, and refused until it is read.
         Err(
@@ -14828,6 +14848,7 @@ fn call_server_tool<S: Sink, C: Confirmer, R: Reporter>(
     egress: &bravebot_net::Egress,
     confirmer: &mut C,
     reporter: &mut R,
+    caller: crate::mcp::Caller,
     alias: &str,
     tool: &str,
     arguments: &Value,
@@ -14840,6 +14861,7 @@ fn call_server_tool<S: Sink, C: Confirmer, R: Reporter>(
         egress,
         confirmer,
         reporter,
+        caller,
         alias,
         tool,
         arguments,

@@ -4255,7 +4255,14 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   request for writing is also refused at, inside or above a persistence location
   ([SANDBOX-18](#SANDBOX-18)); a request to read one is not. The path is judged where it leads,
   through its links. A refused request is not put to the person, and the result says that no answer
-  would change it. A path that does not exist is not asked about either.
+  would change it. A path that does not exist is not asked about either. A path that names a share
+  on another machine or a device (two separators at the start, `\\host\share\x` or `//host/share/x`,
+  the verbatim `\\?\UNC\host\share` and the device `\\.\pipe\x`) is refused from its text before the
+  file system is asked anything about it, on every platform, since Windows connects to the host when
+  it canonicalizes or checks such a path and the host would be one the planner chose. The verbatim
+  form of a drive (`\\?\C:\work`) is spelled as a drive path, as `C:\work` is, and is not refused
+  for it. The text does not say whether a drive letter is a local disk or a mapped share, so this
+  exception is about the spelling and a name under a letter is judged as every other drive path is.
 - **The person's own refusals still hold.** A `denyRead` or `denyWrite` entry covering the path
   refuses the request, and one narrower than a granted path takes its part of the grant back, since
   the person's rows are applied after the session's.
@@ -4395,6 +4402,11 @@ grant is also withheld while its name leads somewhere other than where the perso
 back.
 
 `verified-by: bravebot_sandbox::rules::a_request_is_refused_where_an_allow_write_entry_is`
+`verified-by: bravebot_sandbox::rules::a_request_naming_a_network_path_is_refused_before_the_file_system_is_asked`
+`verified-by: bravebot_sandbox::rules::a_request_for_a_local_name_asks_the_recorded_file_system`
+`verified-by: bravebot_sandbox::rules::a_name_is_a_network_path_when_it_starts_with_two_separators`
+`verified-by: bravebot_sandbox::rules::a_share_whose_name_is_not_text_is_refused_as_its_lossy_lookalike_is`
+`verified-by: bravebot_agent::turn::a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked`
 `verified-by: bravebot_sandbox::rules::a_request_at_inside_or_above_a_credential_location_is_refused`
 `verified-by: bravebot_sandbox::rules::a_request_for_an_existing_path_is_kept_and_a_link_is_judged_where_it_leads`
 `verified-by: bravebot_sandbox::rules::a_request_for_a_name_that_is_not_utf8_is_kept_as_those_bytes`

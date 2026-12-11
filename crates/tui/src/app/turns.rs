@@ -1060,7 +1060,7 @@ pub(super) fn with_session_skill_mode(task: Task, session: &Session) -> Task {
 ///
 /// What asks nothing has already been taken into the session by the caller. A message that blocks
 /// the worker on the person turns the title to waiting for as long as its prompt is open.
-fn answer_in_a_turn(
+pub(super) fn answer_in_a_turn(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     session: &mut Session,
     replying: &Replying<'_>,
@@ -1165,6 +1165,9 @@ fn answer_in_a_turn(
             let answer = crate::confirm::ask_host(terminal, session.wheel_rows(), &request);
             replying.plainly(session, answer, crate::remote_confirm::Reply::Host);
         }
+        crate::remote_confirm::ToMain::Ask(asking) if asking.server.is_some() => {
+            answer_server_form_in_a_turn(terminal, replying, &asking);
+        }
         crate::remote_confirm::ToMain::Ask(asking) => {
             let idle = session.ask_idle_for(&asking);
             let answers = crate::ask::put(session, &asking, |outstanding| {
@@ -1189,6 +1192,22 @@ fn answer_in_a_turn(
     if asks {
         mark_title(terminal, crate::title::State::Working);
     }
+}
+
+/// Put a form an MCP server asks to the person and send the answer back.
+///
+/// A server's form is never read against the session's memory and never written to it: the answer
+/// goes to the server that asked and nowhere else (SERVERS-28).
+fn answer_server_form_in_a_turn(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    replying: &Replying<'_>,
+    asking: &bravebot_core::ask::Asking,
+) {
+    let answers = crate::ask::ask(terminal, asking);
+    replying
+        .answer_tx
+        .send(crate::remote_confirm::Reply::Ask(answers))
+        .ok();
 }
 
 /// Put a fetch to the person and send the answer back.
@@ -1589,6 +1608,7 @@ pub(super) fn the_turn_task(
         task = task.keeping_jobs(kept);
     }
     task = with_mcp_prompt(task, session, prompt, wrote);
+    task = with_event_read(task, session);
     task = with_submitted_attachments(task, session);
     task = with_session_advisor(task, session);
     task = with_session_image_model(task, session);
@@ -1721,6 +1741,13 @@ pub(super) fn definitions_offered(
         bravebot_mentions::definition_entry(definition.name(), definition.description())
     })
     .collect()
+}
+
+/// Carry the event read the person asked for with `/event` into the turn starting now, taken so
+/// no later turn inherits it (SERVERS-29). The request is the person's own typed words, parsed by
+/// the shared parser, so it is the same for every turn that carries one and names no event byte.
+pub(super) fn with_event_read(task: Task, session: &mut Session) -> Task {
+    task.with_event_read(session.take_event_read())
 }
 
 /// Carry the prompt of an MCP server a line runs, which the turn fetches (CMD-26).

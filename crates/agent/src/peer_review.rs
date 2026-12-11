@@ -1218,8 +1218,8 @@ pub fn assess<S: Sink>(
     // Every workspace byte leaving the process goes through `Policy::before_peer_review`, which
     // refuses untrusted content, records the release, and raises the context confidentiality so
     // the reviewer's reply is adopted as `(T,priv)` whenever it saw private workspace content.
-    let diff_text = policy.before_peer_review("repository diff", &diff_labelled)?;
-    let rules_text = match rules_labelled.as_ref() {
+    let diff_text = policy.before_peer_review("repository diff", diff_labelled)?;
+    let rules_text = match rules_labelled {
         Some(rules) => Some(policy.before_peer_review("REVIEW.md", rules)?),
         None => None,
     };

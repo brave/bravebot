@@ -259,13 +259,19 @@ and the hit rate, and the token total and the two cache rows are not drawn.
    ARN. `/status` draws it the same way and keeps the request name on the line beneath, since an
    error from the service quotes that. A model the configuration does not name is drawn by its
    request name. A pick made with `/model session` is drawn with a row under the model that says
-   `this session only`, and no other pick, nor the model `--model` named, has that row. The row goes
-   when a later pick is recorded. The effort level in force is drawn the same way: a level chosen with
-   `/effort session` has a row under the effort that says `this session only`, and a level that was
-   recorded, a level `--effort` named and a level the settings file named have none. `/status` says
+   `this session only`, a pick made with `/model project` (when no session pick is active) is drawn
+   with a row under the model that says `this project`, and no other pick, nor the model `--model`
+   named, has that row. A model a standing definition names answers over a project pick, so it is
+   drawn without that row while the definition stands. The row goes when the override is cleared. The effort level in force is drawn
+   the same way: a level chosen with `/effort session` has a row under the effort that says
+   `this session only`, a level chosen with `/effort project` (when no session level is active) has a
+   row under the effort that says `this project`, and a level that was
+   recorded globally, a level `--effort` named and a level the settings file named have none. `/status`
+   says `chosen with /model project, for this project` or `chosen with /model session, for this session only`
+   for scoped models, and `chosen with /effort project, for this project` or
    `chosen with /effort session, for this session only` beside such a level, except where a ChatGPT
    account is sent another level, which `/status` says in the words of
-   [CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10). The row goes when a later level is recorded, and it
+   [CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10). The row goes when the override is cleared, and it
    is not drawn where the level drawn is not the one chosen,
    which is where a ChatGPT account is sent the level its session began with and not the level
    chosen. The row is not a click target ([MOUSE-11](mouse.md#MOUSE-11)). A session-only choice of no
@@ -333,12 +339,17 @@ whatever whoever made it chose.
 `verified-by: bravebot_tui::panel::the_model_section_names_a_tier_rather_than_the_tail_of_its_arn`
 `verified-by: bravebot_tui::panel::the_info_panel_marks_a_session_only_pick_and_names_the_model_either_way`
 `verified-by: bravebot_tui::panel::the_info_panel_marks_a_session_only_level_and_names_it_either_way`
+`verified-by: bravebot_tui::panel::the_info_panel_marks_a_project_model_and_names_it_either_way`
+`verified-by: bravebot_tui::panel::the_info_panel_marks_a_project_level`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_the_command_line_named_or_the_files_settled_is_not_marked_as_this_sessions`
 `verified-by: bravebot_tui::panel::only_the_drawn_model_and_effort_rows_are_click_targets`
 `verified-by: bravebot_tui::panel::the_sandbox_section_follows_the_model_and_names_the_mode_in_force`
 `verified-by: bravebot_tui::panel::the_sandbox_row_is_a_click_target`
 `verified-by: bravebot_tui::status::the_status_line_names_a_session_only_pick_as_it_names_a_recorded_one`
 `verified-by: bravebot_tui::status::the_status_line_says_a_session_only_level_is_for_this_session_only`
+`verified-by: bravebot_tui::status::the_status_line_says_a_project_model_is_for_this_project`
+`verified-by: bravebot_tui::app::tests::commands_other::a_standing_definitions_model_over_a_project_pick_is_not_labelled_as_the_projects`
+`verified-by: bravebot_tui::status::the_status_line_says_a_project_level_is_for_this_project`
 `verified-by: bravebot_tui::status::on_the_account_a_session_only_level_is_said_to_apply_from_clear_and_not_the_next_session`
 `verified-by: bravebot_tui::app::tests::backends_effort::the_status_of_a_session_names_the_scope_of_a_level_chosen_with_effort_session`
 `verified-by: bravebot_tui::status::the_model_line_names_a_tier_and_keeps_its_arn_beneath`

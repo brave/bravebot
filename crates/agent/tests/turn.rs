@@ -60068,54 +60068,89 @@ fn a_peer_review_truncates_oversized_diffs_with_truncation_note() {
 }
 
 /// PEERREV-5: a trusted diff holding a credential returns `PeerReviewError::Credential` and sends
-/// no request to the reviewer model.
+/// no request to the reviewer model across working-tree, staged, commit, range, and `HEAD`-only
+/// paths.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_peer_review_refuses_credential_bearing_diffs_without_sending() {
     let (dir, workspace, trust) = init_trusted_repo();
+    run_test_git(dir.path(), &["tag", "v1"]);
     let synthetic_token = format!("{}_{}", "ghp", "abcdef1234567890abcdef1234567890abcd");
-    std::fs::write(
-        dir.path().join("lib.rs"),
-        format!("pub const KEY: &str = \"{synthetic_token}\";\n"),
-    )
-    .expect("write secret");
+    let secret_body =
+        format!("pub fn a() -> u32 {{ 1 }}\npub const KEY: &str = \"{synthetic_token}\";\n");
 
     let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nshould not send")]);
     let config = config_for(&endpoint);
     let egress = bravebot_net::Egress::new();
-    let mut sink = RecordingSink::new();
     let conversation = an_exchange_to_ask_beside();
 
-    let err = turn::peer_review(
-        &config,
-        &egress,
-        &bravebot_agent::chatgpt::AccountSession::begin(),
-        &workspace,
-        bravebot_agent::peer_review::Check::of(
-            &conversation,
-            bravebot_agent::peer_review::Target::Uncommitted,
+    let assert_refused = |label: &str, target: bravebot_agent::peer_review::Target| {
+        let mut sink = RecordingSink::new();
+        let err = turn::peer_review(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            &workspace,
+            bravebot_agent::peer_review::Check::of(
+                &conversation,
+                target,
+                None,
+                1,
+                3,
+                None,
+                None,
+                bravebot_agent::Work::default(),
+            ),
             None,
-            1,
-            3,
-            None,
-            None,
-            bravebot_agent::Work::default(),
-        ),
-        None,
-        &mut sink,
-        trust,
-        &bravebot_core::cancel::Cancel::new(),
-    )
-    .expect_err("credential diff must be refused");
+            &mut sink,
+            trust.clone(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect_err("credential diff must be refused");
+        assert!(
+            matches!(
+                err,
+                bravebot_agent::peer_review::PeerReviewError::Credential
+            ),
+            "{label}: got {err:?}"
+        );
+        assert_eq!(
+            received.try_iter().count(),
+            0,
+            "{label}: credential diff was sent"
+        );
+    };
 
-    assert!(
-        matches!(
-            err,
-            bravebot_agent::peer_review::PeerReviewError::Credential
-        ),
-        "got {err:?}"
+    // 1. Working-tree edit (`Uncommitted`).
+    std::fs::write(dir.path().join("lib.rs"), &secret_body).expect("write secret");
+    assert_refused(
+        "uncommitted",
+        bravebot_agent::peer_review::Target::Uncommitted,
     );
-    assert_eq!(received.try_iter().count(), 0, "credential diff was sent");
+
+    // 2. Staged diff (`scan_git_answer` in `read_git_section`).
+    run_test_git(dir.path(), &["add", "lib.rs"]);
+    assert_refused("staged", bravebot_agent::peer_review::Target::Staged);
+
+    // 3. Committed diff (`Commit("HEAD")` and `Since("v1")`, `scan_git_answer` in
+    // `read_git_section`).
+    run_test_git(dir.path(), &["commit", "-q", "-m", "add secret"]);
+    assert_refused(
+        "commit HEAD",
+        bravebot_agent::peer_review::Target::Commit("HEAD".to_string()),
+    );
+    assert_refused(
+        "since v1",
+        bravebot_agent::peer_review::Target::Since("v1".to_string()),
+    );
+
+    // 4. Secret present only in `HEAD` with an unrelated clean working-tree edit (`scan_git_read`
+    // in `read_head_blob`).
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 2 }\n").expect("clean edit");
+    assert_refused(
+        "head-only",
+        bravebot_agent::peer_review::Target::Uncommitted,
+    );
 }
 
 /// PEERREV-1, PEERREV-3: an unavailable diff (non-git directory or unknown git revision) fails
@@ -113040,6 +113075,8 @@ fn a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked() {
         "relative/dir".to_string(),
         format!("{}/nothing-here", places.beside.display()),
         format!("{home}/.config"),
+        "//host/share/x".to_string(),
+        r"\\host\share\x".to_string(),
     ];
     #[cfg(unix)]
     let refused = {
@@ -113073,6 +113110,12 @@ fn a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked() {
                 paths.lock().unwrap().is_empty(),
                 "{named}: the person was asked"
             );
+            if named.starts_with("//") || named.starts_with(r"\\") {
+                assert!(
+                    said.contains("another machine"),
+                    "{named} (write {write}) was not refused as a network path: {said}"
+                );
+            }
             assert!(
                 turn.workspace.path_reach().is_empty(),
                 "{named}: reach was held"

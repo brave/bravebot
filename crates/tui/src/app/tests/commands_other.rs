@@ -1948,6 +1948,14 @@ fn a_prompt_file_naming_a_model_opens_the_picker_in_the_every_session_scope() {
         )],
     );
     session.choose_model_for_this_session("only-this-time");
+    // Blocked while a session model is active; clearing it lets the prompt file open the global picker.
+    assert_eq!(
+        enter_line(&mut session, "/audit the parser"),
+        Action::Redraw
+    );
+    assert!(last_note(&session).contains("/model session clear"));
+    assert!(session.clear_model_for_this_session());
+    session.clear_input();
 
     assert_eq!(
         enter_line(&mut session, "/audit the parser"),
@@ -2141,11 +2149,15 @@ fn a_prompt_containing_the_recap_command_or_a_longer_word_is_still_a_prompt() {
     }
 }
 
-/// R25. `/model session` under a definition that names a model is refused as `/model` is: no
-/// picker, the same note, and the model in force is the definition's and is not marked as a
-/// session-only pick. The fault it rejects is a refusal made only for the bare command.
+/// R25, CMD-17. `/model session`, `/model project`, `/model project clear` and
+/// `/model session clear` under a definition that names a model are refused as `/model` is: no
+/// picker, the same note, and the model in force is the definition's. The two clear forms also
+/// leave a session-only pick and a project pick in place, so the override is still there once the
+/// definition no longer applies. The faults it rejects are a refusal made only for the bare
+/// command or only for the `session` scope, a picker opened for `project`, and a clear that
+/// removes an override while the definition fixes the model.
 #[test]
-fn model_session_under_a_definition_naming_a_model_is_refused_as_model_is() {
+fn model_scope_lines_under_a_definition_naming_a_model_are_refused_as_model_is() {
     let said_after = |line: &str| {
         let config = a_config_needing_no_sign_in();
         let mut session = Session::new("none");
@@ -2169,6 +2181,43 @@ fn model_session_under_a_definition_naming_a_model_is_refused_as_model_is() {
             .is_some_and(|note| note.contains("the-definitions-model")),
         "{said:?}"
     );
+
+    let bare = {
+        let mut session = Session::new("none");
+        session.work_under(bravebot_agent::standing_definition::Addressed {
+            model: Some("the-definitions-model".to_string()),
+            ..standing()
+        });
+        enter_line(&mut session, MODEL_COMMAND);
+        said_in_the_transcript(&session)
+    };
+    for line in [
+        "/model project",
+        "/model project clear",
+        "/model session clear",
+    ] {
+        let config = a_config_needing_no_sign_in();
+        let mut session = Session::new("none");
+        session.choose_model_for_this_project("the-projects-model", &config);
+        session.choose_model_for_this_session("the-sessions-model");
+        session.work_under(bravebot_agent::standing_definition::Addressed {
+            model: Some("the-definitions-model".to_string()),
+            ..standing()
+        });
+        let action = enter_line(&mut session, line);
+        assert_eq!(action, Action::Redraw, "{line}");
+        assert!(session.picking().is_none(), "{line}: a picker opened");
+        assert_eq!(session.model(), Some("the-definitions-model"), "{line}");
+        assert!(
+            session.has_session_model(),
+            "{line}: the session pick was cleared"
+        );
+        assert!(
+            session.has_project_model(),
+            "{line}: the project pick was cleared"
+        );
+        assert_eq!(said_in_the_transcript(&session), bare, "{line}");
+    }
 }
 
 fn skill_names(offered: &[crate::skills::Skill]) -> Vec<&str> {
@@ -3914,6 +3963,92 @@ fn moving_to_another_directory_ends_the_list_a_number_was_read_beside() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// CMD-17, CMD-35, BACKEND-11, BACKEND-43: a directory change reads the new project's saved model
+/// and level by the rules the start applies: they are in force where nothing outranks them, and
+/// a level named by `--effort`, a model named by `--model`, and a level a checkout's settings
+/// outrank a pick with all stay in force over the new project's pick.
+///
+/// Rejects: a reload that brings back a project pick `--model` or `--effort` set aside, and one
+/// that lets a saved project level override a settings file that outranks a pick.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies() {
+    use bravebot_aichat::protocol::Effort;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let there = crate::test_profile::project("project-cd-pick-there");
+    let here = crate::test_profile::project("project-cd-pick-here");
+    bravebot_session::store::save_project_effort(&there, Some(Effort::High));
+    bravebot_session::store::save_project_model(&there, "the-projects-model");
+    bravebot_session::store::save_effort(Some(Effort::Low));
+    bravebot_session::store::save_model("the-global-model");
+    let config = a_config_needing_no_sign_in();
+    let plain = bravebot_config::Settings::default();
+    let moved = |session: &mut Session, settings: &bravebot_config::Settings| {
+        session.now_in_workspace(&there);
+        session.reload_project_overrides(settings, &config);
+    };
+    let started_in_here = |settings: &bravebot_config::Settings| {
+        let mut session = Session::new("none")
+            .in_workspace(&here)
+            .with_stored_history();
+        session.adopt_model(settings, &config);
+        session.adopt_effort(settings);
+        session
+    };
+
+    let mut session = started_in_here(&plain);
+    assert_eq!(session.effort(), Some(Effort::Low));
+    assert_eq!(session.model(), Some("the-global-model"));
+    moved(&mut session, &plain);
+    assert_eq!(
+        session.effort(),
+        Some(Effort::High),
+        "the pick was not read"
+    );
+    assert_eq!(session.model(), Some("the-projects-model"));
+
+    // A level and a model the command line named are not replaced by the new project's picks.
+    let mut named = started_in_here(&plain);
+    named.name_effort(Effort::Medium);
+    named.name_model("the-flags-model".to_string());
+    moved(&mut named, &plain);
+    assert_eq!(named.effort(), Some(Effort::Medium), "--effort was undone");
+    assert_eq!(named.model(), Some("the-flags-model"), "--model was undone");
+    assert!(!named.effort_is_for_this_project());
+    assert!(!named.model_is_for_this_project());
+
+    // A level a checkout's settings name over the person's own outranks every saved pick.
+    let root = crate::testutil::scratch_dir("bravebot-cd-pick-outranked");
+    std::fs::remove_dir_all(&root).ok();
+    let (home, cwd) = (root.join("home"), root.join("cwd"));
+    std::fs::create_dir_all(&home).expect("scratch home");
+    std::fs::create_dir_all(cwd.join(".bravebot")).expect("scratch project");
+    std::fs::create_dir_all(cwd.join(".git")).expect("scratch checkout");
+    std::fs::write(home.join("settings.json"), r#"{"effort": "low"}"#).expect("home layer");
+    std::fs::write(
+        cwd.join(".bravebot").join("settings.json"),
+        r#"{"effort": "max"}"#,
+    )
+    .expect("project layer");
+    let outranking = bravebot_config::Settings::layered(Some(home), Some(&cwd), None);
+    assert!(
+        outranking.effort_outranks_a_pick(),
+        "the fixture outranks nothing"
+    );
+    let mut outranked = started_in_here(&outranking);
+    assert_eq!(outranked.effort(), Some(Effort::Max));
+    moved(&mut outranked, &outranking);
+    assert_eq!(
+        outranked.effort(),
+        Some(Effort::Max),
+        "a saved project level answered over settings that outrank a pick"
+    );
+    assert!(!outranked.effort_is_for_this_project());
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// CMD-20, BACKEND-24: a session started where a checkout's settings file turned the away recap
 /// on over the person's `false` owes no recap, and one where the person's own file or nothing
 /// states the recap on still owes it.
@@ -3954,5 +4089,676 @@ fn a_checkouts_away_recap_does_not_turn_the_recap_on() {
     assert!(
         owes_a_recap(r#"{"awaySummaryEnabled": true}"#),
         "the person's own true"
+    );
+}
+
+/// BACKEND-11, INFO-PANEL: a saved project pick is marked as the project's only while it is the
+/// model in force. A standing definition that names a model answers over it, so the model shown is
+/// the definition's and is not labelled as the project's, and the label returns where the
+/// definition names none.
+///
+/// Rejects: a label that follows the presence of a project record and not the model that won.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_standing_definitions_model_over_a_project_pick_is_not_labelled_as_the_projects() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-model-under-a-definition");
+    std::fs::create_dir_all(&project).expect("the project directory");
+    bravebot_session::store::save_project_model(&project, "proj-model");
+    let config = a_config_with_a_named_roster();
+    let settings = bravebot_config::Settings::default();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    session.adopt_model(&settings, &config);
+    assert_eq!(session.model(), Some("proj-model"));
+    assert!(session.model_is_for_this_project());
+
+    session.work_under(bravebot_agent::standing_definition::Addressed {
+        model: Some("the-definitions-model".to_string()),
+        ..standing()
+    });
+    assert_eq!(session.model(), Some("the-definitions-model"));
+    assert!(!session.model_is_for_this_project());
+
+    session.work_under(bravebot_agent::standing_definition::Addressed {
+        model: None,
+        ..standing()
+    });
+    assert_eq!(session.model(), Some("proj-model"));
+    assert!(session.model_is_for_this_project());
+}
+
+/// CMD-17, BACKEND-11: project model persists per project, outranks global model, yields to
+/// session model, clears with `/model project clear` and `/model session clear`, and refuses
+/// lower-scope changes while a higher-precedence override is active (both on command dispatch and
+/// on picker confirmation).
+#[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+fn project_model_precedence_clear_and_conflict_refusals() {
+    use crate::model_prompt::Scope;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project_a = crate::test_profile::project("project-model-a");
+    let project_b = crate::test_profile::project("project-model-b");
+    bravebot_session::store::clear_project_model(&project_a);
+    bravebot_session::store::clear_project_model(&project_b);
+
+    let mut config = a_config_with_a_named_roster();
+    let settings = bravebot_config::Settings::default();
+    bravebot_session::store::save_model("global-model");
+
+    let mut session_a = Session::new("none")
+        .in_workspace(&project_a)
+        .with_stored_history();
+    session_a.adopt_model(&settings, &config);
+    assert_eq!(session_a.model(), Some("global-model"));
+    assert!(!session_a.model_is_for_this_project());
+    assert!(!session_a.model_is_for_this_session());
+
+    // `/model project` opens in project scope and persists for project_a only.
+    assert_eq!(
+        enter_line(&mut session_a, "/model project"),
+        Action::ChooseModel(Scope::ThisProject)
+    );
+    model_picked(
+        &mut session_a,
+        &mut config,
+        listed("proj-model", None),
+        Scope::ThisProject,
+    );
+    assert_eq!(session_a.model(), Some("proj-model"));
+    assert!(session_a.model_is_for_this_project());
+    assert!(!session_a.model_is_for_this_session());
+    assert_eq!(
+        bravebot_session::store::load_project_model(&project_a).as_deref(),
+        Some("proj-model")
+    );
+    assert_eq!(
+        bravebot_session::store::load_project_model(&project_b),
+        None
+    );
+
+    // Next session in project_a loads proj-model; project_b loads global-model.
+    let mut next_a = Session::new("none")
+        .in_workspace(&project_a)
+        .with_stored_history();
+    next_a.adopt_model(&settings, &config);
+    assert_eq!(next_a.model(), Some("proj-model"));
+    assert!(next_a.model_is_for_this_project());
+
+    let mut next_b = Session::new("none")
+        .in_workspace(&project_b)
+        .with_stored_history();
+    next_b.adopt_model(&settings, &config);
+    assert_eq!(next_b.model(), Some("global-model"));
+    assert!(!next_b.model_is_for_this_project());
+
+    // Global `/model` is refused while project model is active.
+    assert_eq!(enter_line(&mut session_a, "/model"), Action::Redraw);
+    assert!(last_note(&session_a).contains("/model project clear"));
+    // Picker confirmation in EverySession is also refused while project model is active.
+    model_picked(
+        &mut session_a,
+        &mut config,
+        listed("other-global", None),
+        Scope::EverySession,
+    );
+    assert_eq!(session_a.model(), Some("proj-model"));
+    assert!(last_note(&session_a).contains("/model project clear"));
+    assert_eq!(
+        bravebot_session::store::load_model().as_deref(),
+        Some("global-model"),
+        "the refused global pick was recorded"
+    );
+
+    // `/model session` is allowed over project model and is never saved to disk.
+    assert_eq!(
+        enter_line(&mut session_a, "/model session"),
+        Action::ChooseModel(Scope::ThisSession)
+    );
+    model_picked(
+        &mut session_a,
+        &mut config,
+        listed("sess-model", None),
+        Scope::ThisSession,
+    );
+    assert_eq!(session_a.model(), Some("sess-model"));
+    assert!(session_a.model_is_for_this_session());
+    assert!(!session_a.model_is_for_this_project());
+
+    // Both `/model` and `/model project` are refused while session model is active.
+    assert_eq!(enter_line(&mut session_a, "/model"), Action::Redraw);
+    assert!(last_note(&session_a).contains("/model session clear"));
+    assert!(last_note(&session_a).contains("/model project clear"));
+    assert_eq!(enter_line(&mut session_a, "/model project"), Action::Redraw);
+    assert!(last_note(&session_a).contains("/model session clear"));
+    // A project pick from the picker is refused under the session model too, and changes nothing.
+    model_picked(
+        &mut session_a,
+        &mut config,
+        listed("other-project", None),
+        Scope::ThisProject,
+    );
+    assert_eq!(session_a.model(), Some("sess-model"));
+    assert!(last_note(&session_a).contains("/model session clear"));
+    assert_eq!(
+        bravebot_session::store::load_project_model(&project_a).as_deref(),
+        Some("proj-model"),
+        "the refused project pick was recorded"
+    );
+
+    // `/model session clear` falls back to project model.
+    assert_eq!(
+        enter_line(&mut session_a, "/model session clear"),
+        Action::ClearModel(Scope::ThisSession)
+    );
+    clear_model(&mut session_a, &mut config, Scope::ThisSession);
+    assert_eq!(session_a.model(), Some("proj-model"));
+    assert!(!session_a.model_is_for_this_session());
+    assert!(session_a.model_is_for_this_project());
+    assert!(last_note(&session_a).contains("proj-model"));
+
+    // Clearing again when not set prints notice and changes nothing.
+    clear_model(&mut session_a, &mut config, Scope::ThisSession);
+    assert_eq!(session_a.model(), Some("proj-model"));
+    assert_eq!(last_note(&session_a), t!(session_model_session_not_set));
+
+    // `/model project clear` deletes the saved file and falls back to global model.
+    assert_eq!(
+        enter_line(&mut session_a, "/model project clear"),
+        Action::ClearModel(Scope::ThisProject)
+    );
+    clear_model(&mut session_a, &mut config, Scope::ThisProject);
+    assert_eq!(session_a.model(), Some("global-model"));
+    assert!(!session_a.model_is_for_this_project());
+    assert_eq!(
+        bravebot_session::store::load_project_model(&project_a),
+        None
+    );
+
+    // Clearing project again when not set prints notice and changes nothing.
+    clear_model(&mut session_a, &mut config, Scope::ThisProject);
+    assert_eq!(last_note(&session_a), t!(session_model_project_not_set));
+}
+
+/// Runs `/cd directory` through the action the loop calls, in a session held over `workspace`.
+fn change_directory_by_command(
+    session: &mut Session,
+    workspace: &mut Workspace,
+    answers: &mut Answers,
+    settings: &bravebot_config::Settings,
+    config: &Config,
+    directory: &str,
+) {
+    let mut stored = a_handle_for_test(workspace);
+    let mut conversation = Conversation::new();
+    let mut scratch = None;
+    let run_settings = RunSettings::from_settings(settings);
+    let mut terminal = a_fixed_viewport_terminal();
+    let ended = Held {
+        session,
+        conversation: &mut conversation,
+        stored: &mut stored,
+        answers,
+        workspace,
+        scratch: &mut scratch,
+        settings,
+        run_settings: &run_settings,
+    }
+    .change_directory_command(&mut terminal, &mut config.clone(), directory);
+    assert!(ended.is_none(), "{ended:?}");
+}
+
+/// CMD-17, CMD-35, BACKEND-11: `/cd` typed at the prompt reads the new project's saved model and
+/// level, a `/cd` that names nowhere reads nothing and leaves the picks of the directory the
+/// session is still in, and a model the standing definition names stays the session's model
+/// through a directory change that brings another project's pick.
+///
+/// Rejects: a command that leaves the picks of the directory it left in force, a reload made
+/// whether or not the directory changed, and a reload that replaces the definition's model with
+/// the new project's pick.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_directory_change_command_reads_the_new_projects_pick_only_where_it_moved() {
+    use bravebot_aichat::protocol::Effort;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let there = crate::test_profile::project("project-cd-command-there");
+    let here = crate::test_profile::project("project-cd-command-here");
+    std::fs::create_dir_all(&there).expect("the directory moved to");
+    std::fs::create_dir_all(&here).expect("the directory moved from");
+    let there_canonical = there.canonicalize().expect("canonical");
+    bravebot_session::store::save_project_model(&there_canonical, "the-projects-model");
+    bravebot_session::store::save_project_effort(&there_canonical, Some(Effort::High));
+    bravebot_session::store::save_effort(Some(Effort::Low));
+    bravebot_session::store::save_model("the-global-model");
+    let config = a_config_needing_no_sign_in();
+    let settings = bravebot_config::Settings::default();
+    let start = |definition: Option<&str>| {
+        let workspace = Workspace::new(&here).expect("a workspace");
+        let mut session = Session::new("none")
+            .in_workspace(workspace.root())
+            .with_stored_history();
+        session.adopt_model(&settings, &config);
+        session.adopt_effort(&settings);
+        if let Some(model) = definition {
+            session.work_under(bravebot_agent::standing_definition::Addressed {
+                model: Some(model.to_string()),
+                ..standing()
+            });
+        }
+        let trust = TrustStore::new(workspace.root());
+        let rules = starting_rules(&mut session, &here.join("state"), workspace.root());
+        let answers = Answers::opening(trust, TrustedPrograms::new(), rules);
+        (workspace, session, answers)
+    };
+    let to = there.to_str().expect("utf-8 path");
+
+    let (mut workspace, mut session, mut answers) = start(None);
+    assert_eq!(session.model(), Some("the-global-model"));
+    change_directory_by_command(
+        &mut session,
+        &mut workspace,
+        &mut answers,
+        &settings,
+        &config,
+        to,
+    );
+    assert_eq!(session.model(), Some("the-projects-model"));
+    assert_eq!(session.effort(), Some(Effort::High));
+
+    // The directory moved to loses its records, and a `/cd` that names nowhere does not read them
+    // again: the picks read from it stay in force.
+    bravebot_session::store::clear_project_model(&there_canonical);
+    bravebot_session::store::clear_project_effort(&there_canonical);
+    change_directory_by_command(
+        &mut session,
+        &mut workspace,
+        &mut answers,
+        &settings,
+        &config,
+        "a-directory-that-is-not-there",
+    );
+    assert_eq!(session.model(), Some("the-projects-model"));
+    assert_eq!(session.effort(), Some(Effort::High));
+
+    // A definition that names a model keeps it over the pick of the project moved to.
+    bravebot_session::store::save_project_model(&there_canonical, "the-projects-model");
+    let (mut workspace, mut session, mut answers) = start(Some("the-definitions-model"));
+    assert_eq!(session.model(), Some("the-definitions-model"));
+    change_directory_by_command(
+        &mut session,
+        &mut workspace,
+        &mut answers,
+        &settings,
+        &config,
+        to,
+    );
+    assert_eq!(
+        session.model(),
+        Some("the-definitions-model"),
+        "the directory change replaced the definition's model"
+    );
+    bravebot_session::store::clear_project_model(&there_canonical);
+}
+
+/// CMD-17, BACKEND-22, BACKEND-27: a `/cd` that reads another project's pick asks again about the
+/// model in force only where the model that answers a request changed, and then settles the flags
+/// the configuration answers at once.
+///
+/// Rejects: a guard that compares the optional picks, which reads a pick naming the configured
+/// default as a switch and forgets a known no-effort flag, and a move that switches the model and
+/// leaves the cache-breakpoint warning of the model it left.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_directory_change_refreshes_the_model_flags_only_where_the_model_that_answers_changed() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let there = crate::test_profile::project("project-cd-flags-there");
+    let here = crate::test_profile::project("project-cd-flags-here");
+    std::fs::create_dir_all(&there).expect("the directory moved to");
+    std::fs::create_dir_all(&here).expect("the directory moved from");
+    let there_canonical = there.canonicalize().expect("canonical");
+    let config = a_config_needing_no_sign_in();
+    let settings = bravebot_config::Settings::default();
+    let to = there.to_str().expect("utf-8 path");
+    let start = || {
+        let workspace = Workspace::new(&here).expect("a workspace");
+        let mut session = Session::new("none")
+            .in_workspace(workspace.root())
+            .with_stored_history();
+        session.adopt_model(&settings, &config);
+        let trust = TrustStore::new(workspace.root());
+        let rules = starting_rules(&mut session, &here.join("state"), workspace.root());
+        let answers = Answers::opening(trust, TrustedPrograms::new(), rules);
+        (workspace, session, answers)
+    };
+
+    // A project whose saved pick names the configured default, entered from a session with no pick:
+    // the same model answers, so a known no-effort flag stays.
+    bravebot_session::store::save_project_model(&there_canonical, &config.default_model);
+    let (mut workspace, mut session, mut answers) = start();
+    assert_eq!(session.model(), None);
+    session.note_model_reads_effort(false);
+    change_directory_by_command(
+        &mut session,
+        &mut workspace,
+        &mut answers,
+        &settings,
+        &config,
+        to,
+    );
+    assert_eq!(session.model(), Some(config.default_model.as_str()));
+    assert!(
+        !session.model_reads_effort(),
+        "the move forgot that the model in force reads no level"
+    );
+
+    // A project whose saved pick is another model: the flags of the model left are refreshed from
+    // the configuration before any listing is adopted.
+    bravebot_session::store::save_project_model(&there_canonical, "the-projects-model");
+    let (mut workspace, mut session, mut answers) = start();
+    let _held = crate::app::models::scripted_breakpoints::refuse(&[config.default_model.as_str()]);
+    session.note_breakpoints_given_up(true);
+    change_directory_by_command(
+        &mut session,
+        &mut workspace,
+        &mut answers,
+        &settings,
+        &config,
+        to,
+    );
+    assert_eq!(session.model(), Some("the-projects-model"));
+    assert!(
+        !session.breakpoints_given_up(),
+        "the move left the cache-breakpoint warning of the model it left"
+    );
+    bravebot_session::store::clear_project_model(&there_canonical);
+}
+
+/// CMD-17, CMD-35: `/model project clear` and `/effort project clear` remove the saved record of
+/// the project whether or not the record is in force in this session, which `--model`, `--effort`
+/// and a setting that outranks a pick all prevent, and say so only where something was set or
+/// removed.
+///
+/// Rejects: a clear that returns before the record is removed because no project layer is held.
+#[test]
+fn a_project_clear_removes_a_saved_record_that_a_flag_kept_out_of_force() {
+    use crate::model_prompt::Scope;
+    use bravebot_aichat::protocol::Effort;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-clear-kept-out");
+    bravebot_session::store::save_project_model(&project, "the-projects-model");
+    bravebot_session::store::save_project_effort(&project, Some(Effort::High));
+    let mut config = a_config_needing_no_sign_in();
+    let settings = bravebot_config::Settings::default();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    session.adopt_model(&settings, &config);
+    session.adopt_effort(&settings);
+    session.name_model("the-flags-model".to_string());
+    session.name_effort(Effort::Low);
+    assert!(!session.has_project_model(), "--model left a project layer");
+    assert!(
+        !session.has_project_effort(),
+        "--effort left a project layer"
+    );
+
+    clear_model(&mut session, &mut config, Scope::ThisProject);
+    assert_eq!(
+        bravebot_session::store::load_project_model(&project),
+        None,
+        "the record stayed on disk"
+    );
+    assert_eq!(
+        session.model(),
+        Some("the-flags-model"),
+        "--model was undone"
+    );
+    assert_ne!(last_note(&session), t!(session_model_project_not_set));
+
+    clear_effort(&mut session, Scope::ThisProject);
+    assert_eq!(
+        bravebot_session::store::load_project_effort(&project),
+        None,
+        "the record stayed on disk"
+    );
+    assert_eq!(session.effort(), Some(Effort::Low), "--effort was undone");
+    assert_ne!(last_note(&session), t!(session_effort_project_not_set));
+
+    // With nothing in force and nothing saved, the commands say nothing was set.
+    clear_model(&mut session, &mut config, Scope::ThisProject);
+    assert_eq!(last_note(&session), t!(session_model_project_not_set));
+    clear_effort(&mut session, Scope::ThisProject);
+    assert_eq!(last_note(&session), t!(session_effort_project_not_set));
+}
+
+/// CMD-17: a record that cannot be removed leaves the session's project layer cleared, and the
+/// note says that the saved model returns at the next start, where a removed record says only that
+/// the model is cleared.
+///
+/// Rejects: a clear that reports success for a record it could not delete.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_project_clear_says_so_when_the_saved_record_cannot_be_removed() {
+    use crate::model_prompt::Scope;
+    use bravebot_aichat::protocol::Effort;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-clear-unremovable");
+    let state = bravebot_session::store::directory().expect("a state directory");
+    let key = bravebot_agent::home::exact_key_for(&project);
+    // A record that is a directory holding a file is not one remove_file can delete.
+    for (subdir, last) in [("project-model", "model"), ("project-effort", "effort")] {
+        let stuck = state.join(subdir).join(&key);
+        std::fs::remove_dir_all(&stuck).ok();
+        std::fs::remove_file(&stuck).ok();
+        std::fs::create_dir_all(stuck.join("inside")).expect(last);
+    }
+    let mut config = a_config_needing_no_sign_in();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    session.choose_model_for_this_project("the-projects-model", &config);
+    session.choose_effort_for_this_project(Some(Effort::High));
+
+    clear_model(&mut session, &mut config, Scope::ThisProject);
+    assert!(
+        last_note(&session).contains("could not be removed"),
+        "{}",
+        last_note(&session)
+    );
+    assert!(!session.has_project_model());
+    clear_effort(&mut session, Scope::ThisProject);
+    assert_eq!(last_note(&session), t!(session_effort_project_not_removed));
+    assert!(!session.has_project_effort());
+    for subdir in ["project-model", "project-effort"] {
+        std::fs::remove_dir_all(state.join(subdir).join(&key)).ok();
+    }
+}
+
+/// BACKEND-22: clearing a pick restores a model that may read an effort level, and the flag the
+/// discarded model left behind does not decide what the panel and `/status` say about the level.
+///
+/// Rejects: a clear that keeps the capability learned from the model it removed.
+#[test]
+fn clearing_a_pick_forgets_that_the_discarded_model_read_no_level() {
+    use crate::model_prompt::Scope;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-clear-capability");
+    bravebot_session::store::clear_project_model(&project);
+    let mut config = a_config_with_a_named_roster();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    let mut unread = listed("reads-no-level", None);
+    unread.reads_effort = false;
+    model_picked(&mut session, &mut config, unread, Scope::ThisProject);
+    assert!(
+        !session.model_reads_effort(),
+        "the fixture picked a model that reads a level"
+    );
+
+    clear_model(&mut session, &mut config, Scope::ThisProject);
+    assert!(
+        session.model_reads_effort(),
+        "the model restored is held to the level flag of the model cleared"
+    );
+}
+
+/// BACKEND-22: clearing a project pick beneath a session pick leaves the model in force as it was,
+/// so what is known about it stays known.
+///
+/// Rejects: a clear that asks again about the model in force although it did not change, which puts
+/// the level flag back to true for a model known to read none.
+#[test]
+fn clearing_a_project_pick_under_a_session_pick_keeps_what_is_known_about_the_model() {
+    use crate::model_prompt::Scope;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-clear-under-session");
+    bravebot_session::store::clear_project_model(&project);
+    let mut config = a_config_with_a_named_roster();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    session.choose_model_for_this_project("the-projects-model", &config);
+    let mut unread = listed("reads-no-level", None);
+    unread.reads_effort = false;
+    model_picked(&mut session, &mut config, unread, Scope::ThisSession);
+    assert_eq!(session.model(), Some("reads-no-level"));
+    assert!(!session.model_reads_effort(), "the fixture reads a level");
+
+    clear_model(&mut session, &mut config, Scope::ThisProject);
+    assert_eq!(session.model(), Some("reads-no-level"));
+    assert!(
+        !session.model_reads_effort(),
+        "the clear forgot that the model in force reads no level"
+    );
+    assert_eq!(
+        bravebot_session::store::load_project_model(&project),
+        None,
+        "the record stayed on disk"
+    );
+}
+
+/// BACKEND-22: clearing a session pick that names the configured default leaves the model that
+/// answers a request as it was, so what is known about it stays known.
+///
+/// Rejects: a comparison of the optional picks, which reads `Some(default)` becoming `None` as a
+/// change of model and puts the level flag back to true for a model known to read none.
+#[test]
+fn clearing_a_session_pick_that_names_the_default_keeps_what_is_known_about_the_model() {
+    use crate::model_prompt::Scope;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-clear-default-named");
+    bravebot_session::store::clear_project_model(&project);
+    let mut config = a_config_with_a_named_roster();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    let mut default = listed(&config.default_model.clone(), None);
+    default.reads_effort = false;
+    model_picked(&mut session, &mut config, default, Scope::ThisSession);
+    assert!(!session.model_reads_effort(), "the fixture reads a level");
+
+    clear_model(&mut session, &mut config, Scope::ThisSession);
+    assert_eq!(session.model(), None);
+    assert!(
+        !session.model_reads_effort(),
+        "the clear forgot that the default model reads no level"
+    );
+}
+
+/// BACKEND-27: a switch of the model in force, as `/cd` makes it, refreshes whether the new model
+/// refuses the cache breakpoints at once, from the configuration, so a roster that cannot be fetched
+/// does not leave the replaced model's warning on the panel and in `/status`.
+///
+/// Rejects: a refresh that leaves the flag of the model it replaced until a listing is adopted.
+#[test]
+fn a_switch_of_the_model_in_force_refreshes_the_cache_breakpoint_flag_before_any_listing() {
+    use crate::model_prompt::Scope;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-switch-breakpoints");
+    bravebot_session::store::clear_project_model(&project);
+    let mut config = a_config_with_a_named_roster();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    let _held = crate::app::models::scripted_breakpoints::refuse(&["gave-up-breakpoints"]);
+    model_picked(
+        &mut session,
+        &mut config,
+        listed("gave-up-breakpoints", None),
+        Scope::ThisSession,
+    );
+    note_breakpoints_given_up(&mut session, &config);
+    assert!(
+        session.breakpoints_given_up(),
+        "the fixture did not give up"
+    );
+
+    // The session layer goes without the flags being touched, as a directory change leaves them,
+    // and the refresh then runs with no listing adopted.
+    assert!(session.clear_model_for_this_session());
+    ask_again_about_the_model_in_force(&mut session, &mut config);
+    assert!(
+        !session.breakpoints_given_up(),
+        "the replaced model's breakpoint warning stayed"
+    );
+}
+
+/// BACKEND-7, COMPACT-9: clearing a pick that changes the model in force puts the context budget
+/// back to the configured default until a listing says otherwise, so a roster that cannot be
+/// fetched does not leave the replaced model's window in force.
+///
+/// Rejects: a clear that keeps the window of the model it removed.
+#[test]
+fn clearing_a_pick_puts_the_context_budget_back_to_the_default_until_a_listing_says_otherwise() {
+    use crate::model_prompt::Scope;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-clear-budget");
+    bravebot_session::store::clear_project_model(&project);
+    let mut config = a_config_with_a_named_roster();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    let window = 10 * bravebot_config::DEFAULT_CONTEXT_BUDGET;
+    model_picked(
+        &mut session,
+        &mut config,
+        listed("a-large-window", Some(window)),
+        Scope::ThisProject,
+    );
+    assert_eq!(
+        config.context_budget, window,
+        "the pick did not take the window"
+    );
+
+    clear_model(&mut session, &mut config, Scope::ThisProject);
+    assert_eq!(
+        config.context_budget,
+        bravebot_config::DEFAULT_CONTEXT_BUDGET,
+        "the replaced model's window stayed in force"
     );
 }

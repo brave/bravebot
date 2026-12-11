@@ -665,11 +665,17 @@ export interface ModelCatalogue {
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type EffortLevel = typeof EFFORT_LEVELS[number]
 
-/** `effort.get`: the level recorded, the level a turn here asks for, and whether a checkout's settings outrank a pick. */
+/**
+ * `effort.get`: the level recorded for the machine, the level a turn here asks for, whether a
+ * checkout's settings outrank a pick, and whether the folder's own level decides over the record.
+ */
 export interface EffortReport {
+  /** The machine's record, the one `effort.set` writes, whatever the folder has of its own. */
   recorded: EffortLevel | null
   inForce: EffortLevel | null
   outranked: boolean
+  /** The folder has a level of its own (possibly none) that decides `inForce` over `recorded`. */
+  overriddenByProject: boolean
   /**
    * The level the open session began with, which a model of the ChatGPT account is sent for the
    * whole session (CHATGPT-10); absent where the window named no open session.

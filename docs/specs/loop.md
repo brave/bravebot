@@ -364,6 +364,11 @@ of them:
 On the desktop a tick is announced as a row in the transcript, and the answer to the `/loop` that
 started it is drawn above that tick's row.
 
+The row under the input box carries a part for events a server left waiting as well
+([SERVERS-29](mcp-servers.md#SERVERS-29), [WATCH-11](watching.md#WATCH-11)). It is not about a
+loop: it names an alias and a count and starts no tick. It is listed here because it is drawn on the
+same row and is given up in the same order as the loop's part, before it.
+
 The row counts down to the soonest next tick while one is ahead, and says only that a loop is live,
 or how many, where no moment is known or the moment has passed. It is redrawn at least once a second for as long as a loop
 is live, whether or not anything else has happened.

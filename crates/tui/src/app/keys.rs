@@ -50,19 +50,24 @@ pub enum Action {
     #[cfg(unix)]
     Suspend,
     /// Ask which model to use, and for how long the pick lasts: the picker opens in the scope the
-    /// person typed (`/model` or `/model session`). Needs the network and the terminal, so the loop
-    /// runs it.
+    /// person typed (`/model`, `/model project`, or `/model session`). Needs the network and the
+    /// terminal, so the loop runs it.
     ChooseModel(crate::model_prompt::Scope),
+    /// Clear the project or session model override (`/model project clear`, `/model session clear`).
+    ClearModel(crate::model_prompt::Scope),
     /// Ask which theme to paint in. Needs the terminal, so the loop runs it.
     ChooseTheme,
     /// Apply a theme by name without opening the picker.
     SetTheme(String),
     /// Ask how hard to think, and for how long the pick lasts: the picker opens in the scope the
-    /// person typed (`/effort` or `/effort session`). Needs the terminal, so the loop runs it.
+    /// person typed (`/effort`, `/effort project`, or `/effort session`). Needs the terminal, so
+    /// the loop runs it.
     ChooseEffort(crate::model_prompt::Scope),
-    /// Take a level by name without opening the picker, recorded or for this session only
-    /// according to the scope (`/effort <level>` or `/effort session <level>`).
+    /// Take a level by name without opening the picker, in the scope given
+    /// (`/effort <level>`, `/effort project <level>`, or `/effort session <level>`).
     SetEffort(String, crate::model_prompt::Scope),
+    /// Clear the project or session effort override (`/effort project clear`, `/effort session clear`).
+    ClearEffort(crate::model_prompt::Scope),
     Variant(String),
     /// Say which model the planner may consult, take one by name, or drop the choice. Empty says.
     /// Needs the configuration to resolve the name against, which the loop owns.

@@ -61,7 +61,7 @@ pub use hover::Hovered;
 pub use menu::{Choice, Menu};
 pub use queue::{Bound, Queued};
 pub use scroller::{Bar, Footer, HintRow, Laid, Panel, Popup, Scroller, TopOfView};
-pub use settings::wheel_rows_named;
+pub use settings::{ProjectClear, wheel_rows_named};
 pub use targets::{Discard, Hit, Scrolled, Space, Target};
 pub use vi::Spelled;
 pub use watching::{AsideDone, AsideFlight, WatchScope, Watching};
@@ -75,6 +75,11 @@ const THINKING_KEPT: usize = 4096;
 /// Past this many characters the banner over a link's text says how many and asks for a scroll and a
 /// review, since that is more than the box shows (LINK-4).
 pub(crate) const LONG_LINK_PROMPT: usize = 1000;
+
+/// How often the loop at rest looks at the servers' pipes for events (SERVERS-29). A look reads
+/// what the servers wrote and holds it, so it is spaced well apart; the figure it gives the hint
+/// line is at most this old.
+pub(crate) const EVENT_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// How many of the last lines a running command printed are kept to draw, and how many bytes of them.
 ///
@@ -1090,6 +1095,17 @@ pub struct Session {
     /// Set when `/init`, `/review` or `/help` hands back its prompt, so the turn that sends it says
     /// the driver wrote it.
     driver_prompt_pending: bool,
+    /// The server and the fixed question the person asked, with `/event`, to have the oldest event
+    /// of that server read in the next turn (SERVERS-29). Typed by the person, so it is theirs;
+    /// taken once by the turn that carries it.
+    event_read: Option<(String, bravebot_core::processor::EventQuestion)>,
+    /// Which servers have events waiting and how many, as the idle loop last read them from the
+    /// servers: an alias and a number each, never a sender and never a word of an event (SERVERS-29).
+    /// What the hint line draws.
+    events_waiting: Vec<(String, usize)>,
+    /// When the idle loop last looked at the servers' pipes, so that it looks at most once in
+    /// [`EVENT_LOOK_EVERY`].
+    events_looked_at: Option<std::time::Instant>,
     /// The resolved words of the prompts in `queued`, for the turn in flight to take between rounds.
     ///
     /// Shared with the worker rather than sent down a channel, because a queued prompt can be
@@ -1209,14 +1225,21 @@ pub struct Session {
     /// An `Instant` rather than a stored elapsed value so the display advances between redraws
     /// without anything having to tick it.
     started: Option<Instant>,
-    /// The model the user chose, or `None` to use the configured default.
+    /// The effective model in force, or `None` to use the configured default.
     ///
-    /// Read from `~/.bravebot` at startup and rewritten when `/model` picks one, so the choice outlives
-    /// the session that made it and applies in every directory.
+    /// Synchronized from `session_model`, `project_model`, and `base_model` in precedence order
+    /// (`session > project > global`).
     model: Option<String>,
-    /// Whether `model` was picked for this session only (`/model session`), so it is not the one
-    /// the next session opens on. Set by that pick and cleared by a pick that is recorded.
-    model_is_for_this_session: bool,
+    /// The global/configured/CLI model layer, or `None` for the configured default.
+    base_model: Option<String>,
+    /// The project-level model override (`/model project`), if set.
+    project_model: Option<String>,
+    /// Whether the project has a saved model pick that was set aside or refused, so that the
+    /// configured model answers below the session layer and the global layer does not show through
+    /// (BACKEND-47).
+    project_model_set_aside: bool,
+    /// The session-only model override (`/model session`), if set. Recorded nowhere.
+    session_model: Option<String>,
     /// The model the turn in flight was begun with.
     ///
     /// `/model` is carried out while a turn runs and changes `model` for the turn after, so what the
@@ -1225,16 +1248,24 @@ pub struct Session {
     /// The name the configuration gives each Bedrock model, by request name, for the panel to draw
     /// `model` by. Empty where no account is configured.
     model_labels: Vec<(String, String)>,
-    /// How hard to think, or `None` to leave the service its own default.
+    /// The effective effort level in force, or `None` to leave the service its own default.
     ///
-    /// Read from `~/.bravebot` at startup and rewritten when `/effort` picks one, the same as the
-    /// model: how hard to think is a preference about the work rather than a property of a
-    /// checkout. A level chosen with `/effort session` is held here and written nowhere.
+    /// Synchronized from `session_effort`, `project_effort`, and `base_effort` in precedence order
+    /// (`session > project > global`).
     effort: Option<Effort>,
-    /// Whether `effort` was chosen for this session only (`/effort session`), so it is not the
-    /// level the next session opens on. Set by that choice and cleared by a choice that is
-    /// recorded, by `--effort` and by settling the level from the files.
-    effort_is_for_this_session: bool,
+    /// The global/settings/CLI effort layer.
+    base_effort: Option<Effort>,
+    /// The project-level effort choice (`/effort project`), if made (`Some(None)` means the project
+    /// explicitly sends no level).
+    project_effort: Option<Option<Effort>>,
+    /// Whether the command line named the model (`--model`), which holds saved picks off for the
+    /// run (CLI-31). A directory change reads no project pick then.
+    model_named: bool,
+    /// Whether the command line named the level (`--effort`), on the same footing.
+    effort_named: bool,
+    /// The session-only effort override (`/effort session`), if set (`Some(None)` means explicitly
+    /// no level for this session). Recorded nowhere.
+    session_effort: Option<Option<Effort>>,
     /// Whether the model in force reads the effort level, as its roster row stated.
     ///
     /// True until a listing says otherwise, so a session that has never reached one sends what the
@@ -1577,6 +1608,9 @@ impl Session {
             schedule: bravebot_schedule::in_session,
             schedule_runs: Vec::new(),
             driver_prompt_pending: false,
+            event_read: None,
+            events_waiting: Vec::new(),
+            events_looked_at: None,
             goal: None,
             peer_review: None,
             peer_review_carrying_on: false,
@@ -1616,11 +1650,18 @@ impl Session {
             said: Vec::new(),
             started: None,
             model: None,
-            model_is_for_this_session: false,
+            base_model: None,
+            project_model: None,
+            project_model_set_aside: false,
+            session_model: None,
             turn_model: None,
             model_labels: Vec::new(),
             effort: None,
-            effort_is_for_this_session: false,
+            base_effort: None,
+            project_effort: None,
+            model_named: false,
+            effort_named: false,
+            session_effort: None,
             model_reads_effort: true,
             breakpoints_given_up: false,
             awaited_listing: None,
@@ -3805,6 +3846,81 @@ impl Session {
         std::mem::take(&mut self.driver_prompt_pending)
     }
 
+    /// Carry out `/event` with the words after it, which the person typed (SERVERS-29): with none,
+    /// say which servers left events waiting, as an alias and a count each; with a server and one
+    /// of the fixed questions, ask for the oldest event of that server to be read in the next turn;
+    /// with anything else, say what the command takes. Nothing an event holds is read or shown.
+    pub fn ask_about_events(&mut self, argument: &str) {
+        use bravebot_agent::server_events::{Asked, listing, parse_command};
+        match parse_command(argument) {
+            Asked::List => {
+                for line in listing(self.servers.session.as_ref()) {
+                    self.note(line);
+                }
+            }
+            Asked::Read(alias, question) => {
+                self.note(t!(
+                    event_command_asked,
+                    alias = alias.as_str(),
+                    question = question.name()
+                ));
+                self.event_read = Some((alias, question));
+            }
+            Asked::Refused(said) => self.note(said),
+        }
+    }
+
+    /// Which servers have events waiting and how many each, for the hint line (SERVERS-29). An alias
+    /// and a number, as the servers' session counted them.
+    pub fn events_waiting(&self) -> &[(String, usize)] {
+        &self.events_waiting
+    }
+
+    /// Record which servers have events waiting, and whether that differs from what was recorded.
+    /// The one place the figure is written, whether it comes from a look at the servers or from a
+    /// test.
+    pub(crate) fn note_events_waiting(&mut self, waiting: Vec<(String, usize)>) -> bool {
+        let changed = self.events_waiting != waiting;
+        self.events_waiting = waiting;
+        changed
+    }
+
+    /// Look at the servers' pipes for events, where the last look was at least [`EVENT_LOOK_EVERY`]
+    /// ago, say what it took in as notes, and record how many wait for each server. Whether what is
+    /// drawn changed: the hint line's figure, or a note added.
+    ///
+    /// Called by the loop at rest only, so no turn is calling a server while this reads one. It
+    /// starts nothing and no event begins a turn: an event is a count here, and what it holds is
+    /// neither read nor kept (the servers' session holds it, in a quarantined slot). Each note is a
+    /// fixed sentence naming the alias the person gave the server and a number, so it says that
+    /// events waited or were dropped and nothing of what they hold. The hint line still shows how
+    /// many wait, and `/event` lists them.
+    pub fn look_for_events(&mut self, now: std::time::Instant) -> bool {
+        let due = self
+            .events_looked_at
+            .is_none_or(|last| now.saturating_duration_since(last) >= EVENT_LOOK_EVERY);
+        if !due {
+            return false;
+        }
+        self.events_looked_at = Some(now);
+        let Some(servers) = self.servers.session.as_ref() else {
+            return self.note_events_waiting(Vec::new());
+        };
+        let said = servers.look_for_events();
+        let waiting = servers.events_waiting();
+        let spoke = !said.is_empty();
+        for sentence in said {
+            self.note(sentence);
+        }
+        self.note_events_waiting(waiting) || spoke
+    }
+
+    /// The event read the person asked for with `/event`, for the turn starting now to carry.
+    /// Taken once, so no later turn inherits it.
+    pub fn take_event_read(&mut self) -> Option<(String, bravebot_core::processor::EventQuestion)> {
+        self.event_read.take()
+    }
+
     /// The definition the turn starting now was addressed to, taken so no later turn inherits it.
     ///
     /// Falls back to the session's standing definition where no `/agent` line named one. That one
@@ -3820,14 +3936,15 @@ impl Session {
     /// a person who wants the planner back starts a new session.
     ///
     /// A model the definition names becomes the session's model, because every turn asks for it,
-    /// so the window, the effort level and `/status` have to be that model's. It is not recorded
-    /// as a pick, so a later session without `--agent` opens on the model it would have.
+    /// so the window, the effort level and `/status` have to be that model's. It ranks above the
+    /// session, project and global layers ([`Session::sync_model`] settles the model from all of
+    /// them), so a directory change that reads another project's pick leaves it in force. It is
+    /// not recorded as a pick, so a later session without `--agent` opens on the model it would
+    /// have.
     pub fn work_under(&mut self, definition: Addressed) {
-        if let Some(model) = &definition.model {
-            self.model = Some(model.clone());
-        }
         self.standing = Some(definition);
         self.standing_by_setting = false;
+        self.sync_model();
     }
 
     /// Carry these words in the system prompt of every turn this session sends (CLI-19).

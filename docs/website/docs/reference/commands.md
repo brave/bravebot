@@ -72,6 +72,7 @@ A line beginning with `/` is acted on by the interface itself, in place of being
 | `/memory` | | List each definition's memory, where it is kept and whether it is withheld |
 | `/mcp` | `[list \| reconnect [alias] \| disable <alias> \| remove <alias>]` | List the MCP servers, start one that is not running, turn one off for the session, or remove one for good |
 | `/plugin` | `[add <path or git url[#ref]> \| list \| update <name> \| remove <name> \| enable <name> \| disable <name>]` | Install a plugin from a folder on this machine or from a git URL after you confirm it, list the installed ones, fetch an installed one's source again and update it after you confirm what changed, or remove, enable or disable one |
+| `/event` | `[<server> <question>]` | List the MCP servers that left events waiting, or have the oldest event of one read in your next message for one of three fixed questions |
 | `/lsp` | | Say which language servers this session has started |
 | `/open` | `[edit] [n \| address \| path]` | List the links in the latest reply, and open one by its number, or open an address or a file you type |
 | `/init` | | Have the planner draft an `AGENTS.md` for this project |
@@ -1057,6 +1058,16 @@ plugin's recorded source again, and where the files differ shows what was added,
 replaces the plugin only after you answer `y`. It asks about the host first for a git source, asks
 nothing when the files are the same, and withdraws the answers for the plugin's hooks and servers so
 each asks again. Every form waits for a running turn to end. See [Plugins](../customize/plugins.md).
+
+## `/event [<server> <question>]`
+
+An [MCP server](../customize/mcp-servers.md#when-a-server-leaves-events) you gave a list of senders may
+leave events for you. Bare, `/event` says which servers have events waiting, as the name you gave the
+server and a count, and how many were dropped. Nothing an event says is shown. With a server and a
+question it has the oldest event of that server read in your next message, for one of `actionable`,
+`urgency` and `kind`. The question is typed as written here. A processor reads the event, and the model is
+told one sentence that a read happened, whatever the answer was. The plain interface (`--plain`) takes
+the same line. The desktop application and an editor do not. Every form waits for a running turn to end.
 
 ## `/caffeinate`
 

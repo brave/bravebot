@@ -273,11 +273,15 @@ fn permissions_for_a_start(
 fn model_in_force(
     config: &Config,
     settings: &bravebot_config::Settings,
+    project: &std::path::Path,
 ) -> (Option<String>, Option<(String, Option<String>)>) {
-    let pick = bravebot_agent::backend::pick(
+    let pick = bravebot_session::store::model_picks(
         config,
-        bravebot_session::store::model(bravebot_session::store::load_model(), settings),
-    );
+        bravebot_session::store::load_project_model(project),
+        bravebot_session::store::load_model(),
+        settings,
+    )
+    .into_deciding();
     let set_aside = match &pick {
         bravebot_agent::backend::Pick::SetAside(recorded) => Some((recorded.clone(), None)),
         bravebot_agent::backend::Pick::Refused { recorded, reason } => {
@@ -301,15 +305,86 @@ fn open_streams(hosting: Option<crate::host::Hosting>) -> Streams {
             Box::new(hosting.output.clone()),
             Some(hosting.output),
         ),
-        None => (
-            Prompting::new(
-                Box::new(std::io::BufReader::new(std::io::stdin())),
+        None => {
+            let (input, buffered) = Buffered::over(std::io::stdin());
+            (
+                Prompting::new(
+                    Box::new(input) as Box<dyn BufRead + Send>,
+                    Box::new(std::io::stderr()) as Box<dyn Write + Send>,
+                )
+                .bounded_by(ready_unless_buffered(
+                    buffered,
+                    bravebot_tui::input::stdin_has_input_within,
+                )),
+                Box::new(std::io::stdout()),
                 Box::new(std::io::stderr()),
-            ),
-            Box::new(std::io::stdout()),
-            Box::new(std::io::stderr()),
-            None,
-        ),
+                None,
+            )
+        }
+    }
+}
+
+/// A line reader that says, to something that cannot see the reader itself, whether it holds a whole
+/// line that was read from its source and not yet taken.
+///
+/// What it holds is out of the descriptor, so a wait on the descriptor cannot see it (SERVERS-28).
+/// Part of a line is not counted: the read for it still has to wait for the rest.
+struct Buffered<R: std::io::Read> {
+    reader: std::io::BufReader<R>,
+    whole_line: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl<R: std::io::Read> Buffered<R> {
+    /// A reader over `source`, and whether it holds a whole line.
+    fn over(source: R) -> (Self, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        let whole_line = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = Self {
+            reader: std::io::BufReader::new(source),
+            whole_line: std::sync::Arc::clone(&whole_line),
+        };
+        (reader, whole_line)
+    }
+
+    fn count(&self) {
+        self.whole_line.store(
+            self.reader.buffer().contains(&b'\n'),
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for Buffered<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.reader.read(buf);
+        self.count();
+        read
+    }
+}
+
+impl<R: std::io::Read> BufRead for Buffered<R> {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        let filled = self.reader.fill_buf().map(<[u8]>::len);
+        self.count();
+        filled?;
+        Ok(self.reader.buffer())
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.reader.consume(amount);
+        self.count();
+    }
+}
+
+/// The look a form's clock is kept by: a line the reader already holds is there at once, and the
+/// descriptor is waited on only where it holds none and time is left. With none left the descriptor
+/// is not looked at, since a look of no length still reports input that is waiting, and reading it
+/// would take what was typed after the form closed (SERVERS-28).
+fn ready_unless_buffered(
+    whole_line: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    wait: impl Fn(std::time::Duration) -> bool + Send + 'static,
+) -> impl Fn(std::time::Duration) -> bool + Send + 'static {
+    move |limit| {
+        whole_line.load(std::sync::atomic::Ordering::SeqCst) || (!limit.is_zero() && wait(limit))
     }
 }
 
@@ -717,7 +792,7 @@ fn begin(
 
     let mode = mode_of(hosting.as_ref(), skip_permissions);
 
-    let (model, set_aside) = model_in_force(&config, settings);
+    let (model, set_aside) = model_in_force(&config, settings, workspace.root());
     // A hosted session is a background process, which no person started as a launch.
     if hosting.is_none() {
         crate::usage_ping(&config, model.as_deref());
@@ -800,7 +875,11 @@ fn begin(
     // BACKEND-43 ranks them. Resolved once, here, beside the other answers this session reads out
     // of a file, because a file edited mid-session describes the next one and this mode has no
     // command that changes the level.
-    let effort = bravebot_session::store::effort(bravebot_session::store::load_effort(), settings);
+    let effort = bravebot_session::store::effort_for_project(
+        bravebot_session::store::load_project_effort(workspace.root()),
+        bravebot_session::store::load_effort(),
+        settings,
+    );
     say_effort_and_sign_in(
         &mut asking,
         &config,
@@ -848,6 +927,7 @@ fn begin(
             .as_ref()
             .map(|record| record.injected_facts.clone())
             .unwrap_or_default(),
+        event_read: None,
         kept,
         mcp: reached.session(),
         beside: beside_turns,
@@ -935,6 +1015,32 @@ fn lines<R: BufRead + Send, W: Write + Send, T: Turns<Prompting<R, W>>>(
             continue;
         }
 
+        // The one word this mode takes besides a prompt: the person typed it, so it is theirs, and
+        // it is read whole by the parser the terminal reads it with (CLI-14, SERVERS-29). Nothing
+        // is sent to the planner by it.
+        if let Some(argument) =
+            bravebot_core::slash_word::argument_to(&prompt, bravebot_agent::server_events::COMMAND)
+        {
+            use bravebot_agent::server_events::{Asked, parse_command};
+            let said = match parse_command(argument) {
+                Asked::List => turns.events_said(),
+                Asked::Read(alias, question) => {
+                    let said = t!(
+                        event_command_asked,
+                        alias = alias.as_str(),
+                        question = question.name()
+                    );
+                    turns.ask_for_an_event(alias, question);
+                    vec![said]
+                }
+                Asked::Refused(said) => vec![said],
+            };
+            for line in said {
+                writeln!(beside, "{}", crate::progress::printable_lines(&line)).ok();
+            }
+            continue;
+        }
+
         let said = turns.take(&prompt, asking);
 
         // A turn that could not run is said beside rather than on the reply stream, which carries
@@ -999,6 +1105,18 @@ struct Said {
 /// what the person types is the thing that asks them questions, and there is exactly one of it.
 trait Turns<C: Confirmer + Send> {
     fn take(&mut self, prompt: &str, asking: &mut C) -> Said;
+
+    /// What `/event` with no words says: which servers left events waiting, as an alias and a
+    /// count (SERVERS-29).
+    fn events_said(&mut self) -> Vec<String>;
+
+    /// Have the next turn read the oldest event of a server for one of the fixed questions, as the
+    /// person asked with `/event` (SERVERS-29).
+    fn ask_for_an_event(
+        &mut self,
+        alias: String,
+        question: bravebot_core::processor::EventQuestion,
+    );
 }
 
 /// A session's turns, against the configured backend.
@@ -1101,6 +1219,9 @@ struct Running<'a> {
     /// The keys of the kept facts already put in front of the planner on this session, so a fact
     /// is injected once (RECALL-9).
     injected_facts: std::collections::BTreeSet<String>,
+    /// The server and the fixed question the person asked, with `/event`, to have the oldest event
+    /// of that server read in the next turn (SERVERS-29). Taken once by the turn that carries it.
+    event_read: Option<(String, bravebot_core::processor::EventQuestion)>,
 }
 
 /// The record of a background session, written down after each turn that ended.
@@ -1300,11 +1421,29 @@ impl Running<'_> {
             .addressing(self.agent.as_ref().map(|agent| agent.name.clone()))
             .addressing_standing(true)
     }
+
+    /// The task the next prompt runs as: the session's own, carrying the read the person asked for
+    /// with `/event` and clearing it, so it is read in one turn only (SERVERS-29).
+    fn next_task(&mut self, prompt: &str) -> Task {
+        self.task(prompt).with_event_read(self.event_read.take())
+    }
 }
 
 impl<C: Confirmer + Send> Turns<C> for Running<'_> {
+    fn events_said(&mut self) -> Vec<String> {
+        bravebot_agent::server_events::listing(self.mcp.as_ref())
+    }
+
+    fn ask_for_an_event(
+        &mut self,
+        alias: String,
+        question: bravebot_core::processor::EventQuestion,
+    ) {
+        self.event_read = Some((alias, question));
+    }
+
     fn take(&mut self, prompt: &str, asking: &mut C) -> Said {
-        let task = self.task(prompt);
+        let task = self.next_task(prompt);
 
         // The mode as the session holds it. The confirmer below is what enforces it, and the task
         // above is the half the planner is told about; both are set from the one value, and
@@ -1573,6 +1712,16 @@ pub struct Prompting<R: BufRead, W: Write> {
     watch: Option<Box<dyn Watcher>>,
     /// The kind of question about to be put, for the watcher. Taken by the read that follows.
     kind: Option<Held>,
+    /// Says whether a line can be read within a time, where the input is one a read can wait on. A
+    /// server's form is bound by it (SERVERS-28), and no other question here is.
+    ready: Option<Box<dyn Fn(std::time::Duration) -> bool + Send>>,
+    /// When the form being put closes, while one is.
+    closing_at: Option<std::time::Instant>,
+    /// Whether the last read gave up because the form's time passed.
+    closed_on_the_clock: bool,
+    /// Which of stdin, stdout and standard error are a terminal, where a test says so in place of
+    /// the process's own streams. None reads the streams.
+    terminals: Option<[bool; 3]>,
 }
 
 /// Puts the questions about starting a tool server in lines, to whoever attaches where nobody is at
@@ -1582,6 +1731,12 @@ struct Attached<'a, R: BufRead, W: Write>(&'a mut Prompting<R, W>);
 impl<R: BufRead, W: Write> bravebot_agent::servers::Asker for Attached<'_, R, W> {
     fn anybody_there(&self) -> bool {
         true
+    }
+
+    /// Where the confirmer behind it would put a server's form, which is where stdin, stdout and
+    /// standard error are all a terminal (SERVERS-28).
+    fn can_put_a_form(&self) -> bool {
+        self.0.can_put_a_server_question().is_ok()
     }
 
     fn ask_to_start(
@@ -1618,6 +1773,52 @@ pub(crate) fn numbered_row<'a, T>(answer: &str, rows: &'a [T]) -> Option<&'a T> 
     rows.get(number.checked_sub(1)?)
 }
 
+/// Read one line into `line` for a form that closes at `at`, and say how many bytes it holds, or
+/// `None` where the time passed before the line was complete.
+///
+/// `ready` is asked before each read of the source, with the time left, and a read is made only
+/// where it says yes, so no single read waits past `at`. A read of text with no newline, which a
+/// terminal delivers when the end of the input is typed after some text, is followed by another
+/// look and not by a read that waits for the rest of the line. The end of the input ends the line
+/// as it does for `read_line`.
+fn read_line_by(
+    input: &mut impl BufRead,
+    ready: &dyn Fn(std::time::Duration) -> bool,
+    at: std::time::Instant,
+    line: &mut String,
+) -> std::io::Result<Option<usize>> {
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        if !ready(at.saturating_duration_since(std::time::Instant::now())) {
+            return Ok(None);
+        }
+        let (used, whole) = {
+            let available = input.fill_buf()?;
+            if available.is_empty() {
+                break;
+            }
+            match available.iter().position(|byte| *byte == b'\n') {
+                Some(at) => {
+                    bytes.extend_from_slice(&available[..=at]);
+                    (at + 1, true)
+                }
+                None => {
+                    bytes.extend_from_slice(available);
+                    (available.len(), false)
+                }
+            }
+        };
+        input.consume(used);
+        if whole {
+            break;
+        }
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "not utf-8"))?;
+    line.push_str(&text);
+    Ok(Some(text.len()))
+}
+
 /// What a line is being waited for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Waiting {
@@ -1652,7 +1853,29 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
             answers: AnswerMemo::default(),
             watch: None,
             kind: None,
+            ready: None,
+            closing_at: None,
+            closed_on_the_clock: false,
+            terminals: None,
         }
+    }
+
+    /// The same, where the three streams are a terminal as `terminals` says, for a test that cannot
+    /// give the process a terminal.
+    #[cfg(test)]
+    pub(crate) fn on_terminals(mut self, terminals: [bool; 3]) -> Self {
+        self.terminals = Some(terminals);
+        self
+    }
+
+    /// The same, where `ready` says whether a line is waiting within a time, so a server's form can
+    /// be closed on the clock instead of waiting for a line without end.
+    pub(crate) fn bounded_by(
+        mut self,
+        ready: impl Fn(std::time::Duration) -> bool + Send + 'static,
+    ) -> Self {
+        self.ready = Some(Box::new(ready));
+        self
     }
 
     /// The same, with a watcher told what each read is for.
@@ -1725,7 +1948,16 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
             watch.drawn(on);
         }
         let mut line = String::new();
-        let read = self.input.read_line(&mut line);
+        // Only a server's form has a time, and the clock is the one thing compared with it. Input
+        // already waiting is read, however late: the look is a wait of no length then. The line is
+        // taken a read at a time, each after a look, so that text without its newline, which a
+        // terminal gives up on Ctrl-D, cannot leave the read waiting past the time.
+        let read = match (&self.ready, self.closing_at) {
+            (Some(ready), Some(at)) => read_line_by(&mut self.input, ready.as_ref(), at, &mut line),
+            _ => self.input.read_line(&mut line).map(Some),
+        };
+        self.closed_on_the_clock = matches!(read, Ok(None));
+        let read = read.map(|length| length.unwrap_or(0));
         let _ = writeln!(self.output);
         let _ = self.output.flush();
         let line = match read {
@@ -2123,6 +2355,9 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
     /// options, and there is nothing here to move a cursor between rows with. Nothing typed is
     /// declining, which is a first-class answer, and so is the end of the input.
     fn ask_user(&mut self, asking: &Asking) -> Vec<Answer> {
+        if asking.server.is_some() {
+            return self.put_a_servers_form(asking);
+        }
         // A planner that loops back over the same decision does not make the person restate it
         // (ASK-8). Each settled question is said to have been answered already, so an answer
         // reused silently is not mistaken for a question that was never put.
@@ -2172,11 +2407,157 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
         settled.finish(&mut self.answers, fresh)
     }
 
+    /// A line session has somebody at it where stdin, stdout and standard error are all a terminal.
+    /// The form is drawn on standard error, so a redirect of that stream would leave the input
+    /// waiting with no question shown. Anywhere else (a pipe, a hosted background session, a
+    /// redirect) a server's request for input is answered `cancel` unasked (SERVERS-28). So it is
+    /// where stdin cannot be waited on with a limit, since the form's time could not then be kept.
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        terminal_on_both(
+            self.terminals.unwrap_or_else(|| {
+                [
+                    std::io::stdin().is_terminal(),
+                    std::io::stdout().is_terminal(),
+                    std::io::stderr().is_terminal(),
+                ]
+            }),
+            cfg!(unix),
+        )
+    }
+
     /// Nothing. The only line this reads is a prompt it asked for or an answer to a question it
     /// just put, so there is never a line waiting that somebody typed unprompted: the turn runs on
     /// this thread, and nothing is read while it does.
     fn interjection(&mut self) -> Option<String> {
         None
+    }
+}
+
+/// Whether a form can be put: a terminal on input, on output and on the stream the form is drawn
+/// on, and an input a read can wait on with a limit, since the form closes after five minutes and a
+/// read that cannot be stopped would hold it open past them (SERVERS-28).
+fn terminal_on_both(
+    [stdin, stdout, drawn_on]: [bool; 3],
+    can_wait_on_input: bool,
+) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+    match stdin && stdout && drawn_on && can_wait_on_input {
+        true => Ok(()),
+        false => Err(bravebot_core::policy::NobodyToAsk::Headless),
+    }
+}
+
+impl<R: BufRead, W: Write> Prompting<R, W> {
+    /// An MCP server's request for input, put one question for each field and a last one to send or
+    /// decline what was answered (SERVERS-28).
+    ///
+    /// Every word of the server's is behind the margin, with control characters pictured, and the
+    /// marks that are this program's (required, how to answer) are outside it. The answer is kept
+    /// nowhere: this never reads or writes the session's memory, so the same form put again is asked
+    /// again. The end of the input at any question cancels the whole form, which is no answers at
+    /// all, so a half-filled form is never sent. A required question left empty is asked again.
+    fn put_a_servers_form(&mut self, asking: &Asking) -> Vec<Answer> {
+        let Some(form) = asking.server.as_ref() else {
+            return Vec::new();
+        };
+        // The form closes this long after it is put, whatever is typed meanwhile (SERVERS-28).
+        self.closing_at = std::time::Instant::now().checked_add(form.closes_after);
+        let answers = self.put_the_questions_of(asking, form);
+        self.closing_at = None;
+        match std::mem::take(&mut self.closed_on_the_clock) {
+            // Every question closed on the clock, which the server is answered as `cancel` and the
+            // person is told (SERVERS-28).
+            true => asking.closed_on_the_clock(Vec::new()),
+            false => answers,
+        }
+    }
+
+    /// The questions of a server's form, one at a time, or no answers where the input ended or the
+    /// form's time passed.
+    fn put_the_questions_of(
+        &mut self,
+        asking: &Asking,
+        form: &bravebot_core::ask::ServerForm,
+    ) -> Vec<Answer> {
+        let total = asking.prompts.len();
+        let mut answers = Vec::new();
+        for (at, prompt) in asking.prompts.iter().enumerate() {
+            let last = at + 1 == total;
+            let required = form.is_required(at);
+            let default = form.default_for(at);
+            let mut lines = vec![match total > 1 {
+                true => t!(
+                    mcp_elicit_title_numbered,
+                    alias = form.alias.as_str(),
+                    at = at + 1,
+                    total = total
+                )
+                .to_string(),
+                false => t!(mcp_elicit_send_header, alias = form.alias.as_str()).to_string(),
+            }];
+            match last {
+                // This program's own sentence, which the server did not write. A form with no field
+                // has the server's message here, behind the margin, since no field carries it.
+                true => {
+                    if let Some(opening) = form.opening() {
+                        lines.extend(bravebot_approval::quarantined(opening));
+                    }
+                    lines.push(shown(&prompt.question));
+                }
+                false => {
+                    lines.extend(bravebot_approval::quarantined(&prompt.header));
+                    lines.extend(bravebot_approval::quarantined(&prompt.question));
+                    if let Some(default) = default {
+                        lines.extend(bravebot_approval::quarantined(
+                            &t!(mcp_elicit_default, value = default).to_string(),
+                        ));
+                    }
+                    if required {
+                        lines.push(format!("  {}", t!(mcp_elicit_required)));
+                    }
+                }
+            }
+            for (nth, row) in prompt.rows.iter().enumerate() {
+                let numbered = format!("{}. {}", nth + 1, row.label);
+                match last {
+                    true => lines.push(format!("  {}", shown(&numbered))),
+                    false => lines.extend(bravebot_approval::quarantined(&numbered)),
+                }
+            }
+            self.say_question(&lines);
+            let answer = loop {
+                self.about(Held::Question);
+                let on = self.answering();
+                // The end of the input cancels the whole form.
+                let Some(typed) = self.line(on, "> ") else {
+                    return Vec::new();
+                };
+                // Text the server asked for is kept as it was entered, spaces included. A list of
+                // rows and a number are read without them, as the protocol reads a number.
+                let empty = match prompt.rows.is_empty() {
+                    true => form.is_left_empty(at, &typed),
+                    false => typed.trim().is_empty(),
+                };
+                match (prompt.rows.is_empty(), empty) {
+                    (_, true) if default.is_some() && prompt.rows.is_empty() => {
+                        break Answer::Typed(default.unwrap_or_default().to_string());
+                    }
+                    (_, true) if last => return Vec::new(),
+                    (_, true) => match form.settle_empty(at) {
+                        bravebot_core::ask::LeftEmpty::AskAgain => {
+                            self.say(t!(mcp_elicit_required));
+                        }
+                        bravebot_core::ask::LeftEmpty::Answered(answer) => break answer,
+                    },
+                    (true, false) => break Answer::Typed(typed),
+                    (false, false) => match numbered_row(typed.trim(), &prompt.rows) {
+                        Some(row) => break Answer::Chosen(vec![row.index]),
+                        None => self.say(t!(mcp_elicit_pick_a_number)),
+                    },
+                }
+            };
+            answers.push(answer);
+        }
+        answers
     }
 }
 
@@ -2220,6 +2601,7 @@ mod tests {
     }
 
     use super::*;
+    use bravebot_core::processor::EventQuestion;
 
     #[test]
     fn each_verdict_word_reads_back_as_the_check_it_names() {
@@ -2294,10 +2676,27 @@ mod tests {
     /// A confirmer that needs no backend: it answers with what the test wrote for it.
     struct Canned {
         said: Vec<Said>,
+        /// The prompts the loop sent to a turn.
+        prompts: Vec<String>,
+        /// The event reads the person asked for.
+        asked: Vec<(String, bravebot_core::processor::EventQuestion)>,
     }
 
     impl<C: Confirmer + Send> Turns<C> for Canned {
-        fn take(&mut self, _prompt: &str, _asking: &mut C) -> Said {
+        fn events_said(&mut self) -> Vec<String> {
+            vec!["listed".to_string()]
+        }
+
+        fn ask_for_an_event(
+            &mut self,
+            alias: String,
+            question: bravebot_core::processor::EventQuestion,
+        ) {
+            self.asked.push((alias, question));
+        }
+
+        fn take(&mut self, prompt: &str, _asking: &mut C) -> Said {
+            self.prompts.push(prompt.to_string());
             match self.said.is_empty() {
                 true => Said::default(),
                 false => self.said.remove(0),
@@ -2731,7 +3130,11 @@ mod tests {
         let (ended, ends) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut asking = Prompting::watched(hosting.input, Vec::new(), hosting.watch);
-            let mut turns = Canned { said: Vec::new() };
+            let mut turns = Canned {
+                said: Vec::new(),
+                prompts: Vec::new(),
+                asked: Vec::new(),
+            };
             lines(&mut asking, &mut Vec::new(), &mut turns, &mut Vec::new());
             let _ = ended.send(());
         });
@@ -2751,7 +3154,11 @@ mod tests {
             std::io::BufReader::new(std::io::Cursor::new(script.as_bytes().to_vec())),
             Vec::new(),
         );
-        let mut turns = Canned { said };
+        let mut turns = Canned {
+            said,
+            prompts: Vec::new(),
+            asked: Vec::new(),
+        };
         lines(&mut asking, &mut reply, &mut turns, &mut beside);
 
         let mut aside = String::from_utf8(asking.output).expect("what was written is text");
@@ -2760,6 +3167,79 @@ mod tests {
             String::from_utf8(reply).expect("what was written is text"),
             aside,
         )
+    }
+
+    /// A session over `script` as [`session_over`] drives it, with what the loop gave the turns: the
+    /// prompts it sent, the event reads the person asked for, and what was said beside the reply.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn session_with_events(script: &str) -> (Vec<String>, Vec<(String, EventQuestion)>, String) {
+        let mut reply = Vec::new();
+        let mut beside = Vec::new();
+        let mut asking = Prompting::new(
+            std::io::BufReader::new(std::io::Cursor::new(script.as_bytes().to_vec())),
+            Vec::new(),
+        );
+        let mut turns = Canned {
+            said: Vec::new(),
+            prompts: Vec::new(),
+            asked: Vec::new(),
+        };
+        lines(&mut asking, &mut reply, &mut turns, &mut beside);
+        let mut aside = String::from_utf8(asking.output).expect("text");
+        aside.push_str(&String::from_utf8(beside).expect("text"));
+        (turns.prompts, turns.asked, aside)
+    }
+
+    /// SERVERS-29, CLI-14: a line `/event <server> <question>` typed in a session in lines is the
+    /// person's own request. It sets the event read the next turn carries and is not sent to the
+    /// planner as a prompt; a longer word, a sentence that mentions it and words that are not a
+    /// server and a fixed question are not a read, and a longer word or a sentence goes on as the
+    /// prompt it is.
+    ///
+    /// The wrong implementations it rejects: a line sent to the planner as well as read as the
+    /// command, one that sets no read, one read inside a sentence or as the prefix of another word,
+    /// one that takes a word outside the closed set as a question, and one that says nothing.
+    #[test]
+    fn an_event_line_sets_the_next_turns_read_and_is_not_a_prompt() {
+        let (prompts, asked, beside) = session_with_events(
+            "/event weather kind\n/events weather kind\nmention /event weather kind\n\
+             /event weather summarise\n/event weather KIND\n/event weather\n",
+        );
+        assert_eq!(asked, [("weather".to_string(), EventQuestion::Kind)]);
+        assert_eq!(
+            prompts,
+            ["/events weather kind", "mention /event weather kind"],
+            "only the lines that are not the command are sent as prompts"
+        );
+        assert!(
+            beside.contains(&t!(
+                event_command_asked,
+                alias = "weather",
+                question = "kind"
+            )),
+            "{beside}"
+        );
+        assert_eq!(
+            beside.matches(&*t!(event_command_takes)).count(),
+            1,
+            "the bare server with no question is the one line the command refuses by its usage: {beside}"
+        );
+        assert!(
+            beside.contains("is not a question about an event"),
+            "{beside}"
+        );
+    }
+
+    /// SERVERS-29: a bare `/event` is answered from the held events, an alias and a count, and sets
+    /// no read.
+    ///
+    /// The wrong implementation it rejects: a bare `/event` that is sent to the planner.
+    #[test]
+    fn a_bare_event_line_lists_what_waits_and_sends_nothing() {
+        let (prompts, asked, beside) = session_with_events("/event\n");
+        assert!(prompts.is_empty(), "{prompts:?}");
+        assert!(asked.is_empty());
+        assert!(beside.contains("listed"), "{beside}");
     }
 
     /// LAYER-3: a turn that could not run is said beside the reply with a path, a tool or a provider's
@@ -5362,6 +5842,33 @@ mod tests {
         }
     }
 
+    /// SERVERS-28: the asker a line session starts its servers through offers them a form exactly
+    /// where the confirmer behind it would put one, so a session with no terminal tells no server it
+    /// may ask. Rejects: a body that is always `true`, which offers a form nobody could answer, and
+    /// one that is always `false`, which never lets a line session at a terminal offer one.
+    #[test]
+    fn the_server_asker_in_lines_offers_a_form_only_where_its_confirmer_would_put_one() {
+        use bravebot_agent::confirm::Confirmer;
+        use bravebot_agent::servers::Asker;
+        for (terminals, offered) in [
+            ([true, true, true], cfg!(unix)),
+            ([true, false, true], false),
+        ] {
+            let mut asking = Prompting::new(
+                std::io::BufReader::new(std::io::Cursor::new(Vec::new())),
+                Vec::new(),
+            )
+            .on_terminals(terminals);
+            let would_put = asking.can_put_a_server_question().is_ok();
+            assert_eq!(would_put, offered, "{terminals:?}: the confirmer");
+            assert_eq!(
+                Attached(&mut asking).can_put_a_form(),
+                would_put,
+                "{terminals:?}: the asker did not follow the confirmer"
+            );
+        }
+    }
+
     /// CLI-14: nothing a session in lines is told about a server outlives it, which the asker
     /// states to the code that would write the answer.
     #[test]
@@ -6233,6 +6740,492 @@ mod tests {
             .lines()
             .filter_map(|row| row.strip_prefix(&margin))
             .collect()
+    }
+
+    /// An MCP server's request for input as the agent puts it: a text field the server requires, a
+    /// list, and the question that sends or declines. The words are the server's.
+    fn a_servers_form() -> Asking {
+        use bravebot_core::ask::{Prompt, Row, ServerForm};
+        let row = |index: usize, label: &str| Row {
+            index,
+            label: label.into(),
+            detail: None,
+        };
+        let prompt = |header: &str, question: &str, rows: Vec<Row>, key: &str| Prompt {
+            header: header.into(),
+            question: question.into(),
+            rows,
+            multiple: false,
+            key: key.into(),
+        };
+        Asking {
+            prompts: vec![
+                prompt(
+                    "Account",
+                    "Which account?\u{1b}[31m",
+                    Vec::new(),
+                    "mcp elicitation 0",
+                ),
+                prompt(
+                    "Size",
+                    "Which size?",
+                    vec![row(0, "small"), row(1, "large")],
+                    "mcp elicitation 1",
+                ),
+                prompt(
+                    "weather asked for input",
+                    "Send these answers to weather?",
+                    vec![row(0, "Send them"), row(1, "Decline: tell the server no")],
+                    "mcp elicitation 2",
+                ),
+            ],
+            closes_when_idle: false,
+            server: Some(ServerForm {
+                alias: "weather".into(),
+                closes_after: std::time::Duration::from_secs(300),
+                defaults: vec![Some("alice".into()), None, None],
+                required: vec![true, false, false],
+                numbers: vec![false, false, false],
+                opening: None,
+            }),
+        }
+    }
+
+    /// SERVERS-28: a form with no field draws the server's message before it asks to send, behind
+    /// the margin and apart from the question that sends, which is this program's own. Rejects: a form
+    /// that asks to send with the message never shown, and one that puts the message outside the
+    /// margin.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_form_with_no_field_shows_the_servers_message_behind_the_margin_before_the_send_question() {
+        let mut form = a_servers_form();
+        form.prompts.remove(0);
+        form.prompts.remove(0);
+        if let Some(server) = form.server.as_mut() {
+            server.defaults = vec![None];
+            server.required = vec![false];
+            server.numbers = vec![false];
+            server.opening = Some("Confirm the deploy".into());
+        }
+        let mut asking = Prompting::new("1\n".as_bytes(), Vec::new());
+        assert_eq!(asking.ask_user(&form), vec![Answer::Chosen(vec![0])]);
+        let said = String::from_utf8(asking.output).expect("text");
+        assert!(
+            behind_the_margin(&said).contains(&"Confirm the deploy"),
+            "the server's message is not behind the margin:\n{said}"
+        );
+        let row_of = |text: &str| said.lines().position(|row| row.trim() == text);
+        let message = row_of(&format!(
+            "{} Confirm the deploy",
+            bravebot_approval::QUARANTINE_BAR
+        ));
+        let send = row_of("Send these answers to weather?");
+        assert!(
+            send.is_some(),
+            "the program's own sentence is behind the margin or missing:\n{said}"
+        );
+        assert!(
+            message
+                .zip(send)
+                .is_some_and(|(message, send)| message < send),
+            "the message is not above the question that sends:\n{said}"
+        );
+    }
+
+    /// SERVERS-28, E30: the end of the input at any question of a server's form cancels the whole
+    /// form, which is no answers at all, and a line that is not an answer to the question that sends
+    /// is not a send. Rejects: reading the end of the input as an empty answer and going on, so the
+    /// form is sent half filled, and as a decline, which tells the server no where nobody said it.
+    #[test]
+    fn the_end_of_the_input_at_a_servers_form_cancels_it() {
+        for script in ["", "bob\n", "bob\n2\n", "bob\n2\n\n"] {
+            let mut asking = Prompting::new(script.as_bytes(), Vec::new());
+            assert_eq!(
+                asking.ask_user(&a_servers_form()),
+                Vec::<Answer>::new(),
+                "{script:?}"
+            );
+        }
+    }
+
+    /// SERVERS-28, E30: the end of the input on the path a real form takes, where the read is bounded
+    /// by the form's clock, cancels the form as it does on the unbounded path. Rejects: the end of the
+    /// input read as the clock running out, which answers every question timed out and tells the
+    /// server the person let it lapse, and as an empty answer that goes on.
+    #[test]
+    fn the_end_of_the_input_at_a_servers_form_cancels_it_when_the_read_is_bounded() {
+        for script in ["", "bob\n", "bob\n2\n", "bob\n2\n\n"] {
+            let mut asking = Prompting::new(script.as_bytes(), Vec::new()).bounded_by(|_| true);
+            assert_eq!(
+                asking.ask_user(&a_servers_form()),
+                Vec::<Answer>::new(),
+                "{script:?}"
+            );
+        }
+    }
+
+    /// SERVERS-28, E27: an empty line at an optional question that has no default is that question
+    /// declined and the form goes on to the next one. Rejects: an optional question asked again
+    /// until it is answered, the whole form cancelled by the empty line, and the empty line sent as
+    /// typed text.
+    #[test]
+    fn a_servers_form_declines_an_optional_question_left_empty_and_goes_on() {
+        let mut asking = Prompting::new("\n\n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&a_servers_form()),
+            vec![
+                Answer::Typed("alice".into()),
+                Answer::Declined,
+                Answer::Chosen(vec![0])
+            ]
+        );
+    }
+
+    /// SERVERS-28: the text typed into a server's field is sent as it was entered, with its leading
+    /// and trailing spaces, and a line of only spaces is an answer and not an empty line that takes
+    /// the field's default. A number that picks a row is read without its spaces. Rejects: a field's
+    /// text trimmed before it is sent, and spaces alone read as empty so the default is sent in
+    /// their place.
+    #[test]
+    fn a_servers_form_sends_a_fields_text_as_it_was_entered() {
+        let mut asking = Prompting::new("  bob  \n 2 \n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&a_servers_form()),
+            vec![
+                Answer::Typed("  bob  ".into()),
+                Answer::Chosen(vec![1]),
+                Answer::Chosen(vec![0])
+            ]
+        );
+
+        let mut asking = Prompting::new("   \n1\n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&a_servers_form()),
+            vec![
+                Answer::Typed("   ".into()),
+                Answer::Chosen(vec![0]),
+                Answer::Chosen(vec![0])
+            ]
+        );
+    }
+
+    /// SERVERS-28: a number typed as only spaces is an empty answer, as the protocol reads it, so it
+    /// takes the field's default or, where the server requires the field, is asked again, and a
+    /// number with spaces around it is sent as typed. Rejects: the raw emptiness check of a text
+    /// field applied to a number, which sends spaces as the answer so the form is cancelled when
+    /// it is sent.
+    #[test]
+    fn a_number_typed_as_only_spaces_is_left_empty_and_not_sent() {
+        use bravebot_core::ask::{Prompt, Row, ServerForm};
+        let number_form = |default: Option<&str>| Asking {
+            prompts: vec![
+                Prompt {
+                    header: "Age".into(),
+                    question: "How old?".into(),
+                    rows: Vec::new(),
+                    multiple: false,
+                    key: "mcp elicitation 0".into(),
+                },
+                Prompt {
+                    header: "weather asked for input".into(),
+                    question: "Send these answers to weather?".into(),
+                    rows: vec![
+                        Row {
+                            index: 0,
+                            label: "Send them".into(),
+                            detail: None,
+                        },
+                        Row {
+                            index: 1,
+                            label: "Decline: tell the server no".into(),
+                            detail: None,
+                        },
+                    ],
+                    multiple: false,
+                    key: "mcp elicitation 1".into(),
+                },
+            ],
+            closes_when_idle: false,
+            server: Some(ServerForm {
+                alias: "weather".into(),
+                closes_after: std::time::Duration::from_secs(300),
+                defaults: vec![default.map(str::to_string), None],
+                required: vec![true, false],
+                numbers: vec![true, false],
+                opening: None,
+            }),
+        };
+        // Spaces take the default, and a number typed with spaces around it is sent as typed.
+        let mut asking = Prompting::new("   \n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&number_form(Some("7"))),
+            vec![Answer::Typed("7".into()), Answer::Chosen(vec![0])]
+        );
+        let mut asking = Prompting::new(" 5 \n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&number_form(Some("7"))),
+            vec![Answer::Typed(" 5 ".into()), Answer::Chosen(vec![0])]
+        );
+        // A required number with no default is asked again after spaces, and then answered.
+        let mut asking = Prompting::new("   \n5\n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&number_form(None)),
+            vec![Answer::Typed("5".into()), Answer::Chosen(vec![0])]
+        );
+        // The input ending after spaces cancels the form, where the spaces were not the answer.
+        let mut asking = Prompting::new("   \n".as_bytes(), Vec::new());
+        assert_eq!(asking.ask_user(&number_form(None)), Vec::<Answer>::new());
+    }
+
+    /// SERVERS-28, E27, E34: a typed field, a numbered choice and the last question answer as typed,
+    /// an empty line takes the default of a field that has one, and sending is told from declining.
+    /// Rejects: the default ignored, a choice read as text, and a decline read as a send.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_servers_form_is_put_again_each_time_and_its_answer_is_kept_nowhere() {
+        let mut asking = Prompting::new("\n2\n1\n1\n1\n2\n".as_bytes(), Vec::new());
+        let sent = asking.ask_user(&a_servers_form());
+        assert_eq!(
+            sent,
+            vec![
+                Answer::Typed("alice".into()),
+                Answer::Chosen(vec![1]),
+                Answer::Chosen(vec![0])
+            ]
+        );
+        // The same form put again is asked again, from the next lines, and not answered from memory.
+        let declined = asking.ask_user(&a_servers_form());
+        assert_eq!(
+            declined,
+            vec![
+                Answer::Typed("1".into()),
+                Answer::Chosen(vec![0]),
+                Answer::Chosen(vec![1])
+            ]
+        );
+        let said = String::from_utf8(asking.output).expect("text");
+        assert!(!said.contains("asked already"), "{said}");
+        assert_eq!(said.matches("Which account?").count(), 2, "{said}");
+    }
+
+    /// PROMPT-3, SERVERS-28, E26: every word the server wrote is behind the margin with its control
+    /// characters pictured, and what this program says is not. A required field says so outside the
+    /// margin, an empty answer to it is asked again, and the sentence that sends is the program's.
+    /// Rejects: a server's message written as the program's own line, an escape sequence reaching
+    /// the terminal, and a required field an empty line skips.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_servers_words_are_behind_the_margin_in_lines_and_sending_is_told_from_declining() {
+        let mut form = a_servers_form();
+        if let Some(server) = form.server.as_mut() {
+            server.defaults[0] = None;
+        }
+        let mut asking = Prompting::new("\nbob\n1\n1\n".as_bytes(), Vec::new());
+        let sent = asking.ask_user(&form);
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        let said = String::from_utf8(asking.output).expect("text");
+        assert!(
+            !said.contains('\u{1b}'),
+            "an escape reached the terminal: {said:?}"
+        );
+        let behind = behind_the_margin(&said);
+        for words in ["Account", "Which account?\u{241b}[31m", "Size", "1. small"] {
+            assert!(
+                behind.contains(&words),
+                "{words:?} is not behind the margin:\n{said}"
+            );
+        }
+        let required = t!(mcp_elicit_required);
+        assert!(
+            said.lines().any(|row| row.trim() == required),
+            "the required mark is missing:\n{said}"
+        );
+        assert!(
+            said.lines()
+                .filter(|row| row.contains(required))
+                .all(|row| !row.starts_with(bravebot_approval::QUARANTINE_BAR)),
+            "{said}"
+        );
+        assert!(
+            said.lines()
+                .any(|row| row.trim() == "Send these answers to weather?"),
+            "the program's own sentence is behind the margin or missing:\n{said}"
+        );
+        assert_eq!(
+            said.matches(required).count(),
+            2,
+            "the empty answer to the required field was not asked again:\n{said}"
+        );
+    }
+
+    /// SERVERS-28: a server's form closes when its time passes, the time is the form's own, and a
+    /// line that is there in time is an answer. The wait is given as `ready`, which says no once the
+    /// time left is none, so no test sleeps. Rejects: a form that ignores `closes_after` and waits for
+    /// a line without end (the call of the server never returns), and a bound read from a question
+    /// other than a server's.
+    #[test]
+    fn a_servers_form_closes_when_its_time_passes_and_answers_every_question_timed_out() {
+        let script = "\n2\n1\n1\n";
+        let in_time = |left: std::time::Duration| !left.is_zero();
+        let mut open = a_servers_form();
+        let mut asking = Prompting::new(script.as_bytes(), Vec::new()).bounded_by(in_time);
+        assert_eq!(
+            asking.ask_user(&open).len(),
+            3,
+            "a form in time is answered"
+        );
+
+        if let Some(server) = open.server.as_mut() {
+            server.closes_after = std::time::Duration::ZERO;
+        }
+        let mut asking = Prompting::new(script.as_bytes(), Vec::new()).bounded_by(in_time);
+        assert_eq!(
+            asking.ask_user(&open),
+            vec![Answer::TimedOut, Answer::TimedOut, Answer::TimedOut]
+        );
+        // The next form put is not closed by the last one's clock.
+        if let Some(server) = open.server.as_mut() {
+            server.closes_after = std::time::Duration::from_secs(300);
+        }
+        assert_eq!(asking.ask_user(&open).len(), 3);
+    }
+
+    /// SERVERS-28, E31: lines put a form only where stdin, stdout and the stream the form is drawn
+    /// on (standard error) are all a terminal and the input can be waited on with a limit, which it
+    /// cannot where the platform has no such wait. A form put there would wait on a line without end
+    /// past its five minutes. Rejects: a gate that ignores the drawing stream, which waits for an
+    /// answer to a question redirected away from the person.
+    #[test]
+    fn a_form_is_put_only_where_both_streams_are_a_terminal_and_input_can_be_waited_on() {
+        assert_eq!(terminal_on_both([true, true, true], true), Ok(()));
+        for (terminals, can_wait) in [
+            ([false, true, true], true),
+            ([true, false, true], true),
+            ([true, true, false], true),
+            ([false, false, false], true),
+            ([true, true, true], false),
+        ] {
+            assert!(
+                terminal_on_both(terminals, can_wait).is_err(),
+                "{terminals:?} {can_wait}"
+            );
+        }
+    }
+
+    /// SERVERS-28: input the reader already holds from one read of the descriptor is there when the
+    /// form's clock looks, though the descriptor itself is empty. A form of three questions whose
+    /// answers arrive in one read is answered whole, and only the first look needs the descriptor.
+    /// Rejects: a look at the descriptor alone, which takes the second question's answer, already in
+    /// the buffer, for no input and closes the form on the clock.
+    #[test]
+    fn a_form_whose_answers_arrived_together_is_answered_whole_from_the_buffer() {
+        let looks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&looks);
+        // The descriptor has the answers for the first look and nothing after it.
+        let descriptor = move |_: std::time::Duration| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+        };
+        let (input, whole_line) = Buffered::over(std::io::Cursor::new("\n2\n1\n1\n"));
+        let mut asking = Prompting::new(input, Vec::new())
+            .bounded_by(ready_unless_buffered(whole_line, descriptor));
+        let answers = asking.ask_user(&a_servers_form());
+        assert_eq!(answers.len(), 3);
+        assert!(!answers.contains(&Answer::TimedOut), "{answers:?}");
+        assert_eq!(
+            looks.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "a line held in the buffer was looked for on the descriptor"
+        );
+    }
+
+    /// SERVERS-28: a line is read a piece at a time, each after a look at the clock, so text that
+    /// arrives without its newline does not leave the read waiting for the rest past the form's
+    /// time. The source gives "ab" and would then block for ever, and the look says yes once and no
+    /// after it. Rejects: a `read_line` over the source, which reads again for the newline and
+    /// blocks.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn text_without_its_newline_does_not_hold_a_form_past_its_time() {
+        struct GivesOnceThenBlocks(bool);
+        impl std::io::Read for GivesOnceThenBlocks {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                assert!(!self.0, "a second read was made for the rest of the line");
+                self.0 = true;
+                buf[..2].copy_from_slice(b"ab");
+                Ok(2)
+            }
+        }
+        let looks = std::cell::Cell::new(0);
+        let ready = |_: std::time::Duration| {
+            looks.set(looks.get() + 1);
+            looks.get() == 1
+        };
+        let mut input = std::io::BufReader::new(GivesOnceThenBlocks(false));
+        let mut line = String::new();
+        let read = read_line_by(
+            &mut input,
+            &ready,
+            std::time::Instant::now() + std::time::Duration::from_secs(300),
+            &mut line,
+        )
+        .expect("no read failed");
+        assert_eq!(read, None, "the time passed before the line was whole");
+        assert_eq!(looks.get(), 2);
+
+        // With the rest in time, the line is the same one `read_line` gives.
+        let mut input = std::io::Cursor::new("first\nsecond\n");
+        let mut line = String::new();
+        let all_in_time = |_: std::time::Duration| true;
+        let at = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        assert_eq!(
+            read_line_by(&mut input, &all_in_time, at, &mut line).expect("a line"),
+            Some(6)
+        );
+        assert_eq!(line, "first\n");
+    }
+
+    /// SERVERS-28: part of a line in the buffer is not a line. The look still waits on the descriptor
+    /// for the rest, so a person who typed half of an answer and stopped is closed on the clock.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn part_of_a_line_in_the_buffer_does_not_stand_for_the_line() {
+        use std::io::BufRead;
+        let (mut input, whole_line) = Buffered::over(std::io::Cursor::new("first\nsecond"));
+        let ready = ready_unless_buffered(whole_line, |_| false);
+        let mut line = String::new();
+        input.read_line(&mut line).expect("a line");
+        assert_eq!(line, "first\n");
+        assert!(!ready(std::time::Duration::ZERO), "half a line was ready");
+    }
+
+    /// SERVERS-28, CLI-14: once no time is left the descriptor is not looked at, so input that is
+    /// waiting on it is not taken after the form closed, while a whole line the reader already holds
+    /// still is. Rejects: a look of no length on the descriptor, which reports waiting input as
+    /// ready.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn no_time_left_does_not_look_at_the_descriptor_but_a_buffered_whole_line_is_still_taken() {
+        use std::io::BufRead;
+        let always_input = |_: std::time::Duration| true;
+        let (_input, nothing_buffered) = Buffered::over(std::io::Cursor::new(""));
+        let ready = ready_unless_buffered(nothing_buffered, always_input);
+        assert!(
+            !ready(std::time::Duration::ZERO),
+            "waiting input was read late"
+        );
+        assert!(
+            ready(std::time::Duration::from_secs(1)),
+            "input was not read with time left"
+        );
+
+        let (mut input, whole_line) = Buffered::over(std::io::Cursor::new("a\nb\n"));
+        let ready = ready_unless_buffered(whole_line, |_| false);
+        let mut line = String::new();
+        input.read_line(&mut line).expect("a line");
+        assert!(
+            ready(std::time::Duration::ZERO),
+            "a whole line held in the buffer was refused"
+        );
     }
 }
 
