@@ -289,6 +289,20 @@ would be a violation of shape 1.
 file name is UTF-8). They only add a refusal or a question, and neither reads file bytes. A change
 that read a file's content to decide either one would be a violation of shape 1.
 
+`Workspace::names_of_a_linked_file` and its use in `refused_source` are the same class. The link
+count, device and inode of the file a `<` source lands on, and the names the walk of the open
+directories finds with that identity, decide whether the source is judged under another name and
+whether it is refused because a name was not found. They add a refusal, and nothing from a file's
+bytes or from a name is spelled into a label or a sentence. A change that read a file's content to
+decide either one would be a violation of shape 1.
+
+`Workspace::second_paths_of_a_landing` and its use in `refused_source` are the same class. They
+compare the device and inode of the directories above where a `<` source lands with those of the
+working directory and the added directories, and they branch on path ancestors and on whether a
+name is UTF-8. The source is then judged under its spelling beneath each open directory that is the
+same directory. It adds a refusal, and no file's bytes are read. A change that read a file's
+content to decide it would be a violation of shape 1.
+
 The wording of the refusal `refused_source` gives for a `<` source in a `run` line depends on where
 a link leads and on whether a path exists. That is the same class as the `.git` and `hard_links()`
 exceptions above: a path and file system metadata, and never file bytes.

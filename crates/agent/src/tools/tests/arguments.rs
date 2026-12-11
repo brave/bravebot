@@ -1859,6 +1859,166 @@ fn a_redirection_reading_from_a_path_the_person_denies_reading_is_refused() {
     }
 }
 
+/// SANDBOX-12, SANDBOX-25, CMDLINE-5: a `<` source that is a hard link to a credential file, or to
+/// a file the person's `denyRead` covers, is refused as the file's own path is. The project is
+/// outside the home, so the walk of the open directories finds the link and cannot find the
+/// other name; the file is refused because it has a name that is not accounted for. The source is
+/// a link made before the line and a link the line makes, so the plan and the open are each
+/// asked, in bypass and in the mode that asks. The regression it rejects is a source judged by
+/// the path of the link alone, which reads `~/.ssh/id_test` through a name no rule is about.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_from_a_hard_link_to_a_file_that_is_refused_by_its_path_is_refused() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-hard-link");
+    let _held = scripted_filesystem::hold(fixture.lists());
+    for target in [".ssh/id_test", "private/token"] {
+        let target = fixture.home.join(target);
+        std::fs::remove_file(fixture.project.join("link")).ok();
+        std::fs::hard_link(&target, fixture.project.join("link")).unwrap();
+        for mode in [Bypass, Ask] {
+            std::fs::remove_file(fixture.project.join("made")).ok();
+            for (command, at_the_plan) in [
+                ("cat < link > copied".to_owned(), true),
+                (
+                    format!("ln {} made; cat < made > copied", one_word(&target)),
+                    false,
+                ),
+            ] {
+                let (said, _, copied) = fixture.run(mode, &command);
+                assert!(
+                    said.contains("refused") && !said.contains("secret"),
+                    "{mode:?}: {command}: {said}"
+                );
+                assert_eq!(
+                    said.starts_with("refused:"),
+                    at_the_plan,
+                    "{mode:?}: {command}: {said}"
+                );
+                assert_eq!(
+                    copied, None,
+                    "{mode:?}: {command}: the file was read: {said}"
+                );
+            }
+        }
+    }
+}
+
+/// CMDLINE-5: a `<` source with several names runs where every name is found and none is refused,
+/// and a file with one name runs. The regression it rejects is every file with a second link
+/// refused.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_from_a_file_whose_every_name_is_found_and_allowed_still_runs() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-hard-link-allowed");
+    let _held = scripted_filesystem::hold(fixture.lists());
+    std::fs::hard_link(
+        fixture.project.join("in.txt"),
+        fixture.project.join("again.txt"),
+    )
+    .unwrap();
+    std::fs::write(fixture.project.join("alone.txt"), "plain alone").unwrap();
+    for mode in [Bypass, Ask] {
+        for (source, bytes) in [
+            ("again.txt", "plain input"),
+            ("in.txt", "plain input"),
+            ("alone.txt", "plain alone"),
+        ] {
+            let (said, ran, copied) = fixture.run(mode, &format!("cat < {source} > copied"));
+            assert!(ran, "{mode:?}: {source}: {said}");
+            assert_eq!(copied.as_deref(), Some(bytes), "{mode:?}: {source}: {said}");
+        }
+    }
+}
+
+/// CMDLINE-5: where the names of a `<` source cannot all be found, a source is refused if a rule
+/// could be about one of the names that were not found, and runs if none could. Two cases of an
+/// incomplete set are run: the walk stops at the search cap, and the other name is a file outside
+/// the open directories. Where the session has no home directory and the person denies nothing,
+/// no rule could apply, so the same lines run. The regression it rejects is an incomplete set read
+/// as "no other name", and, the other way, a refusal that does not look at whether a rule could
+/// apply.
+#[cfg(unix)]
+#[test]
+fn a_redirection_source_whose_other_names_cannot_all_be_found_is_refused_where_a_rule_could_apply()
+{
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-unfound-names");
+    let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists::default());
+    std::fs::hard_link(
+        fixture.project.join("in.txt"),
+        fixture.project.join("again.txt"),
+    )
+    .unwrap();
+    std::fs::hard_link(
+        fixture.home.join("notes.txt"),
+        fixture.project.join("note.txt"),
+    )
+    .unwrap();
+    let capped = Workspace::new(&fixture.project)
+        .unwrap()
+        .with_search_caps(Some(1), None);
+    let open = Workspace::new(&fixture.project).unwrap();
+    for mode in [Bypass, Ask] {
+        for (workspace, source, bytes) in [
+            (&capped, "again.txt", "plain input"),
+            (&open, "note.txt", "plain note"),
+        ] {
+            let arguments = json!({ "command": format!("cat < {source} > copied") });
+            let (said, ran, copied) = fixture.run_as(workspace, mode, &arguments, |_| {});
+            assert!(
+                said.starts_with("refused:") && !ran && copied.is_none(),
+                "{mode:?}: {source}: {said}"
+            );
+            let (said, ran, copied) = fixture.run_as(workspace, mode, &arguments, |tools| {
+                tools.profile = None;
+            });
+            assert!(ran, "{mode:?}: {source} with no home: {said}");
+            assert_eq!(
+                copied.as_deref(),
+                Some(bytes),
+                "{mode:?}: {source} with no home: {said}"
+            );
+        }
+    }
+}
+
+/// SANDBOX-12, CMDLINE-5: a `<` source whose other names are all found is judged under each of
+/// them, so a name the person's `denyRead` covers refuses the file read through a link to it
+/// that the entry does not name. Here every name is in the open directory, and the link count
+/// says there are no others, so the refusal comes from the name and not from a name left
+/// unaccounted for. The regression it rejects is a source judged by the path it was given.
+#[cfg(unix)]
+#[test]
+fn a_redirection_source_is_refused_under_a_denied_name_found_among_its_other_names() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-hard-link-found");
+    std::fs::write(fixture.project.join("secret.txt"), "secret text").unwrap();
+    std::fs::hard_link(
+        fixture.project.join("secret.txt"),
+        fixture.project.join("alias.txt"),
+    )
+    .unwrap();
+    let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists {
+        deny_read: vec![bravebot_sandbox::rules::Entry {
+            path: utf8(&fixture.project.join("secret.txt")).to_owned(),
+            by: None,
+            pinned: false,
+            from_a_checkout: false,
+        }],
+        ..bravebot_sandbox::rules::Lists::default()
+    });
+    for mode in [Bypass, Ask] {
+        let (said, ran, copied) = fixture.run(mode, "cat < alias.txt > copied");
+        assert!(
+            said.starts_with("refused:") && said.contains("deny list") && !ran,
+            "{mode:?}: {said}"
+        );
+        assert_eq!(copied, None, "{mode:?}: the file was read: {said}");
+    }
+}
+
 /// SANDBOX-12, CMDLINE-5: a `<` source that is not a credential location and that the person does
 /// not deny still runs, in the workspace and outside it, in every mode: a stage reads a file
 /// outside the workspace, and a source that needed `/add-dir` would refuse a read the sandbox
@@ -2212,14 +2372,15 @@ fn a_redirection_reading_a_file_not_made_yet_is_refused_where_its_own_name_is() 
 /// table is made, an entry names the row's `name`, and the source is the row's second name. The rows
 /// that spell the file another way for the path alone (a `.` segment, a doubled separator, case,
 /// normalization form, a link to the file or on the way to it) are refused, and the control file
-/// is not. A hard link is judged by the path of the link, which CMDLINE-5 states as a limit, and
-/// a second absolute path to the tree is a path that is no longer the entry's. Those rows are pinned
-/// as they are, so a change that handles one fails here and says to move it to the first group.
-/// Rejects a `refused_source` that skips the `denyRead` comparison for these spellings.
+/// is not. A hard link is refused as well, since the file is judged under each other name it has
+/// (CMDLINE-5), and so is a second absolute path to the working directory, which the source is
+/// judged under as its spelling beneath the working directory. Rejects a `refused_source` that
+/// skips the `denyRead` comparison for these spellings, judges a hard link by the path of the link
+/// alone, or judges a second path to the tree by the path given.
 #[cfg(unix)]
 #[test]
 fn a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_path_alone_reaches() {
-    use crate::testutil::aliases::{ALIASES, CONTENT, CONTROL, Made, prepare, spelling};
+    use crate::testutil::aliases::{ALIASES, CONTENT, CONTROL, prepare, spelling};
     let fixture = HomeWithSecrets::new("run-read-other-names");
     let root = fixture.project.clone();
     let workspace = Workspace::new(&root).unwrap();
@@ -2253,11 +2414,9 @@ fn a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_pa
             directory.join(source)
         };
         let refused = judged(&source).is_some_and(|why| why.contains("deny list"));
-        let reaches_it_by_the_path =
-            !matches!(row.made, Made::HardLink | Made::SecondPathToTheTree);
-        assert_eq!(
-            refused, reaches_it_by_the_path,
-            "{}: {source:?} ({:?}) for an entry naming {:?}",
+        assert!(
+            refused,
+            "{}: {source:?} ({:?}) was not refused for an entry naming {:?}",
             row.kind, row.made, row.name
         );
         assert_eq!(
