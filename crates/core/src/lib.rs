@@ -30,6 +30,7 @@ use vstd::prelude::*;
 pub mod ambient;
 pub mod apply;
 pub mod ask;
+pub mod board;
 pub mod cancel;
 mod canonical;
 pub mod capability;

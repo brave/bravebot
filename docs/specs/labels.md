@@ -22,6 +22,7 @@ guards:
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/tools.rs: 32
+      - crates/agent/src/tools/team_board.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/turn.rs: 1
       - crates/agent/src/workspace.rs: 20
@@ -36,7 +37,8 @@ guards:
       - crates/aichat/src/ollama_chat.rs: 5
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
-      - crates/core/src/policy.rs: 161
+      - crates/core/src/board.rs: 3
+      - crates/core/src/policy.rs: 163
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/browser_group_aliases.rs: 1
@@ -74,7 +76,7 @@ guards:
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 83
+      - crates/core/src/policy.rs: 85
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 6
@@ -87,7 +89,8 @@ guards:
       - crates/agent/src/attached.rs: 1
       - crates/agent/src/commit_message.rs: 3
       - crates/agent/src/connectors.rs: 1
-      - crates/agent/src/tools/message.rs: 1
+      - crates/agent/src/tools/message.rs: 2
+      - crates/agent/src/tools/team_board.rs: 1
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/manifest.rs: 13
       - crates/agent/src/mcp.rs: 1
@@ -100,8 +103,9 @@ guards:
       - crates/agent/src/tools/tests/editing.rs: 9
       - crates/agent/src/tools/tests/todos.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
-      - crates/agent/src/turn.rs: 10
+      - crates/agent/src/turn.rs: 11
       - crates/agent/src/workspace.rs: 19
+      - crates/core/src/board.rs: 3
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/turn.rs: 2
@@ -113,12 +117,12 @@ guards:
       - crates/ui-bridge/tests/workspace.rs: 2
   - symbol: Labelled::relabel
     sites:
-      - crates/core/src/policy.rs: 1
+      - crates/core/src/policy.rs: 2
       - crates/core/src/slot.rs: 1
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 77
+      - crates/core/src/policy.rs: 78
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5
@@ -171,7 +175,7 @@ guards:
       - crates/agent/src/goal.rs: 1
       - crates/agent/src/lsp.rs: 4
       - crates/agent/src/tools/image_generate.rs: 1
-      - crates/agent/src/turn.rs: 15
+      - crates/agent/src/turn.rs: 17
       - crates/core/src/policy.rs: 11
   - symbol: Policy::render_in_place
     sites:
@@ -254,7 +258,7 @@ guards:
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/tools/web_search.rs: 1
       - crates/agent/src/workspace.rs: 1
-      - crates/core/src/policy.rs: 7
+      - crates/core/src/policy.rs: 13
   - symbol: Policy::promote_confined_read
     sites:
       - crates/agent/src/lsp.rs: 1

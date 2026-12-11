@@ -158,6 +158,13 @@ const SLASH_COMMANDS_KEY: &str = "acp.slashCommands";
 /// The name of [`SLASH_COMMANDS_KEY`] inside the `acp` block.
 const SLASH_COMMANDS_NAME: &str = "slashCommands";
 
+/// The key that turns swarm mode on: a team of delegates that share a task board and may message
+/// each other (DELEGATE-36).
+///
+/// Named as a constant because the table of keys a checkout may not name, the list of keys this
+/// build reads and the report of the file that carried it all spell it here.
+const SWARM_KEY: &str = "swarm";
+
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
 ///
@@ -288,6 +295,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // Turning it on lets an editor run commands the person's prompt names, and a checkout's file
     // arrives with a clone, so it cannot choose which front ends accept a command (ACP-13).
     (SLASH_COMMANDS_KEY, Entitled::OwnOrNamed),
+    // Turning it on lets delegates start from a board and send each other text with no question put
+    // to the person for each message, and a checkout's file arrives with a clone, so it cannot
+    // choose whether a session runs a team (DELEGATE-36).
+    (SWARM_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -659,6 +670,7 @@ const READ_KEYS: &[&str] = &[
     "suggestions",
     "style",
     "summaryModel",
+    SWARM_KEY,
     "terminalTitle",
     "tui",
     "updateCheck",
@@ -897,6 +909,11 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is an editor that
     /// is offered no commands (ACP-13).
     slash_commands: Option<bool>,
+    /// What the top-level `swarm` key said, if it said a boolean.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session with
+    /// swarm mode off (DELEGATE-36).
+    swarm: Option<bool>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
@@ -2306,6 +2323,7 @@ impl Settings {
             object(root, PERMISSIONS_BLOCK).and_then(|block| flag(block, START_IN_AUTO_NAME));
         settings.slash_commands =
             object(root, ACP_BLOCK).and_then(|block| flag(block, SLASH_COMMANDS_NAME));
+        settings.swarm = flag(root, SWARM_KEY);
         // A count past what a `u32` holds is more delegates than a turn could start, which is
         // no bound at all, so it is read as the largest the kernel counts rather than dropped.
         settings.max_running_delegates = positive(root.get("maxRunningDelegates"))
@@ -3164,6 +3182,7 @@ impl Settings {
             && self.ask_idle_seconds.is_none()
             && self.start_in_auto.is_none()
             && self.slash_commands.is_none()
+            && self.swarm.is_none()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
             && self.references.is_empty()
@@ -3320,6 +3339,16 @@ impl Settings {
         self.slash_commands == Some(true)
     }
 
+    /// Whether the settings in force turn swarm mode on, which only the person's own file and the
+    /// file `--settings` names can say (DELEGATE-36).
+    ///
+    /// `false` where nothing is stated, where the value is not a boolean, and where it is `false`:
+    /// delegation is then what it was without the setting. A checkout's file and the managed file
+    /// are never obeyed: see [`Settings::not_obeyed_all`].
+    pub fn swarm(&self) -> bool {
+        self.swarm == Some(true)
+    }
+
     /// The directories the `references` block names, by alias (REFER-1).
     pub fn references(&self) -> &[Reference] {
         &self.references
@@ -3462,6 +3491,7 @@ impl Settings {
             .chain(self.ask_idle_seconds.is_some().then_some("askIdleSeconds"))
             .chain(self.start_in_auto.is_some().then_some(START_IN_AUTO_KEY))
             .chain(self.slash_commands.is_some().then_some(SLASH_COMMANDS_KEY))
+            .chain(self.swarm.is_some().then_some(SWARM_KEY))
             .chain(self.language.is_some().then_some("language"))
             .chain(self.prompt_cache_ttl.is_some().then_some("promptCacheTtl"))
             .chain(self.editor_mode.is_some().then_some("editorMode"))
@@ -11805,6 +11835,7 @@ mod tests {
         ("askIdleSeconds", false, false),
         ("permissions.startInAuto", false, false),
         ("acp.slashCommands", false, false),
+        ("swarm", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
@@ -13217,6 +13248,60 @@ mod tests {
         );
         assert!(managed.names_start_in_auto());
         assert!(managed.is_empty(), "the key must pin nothing");
+    }
+
+    /// DELEGATE-36: only a boolean `true` at the top level turns swarm mode on. Absent, `false`, a
+    /// quoted word, a number, `null`, a list and the name inside another block leave it off.
+    /// Rejects: a default of `true`, and a value read as a word or a truthy value.
+    #[test]
+    fn only_a_boolean_true_turns_swarm_on() {
+        let settings = Settings::parse(r#"{"swarm": true}"#);
+        assert!(settings.swarm());
+        assert!(!settings.is_empty());
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["swarm"]);
+        assert_eq!(settings.unread_keys().count(), 0);
+        for text in [
+            r#"{"swarm": false}"#,
+            r#"{"swarm": "true"}"#,
+            r#"{"swarm": 1}"#,
+            r#"{"swarm": null}"#,
+            r#"{"swarm": [true]}"#,
+            r#"{"agents": {"swarm": true}}"#,
+            r#"{"tui": {"swarm": true}}"#,
+            "{}",
+        ] {
+            assert!(!Settings::parse(text).swarm(), "{text:?} turned swarm on");
+        }
+        assert!(!Settings::default().swarm());
+    }
+
+    /// DELEGATE-36: swarm is the person's to say, so a checkout's layers cannot turn it on and each
+    /// is reported, and the managed file is not read for it. Rejects: a project or local layer read
+    /// for the key, and a checkout's `true` beating the person's `false`.
+    #[test]
+    fn a_checkout_layer_or_the_managed_file_cannot_turn_swarm_on() {
+        let on = r#"{"swarm": true}"#;
+        let off = r#"{"swarm": false}"#;
+        let home = Layers::new("swarm-home").global(on).read();
+        assert!(home.swarm());
+        assert_eq!(home.not_obeyed("swarm").count(), 0);
+        let checkout = Layers::new("swarm-checkout").project(on).local(on).read();
+        assert!(!checkout.swarm());
+        assert_eq!(checkout.not_obeyed("swarm").count(), 2);
+        let beside_a_refusal = Layers::new("swarm-checkout-true")
+            .global(off)
+            .project(on)
+            .read();
+        assert!(!beside_a_refusal.swarm());
+        let named = Layers::new("swarm-named").named(on).read();
+        assert!(named.swarm());
+        let managed = pinned("swarm", on);
+        assert!(
+            !Layers::new("swarm-managed-only")
+                .read()
+                .under(&managed)
+                .swarm()
+        );
     }
 
     /// ACP-13: only a boolean `true` under `acp` lets an editor use the slash commands. Absent,

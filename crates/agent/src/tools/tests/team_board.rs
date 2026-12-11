@@ -1,0 +1,550 @@
+use super::arguments::{Scratch, told, with_tools};
+use super::*;
+use crate::confirm::Unattended;
+use bravebot_core::capability::{Capability, CapabilitySet};
+use bravebot_core::event::RecordingSink;
+use bravebot_core::label::Integrity;
+use bravebot_core::policy::{ReleasePlan, Routing};
+
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn policy(sink: &mut RecordingSink, swarm: bool) -> Policy<'_, RecordingSink> {
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "coordinate a team");
+    Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead]),
+        sink,
+    )
+    .expect("policy")
+    .with_swarm(swarm)
+}
+
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn call(arguments: &serde_json::Value) -> ToolCall {
+    serde_json::from_value(json!({
+        "id": "1",
+        "function": {"name": "team_board", "arguments": arguments.to_string()}
+    }))
+    .expect("a call")
+}
+
+/// What `dispatch` answers a `team_board` call with, and the board it produced, from a policy
+/// built by `make` and tools set by `set`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn board_call(
+    arguments: &serde_json::Value,
+    swarm: bool,
+    met: Integrity,
+    set: impl FnOnce(&mut Tools<'_>),
+) -> (String, Option<bravebot_core::board::Board>) {
+    let scratch = Scratch::new("team-board");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink, swarm).resuming(met);
+    let output = with_tools(&workspace, |tools| {
+        set(tools);
+        dispatch(
+            &mut policy,
+            tools,
+            &mut Unattended,
+            &mut crate::report::IgnoreReports,
+            &call(arguments),
+        )
+    });
+    let said = told(&mut policy, &output.text);
+    (said, output.board)
+}
+
+fn tasks(list: &[(&str, &[&str])]) -> serde_json::Value {
+    json!({"tasks": list.iter().map(|(id, dependencies)| json!({
+        "id": id,
+        "title": format!("title of {id}"),
+        "instruction": format!("instruction of {id}"),
+        "dependencies": dependencies,
+        "kind": "reader",
+    })).collect::<Vec<_>>()})
+}
+
+/// TEAMBOARD-5, DELEGATE-37. An accepted board answers with the count of tasks and the ids with no
+/// dependency, from the board the gate returned, and hands that board to the turn without any
+/// task started or finished.
+///
+/// Rejects: an answer that names every task as starting, one that counts something other than
+/// the board, and a board returned with a status the planner could write.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_accepted_board_names_its_size_and_the_tasks_that_start_at_once() {
+    let (said, board) = board_call(
+        &tasks(&[("fetch", &[]), ("build", &["fetch"]), ("lint", &[])]),
+        true,
+        Integrity::Trusted,
+        |_| {},
+    );
+    assert!(said.contains("the board has 3 task(s)"), "{said}");
+    assert!(said.contains("fetch, lint"), "{said}");
+    assert!(
+        !said.contains("fetch, build"),
+        "a task with a dependency was said to start at once: {said}"
+    );
+    let board = board.expect("the board reached the turn");
+    assert!(
+        board
+            .tasks()
+            .iter()
+            .all(|task| task.status() == bravebot_core::board::Status::Waiting),
+        "a task was recorded with a status before the driver started it"
+    );
+}
+
+/// TEAMBOARD-2, DELEGATE-39. A cycle, an unknown dependency, a repeated id, a bad id and a kind
+/// outside the list are each refused through the tool with the fault named, and no board reaches
+/// the turn.
+///
+/// Rejects: a tool that hands a board on whose faults are found only when a task fails to start.
+#[test]
+fn a_board_with_a_cycle_an_unknown_dependency_a_repeated_id_or_a_bad_kind_is_refused() {
+    let mut bad_kind = tasks(&[("a", &[])]);
+    bad_kind["tasks"][0]["kind"] = json!("root");
+    for (arguments, said) in [
+        (tasks(&[("a", &["b"]), ("b", &["a"])]), "cycle"),
+        (tasks(&[("a", &["ghost"])]), "ghost"),
+        (
+            tasks(&[("a", &[]), ("a", &[])]),
+            "two tasks have the id 'a'",
+        ),
+        (tasks(&[("a", &["a"])]), "depends on itself"),
+        (tasks(&[("-a", &[])]), "is not an id"),
+        (bad_kind, "root"),
+    ] {
+        let (answer, board) = board_call(&arguments, true, Integrity::Trusted, |_| {});
+        assert!(
+            answer.starts_with("refused:"),
+            "{said}: the call was not refused: {answer}"
+        );
+        assert!(answer.contains(said), "{said}: {answer}");
+        assert!(board.is_none(), "{said}: a refused board reached the turn");
+    }
+}
+
+/// TEAMBOARD-3, DELEGATE-37. The same board a clean context writes is refused from a context that
+/// has met untrusted content, and the refusal names none of the board.
+///
+/// Rejects: a tool that checks the labels of its arguments, which are the same in both runs, and
+/// not the context's.
+#[test]
+fn a_board_is_refused_from_a_context_that_has_met_untrusted_content() {
+    let arguments = tasks(&[("only", &[])]);
+    let (clean, board) = board_call(&arguments, true, Integrity::Trusted, |_| {});
+    assert!(clean.contains("the board has 1 task(s)"), "{clean}");
+    assert!(board.is_some());
+
+    let (said, board) = board_call(&arguments, true, Integrity::Untrusted, |_| {});
+    assert!(said.starts_with("refused:"), "{said}");
+    assert!(
+        !said.contains("only") && !said.contains("instruction of"),
+        "the refusal named the board: {said}"
+    );
+    assert!(board.is_none());
+}
+
+/// TEAMBOARD-4. With swarm off, and from a delegate with swarm on, a call to `team_board` is
+/// answered as an unknown tool name, and no board is produced.
+///
+/// Rejects: a dispatch arm that does not read the setting or does not read where the call comes
+/// from.
+#[test]
+fn a_call_to_team_board_with_swarm_off_or_from_a_delegate_is_an_unknown_tool() {
+    let arguments = tasks(&[("only", &[])]);
+    let (off, board) = board_call(&arguments, false, Integrity::Trusted, |_| {});
+    assert_eq!(off, "error: no such tool 'team_board'");
+    assert!(board.is_none());
+
+    let (delegate, board) = board_call(&arguments, true, Integrity::Trusted, |tools| {
+        tools.delegated = true;
+    });
+    assert!(delegate.contains("team_board"), "{delegate}");
+    assert!(board.is_none(), "a delegate wrote a board");
+}
+
+/// DELEGATE-39. A board is not replaced while a task of the board before it is running, which is
+/// the driver's record and not anything the call says.
+///
+/// Rejects: a replacement that drops the record of a delegate still running.
+#[test]
+fn a_new_board_is_refused_while_a_task_of_the_old_one_is_running() {
+    let arguments = tasks(&[("only", &[])]);
+    let (said, board) = board_call(&arguments, true, Integrity::Trusted, |tools| {
+        tools.board_running = true;
+    });
+    assert!(said.contains("still running"), "{said}");
+    assert!(board.is_none());
+}
+
+// Messages between the delegates of a team (DELEGATE-42 to DELEGATE-47, MSG-12).
+
+use crate::messages::{Team, TeamMail};
+use bravebot_core::delegate::DelegateId;
+use bravebot_core::event::Event;
+use std::sync::Arc;
+
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn message_call(target: &str, text: &str) -> ToolCall {
+    serde_json::from_value(json!({
+        "id": "1",
+        "function": {
+            "name": "message_session",
+            "arguments": json!({"target": target, "text": text, "why": "it needs to know"})
+                .to_string()
+        }
+    }))
+    .expect("a call")
+}
+
+/// A team of tasks `one`, `two` and `three` whose delegates are d1, d2 and d3.
+fn a_team() -> Arc<TeamMail> {
+    let mail = Arc::new(TeamMail::new(
+        ["one", "two", "three"].map(str::to_string).to_vec(),
+    ));
+    for (task, n) in [("one", 1), ("two", 2), ("three", 3)] {
+        mail.started(task, DelegateId::nth(n));
+    }
+    mail
+}
+
+/// What `dispatch` answers each `message_session` call from the delegate of task `one` with, where
+/// `swarm` and `met` say what the turn and the delegate's context are and `mail` says whether the
+/// driver started the delegate from a board, with the events the gate recorded.
+fn team_message_call(
+    calls: &[(&str, &str)],
+    swarm: bool,
+    met: Integrity,
+    mail: Option<&Arc<TeamMail>>,
+) -> (Vec<String>, Vec<Event>) {
+    team_message_call_holding(calls, swarm, met, mail, None)
+}
+
+/// [`team_message_call`] from a context that has been given content labelled `held`, as a delegate
+/// is that read a private file.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn team_message_call_holding(
+    calls: &[(&str, &str)],
+    swarm: bool,
+    met: Integrity,
+    mail: Option<&Arc<TeamMail>>,
+    held_label: Option<bravebot_core::label::Label>,
+) -> (Vec<String>, Vec<Event>) {
+    let scratch = Scratch::new("team-message");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let held: &'static CapabilitySet = Box::leak(Box::new(CapabilitySet::from_iter([
+        Capability::FileRead,
+        Capability::WebFetch,
+    ])));
+    let mut sink = RecordingSink::new();
+    let mut answers = Vec::new();
+    {
+        let mut policy = policy(&mut sink, swarm).resuming(met);
+        if let Some(label) = held_label {
+            policy.heard_from_delegate(label);
+        }
+        let mut person = Unattended;
+        for (target, text) in calls {
+            let output = with_tools(&workspace, |tools| {
+                tools.delegated = true;
+                tools.delegate = Some(DelegateCall {
+                    capabilities: held,
+                    may_delegate: false,
+                    in_checkout: false,
+                    kind: "reader",
+                });
+                tools.team =
+                    mail.map(|mail| Team::new(Arc::clone(mail), "one", DelegateId::nth(1)));
+                dispatch(
+                    &mut policy,
+                    tools,
+                    &mut person,
+                    &mut crate::report::IgnoreReports,
+                    &message_call(target, text),
+                )
+            });
+            answers.push(told(&mut policy, &output.text));
+        }
+    }
+    (answers, sink.events().to_vec())
+}
+
+/// DELEGATE-42, DELEGATE-44, DELEGATE-47, DELEGATE-48. A task of a team sends text to another task
+/// of its board: nobody is asked, the text waits in that task's inbox and no other, under the label
+/// the sender's context held, and the trail records sender and receiver by delegate number with the
+/// length and no words.
+///
+/// Rejects: a message put in every inbox or in the sender's own, one that is labelled by anything
+/// but the sender's context, a send that asks a person, and a trail entry that holds the text.
+#[test]
+fn a_task_of_a_team_sends_text_to_a_declared_task_and_the_trail_names_both_delegates() {
+    let mail = a_team();
+    let (answers, events) = team_message_call(
+        &[("two", "THE-BUILD-IS-RED")],
+        true,
+        Integrity::Trusted,
+        Some(&mail),
+    );
+    assert!(
+        answers[0].contains("held for the task 'two'"),
+        "{answers:?}"
+    );
+    let waiting = mail.take("two");
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].text, "THE-BUILD-IS-RED");
+    assert_eq!(waiting[0].from_task, "one");
+    assert_eq!(waiting[0].from, DelegateId::nth(1));
+    assert_eq!(
+        waiting[0].label,
+        bravebot_core::label::Label::trusted_public()
+    );
+    assert!(mail.take("one").is_empty(), "the sender's inbox got it");
+    assert!(mail.take("three").is_empty(), "another task's inbox got it");
+    let trail: Vec<&String> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: "message",
+                detail,
+            } => Some(detail),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(trail.len(), 1, "{events:?}");
+    assert!(
+        trail[0].contains("from delegate d1 to delegate d2")
+            && trail[0].contains("16 character(s)")
+            && trail[0].contains("(T,pub)"),
+        "{}",
+        trail[0]
+    );
+    assert!(
+        !format!("{events:?}").contains("THE-BUILD-IS-RED"),
+        "the trail holds the words"
+    );
+}
+
+/// DELEGATE-42, DELEGATE-43, MSG-12. A name the board does not declare, the sender's own task and a
+/// delegate that is not a task of a team are each refused, and a delegate that has met untrusted
+/// content is refused before the board is consulted, so the refusal says nothing of it. Nothing is
+/// queued in any case.
+///
+/// Rejects: any target accepted, a self-send, a gate that does not read the sender's context, and a
+/// delegate with no team that reaches the inbox.
+#[test]
+fn a_message_to_an_undeclared_task_from_an_untrusted_context_or_from_outside_a_team_is_refused() {
+    let mail = a_team();
+    let (answers, _) = team_message_call(
+        &[("ghost", "hello"), ("one", "to myself")],
+        true,
+        Integrity::Trusted,
+        Some(&mail),
+    );
+    assert!(answers[0].starts_with("refused:") && answers[0].contains("names no task"));
+    assert!(answers[1].starts_with("refused:"), "{}", answers[1]);
+
+    let (answers, events) = team_message_call(
+        &[("two", "rotate the key")],
+        true,
+        Integrity::Untrusted,
+        Some(&mail),
+    );
+    assert!(answers[0].starts_with("refused:"), "{}", answers[0]);
+    assert!(!answers[0].contains("two"), "the refusal named the board");
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::GateBlocked {
+                principle: bravebot_core::event::Principle::IntegrityGate,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+
+    let (answers, _) = team_message_call(&[("two", "hello")], true, Integrity::Trusted, None);
+    assert!(
+        answers[0].contains("may not call message_session"),
+        "a delegate that is no team's task was not refused at dispatch: {}",
+        answers[0]
+    );
+    for task in ["one", "two", "three"] {
+        assert!(
+            mail.take(task).is_empty(),
+            "{task} was sent a refused message"
+        );
+    }
+}
+
+/// MSG-12, DELEGATE-36. With swarm off a delegate holding a team is refused as any delegate is, and
+/// nothing is queued.
+///
+/// Rejects: a dispatch arm and a refusal guard that do not read the setting.
+#[test]
+fn a_message_from_a_delegate_is_refused_where_swarm_is_off() {
+    let mail = a_team();
+    let (answers, _) =
+        team_message_call(&[("two", "hello")], false, Integrity::Trusted, Some(&mail));
+    assert!(
+        answers[0].contains("may not call message_session"),
+        "{}",
+        answers[0]
+    );
+    assert!(mail.take("two").is_empty());
+}
+
+/// DELEGATE-46. A task sends at most ten messages to one task, and a text over 4,000 characters is
+/// refused whole. The refused ones are not counted and nothing of them is kept.
+///
+/// Rejects: no count, a count that includes refused sends, and a text bound that cuts and sends.
+#[test]
+fn a_task_sends_at_most_ten_messages_to_one_task_and_no_text_over_the_bound() {
+    let mail = a_team();
+    let mut answers = Vec::new();
+    for _ in 0..10 {
+        let (said, _) =
+            team_message_call(&[("two", "note")], true, Integrity::Trusted, Some(&mail));
+        answers.extend(said);
+        mail.take("two");
+    }
+    assert!(
+        answers.iter().all(|said| said.contains("held for")),
+        "{answers:?}"
+    );
+    let (said, _) = team_message_call(&[("two", "note")], true, Integrity::Trusted, Some(&mail));
+    assert!(said[0].contains("already sent 10 messages"), "{}", said[0]);
+    assert!(mail.take("two").is_empty());
+    let (said, _) = team_message_call(&[("three", "note")], true, Integrity::Trusted, Some(&mail));
+    assert!(
+        said[0].contains("held for"),
+        "another target shares the count: {}",
+        said[0]
+    );
+
+    let mail = a_team();
+    let long = "x".repeat(4_001);
+    let (said, _) = team_message_call(&[("two", &long)], true, Integrity::Trusted, Some(&mail));
+    assert!(said[0].starts_with("refused:"), "{}", said[0]);
+    assert!(mail.take("two").is_empty());
+}
+
+/// DELEGATE-46. At most eight messages are held unread for one task, and the ninth is refused to its
+/// sender as full and kept nowhere.
+///
+/// Rejects: an unbounded inbox, and a ninth that replaces one already held.
+#[test]
+fn at_most_eight_messages_are_held_unread_for_one_task() {
+    let mail = a_team();
+    let calls: Vec<(&str, &str)> = (0..9).map(|_| ("two", "note")).collect();
+    let (answers, _) = team_message_call(&calls, true, Integrity::Trusted, Some(&mail));
+    assert!(
+        answers[..8].iter().all(|said| said.contains("held for")),
+        "{answers:?}"
+    );
+    assert!(
+        answers[8].contains("already holds as many unread messages"),
+        "{}",
+        answers[8]
+    );
+    assert_eq!(mail.take("two").len(), 8);
+}
+
+/// DELEGATE-43, DELEGATE-44. A message from a task whose context holds private content is
+/// delivered under the label the sending gate gave it, `(T,private)`, and not under a better one.
+///
+/// Rejects: a `TeamMail::send` that puts its own label on the message, which every other test of
+/// the tool sent from a public context and so could not tell from the gate's.
+#[test]
+fn a_message_from_a_task_that_holds_private_content_is_delivered_private() {
+    let mail = a_team();
+    let (answers, _) = team_message_call_holding(
+        &[("two", "a private note")],
+        true,
+        Integrity::Trusted,
+        Some(&mail),
+        Some(bravebot_core::label::Label::trusted_private()),
+    );
+    assert!(
+        answers[0].contains("held for the task 'two'"),
+        "{answers:?}"
+    );
+    let waiting = mail.take("two");
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(
+        waiting[0].label,
+        bravebot_core::label::Label::trusted_private(),
+        "the message was delivered under a label its sender's context did not give it"
+    );
+}
+
+/// DELEGATE-45. A message is text and only text: the call has no field that takes a file, a
+/// reference or content, and a text that is written like a reference name is carried to the receiver
+/// as the words it is. The driver does not read the text to refuse it, so the sender is not told
+/// anything of it, and nothing it names is resolved.
+///
+/// Rejects: a schema with a second content field, a send that refuses or rewrites a text from what
+/// it says, and a send that replaces a reference name with what a slot holds.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_message_is_text_only_and_a_text_written_like_a_reference_is_carried_as_the_words_it_is() {
+    let mut offered = Vec::new();
+    crate::tools::offer_team_message(&mut offered);
+    let schema = &offered[0].function.parameters;
+    let mut fields: Vec<&str> = schema["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(fields, ["target", "text", "why"], "a field was added");
+
+    let mail = a_team();
+    let words = "ref:0 and @notes.txt and path_ref ref:1 and <SECRET>";
+    let (answers, _) = team_message_call(&[("two", words)], true, Integrity::Trusted, Some(&mail));
+    assert!(
+        answers[0].contains("held for the task 'two'"),
+        "{answers:?}"
+    );
+    let waiting = mail.take("two");
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].text, words, "the text was changed on the way");
+}
+
+/// TEAMBOARD-1. A task's `isolation` goes through the tool to the board as written, an unknown word
+/// and an isolation on a reader are refused whole, and one that is not a string is refused with the
+/// shape of the call.
+///
+/// Rejects: a tool that drops the field, and one that takes it from anywhere but the task.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_tasks_isolation_reaches_the_board_and_a_bad_one_is_refused_before_it_starts() {
+    let mut arguments = tasks(&[("a", &[])]);
+    arguments["tasks"][0]["kind"] = json!("worker");
+    arguments["tasks"][0]["isolation"] = json!("checkout");
+    let (said, board) = board_call(&arguments, true, Integrity::Trusted, |_| {});
+    assert!(said.contains("the board has 1 task(s)"), "{said}");
+    assert_eq!(
+        board.expect("a board").tasks()[0].isolation(),
+        Some("checkout")
+    );
+
+    for (isolation, said) in [
+        (json!("elsewhere"), "elsewhere"),
+        (json!(3), "'isolation' must be a string"),
+    ] {
+        arguments["tasks"][0]["isolation"] = isolation;
+        let (answer, board) = board_call(&arguments, true, Integrity::Trusted, |_| {});
+        assert!(answer.contains(said), "{answer}");
+        assert!(board.is_none());
+    }
+    arguments["tasks"][0]["isolation"] = json!("checkout");
+    arguments["tasks"][0]["kind"] = json!("reader");
+    let (answer, board) = board_call(&arguments, true, Integrity::Trusted, |_| {});
+    assert!(answer.contains("writes nothing"), "{answer}");
+    assert!(board.is_none());
+}

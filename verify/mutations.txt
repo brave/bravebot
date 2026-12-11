@@ -1345,3 +1345,11 @@ replace: let a_value = at > 0 && takes_next(roles[at - 1]); => if recognised[at]
 mutation: image_prompt_may_be_sent releases a prompt when the context is private
 file: crates/core/src/policy.rs
 replace: prompt.confidentiality.join(context) == Confidentiality::Public => prompt.confidentiality == Confidentiality::Public
+
+mutation: a_team_may_act lets a team act with swarm off
+file: crates/core/src/policy.rs
+replace: swarm && integrity == Integrity::Trusted => integrity == Integrity::Trusted
+
+mutation: a_team_may_act lets a team act from a context that has met something untrusted
+file: crates/core/src/policy.rs
+replace: swarm && integrity == Integrity::Trusted => swarm

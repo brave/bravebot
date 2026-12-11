@@ -143,6 +143,7 @@ pub(super) fn offered_tools<S: Sink>(
             arming,
             &reached_before,
             running,
+            policy.swarm(),
         );
         let names: Vec<&str> = offered
             .iter()
@@ -175,6 +176,7 @@ pub(super) fn offered_tools<S: Sink>(
                     arming,
                     &reached,
                     running,
+                    policy.swarm(),
                 );
             }
             offered.retain(|tool| addressed.tools().contains(&tool.function.name));
@@ -203,6 +205,10 @@ pub(super) fn offered_tools<S: Sink>(
     clippy::too_many_arguments,
     reason = "each argument is a boolean or resolved turn input for building the planner tool table"
 )]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "each boolean is one of the turn's own settings, read once as the table is built"
+)]
 fn planner_table(
     task: &Task,
     advisor: bool,
@@ -212,6 +218,7 @@ fn planner_table(
     arming: crate::watch::Arming,
     reached: &Definitions,
     running: tools::Running,
+    swarm: bool,
 ) -> Vec<Tool> {
     let mut offered = tools::for_planner(scheduling, arming, reached, task.deadlines, running);
     if advisor {
@@ -231,6 +238,12 @@ fn planner_table(
     }
     if task.courier.is_some() {
         tools::offer_message_session(&mut offered);
+    }
+    // Only with `swarm` on and a kind to start, so with it off the list is the bytes it was
+    // (DELEGATE-36, TEAMBOARD-4). From the person's settings and the definitions, never content.
+    if swarm && !reached.is_empty() {
+        let kinds: Vec<String> = reached.names().into_iter().map(str::to_string).collect();
+        tools::offer_team_board(&mut offered, &kinds);
     }
     if task.permission_mode.get() == crate::PermissionMode::Plan {
         tools::offer_propose_plan(&mut offered);

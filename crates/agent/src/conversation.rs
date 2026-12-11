@@ -580,6 +580,13 @@ pub struct Conversation {
     /// Whether `load_skill` is offered on the current turn, used when carrying cut skills
     /// across compaction or trimming (TOOL-6).
     load_skill_offered: bool,
+    /// The board a `team_board` call declared and the driver's record of each task (DELEGATE-37).
+    /// Empty until one is declared. Written only by driver code: the gate's board, and the statuses
+    /// the turn sets from delegate end events.
+    board: bravebot_core::board::Board,
+    /// The inboxes of the delegates started from the board (DELEGATE-44). Made new with each board
+    /// and never saved: a message waits for a request of a delegate that is running now.
+    mail: std::sync::Arc<crate::messages::TeamMail>,
 }
 
 /// A window of a file as `read_file` showed it, for telling a repeat of the same read from a new one.
@@ -686,7 +693,36 @@ impl Conversation {
             prompt_at: None,
             load_skill_offered: true,
             recall_fallback_said: false,
+            board: bravebot_core::board::Board::default(),
+            mail: std::sync::Arc::default(),
         }
+    }
+
+    /// The inboxes of the team the board's delegates make (DELEGATE-44).
+    pub(crate) fn mail(&self) -> &std::sync::Arc<crate::messages::TeamMail> {
+        &self.mail
+    }
+
+    /// The board the planner declared, empty where none was (DELEGATE-37).
+    pub fn board(&self) -> &bravebot_core::board::Board {
+        &self.board
+    }
+
+    /// The board, for the driver to set a task's status from what it observed (DELEGATE-37).
+    pub(crate) fn board_mut(&mut self) -> &mut bravebot_core::board::Board {
+        &mut self.board
+    }
+
+    /// Keep the board a `team_board` call declared in place of the one before it (DELEGATE-39).
+    pub(crate) fn declare_board(&mut self, board: bravebot_core::board::Board) {
+        self.mail = std::sync::Arc::new(crate::messages::TeamMail::new(
+            board
+                .tasks()
+                .iter()
+                .map(|task| task.id().to_string())
+                .collect(),
+        ));
+        self.board = board;
     }
 
     /// Whether anything has been said yet.
@@ -2167,6 +2203,57 @@ pub struct Snapshot {
     /// What was pinned at the cut (RETRIEVE-10), as it was taken when the cut moved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned: Vec<Stored>,
+    /// The task board of a team of delegates (DELEGATE-41). Left out where none was declared, which
+    /// is where a record written without it reads. A task written `running` is read back `waiting`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board: Vec<StoredTask>,
+}
+
+/// One task of a board as the session record holds it: plain words, and a report only where it is
+/// `(T,pub)` ([`bravebot_core::board::Row`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredTask {
+    pub id: String,
+    pub title: String,
+    pub instruction: String,
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+    pub kind: String,
+    /// Where the task's delegate works, as `spawn_agent`'s `isolation` says. Left out where the task
+    /// names none, which is where a record written without it reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
+}
+
+impl StoredTask {
+    fn from_row(row: bravebot_core::board::Row) -> Self {
+        Self {
+            id: row.id,
+            title: row.title,
+            instruction: row.instruction,
+            dependencies: row.dependencies,
+            kind: row.kind,
+            isolation: row.isolation,
+            status: row.status,
+            report: row.report,
+        }
+    }
+
+    fn into_row(self) -> bravebot_core::board::Row {
+        bravebot_core::board::Row {
+            id: self.id,
+            title: self.title,
+            instruction: self.instruction,
+            dependencies: self.dependencies,
+            kind: self.kind,
+            isolation: self.isolation,
+            status: self.status,
+            report: self.report,
+        }
+    }
 }
 
 impl Snapshot {
@@ -2267,6 +2354,12 @@ impl Conversation {
                 .count(),
             left_out: self.out_of_request(),
             pinned: self.pinned.clone(),
+            board: self
+                .board
+                .rows()
+                .into_iter()
+                .map(StoredTask::from_row)
+                .collect(),
         }
     }
 
@@ -2334,6 +2427,21 @@ impl Conversation {
         let untagged_plan_mode_told = snapshot.plan_mode_told
             && !holds_a_mode_notice(snapshot.archive.iter().chain(&messages));
 
+        let board = bravebot_core::board::Board::restored(
+            snapshot
+                .board
+                .into_iter()
+                .map(StoredTask::into_row)
+                .collect(),
+        );
+        let mail = std::sync::Arc::new(crate::messages::TeamMail::new(
+            board
+                .tasks()
+                .iter()
+                .map(|task| task.id().to_string())
+                .collect(),
+        ));
+
         Self {
             messages,
             quarantine: SlotStore::new(),
@@ -2375,6 +2483,8 @@ impl Conversation {
             prompt_at: None,
             load_skill_offered: true,
             recall_fallback_said: false,
+            board,
+            mail,
         }
     }
 
@@ -5095,6 +5205,7 @@ mod tests {
                 retrieval_cut: 0,
                 left_out: 0,
                 pinned: Vec::new(),
+                board: Vec::new(),
             });
             assert_eq!(
                 restored.context(),
@@ -5161,6 +5272,7 @@ mod tests {
                 retrieval_cut: 0,
                 left_out: 0,
                 pinned: Vec::new(),
+                board: Vec::new(),
             });
             assert_eq!(
                 restored.holds(),

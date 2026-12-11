@@ -357,18 +357,30 @@ content.
 `verified-by: bravebot_ui_bridge::wire::a_message_between_sessions_crosses_as_its_own_kind_without_the_frame`
 
 <a id="MSG-12"></a>
-### MSG-12: a delegate and a processor may not send a `message_session`
+### MSG-12: a delegate and a processor may not send a `message_session`, except a delegate of a swarm
 
 Only a session's own planner may call the tool. A delegate is sent it in its parent's list, and a
 call to it by name is refused at dispatch ([DELEGATE-35](delegation.md#DELEGATE-35)). A processor,
 which has no tools, has none to call.
 
+The one exception is a delegate of a swarm ([DELEGATE-36](delegation.md#DELEGATE-36)), which may
+send text to a task on its own team's board and to nothing else
+([DELEGATE-42](delegation.md#DELEGATE-42)). It is refused where its context has met untrusted
+content ([DELEGATE-43](delegation.md#DELEGATE-43)), and a person is not asked for each message
+([DELEGATE-48](delegation.md#DELEGATE-48)), which departs from [MSG-3](#MSG-3). With `swarm` off,
+and for every delegate not started from a board, the refusal above holds unchanged. The first four
+tests below pin that refusal, and the last two pin the exception.
+
 **Why.** A delegate's task came from a planner, so a prompt about a message it wants to send asks a
 person to arbitrate something they never set up. What a delegate has to say goes in its report, and its
-parent decides whether to say it to another session.
+parent decides whether to say it to another session. A person who turns `swarm` on has agreed to
+the team's messages, and the board fixes the targets.
 
 `verified-by: bravebot_agent::tools::tests::session_messages::a_call_to_message_session_nobody_was_offered_is_answered_as_an_unknown_name`
 `verified-by: bravebot_agent::turn::a_delegate_is_sent_message_session_and_its_call_is_refused_at_dispatch`
+`verified-by: bravebot_agent::tools::tests::team_board::a_message_from_a_delegate_is_refused_where_swarm_is_off`
+`verified-by: bravebot_agent::tools::tests::team_board::a_message_to_an_undeclared_task_from_an_untrusted_context_or_from_outside_a_team_is_refused`
+`verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
 
 ## What this changes in other specs
 

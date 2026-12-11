@@ -9161,6 +9161,7 @@ mod tests {
                 retrieval_cut: 0,
                 left_out: 0,
                 pinned: Vec::new(),
+                board: Vec::new(),
             },
             manifest: None,
             rewind: Vec::new(),
