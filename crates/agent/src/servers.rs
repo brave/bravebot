@@ -54,6 +54,8 @@ mod openshell;
 #[cfg(test)]
 mod plugin_tests;
 mod policy_view;
+#[cfg(test)]
+mod recipe_tests;
 
 #[cfg(all(unix, test))]
 use openshell::{OPENSHELL_LEDGER, openshell_policy_directory};

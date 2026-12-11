@@ -57,12 +57,15 @@ its digest, so no package manager runs, and turns off everything except reading 
 
    ```
      gmail   stdio   node /Users/you/google-workspace-mcp/dist/index.js
+             runs /usr/local/bin/node
              variables: BROWSER (stored), GEMINI_CLI_WORKSPACE_FORCE_FILE_STORAGE (stored), WORKSPACE_FEATURE_OVERRIDES (stored), PATH
              directory, which it may write: /Users/you/google-workspace-mcp
-             digest: 40ec293a
+             digest: c5a5a2a7
    ```
 
    It then asks whether to use the server. Answer yes once the lines above are what you expect.
+   The `runs` line is where `node` was found on your `PATH`, and the digest covers the directory,
+   so yours differs from the one shown here.
 
    `HOME` is a directory of the server's own, so the token has to sit in the server's directory,
    and `--dir` is what makes that directory writable and the place it starts. `BROWSER=www-browser`
