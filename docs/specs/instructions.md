@@ -251,6 +251,12 @@ the workspace is refused there, and an untrusted directory's instructions never 
 all: they are a notice and no text. A pointer naming a file a `deny` rule covers is read as itself,
 the file it names is not read, and the person is told why ([PERM-7](permissions.md#PERM-7)).
 
+A token that spells a network path (`\\host\share\x.md`, `//host/share/x.md`, `\\?\UNC\host\share\x.md`,
+`\\.\pipe\x.md`, `\??\UNC\host\share\x.md`) is not a pointer target, on every host. The file system is
+asked whether a target is a file before `workspace.read` runs, and Windows connects to the host of a
+network path to answer, so a repository's author could make opening it connect to a host of their
+choosing. The verbatim form of a drive (`\\?\C:\work\x.md`) names no host and is not refused here.
+
 **Why.** Repositories that support several agents keep one real document and point the other names
 at it. Handed the pointer, a planner spends a call reading what it was about to be given anyway:
 a whole round trip, which is the expensive part of a turn, to learn nothing. This was measured: a
@@ -267,6 +273,7 @@ exactly that.
 `verified-by: bravebot_agent::preamble::a_pointer_in_an_untrusted_directory_is_a_notice_and_no_text`
 `verified-by: bravebot_agent::preamble::punctuation_around_the_name_is_not_part_of_it`
 `verified-by: bravebot_agent::preamble::a_short_file_naming_nothing_is_not_a_pointer`
+`verified-by: bravebot_agent::preamble::a_token_spelling_a_network_path_is_not_a_pointer_target`
 `verified-by: bravebot_agent::turn::a_denied_file_an_agents_file_points_at_does_not_reach_the_system_prompt`
 
 <a id="INSTR-9"></a>
