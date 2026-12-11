@@ -4255,7 +4255,12 @@ A model that searches the web before it replies and is reached over chat complet
 ([LABEL-8](labels.md#LABEL-8)) is refused as a model the layer excludes is, by the same check in
 `Config::model_refused`, but no file is named: nothing a person wrote refused it, so the reason is
 that the model searches the web before it replies. A model the layer also denies keeps its file. The
-same id reached in the Responses protocol is not refused. Every route above asks the one check: the
+same id reached in the Responses protocol is not refused. The check reads the model's own effective
+protocol, the one `npm` on the model moves it to where the entry names none
+([BACKEND-61](#BACKEND-61)), and not only the entry's: a model moved to chat completions by its own
+`npm` is refused for searching there though its entry answers in the Responses protocol, and a
+sibling under the same entry and the same sent id that keeps the entry's protocol is not refused
+for it. Every route above asks the one check: the
 start, a recorded pick, the picker, a definition's `model`, the summary, advisor, plan and processor
 models, and the goal judge.
 
@@ -4292,6 +4297,7 @@ models, and the goal judge.
 `verified-by: bravebot_agent::compact::a_summary_model_that_searches_the_web_is_refused_over_chat_completions_only`
 `verified-by: bravebot_cli::plain::a_start_on_a_model_that_searches_the_web_is_ended_without_a_file`
 `verified-by: bravebot_config::lib::a_model_that_searches_the_web_is_refused_over_chat_completions_only`
+`verified-by: bravebot_config::lib::a_model_overridden_to_chat_completions_is_refused_for_searching_though_its_entry_speaks_responses`
 `verified-by: bravebot_agent::compact::a_summary_model_the_machine_refuses_is_not_the_one_a_side_request_runs_on`
 `verified-by: bravebot_agent::turn::a_summary_model_the_machine_excludes_refuses_the_compaction_and_leaves_the_conversation_whole`
 `verified-by: bravebot_agent::turn::a_summary_model_the_machine_excludes_sends_no_check`
@@ -4805,6 +4811,20 @@ where the entry names it. An endpoint the entry states is where requests go rega
 to in the same protocol, unless the entry names the OpenAI-compatible SDK ([BACKEND-17](#BACKEND-17)).
 The key is in no trace, no error text a refused request produces, and no session record.
 
+A model the block lists may name its own `npm` too, which outranks the entry's for that model
+alone ([BACKEND-61](#BACKEND-61)). Naming the Anthropic SDK there moves only that model to
+Messages, under the same rule as the entry's own naming it above: a known id, or a Cloudflare one,
+moves only where that model's entry states a `baseURL`, since the compiled address is not
+Messages's and the model names no address of its own there; an id of someone's choosing has none to
+move to either way. An `anthropic` entry's model naming another SDK moves off Messages only where
+the entry states a `baseURL`, for the reason the entry's own doing so needs one
+([BACKEND-17](#BACKEND-17)): the compiled address speaks Messages alone. Where a model's own `npm`
+would move it to a protocol its entry has no address for, that model is reached in the entry's
+protocol instead. The request such a model carries is signed and headed by its own protocol, not
+the entry's: `x-api-key` and `anthropic-version` go on a model's request there whether or not the
+entry's own protocol is Messages, and a block naming either as a header of its own is refused the
+same way once one of its listed models reaches Messages ([BACKEND-60](#BACKEND-60)).
+
 The conversation is restated as turns of blocks by the function a Bedrock request uses as well: the
 system prompt is a top-level list, a tool result is a block on a user turn, turns of one role are
 merged, arguments cross as an object, and a request that offers no tool carries its calls and results
@@ -5139,6 +5159,17 @@ else is setting it. A block naming an `options.keyFile` names a credential, whet
 gives a key. `anthropic-version` is refused on an `anthropic` entry the same way, since this
 program sets it on every Messages request before a configured header is. An entry naming AWS sends
 no configured header at all, Bedrock signing over the headers it sends.
+
+A model the block lists may reach another protocol than the entry's own ([BACKEND-61](#BACKEND-61)),
+and its request is signed and headed by that protocol, not the entry's
+([BACKEND-57](#BACKEND-57)). The credential header and the fixed headers a protocol takes are
+refused the same way for a block whose entry does not answer in that protocol but lists a model
+that does: an entry reached in chat completions that lists a model moved to Messages refuses
+`x-api-key` and `anthropic-version` as an `anthropic` entry does, and an `anthropic` entry whose
+model moved off Messages still refuses them, since another model it lists may still reach Messages.
+Every name a protocol any of the block's models reaches fixes is refused, not only the one the
+entry's own protocol fixes.
+
 A name that is not a field name, a value holding a line ending or another character a header
 cannot carry, and a value holding `{env:` or `{file:` as part of something longer, are refused the
 same way. A name with nothing under it, and a `headers` that is not a map, configure no header and
@@ -5189,6 +5220,7 @@ credential into wherever the output goes.
 `verified-by: bravebot_config::lib::a_stored_key_reaches_through_from_sources_refuses_the_authorization_it_names`
 `verified-by: bravebot_cli::doctor::a_refused_header_is_reported_with_its_name_and_reason_and_never_its_value`
 `verified-by: bravebot_cli::running::doctor_names_a_refused_header_without_its_value`
+`verified-by: bravebot_config::provider::a_header_a_listed_models_own_protocol_fixes_is_refused_though_the_entry_speaks_another`
 
 <a id="BACKEND-61"></a>
 ### BACKEND-61: a service that takes the Responses protocol is sent a request in it and read in it, and nothing is asked to be kept
@@ -5959,6 +5991,13 @@ A provider entry whose `npm` is `ollama-ai-provider-v2` or `ollama-ai-provider` 
 Ollama's own protocol, whatever its id: a turn is `POST {baseURL}/chat`, the listing is
 `{baseURL}/tags`, no credential is needed and none of another protocol's headers is sent. An entry
 without one of those SDKs, the bare `ollama` entry at `/v1` among them, keeps the protocol it had.
+
+A model the block lists whose own `npm` names one of those SDKs is reached there too, at the same
+route, whatever its entry's own protocol ([BACKEND-61](#BACKEND-61)); and one under an entry already
+in Ollama's own protocol that names another SDK moves off it the same way, under the same rule a
+model's own `npm` moves it in or out of Messages by ([BACKEND-57](#BACKEND-57)). `google-vertex` is
+excepted outright whatever a model there names, as it is from every other protocol
+([BACKEND-58](#BACKEND-58)).
 
 The request carries the conversation as `messages`, the system prompt first; images as bare base64
 on the message; a call as `tool_calls` with its arguments as an object; and each result as a message

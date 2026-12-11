@@ -2745,7 +2745,7 @@ impl Config {
                 .or_else(|| {
                     route
                         .provider
-                        .retrieves(route.sent.as_ref())
+                        .retrieves(route.key.as_ref(), route.sent.as_ref())
                         .then_some((None, managed::ModelRefusal::Retrieves))
                 })
             }
@@ -5914,6 +5914,38 @@ mod tests {
         );
         let config = resolved(&responses, |_| None, complete_env).expect("configured");
         assert_eq!(config.model_refused("openai/gpt-5-search-api"), None);
+    }
+
+    /// BACKEND-48, LABEL-8, BACKEND-61, BACKEND-76: `model_refused` reads the effective protocol
+    /// `gateway_client` dispatches a request by, the model's own where its `npm` names one, not
+    /// the entry's. An `openai` entry defaults to the Responses protocol, where search is a tool a
+    /// request asks for and is never refused for; a model there overridden to chat completions
+    /// still searches, and the sibling that keeps Responses under the same sent id is not refused.
+    #[test]
+    fn a_model_overridden_to_chat_completions_is_refused_for_searching_though_its_entry_speaks_responses()
+     {
+        let settings = Settings::parse(
+            r#"{"provider": {"openai": {"options": {"apiKey": "test-token"},
+                "models": {
+                    "overridden": {
+                        "modelID": "gpt-5-search-api",
+                        "npm": "@ai-sdk/openai-compatible"
+                    },
+                    "not-overridden": {"modelID": "gpt-5-search-api"}
+                }}}}"#,
+        );
+        let config = resolved(&settings, |_| None, complete_env).expect("configured");
+        assert_eq!(
+            config.model_refused("openai/overridden"),
+            Some((None, ModelRefusal::Retrieves)),
+            "a model its own npm moved to chat completions was not refused for searching there"
+        );
+        assert_eq!(
+            config.model_refused("openai/not-overridden"),
+            None,
+            "a sibling naming the same sent id but keeping the entry's Responses protocol was \
+             refused as though it searched too"
+        );
     }
 
     /// The only way to say there are to be no gateways at all, which is half of what pinning a

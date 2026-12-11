@@ -1748,16 +1748,26 @@ impl Provider {
     /// [BACKEND-15]: ../../../docs/specs/backends.md#BACKEND-15
     /// [BACKEND-61]: ../../../docs/specs/backends.md#BACKEND-61
     pub fn retrieving_models(&self) -> &'static [&'static str] {
-        if self.protocol == Protocol::ChatCompletions {
+        Self::retrieving_models_for_protocol(self.protocol)
+    }
+
+    /// [`Self::retrieving_models`] for `protocol` directly, so a model whose own `npm` moved it to
+    /// another protocol than the entry's ([`Self::protocol_for`]) is asked by the one its own
+    /// requests are sent in, not the entry's: a search model sent over chat completions still
+    /// searches, whatever route the entry defaults to.
+    fn retrieving_models_for_protocol(protocol: Protocol) -> &'static [&'static str] {
+        if protocol == Protocol::ChatCompletions {
             RETRIEVING_MODELS
         } else {
             &[]
         }
     }
 
-    /// Whether `wire`, the name this service is sent, is one of [`Provider::retrieving_models`].
-    pub fn retrieves(&self, wire: &str) -> bool {
-        self.retrieving_models().contains(&wire)
+    /// Whether `wire`, the name this service is sent for the model listed under `key`, is one of
+    /// the ids that search the web before they reply, in `key`'s own protocol
+    /// ([`Self::protocol_for`]) rather than the entry's.
+    pub fn retrieves(&self, key: &str, wire: &str) -> bool {
+        Self::retrieving_models_for_protocol(self.protocol_for(key)).contains(&wire)
     }
 
     /// Whether a request to this service carries `cache_control` marks on the prefix it will send
