@@ -676,34 +676,33 @@ trail ([TRACE-8](trace.md#TRACE-8)) and in the notice the planner is given. A re
 this was kept reads as an empty breakdown, which is not the same as a session that took no time, and
 one written before the file-wait figure existed reads that figure as zero.
 
-`file_wait_ms` is further split by which of four tools
-[#3727](https://github.com/brave/bravebot/issues/3727) asked about: `read_file`, `search`, `run`
-and `write_file`. A capture made during a turn's own call to one of the four is named for it, for
-exactly the span that call's own figure already counts; this breakdown does not change
-`file_wait_ms` itself and is never derived from it. `search` names a read taken ahead of the round
-it answers the same way it would be named inside its own call, and `list_files`, which shares a
-read-ahead batch with `search`, is named too though it is not one of the four, so a batch that
-mixes the two still tells them apart rather than crediting a listing's wait to a search. A capture
-inside a delegate keeps the name its own call gave it as it crosses back to the parent at the
-delegate's end, and the parent's four figures are a union with the delegate's own, the way
-[DELEGATE-18](delegation.md#DELEGATE-18) already builds the combined figure, never a plain sum, so
-they stay no more than it. Where two of the four were both blocked at once (two delegates, or a
-delegate and the parent, each inside a different one at the same instant) the instant is credited
-to the first of the four in a fixed order, `read_file`, `search`, `run`, `write_file`, and a later
-one only for what an earlier one does not already cover. A capture that named no tool, or named
-one other than these four, moves `file_wait_ms` and none of the four. `/status` draws a row for
-each of the four beneath the file-wait row, and only where that row is drawn and the tool's own
-figure has itself reached a second.
+`file_wait_ms` is further split by tool, into the four a reader needs apart to tell a session
+stuck behind a slow `run` line from one re-reading a large tree with `search`: `read_file`,
+`search`, `run` and `write_file`. A capture made during a turn's own call to one of the four is
+named for it, for exactly the span that call's own figure already counts; this breakdown does not
+change `file_wait_ms` itself and is never derived from it. `search` names a read taken ahead of
+the round it answers the same way it would be named inside its own call, and `list_files`, which
+shares a read-ahead batch with `search`, is named too though it is not one of the four, so a
+batch that mixes the two still tells them apart rather than crediting a listing's wait to a
+search. A capture inside a delegate keeps the name its own call gave it as it crosses back to the
+parent at the delegate's end, and the parent's four figures are a union with the delegate's own,
+the way [DELEGATE-18](delegation.md#DELEGATE-18) already builds the combined figure, never a
+plain sum, so they stay no more than it. Where two of the four were both blocked at once (two
+delegates, or a delegate and the parent, each inside a different one at the same instant) the
+instant is credited to the first of the four in a fixed order, `read_file`, `search`, `run`,
+`write_file`, and a later one only for what an earlier one does not already cover. A capture that
+named no tool, or named one other than these four, moves `file_wait_ms` and none of the four.
+`/status` draws a row for each of the four beneath the file-wait row, and only where that row is
+drawn and the tool's own figure has itself reached a second.
 
 **Why.** A duration alone is unactionable, and the three things it conflates want three different
 fixes. A turn that took four minutes on the model, one that took four minutes running a test suite,
 and one that took four minutes with a diff on the screen while its user was at lunch are the same
 number. Only the last is not the machine's fault, and it is the one a total can never reveal:
 without a figure of its own, stalled time is indistinguishable from inference, and so is the
-harness's own overhead. The same reasoning splits `file_wait_ms` itself by tool
-([#3727](https://github.com/brave/bravebot/issues/3727)): a session stuck behind a slow `run` line
-and one re-reading a large tree with `search` are the same number until the total is split by
-which tool it went to.
+harness's own overhead. The same reasoning splits `file_wait_ms` itself by tool: a session stuck
+behind a slow `run` line and one re-reading a large tree with `search` are the same number until
+the total is split by which tool it went to.
 
 `verified-by: bravebot_tui::state::tests::each_turn_records_where_its_time_went`
 `verified-by: bravebot_tui::state::tests::an_aside_charges_its_wait_to_the_turn_it_interrupted`
