@@ -144,6 +144,48 @@ pub fn own_share_drive_path(path: &str) -> Option<String> {
     loopback_share(path)
 }
 
+/// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which
+/// is a share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or a
+/// device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
+/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path, as `C:\work` is, and is not one.
+/// The text does not say whether a drive letter is a local disk or a mapped share; a name under
+/// a letter is judged as every other drive path is.
+///
+/// Windows connects to the host a network path names when the path is opened or its type is asked
+/// for, so a caller refuses a path that is one before it calls the file system. It is judged from
+/// the text alone, on every host, so that a name is refused alike wherever it is read: a host that
+/// separates with `/` only reads `//x` as `/x`. This machine's own share of a drive
+/// (`\\localhost\C$\work`) is one, and a caller that opens it as the drive path it names asks
+/// [`own_share_drive_path`] first.
+pub fn is_network_path(named: &str) -> bool {
+    fn separator(c: char) -> bool {
+        c == '\\' || c == '/'
+    }
+    fn at_a_drive(text: &str) -> bool {
+        let mut chars = text.chars();
+        chars
+            .next()
+            .is_some_and(|letter| letter.is_ascii_alphabetic())
+            && chars.next() == Some(':')
+            && chars.next().is_none_or(separator)
+    }
+    if let Some(rest) = named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix(separator))
+    {
+        let verbatim_drive = rest
+            .strip_prefix('?')
+            .and_then(|tail| tail.strip_prefix(separator))
+            .is_some_and(at_a_drive);
+        return !verbatim_drive;
+    }
+    named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix("??"))
+        .and_then(|rest| rest.strip_prefix(separator))
+        .is_some_and(|tail| !at_a_drive(tail))
+}
+
 /// The drive path a name on this machine's own administrative share names: `C:\work` for
 /// `\\localhost\C$\work`, `\\?\UNC\localhost\C$\work` and `\\127.0.0.1\C$\work`.
 ///
@@ -351,6 +393,41 @@ mod tests {
             to_key(r"\\localhost\C$\work", false),
             r"\\localhost\C$\work"
         );
+    }
+
+    /// Rejects a network-path test that misses a share spelling, including the spellings of this
+    /// machine's own share of a drive, or refuses a drive path spelled in its verbatim form.
+    #[test]
+    fn a_name_is_a_network_path_when_it_starts_with_two_separators() {
+        for named in [
+            "//host/share/x",
+            r"\\host\share\x",
+            r"\/host/share",
+            r"/\host/share",
+            r"\\?\UNC\host\share",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share",
+            r"//?/UNC/host/share",
+            r"\\localhost\C$\work\a.png",
+            r"\\127.0.0.1\C$\work\a.png",
+            r"\\?\UNC\localhost\C$\work\a.png",
+            "//",
+        ] {
+            assert!(is_network_path(named), "{named}");
+        }
+        for named in [
+            "/home/me/a.png",
+            "/home//me/a.png",
+            r"C:\work\a.png",
+            "C:/work/a.png",
+            r"\work\a.png",
+            r"\\?\C:\work\a.png",
+            r"\??\C:\work\a.png",
+            "a.png",
+            "",
+        ] {
+            assert!(!is_network_path(named), "{named}");
+        }
     }
 
     /// A root the platform resolved to `\\?\C:\proj` holds a name typed through this machine's own

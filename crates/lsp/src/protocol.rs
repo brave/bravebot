@@ -392,6 +392,11 @@ pub fn path_to_uri(path: &str) -> String {
 ///
 /// A server may answer with a URI scheme of its own for a symbol that is not in a file at all,
 /// which is nothing this tool can offer to read, so it is dropped rather than guessed at.
+///
+/// A URI that decodes to a network path is dropped too. The server chose its text, and on Windows
+/// asking the file system about such a path connects to the host it names, so it is refused here,
+/// before any caller can ask. `file:////host/share/x` and `file:///%2F%2Fhost/share/x` both decode
+/// to `//host/share/x`, so the test is made on the decoded text.
 pub fn uri_to_path(uri: &str) -> Option<String> {
     let rest = uri.strip_prefix("file://")?;
     let mut path = String::with_capacity(rest.len());
@@ -409,7 +414,7 @@ pub fn uri_to_path(uri: &str) -> Option<String> {
         }
     }
     path.push_str(&String::from_utf8(buffer).ok()?);
-    (!path.is_empty()).then_some(path)
+    (!path.is_empty() && !bravebot_core::spelling::is_network_path(&path)).then_some(path)
 }
 
 /// Every location in a result, with whatever text it carried discarded.
@@ -966,6 +971,59 @@ mod tests {
         ] {
             let uri = path_to_uri(path);
             assert_eq!(uri_to_path(&uri).as_deref(), Some(path), "for {path}");
+        }
+    }
+
+    /// A server chooses the text of every `uri` it answers with, and on Windows a call on a path
+    /// that starts with two separators connects to the host it names. Each spelling decodes to
+    /// such a path, so none is a location, and the answer that held it keeps its other locations.
+    /// A path with one leading separator, or a doubled one after the first segment, is ordinary.
+    #[test]
+    fn a_uri_that_decodes_to_a_network_path_is_not_a_path() {
+        for uri in [
+            "file:////host/share/x",
+            "file://///host/share/x",
+            "file:///%2F%2Fhost/share/x",
+            "file:///%2f/host/share/x",
+            "file:///%5C%5Chost/share/x",
+            "file:///\\\\host/share/x",
+            "file://\\\\host\\share\\x",
+            "file:///%2F%2F%3F%2FUNC%2Fhost%2Fshare",
+            "file:////",
+        ] {
+            assert_eq!(uri_to_path(uri), None, "{uri}");
+        }
+        assert_eq!(
+            uri_to_path("file:///home//me/a.rs").as_deref(),
+            Some("/home//me/a.rs")
+        );
+        assert_eq!(
+            uri_to_path("file:///w/src/lib.rs").as_deref(),
+            Some("/w/src/lib.rs")
+        );
+
+        let named = |uri: &str| {
+            serde_json::json!({
+                "uri": uri,
+                "range": { "start": { "line": 0, "character": 0 } },
+            })
+        };
+        for shape in [
+            serde_json::json!([
+                named("file:////host/share/x"),
+                named("file:///w/src/lib.rs")
+            ]),
+            serde_json::json!([{
+                "targetUri": "file:////host/share/x",
+                "targetRange": { "start": { "line": 0, "character": 0 } },
+            }, named("file:///w/src/lib.rs")]),
+            serde_json::json!([
+                { "name": "f", "kind": 12, "location": named("file:////host/share/x") },
+                named("file:///w/src/lib.rs")
+            ]),
+        ] {
+            let paths: Vec<_> = locations_in(&shape).into_iter().map(|l| l.path).collect();
+            assert_eq!(paths, ["/w/src/lib.rs"], "{shape}");
         }
     }
 
