@@ -180,20 +180,20 @@ of its commits unsigned than it has now.
    failing job's log. Fix what the log shows, in the worktree. To reproduce a failure, run the
    failing command with `direnv exec <worktree>` in front, since the build reads the worktree's
    `.envrc`. With `fast`, do not reproduce it; fix from the log. Checks that are pending are not
-   failures; wait for them in step 7. Each failure is one of three kinds:
+   failures; wait for them in step 7. Each failure is one of two kinds:
    - Related to the pull request: the diff causes it, or it fails in code or tests the diff
      touches. Fix it in the worktree and push it to the pull request with steps 5 to 7.
-   - Unrelated to the diff and also failing on `upstream/main`: not this pull request's to fix, and
-     the pull request gets no commit for it. Check that the same check fails on `upstream/main`, in
-     its latest CI run or, without `fast`, by running the failing command in a worktree of
-     `upstream/main`. Then look for an open issue or pull request for it, and cite that where one
-     exists. Otherwise file an issue with the [issue-poster](../../agents/issue-poster.md) definition and
-     fix it in a new pull request from `upstream/main` with the steps in "An issue with no pull
-     request" below, using that issue. Report the new pull request with this one's result.
-   - Unrelated to the diff and passes on `upstream/main`, or passes when run alone (a timing test
-     under load): report it and leave the code alone.
+   - Not related to the diff: it is a defect of `upstream/main`, and the pull request gets no commit
+     for it. A failure that passes when run alone, or that passes in one run of `upstream/main`
+     (a timing test under load), is still a defect of `upstream/main`, so a pass does not show
+     otherwise and a reproduction on `upstream/main` is not required first. Look for an open issue
+     or pull request for it, and cite that where one exists. Otherwise file an issue with the
+     [issue-poster](../../agents/issue-poster.md) definition and fix it in a new pull request from
+     `upstream/main` with the steps in "An issue with no pull request" below, using that issue. A
+     flaky test is fixed by making it deterministic, not by skipping it, retrying it or adding a
+     sleep. Report the new pull request with this one's result.
 
-   For either unrelated kind, also re-run that job on this pull request, once, with
+   For a failure not related to the diff, also re-run that job on this pull request, once, with
    `... rerun <pr> --job <job-id>`, where `<job-id>` ends the failing check's link in the `ci`
    output (`.../runs/<run>/job/<job-id>`). It refuses an id that is not a failing job of the pull
    request, and re-runs only that job, so the passing checks stay. A refusal (the account may not
@@ -275,9 +275,10 @@ of its commits unsigned than it has now.
    logs; new review comments appear in step 4. Stop after three rounds and report what is left.
 
 Report the old and new head, one line per resolved conflict on how both sides were kept, each CI
-failure and what fixed it, the pull request opened for it, whether its job was re-run, or why it was
-left, each review comment with what changed or why nothing did and the reply posted on it, which
-checks ran (with `fast`, that none ran locally), and the final CI state.
+failure related to the diff and what fixed it, for each one not related to the diff the issue or
+pull request cited or opened for it and whether its job was re-run, each review comment with what
+changed or why nothing did and the reply posted on it, which checks ran (with `fast`, that none ran
+locally), and the final CI state.
 
 ## An issue with no pull request
 
