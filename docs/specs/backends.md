@@ -5515,6 +5515,7 @@ rather than the direction that removes compaction altogether.
 `verified-by: bravebot_agent::model_windows::the_file_holds_only_the_documented_fields`
 `verified-by: bravebot_cli::window_lookup::a_fresh_kept_window_is_used_while_the_listing_is_asked_again`
 `verified-by: bravebot_cli::window_lookup::a_kept_window_older_than_thirty_days_is_not_used`
+`verified-by: bravebot_cli::window_lookup::a_listing_with_no_window_leaves_the_kept_entry_as_it_was`
 `verified-by: bravebot_cli::window_lookup::a_budget_set_by_hand_outranks_a_fresher_kept_window`
 `verified-by: bravebot_cli::window_lookup::an_incognito_session_reads_a_window_an_earlier_session_kept`
 `verified-by: bravebot_cli::window_lookup::an_incognito_session_writes_no_kept_window`

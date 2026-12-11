@@ -9,8 +9,9 @@
 //!
 //! The tests below `a_turn_sent_before_the_window_arrives_waits_for_it` are about the window kept
 //! from an earlier session (also BACKEND-64): one that is fresh is adopted before the first frame,
-//! ahead of the listing; one that is stale is not; a settings-stated budget outranks it as it
-//! outranks a live listing; and an incognito session reads it but does not write one.
+//! ahead of the listing; one that is stale is not; a listing that answers with no window leaves
+//! it as it was; a settings-stated budget outranks it as it outranks a live listing; and an
+//! incognito session reads it but does not write one.
 //!
 //! These tests run on Linux and macOS, as `chatgpt_start.rs` does, since the home directory the
 //! binary reads is set by `HOME` and a terminal is made with `script`.
@@ -51,6 +52,19 @@ struct Gateway {
 
 impl Gateway {
     fn holding_its_listing(at_most: Duration) -> Self {
+        Self::listening(at_most, true)
+    }
+
+    /// Like [`Self::holding_its_listing`], but the roster names no model at all, so nothing
+    /// describes a window for `m`, which is still the model in force. A gateway naming `m` with
+    /// the `context_length` field merely absent falls back to the assumed window instead of
+    /// stating none, so leaving the model out is what reaches a listing that answers with no
+    /// window (BACKEND-64).
+    fn holding_its_listing_with_no_window(at_most: Duration) -> Self {
+        Self::listening(at_most, false)
+    }
+
+    fn listening(at_most: Duration, states_a_window: bool) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         let base = format!("http://{}", listener.local_addr().expect("an address"));
         let seen = Arc::new((Mutex::new(Seen::default()), Condvar::new()));
@@ -59,14 +73,21 @@ impl Gateway {
             move || {
                 for stream in listener.incoming().flatten() {
                     let seen = Arc::clone(&seen);
-                    std::thread::spawn(move || Self::answer(stream, &seen, at_most));
+                    std::thread::spawn(move || {
+                        Self::answer(stream, &seen, at_most, states_a_window);
+                    });
                 }
             }
         });
         Self { base, seen }
     }
 
-    fn answer(stream: std::net::TcpStream, seen: &Arc<(Mutex<Seen>, Condvar)>, at_most: Duration) {
+    fn answer(
+        stream: std::net::TcpStream,
+        seen: &Arc<(Mutex<Seen>, Condvar)>,
+        at_most: Duration,
+        states_a_window: bool,
+    ) {
         let watched = stream.try_clone().expect("the connection");
         let mut reader = BufReader::new(stream);
         let mut request = String::new();
@@ -124,7 +145,11 @@ impl Gateway {
             changed.notify_all();
             (
                 "200 OK",
-                format!(r#"{{"data": [{{"id": "m", "context_length": {WINDOW}}}]}}"#),
+                if states_a_window {
+                    format!(r#"{{"data": [{{"id": "m", "context_length": {WINDOW}}}]}}"#)
+                } else {
+                    r#"{"data": []}"#.to_string()
+                },
             )
         } else {
             state
@@ -220,19 +245,20 @@ fn store_a_measured_session(home: &Scratch, measured: u64) {
 
 /// Seed `model-windows.json` in `home`'s state directory with a window kept for `model`, as an
 /// earlier session's listing would have left it, reported `age` before now
-/// ([BACKEND-64](../../../docs/specs/backends.md#BACKEND-64)).
-fn seed_kept_window(home: &Scratch, model: &str, window: u64, age: Duration) {
+/// ([BACKEND-64](../../../docs/specs/backends.md#BACKEND-64)). Returns the text written, so a
+/// test can assert the file still holds exactly this later.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn seed_kept_window(home: &Scratch, model: &str, window: u64, age: Duration) -> String {
     std::fs::create_dir_all(home.path.join(".bravebot")).expect("the state directory");
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("after the epoch")
         .as_secs();
     let found = now.saturating_sub(age.as_secs());
-    std::fs::write(
-        home.path.join(".bravebot/model-windows.json"),
-        format!(r#"{{"windows":{{"{model}":{{"window":{window},"found":{found}}}}}}}"#),
-    )
-    .expect("seed the kept window");
+    let text = format!(r#"{{"windows":{{"{model}":{{"window":{window},"found":{found}}}}}}}"#);
+    std::fs::write(home.path.join(".bravebot/model-windows.json"), &text)
+        .expect("seed the kept window");
+    text
 }
 
 /// What `model-windows.json` in `home`'s state directory holds, or `None` where there is no such
@@ -433,6 +459,60 @@ fn a_kept_window_older_than_thirty_days_is_not_used() {
         on_the_default_budget,
         "a kept window older than thirty days was used instead of the default: {}",
         ran.shown
+    );
+}
+
+/// BACKEND-64: a listing that answers with no window for `held/m` leaves what was kept for it
+/// from an earlier session as it was, rather than erasing it.
+///
+/// The session resumed is measured the same as
+/// [`a_fresh_kept_window_is_used_while_the_listing_is_asked_again`], so the first frame reads
+/// `context 50%` against the kept window. Adopting a listing that names no window drops the
+/// budget to the default, which the same measure reads as `~100%`, and `keep_window` runs right
+/// after `adopt_window` in the same pass (`bravebot_tui::app::models::adopt_listing`), so seeing
+/// that reading is the signal that the write this test rejects, had it happened, already would
+/// have. The fault this rejects: writing on every listing answered regardless of what it said,
+/// which drops a kept figure other requests still confirm the moment one quiet listing leaves
+/// the model out. The file is checked against exactly what was seeded, pinning the key `held/m`
+/// and not only a substring of the window.
+#[test]
+fn a_listing_with_no_window_leaves_the_kept_entry_as_it_was() {
+    let measured = KEPT_WINDOW / 2;
+    let gateway = Gateway::holding_its_listing_with_no_window(Duration::from_secs(60));
+    let home = home_on("cli-window-lookup-kept-no-window", &gateway);
+    let seeded = seed_kept_window(
+        &home,
+        "held/m",
+        KEPT_WINDOW,
+        Duration::from_secs(24 * 60 * 60),
+    );
+    store_a_measured_session(&home, measured);
+    let stand_in = StandIn::new(vec![]);
+    let mut command = in_a_sized_terminal(&["--resume", RESUMED, "--dangerously-skip-permissions"]);
+    environment(&mut command, &home, &stand_in);
+    let terminal = Terminal::start(command);
+
+    let drawn = terminal.shows("context 50%", Duration::from_secs(30));
+    gateway.release();
+    // `measured` is exactly `DEFAULT_CONTEXT_BUDGET`, so the hint line reads `~100%` once the
+    // budget falls back to it; the digits differ from `50%`, so the diffed redraw sends them.
+    let fell_back_to_the_default = terminal.shows("~100%", Duration::from_secs(30));
+    let ran = terminal.finish(Duration::from_millis(200));
+
+    assert!(
+        drawn,
+        "the kept window was not adopted before the first frame: {}",
+        ran.shown
+    );
+    assert!(
+        fell_back_to_the_default,
+        "a listing with no window did not drop the budget to the default: {}",
+        ran.shown
+    );
+    assert_eq!(
+        kept_window_file(&home),
+        Some(seeded),
+        "a listing with no window changed the entry kept for held/m"
     );
 }
 
