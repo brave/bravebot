@@ -5957,6 +5957,8 @@ summary-model-not-served =
 # has that id. The model and the id are from the person's own settings.
 summary-model-unconfigured =
     { $model } is set as the summary model, but no provider block named { $id } is configured, so nothing was sent. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
+summary-model-variable-unset =
+    the summary model is the variable { $name }, and it holds nothing, so nothing was sent. Export it, or set summaryModel to the id the service knows.
 # The model `processorModel` or `--processor-model` named, both the person's own. A processor call is
 # refused rather than sent to the turn's model, since the name is a cost boundary.
 processor-model-needs-sign-in =
@@ -5970,6 +5972,8 @@ processor-model-not-served =
 # The same name written for a service bravebot knows, where no `provider` block has that id.
 processor-model-unconfigured =
     { $model } is set as the processor model, but no provider block named { $id } is configured, so nothing was sent. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
+processor-model-variable-unset =
+    the processor model is the variable { $name }, and it holds nothing, so nothing was sent. Export it, or set processorModel to the id the service knows.
 # The endpoint substitutes a model it will not serve rather than refusing. The name it answered
 # with is left out, because a notice is the driver's own words. The model is the one the person named.
 processor-model-substituted = A processor asked for { $model } and was answered by a different model

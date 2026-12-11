@@ -366,6 +366,7 @@ fr:plugin-update-what-servers
 fr:plugin-update-what-skills
 fr:plugin-update-yes
 fr:processor-model-unconfigured
+fr:processor-model-variable-unset
 fr:run-allow-and-remember-explained
 fr:run-kept-scope-not-remembered
 fr:run-not-confined-checkout-entry
@@ -595,6 +596,7 @@ fr:status-server-openshell-manifest-runs
 fr:status-server-openshell-offered
 fr:status-server-openshell-sandbox
 fr:summary-model-unconfigured
+fr:summary-model-variable-unset
 fr:transcript-copy-block
 fr:trigger-added
 fr:trigger-bad-event

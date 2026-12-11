@@ -161,10 +161,7 @@ pub fn side_model_refusal(
             Some(SideModelRefusal::Refused(named.to_string()))
         }
         crate::backend::Serving::ModelVariableUnset { name } => {
-            Some(SideModelRefusal::Unconfigured {
-                model: named.to_string(),
-                id: name,
-            })
+            Some(SideModelRefusal::VariableUnset { name })
         }
         crate::backend::Serving::Unconfigured { id } => Some(SideModelRefusal::Unconfigured {
             model: named.to_string(),
@@ -191,6 +188,9 @@ pub enum SideModelRefusal {
     /// No configured service would answer for it, so a typo degrades a side request rather than
     /// failing it.
     NotServed(String),
+    /// The model is a whole-value `{env:NAME}` and the variable holds nothing, so nothing was
+    /// sent. `name` is the variable.
+    VariableUnset { name: String },
     /// The model is written for a service bravebot recognises and no `provider` block has that id
     /// ([BACKEND-3](../../../docs/specs/backends.md#BACKEND-3)), so nothing was sent.
     Unconfigured {
@@ -454,7 +454,8 @@ mod tests {
                 SideModelRefusal::NeedsSignIn(model)
                 | SideModelRefusal::Refused(model)
                 | SideModelRefusal::NotServed(model)
-                | SideModelRefusal::Unconfigured { model, .. },
+                | SideModelRefusal::Unconfigured { model, .. }
+                | SideModelRefusal::VariableUnset { name: model },
             ) => model,
         };
         assert_eq!(resolved, "haiku-arn", "the tier word did not resolve");

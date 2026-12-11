@@ -1166,6 +1166,15 @@ pub struct Settings {
     providers: Vec<crate::provider::Provider>,
     /// The entries under `provider` dropped for a `baseURL` whose port cannot be read, by id.
     providers_refused: Vec<(String, crate::provider::PortFault)>,
+    /// Provider fields refused because the value held `{env:` or `{file:` inside a longer string.
+    ///
+    /// Kept beside the providers because a refused `baseURL` drops the block, and the fault on
+    /// that block would leave with it.
+    provider_value_faults: Vec<(
+        String,
+        crate::provider::ValueField,
+        crate::provider::ValueFault,
+    )>,
     /// The region the `amazon-bedrock` entry under `provider` states when it is not spelled as one.
     bedrock_region_refused: Option<crate::bedrock::RegionFault>,
     /// The models a `provider` entry named `chatgpt` names where it states no endpoint, which is
@@ -2344,6 +2353,7 @@ impl Settings {
         };
         settings.providers = crate::provider::Provider::all(root);
         settings.providers_refused = crate::provider::Provider::refused(root);
+        settings.provider_value_faults = crate::provider::Provider::value_faults(root);
         settings.bedrock_region_refused = crate::provider::Provider::refused_region(root);
         settings.chatgpt_models = crate::provider::account_models(root);
         settings.style = word(root, "style");
@@ -3117,6 +3127,7 @@ impl Settings {
             && self.git_identities_misshapen.is_empty()
             && self.providers.is_empty()
             && self.providers_refused.is_empty()
+            && self.provider_value_faults.is_empty()
             && self.bedrock_region_refused.is_none()
             && self.chatgpt_models.is_empty()
             // A file that named `vetting.auto` and was not obeyed still said something, and
@@ -3209,6 +3220,18 @@ impl Settings {
     /// cannot be read, by id ([BACKEND-62](../../../docs/specs/backends.md#BACKEND-62)).
     pub fn providers_refused(&self) -> &[(String, crate::provider::PortFault)] {
         &self.providers_refused
+    }
+
+    /// Provider fields refused because the value held a substitution inside a longer string, by
+    /// the block's id. A refused `baseURL` drops the block, so this is the report of it.
+    pub fn provider_value_faults(
+        &self,
+    ) -> &[(
+        String,
+        crate::provider::ValueField,
+        crate::provider::ValueFault,
+    )] {
+        &self.provider_value_faults
     }
 
     /// The region the `amazon-bedrock` entry under `provider` wrote when it is not spelled as one,

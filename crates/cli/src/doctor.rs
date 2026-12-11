@@ -640,6 +640,12 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
         settings.providers_refused(),
         |(id, fault)| refused_provider_port(id, &fault.port),
     );
+    for (id, field, _) in settings.provider_value_faults() {
+        fact(
+            t!(doctor_settings_ignored),
+            format!("{}: {}", id, refused_provider_value(*field)),
+        );
+    }
     if settings.model_fault() {
         fact(t!(doctor_settings_ignored), t!(doctor_model_substitution));
     }
@@ -5195,6 +5201,23 @@ mod tests {
         assert!(settings.model().is_none());
         let model_line = t!(doctor_model_substitution);
         assert!(!model_line.contains("SECRET_MODEL"));
+
+        let dropped = bravebot_config::Settings::parse(
+            r#"{"provider": {"gone": {"options": {"baseURL": "https://{env:SECRET_HOST}/v1"}}}}"#,
+        );
+        assert!(dropped.providers().is_empty());
+        let faults = dropped.provider_value_faults();
+        assert!(
+            faults.iter().any(|(id, field, _)| {
+                id == "gone" && *field == bravebot_config::provider::ValueField::BaseUrl
+            }),
+            "{faults:?}"
+        );
+        let line = refused_provider_value(faults[0].1);
+        assert!(
+            line.contains("options.baseURL") && !line.contains("SECRET_HOST"),
+            "{line}"
+        );
     }
 
     /// CRED-25: a key `bravebot auth login gateway` stored is named as stored, since neither the

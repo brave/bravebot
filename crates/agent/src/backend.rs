@@ -1113,15 +1113,10 @@ fn serving_with(
 
     // Before the service is selected, which would turn the name into a request to Brave's endpoint
     // whether or not a premium key is held (BACKEND-3). The name is the person's own configuration.
-    if model.is_empty() {
-        return Serving::ModelVariableUnset {
-            name: String::new(),
-        };
-    }
-    if let Some(name) = bravebot_config::provider::env_reference(model) {
-        return Serving::ModelVariableUnset {
-            name: name.to_string(),
-        };
+    // An empty name that was never a reference is not an unset variable: the variable is named
+    // only where the text still is `{env:NAME}` and that variable holds nothing.
+    if let Some(name) = config.model_variable_unset(model) {
+        return Serving::ModelVariableUnset { name };
     }
     if let Some(id) = config.unconfigured_service(model) {
         return Serving::Unconfigured { id: id.to_string() };
@@ -2814,6 +2809,18 @@ mod tests {
             serving(&premium, &egress, "z-ai/glm-4.6"),
             Serving::Configured,
             "a name with an unrecognised leading segment was refused"
+        );
+        assert_eq!(
+            serving(&premium, &egress, "{env:CHOSEN_MODEL_UNSET}"),
+            Serving::ModelVariableUnset {
+                name: "CHOSEN_MODEL_UNSET".to_string(),
+            },
+            "an unset model variable was not named"
+        );
+        let empty = serving(&premium, &egress, "");
+        assert!(
+            !matches!(empty, Serving::ModelVariableUnset { .. }),
+            "an empty model was reported as an unset variable: {empty:?}"
         );
         for id in [
             "deepseek",

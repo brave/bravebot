@@ -157,41 +157,16 @@ pub fn normalize_model(name: &str) -> &str {
 ///
 /// Shared by every route to a model rather than belonging to the settings key, so a name means the
 /// same model wherever it was written down. See [`Config::model_named`].
-/// Why a configured model cannot be sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelFault {
-    /// A whole-value `{env:NAME}` names a variable that holds nothing, or holds only whitespace.
-    MissingVariable,
-}
-
-/// A whole-value `{env:NAME}` in a model id, resolved through `lookup` at the moment a request
-/// needs the id.
-///
-/// Anything else is `name` itself. A missing variable is [`ModelFault::MissingVariable`] and is
-/// never the braces.
-pub fn resolve_model_reference(
+fn resolved_model_in(
     name: &str,
+    bedrock: Option<&bedrock::Bedrock>,
+    reaches_brave: bool,
     lookup: impl Fn(&str) -> Option<String>,
-) -> Result<String, ModelFault> {
-    match provider::env_reference(name) {
-        Some(variable) => {
-            let value = lookup(variable).unwrap_or_default();
-            let value = value.trim().to_string();
-            if value.is_empty() {
-                Err(ModelFault::MissingVariable)
-            } else {
-                Ok(value)
-            }
-        }
-        None => Ok(name.to_string()),
-    }
-}
-
-fn resolved_model(name: &str, bedrock: Option<&bedrock::Bedrock>, reaches_brave: bool) -> String {
+) -> String {
     let owned;
     let name = match provider::env_reference(name) {
-        Some(variable) => match std::env::var(variable) {
-            Ok(value) if !value.trim().is_empty() => {
+        Some(variable) => match lookup(variable) {
+            Some(value) if !value.trim().is_empty() => {
                 owned = value.trim().to_string();
                 owned.as_str()
             }
@@ -213,6 +188,39 @@ fn resolved_model(name: &str, bedrock: Option<&bedrock::Bedrock>, reaches_brave:
         None => name,
     };
     normalize_model(named).to_string()
+}
+
+/// Why a configured model cannot be sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelFault {
+    /// A whole-value `{env:NAME}` names a variable that holds nothing, or holds only whitespace.
+    /// `name` is the variable.
+    MissingVariable { name: String },
+}
+
+/// A whole-value `{env:NAME}` in a model id, resolved through `lookup` at the moment a request
+/// needs the id.
+///
+/// Anything else is `name` itself. A missing variable is [`ModelFault::MissingVariable`] and is
+/// never the braces.
+pub fn resolve_model_reference(
+    name: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<String, ModelFault> {
+    match provider::env_reference(name) {
+        Some(variable) => {
+            let value = lookup(variable).unwrap_or_default();
+            let value = value.trim().to_string();
+            if value.is_empty() {
+                Err(ModelFault::MissingVariable {
+                    name: variable.to_string(),
+                })
+            } else {
+                Ok(value)
+            }
+        }
+        None => Ok(name.to_string()),
+    }
 }
 
 /// Whether this build holds everything needed to sign a request to the Brave backend.
@@ -1984,17 +1992,25 @@ impl Config {
         // is the only thing that can answer.
         let reaches_brave = holds_brave_credentials(&endpoint, &key_id, signing_key.expose());
         let account = tier_account(bedrock.as_ref(), &providers);
-        let default_model = resolved_model(
-            &lookup(env_var::DEFAULT_MODEL)
-                .filter(|m| !m.trim().is_empty())
-                .or_else(|| match account {
-                    Some(account) if !reaches_brave => account.default_model().map(str::to_string),
-                    _ => None,
-                })
-                .unwrap_or_else(|| DEFAULT_MODEL.to_string()),
-            account,
-            reaches_brave,
-        );
+        let written_default = lookup(env_var::DEFAULT_MODEL).filter(|m| !m.trim().is_empty());
+        let default_model = match written_default.as_deref() {
+            Some(written) if provider::env_reference(written.trim()).is_some() => {
+                written.to_string()
+            }
+            _ => resolved_model_in(
+                &written_default
+                    .or_else(|| match account {
+                        Some(account) if !reaches_brave => {
+                            account.default_model().map(str::to_string)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| DEFAULT_MODEL.to_string()),
+                account,
+                reaches_brave,
+                &lookup,
+            ),
+        };
 
         // A premium host that is present but malformed is not used rather than rejected, and the one
         // compiled in stands: failing every run over it would punish everyone else, and sending the
@@ -2615,21 +2631,33 @@ impl Config {
     /// different set of them, and one that resolved none would send a word the service has never
     /// heard of and be answered by whatever it substitutes.
     pub fn model_named(&self, name: &str) -> String {
-        resolved_model(name, self.tier_account(), self.serves_aichat())
+        self.model_named_in(name, |variable| std::env::var(variable).ok())
+    }
+
+    /// The model in force when nobody named one, read again so a variable exported during an open
+    /// session is the one the next request uses.
+    ///
+    /// A whole-value `{env:NAME}` is kept on [`Self::default_model`] and resolved here. Any other
+    /// stored value is itself, which is how a tier word stays the model it resolved to at load.
+    pub fn default_model_now(&self) -> String {
+        self.model_named(&self.default_model)
     }
 
     /// [`Self::model_named`] through `lookup`, so a test resolves `{env:NAME}` without the process
     /// environment. A missing variable is an empty string, which no service is asked for.
     pub fn model_named_in(&self, name: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
-        let resolved = match resolve_model_reference(name, lookup) {
-            Ok(resolved) => resolved,
-            Err(ModelFault::MissingVariable) => return String::new(),
-        };
-        // `resolved_model` reads `{env:NAME}` from the process again. The value is already the id.
-        if provider::env_reference(&resolved).is_some() {
-            return String::new();
+        resolved_model_in(name, self.tier_account(), self.serves_aichat(), lookup)
+    }
+
+    /// The variable a whole-value `{env:NAME}` model names when that variable holds nothing.
+    ///
+    /// `None` for any other name, including a name that is already empty. The refusal that follows
+    /// names this variable.
+    pub fn model_variable_unset(&self, name: &str) -> Option<String> {
+        match resolve_model_reference(name, |variable| std::env::var(variable).ok()) {
+            Err(ModelFault::MissingVariable { name }) => Some(name),
+            Ok(_) => None,
         }
-        resolved_model(&resolved, self.tier_account(), self.serves_aichat())
     }
 
     /// The model the settings in force name as the planner's advisor, resolved like `--advisor`.
@@ -7530,12 +7558,15 @@ mod tests {
             (name == "CHOSEN_MODEL").then(|| "gateway/chosen".to_string())
         });
         assert_eq!(named, "gateway/chosen");
-        assert_eq!(config.model_named_in("{env:CHOSEN_MODEL}", |_| None), "");
-        assert!(
-            !config
-                .model_named_in("{env:CHOSEN_MODEL}", |_| None)
-                .contains('{')
+        assert_eq!(config.model_named("{env:CHOSEN_MODEL_UNSET}"), "");
+        assert_eq!(
+            config
+                .model_variable_unset("{env:CHOSEN_MODEL_UNSET}")
+                .as_deref(),
+            Some("CHOSEN_MODEL_UNSET")
         );
+        assert!(config.model_variable_unset("a-literal-model").is_none());
+        assert!(config.model_variable_unset("").is_none());
     }
 
     /// What a block with several models guarantees is that the word resolves to one of them, since
