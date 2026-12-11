@@ -183,6 +183,20 @@ test('memory edits use compare-and-replace and preserve recoverable history', as
     assert.equal(existsSync(join(directory, '.bravebot-ui')), false)
     await memory.editMemory('test', project, '', 'Second memory')
     assert.equal(readFileSync(join(project, '.bravebot-ui', 'bots', 'test.md'), 'utf8'), '')
+
+    // BOT-13. The size, the null and a file that moved are the helper's refusals. This editor
+    // checks none of the three before it asks, so a text the helper accepts is written and one
+    // it refuses leaves the file as it was.
+    const defined = join(directory, 'defined')
+    mkdirSync(defined)
+    await bots.saveBot(botRow({ slug: 'keeper', name: 'Keeper', purpose: 'Keeps notes', home: join(profile, 'bot-homes', 'keeper'), avatar: 'keeper', definition: 'keeper',
+      conversations: [{ id: '22222222-2222-4222-8222-222222222222', directory: defined }] }))
+    const definedFile = join(defined, '.bravebot', 'memory', 'keeper.md')
+    assert.equal(await memory.editMemory('keeper', defined, 'x'.repeat(65536), null), 'x'.repeat(65536))
+    await assert.rejects(memory.editMemory('keeper', defined, 'x'.repeat(65537), 'x'.repeat(65536)), /64 KB/)
+    await assert.rejects(memory.editMemory('keeper', defined, 'has\0null', 'x'.repeat(65536)), /64 KB/)
+    await assert.rejects(memory.editMemory('keeper', defined, 'later', 'earlier'), /changed/)
+    assert.equal(readFileSync(definedFile, 'utf8'), 'x'.repeat(65536))
     assert.equal((await memory.memoryHistory('test', project)).at(-2).text, 'Second memory')
     writeFileSync(join(profile, 'bots', 'test', 'ground.md'), 'private briefing')
     await memory.removeMemoryHistory('test')

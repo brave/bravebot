@@ -51,7 +51,7 @@ edit, set the model and home folder operations with the bridge methods the GUI c
 (slice 3b), and the operations that record a conversation, an archive length, a released session
 and a forgotten conversation, with the bridge methods the GUI calls them through (slice 3c). The
 terminal begins a session as a bot, addresses it to the row, and records the conversation (slice 7).
-It has no delete of a conversation. Still not built are the memory view and the consolidation turns.
+It has no delete of a conversation. The memory view is built (slice 8). Still not built are the consolidation turns.
 The reasoning and the trust analysis are in
 [../design/bots-layer.md](../design/bots-layer.md). Where each clause is built, and in what order,
 is in [../PLAN.md](../PLAN.md).
@@ -869,7 +869,13 @@ null character, and that the file is the text the person started from run in `br
 The last of those compares bytes a run wrote, so it is not in the module. The driver hands the
 helper paths and the person's text and receives no bytes back to decide from.
 
-`verified-by: none`
+`verified-by: bravebot_tui::memory_view::a_memory_left_untrusted_is_inside_the_margin_and_a_kept_one_is_not`
+`verified-by: bravebot_tui::memory_view::the_layout_with_no_session_draws_every_memory_inside_the_margin`
+`verified-by: bravebot_tui::memory_view::a_save_from_the_view_leaves_the_session_record_as_it_was`
+`verified-by: bravebot_tui::memory_view::a_save_while_a_turn_runs_is_refused`
+`verified-by: bravebot_tui::memory_view::a_save_that_breaks_a_check_is_refused_by_the_helper`
+`verified-by: bravebot_agent::turn::a_persons_yes_to_a_recorded_memory_takes_it_out_of_the_record`
+`verified-by: by-construction (the size, the null and the stale text are refused inside bravebot_ui_files::replace_memory, which the replace operation calls and which editMemory reaches through replaceProjectMemory. ui/scripts/ux-state.test.mjs sends a text of 65536 bytes, one of 65537, one holding a null and one whose expected text is not the file, and the file keeps the text the helper accepted. make check-ui runs it. The check resolves Rust tests only, so that script cannot be named here)`
 
 <a id="BOT-14"></a>
 ### BOT-14: `/undo` in a bot's session is the terminal's `/undo`
@@ -881,7 +887,8 @@ where they cannot be ([MEMORY-5](definition-memory.md#MEMORY-5)). The GUI's rewi
 same restore as `/undo` (`bravebot_agent::rewind::restore`), so both put a bot's memory file back and
 record it as a write. This clause does not change the GUI.
 
-`verified-by: none`
+`verified-by: bravebot_tui::memory_view::an_undo_over_the_memory_file_does_not_put_back_bytes_the_map_would_not_trust`
+`verified-by: bravebot_agent::rewind::a_rewind_into_a_memory_is_recorded_as_a_write_is`
 
 <a id="BOT-15"></a>
 ### BOT-15: the carry-over turn and the consolidation turn are one text in Rust
