@@ -224,6 +224,16 @@ that exist; it does not make them the project's.
 
 `verified-by: bravebot_agent::lsp::a_composed_location_is_not_labelled_by_the_rule_of_an_ancestor`
 
+**A name that is a network path is not a location.** A `uri` that decodes to a path starting with
+two separators, each `\` or `/` (`file:////host/share/x`, `file:///%2F%2Fhost/share/x`), is a share
+on Windows, and asking the file system about it connects to the host it names. The server chose the
+text, so the URI is dropped when it is read, on every host and from the decoded text, before the
+label asks whether an entry backs the name. The answer keeps its other locations. The verbatim form of
+a drive (`\\?\C:\work`) is a drive path and is not dropped for that.
+
+`verified-by: bravebot_lsp::protocol::a_uri_that_decodes_to_a_network_path_is_not_a_path`
+`verified-by: bravebot_sandbox::rules::a_name_is_a_network_path_when_it_starts_with_two_separators`
+
 **A file is labelled under every name it has.** The trust map holds a rule about one spelling, and a
 file can be reached by others ([TRUST-2](../trust-map.md#TRUST-2), [TRUST-4](../trust-map.md#TRUST-4)):
 a symbolic link, a hard link, and its spelling under another open directory that is the same
