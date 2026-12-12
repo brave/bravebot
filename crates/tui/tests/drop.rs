@@ -351,3 +351,32 @@ fn a_dropped_file_is_recalled_by_name_rather_than_by_its_marker() {
     session.recall_older();
     assert_eq!(session.input(), "look at shot.png");
 }
+
+/// A paste is text whoever wrote it, and on Windows a call on a network path connects to its host.
+/// Each spelling is left to be pasted as the words it was, and nothing is staged. A Unix host reads
+/// the doubled separator as a local name, so the file that exists under it is the control: only the
+/// text decides.
+#[cfg(unix)]
+#[test]
+fn a_pasted_network_path_is_text_even_where_the_host_would_find_a_file_under_it() {
+    let scratch = Scratch::new("network-paste");
+    let path = scratch.file("shot.png");
+    let doubled = format!("/{path}");
+    let mut session = session_in(&scratch);
+
+    for pasted in [
+        doubled.clone(),
+        format!("'{doubled}'"),
+        format!("file://{doubled}"),
+    ] {
+        assert!(
+            !session.drop_files(&pasted),
+            "{pasted} was taken for a drop"
+        );
+    }
+    assert!(session.attached().is_empty());
+    assert_eq!(session.input(), "");
+
+    assert!(session.drop_files(&path), "the local name is still a drop");
+    assert_eq!(session.attached().len(), 1);
+}

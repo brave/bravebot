@@ -107,7 +107,7 @@ guards:
       - crates/agent/tests/turn.rs: 2
       - crates/agent/tests/mcp.rs: 2
       - crates/agent/tests/trust_fold_volume.rs: 1
-      - crates/agent/tests/workspace.rs: 330
+      - crates/agent/tests/workspace.rs: 333
       - crates/core/src/policy.rs: 33
       - crates/core/src/value.rs: 3
       - crates/ui-bridge/tests/workspace.rs: 2

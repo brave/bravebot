@@ -420,7 +420,7 @@ impl Session {
     /// Returns whether the text was a drop at all. A paste that was not one is left to
     /// [`Session::paste`], untouched.
     pub fn drop_files(&mut self, text: &str) -> bool {
-        let exists = |path: &str| std::path::Path::new(path).is_file();
+        let exists = crate::dropped::is_a_file;
         if !crate::dropped::is_drop(text, exists) {
             return false;
         }
