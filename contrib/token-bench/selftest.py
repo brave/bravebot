@@ -91,6 +91,10 @@ print(json.dumps({"schema": 1, "ok": True, "status": 0, "reply": reply, "session
 '''
 
 
+# Seconds the selftest lets the stand-in server take for its whole exchange.
+STUB_DEADLINE = 30
+
+
 def selftest_configuration():
     """The scenarios that load skills and MCP servers: their fixtures, checks and report."""
     by_name = {s.name: s for s in bench.scenarios()}
@@ -124,7 +128,7 @@ def selftest_configuration():
                               stdout=subprocess.PIPE, text=True)
     # A server that stops answering ends the selftest: the timer kills it, `readline` then returns
     # an empty line and the JSON read fails.
-    watchdog = threading.Timer(bench.STUB_DEADLINE, server.kill)
+    watchdog = threading.Timer(STUB_DEADLINE, server.kill)
     watchdog.start()
     try:
         def ask(method, params=None):
