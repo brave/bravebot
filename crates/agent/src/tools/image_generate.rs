@@ -60,7 +60,6 @@ fn animation_requested(
     let duration = arguments.get("frame_duration_ms").filter(|v| !v.is_null());
     let wants_gif = match arguments.get("output_format") {
         None | Some(Value::Null) => false,
-        Some(Value::String(word)) if word.trim().is_empty() => false,
         Some(Value::String(word)) if word == "gif" => true,
         Some(_) => {
             return Err(refuse(
@@ -2723,7 +2722,8 @@ mod tests {
     /// IMAGEGEN-11. Every call that asks for a GIF wrongly is refused before the person is asked
     /// and before a request is sent. Rejects: a GIF allowed with `imageGif` off, a destination that
     /// is not `.gif`, a count or duration outside its range, a missing control, a control given for
-    /// a still image, and an `output_format` other than `gif` being treated as a still image.
+    /// a still image, and an `output_format` other than `gif`, including an empty one, being treated
+    /// as a still image.
     #[test]
     fn image_generate_refuses_a_badly_asked_gif_before_prompting_or_sending() {
         let server = StubServer::start(vec![]);
@@ -2794,6 +2794,20 @@ mod tests {
                 &enabled,
                 serde_json::json!({
                     "path": "a.gif", "prompt": "a cat", "why": "test", "output_format": "webp"
+                }),
+                "'output_format' is",
+            ),
+            (
+                &enabled,
+                serde_json::json!({
+                    "path": "a.png", "prompt": "a cat", "why": "test", "output_format": ""
+                }),
+                "'output_format' is",
+            ),
+            (
+                &enabled,
+                serde_json::json!({
+                    "path": "a.png", "prompt": "a cat", "why": "test", "output_format": "  "
                 }),
                 "'output_format' is",
             ),
