@@ -580,8 +580,8 @@ fn the_preferences_picker_opened_mid_turn_takes_a_press_and_the_wheel_too() {
     assert!(matches!(session.take_pick(), Some(Picked::Editing(_))));
 }
 
-/// Picking Tip of the Day off or on in `/config` updates the session state and whether the opening
-/// screen draws the tip.
+/// Rejects: a `/config` pick that changed only the session flag, or only the drawn screen, which
+/// would leave the person's choice not applied where they see it.
 #[test]
 fn picking_tip_of_the_day_in_config_updates_session_and_opening_screen() {
     let mut session = Session::new("kernel-enforced");

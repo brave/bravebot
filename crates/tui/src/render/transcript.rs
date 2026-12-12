@@ -2683,7 +2683,9 @@ mod tests {
         }
     }
 
-    /// The opening screen shows Tip of the Day when enabled and omits it when turned off.
+    /// A person who turned tips off must not be shown one on the opening screen, and one who left
+    /// them on must be. The guard in `push_tail` decides both, so a guard that ignored the setting
+    /// fails the second half and one that always drew the tip fails the first.
     #[test]
     fn the_opening_screen_shows_tip_of_the_day_when_on_and_omits_it_when_off() {
         let _held = crate::theme::exclusive();
