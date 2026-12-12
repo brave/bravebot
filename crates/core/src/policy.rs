@@ -6368,6 +6368,36 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         Ok(prompt.clone().declassify(&proof))
     }
 
+    /// Release the bytes of a reference image to be sent to the image-editing endpoint, once a
+    /// person has approved sending that exact file (IMAGEGEN-12).
+    ///
+    /// A read of a workspace file is private, so no label lets these bytes out. What does is an
+    /// endorsement the caller issued for `tool.field` at this `path` after the approval that
+    /// listed the path was answered. The endorsement is single-use and bound to the exact value,
+    /// so a path the person was not shown, or one already sent in this call, is refused and the
+    /// bytes stay where they are. Integrity is not a condition: an untrusted file is carried to the
+    /// endpoint as content, and nothing in the driver reads it.
+    ///
+    /// The release is recorded with the path and the label the file carried and none of its bytes.
+    pub fn release_reference_image(
+        &mut self,
+        tool: &str,
+        field: &str,
+        path: &str,
+        image: Labelled<Vec<u8>>,
+    ) -> Gated<Vec<u8>> {
+        let label = image.label();
+        self.consume_grant(tool, field, path)?;
+        self.allow(
+            "image_generate",
+            format!(
+                "the reference image {path}, {label}, released to be sent to the image endpoint"
+            ),
+        );
+        let proof = Declassification::authorise("a reference image a person approved sending");
+        Ok(image.declassify(&proof))
+    }
+
     /// Record one call to `image_generate`: which model was asked, which host answered, what it
     /// cost, and how long the prompt was.
     ///

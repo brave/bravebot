@@ -4437,10 +4437,13 @@ fn target_text(arguments: &Value, key: &str) -> Option<String> {
 /// Extract a string argument the model supplied, labelled untrusted because it is.
 fn argument(arguments: &Value, key: &str) -> Option<Labelled<String>> {
     let raw = arguments.get(key)?.as_str()?.to_string();
-    Some(Labelled::new(
-        raw,
-        bravebot_core::label::Label::untrusted_public(),
-    ))
+    Some(untrusted_argument(raw))
+}
+
+/// A string the planner wrote, labelled untrusted because it is: what [`argument`] makes of one
+/// field, for a caller that holds the text already (a member of a list argument).
+fn untrusted_argument(raw: String) -> Labelled<String> {
+    Labelled::new(raw, bravebot_core::label::Label::untrusted_public())
 }
 
 /// Which references [`accept_named_reference`] lists when it refuses a name no slot holds.

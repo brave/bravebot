@@ -1407,6 +1407,11 @@ impl Provider {
         format!("{}/images/generations", self.base_url)
     }
 
+    /// The URL one OpenAI-style image edit request goes to (IMAGEGEN-12).
+    pub fn images_edits_url(&self) -> String {
+        format!("{}/images/edits", self.base_url)
+    }
+
     /// The URL one request for a reply goes to, whichever protocol it is written in.
     ///
     /// This is the entry's own route. A diagnostic names it for the entry, and a refusal is

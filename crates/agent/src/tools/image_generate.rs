@@ -10,12 +10,13 @@
 
 use super::{
     Produced, Purpose, Tools, confirmed, keep_the_note, named_argument, names, path_argument,
-    what_next, workspace_failure, write_is_protected,
+    refuse_denied_path, untrusted_argument, what_next, workspace_failure, write_is_protected,
 };
 use crate::confirm::{Confirmer, Intent, WriteRequest};
 use crate::diff::Diff;
 use bravebot_aichat::images::{
-    ImageError, generate as generate_image, needs_b64_json_response_format,
+    EditBodyError, ImageError, MAX_EDIT_REQUEST_BYTES, ReferenceImage, edit_body,
+    generate as generate_image, needs_b64_json_response_format,
 };
 use bravebot_config::provider::Credential;
 use bravebot_core::event::Sink;
@@ -33,6 +34,113 @@ const FRAME_COUNTS: std::ops::RangeInclusive<u64> = 2..=16;
 
 /// The milliseconds one frame of an animated GIF may last (IMAGEGEN-11).
 const FRAME_DURATIONS_MS: std::ops::RangeInclusive<u64> = 20..=2000;
+
+/// The most reference images one edit may name (IMAGEGEN-12).
+const MAX_REFERENCE_IMAGES: usize = 4;
+
+/// The most bytes one reference image may hold (IMAGEGEN-12).
+const MAX_REFERENCE_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// The media types a reference image may have, taken from its extension and never from its bytes.
+const REFERENCE_MEDIA: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
+
+/// One reference image a call names, checked before the person is asked (IMAGEGEN-12).
+struct Reference {
+    /// The path as the planner wrote it, which is what the person is shown and what is endorsed.
+    shown: String,
+    /// The same path promoted for a confined read.
+    path: bravebot_core::Labelled<String>,
+    file_name: String,
+    media: &'static str,
+}
+
+/// Read `reference_paths` from the call: each a confined workspace file the rules do not deny, a
+/// picture by its extension, and within the size limits, decided before the person is asked and
+/// before any file is opened for its bytes.
+///
+/// `Ok` of an empty list is a call that edits nothing. The paths are routing and the person approves
+/// each one by name, so a path the planner wrote cannot reach a file the person was not shown.
+fn references_requested<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &crate::workspace::Workspace,
+    arguments: &Value,
+) -> Result<Vec<Reference>, Box<Produced>> {
+    let refuse = |text: String| Box::new(Produced::problem(text));
+    let items = match arguments.get("reference_paths") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(items)) => items,
+        Some(_) => {
+            return Err(refuse(
+                "error: 'reference_paths' is a list of workspace file paths".to_string(),
+            ));
+        }
+    };
+    if items.is_empty() || items.len() > MAX_REFERENCE_IMAGES {
+        return Err(refuse(format!(
+            "error: 'reference_paths' names from 1 to {MAX_REFERENCE_IMAGES} files, or is left out \
+             for an image made from the prompt alone"
+        )));
+    }
+    let mut found: Vec<Reference> = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(text) = item.as_str().filter(|text| !text.trim().is_empty()) else {
+            return Err(refuse(
+                "error: 'reference_paths' is a list of workspace file paths".to_string(),
+            ));
+        };
+        let field = "reference_paths";
+        let shown = policy
+            .read_planner_argument(
+                "image_generate",
+                field,
+                &untrusted_argument(text.to_string()),
+            )
+            .map_err(|denial| refuse(format!("refused: {denial}")))?;
+        refuse_denied_path(policy, workspace, Purpose::Read, &shown).map_err(refuse)?;
+        let shown = workspace.climbed_to(&shown).unwrap_or(shown);
+        let media = bravebot_filetype::by_name::media_for(&shown)
+            .filter(|media| REFERENCE_MEDIA.contains(media))
+            .ok_or_else(|| {
+                refuse(
+                    "error: a reference image is a .png, .jpg, .jpeg or .webp file, so nothing \
+                     was sent"
+                        .to_string(),
+                )
+            })?;
+        if found.iter().any(|earlier| earlier.shown == shown) {
+            return Err(refuse(
+                "error: 'reference_paths' names the same file twice, so nothing was sent"
+                    .to_string(),
+            ));
+        }
+        let _len = workspace
+            .reference_image_len(&shown, MAX_REFERENCE_IMAGE_BYTES)
+            .map_err(|failure| {
+                refuse(workspace_failure(
+                    policy,
+                    "image_generate",
+                    field,
+                    &failure,
+                    &shown,
+                ))
+            })?;
+        let path = policy
+            .promote_confined_read("image_generate", field, &untrusted_argument(shown.clone()))
+            .map_err(|denial| refuse(format!("refused: {denial}")))?;
+        let file_name = shown
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(shown.as_str())
+            .to_string();
+        found.push(Reference {
+            shown,
+            path,
+            file_name,
+            media,
+        });
+    }
+    Ok(found)
+}
 
 /// The animated GIF a call asks for: how many frames and how long each lasts.
 ///
@@ -157,6 +265,8 @@ fn egress_failure(error: &EgressError) -> Produced {
 
 struct ImageEndpoint {
     url: String,
+    /// Where an edit request goes, for a call that names reference images (IMAGEGEN-12).
+    edits_url: String,
     host: String,
     wire_model: String,
     auth_header: Option<(&'static str, String)>,
@@ -240,17 +350,78 @@ fn resolve_image_endpoint_with(
         }
     };
     let url = provider.images_generations_url();
+    let edits_url = provider.images_edits_url();
     let host = bravebot_core::url::host_of(&url).unwrap_or_default();
     let auth_header = credential
         .as_ref()
         .map(|token| provider.credential_header(token.expose()));
     Ok(ImageEndpoint {
         url,
+        edits_url,
         host,
         wire_model: wire_model.to_string(),
         auth_header,
         extra_headers,
     })
+}
+
+/// The fields an image request carries beside the prompt: the model, the base64 reply where the
+/// family needs it asked for, and the GIF controls where a GIF is wanted.
+fn image_fields(
+    endpoint: &ImageEndpoint,
+    prompt: &str,
+    animation: Option<Animation>,
+) -> Vec<(&'static str, String)> {
+    let mut fields = vec![
+        ("model", endpoint.wire_model.clone()),
+        ("prompt", prompt.to_string()),
+    ];
+    if needs_b64_json_response_format(&endpoint.wire_model) {
+        fields.push(("response_format", "b64_json".to_string()));
+    }
+    if let Some(animation) = animation {
+        fields.push(("output_format", "gif".to_string()));
+        fields.push(("frame_count", animation.frame_count.to_string()));
+        fields.push(("frame_duration_ms", animation.frame_duration_ms.to_string()));
+    }
+    fields
+}
+
+/// The `/images/edits` request for a call that names reference images: the same fields as a
+/// generation, as `multipart/form-data`, with one `image[]` part for each file (IMAGEGEN-12).
+fn build_edit_request(
+    endpoint: &ImageEndpoint,
+    prompt: &str,
+    animation: Option<Animation>,
+    images: &[ReferenceImage],
+) -> Result<bravebot_net::Request, Box<Produced>> {
+    let fields = image_fields(endpoint, prompt, animation);
+    let borrowed: Vec<(&str, &str)> = fields
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+    let body = match edit_body(&borrowed, images, MAX_EDIT_REQUEST_BYTES) {
+        Ok(body) => body,
+        Err(EditBodyError::TooLarge { cap }) => {
+            return Err(Box::new(Produced::problem(format!(
+                "error: the edit request is larger than the {cap} bytes one edit may send, so \
+                 nothing was sent."
+            ))));
+        }
+    };
+    let mut http = bravebot_net::Request::post(&endpoint.edits_url, body.bytes)
+        .header("content-type", body.content_type)
+        .header("accept", "application/json")
+        .refusing_redirects()
+        .with_client_certificate()
+        .stream_within(IMAGE_GENERATE_WITHIN);
+    if let Some((name, value)) = &endpoint.auth_header {
+        http = http.socket_header(*name, value);
+    }
+    for (name, value) in &endpoint.extra_headers {
+        http = http.socket_header(name, value.expose());
+    }
+    Ok(http)
 }
 
 fn build_image_request(
@@ -329,6 +500,8 @@ struct Approval<'a> {
     replaces: bool,
     prompt: &'a str,
     animation: Option<Animation>,
+    /// The reference images the request sends, by path, shown beside the model and host.
+    references: &'a [Reference],
 }
 
 fn confirm_image_generate<S: Sink, C: Confirmer>(
@@ -344,7 +517,15 @@ fn confirm_image_generate<S: Sink, C: Confirmer>(
         replaces,
         prompt,
         animation,
+        references,
     } = *approval;
+    // Every file the request uploads is named, so the yes covers exactly those files.
+    let edit = if references.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<&str> = references.iter().map(|r| r.shown.as_str()).collect();
+        format!(" [reference_paths={}]", names.join(", "))
+    };
     // The format and both numbers are part of what the person approves, beside the model and host.
     let format = animation
         .map(|a| {
@@ -374,7 +555,7 @@ fn confirm_image_generate<S: Sink, C: Confirmer>(
         may_edit: false,
         // The prompt is what the approval sends, so it is on the screen the person answers.
         outgoing: Some(crate::confirm::Outgoing {
-            to: format!("{configured_model} @ {host}{format}"),
+            to: format!("{configured_model} @ {host}{format}{edit}"),
             text: prompt.to_string(),
         }),
     };
@@ -621,6 +802,11 @@ pub(super) fn image_generate<S: Sink, C: Confirmer>(
         Err(refusal) => return *refusal,
     };
 
+    let references = match references_requested(policy, workspace, arguments) {
+        Ok(references) => references,
+        Err(refusal) => return *refusal,
+    };
+
     // What the file holds now is not read: it is replaced whole, and the person is told so.
     let (replaces, approved_at) = policy.capture_files(|_, capture| {
         (
@@ -641,13 +827,55 @@ pub(super) fn image_generate<S: Sink, C: Confirmer>(
             replaces,
             prompt: &prompt,
             animation,
+            references: &references,
         },
     ) {
         Ok(asked) => asked,
         Err(refusal) => return *refusal,
     };
 
-    let http = match build_image_request(&endpoint, &prompt, animation) {
+    let http = if references.is_empty() {
+        build_image_request(&endpoint, &prompt, animation)
+    } else {
+        // The yes named each of these files. One endorsement for each exact path is what lets its
+        // bytes out, and the person's answer is the only thing that issues them.
+        let mut images = Vec::with_capacity(references.len());
+        for reference in &references {
+            policy.issue_grant("image_generate", "reference_paths", reference.shown.clone());
+        }
+        for reference in &references {
+            let read =
+                workspace.read_reference_image(policy, &reference.path, MAX_REFERENCE_IMAGE_BYTES);
+            let bytes = match read {
+                Ok(bytes) => bytes,
+                Err(failure) => {
+                    return Produced::problem(workspace_failure(
+                        policy,
+                        "image_generate",
+                        "reference_paths",
+                        &failure,
+                        &reference.shown,
+                    ));
+                }
+            };
+            let bytes = match policy.release_reference_image(
+                "image_generate",
+                "reference_paths",
+                &reference.shown,
+                bytes,
+            ) {
+                Ok(bytes) => bytes,
+                Err(denial) => return Produced::problem(format!("refused: {denial}")),
+            };
+            images.push(ReferenceImage {
+                file_name: reference.file_name.clone(),
+                media: reference.media,
+                bytes,
+            });
+        }
+        build_edit_request(&endpoint, &prompt, animation, &images)
+    };
+    let http = match http {
         Ok(http) => http,
         Err(problem) => return *problem,
     };
@@ -2937,5 +3165,235 @@ mod tests {
                 "{key} sent for a still: {sent_still}"
             );
         }
+    }
+
+    const REFERENCE_PNG: &[u8] = b"\x89PNG\r\n\x1a\nREFERENCE_PIXELS_ONE";
+    const REFERENCE_JPG: &[u8] = b"\xff\xd8\xffREFERENCE_PIXELS_TWO";
+
+    /// A workspace holding two pictures, and the stub's one answer.
+    fn edit_fixture() -> (tempfile::TempDir, StubServer) {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nEDITED");
+        let server = StubServer::start(vec![StubResponse::new(
+            200,
+            serde_json::json!({ "data": [{ "b64_json": b64 }] }).to_string(),
+        )]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("photo.png"), REFERENCE_PNG).expect("png");
+        std::fs::write(dir.path().join("logo.jpg"), REFERENCE_JPG).expect("jpg");
+        (dir, server)
+    }
+
+    /// IMAGEGEN-12. A call naming reference images is shown to the person with every path beside the
+    /// model and host, goes to `/images/edits` as multipart carrying exactly those files, and saves
+    /// the result untrusted and unread. Rejects: a request sent to `/images/generations`, a file
+    /// left out of the upload or out of the approval, a JSON body, and an edited result left trusted.
+    #[test]
+    fn image_generate_uploads_the_approved_reference_images_to_the_edits_route() {
+        let (dir, server) = edit_fixture();
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let config = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut confirmer = RecordingConfirmer::approving();
+        let out = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            &call_json(
+                "image_generate",
+                &serde_json::json!({
+                    "path": "edited.png", "prompt": "make it blue", "why": "test",
+                    "reference_paths": ["photo.png", "logo.jpg"]
+                }),
+            ),
+        );
+        let text = text_of(&mut policy, &out);
+        assert!(text.contains("created edited.png"), "{text}");
+        assert!(!text.contains("REFERENCE_PIXELS"), "{text}");
+
+        let outgoing = confirmer.writes[0].outgoing.as_ref().expect("outgoing");
+        assert!(
+            outgoing.to.contains("photo.png") && outgoing.to.contains("logo.jpg"),
+            "{}",
+            outgoing.to
+        );
+
+        let paths = server.captured_path.lock().unwrap();
+        assert!(paths[0].contains("/images/edits"), "{}", paths[0]);
+        let headers = server.captured_headers.lock().unwrap();
+        let content_type = headers[0]
+            .iter()
+            .find(|(name, _)| name == "content-type")
+            .map(|(_, value)| value.clone())
+            .expect("content-type");
+        assert!(
+            content_type.starts_with("multipart/form-data; boundary="),
+            "{content_type}"
+        );
+        let body = server.captured_body.lock().unwrap();
+        assert!(body[0].contains("name=\"prompt\"") && body[0].contains("make it blue"));
+        assert!(body[0].contains("name=\"image[]\"; filename=\"photo.png\""));
+        assert!(body[0].contains("name=\"image[]\"; filename=\"logo.jpg\""));
+        assert!(
+            body[0].contains("REFERENCE_PIXELS_ONE") && body[0].contains("REFERENCE_PIXELS_TWO")
+        );
+        assert!(policy.read_is_quarantined("edited.png"));
+    }
+
+    /// IMAGEGEN-12. A declined approval sends nothing and opens no reference. Rejects: reading or
+    /// uploading a file before the person has answered.
+    #[test]
+    fn image_generate_edit_declined_sends_no_request_and_writes_nothing() {
+        let (dir, server) = edit_fixture();
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let config = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut confirmer = RecordingConfirmer::rejecting();
+        let out = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            &call_json(
+                "image_generate",
+                &serde_json::json!({
+                    "path": "edited.png", "prompt": "x", "why": "test",
+                    "reference_paths": ["photo.png"]
+                }),
+            ),
+        );
+        assert!(text_of(&mut policy, &out).contains("did not approve"));
+        assert_eq!(confirmer.writes.len(), 1);
+        assert_eq!(server.hits.load(Ordering::SeqCst), 0);
+        assert!(!dir.path().join("edited.png").exists());
+        let trail = format!("{:?}", sink.events());
+        assert!(
+            !trail.contains("released to be sent to the image endpoint"),
+            "{trail}"
+        );
+    }
+
+    /// IMAGEGEN-12. Each badly named reference is refused before the person is asked and before a
+    /// request is sent. Rejects: a path outside the workspace, a file that is not a picture, a GIF
+    /// or PDF (a media type, but not an allowed one), a file that is not there, the same file twice,
+    /// too many files, a list holding a non-string, a string where a list belongs, and a picture
+    /// over its size limit being sent.
+    #[test]
+    fn image_generate_refuses_badly_named_references_before_prompting_or_sending() {
+        let (dir, server) = edit_fixture();
+        std::fs::write(dir.path().join("notes.txt"), b"not a picture").expect("txt");
+        // These have a media type of their own, so only the list of allowed ones refuses them.
+        std::fs::write(dir.path().join("anim.gif"), b"GIF89a").expect("gif");
+        std::fs::write(dir.path().join("doc.pdf"), b"%PDF-1.7").expect("pdf");
+        std::fs::write(
+            dir.path().join("huge.png"),
+            vec![0u8; MAX_REFERENCE_IMAGE_BYTES + 1],
+        )
+        .expect("huge");
+        let outside = tempfile::tempdir().expect("outside");
+        std::fs::write(outside.path().join("secret.png"), REFERENCE_PNG).expect("outside png");
+        let outside_path = outside.path().join("secret.png").display().to_string();
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let config = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let with = |paths: Value| {
+            serde_json::json!({
+                "path": "out.png", "prompt": "x", "why": "test", "reference_paths": paths
+            })
+        };
+        let cases = [
+            (with(serde_json::json!([outside_path])), ""),
+            (with(serde_json::json!(["notes.txt"])), "is a .png"),
+            (with(serde_json::json!(["anim.gif"])), "is a .png"),
+            (with(serde_json::json!(["doc.pdf"])), "is a .png"),
+            (with(serde_json::json!(["missing.png"])), ""),
+            (
+                with(serde_json::json!(["photo.png", "photo.png"])),
+                "the same file twice",
+            ),
+            (
+                with(serde_json::json!([
+                    "photo.png",
+                    "logo.jpg",
+                    "a.png",
+                    "b.png",
+                    "c.png"
+                ])),
+                "from 1 to 4",
+            ),
+            (with(serde_json::json!([])), "from 1 to 4"),
+            (with(serde_json::json!([5])), "list of workspace file paths"),
+            (
+                with(serde_json::json!("photo.png")),
+                "list of workspace file paths",
+            ),
+            (with(serde_json::json!(["huge.png"])), "larger than"),
+        ];
+        for (args, expected) in cases {
+            assert_refused_before_prompting(&workspace, &config, &egress, &cancel, &args, expected);
+        }
+        assert_eq!(server.hits.load(Ordering::SeqCst), 0);
+        assert!(!dir.path().join("out.png").exists());
+    }
+
+    /// IMAGEGEN-12. Bytes leave only for the path the person was shown. Rejects: a release that
+    /// ignores the endorsement, or one that lets a second path through on the first's.
+    #[test]
+    fn a_reference_is_released_only_for_the_exact_path_that_was_endorsed() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let private = || {
+            bravebot_core::Labelled::new(
+                b"PRIVATE_BYTES".to_vec(),
+                bravebot_core::label::Label::untrusted_private(),
+            )
+        };
+        let none = policy.release_reference_image(
+            "image_generate",
+            "reference_paths",
+            "photo.png",
+            private(),
+        );
+        assert!(none.is_err(), "released with no endorsement");
+
+        policy.issue_grant("image_generate", "reference_paths", "photo.png");
+        let other = policy.release_reference_image(
+            "image_generate",
+            "reference_paths",
+            "other.png",
+            private(),
+        );
+        assert!(other.is_err(), "released a path that was not endorsed");
+        let exact = policy.release_reference_image(
+            "image_generate",
+            "reference_paths",
+            "photo.png",
+            private(),
+        );
+        assert_eq!(exact.ok().as_deref(), Some(&b"PRIVATE_BYTES"[..]));
+        let again = policy.release_reference_image(
+            "image_generate",
+            "reference_paths",
+            "photo.png",
+            private(),
+        );
+        assert!(again.is_err(), "an endorsement was used twice");
     }
 }
