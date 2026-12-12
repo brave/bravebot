@@ -183,6 +183,21 @@ test('makeWorld writes the local/test provider at the service port and keeps it 
   }
 })
 
+test('makeWorld writes the apiKey beside the service URL when it is given one, and no key when it is not', () => {
+  const keyed = makeWorld('drive-world-test-', { service: { address: () => ({ port: 4321 }) }, apiKey: 'fake-key' })
+  const plain = makeWorld('drive-world-test-', { service: { address: () => ({ port: 4321 }) } })
+  try {
+    assert.deepEqual(settingsOf(keyed), {
+      provider: { local: { options: { baseURL: 'http://127.0.0.1:4321/v1', apiKey: 'fake-key' }, models: { test: {} } } },
+      model: 'local/test',
+    })
+    assert.equal('apiKey' in settingsOf(plain).provider.local.options, false)
+  } finally {
+    rmSync(keyed.root, { recursive: true, force: true })
+    rmSync(plain.root, { recursive: true, force: true })
+  }
+})
+
 test('makeWorld points the provider at a base URL when it is given one and no service', () => {
   const world = makeWorld('drive-world-test-', { baseURL: 'http://127.0.0.1:9/v1' })
   try {

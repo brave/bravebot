@@ -79,10 +79,11 @@ export async function startModelService(reply) {
 /**
  * A temporary root holding `home`, `profile` and, unless `project` is false, `project`, with the
  * `local/test` provider written into `home/.bravebot/settings.json` and merged with `settings`.
- * `dirs` are further directories to create, relative to the root. `env` is a plain object for the
- * driver to change before it launches.
+ * `dirs` are further directories to create, relative to the root. `apiKey`, when given, is written
+ * beside the provider's `baseURL`, for a driver whose service checks the bearer token. `env` is a
+ * plain object for the driver to change before it launches.
  */
-export function makeWorld(prefix, { service, baseURL, realpath = true, project = true, dirs = [], settings = {} } = {}) {
+export function makeWorld(prefix, { service, baseURL, apiKey, realpath = true, project = true, dirs = [], settings = {} } = {}) {
   if (!service && !baseURL) throw new Error('makeWorld needs a service or a baseURL for the provider')
   const created = mkdtempSync(join(tmpdir(), prefix))
   const root = realpath ? realpathSync(created) : created
@@ -92,7 +93,7 @@ export function makeWorld(prefix, { service, baseURL, realpath = true, project =
   const directories = [join(home, '.bravebot'), profile, ...(project ? [projectDir] : []), ...dirs.map((dir) => join(root, dir))]
   for (const path of directories) mkdirSync(path, { recursive: true })
   writeFileSync(join(home, '.bravebot/settings.json'), JSON.stringify({
-    provider: { local: { options: { baseURL: baseURL ?? `http://127.0.0.1:${service.address().port}/v1` }, models: { test: {} } } },
+    provider: { local: { options: { baseURL: baseURL ?? `http://127.0.0.1:${service.address().port}/v1`, ...(apiKey === undefined ? {} : { apiKey }) }, models: { test: {} } } },
     model: 'local/test',
     ...settings,
   }))

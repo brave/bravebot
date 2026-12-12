@@ -40,6 +40,7 @@ import {
   showSessions,
   trustQuestion,
   untilIn,
+  untilWithin,
 } from './drive-support.mjs'
 
 // A page that records what it was asked, in order, and answers every wait and click with the
@@ -393,6 +394,54 @@ test('until succeeds on the last check it allows', async () => {
   let checks = 0
   await untilIn(page, 400)(async () => ++checks === 400, 'never')
   assert.equal(checks, 400)
+})
+
+// A clock the test moves by hand: each sleep records its length and moves the time on by `step`.
+function fakeClock(step = 50) {
+  const clock = { time: 0, sleeps: [] }
+  clock.now = () => clock.time
+  clock.sleep = async (ms) => { clock.sleeps.push(ms); clock.time += step }
+  return clock
+}
+
+test('untilWithin checks at once and does not wait when the check is already true', async () => {
+  const clock = fakeClock()
+  let checks = 0
+  await untilWithin([], 20000, clock)(async () => { checks++; return true }, 'never')
+  assert.equal(checks, 1)
+  assert.deepEqual(clock.sleeps, [])
+})
+
+test('untilWithin waits 50 ms between checks and returns on the first true one', async () => {
+  const clock = fakeClock()
+  let checks = 0
+  await untilWithin([], 20000, clock)(async () => ++checks === 3, 'never')
+  assert.equal(checks, 3)
+  assert.deepEqual(clock.sleeps, [50, 50])
+})
+
+test('untilWithin fails with the label and the fixture errors once the time is up', async () => {
+  const clock = fakeClock()
+  const failures = ['Error: Fixture assertion failed: x']
+  await assert.rejects(
+    untilWithin(failures, 20000, clock)(async () => false, 'the turn ends', 120),
+    { message: 'the turn ends timed out; fixture errors: Error: Fixture assertion failed: x' },
+  )
+  assert.equal(clock.time, 150)
+  failures.push('Error: later')
+  await assert.rejects(untilWithin(failures, 20000, clock)(async () => false, 'again', 0), /again timed out; fixture errors: Error: Fixture assertion failed: x,Error: later/)
+})
+
+test('untilWithin gives up after 20 seconds of elapsed time unless the helper or the call says otherwise', async () => {
+  let clock = fakeClock(1000)
+  await assert.rejects(untilWithin([], undefined, clock)(async () => false, 'default'), /default timed out/)
+  assert.equal(clock.time, 20000)
+  clock = fakeClock(100)
+  await assert.rejects(untilWithin([], 500, clock)(async () => false, 'helper'), /helper timed out/)
+  assert.equal(clock.time, 500)
+  clock = fakeClock(100)
+  await assert.rejects(untilWithin([], 500, clock)(async () => false, 'call', 200), /call timed out/)
+  assert.equal(clock.time, 200)
 })
 
 // A page and a CDP session that record every call in one list, in order, so the order of a drag

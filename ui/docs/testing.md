@@ -322,7 +322,10 @@ run when the profile has no session, clicks the first one and answers its trust 
 The drivers that hold a model reply while they act (`drive-aside`, `drive-aside-staged` and
 `drive-manifest`) take `heldTurns()` from it, which returns `{ hold, release, waiting }`, and poll with
 `untilIn(page, tries)`, which returns `until(check, what, tries)`: a check every 50 ms, failing with
-`what` after `tries` checks (200 unless the driver passes its own).
+`what` after `tries` checks (200 unless the driver passes its own). `drive-background` and `drive-compact`
+wait on elapsed time instead, with `untilWithin(failures, ms)`, which returns `until(check, label, ms)`: a check
+now and every 50 ms, failing after `ms` (20000 unless the driver passes its own) with `label timed out; fixture
+errors: ...`, naming the errors the driver's model service recorded in `failures`.
 
 It exports the file drop and paste steps the drop, paste, `/btw` and `/manifest` drivers share:
 `dragFiles(page, files, { selector, drop })` drives a trusted drag of files over the composer's text
@@ -377,15 +380,15 @@ profile, it prints the failed check, closes the app and exits non-zero before it
 
 These pass `--user-data-dir` with a temporary profile, so the app's own state is isolated:
 
-`drive-about`, `drive-agent-settings`, `drive-agents`, `drive-at-mentions`, `drive-background-sessions`, `drive-bot-history`, `drive-bot-memory`,
-`drive-bot-summon`, `drive-bot-turn`, `drive-bots`, `drive-close-chat`, `drive-connectors`,
+`drive-about`, `drive-agent-settings`, `drive-agents`, `drive-at-mentions`, `drive-background`, `drive-background-sessions`, `drive-bot-history`, `drive-bot-memory`,
+`drive-bot-summon`, `drive-bot-turn`, `drive-bots`, `drive-close-chat`, `drive-compact`, `drive-connectors`,
 `drive-conversation-workflow`, `drive-exposure`, `drive-fetch`, `drive-language`, `drive-language-server`,
 `drive-manual-walkthrough`, `drive-mcp`, `drive-menu`, `drive-models`, `drive-models-live`, `drive-note-changelog-awake`,
 `drive-permission-mode`, `drive-plugins`, `drive-remembered-trust`, `drive-rewind`, `drive-rule-check`, `drive-rules`, `drive-sandbox-mode`,
 `drive-secure-files`, `drive-session-list`, `drive-spend-limit`, `drive-shown`, `drive-turn-details`,
 `drive-ux-acceptance`, `drive-vetting`, `drive-visual`, `drive-window-lifecycle` and `drive-perf`.
 
-`drive-at-mentions`, `drive-connectors`, `drive-drop`, `drive-exposure`, `drive-fetch`,
+`drive-at-mentions`, `drive-background`, `drive-compact`, `drive-connectors`, `drive-drop`, `drive-exposure`, `drive-fetch`,
 `drive-language-server`, `drive-manual-walkthrough`, `drive-mcp`, `drive-menu`, `drive-note-changelog-awake`, `drive-paste`,
 `drive-permission-mode`, `drive-plugins`, `drive-remembered-trust`, `drive-rewind`, `drive-rule-check`, `drive-rules`, `drive-sandbox-mode`, `drive-spend-limit` and `drive-vetting`
 launch through `scripts/drive-world.mjs`, whose `launchWorld` always passes `--user-data-dir`, with
@@ -393,6 +396,8 @@ the temporary profile its caller made. `drive-manual-walkthrough`, `drive-note-c
 `drive-rewind` and `drive-vetting` keep their own fixtures and take from it the launch, the
 inherited variables and, for `drive-vetting`, the project opening. The others also take their
 temporary root, `HOME` and settings file from it, and their stub model service where they have one.
+`drive-background` and `drive-compact` take their temporary root, `HOME`, environment and settings file from
+`makeWorld`, and pass their service's fake token as its `apiKey` so the provider holds it beside the URL.
 
 The flag isolates only the app's own state. Some of these replace the bridge with IPC fixtures, so
 they need no credentials and make no requests. Those that launch through `drive-world.mjs` run the

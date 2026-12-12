@@ -8,6 +8,7 @@
 // `playwright-core` is loaded when a launch happens, so the helpers that only take a page can be
 // tested without a browser driver installed.
 import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
 
 /** The directory the drivers write their screenshots to. */
 export const SHOTS_DIR = '/tmp/bravebot-ui'
@@ -159,6 +160,23 @@ export function untilIn(page, defaultTries = 200) {
       await page.waitForTimeout(50)
     }
     assert.fail(what)
+  }
+}
+
+/**
+ * A polling wait with an elapsed-time deadline: `until(check, label)` runs `check` now and then
+ * every 50 ms, returns when it is truthy, and fails with `label timed out; fixture errors: ...`
+ * once `ms` have passed, which is `defaultMs` unless the call gives its own. `failures` is the
+ * driver's list of fixture errors, read when the wait fails. `now` and `sleep` stand in for the
+ * clock in tests.
+ */
+export function untilWithin(failures, defaultMs = 20000, { now = Date.now, sleep = delay } = {}) {
+  return async (check, label, ms = defaultMs) => {
+    const deadline = now() + ms
+    while (!await check()) {
+      assert(now() < deadline, `${label} timed out; fixture errors: ${failures}`)
+      await sleep(50)
+    }
   }
 }
 

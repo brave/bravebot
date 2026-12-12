@@ -9,21 +9,16 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
-import { inheritedEnv, launchWorld, listening } from './drive-world.mjs'
-import { COMPOSER_NAME, approveTrust, trustQuestion } from './drive-support.mjs'
+import { launchWorld, listening, makeWorld } from './drive-world.mjs'
+import { COMPOSER_NAME, approveTrust, trustQuestion, untilWithin } from './drive-support.mjs'
 
 const bravebot = resolve('..', 'target', 'debug', 'bravebot')
 assert.ok(existsSync(bravebot), `build the bravebot program first: ${bravebot}`)
 const shots = process.env.BACKGROUND_SHOTS ?? join(tmpdir(), 'bravebot-background')
 mkdirSync(shots, { recursive: true })
-const root = mkdtempSync(join(tmpdir(), 'bravebot-background-'))
-const home = join(root, 'home'), project = join(root, 'project'), profile = join(root, 'profile')
-for (const path of [join(home, '.bravebot'), project, profile]) mkdirSync(path, { recursive: true })
-writeFileSync(join(project, 'README.md'), '# Background\n')
 const token = 'background-only-fake-token'
 const failures = []
 let app, page, id = null
@@ -36,13 +31,10 @@ const server = createServer(async (req, res) => {
   } catch (error) { failures.push(String(error)); res.writeHead(500); res.end('Fixture assertion failed') }
 })
 await listening(server)
-writeFileSync(join(home, '.bravebot/settings.json'), JSON.stringify({ provider: { local: { options: { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: token }, models: { test: {} } } }, model: 'local/test' }))
-const env = Object.assign(inheritedEnv(), { HOME: home, XDG_CONFIG_HOME: join(home, '.config'), NO_PROXY: '127.0.0.1,localhost' })
+const { root, project, profile, env } = makeWorld('bravebot-background-', { service: server, apiKey: token })
+writeFileSync(join(project, 'README.md'), '# Background\n')
 const cli = (...args) => execFileSync(bravebot, args, { env, encoding: 'utf8', timeout: 20000 })
-async function until(predicate, label, ms = 20000) {
-  const deadline = Date.now() + ms
-  while (!await predicate()) { assert(Date.now() < deadline, `${label} timed out; fixture errors: ${failures}`); await delay(50) }
-}
+const until = untilWithin(failures)
 
 try {
   const world = await launchWorld({ profile, env, linuxArgs: ['--disable-gpu'], timeout: 15000, viewport: { width: 1350, height: 900 } })
