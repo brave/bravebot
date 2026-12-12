@@ -216,6 +216,14 @@ a session starts, as a link `session/new` cannot carry is refused ([ACP-2](#ACP-
 opening a session with some of the list silently missing. The list comes only from what the
 editor sent; nothing in the checkout is read to make it or to add to it.
 
+A `cwd` that starts with two separators, each `\` or `/`, is a network path on Windows
+([DROP-10](dropping.md#DROP-10)), and asking the file system whether it is a directory connects to
+the host it names. It is refused with invalid parameters from its text, on every host, before the
+request is forwarded and again before the bridge calls `is_dir`, so no session starts and nothing
+is asked of the host.
+
+`verified-by: bravebot_ui_bridge::acp::a_cwd_that_spells_a_network_path_is_refused_before_the_bridge_is_asked`
+`verified-by: bravebot_ui_bridge::bridge::session_new_refuses_a_network_path_without_asking_the_file_system`
 `verified-by: bravebot_ui_bridge::acp::the_agent_advertises_what_it_carries_and_nothing_more`
 `verified-by: bravebot_ui_bridge::acp::additional_directories_are_opened_like_add_dir`
 `verified-by: bravebot_ui_bridge::acp::additional_directories_refuses_an_entry_it_cannot_open`
