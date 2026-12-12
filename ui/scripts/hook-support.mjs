@@ -28,7 +28,8 @@ const hooked = {
         export const useRef = (initial) => hooks().useRef(initial)
         export const useMemo = (make, deps) => hooks().useMemo(make, deps)
         export const useCallback = (fn, deps) => hooks().useCallback(fn, deps)
-        export const useEffect = (fn, deps) => hooks().useEffect(fn, deps)`,
+        export const useEffect = (fn, deps) => hooks().useEffect(fn, deps)
+        export const useLayoutEffect = (fn, deps) => hooks().useEffect(fn, deps)`,
     }))
   },
 }

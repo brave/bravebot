@@ -843,7 +843,7 @@ export function Transcript({
       <Icon name="warning-circle-filled" slot="icon" />
       <span slot="title">Something went wrong</span>
       <span className="problem-text">{problem}</span>
-      <Button slot="content-after" kind="plain-faint" fab aria-label="Dismiss" onClick={() => setDismissed(problem)}>
+      <Button slot="content-after" kind="plain-faint" fab aria-label="Dismiss" data-test="problem-dismiss" onClick={() => setDismissed(problem)}>
         <Icon name="close" />
       </Button>
     </Alert>
