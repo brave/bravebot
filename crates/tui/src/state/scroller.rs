@@ -192,6 +192,9 @@ pub enum Footer {
     CancelShell,
     /// The key that pastes the picture the clipboard holds.
     Paste,
+    /// The row above the box that says a session whose turn has ended is still active: a click
+    /// runs `/status`, which lists what is going on.
+    Standing,
 }
 
 /// Which panel a [`Popup`] is.
