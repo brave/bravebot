@@ -5,16 +5,21 @@
 //! stops routing from one turn leaking into the next as untrusted content accumulates.
 
 use bravebot_agent::report::{Activity, Landing, Phase, Printed, Reported, Returned, Shown};
+use bravebot_core::trust::TrustStore;
 use bravebot_agent::standing_definition::Addressed;
 use bravebot_agent::watch;
 use bravebot_aichat::protocol::Effort;
 use bravebot_i18n::t;
 use bravebot_session::audit::TrailLine;
 use bravebot_session::sessions::{Aside, RewindPoint};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 mod accounts;
 mod attachments;
+mod bots;
+pub use bots::{ConversationAt, spelling_a_bot_records};
 mod completion;
 mod editing;
 mod entry;
@@ -35,7 +40,7 @@ mod targets;
 mod vi;
 mod watching;
 
-use attachments::{previews_restaged, put_back_to_names, put_back_to_words};
+use attachments::{put_back_to_names, put_back_to_words};
 use editing::Kill;
 use entry::JOB_ROW_LINES;
 pub use names::NamesFrom;
@@ -702,6 +707,26 @@ pub struct Session {
     /// runs applies to what it starts after that (SANDBOX-22). Moved only with `sandbox`, by
     /// [`Session::set_sandbox_mode`] and [`Session::with_sandbox`].
     live_sandbox: bravebot_agent::LiveSandbox,
+    interface_layout: crate::layout::Layout,
+    bots: crate::bots_pane::State,
+    without_a_session: bool,
+    /// The bot this session was started as, when it was. Absent for every other session, including
+    /// a fork of a bot's conversation.
+    bot: Option<String>,
+    /// The map the open session holds, so the memory view can ask the standing the run asks.
+    /// Absent when no session is open.
+    memory_map: Option<TrustStore>,
+    /// A bot the panes asked to open, taken by the loop that owns the phase.
+    bot_open: Option<crate::state::bots::BotOpen>,
+    /// Archiving the bot this session is ends it and returns to the list.
+    return_to_the_list: bool,
+    /// Folders a typed `/cd` confirmed in this run. Shared across the sessions of the run.
+    confirmed_cd: Rc<RefCell<Vec<std::path::PathBuf>>>,
+    /// The workspace from before this session moved into a bot's folder. A later `/cd` is not this.
+    before_the_bot: Option<bravebot_agent::Workspace>,
+    /// The model the bot's definition last put in force. Cleared when that model leaves, so a later
+    /// pick is left alone.
+    model_from_the_definition: Option<String>,
     /// The MCP servers this session started, which is what makes the confinement above one it is
     /// using rather than one it has on offer.
     pub servers: Servers,
@@ -1532,6 +1557,16 @@ impl Session {
             laid: Laid::default(),
             confinement: confinement.into(),
             sockets_with_a_path_reachable: false,
+            interface_layout: crate::layout::Layout::default(),
+            bots: crate::bots_pane::State::default(),
+            without_a_session: false,
+            bot: None,
+            memory_map: None,
+            bot_open: None,
+            return_to_the_list: false,
+            confirmed_cd: Rc::new(RefCell::new(Vec::new())),
+            before_the_bot: None,
+            model_from_the_definition: None,
             servers: Servers::default(),
             language_servers: bravebot_agent::lsp::Roster::default(),
             kept_jobs: None,
@@ -3084,18 +3119,7 @@ impl Session {
             .shown_exactly(&prompt)
             .unwrap_or_else(|| self.folded(&prompt));
         self.set_input(returning);
-        // The pictures come back with the words. A line that returned without them would return
-        // carrying markers that name nothing, and the user has no way to tell.
-        // The thumbnails were cleared when the line was sent, so they are made again from the
-        // staged pictures, or the line would name pictures it draws nothing for.
-        let restaged = previews_restaged(&self.sent_pasted, &self.sent);
-        self.previews.extend(restaged);
-        // A stashed draft can still name attachments staged while this turn ran.
-        self.attached.append(&mut self.sent);
-        self.pasted.append(&mut self.sent_pasted);
-        // Discarded rather than kept: the prompt is going back into the box as though it had never
-        // been sent, so a plan for a turn that is being un-sent has nothing to describe.
-        self.forget_todos();
+        self.return_what_the_turn_took();
         true
     }
 
@@ -3594,6 +3618,14 @@ impl Session {
         self.status == Status::Working && self.turn_in_flight
     }
 
+    /// Marks a turn in flight so a test can open the form while one runs.
+    ///
+    /// The form tests are a separate binary, which links this library built without `cfg(test)`.
+    pub fn pretend_a_turn_is_running(&mut self) {
+        self.status = Status::Working;
+        self.turn_in_flight = true;
+    }
+
     /// The oldest loop repeating a prompt, where one is running: the only one in a session that
     /// holds one, and some loop at all exactly when any is live.
     pub fn looping(&self) -> Option<&crate::loops::Running> {
@@ -3920,7 +3952,8 @@ impl Session {
 
     /// Work every turn of this session under `definition`, from the first one on.
     ///
-    /// Only for the caller that read it off the command line, before the first turn (ADDRESS-3).
+    /// For the caller that read the name off the command line, and for `address_the_row`, which the
+    /// bots layout calls with the row's definition (ADDRESS-3). Neither is a turn.
     /// Nothing clears it. A session started under a definition keeps it until the session ends, and
     /// a person who wants the planner back starts a new session.
     ///
@@ -4681,6 +4714,10 @@ impl Session {
     }
 
     pub fn note(&mut self, message: impl Into<String>) {
+        if self.without_a_session {
+            self.bots.say(message.into());
+            return;
+        }
         self.transcript.push(Entry::system(message));
     }
 

@@ -51,9 +51,52 @@ test('offering a folder does not make it one a bot may be pinned to', () => {
 
 test('the request handler makes a bot home again for session.new and session.open, before forwarding them', () => {
   const index = readFileSync('src/main/index.ts', 'utf8')
-  const remake = /if \(method === 'session\.new' \|\| method === 'session\.open'\) \{\s*const directory[^\n]*\n\s*const owner = \(await bots\(\)\)\.find\(\(each\) => each\.home === directory\)\s*if \(owner && !ensureHome\(owner\)\)/.exec(index)
-  assert.ok(remake, 'a saved conversation reopened in a deleted home has the folder back before it opens')
-  assert.ok(index.indexOf('bridge.request(method', remake.index) > remake.index, 'and the folder is made before the request is forwarded')
+  const home = readFileSync('src/main/session-home.ts', 'utf8')
+  const handler = index.slice(index.indexOf("ipcMain.handle('bravebot:request'"), index.indexOf("ipcMain.handle('bravebot:export'"))
+  const call = handler.indexOf('forwardPreparedSession(method, params')
+  assert.ok(call > 0, 'a saved conversation reopened in a deleted home has the folder back before it opens')
+  assert.match(handler.slice(0, call), /method === 'session\.new' \|\| method === 'session\.open'/)
+  assert.ok(call < handler.indexOf('bridge.request'), 'and nothing in the handler forwards a session before that call')
+  const prepare = home.indexOf('ensureBotHome')
+  const forward = home.indexOf('services.request')
+  assert.ok(prepare > 0 && forward > prepare, 'and the folder is made before the request is forwarded')
+})
+
+test('session.new and session.open are not sent when the bot home cannot be made', async () => {
+  const source = buildSync({
+    stdin: { contents: "export { forwardPreparedSession } from './src/main/session-home'\n", resolveDir: process.cwd(), loader: 'ts' },
+    bundle: true, write: false, platform: 'node', format: 'cjs', external: ['electron'],
+  }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  const { forwardPreparedSession } = module.exports
+  const bots = async () => [{ slug: 'ada', name: 'Ada', home: '/homes/ada' }]
+  for (const method of ['session.new', 'session.open']) {
+    const sent = []
+    const answer = await forwardPreparedSession(method, { directory: '/homes/ada' }, {
+      bots,
+      ensureBotHome: async () => false,
+      request: async (next, params) => { sent.push([next, params]); return { session: 'made' } },
+    })
+    assert.equal(answer.error?.code, 'bad_request')
+    assert.match(answer.error.message, /could not make the folder for Ada/)
+    assert.deepEqual(sent, [], method)
+  }
+  const sent = []
+  const made = await forwardPreparedSession('session.open', { directory: '/homes/ada' }, {
+    bots,
+    ensureBotHome: async () => true,
+    request: async (next, params) => { sent.push([next, params]); return { session: 'made' } },
+  })
+  assert.deepEqual(sent, [['session.open', { directory: '/homes/ada' }]])
+  assert.equal(made.ok.session, 'made')
+  const project = []
+  await forwardPreparedSession('session.new', { directory: '/work/project' }, {
+    bots,
+    ensureBotHome: async () => false,
+    request: async (next, params) => { project.push(next); return {} },
+  })
+  assert.deepEqual(project, ['session.new'])
 })
 
 const GATE_ARGUMENT = '(params as { directory?: unknown } | null)?.directory'

@@ -50,7 +50,7 @@ struct Request {
     ignore: Option<String>,
 }
 
-fn invalid(message: &str) -> io::Error {
+pub(crate) fn invalid(message: &str) -> io::Error {
     io::Error::other(message)
 }
 
@@ -123,7 +123,7 @@ fn attachable_at(parent: &File, leaf: &str) -> io::Result<()> {
 }
 
 /// The largest file this helper will compare, replace, or judge the contents of.
-const TEXT_MAX: usize = 65536;
+pub const TEXT_MAX: usize = 65536;
 
 /// The one directory inside a checkout that belongs to the front end.
 const HOME: &str = ".bravebot-ui";
@@ -300,18 +300,46 @@ fn handle(request: Request) -> io::Result<Value> {
         }
         "replace" => {
             // This channel writes only bot memory, never an arbitrary project file.
-            saved_memory_leaf(&request.path)?;
             let text = request.text.ok_or_else(|| invalid("Missing memory"))?;
-            if text.len() > TEXT_MAX || text.contains('\0') {
-                return Err(invalid("Memory must be text under 64 KB"));
-            }
-            let (parent, leaf) = parent_directory(&request.root, &request.path, true)?;
-            let previous = replace_at(&parent, &leaf, &text, request.expected.as_deref())?;
+            let previous = replace_memory(
+                &request.root,
+                &request.path,
+                &text,
+                request.expected.as_deref(),
+            )?;
             Ok(json!({"previous": previous}))
         }
         _ => Err(invalid("Unknown file operation")),
     }
 }
+/// Replace a bot memory the way the `replace` operation does.
+///
+/// The size, the null and the check that the file is still the text the person started from are
+/// decided here. The graphical front end reaches this through the `replace` operation, and the
+/// terminal calls this function (BOT-13).
+pub fn replace_memory(
+    root: &str,
+    path: &str,
+    text: &str,
+    expected: Option<&str>,
+) -> io::Result<Option<String>> {
+    saved_memory_leaf(path)?;
+    if text.len() > TEXT_MAX || text.contains('\0') {
+        return Err(invalid("Memory must be text under 64 KB"));
+    }
+    let (parent, leaf) = parent_directory(root, path, true)?;
+    replace_at(&parent, &leaf, text, expected)
+}
+
+/// Read a file under `root` the way the `read` operation does.
+///
+/// The bytes come back to a caller that draws them. Nothing here reaches a turn.
+pub fn read_text(root: &str, path: &str, limit: usize) -> io::Result<(String, bool)> {
+    let (parent, leaf) = parent_directory(root, path, false)?;
+    read_at(&parent, &leaf, limit)
+}
+
+#[cfg(feature = "binary")]
 fn main() {
     let result = (|| {
         let mut input = String::new();

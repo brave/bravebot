@@ -76495,6 +76495,10 @@ fn a_place_a_finished_delegate_returned_is_taken_by_the_next_one_the_turn_starts
     )
     .expect("turn runs");
 
+    assert!(
+        held.load(Ordering::SeqCst),
+        "the first delegate had ended before the planner was asked again"
+    );
     for number in ["d1", "d2"] {
         assert!(
             reporter

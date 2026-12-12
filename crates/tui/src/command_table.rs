@@ -263,6 +263,8 @@ pub(crate) const DIFF_COMMAND: &str = "/diff";
 /// Carried out by the driver from the plan the session holds and starts no turn (CMD-28).
 pub(crate) const TODOS_COMMAND: &str = "/todos";
 
+pub(crate) const LAYOUT_COMMAND: &str = "/layout";
+
 /// The line that turns holding off system sleep on or off.
 pub(crate) const CAFFEINATE_COMMAND: &str = "/caffeinate";
 
@@ -414,6 +416,14 @@ impl Command {
             EFFORT_COMMAND => format!("[{}]", effort_first_words().join(" | ")),
             SANDBOX_COMMAND => format!("[{}]", sandbox_words().join(" | ")),
             LIMIT_COMMAND => format!("[<n>[k|m] | <n> credits | {LIMIT_OFF}]"),
+            LAYOUT_COMMAND => format!(
+                "[{}]",
+                crate::layout::Layout::ALL
+                    .iter()
+                    .map(|layout| layout.name())
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            ),
             REVIEW_COMMAND => {
                 use crate::review_command::{COMMIT, PULL_REQUEST, SINCE, STAGED};
                 format!("[{STAGED} | {SINCE} <ref> | {COMMIT} <ref> | {PULL_REQUEST} <n>] [focus]")
@@ -796,6 +806,12 @@ pub fn commands() -> Vec<Command> {
             mid_turn: MidTurn::Runs,
         },
         Command {
+            name: LAYOUT_COMMAND,
+            argument: "<name>",
+            description: t!(command_layout),
+            mid_turn: MidTurn::Runs,
+        },
+        Command {
             name: CAFFEINATE_COMMAND,
             argument: "",
             description: t!(command_caffeinate),
@@ -1080,6 +1096,13 @@ pub(crate) fn enter_takes_the_row(line: &str, offered: &Command) -> bool {
         && line != MODEL_COMMAND
         && line != MODEL_PROJECT_LINE
         && line != MODEL_SESSION_LINE
+}
+
+pub(crate) fn completions_without_a_session(line: &str) -> Vec<Command> {
+    completions(line)
+        .into_iter()
+        .filter(|command| matches!(command.name, LAYOUT_COMMAND | EXIT_COMMAND))
+        .collect()
 }
 
 /// The line `/effort `, `/sandbox ` or `/mode ` plus the start of one of its words becomes, or
