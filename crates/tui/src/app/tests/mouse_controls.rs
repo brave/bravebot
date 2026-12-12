@@ -1099,6 +1099,107 @@ fn a_click_on_a_panel_row_leaves_a_line_being_typed_in_the_box() {
     }
 }
 
+/// A session whose turn ended with a job still running, drawn so the row that says it is still active
+/// is in the record, and the cell of that row.
+fn with_the_still_active_row_drawn() -> (Session, (u16, u16)) {
+    let mut session = super::hints::with_a_job_running_after_the_turn();
+    let buffer = drawn(&mut session);
+    let cell = find_cell(&buffer, "still active");
+    (session, cell)
+}
+
+/// MOUSE-29: a click on the row that says the session is still active stands for `/status`. A turn
+/// that began after the frame was drawn leaves the row in the record, and the click is carried out
+/// as the line typed is: at once and said under the turn, with nothing queued and the box as it was.
+/// The regression it rejects is a click the loop drops once a turn runs, and one that queues a
+/// command which runs mid-turn.
+#[test]
+fn a_click_on_the_still_active_row_does_what_status_typed_does_while_a_turn_runs() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    the_profiles_state_directory();
+    let begin_a_turn = |session: &mut Session| {
+        // A session keeps its jobs between turns (RUN-15), so the job is still going in the next one.
+        session.keep_jobs_between_turns();
+        session.type_char('b');
+        let sent = session.submit();
+        assert!(sent.is_some(), "the prompt is not sent");
+        assert!(session.a_turn_is_running());
+    };
+    let (mut clicked, (row, column)) = with_the_still_active_row_drawn();
+    begin_a_turn(&mut clicked);
+    let mut typed = super::hints::with_a_job_running_after_the_turn();
+    begin_a_turn(&mut typed);
+    assert!(
+        clicked.target_at(row, column).is_some(),
+        "the row stopped being a target while a turn runs"
+    );
+
+    beside_a_turn(|beside| clicked_during_a_turn(&mut clicked, row, column + 1, beside));
+    beside_a_turn(|beside| {
+        typed_during_a_turn(&mut typed, STATUS_COMMAND, key(KeyCode::Enter), beside);
+    });
+
+    let said = said_under_the_turn(&clicked).join("\n");
+    assert!(said.contains(t!(status_session_id)), "no report: {said}");
+    assert!(
+        said.contains(t!(status_held_by_the_turn)),
+        "the rules were not said to be the turn's: {said}"
+    );
+    assert_eq!(
+        said_under_the_turn(&clicked).len(),
+        said_under_the_turn(&typed).len(),
+        "what was said under the turn"
+    );
+    assert_eq!(
+        said_in_the_transcript(&clicked).len(),
+        said_in_the_transcript(&typed).len(),
+        "the transcript"
+    );
+    assert!(clicked.queued.is_empty(), "/status waited");
+    assert_eq!(waiting_prompts(&clicked), waiting_prompts(&typed));
+    assert_eq!(clicked.input(), typed.input(), "the box");
+}
+
+/// MOUSE-29 and MOUSE-50: while a command the person typed runs, the row that says the session is
+/// still active is no target, though the frame before the command began recorded it, since nothing
+/// can carry `/status` out and no line typed is read. The click does not queue the command, say
+/// anything, or run it when the command ends. The regression it rejects is a row that stays a target
+/// because it was recorded, which queues `/status` behind a command.
+#[test]
+fn a_click_on_the_still_active_row_while_a_command_runs_is_no_click_on_it() {
+    let (mut session, (row, column)) = with_the_still_active_row_drawn();
+    assert!(
+        session.target_at(row, column).is_some(),
+        "the row is no target at rest"
+    );
+    session.begin_command();
+    assert!(
+        session.target_at(row, column).is_none(),
+        "the row is a target while a command runs"
+    );
+    let said = said_in_the_transcript(&session);
+
+    let left = clicked_while_a_command_runs(&mut session, row, column + 1);
+
+    assert!(
+        !left.contains(&Action::Status),
+        "the click asked for the list: {left:?}"
+    );
+    assert!(
+        waiting_prompts(&session).is_empty(),
+        "/status was queued behind the command"
+    );
+    assert_eq!(said_in_the_transcript(&session), said, "something was said");
+
+    session.finish_command();
+    assert!(
+        queued_next(&mut session).is_none(),
+        "a line waited for the command to end"
+    );
+}
+
 /// MOUSE-29: a click on a panel row over a picker that is open is on the picker, which is drawn
 /// over the frame and takes every key, so it asks for nothing and the picker stays. The
 /// regression it rejects is the click reaching the row under the popup.

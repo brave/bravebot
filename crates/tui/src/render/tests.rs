@@ -7135,7 +7135,7 @@ fn each_kind_of_thing_still_active_is_named_in_the_row() {
     let mut session = a_session_whose_turn_has_ended();
     job_event(&mut session, started("job:1"));
     let (row, _) = the_still_active_row(&session, 120).expect("a job is running");
-    assert!(row.contains("1 in the background"), "{row}");
+    assert!(row.contains("1 background job running"), "{row}");
     assert!(
         !row.contains("looping") && !row.contains("watching"),
         "{row}"
@@ -7146,7 +7146,7 @@ fn each_kind_of_thing_still_active_is_named_in_the_row() {
     let (row, _) = the_still_active_row(&session, 120).expect("a watch is armed");
     assert!(row.contains("watching 1 file"), "{row}");
     assert!(
-        !row.contains("looping") && !row.contains("in the background"),
+        !row.contains("looping") && !row.contains("background job"),
         "{row}"
     );
     assert!(
@@ -7172,7 +7172,7 @@ fn each_kind_of_thing_still_active_is_named_in_the_row() {
     job_event(&mut session, started("job:1"));
     let (row, _) = the_still_active_row(&session, 120).expect("both are going on");
     assert!(
-        row.contains("watching 1 file") && row.contains("1 in the background"),
+        row.contains("watching 1 file") && row.contains("1 background job running"),
         "{row}"
     );
 }
@@ -7252,16 +7252,16 @@ fn a_narrow_terminal_gives_up_the_pointer_then_the_parts_whole() {
     let (wide, _) = the_still_active_row(&session, 120).expect("room for all of it");
     assert!(wide.contains(&pointer), "{wide}");
 
-    let (row, _) = the_still_active_row(&session, 70).expect("room for the parts");
+    let (row, _) = the_still_active_row(&session, 80).expect("room for the parts");
     assert!(!row.contains(&pointer), "{row}");
     assert!(
-        row.contains("looping, next in") && row.contains("1 in the background"),
+        row.contains("looping, next in") && row.contains("1 background job running"),
         "{row}"
     );
 
     let (row, _) = the_still_active_row(&session, 50).expect("room for one part");
     assert!(row.contains("looping, next in"), "{row}");
-    assert!(!row.contains("in the background"), "{row}");
+    assert!(!row.contains("background job"), "{row}");
     assert!(!row.contains('…'), "a part was cut at the edge: {row}");
 
     let (row, _) = the_still_active_row(&session, 20).expect("room for the label");
