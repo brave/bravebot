@@ -3340,16 +3340,7 @@ function Card({
           {/* What the model wrote, argument by argument, as JSON. The call sends exactly this. */}
           {request.arguments.length > 0 ? (
             <dl className="mcp-arguments" data-deciding="all">
-              {request.arguments.map((argument) => (
-                <div key={argument.name}>
-                  <dt>
-                    <code>{argument.name}</code>
-                  </dt>
-                  <dd>
-                    <pre className="mcp-argument">{argument.value}</pre>
-                  </dd>
-                </div>
-              ))}
+              <ArgumentRows list={request.arguments} />
             </dl>
           ) : (
             <p className="permission-scope" data-deciding="all">No arguments.</p>
@@ -3371,16 +3362,7 @@ function Card({
               </p>
               {request.also.map((later, at) => (
                 <dl className="mcp-arguments" key={at}>
-                  {later.map((argument) => (
-                    <div key={argument.name}>
-                      <dt>
-                        <code>{argument.name}</code>
-                      </dt>
-                      <dd>
-                        <pre className="mcp-argument">{argument.value}</pre>
-                      </dd>
-                    </div>
-                  ))}
+                  <ArgumentRows list={later} />
                 </dl>
               ))}
             </div>
@@ -3626,6 +3608,25 @@ const INTENT_WORD: Record<import('../../shared/protocol').Intent, string> = { cr
 /** How much of a tool's target a line shows before it cuts from the middle. */
 const TARGET_WIDTH = 72
 const WHY_WIDTH = 80
+
+/**
+ * The name and value rows of an MCP call's arguments, in the order supplied, each as text. The
+ * caller draws the `<dl>` around them and marks it, so every call is drawn the same way.
+ */
+function ArgumentRows({ list }: { list: ReadonlyArray<{ name: string; value: string }> }): React.JSX.Element {
+  return <>
+    {list.map((argument) => (
+      <div key={argument.name}>
+        <dt>
+          <code>{argument.name}</code>
+        </dt>
+        <dd>
+          <pre className="mcp-argument">{argument.value}</pre>
+        </dd>
+      </div>
+    ))}
+  </>
+}
 
 /**
  * The head every decision card shares: what kind of question it is, what it is about, how big it
