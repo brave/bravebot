@@ -12,7 +12,8 @@ import net from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { bridge, inheritedEnv, launchArgs, launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
+import { fileURLToPath } from 'node:url'
+import { attachHostWindow, bridge, inheritedEnv, launchArgs, launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
 
 const post = (service, body) =>
   fetch(`http://127.0.0.1:${service.address().port}/v1/chat/completions`, { method: 'POST', body: JSON.stringify(body) })
@@ -406,6 +407,127 @@ test('openProject declines the trust question when told not to trust, and approv
     ['click', question, ['role', 'button', { name: "Don't trust", exact: true }]],
     ['waitFor', question, { state: 'hidden' }],
   ])
+})
+
+// A browser over the debugging port, holding `contexts` of pages. A page records its listeners and
+// its default wait. `attempts` are what each connection attempt does: an Error is thrown, anything
+// else is the browser's contexts.
+function hostBrowserDouble(attempts) {
+  const connected = []
+  const closed = []
+  let tried = 0
+  const chromium = {
+    connectOverCDP: async (url) => {
+      connected.push(url)
+      const attempt = attempts[Math.min(tried++, attempts.length - 1)]
+      if (attempt instanceof Error) throw attempt
+      return { contexts: () => attempt, close: async () => closed.push(url) }
+    },
+  }
+  return { chromium, connected, closed }
+}
+
+function hostPageDouble(url) {
+  const listeners = {}
+  const calls = []
+  return {
+    url: () => url,
+    setDefaultTimeout: (ms) => calls.push(['setDefaultTimeout', ms]),
+    on: (event, handler) => { listeners[event] = handler },
+    listeners,
+    calls,
+  }
+}
+
+// A clock that moves only when the helper sleeps, and the sleeps it asked for.
+function fakeClock() {
+  const clock = { at: 0, slept: [] }
+  clock.now = () => clock.at
+  clock.sleep = async (ms) => { clock.slept.push(ms); clock.at += ms }
+  return clock
+}
+
+test('attachHostWindow polls every 300 ms for the window and returns the page and the connection it was found on', async () => {
+  const prototypePage = hostPageDouble('file:///app/prototype.html')
+  const clock = fakeClock()
+  let looks = 0
+  const contexts = [{ pages: () => (++looks < 4 ? [] : [prototypePage]) }]
+  const { chromium, connected } = hostBrowserDouble([contexts])
+  const found = await attachHostWindow({ port: 9333, said: () => '', errors: [], chromium, now: clock.now, sleep: clock.sleep })
+  assert.equal(found.page, prototypePage)
+  assert.equal(found.browser.contexts(), contexts)
+  assert.deepEqual(clock.slept, [300, 300, 300])
+  assert.deepEqual(connected, ['http://127.0.0.1:9333'], 'the connection is made once and kept while the window is looked for')
+})
+
+test('attachHostWindow looks in every context and passes over a page whose URL is not the prototype', async () => {
+  const other = hostPageDouble('file:///app/index.html')
+  const prototypePage = hostPageDouble('file:///app/prototype.html?client=desktop')
+  const { chromium } = hostBrowserDouble([[{ pages: () => [other] }, { pages: () => [] }, { pages: () => [other, prototypePage] }]])
+  const found = await attachHostWindow({ port: 1, said: () => '', errors: [], chromium, sleep: async () => undefined })
+  assert.equal(found.page, prototypePage)
+})
+
+test('attachHostWindow reconnects after a connection attempt fails', async () => {
+  const prototypePage = hostPageDouble('file:///app/prototype.html')
+  const { chromium, connected } = hostBrowserDouble([new Error('refused'), new Error('refused'), [{ pages: () => [prototypePage] }]])
+  const clock = fakeClock()
+  const found = await attachHostWindow({ port: 9400, said: () => '', errors: [], chromium, now: clock.now, sleep: clock.sleep })
+  assert.equal(found.page, prototypePage)
+  assert.equal(connected.length, 3)
+  assert.deepEqual(clock.slept, [300, 300])
+})
+
+test('attachHostWindow gives up after 40 seconds with what the host had said by then, and closes the connection it made', async () => {
+  const { chromium, closed } = hostBrowserDouble([[{ pages: () => [hostPageDouble('file:///app/index.html')] }]])
+  const clock = fakeClock()
+  let said = 'starting\n'
+  const sleep = async (ms) => { said += 'tick\n'; await clock.sleep(ms) }
+  await assert.rejects(
+    attachHostWindow({ port: 9500, said: () => said, errors: [], chromium, now: clock.now, sleep }),
+    (error) => error.message.startsWith('the window never came up. The host said:\n') && error.message.endsWith(said) && said.includes('tick'),
+  )
+  assert.ok(clock.at > 40_000 && clock.at <= 40_300, `the wait ended at ${clock.at} ms`)
+  assert.deepEqual(closed, ['http://127.0.0.1:9500'])
+})
+
+test('attachHostWindow sets the page wait to 20 seconds once', async () => {
+  const prototypePage = hostPageDouble('file:///app/prototype.html')
+  const { chromium } = hostBrowserDouble([[{ pages: () => [prototypePage] }]])
+  await attachHostWindow({ port: 1, said: () => '', errors: [], chromium })
+  assert.deepEqual(prototypePage.calls, [['setDefaultTimeout', 20_000]])
+})
+
+test('attachHostWindow collects page errors and console errors, and not a failed resource load or other console messages', async () => {
+  const prototypePage = hostPageDouble('file:///app/prototype.html')
+  const { chromium } = hostBrowserDouble([[{ pages: () => [prototypePage] }]])
+  const errors = []
+  await attachHostWindow({ port: 1, said: () => '', errors, chromium })
+  const message = (type, text) => ({ type: () => type, text: () => text })
+  prototypePage.listeners.pageerror({ message: 'thrown' })
+  prototypePage.listeners.console(message('error', 'logged'))
+  prototypePage.listeners.console(message('error', 'Failed to load resource: net::ERR_FAILED'))
+  prototypePage.listeners.console(message('log', 'fine'))
+  assert.deepEqual(errors, ['thrown', 'logged'])
+})
+
+test('attachHostWindow collects failed requests only when asked to', async () => {
+  const asked = hostPageDouble('file:///app/prototype.html')
+  const errors = []
+  await attachHostWindow({ port: 1, said: () => '', errors, failedRequests: true, chromium: hostBrowserDouble([[{ pages: () => [asked] }]]).chromium })
+  asked.listeners.requestfailed({ url: () => 'http://127.0.0.1:1/x' })
+  assert.deepEqual(errors, ['http://127.0.0.1:1/x failed'])
+  const notAsked = hostPageDouble('file:///app/prototype.html')
+  await attachHostWindow({ port: 1, said: () => '', errors: [], chromium: hostBrowserDouble([[{ pages: () => [notAsked] }]]).chromium })
+  assert.equal('requestfailed' in notAsked.listeners, false)
+})
+
+test('the prototype drivers attach through attachHostWindow and keep no connection loop of their own', () => {
+  for (const driver of ['drive-prototype.mjs', 'drive-prototype-phones.mjs']) {
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), driver), 'utf8')
+    assert.match(source, /attachHostWindow\(/, driver)
+    assert.doesNotMatch(source, /connectOverCDP/, driver)
+  }
 })
 
 // A stand-in for `bravebot-rpc` that answers one JSON line per request: `echo` returns its params,

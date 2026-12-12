@@ -9,6 +9,9 @@
 // `bridge` starts `bravebot-rpc` on a world's env, for a driver that has to seed the store through
 // the real bridge before the app starts.
 //
+// `attachHostWindow` connects to the window a host started for the prototype drivers, over the
+// debugging port the host passed it.
+//
 // `playwright-core` is loaded when a launch happens, so the helpers that only take a page or an
 // app can be tested without a browser driver installed.
 import { spawn } from 'node:child_process'
@@ -170,6 +173,50 @@ export async function launchWorld({ profile, env, linuxArgs = [], timeout = 3000
 export async function launchElectron(options) {
   const { _electron: electron } = await import('playwright-core')
   return electron.launch(options)
+}
+
+/**
+ * Connect over the debugging `port` of a window the host started, and return `{ browser, page }`
+ * for the page whose URL holds `prototype.html`, looked for in every context every `pollMs` until
+ * `deadlineMs` has passed. It then sets the page's default wait to 20 seconds and pushes the page's
+ * errors onto `errors`: its `pageerror` messages, the text of its console errors other than a
+ * failed resource load, and with `failedRequests` the URL of each failed request. When no page
+ * comes up it closes the connection it made and rejects with the output `said()` returns by then.
+ * `chromium`, `now` and `sleep` are for a test; the driver closes `browser` when it is done.
+ */
+export async function attachHostWindow({
+  port,
+  said,
+  errors,
+  failedRequests = false,
+  deadlineMs = 40_000,
+  pollMs = 300,
+  chromium,
+  now = Date.now,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}) {
+  const driver = chromium ?? (await import('playwright-core')).chromium
+  const started = now()
+  let browser
+  let page
+  while (!page) {
+    if (now() - started > deadlineMs) {
+      await browser?.close().catch(() => undefined)
+      throw new Error(`the window never came up. The host said:\n${said()}`)
+    }
+    try {
+      browser ??= await driver.connectOverCDP(`http://127.0.0.1:${port}`)
+      page = browser.contexts().flatMap((context) => context.pages()).find((candidate) => candidate.url().includes('prototype.html'))
+    } catch {
+      browser = undefined
+    }
+    if (!page) await sleep(pollMs)
+  }
+  page.setDefaultTimeout(20_000)
+  page.on('pageerror', (error) => errors.push(error.message))
+  if (failedRequests) page.on('requestfailed', (request) => errors.push(`${request.url()} failed`))
+  page.on('console', (message) => message.type() === 'error' && !/Failed to load resource/.test(message.text()) && errors.push(message.text()))
+  return { browser, page }
 }
 
 /** Answer the native folder picker with `project`, press Open project and answer the trust question. */
