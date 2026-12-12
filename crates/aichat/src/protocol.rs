@@ -937,6 +937,7 @@ impl From<RawUsage> for Usage {
             prompt_tokens,
             completion_tokens: raw.completion_tokens,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: read.or(fallback).unwrap_or_default(),
                 written_tokens: written.unwrap_or_default(),
                 stated: read.is_some() || written.is_some() || fallback.is_some(),
@@ -969,6 +970,11 @@ pub struct Cached {
     pub read_tokens: u64,
     /// Written into the cache on the way past, for the next request to read back.
     pub written_tokens: u64,
+    /// Of `written_tokens`, what was written for the one-hour lifetime, which is charged at a higher
+    /// rate than a five-minute write. Zero where the service states no split, so a write it does
+    /// not split is read as the shorter one. Never more than `written_tokens`.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub written_1h_tokens: u64,
     /// Whether the reply held either figure as a number, so that a round whose cache missed is
     /// told from a service that states no cache figure. Set by the reader of each protocol from the
     /// presence of the numeric fields it parses, and never from any other text of the reply.
@@ -979,6 +985,10 @@ pub struct Cached {
     pub stated: bool,
 }
 
+fn is_zero(figure: &u64) -> bool {
+    *figure == 0
+}
+
 impl Cached {
     /// Add another request's figures, for a total over a turn or a session.
     ///
@@ -987,6 +997,10 @@ impl Cached {
     pub fn add(&mut self, other: Cached) {
         self.read_tokens = self.read_tokens.saturating_add(other.read_tokens);
         self.written_tokens = self.written_tokens.saturating_add(other.written_tokens);
+        self.written_1h_tokens = self
+            .written_1h_tokens
+            .saturating_add(other.written_1h_tokens)
+            .min(self.written_tokens);
         self.stated |= other.stated;
     }
 
@@ -1843,6 +1857,7 @@ mod tests {
             assert_eq!(
                 usage.cached,
                 Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 1100,
                     written_tokens: 90,
                     stated: true
@@ -1877,6 +1892,7 @@ mod tests {
             assert_eq!(
                 usage.cached,
                 Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 80,
                     written_tokens: 0,
                     stated: true
@@ -1927,6 +1943,7 @@ mod tests {
                 assert_eq!(
                     usage.cached,
                     Cached {
+                        written_1h_tokens: 0,
                         read_tokens: shape.read_tokens,
                         written_tokens: shape.written_tokens,
                         stated: true
@@ -2653,6 +2670,7 @@ mod tests {
         assert_eq!(
             parsed.usage().cached,
             Cached {
+                written_1h_tokens: 0,
                 read_tokens: 1100,
                 written_tokens: 90,
                 stated: true
@@ -2679,6 +2697,7 @@ mod tests {
             assert_eq!(
                 parsed.usage().cached,
                 Cached {
+                    written_1h_tokens: 0,
                     read_tokens: shape.read_tokens,
                     written_tokens: shape.written_tokens,
                     stated: true
@@ -2725,6 +2744,7 @@ mod tests {
             assert_eq!(
                 parsed.usage().cached,
                 Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 0,
                     written_tokens: 90,
                     stated: true
@@ -2766,6 +2786,7 @@ mod tests {
             assert_eq!(
                 parsed.usage().cached,
                 Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 1100,
                     written_tokens: 0,
                     stated: true
@@ -2920,6 +2941,7 @@ mod tests {
             prompt_tokens: prompt,
             completion_tokens: 0,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: read,
                 written_tokens: 0,
                 stated,
@@ -3083,6 +3105,7 @@ mod tests {
             "choices":[{"message":{"content":"hi"}}]}"#;
         let stated: ChatResponse = serde_json::from_str(raw).expect("a reply");
         let largest = Cached {
+            written_1h_tokens: 0,
             read_tokens: u64::MAX,
             written_tokens: u64::MAX,
             stated: true,
@@ -3091,6 +3114,7 @@ mod tests {
 
         let mut cached = stated.usage().cached;
         cached.add(Cached {
+            written_1h_tokens: 0,
             read_tokens: 1,
             written_tokens: 1,
             stated: true,
@@ -3101,6 +3125,63 @@ mod tests {
         usage.add(stated.usage());
         assert_eq!(usage.cached, largest);
         assert_eq!(usage.prompt_tokens, 20);
+    }
+
+    /// The one-hour share is summed over a turn and a session with the other figures, and a sum can
+    /// never put more of the write in the one-hour lifetime than the write holds.
+    #[test]
+    fn the_one_hour_share_is_summed_and_stays_within_the_write() {
+        let mut total = Cached {
+            read_tokens: 0,
+            written_tokens: 300,
+            written_1h_tokens: 200,
+            stated: true,
+        };
+        total.add(Cached {
+            read_tokens: 0,
+            written_tokens: 50,
+            written_1h_tokens: 30,
+            stated: true,
+        });
+        assert_eq!(total.written_tokens, 350);
+        assert_eq!(total.written_1h_tokens, 230);
+
+        let mut saturated = Cached {
+            written_tokens: u64::MAX,
+            written_1h_tokens: u64::MAX,
+            ..Cached::default()
+        };
+        saturated.add(Cached {
+            written_tokens: 1,
+            written_1h_tokens: 1,
+            ..Cached::default()
+        });
+        assert_eq!(saturated.written_tokens, u64::MAX);
+        assert_eq!(saturated.written_1h_tokens, u64::MAX);
+    }
+
+    /// A record keeps a one-hour share only where there is one, so a record of a service that splits
+    /// nothing reads as it did before the field and one that does keeps what it was told.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_zero_one_hour_share_is_left_out_of_a_record_and_a_stated_one_is_kept() {
+        let plain = serde_json::to_value(Cached {
+            read_tokens: 5,
+            written_tokens: 7,
+            ..Cached::default()
+        })
+        .expect("serialises");
+        assert!(plain.get("written_1h_tokens").is_none(), "{plain}");
+        let split = serde_json::to_value(Cached {
+            written_tokens: 7,
+            written_1h_tokens: 4,
+            ..Cached::default()
+        })
+        .expect("serialises");
+        assert_eq!(split["written_1h_tokens"], 4);
+        let old: Cached = serde_json::from_str(r#"{"read_tokens":5,"written_tokens":7}"#)
+            .expect("a record from before the field");
+        assert_eq!(old.written_1h_tokens, 0);
     }
 
     /// A gateway states the prompt count and may state the largest number. Summing it with
@@ -3186,6 +3267,7 @@ mod tests {
         assert_eq!(
             parsed.usage().cached,
             Cached {
+                written_1h_tokens: 0,
                 read_tokens: 80,
                 written_tokens: 0,
                 stated: true

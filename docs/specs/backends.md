@@ -2296,7 +2296,16 @@ completions route, and what has been seen of them, is under "What OpenAI's own A
 Responses API states the read in `input_tokens_details.cached_tokens` and the write in
 `input_tokens_details.cache_write_tokens`, both counted inside `input_tokens`, and the ChatGPT account is
 read as the Responses API is ([CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10)). A service stating neither
-leaves both at zero, and a figure Anthropic states as `null` is one it did not state. The usage also
+leaves both at zero, and a figure Anthropic states as `null` is one it did not state. Anthropic also
+states the write split by lifetime in `cache_creation`, as `ephemeral_5m_input_tokens` and
+`ephemeral_1h_input_tokens`, and the one-hour figure is kept beside the write as the part of it written
+for the one-hour lifetime, which is charged at twice the base input price where a five-minute write is
+charged at 1.25 times. A reply that states no split, a split of `null`, a split with no one-hour figure
+and a one-hour figure of `null` all give 0, so a write that is not split is read as the shorter one. A
+one-hour figure above the write is cut to it, and a sum of two requests' figures never holds more of
+the write in the one-hour lifetime than the write holds. A record keeps the figure only where it is
+above zero. Only Anthropic's reader sets it: Bedrock's `cacheDetails` and the OpenAI-compatible and
+Responses readers leave it at 0, so a write on those routes is not shown as a one-hour write. The usage also
 says whether the reply stated either figure as a number, which each protocol's reader decides from
 whether the numeric field is present and from nothing else in the reply, so a round that stated a
 read of zero is told from a service that stated nothing; a session record keeps the figures for the
@@ -2460,6 +2469,11 @@ says which turn it speaks for, the counts beside it being the session's.
 `verified-by: bravebot_bedrock::protocol::a_cached_round_is_told_apart_from_one_that_read_the_whole_prompt`
 `verified-by: bravebot_bedrock::lib::both_halves_of_the_cost_survive_the_stream`
 `verified-by: bravebot_aichat::anthropic::protocol::cached_tokens_are_counted_as_the_prompt_they_were_and_carried_apart`
+`verified-by: bravebot_aichat::anthropic::protocol::the_one_hour_share_of_a_write_is_carried_apart_and_the_write_stays_whole`
+`verified-by: bravebot_aichat::anthropic::protocol::a_missing_or_impossible_one_hour_share_reads_as_none_or_the_whole_write`
+`verified-by: bravebot_aichat::anthropic::protocol::a_later_report_that_leaves_the_split_out_keeps_the_one_read`
+`verified-by: bravebot_aichat::protocol::the_one_hour_share_is_summed_and_stays_within_the_write`
+`verified-by: bravebot_aichat::protocol::a_zero_one_hour_share_is_left_out_of_a_record_and_a_stated_one_is_kept`
 `verified-by: bravebot_aichat::anthropic::protocol::a_null_cache_figure_reads_as_silence`
 `verified-by: bravebot_aichat::anthropic::protocol::a_prompt_too_large_to_add_saturates_and_never_wraps`
 `verified-by: bravebot_aichat::responses::protocol::a_stream_ends_in_one_of_three_events_and_reports_usage`

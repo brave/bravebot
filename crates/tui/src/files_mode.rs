@@ -1103,6 +1103,7 @@ mod tests {
         let mut session = session_with(&["a.rs"]);
         session.served_from_cache(
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 12_000,
                 written_tokens: 3_000,
                 stated: true,
@@ -1154,6 +1155,7 @@ mod tests {
         let mut session = session_with(&["a.rs"]);
         session.served_from_cache(
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 12_000,
                 written_tokens: 3_000,
                 stated: true,

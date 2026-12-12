@@ -132,6 +132,7 @@ fn the_hint_line_of_the_state_is_cut_with_an_ellipsis_in_french_where_the_row_is
     session.transcript.push(write("new.rs"));
     session.served_from_cache(
         bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 12_000,
             written_tokens: 3_000,
             stated: true,

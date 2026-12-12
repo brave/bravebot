@@ -1224,6 +1224,7 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
         prompt_tokens: 70,
         completion_tokens: 30,
         cached: bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 50,
             written_tokens: 10,
             stated: true,
@@ -1236,6 +1237,7 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
             read: 70,
             written: 30,
             cache: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 50,
                 written_tokens: 10,
                 stated: true,
@@ -1328,6 +1330,7 @@ fn a_finished_turn_is_charged_with_what_it_read_and_wrote() {
             tokens,
             written,
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: cached.0,
                 written_tokens: cached.1,
                 stated: true,
@@ -1349,6 +1352,7 @@ fn a_finished_turn_is_charged_with_what_it_read_and_wrote() {
             read: 280,
             written: 70,
             cache: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 160,
                 written_tokens: 10,
                 stated: true,
@@ -1376,6 +1380,7 @@ fn a_record_built_from_the_session_holds_the_split_it_has_counted() {
         prompt_tokens: 70,
         completion_tokens: 30,
         cached: bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 50,
             written_tokens: 10,
             stated: true,
@@ -1399,6 +1404,7 @@ fn a_record_built_from_the_session_holds_the_split_it_has_counted() {
                 read: 70,
                 written: 30,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 50,
                     written_tokens: 10,
                     stated: true,
@@ -1663,6 +1669,7 @@ fn the_cancellation_path_charges_progress_before_restoring_or_quitting() {
                 read: 25,
                 written: 12,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 5,
                     written_tokens: 0,
                     stated: true,
@@ -1812,6 +1819,7 @@ fn a_failed_outcome_charges_only_the_latest_progress() {
             read: 33,
             written: 10,
             cache: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 7,
                 written_tokens: 0,
                 stated: true,

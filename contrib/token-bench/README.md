@@ -20,13 +20,14 @@ anything. `--only` and `--scenarios` narrow a run, and `--no-warmup` skips the u
 
 ## What is measured
 
-Each tool reports usage differently, so `bench.py` reduces every turn to five numbers:
+Each tool reports usage differently, so `bench.py` reduces every turn to six numbers:
 
 | Number | Meaning |
 |---|---|
 | `fresh` | prompt tokens neither read from nor written to a cache |
 | `cache_read` | prompt tokens served from the cache |
 | `cache_write` | prompt tokens written to the cache |
+| `cache_write_1h` | of `cache_write`, the tokens written for the one-hour lifetime, where the tool says (bravebot on Anthropic) and 0 otherwise |
 | `output` | tokens the model wrote |
 | `requests` | model calls the turn made |
 
@@ -46,16 +47,21 @@ The tools differ in ways that would skew the numbers if read raw. `bench.py` han
   cache mark on the system prompt and the last message.
 
 The selftest runs the parsers on output captured from the real tools, with totals checked by hand.
-For bravebot the row also holds `requests_detail`, a list with one `{input, output, cache_read, cache_write, delegate_depth, since_previous_request_ms}` entry per model request, read from the `request` object of each `--json-stream` `usage` event. `since_previous_request_ms` is the time from the end of the latest earlier request of the turn, a delegate's included, to the start of this one. It is a diagnostic of the spacing between requests: it does not hold how long the earlier request ran or when the missed cache entry was last touched. It is `null` for the first request of a turn.
+For bravebot the row also holds `requests_detail`, a list with one `{input, output, cache_read, cache_write, cache_write_1h, delegate_depth, since_previous_request_ms}` entry per model request, read from the `request` object of each `--json-stream` `usage` event. `since_previous_request_ms` is the time from the end of the latest earlier request of the turn, a delegate's included, to the start of this one. It is a diagnostic of the spacing between requests: it does not hold how long the earlier request ran or when the missed cache entry was last touched. It is `null` for the first request of a turn.
 
 ## Score
 
 A turn's cost is one number in units of an uncached input token: fresh tokens count 1, cache
 reads 0.10, cache writes 1.25 (Anthropic) or 1.0 (OpenAI), and output 5 or 8. Anthropic bills a
-one-hour cache write at 2x base while the bench weights every write at 1.25x, so a contestant that
-writes one-hour entries is undercounted by the difference. A contestant can
-choose a profile or state its own numbers with `"weights": {"write": 1.25, "read": 0.1,
-"output": 5}`. These are list-price ratios, so change them if the prices you pay differ.
+one-hour cache write at 2x base. bravebot reports the one-hour part of each request's write as
+`cache_written_1h` in the `request` object of its `--json-stream` `usage` events (CLI-24), and the
+bench prices that part at `write_1h` (2.0 for Anthropic) and the rest of the write at `write`. Only
+Anthropic's Messages API states the split (BACKEND-31), so a bravebot run on Bedrock, OpenRouter or
+Brave's gateway reports 0 and every write on those routes is weighted at 1.25x, which undercounts a
+one-hour write there. Claude Code, Codex and opencode report no split, so their writes are weighted
+at `write`. A contestant can choose a profile or state its own numbers with
+`"weights": {"write": 1.25, "write_1h": 2.0, "read": 0.1, "output": 5}`, and a table with no `write_1h`
+prices every write at `write`. These are list-price ratios, so change them if the prices you pay differ.
 
 For each scenario, the cheapest contestant that solved it in every repeat scores 100, and the others
 score `100 * best / cost`. A contestant that failed any repeat is scaled down by its success rate,

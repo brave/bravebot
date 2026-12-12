@@ -307,6 +307,7 @@ impl<W: Write> Reporter for Progress<W> {
             output: request.output(),
             cache_read: request.cache_read(),
             cache_written: request.cache_written(),
+            cache_written_1h: request.cache_written_1h(),
             delegate_depth: request.delegate_depth(),
             since_previous_request_ms: request.since_previous_request_ms,
         };
@@ -1226,6 +1227,7 @@ mod tests {
         second.usage.completion_tokens = 7;
         second.usage.cached.read_tokens = 33_000;
         second.usage.cached.written_tokens = 10;
+        second.usage.cached.written_1h_tokens = 4;
 
         let mut total = bravebot_agent::Spent {
             tokens: 40_005,
@@ -1248,8 +1250,8 @@ mod tests {
         assert_eq!(
             requests,
             [
-                r#""request":{"input":40000,"output":5,"cache_read":0,"cache_written":33000}}"#,
-                r#""request":{"input":40100,"output":7,"cache_read":33000,"cache_written":10,"delegate_depth":1,"since_previous_request_ms":2500}}"#,
+                r#""request":{"input":40000,"output":5,"cache_read":0,"cache_written":33000,"cache_written_1h":0}}"#,
+                r#""request":{"input":40100,"output":7,"cache_read":33000,"cache_written":10,"cache_written_1h":4,"delegate_depth":1,"since_previous_request_ms":2500}}"#,
             ],
             "{text}"
         );

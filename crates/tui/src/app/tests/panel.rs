@@ -825,6 +825,7 @@ fn running_totals(
         output_tokens,
         context_tokens: prompt_tokens,
         cached: bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens,
             written_tokens,
             stated: true,
@@ -921,6 +922,7 @@ fn a_report_with_no_completed_request_leaves_the_cache_figures_where_they_were()
     let mut session = Session::new("none");
     session.served_from_cache(
         bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 12_000,
             written_tokens: 3_000,
             stated: true,

@@ -1809,7 +1809,9 @@ line, to stdout as each of these happens, in the order they happen:
   `usage`, with `tokens` holding the counts CLI-12 gives under that name. A report that leaves the
   counts as they were is not an event. The event of a finished model request also holds `request`,
   an object of that request's own `input` (the prompt it sent, the cache read and written figures
-  included), `output`, `cache_read` and `cache_written`, `delegate_depth` where a delegate made
+  included), `output`, `cache_read` and `cache_written`, `cache_written_1h` (of `cache_written`, what
+  the service wrote for the one-hour lifetime, which it charges above the five-minute rate, and 0 where
+  the service states no split, [BACKEND-31](backends.md#BACKEND-31)), `delegate_depth` where a delegate made
   the request (1 for one the turn spawned), and `since_previous_request_ms` for every request but
   the first of the turn; `tokens` stays the cumulative counts. `since_previous_request_ms` is the
   whole milliseconds from the end of the latest earlier request of the turn, a delegate's included
