@@ -54,3 +54,9 @@ Issue #3249. `showSession`, `create`, `forkFrom`, `closeSession` and the sidebar
 Issue #3241. The checks that enforce the labelling rule stay in `security-audit.py`: the label,
 gate and key-site checks and the registers. Only the workflow and supply-chain checks moved, to
 `workflow_checks.py`. The issue gives no reason beyond naming them.
+
+Issue #5160. The check list (`mechanical_findings`), the checks, the registers, `surface`,
+`changed_lanes`, `build_lane`, `tracker_entries`, `write_tracker` and the kept-answer decision
+(`touches_kept_answers`, `kept_answer_findings`) stay in `security-audit.py`. Only the option parser, the
+Stop hook, `--before-pr` and the writing of the surface, lane prompts, tracker and manifest moved, to
+`audit_run.py`. The issue gives no reason beyond naming them.
