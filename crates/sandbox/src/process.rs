@@ -705,9 +705,11 @@ mod tests {
     /// A start completes libSystem's first-use initialisation once, with the gate held and before
     /// the program is forked. On macOS a fork taken while another thread is inside that
     /// initialisation ends the program with signal 9. The initialisation is macOS's, so what is
-    /// observable on every host is when the start makes it. The regressions this rejects are a
-    /// start that makes none, one that makes it after the fork, one that makes it before taking the
-    /// gate, which leaves a window for another start to begin, and one that makes it twice.
+    /// observable on every host is when `settle_libsystem` runs, not whether the macOS call inside
+    /// it is made. The regressions this rejects are a start that skips `settle_libsystem`, one that
+    /// runs it after the fork, one that runs it before taking the gate, which leaves a window for
+    /// another start to begin, and one that runs it twice. It does not reject removing the
+    /// `notify_is_valid_token` call from `settle_libsystem`.
     #[test]
     fn a_start_settles_libsystem_once_with_the_gate_held_before_the_fork() {
         SETTLEMENTS.with(|made| made.borrow_mut().clear());
