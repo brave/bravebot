@@ -505,10 +505,6 @@ impl SessionsScreen {
         self.tab
     }
 
-    pub fn has_more(&self) -> bool {
-        self.more
-    }
-
     pub fn has_read(&self) -> bool {
         self.read
     }
