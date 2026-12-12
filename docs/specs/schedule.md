@@ -1,6 +1,6 @@
 ---
 id: SCHEDULE
-title: Scheduled runs: pause, stop at a question, overlap
+title: Scheduled runs: pause, stop at a question, overlap, outcomes, quiet runs
 status: normative
 governs:
   - crates/schedule/src/firing.rs
@@ -9,7 +9,10 @@ governs:
   - crates/schedule/src/words.rs
   - crates/tui/src/state/scheduling.rs
   - crates/ui-bridge/src/schedule_command.rs
+  - crates/ui-bridge/src/schedules.rs
   - ui/src/shared/schedule.ts
+  - ui/src/renderer/components/Schedules.tsx
+  - ui/scripts/schedules.test.mjs
 documented-by:
   - docs/website/docs/reference/cli.md
   - docs/website/docs/using/headless.md
@@ -36,10 +39,11 @@ is decided when it is written (see [cli.md](cli.md)).
 
 `schedule pause <id>` marks the entry paused and `schedule resume <id>` takes the mark off. Both
 leave the crontab line and the entry as they are. A firing of a paused entry started by `run-now`
-exits with the status for a refusal, says that the entry is paused, runs nothing and records nothing
-in the history. `list` ends each row with `paused` or `active`. Pausing an entry that is paused,
-resuming one that is not, and an id that names no entry are refused with the status for an argument.
-`remove` deletes the mark with the entry.
+exits with the status for a refusal, says that the entry is paused, runs nothing and records a
+`skipped` outcome in the history ([SCHEDULE-10](#SCHEDULE-10)). `list` ends each row with `paused`,
+`failing (<n> consecutive failures)` ([SCHEDULE-11](#SCHEDULE-11)) or `active`. Pausing an entry
+that is paused, resuming one that is not, and an id that names no entry are refused with the status
+for an argument. `remove` deletes the mark with the entry.
 
 **Why.** A person who wants a job to stop for a while should not have to retype its prompt and mode
 to bring it back, and editing the crontab is the one thing `schedule` otherwise keeps them from
@@ -87,8 +91,9 @@ refused with the status for an argument.
 
 `run-now` takes an exclusive lock on a file beside the entry before it starts the run, and holds it
 until the run ends. A firing that cannot take the lock says that the previous one is still running,
-starts nothing, records nothing and exits successfully. The lock belongs to the process, so a run
-that was killed leaves none behind. Another entry is not held.
+starts nothing, records a `skipped` outcome in the history ([SCHEDULE-10](#SCHEDULE-10)) and exits
+successfully. The lock belongs to the process, so a run that was killed leaves none behind. Another
+entry is not held.
 
 **Why.** A job that takes longer than its interval would otherwise pile up runs that write to the
 same directory.
@@ -144,17 +149,19 @@ status for an argument and nothing is written. `list` ends each row with `delive
 the destination: no run, result, pending question or later command changes it, and it is not one of
 the words the job the scheduler holds is started with.
 
-`run-now` records the run and drops the hold of SCHEDULE-4. Then, if the entry has a destination, it
-starts that program once with the run's standard output on its standard input. The bytes handed
-over are the `output.stdout` the run produced, moved on and not read again. The driver reads that
-output once, for the session name `session_of` accepts. Neither that read nor anything
-else in the driver decides whether, where or what to deliver from those bytes: whether to deliver
-depends on the entry alone. A run that failed, was refused, or stopped at its first question
-(SCHEDULE-2) hands over what it printed as any run does. A run stopped at a question prints its
-`--json` result line: `ok` false, status 4, a refusal at the `scheduled_question` gate, and the
-call to `ask_user` without its text. That line is the whole of what the destination receives. The
-lines kept for `pending` are not handed over, so the question and its choices do not reach the
-destination, and a later firing does not hand over an earlier firing's question.
+`run-now` records the run and drops the hold of SCHEDULE-4. Then, if the entry has a destination
+and the run was not classified as `quiet` ([SCHEDULE-9](#SCHEDULE-9)), it starts that program once
+with the run's standard output on its standard input. The bytes handed over are the `output.stdout`
+the run produced, moved on and not read again. For entries without `--quiet`, the driver reads that
+output once, for the session name `session_of` accepts, and whether to deliver depends on the entry
+alone. For opt-in `--quiet` entries, [SCHEDULE-9](#SCHEDULE-9) restricts suppression strictly to a
+status-0 run whose driver-computed top-level `"silent"` boolean is `true`. A run that failed, was
+refused, or stopped at its first question (SCHEDULE-2) always hands over what it printed as any run
+does. A run stopped at a question prints its `--json` result
+line: `ok` false, status 4, a refusal at the `scheduled_question` gate, and the call to `ask_user`
+without its text. That line is the whole of what the destination receives. The lines kept for
+`pending` are not handed over, so the question and its choices do not reach the destination, and a
+later firing does not hand over an earlier firing's question.
 
 The destination is started with no argument, with the environment of the firing less this agent's
 own credentials ([HOOK-4](hooks.md#HOOK-4) says the same of a hook) and the search path reduced.
@@ -300,3 +307,125 @@ never read by the driver.
 `verified-by: bravebot_ui_bridge::schedule_command::an_unclosed_quote_reaches_nothing`
 `verified-by: bravebot_ui_bridge::schedule_command::run_now_answers_at_once_and_reports_its_line_as_an_event`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/schedule-command.test.mjs holds that only the command word, alone or with an argument, is the command, that a result arriving later is drawn as a row with its lines kept, that a refused answer is marked, that the row is plain text that is not sent to the model, and that the composer asks only from text a person typed; make check-ui runs it)`
+
+<a id="SCHEDULE-9"></a>
+### SCHEDULE-9: `--quiet` suppresses delivery only when a trusted run exits 0 with `[SILENT]`
+
+`schedule add --quiet` stores `quiet=true` in the entry. Entries without a `quiet=` key read as
+`false` and deliver under [SCHEDULE-7](#SCHEDULE-7). A repeated `--quiet` flag is refused, and a
+stored `quiet=` value other than `true` or `false` makes the entry unreadable. `schedule list`
+marks a `--quiet` entry's row as `quiet` before its destination. When a `--quiet`
+entry fires, its one-shot `-p` prompt tells the planner to reply with `[SILENT]` if nothing is worth
+reporting, and `run-now` sets `BRAVEBOT_SCHEDULE_QUIET=1` alongside `BRAVEBOT_SCHEDULE_ENTRY` on the
+child's environment (not as a command-line flag, keeping [SCHEDULE-6](#SCHEDULE-6)); non-quiet
+entries strip `BRAVEBOT_SCHEDULE_QUIET`.
+
+Inside `bravebot-agent`, only when `Task::check_quiet_marker` is enabled for a `--quiet` scheduled
+firing, `is_silent_answer` checks whether `Outcome::answer` is trusted while the policy is still
+open and reads only a trusted answer through `Policy::read_trusted_content` to test whether its
+trimmed text is `[SILENT]`. Ordinary turns and non-quiet runs never call that gate and emit no
+`quiet-marker` audit event. The one-shot `--json` result carries that driver-computed boolean as a
+top-level `"silent"` field ([CLI-12](cli.md#CLI-12)), set to `true` only when the run ended cleanly
+with `outcome.silent`. At firing completion, `run-now` classifies the run as `quiet` and skips
+invoking the delivery program only when all three conditions hold: the entry has `quiet=true`, the
+one-shot run exited 0, and stdout is a single JSON object whose top-level `"silent"` field is `true`
+(outside JSON strings, with no nested match or duplicate `"silent"` key). `bravebot-schedule` never
+decodes `reply`. An untrusted answer, a missing or malformed `"silent"` field, failures, refusals,
+non-quiet entries and replies containing any other text are never suppressed and deliver as usual.
+
+**Why.** Periodic checks often find nothing to report, and suppressing empty notifications keeps
+delivery channels useful. Computing `"silent"` inside the driver through
+`Policy::read_trusted_content` on trusted answers only prevents untrusted content from silencing an
+alert and keeps `bravebot-schedule` from decoding model output.
+
+`verified-by: bravebot_schedule::schedule::quiet_is_an_opt_in_add_word_stored_under_its_own_key`
+`verified-by: bravebot_schedule::schedule::only_a_trusted_silent_reply_on_a_quiet_entry_suppresses_delivery`
+`verified-by: bravebot_cli::json::silent_is_written_as_a_boolean_field`
+`verified-by: bravebot_cli::running::a_manifest_answer_from_an_unvouched_file_is_never_marked_silent`
+`verified-by: bravebot_cli::scheduled_runs::a_quiet_entry_suppresses_delivery_only_for_a_trusted_silent_reply`
+`verified-by: bravebot_cli::scheduled_runs::a_quiet_entry_reading_an_unvouched_file_still_delivers_and_records_reported`
+
+<a id="SCHEDULE-10"></a>
+### SCHEDULE-10: each entry keeps a bounded history of its newest 20 classified outcomes
+
+Every firing of an entry is classified from driver-owned status and state as one of five outcomes:
+`reported` (exited 0 and not suppressed), `quiet` (suppressed under [SCHEDULE-9](#SCHEDULE-9)),
+`failed` (exited with a non-zero status other than 4, or failed before obtaining an exit status,
+recorded with status `-1`), `refused` (exited 4, including stopping at a pending question) or
+`skipped` (did not start because the entry was paused or the previous firing held the overlap lock,
+recorded with status `-`). Each five-field record stores the timestamp, exit status or `-`, session
+name or `-`, outcome kind and duration in milliseconds.
+
+History writes are serialised by an exclusive per-entry lock (`{id}.history.lock`) so concurrent
+firings and skips cannot drop records (a concurrent append from an older version that does not take
+this lock can be lost if it races with a rewrite). Each entry keeps at most the newest 20
+non-skipped outcome records; consecutive `skipped` records coalesce into the latest skip, and
+`skipped` records are bounded to at most 20 (dropping the oldest skips first, preserving the latest
+skip) so they never evict non-skipped outcomes from the 20-record bound. Lines whose outcome
+word this version does not recognise are preserved verbatim across rewrites, capped so total lines
+never exceed 40 (dropping the oldest unrecognised lines without evicting known non-skipped
+outcomes). If `{id}.history` cannot be read for a reason other than not existing (such as invalid
+UTF-8), `record` leaves the existing file intact rather than overwriting it. Three-field lines
+(`<when> <status> <session>`) remain readable, inferring `reported` for status 0, `refused` for
+status 4, `failed` for any other status, and a duration of 0. `schedule history` prints each record
+newest first with its outcome, status, duration, session and tokens.
+
+**Why.** Bounding non-skipped history per entry keeps state files small and makes recent run health
+immediate in both the terminal and the desktop window without letting repeated skips erase earlier
+failures or deleting records written by other versions.
+
+`verified-by: bravebot_schedule::schedule::outcome_history_is_bounded_to_twenty_runs_and_reads_legacy_lines`
+`verified-by: bravebot_schedule::schedule::skips_do_not_evict_failure_streak_and_unknown_history_lines_survive`
+`verified-by: bravebot_schedule::schedule::record_leaves_non_utf8_history_file_intact`
+`verified-by: bravebot_schedule::schedule::concurrent_history_writes_keep_every_record`
+`verified-by: bravebot_schedule::schedule::a_history_line_reads_back_and_a_bad_session_word_is_dropped`
+`verified-by: bravebot_schedule::schedule::run_now_beside_a_running_firing_is_skipped_and_succeeds`
+
+<a id="SCHEDULE-11"></a>
+### SCHEDULE-11: three consecutive non-skipped failures escalate an entry to `failing` until a success clears it
+
+An entry's health is derived strictly from its driver-owned outcome history, inspecting no prompt or
+run content. Counting backward from the newest record, `skipped` runs are ignored, `failed` and
+`refused` runs increment the consecutive failure streak, and the first `reported` or `quiet` run
+ends the streak. When the streak reaches 3 or more, the entry's health is `failing`; otherwise it is
+`healthy`.
+
+Active entries in `failing` standing end their `schedule list` row with
+`failing (<n> consecutive failures)` instead of `active`, while paused entries keep ending with
+`paused`. A subsequent `reported` or `quiet` run clears the failing standing immediately.
+
+**Why.** Unattended schedules fail silently when nobody checks `history`. Escalating after three
+consecutive failures surfaces broken jobs in `list` and in the desktop window without escalating on
+a single transient error or overlap skip.
+
+`verified-by: bravebot_schedule::schedule::three_consecutive_non_skipped_failures_escalate_and_a_success_clears_it`
+`verified-by: bravebot_cli::scheduled_runs::three_consecutive_failures_mark_a_schedule_failing_until_a_success_clears_it`
+
+<a id="SCHEDULE-12"></a>
+### SCHEDULE-12: the desktop Schedules page manages entries through structured bridge methods denied to host clients
+
+The bridge exposes `schedule.list`, `schedule.pause`, `schedule.resume`, `schedule.clear` and
+`schedule.run`, backed directly by the shared `bravebot-schedule` crate so the desktop window shares
+one source of truth for entries, outcomes, 3-strikes health and actions. Free-text fields returned
+by the bridge (`directory`, `destination`, `prompt`, `pending` lines, the state directory path and
+`schedule.finished` summary lines) have their control characters pictured, while `id`, `cron`,
+`scheduler`, `mode` and `session` are validated against their fixed formats. `schedule.run` uses the
+same `run-now` path as the command line on a background thread and emits a global
+`schedule.finished` event when it ends. All `schedule.*` methods are denied to clients of the local
+host.
+
+The desktop Settings window provides a Schedules page showing each entry's id, cron expression,
+standing (`active`, `paused`, or `failing` with failure streak), quiet badge, pending question with
+a Clear action, recent outcome pills, and Pause/Resume and Run now actions. Every field from the
+bridge renders as plain text.
+
+**Why.** Inspecting recurring runs, clearing pending questions and spotting failing schedules
+directly in the desktop window lets a person manage scheduled runs without switching to a terminal,
+while keeping all storage, classification and access control inside the shared Rust crate.
+
+`verified-by: bravebot_schedule::schedule::list_entries_returns_structured_entries_with_health_and_recent_outcomes`
+`verified-by: bravebot_ui_bridge::schedules::listed_entry_pictures_text_and_carries_health_pending_and_outcomes`
+`verified-by: bravebot_ui_bridge::schedules::reply_outcomes_map_to_expected_error_codes`
+`verified-by: bravebot_ui_bridge::schedules::run_on_paused_entry_emits_refused_event_and_unknown_id_returns_bad_request`
+`verified-by: bravebot_ui_bridge::host_allowlist::every_schedule_method_is_denied_to_a_client_of_the_host`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/schedules.test.mjs holds that schedule.list and schedule.finished payloads are strictly validated, that ScheduleRow renders active, paused, failing 3-strikes, quiet, pending with Clear, and all five outcome pills in sentence case with accessible details as escaped plain text, that SettingsView mounts Schedules, and that the main process ALLOWED set permits and sanitises all five schedule.* methods; make check-ui runs it)`

@@ -22,7 +22,7 @@ use bravebot_i18n::t;
 #[cfg(unix)]
 use bravebot_sandbox::programs::Names;
 use bravebot_session::{search, sessions};
-use firing::FIRING_VARIABLE;
+use firing::{FIRING_VARIABLE, QUIET_VARIABLE};
 use std::fmt::Display;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -154,7 +154,7 @@ pub enum Mode {
 }
 
 impl Mode {
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             Self::Read => "read",
             Self::AcceptEdits => "accept-edits",
@@ -223,6 +223,144 @@ impl Scheduler {
     }
 }
 
+/// The exact reply a `--quiet` run prints when there is nothing worth reporting.
+pub const QUIET_MARKER: &str = bravebot_agent::turn::QUIET_MARKER;
+
+/// The instruction appended to the prompt of a `--quiet` entry when its one-shot run starts.
+fn quiet_instruction() -> String {
+    format!("\n\nIf there is nothing worth reporting, reply with exactly {QUIET_MARKER}.")
+}
+
+/// The maximum number of outcome records kept in an entry's history file.
+pub const MAX_HISTORY: usize = 20;
+
+/// How many consecutive non-skipped failures or refusals put an entry into the failing state.
+pub const FAILURE_STREAK_THRESHOLD: usize = 3;
+
+/// How one firing of an entry ended, recorded in the entry's history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunOutcome {
+    /// The run exited 0 and was not suppressed as quiet.
+    Reported,
+    /// An opt-in `--quiet` entry whose trusted run answered with only [`QUIET_MARKER`].
+    Quiet,
+    /// The run exited with a non-zero status other than a refusal.
+    Failed,
+    /// The run exited with the refusal status (4), including stopping at a pending question.
+    Refused,
+    /// The firing did not start a run because the entry was paused or a previous firing held the
+    /// overlap lock.
+    Skipped,
+}
+
+impl RunOutcome {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Reported => "reported",
+            Self::Quiet => "quiet",
+            Self::Failed => "failed",
+            Self::Refused => "refused",
+            Self::Skipped => "skipped",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<Self> {
+        [
+            Self::Reported,
+            Self::Quiet,
+            Self::Failed,
+            Self::Refused,
+            Self::Skipped,
+        ]
+        .into_iter()
+        .find(|outcome| outcome.word() == word)
+    }
+
+    /// Infer the outcome of a legacy three-field history line written before outcomes were stored.
+    fn from_legacy_status(status: i32) -> Self {
+        match status {
+            0 => Self::Reported,
+            4 => Self::Refused,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// One recorded firing of a schedule entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryRecord {
+    pub when: u64,
+    pub outcome: RunOutcome,
+    /// Exit status of the child run, or `None` for a `skipped` firing that started no child.
+    pub status: Option<i32>,
+    pub duration_ms: u64,
+    pub session: Option<String>,
+}
+
+/// The health standing of a schedule entry, computed strictly from its driver-owned outcome history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Health {
+    /// Fewer than [`FAILURE_STREAK_THRESHOLD`] consecutive non-skipped failures/refusals.
+    Healthy,
+    /// At least [`FAILURE_STREAK_THRESHOLD`] consecutive non-skipped runs ended in
+    /// [`RunOutcome::Failed`] or [`RunOutcome::Refused`].
+    Failing { consecutive_failures: usize },
+}
+
+/// Count consecutive `Failed` / `Refused` outcomes from the newest run backward, ignoring `Skipped`
+/// runs and stopping at the first `Reported` or `Quiet` run.
+///
+/// `runs` is ordered oldest-first, matching the on-disk history file.
+pub fn consecutive_failures(runs: &[HistoryRecord]) -> usize {
+    let mut streak = 0;
+    for run in runs.iter().rev() {
+        match run.outcome {
+            RunOutcome::Skipped => continue,
+            RunOutcome::Failed | RunOutcome::Refused => streak += 1,
+            RunOutcome::Reported | RunOutcome::Quiet => break,
+        }
+    }
+    streak
+}
+
+/// The health standing derived from `runs` (ordered oldest-first).
+pub fn health_of(runs: &[HistoryRecord]) -> Health {
+    let streak = consecutive_failures(runs);
+    if streak >= FAILURE_STREAK_THRESHOLD {
+        Health::Failing {
+            consecutive_failures: streak,
+        }
+    } else {
+        Health::Healthy
+    }
+}
+
+/// Structured view of one stored entry, its standing, any pending question, and its recent runs
+/// (newest first, bounded to [`MAX_HISTORY`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntrySummary {
+    pub id: String,
+    pub cron: String,
+    pub directory: PathBuf,
+    pub mode: Mode,
+    pub scheduler: &'static str,
+    pub destination: Option<PathBuf>,
+    pub quiet: bool,
+    pub prompt: String,
+    pub paused: bool,
+    pub health: Health,
+    pub pending: Option<Vec<String>>,
+    pub recent: Vec<HistoryRecord>,
+}
+
+/// One history row with its entry id and optional session token spend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub id: String,
+    pub record: HistoryRecord,
+    pub tokens: Option<u64>,
+}
+
 /// One entry, as read back from the state directory.
 #[derive(Debug, PartialEq, Eq)]
 struct Entry {
@@ -234,6 +372,8 @@ struct Entry {
     /// The absolute path of the program the person typed at `add` to receive a run's result, or
     /// `None` for an entry that delivers nothing. Only `add` writes it.
     destination: Option<PathBuf>,
+    /// Whether the person opted into quiet runs with `--quiet` at `add`.
+    quiet: bool,
     prompt: String,
 }
 
@@ -245,6 +385,7 @@ struct Addition {
     directory: Option<PathBuf>,
     scheduler: Option<Scheduler>,
     destination: Option<PathBuf>,
+    quiet: bool,
     mode: Mode,
 }
 
@@ -370,7 +511,11 @@ fn on_a_thread(run: impl FnOnce() -> Reply + Send + 'static) -> std::sync::mpsc:
 /// and it is never a flag a run is started with (SCHEDULE-6).
 pub const DELIVER_TO_WORD: &str = "--deliver-to";
 
-/// `--cron <expression> --prompt <text> [--dir <path>] [--scheduler <name>] [--deliver-to <path>]`,
+/// The word of `add` that opts an entry into quiet runs (SCHEDULE-9). Only `add` takes it, and it
+/// is never a flag a run is started with (SCHEDULE-6).
+pub const QUIET_WORD: &str = "--quiet";
+
+/// `--cron <expression> --prompt <text> [--dir <path>] [--scheduler <name>] [--deliver-to <path>] [--quiet]`,
 /// in any order. A repeated flag, a missing value and any other word are refused rather than
 /// guessed at.
 fn read_addition(words: &[String], mode: Mode) -> Option<Addition> {
@@ -379,6 +524,7 @@ fn read_addition(words: &[String], mode: Mode) -> Option<Addition> {
     let mut directory = None;
     let mut scheduler = None;
     let mut destination = None;
+    let mut quiet = false;
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
         match word.as_str() {
@@ -391,6 +537,7 @@ fn read_addition(words: &[String], mode: Mode) -> Option<Addition> {
             DELIVER_TO_WORD if destination.is_none() => {
                 destination = Some(PathBuf::from(rest.next()?));
             }
+            QUIET_WORD if !quiet => quiet = true,
             _ => return None,
         }
     }
@@ -400,6 +547,7 @@ fn read_addition(words: &[String], mode: Mode) -> Option<Addition> {
         directory,
         scheduler,
         destination,
+        quiet,
         mode,
     })
 }
@@ -523,14 +671,15 @@ fn stored_destination(value: &str) -> Option<PathBuf> {
     well_formed_destination(&path).then_some(path)
 }
 
-/// What an entry's file holds. The destination line is written only where there is a destination,
-/// so an entry without one is the file it was before the key existed.
+/// What an entry's file holds. The destination and quiet lines are written only when set, so an
+/// entry without them is the file it was before those keys existed.
 fn entry_text(
     cron: &str,
     directory: &Path,
     mode: Mode,
     scheduler: Scheduler,
     destination: Option<&Path>,
+    quiet: bool,
 ) -> Option<String> {
     let directory = directory.to_str()?;
     if directory.contains('\n') {
@@ -547,6 +696,9 @@ fn entry_text(
         }
         text.push_str(&format!("deliver={}\n", destination.to_str()?));
     }
+    if quiet {
+        text.push_str("quiet=true\n");
+    }
     Some(text)
 }
 
@@ -558,6 +710,9 @@ fn read_entry(id: &str, text: &str, prompt: String) -> Option<Entry> {
     // An entry written before there was a destination has none. Once a stored value is malformed
     // this stays `None`, so a later good line does not rescue the entry.
     let mut destination = Some(None);
+    // An entry written before `--quiet` existed defaults to off. Once a stored value is malformed
+    // this stays `None`, so a later good line does not rescue the entry.
+    let mut quiet = Some(false);
     for line in text.lines() {
         let (key, value) = line.split_once('=')?;
         match key {
@@ -566,6 +721,14 @@ fn read_entry(id: &str, text: &str, prompt: String) -> Option<Entry> {
             "mode" => mode = Mode::named(value),
             "scheduler" => scheduler = Scheduler::named(value),
             "deliver" => destination = destination.and(stored_destination(value).map(Some)),
+            "quiet" => {
+                let parsed = match value {
+                    "true" => Some(true),
+                    "false" => Some(false),
+                    _ => None,
+                };
+                quiet = quiet.and(parsed);
+            }
             _ => {}
         }
     }
@@ -576,16 +739,14 @@ fn read_entry(id: &str, text: &str, prompt: String) -> Option<Entry> {
         mode: mode?,
         scheduler: scheduler?,
         destination: destination?,
+        quiet: quiet?,
         prompt,
     })
 }
 
-/// Every entry, oldest first. A file that cannot be read as an entry is left out.
-fn entries() -> Vec<Entry> {
-    let Some(store) = store_to_read() else {
-        return Vec::new();
-    };
-    let Ok(listing) = std::fs::read_dir(&store) else {
+/// Every entry in `store`, oldest first. A file that cannot be read as an entry is left out.
+fn entries_in(store: &Path) -> Vec<Entry> {
+    let Ok(listing) = std::fs::read_dir(store) else {
         return Vec::new();
     };
     let mut ids: Vec<u64> = listing
@@ -600,8 +761,16 @@ fn entries() -> Vec<Entry> {
         .collect();
     ids.sort_unstable();
     ids.into_iter()
-        .filter_map(|id| entry_named(&store, &id.to_string()))
+        .filter_map(|id| entry_named(store, &id.to_string()))
         .collect()
+}
+
+/// Every entry, oldest first. A file that cannot be read as an entry is left out.
+fn entries() -> Vec<Entry> {
+    let Some(store) = store_to_read() else {
+        return Vec::new();
+    };
+    entries_in(&store)
 }
 
 fn entry_named(store: &Path, id: &str) -> Option<Entry> {
@@ -986,6 +1155,7 @@ fn add(words: &[String], context: &Context) -> Reply {
         request.mode,
         scheduler,
         request.destination.as_deref(),
+        request.quiet,
     ) else {
         return Reply::said(Outcome::Argument, t!(schedule_directory_invalid));
     };
@@ -1085,24 +1255,28 @@ fn kept_beside(store: &Path) -> firing::Store {
 
 /// `bravebot schedule list`.
 fn list() -> Reply {
-    let entries = entries();
+    let Some(store) = store_to_read() else {
+        return Reply::done(vec![line(t!(schedule_none))]);
+    };
+    let entries = entries_in(&store);
     if entries.is_empty() {
         return Reply::done(vec![line(t!(schedule_none))]);
     }
-    let kept = store_to_read().map(|store| kept_beside(&store));
+    let kept = kept_beside(&store);
     let out = entries
         .iter()
         .map(|entry| {
-            let paused = kept.as_ref().is_some_and(|kept| kept.is_paused(&entry.id));
-            row(entry, paused)
+            let paused = kept.is_paused(&entry.id);
+            let health = health_of(&read_history(&store, &entry.id));
+            row(entry, paused, health)
         })
         .collect();
     Reply::done(out)
 }
 
-/// One entry as `list` says it: what it runs, what it may do, where its result goes, and then
-/// whether it is paused.
-fn row(entry: &Entry, paused: bool) -> String {
+/// One entry as `list` says it: what it runs, what it may do, whether it is quiet, where its
+/// result goes, and then its standing (`paused`, `failing (...)` or `active`).
+fn row(entry: &Entry, paused: bool, health: Health) -> String {
     let destination = match &entry.destination {
         Some(path) => t!(
             schedule_destination_to,
@@ -1110,24 +1284,152 @@ fn row(entry: &Entry, paused: bool) -> String {
         ),
         None => t!(schedule_destination_none).to_string(),
     };
-    format!(
-        "{}  {}  {}",
-        t!(
-            schedule_row,
-            id = entry.id.as_str(),
-            cron = entry.cron.as_str(),
-            scheduler = entry.scheduler.word(),
-            directory = bravebot_agent::confirm::printable(&entry.directory.display().to_string()),
-            limit = entry.mode.limit(),
-            prompt = search::clean(&entry.prompt, LONGEST_PROMPT)
-        ),
-        destination,
-        if paused {
-            t!(schedule_state_paused)
-        } else {
-            t!(schedule_state_active)
+    let state = if paused {
+        t!(schedule_state_paused).to_string()
+    } else {
+        match health {
+            Health::Failing {
+                consecutive_failures,
+            } => t!(schedule_state_failing, count = consecutive_failures),
+            Health::Healthy => t!(schedule_state_active).to_string(),
         }
-    )
+    };
+    let base = t!(
+        schedule_row,
+        id = entry.id.as_str(),
+        cron = entry.cron.as_str(),
+        scheduler = entry.scheduler.word(),
+        directory = bravebot_agent::confirm::printable(&entry.directory.display().to_string()),
+        limit = entry.mode.limit(),
+        prompt = search::clean(&entry.prompt, LONGEST_PROMPT)
+    );
+    if entry.quiet {
+        format!(
+            "{base}  {}  {destination}  {state}",
+            t!(schedule_flag_quiet)
+        )
+    } else {
+        format!("{base}  {destination}  {state}")
+    }
+}
+
+/// Structured listing of every stored schedule entry in `store`, for front ends such as the
+/// desktop bridge.
+pub fn list_entries_in(store: &Path) -> Vec<EntrySummary> {
+    let kept = kept_beside(store);
+    entries_in(store)
+        .into_iter()
+        .map(|entry| {
+            let paused = kept.is_paused(&entry.id);
+            let pending = kept.pending(&entry.id);
+            let runs = read_history(store, &entry.id);
+            let health = health_of(&runs);
+            let recent = runs.into_iter().rev().collect();
+            EntrySummary {
+                id: entry.id,
+                cron: entry.cron,
+                directory: entry.directory,
+                mode: entry.mode,
+                scheduler: entry.scheduler.word(),
+                destination: entry.destination,
+                quiet: entry.quiet,
+                prompt: entry.prompt,
+                paused,
+                health,
+                pending,
+                recent,
+            }
+        })
+        .collect()
+}
+
+/// Structured listing of every stored schedule entry in the default state directory.
+pub fn list_entries() -> Vec<EntrySummary> {
+    let Some(store) = store_to_read() else {
+        return Vec::new();
+    };
+    list_entries_in(&store)
+}
+
+/// Pause entry `id` (shared by CLI, TUI and desktop bridge).
+pub fn pause_entry(id: &str) -> Reply {
+    pause(id, true)
+}
+
+/// Resume entry `id` (shared by CLI, TUI and desktop bridge).
+pub fn resume_entry(id: &str) -> Reply {
+    pause(id, false)
+}
+
+/// Clear the pending question of entry `id` (shared by CLI, TUI and desktop bridge).
+pub fn clear_entry(id: &str) -> Reply {
+    clear(id)
+}
+
+/// Start entry `id` in `store` in the background if it exists, returning a receiver for its
+/// completion reply.
+///
+/// Uses the same `run_now_in` path as the command line, so a paused or overlapping firing is
+/// handled and recorded identically.
+pub fn start_entry_run_in(
+    store: &Path,
+    id: &str,
+) -> Result<std::sync::mpsc::Receiver<Reply>, Reply> {
+    if entry_named(store, id).is_none() {
+        return Err(Reply::said(
+            Outcome::Argument,
+            t!(schedule_missing, id = id),
+        ));
+    }
+    let dir = store.to_path_buf();
+    let owned_id = id.to_string();
+    Ok(on_a_thread(move || run_now_in(&dir, &owned_id)))
+}
+
+/// Start entry `id` in the background if it exists, returning a receiver for its completion reply.
+///
+/// Uses the same `run_now` path as the command line, so a paused or overlapping firing is handled
+/// and recorded identically.
+pub fn start_entry_run(id: &str) -> Result<std::sync::mpsc::Receiver<Reply>, Reply> {
+    let Some(store) = store_to_read() else {
+        return Err(Reply::said(
+            Outcome::Argument,
+            t!(schedule_missing, id = id),
+        ));
+    };
+    start_entry_run_in(&store, id)
+}
+
+/// The state directory schedules live under, for display in front ends.
+pub fn state_directory() -> Option<PathBuf> {
+    bravebot_agent::home::directory()
+}
+
+/// Whether the state directory is writable in this session.
+pub fn is_writable() -> bool {
+    bravebot_agent::home::writable().is_some()
+}
+
+/// Relative time formatting shared between the CLI and the desktop bridge.
+pub fn when_ago(when: u64) -> String {
+    sessions::how_long_ago(when)
+}
+
+/// Human-readable run duration for history listings (`-` when 0ms / legacy / skipped).
+pub fn format_duration(duration_ms: u64) -> String {
+    if duration_ms == 0 {
+        "-".to_string()
+    } else if duration_ms < 1_000 {
+        format!("{duration_ms}ms")
+    } else if duration_ms < 60_000 {
+        format!("{}.{}s", duration_ms / 1_000, (duration_ms % 1_000) / 100)
+    } else {
+        format!(
+            "{}m{}s",
+            duration_ms / 60_000,
+            (duration_ms % 60_000) / 1_000
+        )
+    }
 }
 
 /// The directory to write marks and questions in, and the entry `id`, for a command that changes
@@ -1234,6 +1536,15 @@ pub fn fired_for(value: Option<String>) -> Option<String> {
     })
 }
 
+/// Whether this scheduled firing opted into `--quiet` marker evaluation (SCHEDULE-9).
+///
+/// Requires both a matched stored entry (`fired.is_some()`) and [`firing::QUIET_VARIABLE`] equal
+/// to `"1"`, so ordinary one-shot runs, TUI turns, desktop turns and delegates never evaluate the
+/// quiet marker or emit its audit event.
+pub fn is_quiet_firing(fired: Option<&str>, quiet_env: Option<&str>) -> bool {
+    fired.is_some() && quiet_env == Some("1")
+}
+
 /// Keep the question a firing of `id` stopped at, where it stopped at one. Returns the sentence to
 /// say on standard error where it did.
 pub fn record_firing(id: &str, asked: Option<&Asking>) -> Option<String> {
@@ -1291,13 +1602,99 @@ fn session_of(result: &str) -> Option<String> {
     None
 }
 
+/// Whether `stdout` is a single-line `--json` result object whose top-level driver-computed
+/// `"silent"` field is literally `true`.
+///
+/// The driver computes `"silent"` inside the policy layer via `Policy::read_trusted_content`, so
+/// this crate never decodes `reply` or inspects any text value. Extra lines, unclosed strings,
+/// nested `"silent"` keys, duplicate `"silent"` keys, non-boolean values and missing fields all
+/// return `false` so delivery cannot be suppressed by malformed or untrusted output (SCHEDULE-9).
+fn is_silent_result(stdout: &str) -> bool {
+    let trimmed = stdout.trim_end_matches(['\r', '\n']);
+    if trimmed.is_empty()
+        || trimmed.contains('\n')
+        || !trimmed.starts_with('{')
+        || !trimmed.ends_with('}')
+    {
+        return false;
+    }
+    let bytes = trimmed.as_bytes();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut depth = 0usize;
+    let mut silent: Option<bool> = None;
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if in_string {
+            match (escaped, byte) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+            at += 1;
+            continue;
+        }
+        match byte {
+            b'{' | b'[' => {
+                depth += 1;
+                at += 1;
+            }
+            b'}' | b']' => {
+                let Some(next) = depth.checked_sub(1) else {
+                    return false;
+                };
+                depth = next;
+                at += 1;
+            }
+            b'"' => {
+                if depth == 1
+                    && let Some(rest) = trimmed
+                        .get(at..)
+                        .and_then(|text| text.strip_prefix("\"silent\":"))
+                {
+                    if silent.is_some() {
+                        return false;
+                    }
+                    let rest_trimmed = rest.trim_start_matches([' ', '\t']);
+                    let (value, len) = if let Some(after) = rest_trimmed.strip_prefix("true")
+                        && after.starts_with([',', '}', ' ', '\t'])
+                    {
+                        (true, "true".len())
+                    } else if let Some(after) = rest_trimmed.strip_prefix("false")
+                        && after.starts_with([',', '}', ' ', '\t'])
+                    {
+                        (false, "false".len())
+                    } else {
+                        return false;
+                    };
+                    silent = Some(value);
+                    let skipped_ws = rest.len() - rest_trimmed.len();
+                    at += "\"silent\":".len() + skipped_ws + len;
+                    continue;
+                }
+                in_string = true;
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+    !in_string && depth == 0 && silent == Some(true)
+}
+
 /// The arguments of the one-shot run an entry starts: the result flag, the mode flag the person
-/// typed when writing the entry, and the stored prompt as the one word after `-p`, unchanged.
+/// typed when writing the entry, and the stored prompt as the one word after `-p` (with the
+/// quiet-marker instruction appended when the person opted into `--quiet`).
 fn run_arguments(entry: &Entry) -> Vec<String> {
     let mut arguments = vec!["--json".to_string()];
     arguments.extend(entry.mode.flag().map(str::to_string));
     arguments.push("-p".to_string());
-    arguments.push(entry.prompt.clone());
+    if entry.quiet {
+        arguments.push(format!("{}{}", entry.prompt, quiet_instruction()));
+    } else {
+        arguments.push(entry.prompt.clone());
+    }
     arguments
 }
 
@@ -1320,6 +1717,13 @@ fn run_command(
     command.args(run_arguments(entry));
     // Names the entry, so the run stops at its first question and keeps it (SCHEDULE-2).
     command.env(FIRING_VARIABLE, id);
+    // Tell the one-shot driver to evaluate `[SILENT]` only when this entry opted into `--quiet`
+    // (SCHEDULE-9), and strip any inherited value on non-quiet entries.
+    if entry.quiet {
+        command.env(QUIET_VARIABLE, "1");
+    } else {
+        command.env_remove(QUIET_VARIABLE);
+    }
     command
 }
 
@@ -1337,23 +1741,53 @@ fn run_now_in(store: &Path, id: &str) -> Reply {
     let Some(entry) = entry_named(store, id) else {
         return Reply::said(Outcome::Argument, t!(schedule_missing, id = id));
     };
-    // The crontab line of a paused entry stays, so the firing that reaches here is skipped
-    // (SCHEDULE-1). A person who wants the run now resumes the entry first.
+    // The crontab line of a paused entry stays, so the firing that reaches here is skipped and
+    // recorded as `skipped` (SCHEDULE-1, SCHEDULE-10). A person who wants the run now resumes the
+    // entry first.
     let kept = kept_beside(store);
     if kept.is_paused(id) {
+        record(
+            store,
+            id,
+            &HistoryRecord {
+                when: sessions::now(),
+                outcome: RunOutcome::Skipped,
+                status: None,
+                duration_ms: 0,
+                session: None,
+            },
+        );
         return Reply::said(Outcome::Refused, t!(schedule_skipped_paused, id = id));
     }
     // Held until the run is recorded (`conclude` lets go of it before any delivery), and released by
     // the operating system if the process is killed. A firing that finds the previous one still
-    // running is skipped (SCHEDULE-4).
+    // running is skipped and recorded as `skipped` (SCHEDULE-4, SCHEDULE-10).
     let hold = match kept.hold(id) {
         Ok(Some(held)) => held,
-        Ok(None) => return Reply::done(vec![line(t!(schedule_skipped_running, id = id))]),
-        Err(_) => return Reply::said(Outcome::Failed, t!(schedule_failed)),
+        Ok(None) => {
+            record(
+                store,
+                id,
+                &HistoryRecord {
+                    when: sessions::now(),
+                    outcome: RunOutcome::Skipped,
+                    status: None,
+                    duration_ms: 0,
+                    session: None,
+                },
+            );
+            return Reply::done(vec![line(t!(schedule_skipped_running, id = id))]);
+        }
+        Err(_) => {
+            record_start_failure(store, id, sessions::now(), 0);
+            return Reply::said(Outcome::Failed, t!(schedule_failed));
+        }
     };
     // The question an earlier firing stopped at is no longer the one this run is waiting on.
     kept.clear_pending(id);
+    let began = sessions::now();
     let Ok(me) = bravebot_sandbox::programs::Resolved::own_executable() else {
+        record_start_failure(store, id, began, 0);
         return Reply::said(Outcome::Failed, t!(schedule_failed));
     };
     let mut command = run_command(&entry, id, &me);
@@ -1361,62 +1795,117 @@ fn run_now_in(store: &Path, id: &str) -> Reply {
         .current_dir(&entry.directory)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let began = sessions::now();
+    let started = Instant::now();
     command.stdout(std::process::Stdio::piped());
     // Only the start is under the gate: the wait is as long as the run is.
     let Ok(child) = bravebot_sandbox::process::starting_a_program(|| command.spawn()) else {
+        record_start_failure(store, id, began, 0);
         return Reply::said(Outcome::Failed, t!(schedule_failed));
     };
     let Ok(output) = child.wait_with_output() else {
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        record_start_failure(store, id, began, duration_ms);
         return Reply::said(Outcome::Failed, t!(schedule_failed));
     };
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     conclude(
         store,
         id,
         entry.destination.as_deref(),
+        entry.quiet,
         began,
+        duration_ms,
         output,
         hold,
         DELIVERY_LIMIT,
     )
 }
 
-/// What happens once a firing's run has ended: it is recorded, the hold on the entry is let go of,
-/// and the bytes the run printed are handed to the entry's destination, where it has one.
-///
-/// The one read of the result is the session name `session_of` accepts. The bytes handed on are
-/// `output.stdout` itself, moved and not copied, so nothing between the run and the destination
-/// holds a second reading of them. Whether to deliver depends on the entry (a destination or none),
-/// and on nothing the run printed or the status it ended with: a run that failed, was refused or
-/// stopped at a question hands over what it printed as any other does (SCHEDULE-7).
+/// Record a firing that failed before producing a child exit status so broken commands still
+/// escalate after three strikes (SCHEDULE-10, SCHEDULE-11).
+fn record_start_failure(store: &Path, id: &str, when: u64, duration_ms: u64) {
+    record(
+        store,
+        id,
+        &HistoryRecord {
+            when,
+            outcome: RunOutcome::Failed,
+            status: Some(-1),
+            duration_ms,
+            session: None,
+        },
+    );
+}
+
+/// What happens once a firing's run has ended: it is classified and recorded, the hold on the entry
+/// is let go of, and the bytes the run printed are handed to the entry's destination unless this is
+/// an opt-in `--quiet` entry whose trusted run set `"silent":true` (SCHEDULE-7, SCHEDULE-9).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "conclude carries the firing's inputs and the entry's hold directly without an extra wrapper struct"
+)]
 fn conclude(
     store: &Path,
     id: &str,
     destination: Option<&Path>,
+    quiet: bool,
     began: u64,
+    duration_ms: u64,
     output: std::process::Output,
     hold: std::fs::File,
     limit: Duration,
 ) -> Reply {
     let code = output.status.code().unwrap_or(-1);
-    let session = std::str::from_utf8(&output.stdout)
-        .ok()
-        .and_then(|text| text.lines().last().and_then(session_of));
-    record(store, id, began, code, session.as_deref());
+    let stdout_text = std::str::from_utf8(&output.stdout).ok();
+    let session = stdout_text.and_then(|text| text.lines().last().and_then(session_of));
+    // Only an opt-in `--quiet` entry that exited 0 with `"silent":true` computed inside the driver
+    // is suppressed. Untrusted replies, failures, refusals and non-quiet entries are never
+    // suppressed.
+    let quiet_suppressed = quiet && code == 0 && stdout_text.is_some_and(is_silent_result);
+    let run_outcome = match code {
+        0 if quiet_suppressed => RunOutcome::Quiet,
+        0 => RunOutcome::Reported,
+        4 => RunOutcome::Refused,
+        _ => RunOutcome::Failed,
+    };
+    record(
+        store,
+        id,
+        &HistoryRecord {
+            when: began,
+            outcome: run_outcome,
+            status: Some(code),
+            duration_ms,
+            session: session.clone(),
+        },
+    );
     // Let go before the destination starts, so a destination that never ends cannot make every
     // later firing of the entry look like one still running (SCHEDULE-4, SCHEDULE-7).
     drop(hold);
-    let notice = destination.and_then(|program| {
-        deliver(program, output.stdout, limit)
-            .err()
-            .map(|why| why.sentence(id, program, limit))
-    });
-    let said = vec![line(t!(
-        schedule_ran,
-        id = id,
-        status = code,
-        session = session.as_deref().unwrap_or("-")
-    ))];
+    let notice = if run_outcome == RunOutcome::Quiet {
+        None
+    } else {
+        destination.and_then(|program| {
+            deliver(program, output.stdout, limit)
+                .err()
+                .map(|why| why.sentence(id, program, limit))
+        })
+    };
+    let said = vec![line(if run_outcome == RunOutcome::Quiet {
+        t!(
+            schedule_ran_quiet,
+            id = id,
+            status = code,
+            session = session.as_deref().unwrap_or("-")
+        )
+    } else {
+        t!(
+            schedule_ran,
+            id = id,
+            status = code,
+            session = session.as_deref().unwrap_or("-")
+        )
+    })];
     Reply {
         outcome: if code == 0 {
             Outcome::Done
@@ -1519,66 +2008,296 @@ fn deliver(program: &Path, bytes: Vec<u8>, limit: Duration) -> Result<(), Undeli
     }
 }
 
-/// One line appended to the entry's history: when, the status, and the session or `-`.
-fn record(store: &Path, id: &str, began: u64, code: i32, session: Option<&str>) {
-    if let Ok(mut file) = bravebot_agent::home::append_to_file(&store.join(format!("{id}.history")))
-    {
-        ignored(writeln!(file, "{began} {code} {}", session.unwrap_or("-")));
-    }
+/// One line read from `{id}.history`: either a record this version understands or an unparsed
+/// line kept verbatim so records written by a newer version survive a rewrite (COMPAT-001).
+enum HistoryLine {
+    Known(HistoryRecord),
+    Unknown(String),
 }
 
-/// A history line read back: when, the status and the session.
-fn read_run(line: &str) -> Option<(u64, i32, Option<String>)> {
+/// Trim `lines` so at most [`MAX_HISTORY`] non-skipped records remain, without letting `skipped`
+/// records evict non-skipped outcomes, while preserving unparsed lines verbatim.
+fn bound_history_lines(lines: Vec<HistoryLine>) -> Vec<HistoryLine> {
+    let non_skipped = lines
+        .iter()
+        .filter(|line| {
+            matches!(
+                line,
+                HistoryLine::Known(record) if record.outcome != RunOutcome::Skipped
+            )
+        })
+        .count();
+    let mut to_drop = non_skipped.saturating_sub(MAX_HISTORY);
+    let mut kept = Vec::with_capacity(lines.len());
+    let mut kept_any_non_skipped = to_drop == 0;
+    for line in lines {
+        match &line {
+            HistoryLine::Unknown(_) => kept.push(line),
+            HistoryLine::Known(record) if record.outcome == RunOutcome::Skipped => {
+                // Leading skips older than the oldest kept non-skipped run can be dropped along
+                // with the evicted runs they sat beside.
+                if kept_any_non_skipped {
+                    kept.push(line);
+                }
+            }
+            HistoryLine::Known(_) => {
+                if to_drop > 0 {
+                    to_drop -= 1;
+                } else {
+                    kept_any_non_skipped = true;
+                    kept.push(line);
+                }
+            }
+        }
+    }
+    // Bound total skipped records to `MAX_HISTORY` (dropping the oldest skips first so the latest
+    // trailing skip is always preserved) so known lines never exceed `2 * MAX_HISTORY`.
+    let max_skips = MAX_HISTORY;
+    let total_skips = kept
+        .iter()
+        .filter(|line| {
+            matches!(
+                line,
+                HistoryLine::Known(record) if record.outcome == RunOutcome::Skipped
+            )
+        })
+        .count();
+    let mut skips_to_drop = total_skips.saturating_sub(max_skips);
+    if skips_to_drop > 0 {
+        kept.retain(|line| {
+            if skips_to_drop > 0
+                && matches!(
+                    line,
+                    HistoryLine::Known(record) if record.outcome == RunOutcome::Skipped
+                )
+            {
+                skips_to_drop -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
+    // Cap unparsed future-format lines so total kept lines never exceed 2 * MAX_HISTORY (40),
+    // dropping only the oldest unknown lines and never evicting known non-skipped outcomes.
+    let max_total = MAX_HISTORY * 2;
+    let unknown_count = kept
+        .iter()
+        .filter(|line| matches!(line, HistoryLine::Unknown(_)))
+        .count();
+    let mut unknown_to_drop = kept.len().saturating_sub(max_total).min(unknown_count);
+    if unknown_to_drop > 0 {
+        kept.retain(|line| {
+            if unknown_to_drop > 0 && matches!(line, HistoryLine::Unknown(_)) {
+                unknown_to_drop -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
+    kept
+}
+
+/// Format one [`HistoryRecord`] as a five-field line of `{id}.history`.
+fn format_history_record(item: &HistoryRecord) -> String {
+    let status = item
+        .status
+        .map_or_else(|| "-".to_string(), |code| code.to_string());
+    format!(
+        "{} {} {} {} {}",
+        item.when,
+        status,
+        item.session.as_deref().unwrap_or("-"),
+        item.outcome.word(),
+        item.duration_ms
+    )
+}
+
+/// Append `entry` to `{id}.history` under the per-entry history lock, keeping the newest
+/// [`MAX_HISTORY`] non-skipped outcomes, coalescing consecutive skips, and preserving unparsed
+/// lines verbatim (SCHEDULE-10).
+fn record(store: &Path, id: &str, entry: &HistoryRecord) {
+    let path = store.join(format!("{id}.history"));
+    let Ok(_guard) = kept_beside(store).lock_history(id) else {
+        // Avoid an unlocked read-modify-write if the lock cannot be taken; fall back to a
+        // best-effort append of the single line so existing history cannot be clobbered.
+        if let Ok(mut file) = bravebot_agent::home::append_to_file(&path) {
+            ignored(writeln!(file, "{}", format_history_record(entry)));
+        }
+        return;
+    };
+    let mut lines: Vec<HistoryLine> = match std::fs::read_to_string(&path) {
+        Ok(text) => text
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| match read_run(line) {
+                Some(record) => HistoryLine::Known(record),
+                None => HistoryLine::Unknown(line.to_string()),
+            })
+            .collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        // Leave non-UTF-8 or transiently unreadable history files intact rather than wiping them
+        // with an empty rewrite (COMPAT-001).
+        Err(_) => return,
+    };
+    // Collapse consecutive skipped firings into the latest skip so a paused schedule cannot fill
+    // the history with repeated skip records.
+    if entry.outcome == RunOutcome::Skipped
+        && let Some(HistoryLine::Known(last)) = lines.last_mut()
+        && last.outcome == RunOutcome::Skipped
+    {
+        *last = entry.clone();
+    } else {
+        lines.push(HistoryLine::Known(entry.clone()));
+    }
+    let kept = bound_history_lines(lines);
+    let mut text = String::new();
+    for item in &kept {
+        match item {
+            HistoryLine::Known(record) => {
+                text.push_str(&format_history_record(record));
+                text.push('\n');
+            }
+            HistoryLine::Unknown(raw) => {
+                text.push_str(raw);
+                text.push('\n');
+            }
+        }
+    }
+    ignored(bravebot_agent::home::replace(&path, text));
+}
+
+/// Read an entry's history from `{id}.history`, oldest first, keeping at most the newest
+/// [`MAX_HISTORY`] non-skipped outcomes plus bounded skips without letting skips evict real
+/// outcomes. Three-field lines without outcome or duration remain readable (COMPAT-001).
+fn read_history(store: &Path, id: &str) -> Vec<HistoryRecord> {
+    let Ok(text) = std::fs::read_to_string(store.join(format!("{id}.history"))) else {
+        return Vec::new();
+    };
+    let lines: Vec<HistoryLine> = text
+        .lines()
+        .filter_map(read_run)
+        .map(HistoryLine::Known)
+        .collect();
+    bound_history_lines(lines)
+        .into_iter()
+        .filter_map(|line| match line {
+            HistoryLine::Known(record) => Some(record),
+            HistoryLine::Unknown(_) => None,
+        })
+        .collect()
+}
+
+/// A history line read back: supports both the five-field format
+/// (`<when> <status> <session> <outcome> <duration_ms>`) and the three-field format
+/// (`<when> <status> <session>`). Skipped five-field lines record `-` for `<status>`.
+fn read_run(line: &str) -> Option<HistoryRecord> {
     let mut parts = line.split(' ');
     let when = parts.next()?.parse().ok()?;
-    let code = parts.next()?.parse().ok()?;
+    let status_word = parts.next()?;
+    let status = if status_word == "-" {
+        None
+    } else {
+        Some(status_word.parse().ok()?)
+    };
     let session = parts
         .next()
         .filter(|word| *word != "-" && sessions::is_a_session_name(word))
         .map(str::to_string);
-    Some((when, code, session))
+    let (outcome, duration_ms) = match parts.next() {
+        None => (RunOutcome::from_legacy_status(status?), 0),
+        Some(word) => {
+            let outcome = RunOutcome::named(word)?;
+            if status.is_none() && outcome != RunOutcome::Skipped {
+                return None;
+            }
+            let duration_ms = parts.next().map_or(Some(0), |raw| raw.parse().ok())?;
+            (outcome, duration_ms)
+        }
+    };
+    Some(HistoryRecord {
+        when,
+        outcome,
+        status,
+        duration_ms,
+        session,
+    })
 }
 
-/// `bravebot schedule history [<id>]`: each run, newest first, with what its session spent.
-fn history(only: Option<&String>) -> Reply {
-    let Some(store) = store_to_read() else {
-        return Reply::done(vec![line(t!(schedule_history_none))]);
-    };
-    let wanted: Vec<Entry> = entries()
+/// Structured history of runs in `store`, newest first, with optional session token spend.
+pub fn history_entries_in(store: &Path, only: Option<&str>) -> Result<Vec<HistoryEntry>, Reply> {
+    let wanted: Vec<Entry> = entries_in(store)
         .into_iter()
-        .filter(|entry| only.is_none_or(|id| &entry.id == id))
+        .filter(|entry| only.is_none_or(|id| entry.id == id))
         .collect();
     if let Some(id) = only
         && wanted.is_empty()
     {
-        return Reply::said(Outcome::Argument, t!(schedule_missing, id = id.as_str()));
+        return Err(Reply::said(
+            Outcome::Argument,
+            t!(schedule_missing, id = id),
+        ));
     }
     let mut runs = Vec::new();
     for entry in &wanted {
-        let Ok(text) = std::fs::read_to_string(store.join(format!("{}.history", entry.id))) else {
-            continue;
-        };
-        for (when, code, session) in text.lines().filter_map(read_run) {
-            let tokens = session
+        for record in read_history(store, &entry.id) {
+            let tokens = record
+                .session
                 .as_deref()
                 .and_then(|id| sessions::load(&entry.directory, id))
-                .map(|record| record.tokens);
-            runs.push((when, entry.id.clone(), code, session, tokens));
+                .map(|saved| saved.tokens);
+            runs.push(HistoryEntry {
+                id: entry.id.clone(),
+                record,
+                tokens,
+            });
         }
     }
+    runs.sort_by_key(|run| std::cmp::Reverse(run.record.when));
+    Ok(runs)
+}
+
+/// Structured history of runs in the default state directory, newest first.
+pub fn history_entries(only: Option<&str>) -> Result<Vec<HistoryEntry>, Reply> {
+    let Some(store) = store_to_read() else {
+        if let Some(id) = only {
+            return Err(Reply::said(
+                Outcome::Argument,
+                t!(schedule_missing, id = id),
+            ));
+        }
+        return Ok(Vec::new());
+    };
+    history_entries_in(&store, only)
+}
+
+/// `bravebot schedule history [<id>]`: each run, newest first, with its outcome, duration and what
+/// its session spent.
+fn history(only: Option<&String>) -> Reply {
+    let runs = match history_entries(only.map(String::as_str)) {
+        Ok(runs) => runs,
+        Err(reply) => return reply,
+    };
     if runs.is_empty() {
         return Reply::done(vec![line(t!(schedule_history_none))]);
     }
-    runs.sort_by_key(|run| std::cmp::Reverse(run.0));
     let mut out = Vec::new();
-    for (when, id, code, session, tokens) in runs {
+    for item in runs {
         out.push(line(t!(
             schedule_history_row,
-            id = id.as_str(),
-            when = sessions::how_long_ago(when),
-            status = code,
-            session = session.as_deref().unwrap_or("-"),
-            tokens = tokens.map_or_else(|| "-".to_string(), |n| n.to_string())
+            id = item.id.as_str(),
+            when = sessions::how_long_ago(item.record.when),
+            outcome = item.record.outcome.word(),
+            status = item
+                .record
+                .status
+                .map_or_else(|| "-".to_string(), |code| code.to_string()),
+            duration = format_duration(item.record.duration_ms),
+            session = item.record.session.as_deref().unwrap_or("-"),
+            tokens = item
+                .tokens
+                .map_or_else(|| "-".to_string(), |n| n.to_string())
         )));
     }
     Reply::done(out)
@@ -1697,9 +2416,12 @@ mod tests {
         }
     }
 
-    /// The variable that names the entry is on the child's command and not on this process, so
-    /// a session that runs `run-now` never holds it. Rejects `std::env::set_var` before the start,
-    /// and a run that does not carry it.
+    /// The firing and quiet variables are set on the child's command and not on this process, so a
+    /// session that runs `run-now` never holds them. Non-quiet entries must explicitly strip
+    /// `QUIET_VARIABLE` so an inherited value cannot silence a non-quiet run, while `--quiet`
+    /// entries must pass `QUIET_VARIABLE=1` so the child evaluates `[SILENT]` (SCHEDULE-9).
+    /// Rejects `std::env::set_var` before the start, omitting either variable, or failing to
+    /// remove `QUIET_VARIABLE` on a non-quiet entry.
     #[test]
     fn the_firing_variable_is_set_on_the_child_only() {
         let entry = Entry {
@@ -1709,6 +2431,7 @@ mod tests {
             mode: Mode::Read,
             scheduler: Scheduler::Crontab,
             destination: None,
+            quiet: false,
             prompt: "hi".to_string(),
         };
         let me = bravebot_sandbox::programs::Resolved::own_executable().expect("own executable");
@@ -1724,9 +2447,37 @@ mod tests {
                 Some(std::ffi::OsStr::new("7"))
             )]
         );
+        let quiet_non_quiet: Vec<_> = command
+            .get_envs()
+            .filter(|(name, _)| *name == std::ffi::OsStr::new(QUIET_VARIABLE))
+            .collect();
+        assert_eq!(
+            quiet_non_quiet,
+            vec![(std::ffi::OsStr::new(QUIET_VARIABLE), None)]
+        );
+        let quiet_entry = Entry {
+            quiet: true,
+            ..entry
+        };
+        let quiet_command = run_command(&quiet_entry, "7", &me);
+        let quiet_set: Vec<_> = quiet_command
+            .get_envs()
+            .filter(|(name, _)| *name == std::ffi::OsStr::new(QUIET_VARIABLE))
+            .collect();
+        assert_eq!(
+            quiet_set,
+            vec![(
+                std::ffi::OsStr::new(QUIET_VARIABLE),
+                Some(std::ffi::OsStr::new("1"))
+            )]
+        );
         assert!(
             std::env::var_os(FIRING_VARIABLE).is_none(),
             "this process holds the variable"
+        );
+        assert!(
+            std::env::var_os(QUIET_VARIABLE).is_none(),
+            "this process holds the quiet variable"
         );
     }
 
@@ -1837,6 +2588,7 @@ mod tests {
             Mode::Read,
             Scheduler::Crontab,
             Some(Path::new("/bin/cat")),
+            false,
         )
         .expect("an entry");
         assert!(text.ends_with("deliver=/bin/cat\n"), "{text}");
@@ -1849,6 +2601,7 @@ mod tests {
             Mode::Read,
             Scheduler::Crontab,
             None,
+            false,
         )
         .expect("an entry");
         assert_eq!(
@@ -1900,7 +2653,8 @@ mod tests {
                     Path::new("/work"),
                     Mode::Read,
                     Scheduler::Crontab,
-                    Some(Path::new(bad))
+                    Some(Path::new(bad)),
+                    false,
                 ),
                 None,
                 "{bad:?}"
@@ -1975,20 +2729,21 @@ mod tests {
             mode: Mode::Read,
             scheduler: Scheduler::Crontab,
             destination: destination.map(PathBuf::from),
+            quiet: false,
             prompt: "hi".into(),
         };
         let to = t!(schedule_destination_to, path = "/opt/notify").to_string();
-        let paused = row(&entry(Some("/opt/notify")), true);
+        let paused = row(&entry(Some("/opt/notify")), true, Health::Healthy);
         assert!(
             paused.ends_with(&format!("{to}  {}", t!(schedule_state_paused))),
             "{paused}"
         );
-        let active = row(&entry(Some("/opt/notify")), false);
+        let active = row(&entry(Some("/opt/notify")), false, Health::Healthy);
         assert!(
             active.ends_with(&format!("{to}  {}", t!(schedule_state_active))),
             "{active}"
         );
-        let none = row(&entry(None), false);
+        let none = row(&entry(None), false, Health::Healthy);
         assert!(
             none.ends_with(&format!(
                 "{}  {}",
@@ -2011,6 +2766,7 @@ mod tests {
             Mode::Read,
             Scheduler::Crontab,
             Some(Path::new("/opt/notify")),
+            false,
         )
         .expect("an entry");
         std::fs::write(store.path().join("1.entry"), &entry_text).expect("writes");
@@ -2024,7 +2780,17 @@ mod tests {
         ];
         for result in planted {
             let session = result.lines().last().and_then(session_of);
-            record(store.path(), "1", 100, 0, session.as_deref());
+            record(
+                store.path(),
+                "1",
+                &HistoryRecord {
+                    when: 100,
+                    outcome: RunOutcome::Reported,
+                    status: Some(0),
+                    duration_ms: 0,
+                    session,
+                },
+            );
         }
         let history = std::fs::read_to_string(store.path().join("1.history")).expect("history");
         assert!(!history.contains("evil"), "{history}");
@@ -2072,6 +2838,7 @@ mod tests {
                     mode,
                     scheduler: Scheduler::Crontab,
                     destination: Some(PathBuf::from("/opt/notify")),
+                    quiet: false,
                     prompt: prompt.to_string(),
                 };
                 let arguments = run_arguments(&entry);
@@ -2149,6 +2916,7 @@ mod tests {
             Mode::AcceptEdits,
             Scheduler::Systemd,
             None,
+            false,
         )
         .expect("a plain path");
         let entry = read_entry("3", &text, "do it".into()).expect("reads");
@@ -2161,6 +2929,7 @@ mod tests {
                 mode: Mode::AcceptEdits,
                 scheduler: Scheduler::Systemd,
                 destination: None,
+                quiet: false,
                 prompt: "do it".into(),
             }
         );
@@ -2170,7 +2939,8 @@ mod tests {
                 Path::new("a\nb"),
                 Mode::Read,
                 Scheduler::Crontab,
-                None
+                None,
+                false
             ),
             None
         );
@@ -2190,13 +2960,27 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let directory = Path::new(std::ffi::OsStr::from_bytes(b"/work/\xff"));
         assert_eq!(
-            entry_text("0 9 * * *", directory, Mode::Read, Scheduler::Crontab, None),
+            entry_text(
+                "0 9 * * *",
+                directory,
+                Mode::Read,
+                Scheduler::Crontab,
+                None,
+                false
+            ),
             None
         );
         // The lookalike a lossy conversion would write is itself a valid directory name.
         let lookalike = Path::new("/work/\u{FFFD}");
-        let text = entry_text("0 9 * * *", lookalike, Mode::Read, Scheduler::Crontab, None)
-            .expect("an entry");
+        let text = entry_text(
+            "0 9 * * *",
+            lookalike,
+            Mode::Read,
+            Scheduler::Crontab,
+            None,
+            false,
+        )
+        .expect("an entry");
         assert!(text.contains("dir=/work/\u{FFFD}\n"));
     }
 
@@ -2243,7 +3027,8 @@ mod tests {
                 Path::new("/work"),
                 Mode::Read,
                 Scheduler::Crontab,
-                Some(destination)
+                Some(destination),
+                false
             ),
             None
         );
@@ -2255,6 +3040,7 @@ mod tests {
             Mode::Read,
             Scheduler::Crontab,
             Some(lookalike),
+            false,
         )
         .expect("an entry");
         assert!(text.contains("deliver=/opt/notify-\u{FFFD}\n"));
@@ -2298,8 +3084,58 @@ mod tests {
 
     #[test]
     fn a_history_line_reads_back_and_a_bad_session_word_is_dropped() {
-        assert_eq!(read_run("100 0 -"), Some((100, 0, None)));
-        assert_eq!(read_run("100 3 ../x"), Some((100, 3, None)));
+        assert_eq!(
+            read_run("100 0 -"),
+            Some(HistoryRecord {
+                when: 100,
+                outcome: RunOutcome::Reported,
+                status: Some(0),
+                duration_ms: 0,
+                session: None,
+            })
+        );
+        assert_eq!(
+            read_run("100 3 ../x"),
+            Some(HistoryRecord {
+                when: 100,
+                outcome: RunOutcome::Failed,
+                status: Some(3),
+                duration_ms: 0,
+                session: None,
+            })
+        );
+        assert_eq!(
+            read_run("100 4 -"),
+            Some(HistoryRecord {
+                when: 100,
+                outcome: RunOutcome::Refused,
+                status: Some(4),
+                duration_ms: 0,
+                session: None,
+            })
+        );
+        assert_eq!(
+            read_run("100 0 - quiet 420"),
+            Some(HistoryRecord {
+                when: 100,
+                outcome: RunOutcome::Quiet,
+                status: Some(0),
+                duration_ms: 420,
+                session: None,
+            })
+        );
+        assert_eq!(
+            read_run("100 - - skipped 0"),
+            Some(HistoryRecord {
+                when: 100,
+                outcome: RunOutcome::Skipped,
+                status: None,
+                duration_ms: 0,
+                session: None,
+            })
+        );
+        assert_eq!(read_run("100 - - reported 0"), None);
+        assert_eq!(read_run("100 0 - unknown 420"), None);
         assert_eq!(read_run("soon 0 -"), None);
     }
 
@@ -2333,17 +3169,19 @@ mod tests {
         limit: Duration,
     ) -> Reply {
         let hold = kept_beside(store).hold("1").expect("held").expect("free");
-        conclude(store, "1", destination, 100, output, hold, limit)
+        conclude(store, "1", destination, false, 100, 0, output, hold, limit)
     }
 
     #[cfg(unix)]
     const SECOND: Duration = Duration::from_secs(1);
 
-    /// SCHEDULE-4: a `run-now` that finds the previous firing still running starts nothing,
-    /// says `schedule_skipped_running` and succeeds. A wrong implementation that waited for the
-    /// lock, started a second run or failed would change the outcome or the line. The test holds
-    /// the entry's lock as the running firing does and runs `run_now_in` beside it; a started run
-    /// would be the test binary itself, so it would not return this line.
+    /// SCHEDULE-4, SCHEDULE-10: a `run-now` that finds the previous firing still running starts
+    /// nothing, says `schedule_skipped_running`, records a `skipped` outcome with no status or
+    /// session, and succeeds. A wrong implementation that waited for the lock, started a second
+    /// run, omitted the `skipped` history record, or failed would change the outcome, the line, or
+    /// the recorded history. The test holds the entry's lock as the running firing does and runs
+    /// `run_now_in` beside it; a started run would be the test binary itself, so it would not
+    /// return this line.
     #[cfg(unix)]
     #[test]
     fn run_now_beside_a_running_firing_is_skipped_and_succeeds() {
@@ -2354,6 +3192,7 @@ mod tests {
             Mode::Read,
             Scheduler::Crontab,
             None,
+            false,
         )
         .expect("a plain path");
         std::fs::write(store.path().join("1.entry"), text).expect("entry");
@@ -2367,10 +3206,11 @@ mod tests {
         assert_eq!(reply.out, vec![t!(schedule_skipped_running, id = "1")]);
         assert_eq!(reply.err, None);
         assert_eq!(reply.notice, None);
-        assert!(
-            !store.path().join("1.history").exists(),
-            "a skipped firing was recorded as a run"
-        );
+        let runs = read_history(store.path(), "1");
+        assert_eq!(runs.len(), 1, "skipped firing was not recorded: {runs:?}");
+        assert_eq!(runs[0].outcome, RunOutcome::Skipped);
+        assert_eq!(runs[0].status, None);
+        assert_eq!(runs[0].session, None);
         drop(running);
     }
 
@@ -2408,6 +3248,7 @@ mod tests {
                 Mode::Read,
                 Scheduler::Crontab,
                 None,
+                false,
             )
             .expect("a plain path");
             std::fs::write(store.path().join("1.entry"), text).expect("entry");
@@ -2532,7 +3373,7 @@ mod tests {
         // Recorded as any run is: the status and no session, since the last line is not one.
         assert_eq!(
             std::fs::read_to_string(store.path().join("1.history")).expect("history"),
-            "100 0 -\n"
+            "100 0 - reported 0\n"
         );
         assert!(
             reply.out[0].contains("session -") && !reply.out[0].contains("evil"),
@@ -2649,7 +3490,9 @@ mod tests {
                     store.path(),
                     "1",
                     Some(&program),
+                    false,
                     100,
+                    0,
                     ended(0, b"x"),
                     hold,
                     Duration::from_secs(30),
@@ -2703,7 +3546,7 @@ mod tests {
         assert_eq!(reply.notice, Some(sentence));
         assert_eq!(
             std::fs::read_to_string(store.path().join("1.history")).expect("history"),
-            "100 0 -\n"
+            "100 0 - reported 0\n"
         );
         std::thread::sleep(Duration::from_secs(3));
         assert!(!late.exists(), "a program the destination started lived on");
@@ -3055,5 +3898,585 @@ mod tests {
             !ran(true),
             "the checked start left the address for systemctl"
         );
+    }
+
+    /// SCHEDULE-9: `--quiet` is an opt-in add flag stored under `quiet=true`, legacy entries
+    /// without the key read as `quiet: false`, and malformed stored values render the entry
+    /// unreadable rather than silently enabling or disabling quiet runs.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn quiet_is_an_opt_in_add_word_stored_under_its_own_key() {
+        let base = ["--cron", "0 9 * * *", "--prompt", "check status"];
+        let with = |extra: &[&str]| -> Vec<String> {
+            base.iter().chain(extra).map(|s| s.to_string()).collect()
+        };
+        assert!(!read_addition(&with(&[]), Mode::Read).unwrap().quiet);
+        assert!(
+            read_addition(&with(&[QUIET_WORD]), Mode::Read)
+                .unwrap()
+                .quiet
+        );
+        assert!(
+            read_addition(&with(&[QUIET_WORD, QUIET_WORD]), Mode::Read).is_none(),
+            "a repeated --quiet flag is refused"
+        );
+
+        let text = entry_text(
+            "0 9 * * *",
+            Path::new("/work"),
+            Mode::Read,
+            Scheduler::Crontab,
+            None,
+            true,
+        )
+        .expect("entry text");
+        assert!(text.ends_with("quiet=true\n"), "{text}");
+        let entry = read_entry("1", &text, "check status".into()).expect("reads");
+        assert!(entry.quiet);
+
+        // Legacy entries without a `quiet=` line default to false (COMPAT-001).
+        let legacy = "cron=0 9 * * *\ndir=/work\nmode=read\nscheduler=crontab\n";
+        assert!(!read_entry("1", legacy, "hi".into()).expect("loads").quiet);
+
+        // Malformed values make the entry unreadable and a later good line does not rescue it.
+        for bad in [
+            "quiet=yes\n",
+            "quiet=1\n",
+            "quiet=\n",
+            "quiet=bad\nquiet=true\n",
+        ] {
+            assert!(
+                read_entry("1", &format!("{legacy}{bad}"), "hi".into()).is_none(),
+                "{bad:?}"
+            );
+        }
+
+        // `run_arguments` appends the quiet instruction only when `quiet` is true.
+        let args = run_arguments(&entry);
+        assert!(
+            args.last().unwrap().ends_with(&quiet_instruction()),
+            "{args:?}"
+        );
+        assert!(
+            args.iter().all(|word| word != QUIET_WORD),
+            "--quiet is never passed as a CLI flag to the one-shot run: {args:?}"
+        );
+    }
+
+    /// SCHEDULE-9: only an opt-in `--quiet` entry that exited 0 with a single JSON line whose
+    /// top-level driver-computed `"silent"` field is `true` is suppressed. Untrusted replies
+    /// (`"silent":false`), spoofed or nested keys, duplicate keys, missing fields, multiline output,
+    /// non-zero statuses and non-quiet entries all deliver as usual so untrusted content cannot
+    /// silence a scheduled check.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn only_a_trusted_silent_reply_on_a_quiet_entry_suppresses_delivery() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let caught = directory.path().join("caught");
+        let program = stand_in(
+            directory.path(),
+            "notify",
+            &format!("exec /bin/cat > '{}'", caught.display()),
+        );
+
+        let run = |quiet: bool, code: i32, payload: &[u8]| -> (Reply, Vec<HistoryRecord>, bool) {
+            ignored(std::fs::remove_file(&caught));
+            let store = tempfile::tempdir().expect("a directory");
+            let hold = kept_beside(store.path())
+                .hold("1")
+                .expect("held")
+                .expect("free");
+            let reply = conclude(
+                store.path(),
+                "1",
+                Some(&program),
+                quiet,
+                100,
+                250,
+                ended(code, payload),
+                hold,
+                Duration::from_secs(30),
+            );
+            let runs = read_history(store.path(), "1");
+            let delivered = caught.exists();
+            (reply, runs, delivered)
+        };
+
+        // 1. Driver-computed `"silent":true` on a `--quiet` entry with status 0 -> quiet, no delivery.
+        let trusted_silent =
+            br#"{"schema":1,"ok":true,"status":0,"reply":"[SILENT]","silent":true,"session":"20250101-120000-ab12"}"#;
+        let (reply, runs, delivered) = run(true, 0, trusted_silent);
+        assert_eq!(reply.outcome, Outcome::Done);
+        assert!(!delivered, "trusted quiet run must suppress delivery");
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].outcome, RunOutcome::Quiet);
+        assert_eq!(runs[0].status, Some(0));
+        assert_eq!(runs[0].duration_ms, 250);
+        assert!(reply.out[0].contains("quiet"), "{:?}", reply.out);
+
+        // 2. Untrusted `[SILENT]` (`"silent":false`) on a `--quiet` entry -> delivers!
+        let untrusted_silent =
+            br#"{"schema":1,"ok":true,"status":0,"reply":"[SILENT]","silent":false,"session":"20250101-120000-ab12"}"#;
+        let (_, runs, delivered) = run(true, 0, untrusted_silent);
+        assert!(delivered, "untrusted [SILENT] must NEVER suppress delivery");
+        assert_eq!(runs[0].outcome, RunOutcome::Reported);
+
+        // 3. Spoofed `"silent":true` embedded inside an escaped reply string -> delivers!
+        let spoofed =
+            br#"{"schema":1,"reply":"[SILENT]\",\"silent\":true,\"x\":\"","silent":false}"#;
+        let (_, runs, delivered) = run(true, 0, spoofed);
+        assert!(
+            delivered,
+            "spoofed JSON in reply must not suppress delivery"
+        );
+        assert_eq!(runs[0].outcome, RunOutcome::Reported);
+
+        // 4. Nested `"silent":true` inside an array or object -> delivers!
+        let nested =
+            br#"{"schema":1,"calls":[{"tool":"x","silent":true}],"reply":"ok","silent":false}"#;
+        let (_, runs, delivered) = run(true, 0, nested);
+        assert!(delivered, "nested silent key must not suppress delivery");
+        assert_eq!(runs[0].outcome, RunOutcome::Reported);
+
+        // 5. Missing `"silent"` field -> delivers!
+        let missing = br#"{"schema":1,"ok":true,"status":0,"reply":"[SILENT]"}"#;
+        let (_, runs, delivered) = run(true, 0, missing);
+        assert!(delivered, "missing silent field must not suppress delivery");
+        assert_eq!(runs[0].outcome, RunOutcome::Reported);
+
+        // 6. Duplicate `"silent"` key -> delivers!
+        let dup = br#"{"silent":false,"reply":"[SILENT]","silent":true}"#;
+        let (_, runs, delivered) = run(true, 0, dup);
+        assert!(delivered, "duplicate silent key must not suppress delivery");
+        assert_eq!(runs[0].outcome, RunOutcome::Reported);
+
+        // 7. Multiline stdout -> delivers!
+        let multiline = b"noise\n{\"schema\":1,\"silent\":true}\n";
+        let (_, runs, delivered) = run(true, 0, multiline);
+        assert!(delivered, "multiline stdout must not suppress delivery");
+        assert_eq!(runs[0].outcome, RunOutcome::Reported);
+
+        // 8. Non-quiet entry with `"silent":true` -> delivered and recorded as reported.
+        let (_, runs, delivered) = run(false, 0, trusted_silent);
+        assert!(delivered, "non-quiet entry must never suppress delivery");
+        assert_eq!(runs[0].outcome, RunOutcome::Reported);
+
+        // 9. Failed or refused `--quiet` entry even with `"silent":true` -> never quiet, delivers.
+        let (_, runs, delivered) = run(true, 4, trusted_silent);
+        assert!(delivered, "refused run must deliver");
+        assert_eq!(runs[0].outcome, RunOutcome::Refused);
+        let (_, runs, delivered) = run(true, 1, trusted_silent);
+        assert!(delivered, "failed run must deliver");
+        assert_eq!(runs[0].outcome, RunOutcome::Failed);
+    }
+
+    /// SCHEDULE-10: an unbounded history file grows without limit on frequent schedules, while
+    /// dropping three-field lines on upgrade would erase pre-upgrade runs and hide an existing
+    /// failure streak. Rejects retaining more than `MAX_HISTORY` non-skipped runs or misreading
+    /// legacy `<when> <status> <session>` lines.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn outcome_history_is_bounded_to_twenty_runs_and_reads_legacy_lines() {
+        let store = tempfile::tempdir().expect("a directory");
+        // Seed three-field fixture lines (COMPAT-001).
+        std::fs::write(store.path().join("1.history"), "10 0 -\n11 4 -\n12 2 -\n")
+            .expect("legacy history");
+        let legacy = read_history(store.path(), "1");
+        assert_eq!(
+            legacy
+                .iter()
+                .map(|r| (r.when, r.outcome, r.status, r.duration_ms))
+                .collect::<Vec<_>>(),
+            vec![
+                (10, RunOutcome::Reported, Some(0), 0),
+                (11, RunOutcome::Refused, Some(4), 0),
+                (12, RunOutcome::Failed, Some(2), 0),
+            ]
+        );
+
+        for i in 1..=25u64 {
+            record(
+                store.path(),
+                "1",
+                &HistoryRecord {
+                    when: 100 + i,
+                    outcome: if i % 2 == 0 {
+                        RunOutcome::Quiet
+                    } else {
+                        RunOutcome::Reported
+                    },
+                    status: Some(0),
+                    duration_ms: i * 10,
+                    session: None,
+                },
+            );
+        }
+        let bounded = read_history(store.path(), "1");
+        assert_eq!(bounded.len(), MAX_HISTORY);
+        assert_eq!(bounded.first().unwrap().when, 106);
+        assert_eq!(bounded.last().unwrap().when, 125);
+        assert_eq!(bounded.last().unwrap().duration_ms, 250);
+    }
+
+    /// SCHEDULE-10, SCHEDULE-11: skipped firings never evict non-skipped outcomes or reset a
+    /// failing streak, consecutive skips coalesce, skipped status is serialized as `-`, and
+    /// unparsed future-format lines survive rewrites verbatim.
+    #[expect(
+        clippy::expect_used,
+        clippy::too_many_lines,
+        reason = "test panics on fixture errors and checks skip retention, coalescing and unknown-line cap together"
+    )]
+    #[test]
+    fn skips_do_not_evict_failure_streak_and_unknown_history_lines_survive() {
+        let store = tempfile::tempdir().expect("a directory");
+        let path = store.path().join("1.history");
+        // Seed a line written by a newer release with an unknown outcome word.
+        std::fs::write(&path, "50 0 - future_outcome 42\n").expect("seed future line");
+
+        for i in 1..=3u64 {
+            record(
+                store.path(),
+                "1",
+                &HistoryRecord {
+                    when: 100 + i,
+                    outcome: RunOutcome::Failed,
+                    status: Some(1),
+                    duration_ms: 50,
+                    session: None,
+                },
+            );
+        }
+        for i in 1..=25u64 {
+            record(
+                store.path(),
+                "1",
+                &HistoryRecord {
+                    when: 200 + i,
+                    outcome: RunOutcome::Skipped,
+                    status: None,
+                    duration_ms: 0,
+                    session: None,
+                },
+            );
+        }
+
+        let runs = read_history(store.path(), "1");
+        assert_eq!(
+            health_of(&runs),
+            Health::Failing {
+                consecutive_failures: 3
+            },
+            "25 skips must not clear a 3-failure streak: {runs:?}"
+        );
+        // Consecutive skips collapsed to the latest skip with status `None` (`-`).
+        assert_eq!(runs.len(), 4, "{runs:?}");
+        assert_eq!(runs[3].outcome, RunOutcome::Skipped);
+        assert_eq!(runs[3].status, None);
+        assert_eq!(runs[3].when, 225);
+
+        let raw = std::fs::read_to_string(&path).expect("raw history");
+        assert!(
+            raw.contains("50 0 - future_outcome 42\n"),
+            "unknown future line was deleted: {raw}"
+        );
+        assert!(
+            raw.contains("225 - - skipped 0\n"),
+            "skipped status must serialize as `-`: {raw}"
+        );
+
+        // Even if an external or uncoalesced file holds 25 separate skipped lines after 3 failures,
+        // `read_history` still keeps all 3 failures and reports `Failing`.
+        let mut uncoalesced =
+            String::from("101 1 - failed 50\n102 4 - refused 50\n103 1 - failed 50\n");
+        for i in 1..=25u64 {
+            uncoalesced.push_str(&format!("{} - - skipped 0\n", 300 + i));
+        }
+        std::fs::write(&path, uncoalesced).expect("write uncoalesced");
+        let parsed = read_history(store.path(), "1");
+        assert_eq!(
+            health_of(&parsed),
+            Health::Failing {
+                consecutive_failures: 3
+            },
+            "uncoalesced skips must not evict failures on read: {parsed:?}"
+        );
+
+        // Unknown future lines are capped so they cannot grow without bound, keeping the newest
+        // unknown lines without evicting known failures.
+        let mut many_unknown = String::new();
+        for i in 1..=50u64 {
+            many_unknown.push_str(&format!("{i} 0 - future_outcome 1\n"));
+        }
+        many_unknown.push_str("101 1 - failed 50\n102 4 - refused 50\n103 1 - failed 50\n");
+        std::fs::write(&path, many_unknown).expect("write many unknown");
+        record(
+            store.path(),
+            "1",
+            &HistoryRecord {
+                when: 104,
+                outcome: RunOutcome::Failed,
+                status: Some(1),
+                duration_ms: 10,
+                session: None,
+            },
+        );
+        let capped_raw = std::fs::read_to_string(&path).expect("capped history");
+        assert_eq!(
+            capped_raw.lines().count(),
+            MAX_HISTORY * 2,
+            "unknown lines must be capped at 2 * MAX_HISTORY total lines: {capped_raw}"
+        );
+        assert!(
+            capped_raw.contains("50 0 - future_outcome 1\n"),
+            "newest unknown line must be kept: {capped_raw}"
+        );
+        assert!(
+            !capped_raw.contains("\n1 0 - future_outcome 1\n")
+                && !capped_raw.starts_with("1 0 - future_outcome 1\n"),
+            "oldest unknown lines must be evicted when over cap: {capped_raw}"
+        );
+        assert_eq!(
+            health_of(&read_history(store.path(), "1")),
+            Health::Failing {
+                consecutive_failures: 4
+            },
+            "capping unknown lines must never evict known failures"
+        );
+
+        // Even with 20 non-skipped outcomes and 21 interleaved skips (leading + between + trailing)
+        // plus unknown lines, total lines stay <= 2 * MAX_HISTORY (40), all 20 non-skipped runs
+        // survive, and the trailing skip survives.
+        let mut interleaved = String::from("1 0 - future_outcome 1\n10 - - skipped 0\n");
+        for i in 1..=MAX_HISTORY as u64 {
+            interleaved.push_str(&format!("{} 0 - reported 5\n", 100 + i * 2));
+            interleaved.push_str(&format!("{} - - skipped 0\n", 101 + i * 2));
+        }
+        std::fs::write(&path, interleaved).expect("write interleaved");
+        record(
+            store.path(),
+            "1",
+            &HistoryRecord {
+                when: 999,
+                outcome: RunOutcome::Skipped,
+                status: None,
+                duration_ms: 0,
+                session: None,
+            },
+        );
+        let interleaved_raw = std::fs::read_to_string(&path).expect("interleaved history");
+        assert!(
+            interleaved_raw.lines().count() <= MAX_HISTORY * 2,
+            "total lines must never exceed 2 * MAX_HISTORY (40): got {}",
+            interleaved_raw.lines().count()
+        );
+        let interleaved_runs = read_history(store.path(), "1");
+        let non_skipped_count = interleaved_runs
+            .iter()
+            .filter(|r| r.outcome != RunOutcome::Skipped)
+            .count();
+        assert_eq!(non_skipped_count, MAX_HISTORY);
+        assert_eq!(
+            interleaved_runs.last().map(|r| (r.outcome, r.when)),
+            Some((RunOutcome::Skipped, 999)),
+            "trailing skip must survive the 40-line cap: {interleaved_runs:?}"
+        );
+    }
+
+    /// SCHEDULE-10 (COMPAT-001): a history file that cannot be read as UTF-8 is left intact rather
+    /// than wiped by an empty rewrite when `record` runs.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn record_leaves_non_utf8_history_file_intact() {
+        let store = tempfile::tempdir().expect("a directory");
+        let path = store.path().join("1.history");
+        let original = b"100 0 - reported 10\n\xff\xfe invalid utf8\n";
+        std::fs::write(&path, original).expect("seed non-utf8 history");
+        record(
+            store.path(),
+            "1",
+            &HistoryRecord {
+                when: 200,
+                outcome: RunOutcome::Reported,
+                status: Some(0),
+                duration_ms: 25,
+                session: None,
+            },
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("history bytes"),
+            original,
+            "non-UTF-8 history file must not be wiped or overwritten"
+        );
+    }
+
+    /// SCHEDULE-10: concurrent history writers are serialised by the per-entry history lock so
+    /// overlapping writes do not drop records.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn concurrent_history_writes_keep_every_record() {
+        let store = tempfile::tempdir().expect("a directory");
+        let dir = store.path().to_path_buf();
+        let handles: Vec<_> = (1..=12u64)
+            .map(|i| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    record(
+                        &dir,
+                        "1",
+                        &HistoryRecord {
+                            when: 1000 + i,
+                            outcome: RunOutcome::Failed,
+                            status: Some(1),
+                            duration_ms: i,
+                            session: None,
+                        },
+                    );
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("thread finished");
+        }
+        let runs = read_history(store.path(), "1");
+        assert_eq!(runs.len(), 12, "concurrent writers lost records: {runs:?}");
+    }
+
+    /// SCHEDULE-11: letting a transient overlap skip reset the failure counter would hide a
+    /// broken schedule behind healthy standing, while failing to clear the streak on a `reported`
+    /// or `quiet` run would leave a recovered job flagged as failing. Also holds that `list`
+    /// surfaces the quiet mark and failing standing while keeping paused entries labeled paused.
+    #[test]
+    fn three_consecutive_non_skipped_failures_escalate_and_a_success_clears_it() {
+        let rec = |when: u64, outcome: RunOutcome| HistoryRecord {
+            when,
+            outcome,
+            status: match outcome {
+                RunOutcome::Reported | RunOutcome::Quiet => Some(0),
+                RunOutcome::Skipped => None,
+                RunOutcome::Refused => Some(4),
+                RunOutcome::Failed => Some(1),
+            },
+            duration_ms: 100,
+            session: None,
+        };
+
+        // Two failures is still healthy.
+        let two = vec![rec(1, RunOutcome::Failed), rec(2, RunOutcome::Refused)];
+        assert_eq!(consecutive_failures(&two), 2);
+        assert_eq!(health_of(&two), Health::Healthy);
+
+        // Skipped runs in between do not reset the streak; a third failure escalates.
+        let three_with_skips = vec![
+            rec(1, RunOutcome::Failed),
+            rec(2, RunOutcome::Skipped),
+            rec(3, RunOutcome::Refused),
+            rec(4, RunOutcome::Skipped),
+            rec(5, RunOutcome::Failed),
+            rec(6, RunOutcome::Skipped),
+        ];
+        assert_eq!(consecutive_failures(&three_with_skips), 3);
+        assert_eq!(
+            health_of(&three_with_skips),
+            Health::Failing {
+                consecutive_failures: 3
+            }
+        );
+
+        // `list` row ends with the failing standing when active and failing, and `paused` when paused.
+        let entry = Entry {
+            id: "1".into(),
+            cron: "0 9 * * *".into(),
+            directory: PathBuf::from("/work"),
+            mode: Mode::Read,
+            scheduler: Scheduler::Crontab,
+            destination: None,
+            quiet: true,
+            prompt: "check".into(),
+        };
+        let failing_row = row(&entry, false, health_of(&three_with_skips));
+        assert!(
+            failing_row.ends_with(&t!(schedule_state_failing, count = 3)),
+            "{failing_row}"
+        );
+        assert!(
+            failing_row.contains(t!(schedule_flag_quiet)),
+            "{failing_row}"
+        );
+        let paused_failing_row = row(&entry, true, health_of(&three_with_skips));
+        assert!(
+            paused_failing_row.ends_with(t!(schedule_state_paused)),
+            "{paused_failing_row}"
+        );
+
+        // Either `reported` or `quiet` clears the streak immediately.
+        for recovery in [RunOutcome::Reported, RunOutcome::Quiet] {
+            let mut recovered = three_with_skips.clone();
+            recovered.push(rec(7, recovery));
+            assert_eq!(consecutive_failures(&recovered), 0, "{recovery:?}");
+            assert_eq!(health_of(&recovered), Health::Healthy, "{recovery:?}");
+        }
+    }
+
+    /// SCHEDULE-10, SCHEDULE-11, SCHEDULE-12: returning `recent` oldest-first would make the
+    /// desktop window render stale outcome pills at the front of the row, and dropping health,
+    /// quiet or pending state from `list_entries_in` would leave Settings out of sync with the
+    /// shared store.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn list_entries_returns_structured_entries_with_health_and_recent_outcomes() {
+        let store = tempfile::tempdir().expect("a directory");
+        let text = entry_text(
+            "*/15 * * * *",
+            Path::new("/work"),
+            Mode::Read,
+            Scheduler::Crontab,
+            Some(Path::new("/opt/notify")),
+            true,
+        )
+        .expect("entry");
+        std::fs::write(store.path().join("1.entry"), text).expect("entry");
+        std::fs::write(store.path().join("1.prompt"), "check builds").expect("prompt");
+        std::fs::write(store.path().join("1.pending"), "Pick: Deploy?\n1. Yes\n").expect("pending");
+        for (i, outcome) in [
+            RunOutcome::Reported,
+            RunOutcome::Failed,
+            RunOutcome::Refused,
+            RunOutcome::Failed,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            record(
+                store.path(),
+                "1",
+                &HistoryRecord {
+                    when: 1000 + i as u64,
+                    outcome,
+                    status: Some(if outcome == RunOutcome::Refused { 4 } else { 1 }),
+                    duration_ms: 500,
+                    session: None,
+                },
+            );
+        }
+        let listed = list_entries_in(store.path());
+        assert_eq!(listed.len(), 1);
+        let item = &listed[0];
+        assert_eq!(item.id, "1");
+        assert!(item.quiet);
+        assert!(!item.paused);
+        assert_eq!(
+            item.health,
+            Health::Failing {
+                consecutive_failures: 3
+            }
+        );
+        assert_eq!(
+            item.pending,
+            Some(vec!["Pick: Deploy?".to_string(), "1. Yes".to_string()])
+        );
+        assert_eq!(item.recent.len(), 4);
+        assert_eq!(item.recent[0].when, 1003);
+        assert_eq!(item.recent[3].when, 1000);
     }
 }

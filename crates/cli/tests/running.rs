@@ -5678,6 +5678,144 @@ fn a_manifest_answer_piped_onward_keeps_the_bytes_the_slot_held() {
     );
 }
 
+/// CLI-12, SCHEDULE-9: `"silent"` is decided inside the driver through `Policy::read_trusted_content`
+/// on a trusted `Outcome::answer` only when running a `--quiet` scheduled entry
+/// (`BRAVEBOT_SCHEDULE_ENTRY` beside `BRAVEBOT_SCHEDULE_QUIET=1`). A manifest `ANSWER` step that
+/// prints `[SILENT]` read from an unvouched file has an untrusted answer, so the run still succeeds
+/// cleanly (no spurious refusal) with `"reply":"[SILENT]"` and `"silent":false`. Once the workspace
+/// is vouched for, the same `[SILENT]` answer is trusted and sets `"silent":true`, while any other
+/// trusted text sets `"silent":false`. Ordinary runs without `BRAVEBOT_SCHEDULE_QUIET=1` never call
+/// the gate, set `"silent":false`, and emit no `quiet-marker` audit event.
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "test panics on fixture errors and checks untrusted, vouched silent, non-silent and ordinary runs together"
+)]
+#[test]
+fn a_manifest_answer_from_an_unvouched_file_is_never_marked_silent() {
+    let run_case = |label: &str,
+                    contents: &str,
+                    trust_workspace: bool,
+                    quiet_scheduled: bool,
+                    trace: bool|
+     -> (serde_json::Value, String) {
+        let count = Arc::new(AtomicUsize::new(0));
+        let requests = count.clone();
+        let plan = r#"{"steps":[
+            {"capability":"FILE_READ","args":{"path":"page.txt","out_slot":"raw"}},
+            {"capability":"ANSWER","args":{"from_slot":"raw"}}]}"#;
+        let gateway = a_gateway("[]", move |_| {
+            match requests.fetch_add(1, Ordering::SeqCst) {
+                0 => usage_reply(None, "Read page.txt", 12, 5),
+                1 => usage_reply(None, plan, 20, 9),
+                _ => http(401, r#"{"error":{"message":"denied"}}"#),
+            }
+        });
+        let scratch = Scratch::new(label)
+            .with_settings(&settings_for(&gateway))
+            .with_file("page.txt", contents);
+        if quiet_scheduled {
+            let schedules = scratch.path.join(".bravebot/schedules");
+            std::fs::create_dir_all(&schedules).expect("schedules dir");
+            std::fs::write(
+                schedules.join("1.entry"),
+                format!(
+                    "cron=0 9 * * *\ndir={}\nmode=bypass\nscheduler=crontab\nquiet=true\n",
+                    scratch.path.display()
+                ),
+            )
+            .expect("entry");
+            std::fs::write(schedules.join("1.prompt"), "show what page.txt says").expect("prompt");
+        }
+
+        let mut env = AT_A_GATEWAY.to_vec();
+        if quiet_scheduled {
+            env.push(("BRAVEBOT_SCHEDULE_ENTRY", "1"));
+            env.push(("BRAVEBOT_SCHEDULE_QUIET", "1"));
+        }
+
+        let mut args = vec![
+            "--mode",
+            "manifest",
+            "--dangerously-skip-permissions",
+            "--json",
+        ];
+        if trust_workspace {
+            args.push("--trust-workspace");
+        }
+        if trace {
+            args.push("--trace");
+        }
+        args.extend(["-p", "show what page.txt says"]);
+
+        let output = bravebot_started_in(&scratch.path, &scratch.path, &env, &args);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(0), "{label}: {stdout}{stderr}");
+        (serde_json::from_str(stdout.trim()).expect(&stdout), stderr)
+    };
+
+    let (untrusted, _) = run_case(
+        "cli-running-silent-unvouched",
+        "[SILENT]",
+        false,
+        true,
+        false,
+    );
+    assert_eq!(untrusted["ok"], true, "{untrusted}");
+    assert_eq!(untrusted["reply"], "[SILENT]", "{untrusted}");
+    assert_eq!(
+        untrusted["silent"], false,
+        "an untrusted [SILENT] answer must never set silent:true: {untrusted}"
+    );
+    assert_eq!(
+        untrusted["refusals"],
+        serde_json::json!([]),
+        "skipping trusted-read on an untrusted answer must not record a refusal: {untrusted}"
+    );
+
+    let (trusted, trusted_trace) = run_case(
+        "cli-running-silent-vouched",
+        "  [SILENT]\n",
+        true,
+        true,
+        true,
+    );
+    assert_eq!(trusted["ok"], true, "{trusted}");
+    assert_eq!(
+        trusted["silent"], true,
+        "a trusted [SILENT] answer on a quiet scheduled run must set silent:true: {trusted}"
+    );
+    assert!(
+        trusted_trace.contains("quiet-marker"),
+        "quiet scheduled run must record its trusted-read gate: {trusted_trace}"
+    );
+
+    let (non_silent, _) = run_case(
+        "cli-running-non-silent-vouched",
+        "disk is full",
+        true,
+        true,
+        false,
+    );
+    assert_eq!(non_silent["ok"], true, "{non_silent}");
+    assert_eq!(non_silent["silent"], false, "{non_silent}");
+
+    // Non-quiet runs must not invoke the quiet-marker gate or emit a `quiet-marker` audit event.
+    let (ordinary, ordinary_trace) = run_case(
+        "cli-running-ordinary-no-quiet-gate",
+        "[SILENT]",
+        true,
+        false,
+        true,
+    );
+    assert_eq!(ordinary["ok"], true, "{ordinary}");
+    assert_eq!(ordinary["silent"], false, "{ordinary}");
+    assert!(
+        !ordinary_trace.contains("quiet-marker"),
+        "ordinary non-quiet run must not emit a quiet-marker audit event: {ordinary_trace}"
+    );
+}
+
 /// CLI-6, CHATGPT-8: a manifest run whose planner is the ChatGPT account with nobody signed in
 /// ends on the status for a credential nobody holds and says why in the account's sentence, in the
 /// language the person chose, as the turn of a one-shot run does. The run plans before it reads

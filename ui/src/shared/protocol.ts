@@ -1555,6 +1555,8 @@ export interface EventMap {
   'watch.ended': { number: number; reason: string; message?: string }
   /** The result of a `/schedule run-now` the window started (SCHEDULE-8). Shown, never sent to the model. */
   'schedule.ran': import('./schedule').ScheduleAnswer
+  /** The completion of a `schedule.run` started from the Schedules settings page (SCHEDULE-12). */
+  'schedule.finished': import('./schedule').ScheduleFinished
   /** A loop's line is being sent again as a turn (LOOP-13). The turn's own events follow. */
   'loop.tick': import('./loop').LoopTick
   /** A loop ended, or a stop ended several (LOOP-11). Shown, never sent to the model. */

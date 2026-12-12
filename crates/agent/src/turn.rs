@@ -54,6 +54,7 @@ use hooked::{
 pub(crate) use prompts::PLANNING;
 pub(crate) use prompts::planning;
 use prompts::{KEPT_FACTS, KEPT_FACTS_END, OPENING, for_a_person};
+pub(crate) use result::is_silent_answer;
 pub use result::*;
 pub use task::*;
 
@@ -4154,6 +4155,10 @@ where
 
     // The answer joins the conversation the way an answer given between calls does.
     let answer = record_answer(policy, conversation, &completion.content)?;
+    // Decided through `Policy::read_trusted_content` while the policy is still open, only when
+    // requested for a `--quiet` scheduled run so ordinary turns emit no extra audit event
+    // (SCHEDULE-9).
+    let silent = task.check_quiet_marker && is_silent_answer(policy, &answer);
     // Here and nowhere earlier: a turn that was stopped or failed has not answered, and the next
     // prompt is usually the same task carried on rather than a new one.
     conversation.turn_answered();
@@ -4171,6 +4176,7 @@ where
     Ok(Outcome {
         reply: completion.content,
         answer,
+        silent,
         model: completion.model,
         backend: state.answered_by,
         steps: state.steps,

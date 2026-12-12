@@ -8,8 +8,9 @@ import { GeneralSettings } from './GeneralSettings'
 import { IconButton } from './IconButton'
 import { Plugins } from './Plugins'
 import { ProvidersSettings } from './ProvidersSettings'
+import { Schedules } from './Schedules'
 
-export type SettingsPage = 'general' | 'providers' | 'connectors' | 'plugins' | 'agent'
+export type SettingsPage = 'general' | 'providers' | 'connectors' | 'plugins' | 'schedules' | 'agent'
 
 // `label` names the page in the list; `title` and `subtitle` head the page and are read in the
 // window's language where a page has been moved to the catalog.
@@ -18,6 +19,7 @@ const PAGES: readonly { id: SettingsPage; label: string; icon: IconName; title: 
   { id: 'providers', label: 'Providers', icon: 'robot', title: () => 'Providers', subtitle: () => 'Models and providers' },
   { id: 'connectors', label: 'Connectors', icon: 'plug', title: () => 'Connectors', subtitle: () => 'MCP servers that give the model tools for your accounts and services' },
   { id: 'plugins', label: 'Plugins', icon: 'browser-extensions', title: () => 'Plugins', subtitle: () => 'Skills, agent definitions, hooks and servers installed together from one source' },
+  { id: 'schedules', label: 'Schedules', icon: 'clock', title: () => 'Schedules', subtitle: () => 'Recurring runs started by the system scheduler and their recent outcomes' },
   { id: 'agent', label: 'Agent settings', icon: 'product-brave-leo', title: () => 'Agent settings', subtitle: () => 'Configuration and automation for this app' },
 ]
 
@@ -120,6 +122,8 @@ export function SettingsView({ page, onPage, onBack, session, chosen, running, o
                   ? <Connectors onBack={onInner} />
                 : shown === 'plugins'
                   ? <Plugins />
+                : shown === 'schedules'
+                  ? <Schedules />
                 : <GeneralSettings chosen={chosen} running={running} onAppearance={onAppearance} />}
           </div>
         </div>

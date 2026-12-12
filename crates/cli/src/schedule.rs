@@ -51,6 +51,12 @@ pub(crate) fn firing() -> Option<String> {
     bravebot_schedule::fired_for(std::env::var(bravebot_schedule::firing::FIRING_VARIABLE).ok())
 }
 
+/// Whether this scheduled firing opted into `--quiet` marker evaluation (SCHEDULE-9).
+pub(crate) fn quiet_firing(fired: Option<&str>) -> bool {
+    let quiet_env = std::env::var(bravebot_schedule::firing::QUIET_VARIABLE).ok();
+    bravebot_schedule::is_quiet_firing(fired, quiet_env.as_deref())
+}
+
 /// Keep the question a firing of `id` stopped at, where it stopped at one, and say so on stderr.
 pub(crate) fn record_firing(id: &str, asked: Option<&bravebot_core::ask::Asking>) {
     if let Some(sentence) = bravebot_schedule::record_firing(id, asked) {

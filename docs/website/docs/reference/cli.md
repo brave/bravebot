@@ -1287,7 +1287,7 @@ too large or not a number, a repeated option and any other word are refused with
 ## `schedule`
 
 ```sh
-bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler crontab|launchd|systemd] [--deliver-to <program>] [--accept-edits | --dangerously-skip-permissions]
+bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler crontab|launchd|systemd] [--deliver-to <program>] [--quiet] [--accept-edits | --dangerously-skip-permissions]
 bravebot schedule list
 bravebot schedule remove <id>
 bravebot schedule run-now <id>
@@ -1317,9 +1317,10 @@ for each entry. `add` must be typed at a terminal, so a command a session runs c
 session, [`/schedule`](commands.md#schedule-subcommand) runs the same subcommands for a line you
 type and stores read mode only. Cron
 starts a job with almost none of your environment, so a run that needs a credential reads it from
-the sign-in kept in `~/.bravebot`. `history` lists each recorded run with its exit status, the
-session it recorded and the tokens that session spent. A run that ended before it recorded a
-session shows `-`.
+the sign-in kept in `~/.bravebot`. `history` lists each recorded run newest first with its outcome
+(`reported`, `quiet`, `failed`, `refused` or `skipped`), exit status (`-` when skipped), duration,
+the session it recorded and the tokens that session spent, keeping the newest 20 non-skipped runs
+per entry. A run that ended before it recorded a session shows `-`.
 
 `--scheduler` chooses what starts the runs: `crontab` (one line of your crontab, the default except
 on macOS), `launchd` (a job in `~/Library/LaunchAgents`, loaded with `launchctl`, the default on
@@ -1341,11 +1342,22 @@ fails, cannot be started or is stopped is named in one line on standard error, a
 recorded history and the exit status are what they would be without it. A paused entry and a
 skipped firing deliver nothing. The program only receives: nothing is sent back to a run.
 
+`--quiet` is opt-in and instructs the scheduled run to reply with `[SILENT]` when nothing is worth
+reporting. Delivery is skipped and the run is recorded as `quiet` only when the run exits 0 and its
+kernel-trusted answer trims to `[SILENT]` (the driver computes the `silent` boolean on the `--json`
+result through `Policy::read_trusted_content`). Untrusted answers—such as a manifest answer taken
+from an unvouched file—are never suppressed and always deliver as usual, so untrusted content cannot
+silence a check.
+
 `pause <id>` stops an entry from running and keeps its line and its prompt. `resume <id>` lets it
-run again, and `list` shows `paused` or `active` for each entry. A run started for an entry stops at
-the first question it is asked, since nobody is there to answer, and exits with status 4 after
-keeping the question. `pending` shows it and `clear <id>` deletes it. A firing that finds the previous
-firing of the same entry still running is skipped. The behaviour is in
+run again, and `list` shows `paused`, `failing (<n> consecutive failures)` (once the last three or
+more non-skipped runs are `failed` or `refused`, cleared immediately by the next `reported` or
+`quiet` run), or `active` for each entry. A run started for an entry stops at the first question it
+is asked, since nobody is there to answer, and exits with status 4 after keeping the question.
+`pending` shows it and `clear <id>` deletes it. A firing that finds the previous firing of the same
+entry still running is skipped. In the desktop app, Settings > Schedules shows the same entries,
+health standing, pending questions, recent outcome pills, and Pause/Resume and Run now actions. The
+behaviour is in
 [schedule.md](https://github.com/brave/bravebot/blob/main/docs/specs/schedule.md).
 
 ## `skill eval`

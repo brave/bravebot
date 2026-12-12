@@ -44,6 +44,8 @@ export interface RunResult {
   identifier: string | null
   message: string | null
   reply: string
+  /** True only when the run ended cleanly with a trusted `[SILENT]` answer (CLI-12, SCHEDULE-9). */
+  silent: boolean
   model: string
   agent: string | null
   session: string | null

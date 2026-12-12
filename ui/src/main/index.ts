@@ -765,6 +765,11 @@ const ALLOWED = new Set([
   'doctor',
   'changelog.read',
   'schedule.command',
+  'schedule.list',
+  'schedule.pause',
+  'schedule.resume',
+  'schedule.clear',
+  'schedule.run',
   // A typed `/loop` line (LOOP-3), and the loops a session holds, for the row under the composer
   // (LOOP-13). Sending a due tick is `loops.poll`, which only the clock in this process calls.
   'loop.command',

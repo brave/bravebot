@@ -736,6 +736,12 @@ included, as the driver counted them when it started each one. One `spawn_agent`
 several with `each`, so the number of `spawn_agent` entries in the calls is not this count. A run
 that started none says `0`.
 
+`silent` is another: a driver-computed boolean that is `true` only when a `--quiet` scheduled firing
+ended cleanly with a trusted answer whose trimmed text is `[SILENT]`, decided inside the driver
+through `Policy::read_trusted_content` while the policy is open ([SCHEDULE-9](schedule.md#SCHEDULE-9)).
+It is `false` on non-quiet runs (which never invoke that gate), when no answer was produced, when
+the answer is untrusted, when the text differs from `[SILENT]`, or when the run did not end cleanly.
+
 **Why.** The prose reply is written for a person, and a program can recover almost nothing from it:
 which files changed, what the turn cost, which tools ran and why an effect was refused are either
 absent or recoverable only by reading English that changes with the reader's language. Distinct
@@ -764,6 +770,8 @@ what may change, every field is either frozen by accident or broken without warn
 `verified-by: bravebot_cli::json::a_refusal_names_the_principle_it_upholds`
 `verified-by: bravebot_cli::json::content_cannot_break_out_of_the_object_it_is_written_in`
 `verified-by: bravebot_cli::json::a_run_says_how_many_delegates_it_started_apart_from_its_calls`
+`verified-by: bravebot_cli::json::silent_is_written_as_a_boolean_field`
+`verified-by: bravebot_cli::running::a_manifest_answer_from_an_unvouched_file_is_never_marked_silent`
 `verified-by: bravebot_cli::progress::every_delegate_the_driver_starts_is_counted_however_many_calls_started_them`
 `verified-by: bravebot_cli::running::a_result_object_counts_every_delegate_one_call_started`
 `verified-by: bravebot_cli::running::a_run_under_a_definition_names_it_in_the_result_object`

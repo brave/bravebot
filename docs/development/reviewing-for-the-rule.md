@@ -393,6 +393,18 @@ shape 3. The skill eval branches only on the released `Verdict` variants and on 
 built from them. It counts a withheld verdict and a request that was denied or failed apart, and
 reads the text of neither.
 
+The quiet-run `silent` bit ([SCHEDULE-9](../specs/schedule.md#SCHEDULE-9),
+[CLI-12](../specs/cli.md#CLI-12)) is not one of the eleven either. Only when `Task::check_quiet_marker`
+is enabled for a `--quiet` scheduled firing (`BRAVEBOT_SCHEDULE_ENTRY` beside
+`BRAVEBOT_SCHEDULE_QUIET=1`), `is_silent_answer` in `crates/agent/src/turn/result.rs` checks
+`answer.label().is_trusted()` while the policy is open and reads only a trusted `Outcome::answer`
+through `Policy::read_trusted_content` to test whether its trimmed text equals `[SILENT]`. The CLI
+emits that single driver-computed boolean as `"silent"` on the `--json` result object, and
+`bravebot-schedule` scans only that top-level boolean outside JSON strings to decide whether to skip
+`--deliver-to` on a `--quiet` entry. It never decodes `reply` or any untrusted field. A change that
+decodes `reply` outside `Policy::read_trusted_content` or lets an untrusted answer set `silent` to
+`true` is a violation of shape 1 or 3 and is not covered by this paragraph.
+
 ## The inverse mistake: inventing a violation
 
 This rule is about content that could reach the planner or steer a turn in progress. It is not a
