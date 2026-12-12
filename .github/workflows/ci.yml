@@ -1448,8 +1448,8 @@ jobs:
   #
   # One step, not counted in that order, runs the tests of a `bravebot://open` link's `dir` (LINK-3).
   # A call on a share from a Windows host connects to the host the share names and blocks while it
-  # tries. The test that gives `place` a share on an address that does not answer fails after a
-  # bound when `place` makes such a call, which no other host shows.
+  # tries. The placement test counts the calls `place` makes to the trust lookup and the directory
+  # probe, so a share makes none on any host; this step runs it where `Path` reads the share prefix.
   names-windows:
     name: Awkward names on Windows
     runs-on: windows-latest
