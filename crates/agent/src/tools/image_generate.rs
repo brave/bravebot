@@ -2719,6 +2719,40 @@ mod tests {
         assert_eq!(server.hits.load(Ordering::SeqCst), 0);
     }
 
+    /// Dispatch one `image_generate` call that must be refused, and check the refusal names
+    /// `expected` and that the person was not asked.
+    fn assert_refused_before_prompting(
+        workspace: &Workspace,
+        config: &bravebot_config::Config,
+        egress: &bravebot_net::Egress,
+        cancel: &Cancel,
+        args: &Value,
+        expected: &str,
+    ) {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut confirmer = RecordingConfirmer::approving();
+        let out = run_dispatch(
+            &mut policy,
+            workspace,
+            config,
+            egress,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            false,
+            None,
+            crate::PermissionMode::default(),
+            false,
+            bravebot_sandbox::SandboxMode::default(),
+            DOWNLOAD_CAP,
+            cancel,
+            &call_json("image_generate", args),
+        );
+        let text = text_of(&mut policy, &out);
+        assert!(text.contains(expected), "{args}: {text}");
+        assert!(confirmer.writes.is_empty(), "{args} reached the person");
+    }
+
     /// IMAGEGEN-11. Every call that asks for a GIF wrongly is refused before the person is asked
     /// and before a request is sent. Rejects: a GIF allowed with `imageGif` off, a destination that
     /// is not `.gif`, a count or duration outside its range, a missing control, a control given for
@@ -2741,6 +2775,7 @@ mod tests {
                 "output_format": "gif", "frame_count": count, "frame_duration_ms": ms
             })
         };
+        let still = |path: &str, key: &str, value: Value| serde_json::json!({"path": path, "prompt": "a cat", "why": "test", key: value});
         let cases = [
             (&disabled, gif("a.gif", 4.into(), 100.into()), "not enabled"),
             (
@@ -2785,56 +2820,27 @@ mod tests {
             ),
             (
                 &enabled,
-                serde_json::json!({
-                    "path": "a.png", "prompt": "a cat", "why": "test", "frame_count": 4
-                }),
+                still("a.png", "frame_count", 4.into()),
                 "apply only with",
             ),
             (
                 &enabled,
-                serde_json::json!({
-                    "path": "a.gif", "prompt": "a cat", "why": "test", "output_format": "webp"
-                }),
+                still("a.gif", "output_format", "webp".into()),
                 "'output_format' is",
             ),
             (
                 &enabled,
-                serde_json::json!({
-                    "path": "a.png", "prompt": "a cat", "why": "test", "output_format": ""
-                }),
+                still("a.png", "output_format", "".into()),
                 "'output_format' is",
             ),
             (
                 &enabled,
-                serde_json::json!({
-                    "path": "a.png", "prompt": "a cat", "why": "test", "output_format": "  "
-                }),
+                still("a.png", "output_format", "  ".into()),
                 "'output_format' is",
             ),
         ];
         for (config, args, expected) in cases {
-            let mut sink = RecordingSink::new();
-            let mut policy = open_policy(&mut sink);
-            let mut confirmer = RecordingConfirmer::approving();
-            let out = run_dispatch(
-                &mut policy,
-                &workspace,
-                config,
-                &egress,
-                &mut confirmer,
-                Some("openai/gpt-image-1"),
-                false,
-                None,
-                crate::PermissionMode::default(),
-                false,
-                bravebot_sandbox::SandboxMode::default(),
-                DOWNLOAD_CAP,
-                &cancel,
-                &call_json("image_generate", &args),
-            );
-            let text = text_of(&mut policy, &out);
-            assert!(text.contains(expected), "{args}: {text}");
-            assert!(confirmer.writes.is_empty(), "{args} reached the person");
+            assert_refused_before_prompting(&workspace, config, &egress, &cancel, &args, expected);
         }
         assert_eq!(server.hits.load(Ordering::SeqCst), 0);
         assert!(!dir.path().join("a.gif").exists());
