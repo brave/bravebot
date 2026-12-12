@@ -8,6 +8,7 @@ governs:
   - crates/agent/src/remembered.rs
   - crates/agent/src/reach.rs
   - crates/agent/src/bedrock_refusals.rs
+  - crates/agent/src/model_windows.rs
   - crates/agent/src/trusted.rs
   - crates/session/src/store.rs
   - crates/session/src/sessions.rs
@@ -126,7 +127,10 @@ somebody asked to be kept, which [trust-map.md](trust-map.md#TRUST-23) governs: 
 the question here as anywhere, the session says so as it opens, a yes is not kept and the question
 says so, and `/forget-trust` writes nothing and names the file. So is the record of Bedrock models that
 refused the ask to show thinking, which [BACKEND-63](backends.md#BACKEND-63) governs: a refusal already
-in it settles the ask here as anywhere, and one this session finds is not written. So is the record of
+in it settles the ask here as anywhere, and one this session finds is not written. So is the window a
+listing last reported for a model, which [BACKEND-64](backends.md#BACKEND-64) governs: a window
+already kept settles what a start compacts against here as anywhere, and one this session's listing
+reports is not written. So is the record of
 directories a confined stage may write, which [sandboxing.md](sandboxing.md#SANDBOX-30) governs: a
 directory already in it is left out of the search for programs as it is anywhere, and a directory this
 session opens or grants is not appended.
@@ -164,6 +168,8 @@ to remember.
 `verified-by: bravebot_agent::incognito::no_bedrock_refusal_is_written_down`
 `verified-by: bravebot_agent::incognito::a_bedrock_refusal_an_earlier_session_kept_is_still_honoured`
 `verified-by: bravebot_agent::stage_record_incognito::an_incognito_session_reads_the_record_and_adds_nothing_to_it`
+`verified-by: bravebot_cli::window_lookup::an_incognito_session_reads_a_window_an_earlier_session_kept`
+`verified-by: bravebot_cli::window_lookup::an_incognito_session_writes_no_kept_window`
 
 <a id="INCOG-6"></a>
 ### INCOG-6: asking is one way, and composes with every other way of starting

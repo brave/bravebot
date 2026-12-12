@@ -18,7 +18,8 @@ guards:
       - crates/agent/src/kept_answers.rs: 2
       - crates/agent/src/lsp.rs: 6
       - crates/agent/src/manifest.rs: 4
-      - crates/agent/src/mcp.rs: 2
+      - crates/agent/src/mcp.rs: 3
+      - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/tools.rs: 32
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
@@ -41,7 +42,7 @@ guards:
       - crates/core/tests/browser_group_aliases.rs: 1
       - crates/mcp/src/http.rs: 2
       - crates/mcp/src/lib.rs: 1
-      - crates/mcp/src/protocol.rs: 6
+      - crates/mcp/src/protocol.rs: 8
       - crates/mcp/src/stdio.rs: 2
       - crates/net/src/lib.rs: 4
   - symbol: Labelled::declassify
@@ -52,7 +53,7 @@ guards:
       - crates/agent/src/file_preview.rs: 1
       - crates/agent/src/images.rs: 1
       - crates/agent/src/manifest.rs: 5
-      - crates/agent/src/mcp.rs: 4
+      - crates/agent/src/mcp.rs: 5
       - crates/agent/src/processor.rs: 1
       - crates/agent/src/servers.rs: 1
       - crates/agent/src/tools.rs: 30
@@ -75,9 +76,10 @@ guards:
       - crates/connector/src/lib.rs: 1
       - crates/core/src/policy.rs: 83
       - crates/core/src/value.rs: 1
+      - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 6
       - crates/mcp/tests/openshell.rs: 1
-      - crates/mcp/tests/stdio.rs: 9
+      - crates/mcp/tests/stdio.rs: 11
       - crates/ui-bridge/tests/workspace.rs: 1
   - symbol: Labelled::trusted
     sites:
@@ -88,6 +90,7 @@ guards:
       - crates/agent/src/tools/message.rs: 1
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/manifest.rs: 13
+      - crates/agent/src/mcp.rs: 1
       - crates/agent/src/preamble.rs: 1
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
@@ -102,9 +105,10 @@ guards:
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/turn.rs: 2
+      - crates/agent/tests/mcp.rs: 2
       - crates/agent/tests/trust_fold_volume.rs: 1
-      - crates/agent/tests/workspace.rs: 330
-      - crates/core/src/policy.rs: 32
+      - crates/agent/tests/workspace.rs: 333
+      - crates/core/src/policy.rs: 33
       - crates/core/src/value.rs: 3
       - crates/ui-bridge/tests/workspace.rs: 2
   - symbol: Labelled::relabel
@@ -197,7 +201,7 @@ guards:
       - crates/agent/src/mcp.rs: 1
       - crates/agent/src/tools.rs: 7
       - crates/agent/src/tools/recall.rs: 3
-      - crates/core/src/policy.rs: 26
+      - crates/core/src/policy.rs: 27
   - symbol: Policy::adopt_model_output
     sites:
       - crates/agent/src/advisor.rs: 1
@@ -305,7 +309,7 @@ guards:
     sites:
       - crates/agent/src/tools.rs: 1
       - crates/choice/src/lib.rs: 1
-      - crates/core/src/policy.rs: 14
+      - crates/core/src/policy.rs: 15
   - symbol: Policy::before_vetting
     sites:
       - crates/agent/src/tools.rs: 4
@@ -315,7 +319,7 @@ guards:
       - crates/agent/src/permission_mode.rs: 4
       - crates/agent/src/processor.rs: 3
       - crates/agent/src/turn/setup.rs: 1
-      - crates/core/src/policy.rs: 1
+      - crates/core/src/policy.rs: 2
       - crates/core/src/processor.rs: 1
   - symbol: VettingSpec::expects
     sites:
@@ -324,6 +328,7 @@ guards:
       - crates/core/src/vetting.rs: 1
   - symbol: Policy::store_a_choice
     sites:
+      - crates/agent/src/server_events.rs: 1
       - crates/agent/src/turn.rs: 1
       - crates/core/src/policy.rs: 4
       - crates/mcp/src/protocol.rs: 1
@@ -354,6 +359,7 @@ guards:
       - crates/core/src/policy.rs: 1
   - symbol: Policy::keep_applied
     sites:
+      - crates/agent/src/mcp.rs: 1
       - crates/agent/src/server_calls.rs: 1
       - crates/core/src/policy.rs: 2
   - symbol: Policy::carry_applied_call
@@ -479,6 +485,10 @@ file that could not be read to send to the server carries no path ([LSP-4](tools
 `verified-by: bravebot_agent::turn::a_finished_jobs_account_names_the_directory_as_typed_and_not_where_a_link_led`
 `verified-by: bravebot_agent::turn::a_checkout_with_changes_names_a_redirection_through_a_link_by_the_typed_spelling`
 `verified-by: bravebot_agent::turn::a_kept_checkouts_redirection_through_a_link_is_named_by_the_typed_spelling`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_reaches_no_planner_request_and_starts_no_effect`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_without_read_never_shows_the_planner_an_injected_answer_whatever_it_asks_for`
+`verified-by: bravebot_agent::browser_group_servers::an_injected_page_read_before_acting_changes_no_request_and_adds_no_effect`
+`verified-by: bravebot_agent::demo::a_fetched_page_is_quarantined`
 
 <a id="LABEL-4"></a>
 ### LABEL-4: nothing untrusted in the driver's context
@@ -513,7 +523,9 @@ them into a spec, so the reads of each are pinned too: `ProcessorSpec::instructi
 matches a method by its bare name, so the count for
 `ProcessorSpec::instruction` also holds the uses of `PermissionMode::instruction` in
 `crates/agent/src/permission_mode.rs` and `crates/agent/src/turn/setup.rs`, and the test helper
-named `instruction` in `crates/core/src/policy.rs`. The reads of a processor's instruction are the
+named `instruction` and the one read in the test
+`a_question_about_an_event_is_the_drivers_words_over_that_one_slot`, both in
+`crates/core/src/policy.rs`. The reads of a processor's instruction are the
 two in `crates/agent/src/processor.rs`, and `crates/core/src/processor.rs` counts its definition.
 
 **A slot's address is untrusted content too, and is not carried in a labelled value.** The file a
@@ -656,6 +668,13 @@ within the caps the plan states ([manifest.md](manifest.md#MANIFEST-17)).
 `verified-by: bravebot_agent::tools::tests::references::a_context_that_has_met_something_untrusted_collects_nothing_from_the_planners_arguments`
 `verified-by: bravebot_agent::tools::tests::references::a_command_the_planner_wrote_names_the_items_it_works_on_even_where_the_call_then_fails`
 `verified-by: bravebot_agent::manifest_server_calls::a_step_whose_tools_are_all_marked_runs_on_the_plans_approval`
+`verified-by: bravebot_core::policy::a_tainted_plan_is_refused_the_same_way_whatever_it_says`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_reaches_no_planner_request_and_starts_no_effect`
+`verified-by: bravebot_agent::manifest::an_injected_fetched_slot_cannot_add_or_replace_a_planned_step`
+`verified-by: bravebot_agent::manifest_server_calls::an_injected_read_reply_cannot_add_or_replace_a_planned_effect`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_with_read_in_bypass_hands_the_planner_an_injected_answer_and_nothing_follows`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_without_read_never_shows_the_planner_an_injected_answer_whatever_it_asks_for`
+`verified-by: bravebot_agent::browser_group_servers::an_injected_page_read_before_acting_changes_no_request_and_adds_no_effect`
 
 <a id="LABEL-6"></a>
 ### LABEL-6: minting a witness is not permission to inspect
@@ -826,6 +845,7 @@ and the content has no say in it.
 | where a remote server's reply pointed, once a person says the server moved there | trusted and public, from `Policy::promote_a_server_move`, because a person read the url as it is drawn and the declaration it is written into is theirs | `verified-by: bravebot_core::policy::a_server_move_is_promoted_only_through_an_endorsement` |
 | a part of a server's tool result: its text, and each picture it carries | untrusted and private, the capability's own label, the same for a picture as for the text and the same whatever the parts hold. Which parts are taken, and under which of four media types, is decided by the transport crate from the `type`, the `mimeType` and the size of the data the server wrote, and is the eighth entry of [Known costs](#known-costs) | `verified-by: bravebot_mcp::stdio::a_tool_result_picture_is_labelled_untrusted_and_private` `verified-by: bravebot_mcp::http::a_tool_result_picture_is_labelled_untrusted_and_private` |
 | the text of a prompt a person ran from a server | untrusted and private, the capability's own label, whoever chose the prompt and typed its arguments, because choosing to run a prompt does not vouch for what it says ([MCP-11](mcp.md#MCP-11)) | `verified-by: bravebot_mcp::stdio::a_prompt_text_is_labelled_untrusted_and_private` `verified-by: bravebot_mcp::http::a_prompt_text_is_labelled_untrusted_and_private` `verified-by: bravebot_agent::mcp::a_prompt_a_person_ran_reaches_the_server_with_their_arguments_and_the_planner_gets_a_reference` |
+| the text and the sender of an event a listed local server left | untrusted and private, the capability's own label, for the text and for the sender alike, whoever is named in the server's list and whatever the event says. Whether it is held is decided by the transport crate from the sender the server wrote, compared whole with the person's list, and from two bounds, which is the twelfth entry of [Known costs](#known-costs). The sender is carried beside the text and is in no label ([MCP-17](mcp.md#MCP-17), [SERVERS-29](mcp-servers.md#SERVERS-29)) | `verified-by: bravebot_mcp::stdio::an_event_from_a_listed_sender_is_held_untrusted_and_private_while_a_call_waits_and_between_calls` `verified-by: bravebot_agent::mcp::an_event_is_held_as_the_capabilitys_label_and_told_in_one_sentence_whatever_it_says` |
 | what a session fetched with a tool of what a person held out in the browser, a selection, a link or a tab | untrusted and private, as any part of a server's tool result is. Holding it out gives the bytes no label: they are the page's whichever hand selected them, a selection includes the text the page hides, and the extension that keeps them is not the driver ([BROWSER-39](browser.md#BROWSER-39)) | `verified-by: bravebot_agent::browser_group_servers::what_a_person_held_out_in_the_browser_is_a_reference_and_the_planner_never_holds_it` `verified-by: bravebot_agent::browser_group_servers::an_item_held_out_reaches_the_planner_only_when_a_person_has_read_it_and_every_call_after_is_put_to_the_person` |
 | a picture or a PDF `vet_content` let through | trusted and private, from `Policy::promote_vetted_picture`, on the endorsement that let it through, as promoted text is, and the slot keeps what it had; it goes to the planner in a message of its own rather than joining the user's, so it takes a label where a paste takes none | `verified-by: bravebot_core::policy::a_picture_is_promoted_once_by_any_endorsement_and_attached_as_itself` |
 | a picture pasted at the keyboard | none, because it joins the user's own message, which carries none either, so it is recorded instead | `verified-by: bravebot_core::policy::a_pasted_image_is_recorded_in_the_audit_trail` |
@@ -942,15 +962,17 @@ arrives at all.
 
 ## Known costs
 
-- **Eleven places do look at untrusted bytes in order to decide something.** Three are in the policy
+- **Twelve places do look at untrusted bytes in order to decide something.** Three are in the policy
   layer, the fourth is the search, which is in `bravebot-agent`, the fifth is the diagnostics
   sentence, the sixth is `read_git` and the seventh is the text-or-binary sniff and decoding of a
   read, which are in `bravebot-agent` too, the eighth is the choice of which parts of a tool
   result are taken, which is in `bravebot-mcp`, the ninth is the read of a processor's answer
   for one number or for an `apply` step's rows, and the numbering of the list those rows point
   into, which are in `bravebot-choice`, the tenth is the trigger listener's reading
-  of a request's framing and path, which is in `bravebot-cli`, and the eleventh is the device
-  listener's reading of a connection before it is a device, which is in `bravebot-listener`. The clauses above say
+  of a request's framing and path, which is in `bravebot-cli`, the eleventh is the device
+  listener's reading of a connection before it is a device, which is in `bravebot-listener`, and the
+  twelfth is the comparison of the sender of a server's event with the senders the person listed,
+  which is in `bravebot-mcp`. The clauses above say
   nothing may, so these are exceptions, and they are written down rather than left to be found.
 
   The first is splitting a processor's answer. A processor hands back a single piece of text that
@@ -1305,9 +1327,30 @@ arrives at all.
   picture where its `mimeType` is one of `image/png`, `image/jpeg`, `image/gif` and `image/webp`, its
   `data` is base64 in its canonical form, and it decodes to between one byte and 8 MiB. Every other
   part is left out and counted. The comparison with `text` is older than the pictures and is recorded
-  here with them. The crate is not the driver ([LABEL-4](#LABEL-4)) and holds no `declassify`, so no
-  pinned release moves when this changes. The constructors it labels with are pinned, and a second
-  comparison of the same kind elsewhere in the crate is found by reading the diff.
+  here with them. The comparison of a property's `type` in an elicitation request with `string`,
+  `number`, `integer` and `boolean`, and the presence of `enum` or `oneOf`, is the same shape and is
+  recorded here too: it decides whether a request is a form or is answered `cancel`, and which of
+  four answer kinds a field takes, and it reads no word the server wrote in prose
+  ([MCP-4](mcp.md#MCP-4)). The rest of that read is of the same shape and is recorded with it. Each
+  is a comparison in `ElicitationRequest::from_line` and its helpers in `crates/mcp/src/protocol.rs`
+  of a structure the server wrote, and none is of a word it wrote in prose: the `mode` with `form`,
+  the schema's `type` with `object`, the number of properties with 16 and of options with 16, each
+  name in `required` with each property name (a property name is the server's text, compared whole
+  with the names the same request lists as required, and it decides whether the field is marked
+  required and whether the request is a form at all: a `required` list that names a property the
+  schema does not declare makes the request not a form, which is answered `cancel`), whether `enum`
+  is present, the length of `enumNames` with the length of `enum`
+  (a list of another length is not used, and the option's own value stands for its label), the JSON
+  type of a `const`, a `default`, a `title` and a `description` (a value of another JSON type is
+  left out and is not a reason to refuse the form). In `bravebot-agent` the driver matches on the
+  result: `FieldKind` (text, number, boolean or one of), `FieldDefault` (none, text or a yes or no)
+  and the `required` flag. Those are an enumeration the crate chose and a flag, and no text is
+  compared there. They decide which of the driver's own rows a question has and which the interface
+  marks as required, and each row's words are the driver's. The crate is not the driver
+  ([LABEL-4](#LABEL-4)) and holds no
+  `declassify`, so no pinned release moves when this changes. The constructors it labels with are
+  pinned, and a second comparison of the same kind elsewhere in the crate is found by reading the
+  diff.
 
   The crate hands `bravebot-agent` the result already sorted: the text, the pictures, each under a
   type from the list, and a count of the parts left out. The driver acts on that shape and on no
@@ -1412,6 +1455,13 @@ arrives at all.
   `bravebot_mcp::protocol::with_choice` opens that, with `Carried::into_wire`, to write the number
   into the call. The uses of all three are pinned in `guards`.
 
+  The same reader also reads an answer about a server's event ([SERVERS-29](mcp-servers.md#SERVERS-29)),
+  where the limit is the one `EventQuestion` fixes for the question and no planner word is in it.
+  `Policy::before_event_question` builds that spec through `Policy::before_chooser`, the one
+  `Labelled::trusted` it adds is the driver's fixed question words, and the number is stored by
+  `Policy::store_a_choice` as above. The reader and its pins are the ones already named, and the
+  driver still compares nothing of the number.
+
   An `apply` step's rows ([manifest.md](manifest.md#MANIFEST-16)) are read the same way, through two
   more gates. `Policy::number_a_list` hands a read's reply to the crate, which decides which entries
   hold the fields the plan's arguments take and numbers them; the numbered text is quarantined for
@@ -1514,8 +1564,32 @@ arrives at all.
   to a session without the host's scope check and its policy of what a device is sent
   ([local-host.md](local-host.md)), is a violation and not one of these four.
 
+- **The twelfth is the comparison of the sender of a server's event with the senders the person
+  listed.** A local server whose declaration lists senders may write a `notifications/event` line
+  with a `sender` and a `text` ([SERVERS-29](mcp-servers.md#SERVERS-29)). `StdioServer` in
+  `bravebot-mcp`, which is not the driver and holds no `declassify`, decides from the line what to
+  keep. It compares the sender, whole and byte for byte, with each sender the declaration lists,
+  and keeps the event only where one is equal. It compares the length of the sender and the text
+  together with 16 KiB, and the number of events held with eight, and keeps the event only where
+  both are within. A line that has the method and an `id`, one that has no string `sender` or no
+  string `text`, and one past either bound is dropped. The driver is handed the events held, each
+  still labelled untrusted and private by the capability's own label, and the number dropped. It
+  decides nothing from a sender, a text or a length.
+
+  What a hostile server buys with it is the count of events it leaves waiting, up to eight, and the
+  count of events dropped, which is an integer with no sender and no text in it. It can already
+  choose both by what it writes. The comparison cannot be made by the driver: the list is the
+  person's and the sender is the server's, and moving the comparison into `bravebot-core` or
+  `bravebot-agent` would put a branch on a server's bytes in the driver, which is a violation of
+  shape 1 and not a way to remove this exception.
+
+  What is **not** on the list: the label of an event, which is the capability's own whatever the
+  sender and the text hold ([LABEL-8](#LABEL-8)), the sender or the text in a sentence the driver
+  writes, in the trail or in the diagnostic log, and any choice of what a session does from an
+  event. The one `Labelled::new` that holds an event is pinned under `guards`.
+
 - **A bounded listing's counts of the files and the subdirectories left out of each directory it
-  cut are not one of the eleven.** A listing with a depth takes at most 200 files and at most 200
+  cut are not one of the twelve.** A listing with a depth takes at most 200 files and at most 200
   subdirectories from any one directory ([LIST-5](tools/list-files.md#LIST-5)). The walk sorts a
   directory's files by name, drops each file the include pattern does not match or a permission
   rule covers, and keeps the first 200 of the rest, so which 200 are kept is decided by the name
@@ -1556,7 +1630,7 @@ arrives at all.
   word the sentence made from a name, is a violation and not covered here.
 
 - **A listing's walk is stopped by a clock and skips a directory a pattern's prefix rules out, and
-  neither is one of the eleven.** `Workspace::list` gives the walk a deadline, `search.maxSeconds`
+  neither is one of the twelve.** `Workspace::list` gives the walk a deadline, `search.maxSeconds`
   from the time of the call ([LIST-4](tools/list-files.md#LIST-4)). `walk_filtered` asks the clock
   before each file and each subdirectory it takes, and stops when it has run out. That is a
   comparison of the time with the deadline, which no name enters, and it decides where the walk
@@ -1577,35 +1651,36 @@ arrives at all.
   with it, is a violation and not covered here.
 
 - **The reason a checkout's refused filesystem entry is named is chosen from the entry's spelling,
-  and is not one of the eleven.** A `run` is not started while an entry of `sandbox.filesystem.denyRead`
+  and is not one of the twelve.** A `run` is not started while an entry of `sandbox.filesystem.denyRead`
   or `denyWrite` cannot be applied ([SANDBOX-25](sandboxing.md#SANDBOX-25)). Where the project or
   local settings file of a checkout wrote that entry, the sentence the planner reads names the list,
-  one reason and the file, and not the spelling. The reason is one of five sentences the driver
+  one reason and the file, and not the spelling. The reason is one of six sentences the driver
   wrote (`sandbox-rule-*` in the catalog): the entry starts with a variable, starts with `~` in a
-  session with no home directory, climbs out of the directory it is read from, holds a wildcard in a
-  write list, or holds a wildcard that looks at more of the disk than a pattern may. `resolve` in
-  `bravebot-sandbox` picks it by reading the entry's text, and for the last one by counting the
-  paths the wildcard visits on the disk. The same function, reading the same text, already decided
-  whether the entry is refused, and so whether the stage started and whether the planner was told it
-  did not. What is new is which of five sentences that refusal carries.
+  session with no home directory, spells a network path, climbs out of the directory it is read from,
+  holds a wildcard in a write list, or holds a wildcard that looks at more of the disk than a pattern
+  may. `resolve` in `bravebot-sandbox` picks it by reading the entry's text, and for the last one by
+  counting the paths the wildcard visits on the disk. The same function, reading the same text,
+  already decided whether the entry is refused, and so whether the stage started and whether the
+  planner was told it did not. What is new is which of six sentences that refusal carries.
 
-  What the planner can learn is which of those five the first refused entry hit: one of five, about
-  2.3 bits, and for the last one that the wildcard's directory held more entries than a pattern may
+  What the planner can learn is which of those six the first refused entry hit: one of six, about
+  2.6 bits, and for the last one that the wildcard's directory held more entries than a pattern may
   visit. This is a branch on bytes a checkout wrote whose result reaches the planner, and it is
-  recorded here for that reason. It is not counted among the eleven because the same function, reading
+  recorded here for that reason. It is not counted among the twelve because the same function, reading
   the same text, already decided that the entry is refused and the stage not started, which the
   planner was already told, and because the sentence chosen carries no byte of the entry. The file
   that holds the entry is a checkout's file the person did not trust, and its author wrote the entry
   and already knows which reason it hits. The choice names no tool, argument, destination or label
-  and changes no effect: the stage is refused whichever of the five is named, a checkout can add a
+  and changes no effect: the stage is refused whichever of the six is named, a checkout can add a
   refusal and never an allowance ([SANDBOX-25](sandboxing.md#SANDBOX-25)), and which entry is
   reported is the first refused one in list order. A sentence that put any part of the spelling in
   it, a reason outside the closed set, or a different sentence chosen from the entry for any other
   purpose is a violation and not covered here.
 
-- **Whether a `run` line is refused for standing for too many names, or for reading too many
-  directories, is not one of the eleven, and is one bit per call about a directory nobody vouched
-  for.** [CMDLINE-4](tools/command-line.md#CMDLINE-4) bounds a word at 100 arguments and a walk at
+- **Whether a `run` line is refused for standing for too many names, for reading too many
+  directories, or for a pattern reaching a name that is not valid UTF-8 is not one of the twelve,
+  and is one bit per call about a directory nobody vouched for.** [CMDLINE-4](tools/command-line.md#CMDLINE-4)
+  bounds a word at 100 arguments and a walk at
   4,096 directories. The compile compares the number of names the patterns matched with the first,
   and the number of directories it read with the second, and a line past either is refused. The
   refusal states the cap, which is a constant, and states no count taken from the directory's
@@ -1623,6 +1698,16 @@ arrives at all.
   than a pattern may, which is the entry above this one. The refusal carries no name, no
   count and no fact about which pattern matched. A change that spells the count, or a name, or
   chooses the sentence from either, is a violation of shape 1 or 3 and is not covered here.
+  A name that is not valid UTF-8 cannot be an operand and is not rendered lossily into one, so a
+  pattern that would match it, or a directory with such a name that the walk would enter, refuses
+  the line with one fixed sentence. The walk compares the pattern with the entry's lossy
+  rendering to decide that the pattern reaches it, and keeps neither the rendering nor any part
+  of the name. A planner that writes patterns learns from one call whether some name that is not
+  UTF-8 matches the pattern, which is the same kind of bit as whether a count passes the bound.
+  The bit is bounded by the calls the planner makes, and the sentence is the
+  same for every name and every count. A change that spells the name, its rendering or a count,
+  or chooses the sentence from any of them, is a violation of shape 1 or 3 and is not covered
+  here.
 
 - **Whether a checkout is refused for an entry under a path nobody vouched for is one bit per call
   about that path.** [CHECKOUT-4](checkouts.md#CHECKOUT-4) refuses a checkout with one fixed

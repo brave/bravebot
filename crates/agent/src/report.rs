@@ -1129,6 +1129,11 @@ impl Request {
         self.usage.cached.written_tokens
     }
 
+    /// Of what the service wrote into its cache, what it wrote for the one-hour lifetime.
+    pub fn cache_written_1h(&self) -> u64 {
+        self.usage.cached.written_1h_tokens
+    }
+
     /// How far below the turn the delegate that made the request sits, or `None` where the turn's
     /// own planner made it.
     pub fn delegate_depth(&self) -> Option<usize> {

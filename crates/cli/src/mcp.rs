@@ -16,8 +16,8 @@ pub(crate) use bravebot_agent::mcp::{shown, unreadable};
 use bravebot_agent::plugin_servers::{self, Listed, PluginServers};
 use bravebot_agent::servers::{Foreseen, OwnHome, plugin_problem, stopped_note};
 pub(crate) use bravebot_agent::servers::{
-    Home, Person, applies_line, choices_line, covered_line, drawn, indent, no_state_directory,
-    problem, say,
+    Home, Person, applies_line, choices_line, covered_line, drawn, event_senders_line, indent,
+    no_state_directory, problem, say,
 };
 use bravebot_config::Managed;
 use bravebot_config::import::{Destination, Unwritable};
@@ -127,7 +127,7 @@ fn refused_with_the_forms(message: String) -> Stopped {
     said.push('\n');
     said.push_str(t!(mcp_forms_heading));
     for form in [
-        "bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--choice <tool>:<argument>]... [--apply <tool>:<argument>=<kind>]... [--plan-covers <tool>]... [--openshell <image>] [--stdio] -- <program> [args...]",
+        "bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--choice <tool>:<argument>]... [--apply <tool>:<argument>=<kind>]... [--plan-covers <tool>]... [--event-sender <name>]... [--openshell <image>] [--stdio] -- <program> [args...]",
         "bravebot mcp add <alias> [-s <scope>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] --http <url> [--bearer-env <name>] [--header-env <header>=<name>...]",
         "bravebot mcp enable <alias> [-s <scope>]",
         "bravebot mcp disable <alias> [-s <scope>]",
@@ -487,6 +487,18 @@ fn declared(
                     .ok_or_else(|| argument(t!(mcp_plan_covers_needs_a_tool)))?;
                 typed.covered.insert(tool.to_string());
             }
+            "--event-sender" => {
+                // Repeatable, one sender a flag. A spaced word starting with `-` is the next flag.
+                let sender = inline.or_else(|| {
+                    value
+                        .map(String::as_str)
+                        .filter(|word| !word.starts_with('-'))
+                });
+                let Some(sender) = sender.filter(|sender| !sender.is_empty()) else {
+                    return Err(argument(t!(mcp_event_sender_needs_a_name)).into());
+                };
+                typed.event_senders.push(sender.to_string());
+            }
             "--startup-timeout" => {
                 typed.startup = Some(seconds(value, Timeouts::STARTUP_KEY)?);
             }
@@ -563,7 +575,7 @@ fn declared(
 }
 
 /// The flags that also take their value joined to them as `--flag=value`.
-const JOINED: [&str; 10] = [
+const JOINED: [&str; 11] = [
     "--env",
     "--tools",
     "--exclude-tools",
@@ -572,6 +584,7 @@ const JOINED: [&str; 10] = [
     "--choice",
     "--apply",
     "--plan-covers",
+    "--event-sender",
     "--bearer-env",
     "--header-env",
 ];
@@ -595,6 +608,7 @@ struct Typed {
     choices: ChoiceArguments,
     applies: ApplyArguments,
     covered: CoveredTools,
+    event_senders: Vec<String>,
 }
 
 impl Typed {
@@ -618,6 +632,7 @@ impl Typed {
             choices,
             applies,
             covered,
+            event_senders,
         } = self;
         let timeouts = Timeouts::new(startup, tool).map_err(Refusal::Problem)?;
         match transport {
@@ -648,6 +663,7 @@ impl Typed {
                     .and_then(|declaration| declaration.choosing(choices))
                     .and_then(|declaration| declaration.applying(applies))
                     .and_then(|declaration| declaration.marking_covered(covered))
+                    .and_then(|declaration| declaration.handing_over_events_from(event_senders))
                     .map(|declaration| declaration.timing(timeouts))
                     .map_err(Refusal::Problem)?;
                 shares_nothing(&declaration).map_err(argument)?;
@@ -673,6 +689,9 @@ impl Typed {
             }
             Some(Transport::Http(_)) if !covered.is_empty() => {
                 Err(Refusal::Problem(Problem::Remote("covered_tools")))
+            }
+            Some(Transport::Http(_)) if !event_senders.is_empty() => {
+                Err(Refusal::Problem(Problem::Remote("event_senders")))
             }
             Some(Transport::Http(url)) => Declaration::http(url)
                 .and_then(|declaration| declaration.heading(env_http_headers, bearer_env))
@@ -1350,6 +1369,7 @@ fn declaration_lines(under: &str, declaration: &Declaration) -> Vec<String> {
     lines.extend(choices_line(declaration).map(|line| format!("{under}{line}")));
     lines.extend(applies_line(declaration).map(|line| format!("{under}{line}")));
     lines.extend(covered_line(declaration).map(|line| format!("{under}{line}")));
+    lines.extend(event_senders_line(declaration).map(|line| format!("{under}{line}")));
     lines
 }
 
@@ -3606,6 +3626,121 @@ mod tests {
             ]),
             Err(Refusal::Problem(Problem::Remote("backend")))
         ));
+    }
+
+    /// SERVERS-29: `--event-sender` is repeatable, spaced or joined, one sender a flag, and lists
+    /// the senders as written, each once. A flag with no word, an empty joined word, a spaced word
+    /// that is the next flag, and a sender that is not a plain name are refused; a remote server
+    /// takes none; after `--` the word is the server's own argument. The regressions it rejects are a
+    /// flag that keeps only its last word, one that swallows the next flag as a name, one honoured
+    /// past `--`, and one the remote transport drops.
+    #[test]
+    fn the_event_sender_flag_lists_each_sender_once_and_takes_one_word() {
+        let declared_by = |flags: &[&str]| declared(&words(flags), 1, &mut None);
+
+        let both = declared_by(&[
+            "--event-sender",
+            "alice",
+            "--event-sender=@build bot",
+            "--event-sender",
+            "alice",
+            "--ask-every-call",
+            "--",
+            "/opt/srv",
+        ])
+        .ok()
+        .unwrap();
+        assert_eq!(both.event_senders(), &["alice", "@build bot"]);
+        assert!(both.asks_every_call(), "the next flag was swallowed");
+
+        let silent = declared_by(&["--", "/opt/srv", "--event-sender", "alice"])
+            .ok()
+            .unwrap();
+        assert!(
+            silent.event_senders().is_empty(),
+            "a word after `--` was read"
+        );
+
+        let missing = t!(mcp_event_sender_needs_a_name).to_string();
+        for flags in [
+            &["--event-sender", "--", "/opt/srv"][..],
+            &["--event-sender=", "--", "/opt/srv"],
+            &["--event-sender", "--ask-every-call", "--", "/opt/srv"],
+        ] {
+            assert_eq!(outcome(flags), missing, "{flags:?}");
+        }
+        assert_eq!(
+            outcome(&["--event-sender=a\nb", "--", "/opt/srv"]),
+            "EventSenders"
+        );
+        assert_eq!(
+            outcome(&[
+                "--http",
+                "https://mcp.example.com/mcp",
+                "--event-sender",
+                "alice"
+            ]),
+            "Remote(\"event_senders\")"
+        );
+    }
+
+    /// SERVERS-29, D13: `add` writes the list, the question says which senders the server may leave
+    /// events from, and `get` and `list` say it again in the same words, and the digest an approval
+    /// binds to changes with the list. A server that lists none draws no such line. The regressions
+    /// it rejects are a list that is read and not written, one the question leaves out (an approval
+    /// of a server whose reach was never shown), one `get` or `list` leave out, and a list that is
+    /// not in the digest.
+    #[test]
+    fn add_writes_the_event_senders_and_the_question_get_and_list_say_them() {
+        let directory = scratch("cli-mcp-event-senders");
+        let here = requesting(&directory, &[]);
+        let said = t!(mcp_declaration_event_senders, senders = "alice, bob");
+        let (outcome, screen) = typing_in(
+            &directory,
+            &here,
+            &[
+                "add",
+                "chat",
+                "--event-sender",
+                "alice",
+                "--event-sender",
+                "bob",
+                "--",
+                "/opt/srv",
+            ],
+            "n\n",
+        );
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(
+            screen.lines().any(|line| line.trim() == said),
+            "the question did not say it: {screen}"
+        );
+        let written = std::fs::read_to_string(mcp::declarations_file(&directory)).unwrap();
+        let declared = Declarations::parse(&written)
+            .unwrap()
+            .get("chat")
+            .unwrap()
+            .declaration
+            .unwrap();
+        assert_eq!(declared.event_senders(), &["alice", "bob"], "{written}");
+        let without = Declaration::stdio(vec!["/opt/srv".into()], Vec::new(), None).unwrap();
+        assert_ne!(declared.digest(), without.digest());
+
+        let (outcome, shown) = typing(&directory, &["get", "chat"], "");
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(shown.lines().any(|line| line.trim() == said), "{shown}");
+
+        let (_, plain) = typing_in(
+            &directory,
+            &here,
+            &["add", "plain", "--", "/opt/srv"],
+            "n\n",
+        );
+        assert!(!plain.contains(&said), "{plain}");
+
+        let (outcome, listed) = typing_in(&directory, &here, &["list"], "");
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(listed.matches(said.as_str()).count(), 1, "{listed}");
     }
 
     /// SERVERS-21: `--ask-every-call` sets the property on either transport and takes no value,

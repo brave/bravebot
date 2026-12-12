@@ -98,6 +98,7 @@ fn space_variants(named: &str) -> Vec<String> {
     found
 }
 
+mod backups;
 mod bypass;
 mod carry;
 mod checkouts;
@@ -990,7 +991,8 @@ impl Workspace {
         locked(&self.fetch_hosts).contains(host)
     }
 
-    /// The hosts kept for fetching, in name order.
+    /// The hosts kept for fetching, in name order. Only tests read the whole list.
+    #[cfg(test)]
     pub fn kept_fetch_hosts(&self) -> Vec<String> {
         locked(&self.fetch_hosts).iter().cloned().collect()
     }
@@ -1013,11 +1015,13 @@ impl Workspace {
         // form it spells the root. A drop is read where it lands (`resolve_attachment`), which
         // canonicalizes an absolute name and no other, so the name an absolute one lands on is asked
         // about the same way. A relative name is never resolved against the process's directory:
-        // it names a file below the root, and the process may be somewhere else.
+        // it names a file below the root, and the process may be somewhere else. On Windows
+        // `canonicalize` on a network path connects to its host, so such a name, and one that goes
+        // through a link to one, is not asked about the file system. The read of it is refused
+        // from its text (`resolve_attachment`).
         asked(named)
             || self.below_root(named).is_some_and(|inside| asked(&inside))
-            || Path::new(named)
-                .is_absolute()
+            || (Path::new(named).is_absolute() && !leads_to_a_network_path(Path::new(named)))
                 .then(|| Path::new(named).canonicalize().ok())
                 .flatten()
                 .is_some_and(|landed| self.landed_name_is_denied(policy, &landed))
@@ -1071,6 +1075,14 @@ impl Workspace {
     fn resolve_attachment(&self, named: &str, reach: Reach) -> Result<PathBuf, WorkspaceError> {
         let candidate = Path::new(named);
         let resolved = if matches!(reach, Reach::Dropped) && candidate.is_absolute() {
+            // On Windows `canonicalize` on a network path connects to its host, so it is refused
+            // from its text, and a link on the way to one from its target, before the call.
+            if leads_to_a_network_path(candidate) {
+                return Err(WorkspaceError::Invalid {
+                    path: named.to_string(),
+                    reason: "is a network path, which a drop does not reach",
+                });
+            }
             candidate.canonicalize().map_err(|e| WorkspaceError::Io {
                 path: named.to_string(),
                 detail: e.to_string(),
@@ -2507,42 +2519,30 @@ impl Workspace {
             self.mark_rewind_gap(CoverageGap::Scratch);
             return;
         }
-        // The guard is held to look and to push, and not across the read: a read that waits
-        // would keep `take_backups` waiting with it.
-        let room = {
-            let Ok(backups) = self.backups.lock() else {
+        // The journal is locked to look and to insert, and not across the read: a read that
+        // waits would keep `take_backups` waiting with it.
+        let room = match backups::room_for(&self.backups, resolved) {
+            Ok(Some(room)) => room,
+            Ok(None) => return,
+            Err(backups::Unavailable) => {
                 self.mark_rewind_gap(CoverageGap::BackupUnavailable);
                 return;
-            };
-            if backups.iter().any(|backup| backup.path == resolved) {
-                return;
             }
-            MAX_REWIND_BYTES.saturating_sub(bytes_held(&backups))
         };
 
         #[cfg(test)]
         self.hold_while_backing_up(resolved);
-        let mut was = kept(resolved, room);
+        let was = kept(resolved, room);
 
-        let Ok(mut backups) = self.backups.lock() else {
-            self.mark_rewind_gap(CoverageGap::BackupUnavailable);
-            return;
-        };
-        if backups.iter().any(|backup| backup.path == resolved) {
-            return;
-        }
-        // Another backup may have been taken while this one was read, so the room it was read
-        // for may be gone.
-        let room = MAX_REWIND_BYTES.saturating_sub(bytes_held(&backups));
-        if matches!(&was, Before::Bytes(bytes) if bytes.len() > room) {
-            was = Before::NotKept;
-        }
-        backups.push(Backup {
+        let backup = Backup {
             captured_trust,
             path: resolved.to_path_buf(),
             was,
             kept: kept_store,
-        });
+        };
+        if backups::insert(&self.backups, backup).is_err() {
+            self.mark_rewind_gap(CoverageGap::BackupUnavailable);
+        }
     }
 
     /// Record an effect that file backups do not fully cover.
@@ -2569,11 +2569,10 @@ impl Workspace {
 
     /// What this turn has written so far, clearing it so the next turn starts with none.
     pub fn take_backups(&self) -> Vec<Backup> {
-        let Ok(mut guard) = self.backups.lock() else {
+        backups::drain(&self.backups).unwrap_or_else(|backups::Unavailable| {
             self.mark_rewind_gap(CoverageGap::BackupUnavailable);
-            return Vec::new();
-        };
-        std::mem::take(&mut *guard)
+            Vec::new()
+        })
     }
 
     /// Put one path back as it stood, or say it could not be.
@@ -2804,17 +2803,6 @@ fn read_regular(path: &Path, most: usize) -> Option<Vec<u8>> {
         .read_to_end(&mut bytes)
         .ok()?;
     (bytes.len() <= most).then_some(bytes)
-}
-
-/// The bytes the backups taken so far hold, which is what the budget is spent on.
-fn bytes_held(backups: &[Backup]) -> usize {
-    backups
-        .iter()
-        .map(|backup| match &backup.was {
-            Before::Bytes(bytes) => bytes.len(),
-            Before::Nothing | Before::NotKept => 0,
-        })
-        .sum()
 }
 
 /// What a line left at a destination it opened, as text, up to `room` bytes.
@@ -7153,6 +7141,81 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// A backup that is recorded while another is read can spend the room the other was read
+    /// for, and the bytes that no longer fit are not kept: the path is recorded as `NotKept`.
+    #[test]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    fn a_backup_read_that_loses_its_room_to_another_backup_is_not_kept() {
+        let root = crate::testutil::scratch_dir("rewind-budget-shrinks");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (first, big) = (root.join("first.txt"), root.join("big.bin"));
+        std::fs::write(&first, "ten bytes!").unwrap();
+        std::fs::write(&big, vec![0_u8; MAX_REWIND_BYTES - 5]).unwrap();
+        let workspace = Workspace::new(&root).unwrap();
+        {
+            let (inner, big) = (workspace.clone(), big.clone());
+            let spent = std::sync::atomic::AtomicBool::new(false);
+            workspace.hold_backup_reads(move |_| {
+                if !spent.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    inner.record_backup(&big, bravebot_core::label::Integrity::Trusted);
+                }
+            });
+        }
+
+        workspace.record_backup(&first, bravebot_core::label::Integrity::Trusted);
+
+        let backups = workspace.take_backups();
+        let was = |path: &Path| {
+            backups
+                .iter()
+                .find(|backup| backup.path == path)
+                .map(|backup| backup.was.clone())
+        };
+        assert_eq!(backups.len(), 2);
+        assert_eq!(was(&first), Some(Before::NotKept));
+        assert!(
+            matches!(was(&big), Some(Before::Bytes(bytes)) if bytes.len() == MAX_REWIND_BYTES - 5)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A path recorded while its own preimage is read keeps the first preimage, and the one read
+    /// afterwards is dropped.
+    #[test]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    fn a_path_recorded_during_its_own_read_keeps_the_first_preimage() {
+        let root = crate::testutil::scratch_dir("rewind-first-preimage");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("shared.txt");
+        std::fs::write(&path, "original").unwrap();
+        let workspace = Workspace::new(&root).unwrap();
+        {
+            let (inner, path) = (workspace.clone(), path.clone());
+            let recorded = std::sync::atomic::AtomicBool::new(false);
+            workspace.hold_backup_reads(move |_| {
+                if !recorded.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    inner.record_backup(&path, bravebot_core::label::Integrity::Trusted);
+                    std::fs::write(&path, "changed").unwrap();
+                }
+            });
+        }
+
+        workspace.record_backup(&path, bravebot_core::label::Integrity::Trusted);
+
+        let backups = workspace.take_backups();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].was, Before::Bytes(b"original".to_vec()));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// A write reads the file it replaces for the session's undo after it has reserved the path,
     /// and not while it holds the exclusive file-authority boundary (TRUST-4). A large file
     /// would otherwise keep every other capture waiting for the read. The hook runs where the
@@ -7963,6 +8026,46 @@ mod tests {
         assert!(
             !workspace.rule_denies_reading(&policy, &spelled("main.rs").to_string_lossy()),
             "a link from outside the root to an uncovered file was covered"
+        );
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// A dropped name that spells a network path is not canonicalized to find the file a rule is
+    /// written about, since on Windows that call connects to the host (DROP-7). A Unix host reads
+    /// `//dir/x` as the local `/dir/x`, so the link under it that lands on a covered file shows that
+    /// only the text decides. The control is the single-separator spelling of the same link, which
+    /// is covered.
+    #[cfg(unix)]
+    #[test]
+    fn a_dropped_name_that_spells_a_network_path_is_not_landed_when_a_deny_rule_is_in_force() {
+        let scratch = crate::testutil::scratch_dir("deny-network-name");
+        std::fs::remove_dir_all(&scratch).ok();
+        let project = scratch.join("project");
+        std::fs::create_dir_all(project.join("held/src")).unwrap();
+        std::fs::write(project.join("held/src/lib.rs"), "x").unwrap();
+        let outside = scratch.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(project.join("held/src/lib.rs"), outside.join("held.rs"))
+            .unwrap();
+        let workspace = Workspace::new(&project).unwrap();
+        let mut sink = bravebot_core::RecordingSink::new();
+        let policy = denying_reads(&mut sink, "held/src/lib.rs");
+
+        let single = workspace
+            .root()
+            .parent()
+            .unwrap()
+            .join("outside")
+            .join("held.rs")
+            .to_string_lossy()
+            .to_string();
+        assert!(
+            workspace.rule_denies_reading(&policy, &single),
+            "the control, the link spelled with one separator, was not covered"
+        );
+        assert!(
+            !workspace.rule_denies_reading(&policy, &format!("/{single}")),
+            "a name that spells a network path was canonicalized"
         );
         std::fs::remove_dir_all(&scratch).ok();
     }

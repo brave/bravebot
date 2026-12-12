@@ -731,6 +731,7 @@ mod tests {
             tokens: 9_000,
             output_tokens: 40,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 300,
                 written_tokens: 20,
                 stated: true,

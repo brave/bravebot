@@ -48,6 +48,55 @@ use std::time::Duration;
 /// cap the rest is left where it is and is read next time, so nothing is dropped.
 const MOST_AT_ONCE: usize = 8192;
 
+/// Whether standard input has something to read, or has ended, within `limit`.
+///
+/// For the line client, which reads standard input a line at a time and has no other way to stop
+/// waiting for one (SERVERS-28). It reads nothing, so what is typed is still there for the read
+/// that follows. Where the platform cannot wait on the descriptor it says yes at once, and that read
+/// then waits as long as it takes.
+#[must_use]
+pub fn stdin_has_input_within(limit: Duration) -> bool {
+    #[cfg(unix)]
+    {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+        let stdin = io::stdin();
+        wait_until_ready(limit, |left| {
+            let timeout = Timespec::try_from(left).map_err(|_| rustix::io::Errno::INVAL)?;
+            let mut look = [PollFd::new(&stdin, PollFlags::IN)];
+            poll(&mut look, Some(&timeout)).map(|ready| ready > 0)
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = limit;
+        true
+    }
+}
+
+/// Ask `look` whether input is there, again with what is left of `limit` each time a signal
+/// interrupts it, and say no once the time is spent or the wait fails for any other reason.
+///
+/// A wait that failed says nothing about whether a byte can be read, so it is never taken for
+/// input: the read that follows a yes has no limit of its own.
+#[cfg(unix)]
+fn wait_until_ready(
+    limit: Duration,
+    mut look: impl FnMut(Duration) -> Result<bool, rustix::io::Errno>,
+) -> bool {
+    let Some(deadline) = std::time::Instant::now().checked_add(limit) else {
+        return false;
+    };
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match look(left) {
+            Ok(ready) => return ready,
+            Err(rustix::io::Errno::INTR) if !left.is_zero() => {}
+            Err(_) => return false,
+        }
+    }
+}
+
 /// Events taken from the terminal and not yet handed out, each with whether it arrived alone.
 ///
 /// Everything waiting has to be read before any of it can be said to have arrived alone, so the
@@ -1065,5 +1114,91 @@ mod tests {
             assert_eq!(read().expect("a report was queued"), expected);
         }
         assert!(pending().is_empty());
+    }
+
+    /// SERVERS-28: the wait for a form's input is repeated after a signal interrupts it, with what
+    /// is left of the original time, and a wait that fails otherwise is not input. A failed wait
+    /// taken for input sends the line read that follows into a wait with no limit.
+    /// Rejects: a failure or an interruption answered yes, and a repeat that starts the whole time
+    /// again.
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupted_wait_for_input_is_repeated_and_a_failed_one_is_not_input() {
+        use rustix::io::Errno;
+        let limit = Duration::from_secs(60);
+
+        let mut looks = Vec::new();
+        let ready = wait_until_ready(limit, |left| {
+            looks.push(left);
+            match looks.len() {
+                1 | 2 => Err(Errno::INTR),
+                _ => Ok(true),
+            }
+        });
+        assert!(ready, "the repeated wait found input");
+        assert_eq!(looks.len(), 3, "each interruption was waited on again");
+        assert!(
+            looks.iter().all(|left| *left <= limit),
+            "a repeat was given more than the original time: {looks:?}"
+        );
+        assert!(looks.windows(2).all(|pair| pair[1] <= pair[0]));
+
+        // Only interruptions repeat, and an interruption that has used the time up says no.
+        assert!(!wait_until_ready(limit, |_| Err(Errno::BADF)));
+        assert!(!wait_until_ready(limit, |_| Ok(false)));
+        assert!(!wait_until_ready(Duration::ZERO, |_| Err(Errno::INTR)));
+    }
+
+    /// SERVERS-28: the time an interrupted wait has already spent is taken off what the repeat is
+    /// given, and a wait whose interruptions use the whole time up ends without input. Each look
+    /// here takes 40 ms before it is interrupted, so the second is given at most the limit less 40 ms
+    /// and the third less 80 ms.
+    /// Rejects: a repeat given the original limit, which every comparison between looks passes
+    /// when nothing is spent, and a wait that is repeated for as long as it is interrupted.
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupted_wait_gives_the_repeat_only_the_time_that_is_left() {
+        use rustix::io::Errno;
+        let spent = Duration::from_millis(40);
+        let limit = Duration::from_secs(60);
+
+        let mut looks = Vec::new();
+        let ready = wait_until_ready(limit, |left| {
+            looks.push(left);
+            if looks.len() < 3 {
+                std::thread::sleep(spent);
+                Err(Errno::INTR)
+            } else {
+                Ok(true)
+            }
+        });
+        assert!(ready);
+        assert_eq!(looks.len(), 3);
+        assert!(
+            looks[1] <= limit - spent,
+            "the time spent was not taken off: {looks:?}"
+        );
+        assert!(
+            looks[2] <= looks[1] - spent,
+            "the time spent was not taken off: {looks:?}"
+        );
+
+        // Interruptions that outlast the limit end the wait with no input, after one look with none
+        // of the time left.
+        let mut looks = Vec::new();
+        let ready = wait_until_ready(Duration::from_millis(30), |left| {
+            looks.push(left);
+            // A helper that kept retrying past its time would never return, so the look that
+            // follows the one given no time ends the test with the sequence seen.
+            assert!(
+                looks.len() <= 2,
+                "the wait was repeated after its time was used up: {looks:?}"
+            );
+            std::thread::sleep(Duration::from_millis(60));
+            Err(Errno::INTR)
+        });
+        assert!(!ready, "a wait out of time was taken for input");
+        assert_eq!(looks.last(), Some(&Duration::ZERO), "{looks:?}");
+        assert!(looks.len() <= 2, "{looks:?}");
     }
 }

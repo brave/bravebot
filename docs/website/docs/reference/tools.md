@@ -1732,13 +1732,17 @@ delegate.
 |---|---|
 | `path` | workspace-relative destination path |
 | `prompt` | text description of the image to generate |
+| `output_format` | `gif` asks for an animated GIF; leave it out for a still image. Needs `imageGif` set to `true` in `~/.bravebot/settings.json` (or `--settings`), and a destination ending in `.gif` |
+| `frame_count` | frames in the GIF, 2 to 16. Required with `output_format` |
+| `frame_duration_ms` | milliseconds each frame lasts, 20 to 2000. Required with `output_format` |
 
 Each call checks the prompt and conversation context for private content before asking you or
 contacting the network. Before sending any request, bravebot validates the destination path against
 workspace reach. In Ask, Accept Edits, Auto, and Accept Runs modes, it asks for your approval on
-each call, showing the configured model, endpoint host, destination path, and whether an existing
-file will be overwritten; a decline sends no request. Plan mode refuses the call without asking, and
-Bypass mode may send the request unasked.
+each call, showing the configured model, endpoint host, destination path, whether an existing
+file will be overwritten and, for a GIF, the format, frame count and frame duration; a decline sends no request. Plan mode refuses the call without asking, and
+Bypass mode may send the request unasked. bravebot does not check that the endpoint can make a GIF:
+`imageGif` is you saying it can.
 
 The decoded bytes are written through a staged file beside the destination bounded by
 `download.maxBytes` and atomically replace the destination only when complete. The written file is

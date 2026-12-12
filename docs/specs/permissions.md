@@ -76,10 +76,11 @@ therefore holds in every mode, including the mode that asks about nothing.
 <a id="PERM-1"></a>
 ### PERM-1: a rule names a family of tools, and matches on routing and, for a command, the words a pattern expanded to
 
-A rule is `Tool` or `Tool(specifier)`. Six families exist: `Read` covers every tool that reads or
+A rule is `Tool` or `Tool(specifier)`. Seven families exist: `Read` covers every tool that reads or
 enumerates a file, `Edit` covers every tool that changes one, `Bash` covers running a program,
-`WebFetch` covers fetching a URL, `WebSearch` covers `web_search`, and `Mcp` covers calling a tool of a server a person declared
-([mcp-servers.md](mcp-servers.md)). They are categories rather than tool names, and `Bash` names no
+`WebFetch` covers fetching a URL, `WebSearch` covers `web_search`, `Mcp` covers calling a tool of a server a person declared
+([mcp-servers.md](mcp-servers.md)), and `Event` covers reading an event such a server left
+([SERVERS-29](mcp-servers.md#SERVERS-29)). They are categories rather than tool names, and `Bash` names no
 shell: there is none, and a specifier is matched against one stage's program and arguments.
 
 A specifier is matched against a **routing** field: a path, a stage's argv, a host, or a server's
@@ -144,6 +145,18 @@ a `WebSearch` rule does not cover a fetch. What a rule decides for a search is
 not cover `weather2`. A specifier that could name nothing callable, such as one holding a space, a
 second colon, or a `*` anywhere but as the whole tool, is unreadable ([PERM-11](#PERM-11)).
 
+`Event(weather:actionable)` covers having a processor read the oldest event of the server declared as
+`weather` for the fixed question `actionable`. The specifier is a server alias and one of the names
+the driver wrote for its questions: `actionable`, `urgency` and `kind` ([PROC-17](processors.md#PROC-17)).
+Both are matched whole and as written, so `Event(weather)` does not cover `weather2` and
+`Event(weather:Kind)` is no question. The routing field is the alias and the question's name, and no
+specifier matches a byte of an event, a sender or a processor's answer. An `allow` rule must name the
+question: a bare `Event`, `Event(*)`, `Event(weather)` and `Event(weather:*)` are unreadable as `allow`
+rules ([PERM-11](#PERM-11)), so a rule cannot let every question be asked of every event. A `deny` or
+`ask` rule may name the server alone, and a `deny` rule is read first, as for every family
+([PERM-2](#PERM-2)). An `Event` rule answers no call, and an `Mcp` rule answers no read: replying
+through a server is an ordinary `Mcp` call ([SERVERS-7](mcp-servers.md#SERVERS-7)).
+
 An entry in `deny`, `ask` or `allow` is written either as the rule text or as an object holding the
 rule text and why it was written: `{"rule": "Bash(git push *)", "reason": "ask me before a push"}`.
 Both forms are the same rule, anchored the same way ([PERM-3](#PERM-3)) and deciding the same thing.
@@ -190,6 +203,10 @@ about a refusal they did not explain.
 `verified-by: bravebot_core::permissions::a_web_fetch_rule_decides_nothing_about_other_families`
 `verified-by: bravebot_core::permissions::an_mcp_rule_is_its_own_family`
 `verified-by: bravebot_core::permissions::an_mcp_rule_covers_the_server_or_the_tool_it_names`
+`verified-by: bravebot_core::permissions::an_event_rule_covers_the_server_and_the_question_it_names_and_deny_comes_first`
+`verified-by: bravebot_core::permissions::only_a_rule_that_restricts_may_cover_every_question_of_a_server`
+`verified-by: bravebot_core::permissions::an_event_rule_answers_no_call_and_an_mcp_rule_answers_no_read`
+`verified-by: bravebot_agent::rule_check::an_event_read_is_decided_by_the_rules_that_name_its_server_and_question`
 `verified-by: bravebot_core::permissions::a_rule_carries_no_reason_until_one_is_attached`
 `verified-by: bravebot_core::permissions::explain_attaches_a_reason_by_list_and_written_text`
 `verified-by: bravebot_core::permissions::a_reason_decides_nothing`

@@ -787,7 +787,7 @@ fn asking_for_the_window_at_start_adopts_it_only_when_the_answer_is_taken() {
     let mut session = Session::new("none");
     session.choose_model("one/llama3".to_string(), &config);
 
-    ask_for_the_budget_of_the_model_in_force(&mut session, &config);
+    ask_for_the_budget_of_the_model_in_force(&mut session, &mut config);
     assert_eq!(
         config.context_budget,
         bravebot_config::DEFAULT_CONTEXT_BUDGET,
@@ -1963,11 +1963,13 @@ fn a_resumed_rewind_reports_no_cache_figure_while_a_live_one_puts_it_back() {
     // replaced as well as from nothing at all.
     let figures = [
         Cached {
+            written_1h_tokens: 0,
             read_tokens: 400,
             written_tokens: 50,
             stated: true,
         },
         Cached {
+            written_1h_tokens: 0,
             read_tokens: 900,
             written_tokens: 100,
             stated: true,

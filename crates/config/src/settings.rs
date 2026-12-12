@@ -174,6 +174,12 @@ pub(crate) const CRASH_REPORTS_KEY: &str = "crashReports";
 /// The top-level key naming the model used by `image_generate`.
 pub(crate) const IMAGE_MODEL_KEY: &str = "imageModel";
 
+/// The top-level key that lets `image_generate` ask for an animated GIF (IMAGEGEN-11).
+///
+/// Named as a constant because the table of keys a checkout may not name, the list of keys this
+/// build reads and the parse of the merged root all spell it here.
+pub(crate) const IMAGE_GIF_KEY: &str = "imageGif";
+
 /// The key that turns the daily usage ping off, which only the person's own settings file is asked.
 ///
 /// Named as a constant for the reason [`CRASH_REPORTS_KEY`] is.
@@ -228,6 +234,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // The model it names is sent image generation prompts, which makes it a destination, and a
     // checkout cannot choose one.
     (IMAGE_MODEL_KEY, Entitled::OwnOrNamed),
+    // Turning it on changes the request an image prompt is sent in and the bytes the person's own
+    // file is replaced by, and it states that the endpoint they chose answers with a GIF, so a
+    // checkout cannot say it for them (IMAGEGEN-11).
+    (IMAGE_GIF_KEY, Entitled::OwnOrNamed),
     // The model it names is sent the whole conversation once the primary fails, which makes it a
     // destination, and a checkout cannot choose one.
     ("fallbackModel", Entitled::OwnOrNamed),
@@ -621,6 +631,7 @@ const READ_KEYS: &[&str] = &[
     "env",
     "fallbackModel",
     crate::git_identities::BLOCK,
+    IMAGE_GIF_KEY,
     IMAGE_MODEL_KEY,
     "keybindings",
     "language",
@@ -788,6 +799,11 @@ pub struct Settings {
     /// The name as the file spelled it, resolved against configured providers when `image_generate`
     /// is called.
     image_model: Option<String>,
+    /// What the top-level `imageGif` key said, if it said a boolean.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is an
+    /// `image_generate` that refuses `output_format: "gif"` (IMAGEGEN-11).
+    image_gif: Option<bool>,
     /// What the top-level `fallbackModel` key named, if it named anything.
     ///
     /// The name as the file spelled it. Resolving a tier word is the configuration's to do.
@@ -2258,6 +2274,7 @@ impl Settings {
         settings.model = word(root, "model");
         settings.advisor_model = word(root, "advisorModel");
         settings.image_model = word(root, IMAGE_MODEL_KEY);
+        settings.image_gif = flag(root, IMAGE_GIF_KEY);
         settings.fallback_model = word(root, "fallbackModel");
         settings.summary_model = word(root, "summaryModel");
         settings.plan_model = word(root, "planModel");
@@ -2424,6 +2441,16 @@ impl Settings {
     /// [`Settings::model`] is.
     pub fn image_model(&self) -> Option<&str> {
         self.image_model.as_deref()
+    }
+
+    /// Whether the settings in force let `image_generate` ask the configured image endpoint for an
+    /// animated GIF (IMAGEGEN-11).
+    ///
+    /// `false` where nothing is stated, where the value is not a boolean, and where it is `false`.
+    /// Read from the person's own file and the file `--settings` names only, for the reason
+    /// [`Settings::model`] is.
+    pub fn image_gif(&self) -> bool {
+        self.image_gif == Some(true)
     }
 
     /// The model the settings in force name for a turn to move to when its own keeps failing.
@@ -3144,6 +3171,7 @@ impl Settings {
             && self.network_ignored.is_empty()
             && self.advisor_model.is_none()
             && self.image_model.is_none()
+            && self.image_gif.is_none()
             && self.fallback_model.is_none()
             && self.summary_model.is_none()
             && self.plan_model.is_none()
@@ -3418,6 +3446,7 @@ impl Settings {
             .into_iter()
             .chain(self.advisor_model.is_some().then_some("advisorModel"))
             .chain(self.image_model.is_some().then_some(IMAGE_MODEL_KEY))
+            .chain(self.image_gif.is_some().then_some(IMAGE_GIF_KEY))
             .chain(self.fallback_model.is_some().then_some("fallbackModel"))
             .chain(self.summary_model.is_some().then_some("summaryModel"))
             .chain(self.plan_model.is_some().then_some("planModel"))
@@ -11759,6 +11788,7 @@ mod tests {
         ("provider", false, false),
         ("advisorModel", false, false),
         ("imageModel", false, false),
+        ("imageGif", false, false),
         ("fallbackModel", false, false),
         ("summaryModel", false, false),
         ("planModel", false, false),
@@ -14148,6 +14178,43 @@ mod tests {
             .read();
         assert_eq!(named.advisor_model(), Some("named-advisor"));
         assert_eq!(named.not_obeyed("advisorModel").count(), 0);
+    }
+
+    /// IMAGEGEN-11: only a boolean `true` in the person's own file or the named file lets
+    /// `image_generate` ask for a GIF. A checkout's layers are ignored and reported, and a quoted
+    /// word, a number, `null` and `false` leave GIF output off. Rejects: a checkout enabling it, and
+    /// a truthy non-boolean value being read as on.
+    #[test]
+    fn only_a_boolean_true_in_the_persons_own_layers_lets_an_image_be_a_gif() {
+        let settings = Layers::new("image-gif-checkout")
+            .global(r#"{"imageGif": true}"#)
+            .project(r#"{"imageGif": false}"#)
+            .local(r#"{"imageGif": false}"#)
+            .read();
+        assert!(settings.image_gif());
+        assert_eq!(settings.not_obeyed("imageGif").count(), 2);
+
+        let only_project = Layers::new("image-gif-project-only")
+            .project(r#"{"imageGif": true}"#)
+            .read();
+        assert!(!only_project.image_gif());
+        assert_eq!(only_project.not_obeyed("imageGif").count(), 1);
+
+        let named = Layers::new("image-gif-named")
+            .named(r#"{"imageGif": true}"#)
+            .read();
+        assert!(named.image_gif());
+        assert_eq!(named.not_obeyed("imageGif").count(), 0);
+
+        for text in [
+            r#"{"imageGif": "true"}"#,
+            r#"{"imageGif": 1}"#,
+            r#"{"imageGif": null}"#,
+            r#"{"imageGif": false}"#,
+            r#"{"tui": {"imageGif": true}}"#,
+        ] {
+            assert!(!Settings::parse(text).image_gif(), "{text}");
+        }
     }
 
     #[test]

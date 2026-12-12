@@ -3664,6 +3664,68 @@ fn a_checkouts_home_entry_without_a_home_is_told_by_its_reason_in_both_starts() 
     }
 }
 
+/// SANDBOX-25, #5063: a checkout's network-path entry is refused for a reason of its own, in the
+/// foreground and in the background, and the planner is told the reason, the list and the file and
+/// not the spelling, which holds the host the checkout chose. The regressions it rejects: the entry
+/// being resolved and the stage started, the reason being told by quoting the entry, and the
+/// reason being the one for a variable or a home directory so that the planner is told what is
+/// not true of the entry.
+#[cfg(unix)]
+#[test]
+fn a_checkouts_network_path_entry_is_told_by_its_reason_in_both_starts() {
+    use bravebot_sandbox::rules::{Entry, Lists, Reason};
+    let scratch = Scratch::new("run-unapplied-checkout-network");
+    let by = scratch.path.join(".bravebot/settings.json");
+    for spelling in [
+        r"\\evil-host\share\x",
+        "//evil-host/share/x",
+        r"\\?\UNC\evil-host\share\x",
+    ] {
+        for list in ["denyRead", "denyWrite"] {
+            let entries = || {
+                vec![Entry {
+                    path: spelling.to_string(),
+                    by: Some(by.clone()),
+                    pinned: false,
+                    from_a_checkout: true,
+                }]
+            };
+            let lists = || match list {
+                "denyRead" => Lists {
+                    deny_read: entries(),
+                    ..Lists::default()
+                },
+                _ => Lists {
+                    deny_write: entries(),
+                    ..Lists::default()
+                },
+            };
+            let foreground =
+                told_for_lists(&scratch, lists(), json!({"command": "echo hi"}), false);
+            let background = told_for_lists(
+                &scratch,
+                lists(),
+                json!({"command": "echo hi", "background": true}),
+                false,
+            );
+            for said in [&foreground, &background] {
+                assert!(said.contains(list), "{spelling}: {said}");
+                assert!(
+                    said.contains(crate::permissions::filesystem_reason(
+                        Reason::NamesANetworkPath
+                    )),
+                    "{spelling}: the refusal does not give the network-path reason: {said}"
+                );
+                assert!(said.contains(&by.display().to_string()), "{said}");
+                assert!(
+                    !said.contains("evil-host"),
+                    "{spelling}: the refusal repeats the entry: {said}"
+                );
+            }
+        }
+    }
+}
+
 /// SANDBOX-25, #4063: a checkout's unapplied entry is not quoted where a background line is
 /// refused either, and the person's own entry still is, so the background start is told what the
 /// foreground one is. The regression it rejects: the background arm building its own sentence from

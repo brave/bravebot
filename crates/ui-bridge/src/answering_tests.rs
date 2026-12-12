@@ -1348,3 +1348,60 @@ fn a_noted_call_answer_reaches_the_agent_with_its_note() {
     });
     assert_eq!(decision.note(), None);
 }
+
+/// SERVERS-28, E29: a server's form that reaches the bridge anyway is answered with no answers and
+/// nothing is shown, asked or remembered. Rejects: a bridge that puts it to the window and keeps what
+/// came back in the session's memory, where a secret typed for one server would be read again.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_servers_form_that_reaches_the_bridge_is_answered_nothing_and_shown_to_nobody() {
+    let mut turn = a_turn(&Answerers::default());
+    let mut form = series_of(&["Which account?"]);
+    form.server = Some(bravebot_core::ask::ServerForm {
+        alias: "weather".into(),
+        closes_after: Duration::from_secs(300),
+        defaults: vec![None],
+        required: vec![false],
+        numbers: vec![false],
+        opening: None,
+    });
+    let waiting = turn.ask_user(form.clone());
+    let (confirmer, got) = waiting
+        .recv_timeout(PATIENCE)
+        .expect("the form was left waiting");
+    turn.confirmer = Some(confirmer);
+    assert_eq!(got, Vec::<Answer>::new());
+    assert!(turn.nothing_was_published(), "the form was shown");
+    assert!(turn.waiting().is_none(), "the form was left waiting");
+}
+
+/// SERVERS-28, E29: the desktop and the editor are never offered a server's form, whatever they can
+/// answer: a server started there is not told it may ask, and a request it sends anyway is answered
+/// cancel with nobody asked. Rejects: a bridge that inherits a yes from the hook check, which a
+/// client that draws plugin hooks passes, and a bridge whose `can_put_a_form` is true, which offers
+/// elicitation at the handshake while every form is cancelled.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_desktop_and_the_editor_answer_a_servers_form_cancel_unasked() {
+    for (asks, answerers) in [
+        (true, Answerers::default()),
+        (false, Answerers::default()),
+        (true, Answerers::none()),
+    ] {
+        let mut turn = a_turn(&answerers);
+        let confirmer = turn
+            .confirmer
+            .take()
+            .expect("the confirmer is free")
+            .asking_about_hooks(asks);
+        assert_eq!(
+            confirmer.can_put_a_server_question(),
+            Err(bravebot_core::policy::NobodyToAsk::Headless)
+        );
+        assert!(
+            !bravebot_agent::servers::Asker::can_put_a_form(&confirmer),
+            "a server started here was told it may ask"
+        );
+        assert!(turn.nothing_was_published());
+    }
+}

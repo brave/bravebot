@@ -21,6 +21,8 @@ pub enum Call {
     Host(String),
     /// An MCP server's alias and one of its tools.
     Tool(String, String),
+    /// An MCP server's alias and one of the fixed questions about an event it left.
+    Event(String, String),
     /// A web search, which has no routing a rule could name (PERM-1).
     Search,
 }
@@ -44,6 +46,12 @@ impl Call {
                 let (alias, tool) = target.split_once(':')?;
                 Some(Self::Tool(alias.to_string(), tool.to_string()))
             }
+            (Subject::Event, [target]) => {
+                let (alias, question) = target.split_once(':')?;
+                // The closed set a read names, as `/event` compares it: whole and as written.
+                let question = bravebot_core::processor::EventQuestion::parse(question)?;
+                Some(Self::Event(alias.to_string(), question.name().to_string()))
+            }
             _ => None,
         }
     }
@@ -64,6 +72,7 @@ impl Call {
             Self::Command(argv) => permissions.rule_for_command(argv),
             Self::Host(host) => permissions.rule_for_host(host),
             Self::Tool(alias, tool) => permissions.rule_for_mcp(alias, tool),
+            Self::Event(alias, question) => permissions.rule_for_event(alias, question),
             Self::Search => permissions.rule_for_search(),
         }
     }
@@ -339,6 +348,78 @@ mod tests {
         assert_eq!(
             Call::read(&words(&["Mcp", "github:create_issue"])),
             Some(Call::Tool("github".to_string(), "create_issue".to_string()))
+        );
+    }
+
+    /// CLI-30, PERM-1, SERVERS-29: `Event(alias:question)` is read as a server and one fixed
+    /// question, and decided by the rules that name that pair: a deny rule for the whole server
+    /// refuses first, an allow rule for the pair allows, and an allow rule for another server or
+    /// another question decides nothing. The words with no question, or with a third part, are no
+    /// call, and neither is a question outside the fixed set, which `/event` refuses before it
+    /// looks at a rule.
+    ///
+    /// The wrong implementations it rejects: an `Event` call read as an `Mcp` tool call (so an
+    /// `Mcp(alias)` rule would decide a read), an allow rule that answers for every question or
+    /// every server, and a deny that is read after an allow.
+    #[test]
+    fn an_event_read_is_decided_by_the_rules_that_name_its_server_and_question() {
+        assert_eq!(
+            Call::read(&words(&["Event", "weather:kind"])),
+            Some(Call::Event("weather".to_string(), "kind".to_string()))
+        );
+        for refused in [
+            &["Event"][..],
+            &["Event", "weather"],
+            &["Event", "weather:kind", "x"],
+            &["Event", "weather:knd"],
+            &["Event", "weather:"],
+            &["Event", "weather:Kind"],
+            &["Event", "weather:kind "],
+        ] {
+            assert_eq!(Call::read(&words(refused)), None, "{refused:?}");
+        }
+        let layers = layers(
+            "event",
+            r#"{"permissions": {
+                 "deny": ["Event(news)"],
+                 "allow": ["Event(weather:kind)", "Event(news:kind)", "Mcp(other)"]
+               }}"#,
+            r#"{}"#,
+        );
+        let ruling = |call: &[&str]| match explained(&layers, call, &[]).decision {
+            Decision::Rule { ruling, .. } => Some(ruling),
+            _ => None,
+        };
+        assert_eq!(
+            ruling(&["Event", "weather:kind"]),
+            Some(Ruling::Allow),
+            "the pair the rule names"
+        );
+        assert_eq!(
+            ruling(&["Event", "weather:urgency"]),
+            None,
+            "another question"
+        );
+        assert_eq!(ruling(&["Event", "mail:kind"]), None, "another server");
+        assert_eq!(
+            ruling(&["Event", "news:kind"]),
+            Some(Ruling::Deny),
+            "deny comes first"
+        );
+        assert_eq!(
+            ruling(&["Mcp", "weather:kind"]),
+            None,
+            "a tool call is not an event read"
+        );
+        assert_eq!(
+            ruling(&["Mcp", "other:kind"]),
+            Some(Ruling::Allow),
+            "the rule that allows the server's tools does decide a tool call"
+        );
+        assert_eq!(
+            ruling(&["Event", "other:kind"]),
+            None,
+            "a rule for a server's tools is not a rule for its events"
         );
     }
 

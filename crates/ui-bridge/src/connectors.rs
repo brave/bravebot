@@ -257,6 +257,7 @@ fn drawn(alias: &str, declaration: &Declaration) -> Value {
         "reads": declaration.reads(),
         "directory": directory,
         "asks_every_call": declaration.asks_every_call(),
+        "event_senders": declaration.event_senders(),
         "digest": declaration.digest().short(),
         "problem": null,
     })
@@ -293,6 +294,7 @@ fn resolve(
         Declaration::Stdio { .. } => kept
             .hosting(existing.allowed_hosts().map(<[String]>::to_vec))
             .and_then(|kept| kept.choosing(existing.choice_arguments().clone()))
+            .and_then(|kept| kept.handing_over_events_from(existing.event_senders().to_vec()))
             .map_err(refused),
         Declaration::Http { .. } => kept
             .heading(

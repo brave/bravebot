@@ -315,9 +315,53 @@ fn parse(reader: impl BufRead, project: &Path, stem: &str) -> Option<Found> {
 }
 
 /// Whether a session's recorded directory is the workspace asked about.
+///
+/// The recorded directory is text another program wrote. On Windows `canonicalize` of a network
+/// path connects to its host, so one is not resolved: it matches only where it is the workspace's
+/// own text.
 fn same_place(cwd: &str, project: &Path) -> bool {
-    let cwd = Path::new(cwd);
-    cwd == project || cwd.canonicalize().is_ok_and(|resolved| resolved == project)
+    let recorded = Path::new(cwd);
+    recorded == project
+        || (!names_a_network_path(cwd)
+            && recorded
+                .canonicalize()
+                .is_ok_and(|resolved| resolved == project))
+}
+
+/// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which
+/// is a share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or a
+/// device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
+/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path, as `C:\work` is, and is not one.
+///
+/// It is judged from the text alone, on every host, so that a transcript is read alike wherever
+/// it is imported: a host that separates with `/` only reads `//x` as `/x`.
+fn names_a_network_path(named: &str) -> bool {
+    fn separator(c: char) -> bool {
+        c == '\\' || c == '/'
+    }
+    fn at_a_drive(text: &str) -> bool {
+        let mut chars = text.chars();
+        chars
+            .next()
+            .is_some_and(|letter| letter.is_ascii_alphabetic())
+            && chars.next() == Some(':')
+            && chars.next().is_none_or(separator)
+    }
+    if let Some(rest) = named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix(separator))
+    {
+        let verbatim_drive = rest
+            .strip_prefix('?')
+            .and_then(|tail| tail.strip_prefix(separator))
+            .is_some_and(at_a_drive);
+        return !verbatim_drive;
+    }
+    named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix("??"))
+        .and_then(|rest| rest.strip_prefix(separator))
+        .is_some_and(|tail| !at_a_drive(tail))
 }
 
 /// What the person typed, where an entry is that.
@@ -599,6 +643,60 @@ mod tests {
             parsed(&without, project).is_none(),
             "a session with no cwd was imported"
         );
+    }
+
+    /// Rejects a `same_place` that canonicalizes a recorded network path, which on Windows
+    /// connects to its host. Linux resolves `//dir/../name` to the workspace when it is
+    /// canonicalized, and `Path` equality does not see it as the workspace, so a transcript that
+    /// records it is imported only by an implementation that resolves the text.
+    #[test]
+    fn a_session_recorded_in_a_network_path_is_skipped_without_resolving_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let project = dir.path().canonicalize()?;
+        let name = project.file_name().ok_or("no name")?.to_string_lossy();
+        let doubled = format!("/{}/../{name}", project.display());
+        assert!(doubled.starts_with("//"), "{doubled}");
+        assert_ne!(Path::new(&doubled), project);
+        assert_eq!(
+            Path::new(&doubled).canonicalize().ok(),
+            Some(project.clone())
+        );
+
+        assert!(parsed(&transcript(&doubled), &project).is_none());
+        assert!(parsed(&transcript(&project.display().to_string()), &project).is_some());
+        Ok(())
+    }
+
+    /// Rejects a classifier that misses a share spelling or refuses a drive path.
+    #[test]
+    fn a_recorded_directory_is_a_network_path_when_it_starts_with_two_separators() {
+        for named in [
+            "//host/share/x",
+            r"\\host\share\x",
+            r"\/host/share",
+            r"/\host/share",
+            r"\\?\UNC\host\share",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share",
+            r"//?/UNC/host/share",
+            "//",
+        ] {
+            assert!(names_a_network_path(named), "{named}");
+        }
+        for named in [
+            "/work/a",
+            "/work//a",
+            r"C:\work\a",
+            "C:/work/a",
+            r"\work\a",
+            r"\\?\C:\work\a",
+            r"\??\C:\work\a",
+            "a",
+            "",
+        ] {
+            assert!(!names_a_network_path(named), "{named}");
+        }
     }
 
     #[test]

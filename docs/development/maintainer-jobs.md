@@ -125,6 +125,7 @@ baseline, together.
 | [`mutation-testing.yml`](../../.github/workflows/mutation-testing.yml) | Sundays | Read the report for `bravebot-core`. Each mutation no test noticed is a test to add. |
 | [`test-determinism.yml`](../../.github/workflows/test-determinism.yml) | Mondays | Read the report. Each test that failed on an unchanged tree is a flaky test to fix. |
 | [`fuzz.yml`](../../.github/workflows/fuzz.yml) | Wednesdays | Read each failed run. Its log and artifact hold the input that stopped the target. File it as [fuzzing.md](fuzzing.md#when-a-target-finds-something) says. |
+| [`verus-nightly.yml`](../../.github/workflows/verus-nightly.yml) | Every day | Nothing while it passes. A failure opens one issue, `Verus check fails on main`, and later failures comment on it. Fix the cause, see [verification.md](verification.md), and close the issue. |
 
 No scheduled run gates a pull request. A report nobody reads is the same as no report.
 
@@ -138,3 +139,7 @@ No scheduled run gates a pull request. A report nobody reads is the same as no r
 
 Beyond those, run `/triage-issues` so the `release-blocking` label is accurate, and run
 `/update-docs` so the site describes what ships. [releasing.md](releasing.md) has the rest.
+
+Verus does not run on a pull request or the merge queue, so check that the latest
+[Verus nightly](../../.github/workflows/verus-nightly.yml) run on `main` passed and that no
+`Verus check fails on main` issue is open. The `v*` tag runs Verus again in CI.

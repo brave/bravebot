@@ -107,6 +107,7 @@ pub fn filesystem_reason(reason: bravebot_sandbox::rules::Reason) -> &'static st
         Reason::HoldsCredentials => t!(sandbox_rule_holds_credentials),
         Reason::TooBroad => t!(sandbox_rule_too_broad),
         Reason::NamesAVariable => t!(sandbox_rule_names_a_variable),
+        Reason::NamesANetworkPath => t!(sandbox_rule_names_a_network_path),
         Reason::Overridden => t!(sandbox_rule_overridden),
     }
 }
@@ -193,6 +194,7 @@ fn problem(reason: Unreadable) -> &'static str {
         Unreadable::NoDomainNamed => t!(permission_rule_no_domain_named),
         Unreadable::NotAHost => t!(permission_rule_not_a_host),
         Unreadable::NotAToolRule => t!(permission_rule_not_a_tool_rule),
+        Unreadable::NotAnEventRule => t!(permission_rule_not_an_event_rule),
         Unreadable::NotASearchRule => t!(permission_rule_not_a_search_rule),
         Unreadable::NotAList => t!(permission_rule_not_a_list),
     }
@@ -593,6 +595,7 @@ mod tests {
             Reason::HoldsCredentials,
             Reason::TooBroad,
             Reason::NamesAVariable,
+            Reason::NamesANetworkPath,
             Reason::Overridden,
         ];
         for reason in all {
@@ -606,6 +609,7 @@ mod tests {
                 | Reason::HoldsCredentials
                 | Reason::TooBroad
                 | Reason::NamesAVariable
+                | Reason::NamesANetworkPath
                 | Reason::Overridden => {}
             }
         }
@@ -1079,6 +1083,7 @@ mod tests {
             Unreadable::NoDomainNamed,
             Unreadable::NotAHost,
             Unreadable::NotAToolRule,
+            Unreadable::NotAnEventRule,
             Unreadable::NotASearchRule,
             Unreadable::NotAList,
         ]

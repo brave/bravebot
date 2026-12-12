@@ -82,7 +82,8 @@
   overflow-y: auto;
 }
 
-.model-menu leo-option {
+.model-menu leo-option,
+.pick-account-model leo-option {
   all: unset;
   box-sizing: border-box;
   display: flex;
@@ -95,10 +96,13 @@
   transition: background-color var(--motion-fast);
 }
 .model-menu leo-option:hover,
-.model-menu leo-option.active { background: var(--leo-color-container-highlight); }
+.model-menu leo-option.active,
+.pick-account-model leo-option:hover { background: var(--leo-color-container-highlight); }
 .model-menu leo-option:active,
-.model-menu leo-option[data-current='true'] { background: var(--surface-selected); color: var(--ink-accent); }
-.model-menu leo-option[data-current='true'] .model-detail { color: var(--ink-accent); }
+.model-menu leo-option[data-current='true'],
+.pick-account-model leo-option[data-current='true'] { background: var(--surface-selected); color: var(--ink-accent); }
+.model-menu leo-option[data-current='true'] .model-detail,
+.pick-account-model leo-option[data-current='true'] .model-detail { color: var(--ink-accent); }
 .model-menu leo-option:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .model-menu leo-option[aria-disabled='true'] { cursor: default; color: var(--ink-disabled); background: none; }
 .model-menu leo-option[aria-disabled='true'] .model-check leo-icon { --leo-icon-color: var(--ink-disabled); }
@@ -131,9 +135,27 @@
   text-wrap: pretty;
 }
 
+/* The question about the accounts' models: its warnings on the list's left edge, then the rows in
+   one bordered box with a hairline between rows, as the Accounts list is. Only the box scrolls. */
+.pick-account-model .model-status { margin: 0 0 var(--leo-spacing-m); }
+.pick-account-model-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(320px, 45vh);
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+}
+.pick-account-model-list:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.pick-account-model-list leo-option { flex: none; padding: var(--leo-spacing-m) var(--leo-spacing-l); border-radius: 0; }
+.pick-account-model-list leo-option + leo-option { border-top: 1px solid var(--border-hairline); }
+.pick-account-model-list leo-option:active { background: var(--surface-selected); }
+
 .model-skeleton { padding: 0 var(--leo-spacing-s) var(--leo-spacing-s); }
 
 @media (forced-colors: active) {
-  .model-rail, .model-list-column { border-color: CanvasText; }
-  .model-menu leo-option[data-current='true'] { outline: 1px solid Highlight; }
+  .model-rail, .model-list-column, .pick-account-model-list,
+  .pick-account-model-list leo-option + leo-option { border-color: CanvasText; }
+  .model-menu leo-option[data-current='true'],
+  .pick-account-model leo-option[data-current='true'] { outline: 1px solid Highlight; }
 }

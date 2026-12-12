@@ -3885,6 +3885,30 @@ where
     if let Some((_, cost)) = &mcp {
         account.add_unbudgeted_counted(cost.usage, cost.cache_misses);
     }
+    // Held events of a server the person named, or one a rule they wrote names with a fixed
+    // question, are read by a processor and the planner is told one sentence and a reference to a
+    // choice (SERVERS-29). A delegate reads none. A rule's read also needs somebody to be asked:
+    // not a bypassing run, an incognito session, or a front end with no way to put a question. The
+    // conditions are the run's own and nothing an event holds.
+    if let (None, Some(session)) = (&task.delegate, &task.mcp) {
+        let by_rule = task.permission_mode.get() != crate::PermissionMode::Bypass
+            && session.writes_state()
+            && confirmer.can_put_a_server_question().is_ok();
+        let mut chat = crate::processor::Chat::new(config, egress, task.account_session())
+            .spending(subscription.as_mut())
+            .on(turn_model.as_deref())
+            .stoppable_by(inputs.cancel);
+        crate::server_events::read_at_turn_start(
+            session,
+            policy,
+            &mut chat,
+            conversation,
+            reporter,
+            &mut account,
+            task.event_read.clone(),
+            by_rule,
+        );
+    }
     // Reported before the rounds begin, so a turn stopped or failed at the question, before any
     // round closes, still carries the wait in its record.
     let mut spent = Elapsed {

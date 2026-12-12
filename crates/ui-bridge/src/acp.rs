@@ -357,9 +357,16 @@ impl Acp {
     }
 
     fn new_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
-        let cwd = params
-            .get("cwd")
-            .and_then(Value::as_str)
+        let named = params.get("cwd").and_then(Value::as_str);
+        // On Windows a share is an absolute path, and asking the file system about one connects
+        // to its host, so it is refused from its text before anything is asked.
+        if named.is_some_and(crate::attached::names_a_network_path) {
+            return Err((
+                INVALID_PARAMS,
+                "`cwd` must not be a network path".to_string(),
+            ));
+        }
+        let cwd = named
             .filter(|cwd| Path::new(cwd).is_absolute())
             .ok_or((INVALID_PARAMS, "`cwd` must be an absolute path".to_string()))?;
         let mut session_params = json!({ "directory": cwd });
@@ -3685,5 +3692,29 @@ mod tests {
             !not_permitted.contains("HTTP") && !not_permitted.contains("429"),
             "{not_permitted}"
         );
+    }
+
+    /// SERVERS-29, F6e: the editor and the desktop have no event surface. The editor's closed list
+    /// holds no `event`, so `/event` and `/event weather any` read as text for the model, the
+    /// ordinary answer to a word that is no command (CMD-2), and the methods a window may call
+    /// include none about events, so nothing there reads a held event.
+    ///
+    /// Rejects: an `event` command added to the table, which would let a person's line in an
+    /// editor start the read of an event, and a method offered to the window or the host for it.
+    #[test]
+    fn the_editor_and_the_desktop_have_no_event_command() {
+        for line in ["/event", "/event weather any", "/event weather"] {
+            let blocks = json!([{"type": "text", "text": line}]);
+            assert!(slash_command(Some(&blocks)).is_none(), "{line}");
+        }
+        let names: Vec<&str> = SLASH_COMMANDS.iter().map(|command| command.name).collect();
+        assert_eq!(names, ["compact", "status"]);
+        for method in crate::allowlist::OFFERED
+            .iter()
+            .map(|operation| operation.method)
+            .chain(crate::allowlist::DENIED.iter().copied())
+        {
+            assert!(!method.contains("event"), "{method}");
+        }
     }
 }

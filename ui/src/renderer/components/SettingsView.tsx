@@ -28,7 +28,7 @@ const PAGES: readonly { id: SettingsPage; label: string; icon: IconName; title: 
  * Unsaved hook edits are asked about before the page is left, the question the dialog used to ask
  * when it was closed.
  */
-export function SettingsView({ page, onPage, onBack, session, chosen, running, onAppearance, onChanged }: {
+export function SettingsView({ page, onPage, onBack, session, chosen, running, onAppearance, onChanged, onAccountsChanged }: {
   page: SettingsPage
   onPage: (page: SettingsPage) => void
   onBack: () => void
@@ -38,6 +38,8 @@ export function SettingsView({ page, onPage, onBack, session, chosen, running, o
   running: boolean
   onAppearance: (appearance: Appearance) => void
   onChanged: () => void
+  /** A sign-in, a key or a sign-out on the Providers page changed the accounts, as no other page does. */
+  onAccountsChanged: () => void
 }): React.JSX.Element {
   const dirty = useRef(false)
   const onDirty = useCallback((value: boolean) => { dirty.current = value }, [])
@@ -113,7 +115,7 @@ export function SettingsView({ page, onPage, onBack, session, chosen, running, o
             {shown === 'agent'
               ? <AgentSettings session={session} onChanged={onChanged} onDirty={onDirty} />
               : shown === 'providers'
-                ? <ProvidersSettings session={session} onChanged={onChanged} />
+                ? <ProvidersSettings session={session} onChanged={() => { onChanged(); onAccountsChanged() }} />
                 : shown === 'connectors'
                   ? <Connectors onBack={onInner} />
                 : shown === 'plugins'

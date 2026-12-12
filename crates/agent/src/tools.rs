@@ -3894,6 +3894,16 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
                             egress,
                             confirmer,
                             reporter,
+                            // What decides whether a server's question may be put is the run that
+                            // made the call and never the server: a delegate's task came from a
+                            // planner, and bypass answers no request for information (SERVERS-28).
+                            match (tools.delegated, tools.permission_mode.get()) {
+                                (true, _) => crate::mcp::Caller::Delegate,
+                                (false, crate::PermissionMode::Bypass) => {
+                                    crate::mcp::Caller::Bypassing
+                                }
+                                (false, _) => crate::mcp::Caller::Turn,
+                            },
                             alias,
                             tool,
                             &sent,
@@ -11254,6 +11264,12 @@ fn request_path<S: Sink, C: Confirmer>(
                 "error: 'path' names one path and takes no pattern; nothing was asked.",
             );
         }
+        Err(RequestRefusal::NetworkPath) => {
+            return Produced::problem(
+                "refused: 'path' names a share on another machine or a device, which cannot be \
+                 lent to a program; nothing was asked. Name a path on this machine.",
+            );
+        }
         Err(refusal) => {
             // Said, because a refusal that names nothing leaves the planner asking for the
             // directory above, then the file, then trying another tool. Only what is true of the
@@ -11840,19 +11856,15 @@ const REFUSED_SOURCE_ADVICE: &str = "Do not retry, and do not look for another w
 /// The caller words the refusal around the name it holds: at the plan it names the source, and at
 /// the open the error already does (LABEL-3, TOOL-4).
 fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static str> {
-    use bravebot_sandbox::rules::{
-        Reason, RequestRefusal, denies, judged_request, names_a_wildcard,
-    };
+    use bravebot_sandbox::rules::{List, names_a_wildcard};
     const OUTSIDE: &str =
         "is outside the workspace, and permissions.readsStayInWorkspace keeps reads inside it";
-    const DENIED: &str =
-        "is covered by the user's own sandbox deny list, which no command line reads";
-    const CREDENTIALS: &str =
-        "is at or inside a place that holds credentials, which no command line reads";
     const BROAD: &str = "is a place no command line reads: a filesystem root, the home directory \
          or a directory above it, or a path holding a wildcard";
     const UNPLACED: &str = "cannot be followed to where it lands (a link that loops, or a \
          directory that cannot be searched), so no command line reads it";
+    const OTHER_NAMES: &str = "is a file with other names that cannot all be found, so it \
+         cannot be shown that none of them is a place no command line reads";
     let Some(resolved) = crate::workspace::destination(path) else {
         return Some(UNPLACED);
     };
@@ -11873,19 +11885,68 @@ fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static 
     }
     // The person's `denyRead` against the whole landing, where an entry that names a path not on
     // disk keeps its spelling beneath the part that is, so it covers a source made later.
-    if denies(
-        &person,
-        &bravebot_sandbox::rules::resolved(&resolved),
-        false,
-    ) {
+    if let Some(reason) = by_the_rules(tools, &person, &resolved) {
+        return Some(reason);
+    }
+    // A hard link is the file under a name no rule is about, and the landing of a link is the
+    // link. The file is judged under each other name it has, found from the file system alone
+    // (link count, device and inode), and refused where a name cannot be found and a rule could
+    // be about it (CMDLINE-5). No byte of the file is read.
+    let names = tools.workspace.names_of_a_linked_file(&resolved);
+    for name in &names.found {
+        if *name != resolved
+            && let Some(reason) = by_the_rules(tools, &person, name)
+        {
+            return Some(reason);
+        }
+    }
+    if !names.all_found && (tools.profile.is_some() || person.count(List::DenyRead) > 0) {
+        return Some(OTHER_NAMES);
+    }
+    // A second absolute path to the working directory or an open directory (a firmlink, a bind
+    // mount) spells the file in a way no entry about the first path matches, and the landing of
+    // the second path is itself. The file is judged under its spelling beneath each open
+    // directory that is the same directory, found from device and inode alone (CMDLINE-5).
+    let (second_paths, all_second_paths) = tools.workspace.second_paths_of_a_landing(&resolved);
+    for name in &second_paths {
+        if let Some(reason) = by_the_rules(tools, &person, name) {
+            return Some(reason);
+        }
+    }
+    if !all_second_paths && (tools.profile.is_some() || person.count(List::DenyRead) > 0) {
+        return Some(OTHER_NAMES);
+    }
+    None
+}
+
+/// Why a path is refused as a `<` source by the person's `denyRead` and by the judgement of a
+/// granted request, or `None` where neither refuses it. The path is where a source lands, or
+/// another name of the file it lands on (see [`refused_source`]).
+fn by_the_rules(
+    tools: &Tools<'_>,
+    person: &bravebot_sandbox::rules::Rules,
+    resolved: &std::path::Path,
+) -> Option<&'static str> {
+    use bravebot_sandbox::rules::{Reason, RequestRefusal, denies, judged_request};
+    const DENIED: &str =
+        "is covered by the user's own sandbox deny list, which no command line reads";
+    const CREDENTIALS: &str =
+        "is at or inside a place that holds credentials, which no command line reads";
+    const BROAD: &str = "is a place no command line reads: a filesystem root, the home directory \
+         or a directory above it, or a path holding a wildcard";
+    const UNPLACED: &str = "cannot be followed to where it lands (a link that loops, or a \
+         directory that cannot be searched), so no command line reads it";
+    const NETWORK: &str =
+        "names a share on another machine or a device, which no command line reads";
+    if denies(person, &bravebot_sandbox::rules::resolved(resolved), false) {
         return Some(DENIED);
     }
     match judged_request(
-        &resolved,
+        resolved,
         false,
         tools.profile,
         tools.workspace.state_directory(),
-        &person,
+        person,
     ) {
         // Nothing is at the path yet, and no refusal of its name applies. Judged again when it is
         // opened, by then as the file it is.
@@ -11904,6 +11965,8 @@ fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static 
         // A plan's path is absolute, and the landing is: not reached, and a path that is not as it
         // was a moment ago is not one to open.
         Err(RequestRefusal::NotAbsolute) => Some(UNPLACED),
+        // A share or a device: refused from its text, as a request for the path is.
+        Err(RequestRefusal::NetworkPath) => Some(NETWORK),
         // Refusals of a request to write, and of a list's entry, which a read of a path does not
         // meet. Named so that a new one is a compile error here, and refused until it is read.
         Err(
@@ -11915,6 +11978,7 @@ fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static 
                 | Reason::HoldsCredentials
                 | Reason::TooBroad
                 | Reason::NamesAVariable
+                | Reason::NamesANetworkPath
                 | Reason::Overridden,
             ),
         ) => Some(BROAD),
@@ -14820,6 +14884,7 @@ fn call_server_tool<S: Sink, C: Confirmer, R: Reporter>(
     egress: &bravebot_net::Egress,
     confirmer: &mut C,
     reporter: &mut R,
+    caller: crate::mcp::Caller,
     alias: &str,
     tool: &str,
     arguments: &Value,
@@ -14832,6 +14897,7 @@ fn call_server_tool<S: Sink, C: Confirmer, R: Reporter>(
         egress,
         confirmer,
         reporter,
+        caller,
         alias,
         tool,
         arguments,

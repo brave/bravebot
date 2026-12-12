@@ -1422,6 +1422,9 @@ pub struct Config {
     ///
     /// `None` offers no `image_generate` tool.
     pub image_model: Option<String>,
+    /// Whether the settings in force let `image_generate` ask for an animated GIF, from the
+    /// `imageGif` setting (IMAGEGEN-11). `false` offers no GIF controls.
+    pub image_gif: bool,
     /// The `imageModel` the file named with `--settings` states, where the settings loader admitted
     /// that file as a layer, as the file spelled it.
     ///
@@ -1852,6 +1855,7 @@ impl Config {
         }
         config.advisor_model = settings.advisor_model().map(str::to_string);
         config.image_model = settings.image_model().map(str::to_string);
+        config.image_gif = settings.image_gif();
         config.named_image_model = settings.named_image_model().map(str::to_string);
         config.defer_mcp_tools_above = settings.defer_mcp_tools_above();
         config.max_running_delegates = settings.max_running_delegates();
@@ -2006,6 +2010,7 @@ impl Config {
             default_model,
             advisor_model: None,
             image_model: None,
+            image_gif: false,
             named_image_model: None,
             defer_mcp_tools_above: None,
             max_running_delegates: None,

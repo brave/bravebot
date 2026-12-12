@@ -2936,6 +2936,48 @@ mod tests {
         }
     }
 
+    /// SANDBOX-30. The regression it rejects: the scheduler's directory names judged only by
+    /// whether they lie inside a directory a stage may write, so a `SYSTEMD_UNIT_PATH` entry that
+    /// holds one is kept and `systemctl` reads the unit a stage wrote below it, and a generic
+    /// directory name is kept for `crontab` for the same reason. The directory beside the row is the
+    /// control.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_that_holds_a_directory_a_stage_may_write_is_removed_from_a_scheduler_start() {
+        // The system temporary directory is one a stage is granted, so the directories are under
+        // the checkout's `target`.
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+        std::fs::create_dir_all(&target).expect("target");
+        let root = tempfile::tempdir_in(&target).expect("a directory");
+        let stage = root.path().join("holder").join("stage");
+        let beside = root.path().join("beside");
+        for directory in [&stage, &beside] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        let stage = stage.canonicalize().expect("a path");
+        let beside = beside.canonicalize().expect("a path");
+        let holder = stage.parent().expect("the holder").to_path_buf();
+        let holding = std::env::join_paths([&beside, &holder]).expect("a path");
+
+        let systemctl = |name: &str, value: &std::ffi::OsStr| {
+            removed_by("/usr/bin/systemctl", name, value, &stage)
+        };
+        assert!(systemctl("SYSTEMD_UNIT_PATH", holder.as_os_str()));
+        assert!(systemctl("SYSTEMD_UNIT_PATH", &holding));
+        assert!(!systemctl("SYSTEMD_UNIT_PATH", beside.as_os_str()));
+        for program in ["/usr/bin/systemctl", "/usr/bin/crontab"] {
+            assert!(
+                removed_by(program, "LD_LIBRARY_PATH", holder.as_os_str(), &stage),
+                "{program}: LD_LIBRARY_PATH holding a row"
+            );
+            assert!(
+                !removed_by(program, "LD_LIBRARY_PATH", beside.as_os_str(), &stage),
+                "{program}: LD_LIBRARY_PATH beside the row"
+            );
+        }
+    }
+
     /// SANDBOX-30, run on Linux (systemd 257): with `XDG_RUNTIME_DIR` unset, `systemctl --user`
     /// connects to the address in `DBUS_SESSION_BUS_ADDRESS`, and sd-bus runs the program a
     /// `unixexec:` address names. The control starts the real `systemctl` with the address and must

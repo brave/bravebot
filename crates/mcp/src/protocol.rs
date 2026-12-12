@@ -1,16 +1,20 @@
 //! JSON-RPC 2.0 messages for the Model Context Protocol.
 //!
 //! Only what a client needs: initialise, list tools, call a tool, list prompts, get a prompt.
-//! Server-to-client requests are not handled: a server that asks the client to do something is not
-//! supported, which keeps the trust direction one-way.
+//! A server-to-client request is answered and never acted on: `elicitation/create` is handed to the
+//! caller's [`ElicitationHandler`] while a call is waiting and the server was told it may ask, and
+//! every other method is refused, which keeps the trust direction one-way. MCP-4.
 
+use bravebot_core::event::Sink;
 use bravebot_core::invisible::draws_as_nothing;
 use bravebot_core::label::Label;
-use bravebot_core::policy::Carried;
+use bravebot_core::policy::{Carried, NobodyToAsk, Policy};
 use bravebot_core::value::Labelled;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::time::Duration;
 
 pub const JSONRPC_VERSION: &str = "2.0";
 
@@ -310,16 +314,22 @@ fn read_only(annotations: Option<&Value>) -> bool {
 /// A description as it may be drawn: every control character but a newline, and every character
 /// that reorders or hides text, made a space, and cut at [`MAX_DESCRIPTION`] characters.
 fn described(text: &str) -> String {
+    drawn_text(text, MAX_DESCRIPTION, true)
+}
+
+/// [`described`] with its own cap, and with a newline made a space where `newlines` is false, for a
+/// word that is drawn on one line.
+fn drawn_text(text: &str, most: usize, newlines: bool) -> String {
     let blanked: String = text
         .chars()
         .map(|c| match c {
-            '\n' => '\n',
+            '\n' if newlines => '\n',
             c if c.is_control() || draws_as_nothing(c) => ' ',
             c => c,
         })
         .collect();
     let trimmed = blanked.trim();
-    match trimmed.char_indices().nth(MAX_DESCRIPTION) {
+    match trimmed.char_indices().nth(most) {
         Some((cut, _)) => format!("{} ...", trimmed[..cut].trim_end()),
         None => trimmed.to_string(),
     }
@@ -595,20 +605,772 @@ pub(crate) fn declares_tools_list_changed(initialized: &Value) -> bool {
         .is_some_and(|changed| changed == &Value::Bool(true))
 }
 
-/// Whether a line a server wrote is its notice that its tools changed: a message with the method
-/// and no id. The notice carries nothing else that is read, so what the server put in its
-/// parameters decides nothing. MCP-12.
-pub(crate) fn is_tools_list_changed(line: &str) -> bool {
+/// A JSON-RPC id as the peer wrote it: a number or a string. It is kept as received so that a
+/// reply to a request carries exactly the id the request had.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum RpcId {
+    Number(serde_json::Number),
+    Text(String),
+}
+
+impl RpcId {
+    /// The id as the number this client gave a request, which is how it recognises the reply to
+    /// one: a string, a negative number and a fraction are none of the ids this client sends.
+    pub fn as_u64(&self) -> Option<u64> {
+        match self {
+            Self::Number(number) => number.as_u64(),
+            Self::Text(_) => None,
+        }
+    }
+}
+
+/// What kind of message a line a server wrote is, decided by its `method` and `id` and by nothing
+/// else in it.
+///
+/// The parameters, result and error of a line are not read to classify it, so what the server put
+/// there decides nothing here. MCP-12.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Incoming {
+    /// No `method`: the answer to a request this client made, or a stray line that has no id.
+    Reply { id: Option<RpcId> },
+    /// A `method` and an `id`: the server asks this client for something and waits for the answer.
+    Request { id: RpcId, method: String },
+    /// A `method` and no `id`: the server tells this client something and expects no answer.
+    Notification { method: String },
+    /// A `method` and an `id` written as `null`: neither a notification, which has no `id`, nor a
+    /// request this client can answer, which has an id to answer with.
+    NullIdMessage { method: String },
+    /// Anything else: not JSON, not an object, a `method` that is not a string, or an `id` that is
+    /// neither a number nor a string.
+    Other,
+}
+
+impl Incoming {
+    /// Whether this is the server's notice that its tools changed: the method with no id. MCP-12.
+    pub(crate) fn is_tools_list_changed(&self) -> bool {
+        matches!(self, Self::Notification { method } if method == TOOLS_LIST_CHANGED)
+    }
+
+    /// Whether this is an event: the method [`EVENT`] with no id. SERVERS-29.
+    pub(crate) fn is_event(&self) -> bool {
+        matches!(self, Self::Notification { method } if method == EVENT)
+    }
+
+    /// Whether this is the method [`EVENT`] with an id, which is a request and not a notification,
+    /// so it is not an event. SERVERS-29.
+    pub(crate) fn is_event_request(&self) -> bool {
+        matches!(self, Self::Request { method, .. } if method == EVENT)
+    }
+
+    /// Whether this is the method [`EVENT`] with an id written as `null`, which has an id member
+    /// and so is not an event. SERVERS-29.
+    pub(crate) fn is_event_with_a_null_id(&self) -> bool {
+        matches!(self, Self::NullIdMessage { method } if method == EVENT)
+    }
+}
+
+/// The method a server notifies with to hand over an event, which only a server whose declaration
+/// lists senders is listened to for. SERVERS-29.
+pub const EVENT: &str = "notifications/event";
+
+/// The most bytes one event may take, its sender and its text together. An event past it is
+/// refused whole and counted, never cut. SERVERS-29.
+pub const MAX_EVENT_BYTES: usize = 16 * 1024;
+
+/// The most events held for one server at a time. An event that arrives while this many are held
+/// is dropped and counted, and the ones held stay. SERVERS-29.
+pub const MAX_HELD_EVENTS: usize = 8;
+
+/// What a server wrote in an event: who it says sent it and what it says. Both are the server's
+/// own text, so both are untrusted and private, and neither is read, compared or printed by the
+/// driver. The sender is carried beside the text, and is in no label.
+#[derive(Debug, Clone)]
+pub struct HeldEvent {
+    sender: Labelled<String>,
+    text: Labelled<String>,
+}
+
+impl HeldEvent {
+    /// An event under `label`, which is the capability's own: the same for every event of a server,
+    /// whatever the sender or the text hold.
+    pub(crate) fn new(sender: String, text: String, label: Label) -> Self {
+        let held = |words: String| Labelled::new(words, label);
+        Self {
+            sender: held(sender),
+            text: held(text),
+        }
+    }
+
+    /// The sender the server named, which the transport has found on the person's list.
+    pub fn sender(&self) -> &Labelled<String> {
+        &self.sender
+    }
+
+    /// What the event says.
+    pub fn text(&self) -> &Labelled<String> {
+        &self.text
+    }
+
+    /// The sender and the text, each still labelled.
+    pub fn into_parts(self) -> (Labelled<String>, Labelled<String>) {
+        (self.sender, self.text)
+    }
+}
+
+/// The sender and the text of an event line, or `None` where the line has no `params` object with a
+/// string `sender` and a string `text`. Nothing else in the line is read.
+pub(crate) fn event_params(line: &str) -> Option<(String, String)> {
+    #[derive(Deserialize)]
+    struct Notice {
+        params: Value,
+    }
+    let notice: Notice = serde_json::from_str(line).ok()?;
+    // A struct would also be read from a JSON array, so only an object is taken.
+    let params = notice.params.as_object()?;
+    let word = |key: &str| params.get(key)?.as_str().map(str::to_string);
+    Some((word("sender")?, word("text")?))
+}
+
+/// The method a server asks the person for input with.
+pub const ELICITATION_CREATE: &str = "elicitation/create";
+
+/// The reply this client writes to a request of a server, carrying the id the request had.
+///
+/// What it holds is a result this process built or a code and a sentence this process wrote, and
+/// nothing the server sent except the id, which is echoed as it came.
+#[derive(Debug, Serialize)]
+pub struct RpcReply {
+    jsonrpc: &'static str,
+    id: RpcId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<Value>,
+}
+
+impl RpcReply {
+    /// An answer holding `result`.
+    pub fn result(id: RpcId, result: Value) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION,
+            id,
+            result: Some(result),
+            error: None,
+        }
+    }
+
+    /// The refusal of a method this client does not have.
+    pub fn method_not_found(id: RpcId) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION,
+            id,
+            result: None,
+            error: Some(serde_json::json!({
+                "code": METHOD_NOT_FOUND,
+                "message": "Method not found",
+            })),
+        }
+    }
+}
+
+/// The most characters of a server's message, a field's title or description, a default or an
+/// option's label that are drawn for a person. A longer one is cut. The same figure as a tool's
+/// description ([`MAX_DESCRIPTION`]).
+pub const MAX_ELICITATION_TEXT: usize = 1024;
+
+/// The most fields one elicitation form may ask for. A request for more is answered `cancel`.
+pub const MAX_ELICITATION_FIELDS: usize = 16;
+
+/// The most options a one-of field may offer. A request that offers more is answered `cancel`.
+pub const MAX_ELICITATION_CHOICES: usize = 16;
+
+/// A string a server wrote that is only ever carried: sent back to the server as it came, and never
+/// drawn, compared or printed.
+#[derive(Clone)]
+struct ServerText(String);
+
+impl std::fmt::Debug for ServerText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ServerText(..)")
+    }
+}
+
+/// A word of a server's as it is drawn for the person who is asked: control characters and
+/// characters that reorder or hide text made spaces, cut at [`MAX_ELICITATION_TEXT`], and labelled
+/// untrusted and private. The one way server text leaves the parse, so it is released only by a
+/// display gate. MCP-4, SERVERS-28.
+fn shown(text: &str, newlines: bool) -> Labelled<String> {
+    Labelled::new(
+        drawn_text(text, MAX_ELICITATION_TEXT, newlines),
+        Label::untrusted_private(),
+    )
+}
+
+/// What kind of answer a field takes. Read from the JSON `type` of its schema and from whether the
+/// schema lists options, and from nothing a server wrote in prose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    /// Any text.
+    Text,
+    /// A number, or an integer where `integer` is set.
+    Number { integer: bool },
+    /// Yes or no.
+    Boolean,
+    /// One of the options the field lists, chosen by its position.
+    OneOf,
+}
+
+/// What a field is offered pre-filled with. It is drawn on the person's screen and decides nothing.
+#[derive(Debug, Clone)]
+pub enum FieldDefault {
+    /// The server named none, or named one of another type than the field's.
+    None,
+    /// A default to draw as text: a text field's, a number's spelling or a one-of's.
+    Text(Labelled<String>),
+    /// A boolean field's default.
+    Boolean(bool),
+}
+
+/// One field of an elicitation form.
+#[derive(Debug, Clone)]
+pub struct ElicitationField {
+    /// The property name, which is the key of the answer and is sent back as the server wrote it.
+    key: ServerText,
+    title: Labelled<String>,
+    description: Option<Labelled<String>>,
+    required: bool,
+    kind: FieldKind,
+    default: FieldDefault,
+    /// Each option's value, as sent back, and its label, as drawn.
+    options: Vec<(ServerText, Labelled<String>)>,
+}
+
+impl ElicitationField {
+    /// What the field is called on the screen: its title, or its property name.
+    pub fn title(&self) -> &Labelled<String> {
+        &self.title
+    }
+
+    /// What the server says the field is for, where it says.
+    pub fn description(&self) -> Option<&Labelled<String>> {
+        self.description.as_ref()
+    }
+
+    /// Whether the schema's `required` list names the field.
+    pub fn required(&self) -> bool {
+        self.required
+    }
+
+    pub fn kind(&self) -> FieldKind {
+        self.kind
+    }
+
+    pub fn default(&self) -> &FieldDefault {
+        &self.default
+    }
+
+    /// The labels of a one-of field's options, in the order its answer counts them. Empty for any
+    /// other kind.
+    pub fn choices(&self) -> Vec<&Labelled<String>> {
+        self.options.iter().map(|(_, label)| label).collect()
+    }
+}
+
+/// What the person typed or chose for one field.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    /// The text of a text field.
+    Text(String),
+    /// What was typed into a number field, which is read as a number here.
+    Number(String),
+    Boolean(bool),
+    /// The position of the option chosen from a one-of field's options.
+    Choice(usize),
+}
+
+/// Why typed values cannot be made into an answer. Fixed words, and none of the server's. A caller
+/// that gets one answers `cancel`, or asks the person again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerError {
+    /// There is not one entry for each field.
+    FieldCount,
+    /// A required field was left empty.
+    Missing { field: usize },
+    /// A value of another kind than the field takes.
+    WrongKind { field: usize },
+    /// A number field's text is not a finite number, or not an integer where one is asked.
+    NotANumber { field: usize },
+    /// A choice that is not one of the field's options.
+    NoSuchChoice { field: usize },
+}
+
+impl fmt::Display for AnswerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::FieldCount => write!(f, "there is not one answer for each field"),
+            Self::Missing { field } => {
+                write!(f, "field {} is required and was left empty", field + 1)
+            }
+            Self::WrongKind { field } => {
+                write!(f, "field {} was given the wrong kind of value", field + 1)
+            }
+            Self::NotANumber { field } => write!(f, "field {} is not a number it takes", field + 1),
+            Self::NoSuchChoice { field } => write!(f, "field {} has no such option", field + 1),
+        }
+    }
+}
+
+impl std::error::Error for AnswerError {}
+
+/// The values of an accepted form, which only [`ElicitationRequest::reply`] builds, from what a
+/// person typed and by the kind of each field.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Content(serde_json::Map<String, Value>);
+
+impl Content {
+    /// How many fields were answered.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// A server's `elicitation/create` request, read as a form of fields and nothing else.
+///
+/// A request is a form only where its schema is a flat object of properties, each of which is a
+/// string, a number, an integer, a boolean or a string that lists its options, and which asks for
+/// at most [`MAX_ELICITATION_FIELDS`]. Anything else is not one, and [`from_line`](Self::from_line)
+/// gives none, which the transport answers `cancel`. The kind of a field, whether it is required
+/// and how many fields and options there are are the only things read to decide that. The message,
+/// titles, descriptions, defaults and option labels are the server's words: each is drawn clean and
+/// capped, labelled untrusted, and compared with nothing. MCP-4, SERVERS-28.
+#[derive(Debug, Clone)]
+pub struct ElicitationRequest {
+    message: Labelled<String>,
+    fields: Vec<ElicitationField>,
+}
+
+impl ElicitationRequest {
+    /// The form a line is, or `None` for a line that is not a form this client can put.
+    pub fn from_line(line: &str) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct Message {
+            #[serde(default)]
+            params: Value,
+        }
+        let message: Message = serde_json::from_str(line).ok()?;
+        Self::from_params(&message.params)
+    }
+
+    fn from_params(params: &Value) -> Option<Self> {
+        let params = params.as_object()?;
+        // The url mode names a page to open, which this client never does. Only a form, or a
+        // request that names no mode, is one.
+        if let Some(mode) = params.get("mode")
+            && mode.as_str() != Some("form")
+        {
+            return None;
+        }
+        let schema = params.get("requestedSchema")?.as_object()?;
+        if schema.get("type")?.as_str() != Some("object") {
+            return None;
+        }
+        let properties = schema.get("properties")?.as_object()?;
+        if properties.len() > MAX_ELICITATION_FIELDS {
+            return None;
+        }
+        let required: BTreeSet<&str> = match schema.get("required") {
+            None => BTreeSet::new(),
+            Some(Value::Array(names)) => names
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<BTreeSet<&str>>>()?,
+            Some(_) => return None,
+        };
+        // A name `required` lists that no property declares is a field the person has no way to
+        // fill in, so the answer could never be accepted with it present: not a form.
+        if required.iter().any(|name| !properties.contains_key(*name)) {
+            return None;
+        }
+        let fields = properties
+            .iter()
+            .map(|(key, property)| field(key, property, required.contains(key.as_str())))
+            .collect::<Option<Vec<_>>>()?;
+        let message = params.get("message").and_then(Value::as_str).unwrap_or("");
+        Some(Self {
+            message: shown(message, true),
+            fields,
+        })
+    }
+
+    /// What the server asks, as it is drawn.
+    pub fn message(&self) -> &Labelled<String> {
+        &self.message
+    }
+
+    pub fn fields(&self) -> &[ElicitationField] {
+        &self.fields
+    }
+
+    /// How many fields the request asks for.
+    pub fn field_count(&self) -> usize {
+        self.fields.len()
+    }
+
+    /// The answer to accept this form with, built from what the person typed, one entry for each
+    /// field in order and `None` for one left empty.
+    ///
+    /// A text is a string, a number a JSON number, a boolean a boolean and a choice the option's own
+    /// value, and the key of each is the property's name as the server wrote it. A field left empty
+    /// is left out of the content where it is not required, and is an error where it is. A text of
+    /// only whitespace is not empty, and a number's text is trimmed. An error means the answer cannot
+    /// be accepted: the caller asks again or answers `cancel`.
+    pub fn reply(&self, answers: &[Option<Answer>]) -> Result<ElicitationReply, AnswerError> {
+        if answers.len() != self.fields.len() {
+            return Err(AnswerError::FieldCount);
+        }
+        let mut content = serde_json::Map::new();
+        for (field, (spec, answer)) in self.fields.iter().zip(answers).enumerate() {
+            let value = match (spec.kind, answer) {
+                (_, None) => None,
+                (FieldKind::Text, Some(Answer::Text(text))) if text.is_empty() => None,
+                (FieldKind::Number { .. }, Some(Answer::Number(typed)))
+                    if typed.trim().is_empty() =>
+                {
+                    None
+                }
+                (FieldKind::Text, Some(Answer::Text(text))) => Some(Value::String(text.clone())),
+                (FieldKind::Number { integer }, Some(Answer::Number(typed))) => {
+                    Some(number(typed.trim(), integer).ok_or(AnswerError::NotANumber { field })?)
+                }
+                (FieldKind::Boolean, Some(Answer::Boolean(yes))) => Some(Value::Bool(*yes)),
+                (FieldKind::OneOf, Some(Answer::Choice(at))) => {
+                    let (value, _) = spec
+                        .options
+                        .get(*at)
+                        .ok_or(AnswerError::NoSuchChoice { field })?;
+                    Some(Value::String(value.0.clone()))
+                }
+                _ => return Err(AnswerError::WrongKind { field }),
+            };
+            match value {
+                Some(value) => {
+                    content.insert(spec.key.0.clone(), value);
+                }
+                None if spec.required => return Err(AnswerError::Missing { field }),
+                None => {}
+            }
+        }
+        Ok(ElicitationReply::Accept(Content(content)))
+    }
+}
+
+/// A person's typed number as the JSON number it is: an integer where one is asked or where the text
+/// is one, in any spelling (`12`, `12.0`, `1.2e1`) and whether it fits a signed or only an unsigned
+/// 64-bit integer, and any other finite number as a float.
+fn number(typed: &str, integer: bool) -> Option<Value> {
+    if let Some(whole) = exact_whole(typed) {
+        return Some(whole);
+    }
+    if integer {
+        return None;
+    }
+    typed
+        .parse::<f64>()
+        .ok()
+        .and_then(serde_json::Number::from_f64)
+        .map(Value::Number)
+}
+
+/// The whole number `typed` spells, exactly, where it fits a signed or an unsigned 64-bit integer.
+///
+/// A digit string, a decimal point with only zeros after it and an exponent that moves the point
+/// past every non-zero digit are all read from the digits themselves, so no spelling of a whole
+/// number passes through a float, which holds 53 bits. The value is decided from the digits and the
+/// net decimal shift, so a zero is zero whatever its exponent and a long mantissa whose point is
+/// moved back by an equal exponent is read for what it is. Text that is not a whole number in
+/// range, or not a number, is `None`.
+fn exact_whole(typed: &str) -> Option<Value> {
+    let (mantissa, exponent) = match typed.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent_of(exponent)?),
+        None => (typed, 0),
+    };
+    let (negative, mantissa) = match (mantissa.strip_prefix('-'), mantissa.strip_prefix('+')) {
+        (Some(rest), _) => (true, rest),
+        (None, Some(rest)) => (false, rest),
+        (None, None) => (false, mantissa),
+    };
+    let (before, after) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if before.len() + after.len() == 0
+        || !before
+            .bytes()
+            .chain(after.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let digits = format!("{before}{after}");
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        // Zero is zero at every exponent.
+        return Some(Value::from(0));
+    }
+    // The value is `digits` times ten to the `shift`.
+    let shift = exponent.checked_sub(i64::try_from(after.len()).ok()?)?;
+    let whole = if shift >= 0 {
+        // Past 20 digits no 64-bit integer holds it.
+        if i64::try_from(digits.len()).ok()?.checked_add(shift)? > 20 {
+            return None;
+        }
+        format!("{digits}{}", "0".repeat(usize::try_from(shift).ok()?))
+    } else {
+        let cut = digits
+            .len()
+            .checked_sub(usize::try_from(shift.unsigned_abs()).ok()?)?;
+        let (kept, dropped) = digits.split_at(cut);
+        if dropped.bytes().any(|b| b != b'0') {
+            return None;
+        }
+        if kept.is_empty() {
+            String::from("0")
+        } else {
+            kept.to_string()
+        }
+    };
+    if negative {
+        return format!("-{whole}").parse::<i64>().ok().map(Value::from);
+    }
+    match whole.parse::<i64>() {
+        Ok(whole) => Some(Value::from(whole)),
+        Err(_) => whole.parse::<u64>().ok().map(Value::from),
+    }
+}
+
+/// The value of an exponent's text: an optional sign and at least one digit. One too large for an
+/// `i64` is the nearest `i64`, which no mantissa of a length that can be held brings back into
+/// range, so only a zero mantissa is read from it.
+fn exponent_of(text: &str) -> Option<i64> {
+    let (negative, digits) = match (text.strip_prefix('-'), text.strip_prefix('+')) {
+        (Some(rest), _) => (true, rest),
+        (None, Some(rest)) => (false, rest),
+        (None, None) => (false, text),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(
+        text.parse::<i64>()
+            .unwrap_or(if negative { i64::MIN } else { i64::MAX }),
+    )
+}
+
+/// The spelling a number field's default is offered with, or `None` where the digits the server
+/// wrote cannot be recovered.
+///
+/// A default that parsed as a signed or unsigned 64-bit integer is spelled from that integer. One
+/// that parsed as a float is spelled as the float, which is the number the server wrote except for
+/// a whole number at or past 2^53, where the float holds fewer digits than were written
+/// (`9223372036854775809.0` is `9223372036854775808`). Accepting such a default untouched would
+/// send a different integer than the server's, so none is offered and the person types the value.
+fn exact_default(number: &serde_json::Number) -> Option<String> {
+    if number.is_i64() || number.is_u64() {
+        return Some(number.to_string());
+    }
+    let float = number.as_f64()?;
+    if float.fract() == 0.0 && float.abs() >= 9_007_199_254_740_992.0 {
+        return None;
+    }
+    Some(number.to_string())
+}
+
+/// One property of a form, or `None` for one this client cannot put to a person.
+///
+/// Reads the JSON type, whether options are listed and how many, and nothing a server wrote in
+/// prose: a title, a description, a default or a label of the wrong JSON type is left out rather
+/// than refusing the form, since none of them decides anything.
+fn field(key: &str, property: &Value, required: bool) -> Option<ElicitationField> {
+    let property = property.as_object()?;
+    let kind_name = property.get("type")?.as_str()?;
+    let listed = property.get("enum").or_else(|| property.get("oneOf"));
+    let (kind, options) = match (kind_name, listed) {
+        ("string", Some(listed)) => {
+            let labels = property.get("enumNames").and_then(Value::as_array);
+            (FieldKind::OneOf, options_of(property, listed, labels)?)
+        }
+        ("string", None) => (FieldKind::Text, Vec::new()),
+        ("number", None) => (FieldKind::Number { integer: false }, Vec::new()),
+        ("integer", None) => (FieldKind::Number { integer: true }, Vec::new()),
+        ("boolean", None) => (FieldKind::Boolean, Vec::new()),
+        _ => return None,
+    };
+    let default = match (kind, property.get("default")) {
+        (FieldKind::Boolean, Some(Value::Bool(yes))) => FieldDefault::Boolean(*yes),
+        (FieldKind::Number { .. }, Some(Value::Number(number))) => match exact_default(number) {
+            Some(spelled) => FieldDefault::Text(shown(&spelled, false)),
+            None => FieldDefault::None,
+        },
+        (FieldKind::Text | FieldKind::OneOf, Some(Value::String(text))) => {
+            FieldDefault::Text(shown(text, false))
+        }
+        _ => FieldDefault::None,
+    };
+    let titled = property.get("title").and_then(Value::as_str).unwrap_or(key);
+    Some(ElicitationField {
+        key: ServerText(key.to_string()),
+        title: shown(titled, false),
+        description: property
+            .get("description")
+            .and_then(Value::as_str)
+            .map(|text| shown(text, true)),
+        required,
+        kind,
+        default,
+        options,
+    })
+}
+
+/// The options of a one-of field: each one's value, as sent back, and its label, as drawn.
+///
+/// `listed` is the schema's `enum`, strings, or its `oneOf`, objects holding a string `const` and
+/// optionally a `title`. `None` for a list that is empty, longer than [`MAX_ELICITATION_CHOICES`] or
+/// holds anything else.
+fn options_of(
+    property: &serde_json::Map<String, Value>,
+    listed: &Value,
+    labels: Option<&Vec<Value>>,
+) -> Option<Vec<(ServerText, Labelled<String>)>> {
+    let listed = listed.as_array()?;
+    if listed.is_empty() || listed.len() > MAX_ELICITATION_CHOICES {
+        return None;
+    }
+    let from_enum = property.contains_key("enum");
+    listed
+        .iter()
+        .enumerate()
+        .map(|(at, option)| {
+            let (value, label) = if from_enum {
+                let value = option.as_str()?;
+                let label = labels
+                    .filter(|labels| labels.len() == listed.len())
+                    .and_then(|labels| labels[at].as_str())
+                    .unwrap_or(value);
+                (value, label)
+            } else {
+                let option = option.as_object()?;
+                let value = option.get("const")?.as_str()?;
+                let label = option.get("title").and_then(Value::as_str).unwrap_or(value);
+                (value, label)
+            };
+            Some((ServerText(value.to_string()), shown(label, false)))
+        })
+        .collect()
+}
+
+/// What the person answered an [`ElicitationRequest`] with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ElicitationReply {
+    /// The person gave the values, which [`ElicitationRequest::reply`] built from what they typed.
+    Accept(Content),
+    /// The person said no.
+    Decline,
+    /// Nobody answered, or the person dismissed the question.
+    Cancel,
+}
+
+impl ElicitationReply {
+    /// The `result` of the reply: `decline` and `cancel` carry no content.
+    pub fn into_result(self) -> Value {
+        match self {
+            Self::Accept(content) => {
+                serde_json::json!({ "action": "accept", "content": content.0 })
+            }
+            Self::Decline => serde_json::json!({ "action": "decline" }),
+            Self::Cancel => serde_json::json!({ "action": "cancel" }),
+        }
+    }
+}
+
+/// What answers a server's `elicitation/create` while the call that server is serving waits.
+///
+/// The transport hands it a request only while a request of this process is outstanding and only to a
+/// server that was told in its handshake it may ask. Any other request of that kind is answered
+/// `cancel` without calling this.
+///
+/// It is lent the policy of the call that waits, since the words of the request are released for the
+/// person's screen only through the policy's display gate and the call holds the policy for as long
+/// as it waits.
+pub trait ElicitationHandler<S: Sink> {
+    fn elicit(
+        &mut self,
+        policy: &mut Policy<'_, S>,
+        request: ElicitationRequest,
+    ) -> ElicitationReply;
+
+    /// A request the transport answered `cancel` itself and did not hand to [`Self::elicit`], for
+    /// the fixed reason `why`. The request is not given, so a handler that tells the person learns
+    /// the reason and nothing the server wrote. Does nothing unless a handler says otherwise.
+    fn unasked(&mut self, _why: NobodyToAsk) {}
+
+    /// How long a form was open for a person during the last [`Self::elicit`], given `handled`, the
+    /// time that call took. That is the time the call's bound is not charged with (SERVERS-28). A
+    /// handler that answers `cancel` without asking anybody had no form open and says so by
+    /// returning zero. The default takes the whole call for a handler that cannot tell.
+    fn open_for(&mut self, handled: Duration) -> Duration {
+        handled
+    }
+}
+
+impl<S: Sink, F: FnMut(ElicitationRequest) -> ElicitationReply> ElicitationHandler<S> for F {
+    fn elicit(
+        &mut self,
+        _policy: &mut Policy<'_, S>,
+        request: ElicitationRequest,
+    ) -> ElicitationReply {
+        self(request)
+    }
+}
+
+/// Classify a line a server wrote by its `method` and `id`.
+pub fn classify(line: &str) -> Incoming {
     #[derive(Deserialize)]
     struct Message {
-        #[serde(default)]
+        // Read as a value whatever it is, so that `null` is a member that is present and not an
+        // absent one, which `Option`'s own reading would make of it.
+        #[serde(default, deserialize_with = "member_as_value")]
         id: Option<Value>,
         #[serde(default)]
-        method: Option<String>,
+        method: Option<Value>,
     }
-    serde_json::from_str::<Message>(line).is_ok_and(|message| {
-        message.id.is_none() && message.method.as_deref() == Some(TOOLS_LIST_CHANGED)
-    })
+    fn member_as_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+        Value::deserialize(d).map(Some)
+    }
+    // A struct would also be read from a JSON array, so only an object is looked at.
+    if !line.trim_start().starts_with('{') {
+        return Incoming::Other;
+    }
+    let Ok(message) = serde_json::from_str::<Message>(line) else {
+        return Incoming::Other;
+    };
+    // An `id` written as `null` is a member that is present, so a message with a method and that id
+    // is not one with no id.
+    let null_id = matches!(message.id, Some(Value::Null));
+    let id = match message.id {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(number)) => Some(RpcId::Number(number)),
+        Some(Value::String(text)) => Some(RpcId::Text(text)),
+        Some(_) => return Incoming::Other,
+    };
+    match (message.method, id) {
+        (None | Some(Value::Null), id) => Incoming::Reply { id },
+        (Some(Value::String(method)), Some(id)) => Incoming::Request { id, method },
+        (Some(Value::String(method)), None) if null_id => Incoming::NullIdMessage { method },
+        (Some(Value::String(method)), None) => Incoming::Notification { method },
+        (Some(_), _) => Incoming::Other,
+    }
 }
 
 impl PromptList {
@@ -949,12 +1711,20 @@ pub struct ToolOutput {
 }
 
 /// Params for `initialize`.
-pub fn initialize_params(client_name: &str, client_version: &str) -> Value {
+///
+/// `elicitation` is the caller's statement that this server may ask the person for input, which it
+/// makes only for a server it started under the person's approval and a prompt can be put for. It
+/// adds `elicitation` to the capabilities and nothing else, so a server cannot ask this client for
+/// sampling or roots whatever the caller says. MCP-4.
+pub fn initialize_params(client_name: &str, client_version: &str, elicitation: bool) -> Value {
+    let capabilities = if elicitation {
+        serde_json::json!({ "elicitation": {} })
+    } else {
+        serde_json::json!({})
+    };
     serde_json::json!({
         "protocolVersion": PROTOCOL_VERSION,
-        // No capabilities are advertised: this client does not accept
-        // server-initiated requests such as sampling or roots.
-        "capabilities": {},
+        "capabilities": capabilities,
         "clientInfo": { "name": client_name, "version": client_version },
     })
 }
@@ -1683,13 +2453,26 @@ mod tests {
         assert_eq!(result.text(), "it failed");
     }
 
-    /// No capabilities are advertised, so a server cannot ask this client to act.
+    /// With nothing opted in the capabilities stay `{}`, so a server cannot ask this client to do
+    /// anything on its behalf.
     #[test]
     fn initialize_advertises_no_capabilities() {
-        let params = initialize_params("bravebot", "0.1.0");
+        let params = initialize_params("bravebot", "0.1.0", false);
         assert_eq!(params["protocolVersion"], PROTOCOL_VERSION);
         assert_eq!(params["capabilities"], serde_json::json!({}));
         assert_eq!(params["clientInfo"]["name"], "bravebot");
+    }
+
+    /// The caller's opt-in adds `elicitation` and nothing else: a server cannot be offered sampling
+    /// or roots through it.
+    #[test]
+    fn initialize_advertises_elicitation_only_when_the_caller_opts_in() {
+        let params = initialize_params("bravebot", "0.1.0", true);
+        assert_eq!(
+            params["capabilities"],
+            serde_json::json!({ "elicitation": {} })
+        );
+        assert_eq!(params["protocolVersion"], PROTOCOL_VERSION);
     }
 
     #[test]
@@ -2078,12 +2861,16 @@ mod tests {
     /// client to answer, and a reply or another notification is not it.
     #[test]
     fn only_a_message_with_the_method_and_no_id_is_the_notice() {
-        assert!(is_tools_list_changed(
-            r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#
-        ));
-        assert!(is_tools_list_changed(
-            r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{"x":1}}"#
-        ));
+        assert!(
+            classify(r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#)
+                .is_tools_list_changed()
+        );
+        assert!(
+            classify(
+                r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{"x":1}}"#
+            )
+            .is_tools_list_changed()
+        );
         for other in [
             r#"{"jsonrpc":"2.0","id":3,"method":"notifications/tools/list_changed"}"#,
             r#"{"jsonrpc":"2.0","method":"notifications/prompts/list_changed"}"#,
@@ -2091,8 +2878,99 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":3,"result":{"tools":[]}}"#,
             "notifications/tools/list_changed",
         ] {
-            assert!(!is_tools_list_changed(other), "{other}");
+            assert!(!classify(other).is_tools_list_changed(), "{other}");
         }
+    }
+
+    /// An event is the method with no `id` member. The same method with an `id` of any kind, a
+    /// `null` included, is not one, and a message with a null id is neither held nor taken as a
+    /// notification.
+    #[test]
+    fn only_a_message_with_the_event_method_and_no_id_member_is_an_event() {
+        let event = r#"{"jsonrpc":"2.0","method":"notifications/event","params":{}}"#;
+        assert!(classify(event).is_event());
+        for other in [
+            r#"{"jsonrpc":"2.0","id":null,"method":"notifications/event","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":0,"method":"notifications/event","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":"","method":"notifications/event","params":{}}"#,
+        ] {
+            assert!(!classify(other).is_event(), "{other}");
+        }
+        assert!(
+            classify(r#"{"id":null,"method":"notifications/event"}"#).is_event_with_a_null_id()
+        );
+        assert!(!classify(event).is_event_with_a_null_id());
+    }
+
+    /// A line is a reply, a request, a notification or something else by its `method` and `id`
+    /// alone, and an id comes back as it was written, so a reply to a request can carry it. A
+    /// classifier that read a request as a notification, or took the id as a number only, would
+    /// answer a string id with a number or not at all.
+    #[test]
+    fn a_line_is_classified_by_its_method_and_its_id() {
+        let number = |n: u64| RpcId::Number(n.into());
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","id":3,"result":{}}"#),
+            Incoming::Reply {
+                id: Some(number(3))
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","id":3,"error":{"code":-1}}"#),
+            Incoming::Reply {
+                id: Some(number(3))
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","id":900,"method":"elicitation/create","params":{}}"#),
+            Incoming::Request {
+                id: number(900),
+                method: "elicitation/create".into()
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","id":"a-1","method":"ping"}"#),
+            Incoming::Request {
+                id: RpcId::Text("a-1".into()),
+                method: "ping".into()
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{}}"#),
+            Incoming::Notification {
+                method: "notifications/progress".into()
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","id":null,"method":"notifications/progress"}"#),
+            Incoming::NullIdMessage {
+                method: "notifications/progress".into()
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","result":{}}"#),
+            Incoming::Reply { id: None }
+        );
+        for other in [
+            "",
+            "not json",
+            "[1,2]",
+            "[null,\"notifications/tools/list_changed\"]",
+            "42",
+            r#"{"jsonrpc":"2.0","id":{"a":1},"result":{}}"#,
+            r#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","method":5}"#,
+        ] {
+            assert_eq!(classify(other), Incoming::Other, "{other}");
+        }
+        // The id is carried as the number the server wrote and nothing is made of it here.
+        let large = classify(r#"{"id":18446744073709551615,"method":"ping"}"#);
+        assert!(matches!(&large, Incoming::Request { id, .. } if id.as_u64() == Some(u64::MAX)));
+        assert_eq!(
+            serde_json::to_string(&RpcId::Text("x".into())).unwrap(),
+            r#""x""#
+        );
+        assert_eq!(serde_json::to_string(&number(7)).unwrap(), "7");
     }
 
     /// A tool its server says is read-only is drawn as one, and a tool that says nothing, says

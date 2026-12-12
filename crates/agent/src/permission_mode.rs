@@ -1261,6 +1261,20 @@ impl<C: Confirmer> Confirmer for Confining<'_, C> {
         self.inner.can_ask_about_a_hook()
     }
 
+    /// Never put in bypass, whatever the confirmer behind it draws: no mode answers a request for
+    /// information, and a yes to one would be the mode putting words into a server's call that
+    /// nobody typed (MODE-7, SERVERS-28). Every other mode leaves it to the confirmer behind.
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        match self.unasked.mode.get() {
+            PermissionMode::Bypass => Err(bravebot_core::policy::NobodyToAsk::Bypass),
+            PermissionMode::Ask
+            | PermissionMode::AcceptEdits
+            | PermissionMode::Plan
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => self.inner.can_put_a_server_question(),
+        }
+    }
+
     /// Always the person's. No mode answers whether a plugin's hook may fire, bypassing every check
     /// included, for the reason none answers the install prompt (PLUGIN-4, PLUGIN-7): the question
     /// has no mode in its request and [`Unasked`] holds no answer for it.

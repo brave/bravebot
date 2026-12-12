@@ -38,6 +38,8 @@ export interface Connector {
   directory?: string | null
   /** The declaration says every call is asked about and no answer to one is remembered. */
   asks_every_call?: boolean
+  /** The senders whose events the declaration lets the server leave waiting for a session. */
+  event_senders?: string[]
   digest?: string
   approved?: boolean
   requested: boolean

@@ -102,6 +102,11 @@ pub(crate) const REACH_COMMAND: &str = "/reach";
 /// session (SERVERS-19).
 pub(crate) const MCP_COMMAND: &str = "/mcp";
 
+/// The line that lists the servers that left events waiting, or has the oldest event of one read in
+/// the next turn for one of the fixed questions (SERVERS-29). Carried out by the driver from the
+/// words the person typed, and starts no turn itself.
+pub(crate) const EVENT_COMMAND: &str = bravebot_agent::server_events::COMMAND;
+
 /// The line that installs a plugin from a local path, lists the installed plugins, and removes,
 /// enables or disables one (PLUGIN-1). The words are written here and read from no file.
 pub(crate) const PLUGIN_COMMAND: &str = "/plugin";
@@ -939,6 +944,12 @@ pub fn commands() -> Vec<Command> {
             argument: "[action]",
             description: t!(command_mcp),
             mid_turn: MidTurn::RunsUnlessItStarts,
+        },
+        Command {
+            name: EVENT_COMMAND,
+            argument: "[<server> <question>]",
+            description: t!(command_event),
+            mid_turn: MidTurn::Waits,
         },
         Command {
             name: PLUGIN_COMMAND,
@@ -2445,6 +2456,7 @@ mod tests {
             (MCP_COMMAND, false, false, false, false, true),
             (WATCH_COMMAND, false, false, false, false, false),
             (PLUGIN_COMMAND, false, true, true, true, true),
+            (EVENT_COMMAND, false, true, true, true, true),
             (LOOP_COMMAND, false, true, true, true, true),
             (AFTER_COMMAND, false, false, true, false, false),
             (GOAL_COMMAND, false, true, true, true, true),

@@ -1009,6 +1009,7 @@ mod tests {
                 })
                 .collect(),
             closes_when_idle: false,
+            server: None,
         }
     }
 

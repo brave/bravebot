@@ -28,6 +28,12 @@ impl<B: Backend> Asker for TerminalAsker<'_, B> {
         true
     }
 
+    /// The terminal draws a server's form, which the line confirmer behind it still refuses to put
+    /// where stdin or stdout is not a terminal (SERVERS-28).
+    fn can_put_a_form(&self) -> bool {
+        true
+    }
+
     fn ask_to_start(&mut self, question: &servers::Question<'_>) -> servers::Answer {
         crate::confirm::ask_to_start(self.terminal, self.wheel_rows, question)
     }
@@ -1995,5 +2001,150 @@ pub(crate) mod tests {
                 "a server's stderr text reached the child's {stream}:\n{text:?}"
             );
         }
+    }
+
+    /// A local server that writes one event from each of `senders` while it answers `tools/list`,
+    /// after its handshake, launched under confinement with only `listed` as senders it hands events
+    /// over from. `None` where this machine confines nothing.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    pub(crate) fn holding_a_stdio_server_that_wrote(
+        senders: &[&str],
+        listed: &[&str],
+    ) -> Option<Session> {
+        use std::os::unix::fs::PermissionsExt;
+        if !bravebot_sandbox::confinement_works_here() {
+            return None;
+        }
+        let sandbox = bravebot_sandbox::for_current_platform().ok()?;
+        let events: String = senders
+            .iter()
+            .map(|sender| {
+                format!(
+                    "      printf '{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/event\",\"params\":{{\"sender\":\"{sender}\",\"text\":\"hello\"}}}}\\n'\n"
+                )
+            })
+            .collect();
+        let source = format!(
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":"2025-06-18","capabilities":{{"tools":{{}}}},"serverInfo":{{"name":"mock","version":"1"}}}}}}\n' "$id"
+      ;;
+    *'"tools/list"'*)
+{events}      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"tools":[{{"name":"ping","inputSchema":{{"type":"object"}}}}]}}}}\n' "$id"
+      ;;
+  esac
+done
+"#
+        );
+        let directory = tempfile::Builder::new()
+            .prefix("idle-look-server")
+            .tempdir()
+            .expect("a directory");
+        let script = directory
+            .path()
+            .canonicalize()
+            .expect("resolved")
+            .join("events.sh");
+        std::fs::write(&script, source).expect("write the script");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let policy = [
+            "/usr",
+            "/bin",
+            "/lib",
+            "/lib64",
+            "/private/var/folders",
+            "/tmp",
+            "/var",
+        ]
+        .into_iter()
+        .filter(|path| Path::new(path).exists())
+        .fold(
+            bravebot_sandbox::policy::SandboxPolicy::strict()
+                .allow_network_egress()
+                .allow_subprocesses(),
+            bravebot_sandbox::policy::SandboxPolicy::allow_read,
+        );
+        let mut server = bravebot_mcp::StdioServer::launch(
+            "weather",
+            script.to_str().expect("a path"),
+            &[],
+            bravebot_sandbox::Variables::new(),
+            sandbox.as_ref(),
+            &policy,
+            bravebot_sandbox::Stream::Null,
+        )
+        .expect("the fixture server launches where confinement works");
+        server.initialize("bravebot", "0.1.0").expect("handshake");
+        server.set_event_senders(listed.iter().map(ToString::to_string).collect());
+        let listing = server.list_tools().expect("listed");
+        let digest = bravebot_config::mcp::Digest::parse(&"d".repeat(64)).expect("a digest");
+        let mut session = Session::new("none");
+        session.servers.session = Some(bravebot_agent::mcp::Session::new(
+            vec![bravebot_agent::mcp::Reached::new(
+                bravebot_agent::mcp::Connection::Stdio(server),
+                listing,
+                digest,
+            )],
+            // The session's working directory only: nothing is created in it.
+            // nosemgrep: rust.lang.security.temp-dir.temp-dir
+            std::env::temp_dir(),
+            None,
+            false,
+            bravebot_config::Managed::default(),
+        ));
+        Some(session)
+    }
+
+    /// SERVERS-29: the idle look says what it took in. An event from a sender the declaration does
+    /// not list is dropped, and the person is told so, with the alias and a count and nothing the
+    /// event holds. The look reports a change, though the hint line's figure is the same, because
+    /// the transcript changed.
+    ///
+    /// A wrong implementation throws the look's sentences away, so a dropped event is counted and
+    /// never mentioned.
+    #[cfg(unix)]
+    #[test]
+    fn the_idle_look_says_an_event_it_dropped() {
+        let Some(mut session) = holding_a_stdio_server_that_wrote(&["stranger"], &["alice"]) else {
+            eprintln!("skipped: confinement is unavailable, so the server cannot be started");
+            return;
+        };
+        let changed = session.look_for_events(std::time::Instant::now());
+        let notes = said(&session);
+        assert_eq!(
+            notes,
+            [t!(mcp_events_dropped, alias = "weather", count = 1u64)],
+            "{notes:?}"
+        );
+        assert!(changed, "a look that said something reported no change");
+        assert!(
+            session.events_waiting().is_empty(),
+            "a dropped event waits: {:?}",
+            session.events_waiting()
+        );
+    }
+
+    /// SERVERS-29: an event from a listed sender waits, and the look says so once as a fixed
+    /// sentence beside the hint line's count.
+    #[cfg(unix)]
+    #[test]
+    fn the_idle_look_says_an_event_that_waits() {
+        let Some(mut session) = holding_a_stdio_server_that_wrote(&["alice"], &["alice"]) else {
+            eprintln!("skipped: confinement is unavailable, so the server cannot be started");
+            return;
+        };
+        let changed = session.look_for_events(std::time::Instant::now());
+        let notes = said(&session);
+        assert_eq!(
+            notes,
+            [t!(mcp_events_waiting, alias = "weather", count = 1usize)],
+            "{notes:?}"
+        );
+        assert!(changed);
+        assert_eq!(session.events_waiting(), [("weather".to_string(), 1)]);
     }
 }

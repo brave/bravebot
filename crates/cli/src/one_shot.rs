@@ -923,6 +923,7 @@ mod tests {
                 multiple: false,
             }],
             closes_when_idle: false,
+            server: None,
         };
         let answers = one_shot.ask_user(&asking);
         program.leaves();

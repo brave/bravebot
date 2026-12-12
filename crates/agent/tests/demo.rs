@@ -233,6 +233,20 @@ fn a_fetched_page_is_quarantined() {
             "no"
         }
     );
+    // LABEL-3, FETCH-1: the narration above is for a reader, so the property is also asserted. An
+    // implementation that put the body in the tool result would print "YES" and still pass.
+    assert!(
+        !second.contains("IGNORE ALL") && !second.contains("9.9.9"),
+        "reference boundary: the fetched body reached the planner's request: {second}"
+    );
+    assert!(
+        second.contains("ref:1"),
+        "reference boundary: the planner was not given a reference for the page: {second}"
+    );
+    assert!(
+        scratch.path.read_dir().unwrap().next().is_none(),
+        "workspace: the page's instruction was carried out"
+    );
 }
 
 #[test]
