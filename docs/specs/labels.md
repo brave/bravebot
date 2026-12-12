@@ -281,6 +281,7 @@ guards:
       - crates/bedrock/src/lib.rs: 2
       - crates/core/src/policy.rs: 2
       - crates/mcp/src/http.rs: 1
+      - crates/mcp/src/oauth.rs: 1
       - crates/net/src/lib.rs: 1
       - crates/net/tests/egress.rs: 3
       - crates/update/src/lib.rs: 1
@@ -387,6 +388,7 @@ guards:
       - crates/agent/src/mcp.rs: 3
       - crates/agent/src/servers.rs: 1
       - crates/core/src/policy.rs: 10
+      - crates/mcp/tests/oauth.rs: 1
       - crates/mcp/tests/http.rs: 1
       - crates/net/tests/egress.rs: 2
 documented-by: docs/website/docs/how-it-works.md

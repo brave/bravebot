@@ -22,6 +22,7 @@ mod invocation;
 mod json;
 mod lines;
 mod mcp;
+mod mcp_auth;
 mod model;
 mod one_shot;
 mod permissions_check;

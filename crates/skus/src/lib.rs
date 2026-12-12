@@ -33,6 +33,7 @@ compile_error!(
 
 pub mod chatgpt;
 pub mod google;
+pub mod mcp_oauth;
 pub mod oauth;
 pub mod secret;
 pub mod store;

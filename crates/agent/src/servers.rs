@@ -54,6 +54,8 @@ mod openshell;
 #[cfg(test)]
 mod plugin_tests;
 mod policy_view;
+#[cfg(test)]
+mod recipe_tests;
 
 #[cfg(all(unix, test))]
 use openshell::{OPENSHELL_LEDGER, openshell_policy_directory};
@@ -2082,6 +2084,7 @@ fn planned(
             tools,
             exclude_tools,
             ask_every_call,
+            oauth_scopes: _,
         } => {
             let headers = http_headers(bearer_env.as_deref(), env_http_headers, environment)?;
             return Ok(Plan::Http {
@@ -2771,6 +2774,13 @@ pub fn drawn(alias: &str, declaration: &Declaration, digest: &str) -> Vec<String
         ));
     }
     lines.extend(headers_line(declaration).map(|line| format!("{indent}{line}")));
+    // The scopes are part of the digest an approval binds to, so they are said (SERVERS-30).
+    if !declaration.oauth_scopes().is_empty() {
+        lines.push(format!(
+            "{indent}{}",
+            t!(mcp_scopes, scopes = declaration.oauth_scopes().join(" "))
+        ));
+    }
     let timeouts = declaration.timeouts();
     if !timeouts.is_default() {
         lines.push(format!(
@@ -2930,6 +2940,7 @@ pub fn problem(found: &Problem) -> String {
         Problem::ApplyWhileAsking => t!(mcp_problem_apply_while_asking).to_string(),
         Problem::PlanCovers => t!(mcp_problem_plan_covers).to_string(),
         Problem::EventSenders => t!(mcp_problem_event_senders).to_string(),
+        Problem::Scope => t!(mcp_problem_scope).to_string(),
     }
 }
 
@@ -3970,10 +3981,20 @@ fn start_under_offering(
             } => {
                 waiting.push(wait_for(&alias, timeouts));
                 std::thread::spawn(move || {
+                    // A server the person signed in to is sent the access token of that sign-in,
+                    // made for this declaration and no other (SERVERS-30).
+                    let bearer: Option<Box<dyn bravebot_mcp::oauth::Bearer>> =
+                        (!declaration.oauth_scopes().is_empty()).then(|| {
+                            Box::new(crate::mcp_oauth::StoredSignIn::open(
+                                &alias,
+                                &declared.to_string(),
+                            )) as Box<dyn bravebot_mcp::oauth::Bearer>
+                        });
                     let (outcome, hop) = handshake_remote(
                         &alias,
                         url.clone(),
                         headers,
+                        bearer,
                         declared,
                         timeouts,
                         &tools,
@@ -4157,6 +4178,11 @@ fn collect_handshakes(
                 started.push(server);
             }
             (Err(_), Some(hop)) => hops.push(hop),
+            // A server the person signed in to that turned the sign-in away: the one sentence that
+            // names the command that signs in again, drawn from the alias and nothing a server said.
+            (Err(bravebot_mcp::McpError::SignInNeeded), None) => {
+                notes.push(crate::mcp_oauth::the_sign_in_is_needed(&alias))
+            }
             // Only a server started on its own thread, as one in an OpenShell sandbox is, can be
             // refused its confinement after the loop has moved on.
             (Err(bravebot_mcp::McpError::Confinement(reason)), None) => {
@@ -4235,10 +4261,15 @@ fn handshake_local(
 ///
 /// Under a policy holding the fetch capability and the grant naming this server, and no other:
 /// the handshake is a request to one declared destination, and a hop off it is refused.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the declaration's fields and the sign-in's token source, which the one caller adds"
+)]
 fn handshake_remote(
     alias: &str,
     url: String,
     headers: Vec<(String, String)>,
+    bearer: Option<Box<dyn bravebot_mcp::oauth::Bearer>>,
     declared: Digest,
     timeouts: Timeouts,
     tools: &[String],
@@ -4266,6 +4297,7 @@ fn handshake_remote(
         alias,
         url,
         headers,
+        bearer,
         declared,
         timeouts,
         tools,
@@ -4288,6 +4320,7 @@ fn handshake_at(
     alias: &str,
     url: String,
     headers: Vec<(String, String)>,
+    bearer: Option<Box<dyn bravebot_mcp::oauth::Bearer>>,
     declared: Digest,
     timeouts: Timeouts,
     tools: &[String],
@@ -4296,6 +4329,9 @@ fn handshake_at(
     let mut server = HttpServer::new(alias, url)
         .with_headers(headers.clone())
         .starting_within(timeouts.startup());
+    if let Some(bearer) = bearer {
+        server = server.signed_in_with(bearer);
+    }
     server.initialize(policy, egress, "bravebot", env!("CARGO_PKG_VERSION"))?;
     let listing = bravebot_mcp::listed_or_none(alias, server.list_tools(policy, egress))?
         .filtered(tools, exclude_tools);
@@ -10712,6 +10748,7 @@ done
             "weather",
             url,
             Vec::new(),
+            None,
             declared.digest(),
             timeouts,
             &[],
@@ -11614,6 +11651,77 @@ for line in sys.stdin:
             &mut Vec::new(),
         );
         (started, notes)
+    }
+
+    /// SERVERS-30: a server declared to sign in with OAuth, started where nothing is stored for it,
+    /// is not started and is not sent anything, and the person is told in one sentence to run
+    /// `bravebot mcp auth <alias>`. The state directory is empty, so no file holds a sign-in.
+    ///
+    /// The regressions it rejects: a handshake sent with no token, which the server answers with a
+    /// 401 that a session would then have to explain; a note that quotes what the server said; and
+    /// a session that starts the sign-in itself.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_server_signed_in_to_with_no_sign_in_stored_is_not_started_and_is_sent_nothing() {
+        let (url, bodies) = serving(weather, String::new());
+        let declared = Declaration::http(url.clone())
+            .and_then(|declaration| declaration.signing_in(vec!["a-scope".to_string()]))
+            .expect("declaration");
+        let state = scratch("servers-signed-in-nothing-stored");
+        let nothing_stored = crate::mcp_oauth::StoredSignIn::at(state.join("mail.json"));
+
+        // What `start` does for a declaration that signs in, with the file a test names.
+        let (outcome, hop) = handshake_remote(
+            "mail",
+            url,
+            Vec::new(),
+            Some(Box::new(nothing_stored)),
+            declared.digest(),
+            Timeouts::default(),
+            &[],
+            &[],
+        );
+
+        let failure = outcome.err().expect("the server was started");
+        assert!(matches!(failure, McpError::SignInNeeded), "{failure:?}");
+        assert!(hop.is_none());
+        assert!(
+            bodies.recv_timeout(Duration::from_millis(300)).is_err(),
+            "a request reached the server before anyone signed in"
+        );
+    }
+
+    /// SERVERS-30: a server whose handshake ended because the sign-in is needed, with no hop for
+    /// the person, is noted in the one sentence that names `bravebot mcp auth <alias>`, and not in
+    /// the sentence for a handshake that did not complete.
+    ///
+    /// The regression it rejects: the outcome falling through to the catch-all arm, which says the
+    /// handshake did not complete with the error's words and names no command.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_handshake_that_ended_for_a_sign_in_is_noted_with_the_command_that_signs_in() {
+        let (sender, received) = mpsc::channel();
+        sender
+            .send(("mail".to_string(), Err(McpError::SignInNeeded), None))
+            .expect("the receiver is held");
+        let waiting = vec![(
+            "mail".to_string(),
+            Instant::now() + Duration::from_secs(30),
+            5,
+        )];
+        let mut notes = Vec::new();
+        let mut hops = Vec::new();
+
+        let started = collect_handshakes(waiting, &received, &mut notes, &mut hops);
+
+        assert!(started.is_empty());
+        assert!(hops.is_empty(), "no hop was sent, so none is asked about");
+        let [note] = notes.as_slice() else {
+            panic!("one note was expected: {notes:?}");
+        };
+        assert!(note.contains("bravebot mcp auth mail"), "{note}");
+        assert!(!note.contains("did not complete its handshake"), "{note}");
     }
 
     /// As [`serving`] with the weather server, reporting the headers of each request instead of its

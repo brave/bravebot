@@ -14,6 +14,7 @@
 //! (see [`bravebot_core::policy::Policy::take_server_hop`]), and a yes is a new declaration
 //! and a new [`HttpServer`] rather than this one following the header.
 
+use crate::oauth::{Bearer, Unsigned};
 use crate::protocol::{
     Listing, PromptListing, PromptResult, RpcRequest, RpcResponse, ToolOutput, ToolResult,
     call_params, declares_prompts, get_prompt_params, initialize_params, paged, paged_prompts,
@@ -45,6 +46,9 @@ pub struct HttpServer {
     /// Whether the handshake said the server has prompts, which is what a request for them waits
     /// on (MCP-10).
     prompts: bool,
+    /// Where the access token a request carries comes from, where the server is signed in to
+    /// (SERVERS-30). Sent as `Authorization` to the declared socket only.
+    bearer: Option<Box<dyn Bearer>>,
 }
 
 impl HttpServer {
@@ -59,7 +63,20 @@ impl HttpServer {
             bound: Duration::from_secs(bravebot_config::mcp::TOOL_SECS),
             startup: Duration::from_secs(bravebot_config::mcp::STARTUP_SECS),
             prompts: false,
+            bearer: None,
         }
+    }
+
+    /// Send the access token `bearer` hands out as `Authorization: Bearer`, to this server's socket
+    /// only, and renew it once when the server turns it away (SERVERS-30).
+    pub fn signed_in_with(mut self, bearer: Box<dyn Bearer>) -> Self {
+        self.bearer = Some(bearer);
+        self
+    }
+
+    /// Whether this server is reached with an access token a sign-in made.
+    pub fn is_signed_in(&self) -> bool {
+        self.bearer.is_some()
     }
 
     /// Add configured headers to send to this server on its declared socket.
@@ -123,34 +140,60 @@ impl HttpServer {
         let body = serde_json::to_vec(&RpcRequest::new(id, method, params))
             .map_err(|e| McpError::Transport(format!("could not encode {method}: {e}")))?;
 
-        let mut request = Request::post(&self.url, body)
-            .header("content-type", "application/json")
-            // Servers may reply with either, and the streaming form is accepted so a
-            // server that prefers it is not rejected outright.
-            .header("accept", "application/json, text/event-stream")
-            .reply_within(self.bound);
+        // The token a sign-in made, where the server is signed in to. A request the server turns
+        // away with 401 is sent once more with a renewed one, and a second 401 is the server saying
+        // the sign-in is no good: the person signs in again, and nothing else is done.
+        let mut token = match self.bearer.as_mut() {
+            Some(bearer) => Some(bearer.token().map_err(unsigned)?),
+            None => None,
+        };
+        let mut renewed = false;
+        let sent = loop {
+            let mut request = Request::post(&self.url, body.clone())
+                .header("content-type", "application/json")
+                // Servers may reply with either, and the streaming form is accepted so a
+                // server that prefers it is not rejected outright.
+                .header("accept", "application/json, text/event-stream")
+                .reply_within(self.bound);
 
-        if let Some(session) = &self.session {
-            request = request.header("mcp-session-id", session);
-        }
+            if let Some(session) = &self.session {
+                request = request.header("mcp-session-id", session);
+            }
 
-        for (name, value) in &self.headers {
-            request = request.socket_header(name, value);
-        }
+            for (name, value) in &self.headers {
+                request = request.socket_header(name, value);
+            }
+            if let Some(token) = &token {
+                request =
+                    request.socket_header("authorization", format!("Bearer {}", token.expose()));
+            }
 
-        // The declaration names one destination, so the gate holds the hops to it rather than
-        // following wherever a reply points: the body going out is this server's call, with its
-        // arguments and its session id, and a redirect is somewhere nobody declared yet.
-        policy.before_server_request(&self.url);
-        // Untrusted-public: a remote server's reply is third-party content.
-        let sent = egress.fetch(
-            policy,
-            request,
-            bravebot_core::label::Label::untrusted_public(),
-        );
-        // Before anything returns, so a failed request does not leave the rest of the turn's
-        // egress confined to this server's host.
-        policy.server_request_finished();
+            // The declaration names one destination, so the gate holds the hops to it rather than
+            // following wherever a reply points: the body going out is this server's call, with its
+            // arguments and its session id, and a redirect is somewhere nobody declared yet.
+            policy.before_server_request(&self.url);
+            // Untrusted-public: a remote server's reply is third-party content.
+            let attempt = egress.fetch(
+                policy,
+                request,
+                bravebot_core::label::Label::untrusted_public(),
+            );
+            // Before anything returns, so a failed request does not leave the rest of the turn's
+            // egress confined to this server's host.
+            policy.server_request_finished();
+
+            let turned_away = matches!(&attempt, Err(EgressError::Status { status: 401, .. }));
+            let (Some(refused), Some(bearer), true) =
+                (token.clone(), self.bearer.as_mut(), turned_away)
+            else {
+                break attempt;
+            };
+            if renewed {
+                return Err(McpError::SignInNeeded);
+            }
+            renewed = true;
+            token = Some(bearer.replace(&refused).map_err(unsigned)?);
+        };
 
         let response = sent.map_err(|e| match e {
             EgressError::Denied(d) => McpError::Denied(d),
@@ -317,6 +360,16 @@ impl HttpServer {
         }
 
         Ok(parsed.output(label))
+    }
+}
+
+/// The error for a token that could not be had.
+fn unsigned(why: Unsigned) -> McpError {
+    match why {
+        Unsigned::SignInNeeded => McpError::SignInNeeded,
+        Unsigned::Unavailable => {
+            McpError::Transport("the sign-in's access token could not be renewed".to_string())
+        }
     }
 }
 

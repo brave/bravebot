@@ -57,6 +57,7 @@ mod live_sandbox;
 pub mod lsp;
 pub mod manifest;
 pub mod mcp;
+pub mod mcp_oauth;
 pub mod memory;
 pub mod messages;
 pub mod mode;

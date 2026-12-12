@@ -1176,10 +1176,11 @@ Studio and llama-server on this machine what each serves, shows what it would ad
 
 ```sh
 bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--choice <tool>:<argument>]... [--openshell <image>] [--stdio] -- <program> [args...]
-bravebot mcp add <alias> [-s <scope>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--bearer-env <name>] [--header-env <header>=<name>...] --http <url>
+bravebot mcp add <alias> [-s <scope>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--bearer-env <name>] [--header-env <header>=<name>...] [--oauth-scope <scope>...] --http <url>
 bravebot mcp get <alias>
 bravebot mcp list
 bravebot mcp approve <alias>
+bravebot mcp auth <alias>
 bravebot mcp enable <alias> [-s <scope>]
 bravebot mcp disable <alias> [-s <scope>]
 bravebot mcp remove <alias>
@@ -1197,9 +1198,15 @@ each of the three. The question is put only where stdin and stdout are both a te
 `y` approves. `approve` and `enable` with nobody to ask, or answered with anything else, exit 4.
 `list` exits 3 where a declaration in the file cannot be used. `list` and `get` name the
 machine-level file beside a server it
-[refuses](../customize/mcp-servers.md#refused-by-an-administrator), and why. `forget` drops the
+[refuses](../customize/mcp-servers.md#refused-by-an-administrator), and why. `--oauth-scope` with
+`--http` declares a remote server that signs in with OAuth for the scopes named, in place of
+`--bearer-env`, and `auth` is the sign-in: it asks the server where it signs in, shows you the
+authorization server and the endpoints it named, goes on only on a `y`, and keeps the tokens in
+`~/.bravebot/mcp-oauth/`. It needs a terminal on both ends, is refused in an incognito session, and
+no session, plugin or model starts it. `remove` also removes the stored sign-ins of the alias. See
+[Signing in to a remote server](../customize/mcp-servers.md#signing-in-to-a-remote-server). `forget` drops the
 standing answers recorded for a project, the current directory unless a path is given, so its
-servers and tools are asked about again. `add`, `approve`, `enable`, `disable`, `remove` and
+servers and tools are asked about again. `add`, `approve`, `auth`, `enable`, `disable`, `remove` and
 `forget` are refused in an incognito session. See [MCP servers](../customize/mcp-servers.md).
 
 ## `permissions check`

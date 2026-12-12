@@ -1966,6 +1966,46 @@ mcp-problem-apply =
 mcp-problem-apply-while-asking = apply_arguments needs ask_every_call to be false
 mcp-problem-plan-covers = covered_tools must list tools that have apply_arguments
 mcp-problem-event-senders = event_senders must list at most 32 sender names, each non-empty, at most 128 bytes and with no control character and no character that draws as nothing or reorders text
+mcp-problem-scope = oauth_scopes must list scopes, each one word with no space
+mcp-sign-in-needed = { $alias } needs you to sign in: run bravebot mcp auth { $alias } in a terminal. Nothing was sent to it.
+mcp-oauth-scope-needs-a-scope = --oauth-scope needs the scopes to ask the server for, each one word
+mcp-scopes = signs in with OAuth for: { $scopes }
+mcp-auth-not-remote = { $alias } is not a remote server, so there is nothing to sign in to
+mcp-auth-not-oauth = { $alias } is not declared to sign in with OAuth: declare it with --oauth-scope
+mcp-auth-nobody-to-ask =
+    nobody can be asked about signing in to { $alias }: run bravebot mcp auth { $alias } in a terminal
+mcp-auth-asking-server = Asking { $alias } at { $url } where it signs in.
+mcp-auth-server-names =
+    { $alias } says its authorization server is { $issuer }. That is the server's own word, not
+    yours. Ask it for the endpoints it signs in at?
+mcp-auth-server-names-several =
+    { $alias } names these authorization servers, which is its own word and not yours:
+mcp-auth-which = Which one (a number), or nothing to stop:
+mcp-auth-endpoints =
+    It signs in at { $authorize } and exchanges the code and renews at { $token }. Nothing is sent
+    to either until you say yes.
+mcp-auth-scopes = It would be asked for: { $scopes }. Open your browser and sign in there?
+mcp-auth-declined = { $alias } was not signed in to, and nothing was sent to it
+mcp-auth-client-question = OAuth client id of your own, registered with that authorization server:
+mcp-auth-secret-question = Client secret, or nothing if the client has none (not shown as you type):
+mcp-auth-no-client = a client id is needed to sign in, and none was given
+mcp-auth-open-this = Open this address in a browser to sign in:
+mcp-auth-signed-in = signed in to { $alias }; the access token expires { $expires }. The sign-in is stored in { $path }
+mcp-auth-failed-denied = the request for where { $alias } signs in was refused by this session's rules
+mcp-auth-failed-status = { $alias } or its authorization server answered with an error where it signs in
+mcp-auth-failed-transport = { $alias } or its authorization server could not be reached
+mcp-auth-failed-unusable =
+    { $alias } or its authorization server did not say where it signs in in a form that can be used
+mcp-auth-failed-endpoint = an address it named cannot be used to sign in; nothing was sent
+mcp-auth-failed-store = the sign-in could not be stored: { $detail }
+# Said by `bravebot mcp auth` for the three ways the token endpoint's reply or this computer can leave a
+# sign-in unstored. Each names the command that tries again, and none quotes a reply.
+mcp-auth-failed-no-code =
+    the browser returned no authorization code, so the sign-in stopped and nothing was stored; run bravebot mcp auth { $alias } to try again
+mcp-auth-failed-no-refresh-token =
+    the authorization server returned no refresh token, so the sign-in could not be renewed and nothing was stored; run bravebot mcp auth { $alias } to try again
+mcp-auth-failed-clock =
+    the clock of this computer is set before 1970, so the sign-in cannot tell when the access token expires and nothing was stored; set the clock, then run bravebot mcp auth { $alias } to try again
 mcp-unreadable = { $path } cannot be read: { $reason }
 mcp-unreadable-too-large = it is larger than a declarations file has any reason to be
 mcp-unreadable-not-read = it could not be read as text
@@ -2056,6 +2096,10 @@ mcp-settings-link =
     { $path } is a link, and a checkout's link leads wherever whoever wrote the checkout pointed
     it, so it was not written
 mcp-removed = removed { $alias }, and any approval that only it held
+# Said after `mcp-removed` when `bravebot mcp remove` also deleted the tokens `bravebot mcp auth` stored.
+mcp-removed-sign-in = removed the stored sign-ins of { $alias }; nothing was ended at the server
+# The detail is a path and what the operating system said about it. The declaration was left as it was.
+mcp-remove-sign-in-failed = the stored sign-in of { $alias } could not be removed, so { $alias } was left declared: { $detail }
 # Said by `bravebot mcp forget`, once for each standing answer it dropped.
 mcp-forgot-servers = { $path } no longer starts every server it requests without asking
 mcp-forgot-tool = { $tool } is asked about again before each call in { $path }
