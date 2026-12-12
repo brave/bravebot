@@ -299,7 +299,7 @@ impl<'a> ResponsesClient<'a> {
 
     /// What a refusal is remembered against: the service, and the name the model goes out under.
     fn refusal_key(&self) -> String {
-        learned_key(&self.provider.completion_url(), &self.model)
+        learned_key(&self.provider.responses_url(), &self.model)
     }
 
     /// The ceiling somebody stated for this model, exported or in its block.
@@ -368,17 +368,20 @@ impl<'a> ResponsesClient<'a> {
 
     /// The request for one attempt, addressed and authenticated.
     fn build(&self, body: Vec<u8>, token: Option<&Secret>) -> Request {
-        let mut http = Request::post(self.provider.completion_url(), body)
+        // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
+        // gives the entry's protocol: this client is built only where `self.model`'s own is the
+        // Responses one, which a model's `npm` may state though the entry's does not.
+        let mut http = Request::post(self.provider.responses_url(), body)
             .with_client_certificate()
             .header("content-type", "application/json")
             .header("accept", "text/event-stream");
-        for (name, value) in self.provider.fixed_headers() {
+        for (name, value) in Provider::fixed_headers_for(self.provider.protocol_for(&self.key)) {
             http = http.header(*name, *value);
         }
         if let Some(token) = token.map(Secret::expose) {
             // Kept on the socket the request was addressed to, so a redirect to another host does
             // not carry the key along, which is the footing a bearer token has everywhere here.
-            let (name, value) = self.provider.credential_header(token);
+            let (name, value) = self.provider.credential_header_for(&self.key, token);
             http = http.socket_header(name, value);
         }
         if let Some(account) = &self.account {
