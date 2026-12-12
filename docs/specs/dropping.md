@@ -357,7 +357,6 @@ what the path was for and can say so; the turn cannot.
 `verified-by: bravebot_filetype::network_path::a_name_starting_with_two_separators_is_a_network_path`
 `verified-by: bravebot_filetype::network_path::a_name_on_this_machine_is_not_a_network_path`
 `verified-by: bravebot_sandbox::rules::a_request_naming_a_network_path_is_refused_before_the_file_system_is_asked`
-`verified-by: bravebot_ui_bridge::attached::a_name_is_a_network_path_as_the_shared_function_judges_it`
 `verified-by: bravebot_ui_bridge::acp::a_file_link_spelling_a_network_path_names_no_path`
 `verified-by: bravebot_ui_bridge::dispatch::a_turn_may_name_files_or_none_and_none_is_the_default`
 `verified-by: bravebot_ui_bridge::attaching::a_dropped_picture_and_pdf_reach_the_model_before_a_pasted_picture`

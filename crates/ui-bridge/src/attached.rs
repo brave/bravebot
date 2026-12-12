@@ -497,33 +497,6 @@ mod tests {
         }
     }
 
-    /// Rejects a bridge reader that does not judge by `bravebot_filetype::network_path::is_network_path`:
-    /// the spellings of a share and of the verbatim drive are tested there, and the ones checked
-    /// here show the dropped-file checks reach it.
-    #[test]
-    fn a_name_is_a_network_path_as_the_shared_function_judges_it() {
-        for named in [
-            "//host/share/x",
-            r"\\?\UNC\host\share",
-            r"\??\UNC\host\share",
-        ] {
-            assert!(is_network_path(named), "{named}");
-        }
-        for named in [
-            "/home/me/a.png",
-            "/home//me/a.png",
-            r"C:\work\a.png",
-            r"C:/work/a.png",
-            r"\work\a.png",
-            r"\\?\C:\work\a.png",
-            r"\??\C:\work\a.png",
-            "a.png",
-            "",
-        ] {
-            assert!(!is_network_path(named), "{named}");
-        }
-    }
-
     /// Rejects a `dropped_attachment` that asks the file system anything about a network path
     /// before refusing it: the file system is not asked, and the answer is the refusal for a
     /// share, not the one for a file that is not there. A name on this machine is asked about, so
@@ -534,6 +507,7 @@ mod tests {
             "//host/share/a.png",
             r"\\host\share\a.png",
             r"\\?\UNC\host\share\a.png",
+            r"\??\UNC\host\share\a.png",
         ] {
             let disk = Asked::default();
             let failure = dropped_attachment_on(&disk, named).unwrap_err();
