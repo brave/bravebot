@@ -2546,16 +2546,25 @@ pub enum Decision {
 /// A trait so the kernel and the agent never depend on a terminal: the interactive session
 /// prompts, a one-shot run refuses, and tests decide without either.
 ///
-/// No method has a default body. Failing closed is the behaviour that matters most here, so it is
-/// written out at every implementation rather than inherited from a trait an implementor never
-/// read.
+/// An implementer provides `confirm_write` and every other method declared without a body: the
+/// questions (`confirm_run`, `confirm_fetch`, `confirm_path` and the rest), `ask_user` and
+/// `interjection`. An implementation that cannot ask refuses, and says so itself. Failing closed is
+/// the behaviour that matters most here, so the refusal is written out at every implementation
+/// rather than inherited from a trait an implementor never read.
+///
+/// A method with a default body is optional. It reports a fact about the confirmer
+/// (`asks_a_person`, `can_ask_about_a_hook`, `can_put_apply_lists`, `can_put_a_server_question`,
+/// `answering_unasked`, `arrival`), does nothing (`alert_when_asking`), forwards to a required
+/// question (`confirm_fetch_for_the_session`, and the `_noting_the_mode` methods, which also report
+/// no mode), or refuses (`confirm_hook`, `confirm_apply`). Each method's own documentation says
+/// what its default does.
 pub trait Confirmer {
     /// Hand this confirmer what to call each time it is about to put a question to a person.
     ///
-    /// The one method here with a body, and not a question: it decides nothing and carries nothing
-    /// from the request, so the no-default rule above, which is about failing closed, does not
-    /// reach it. Doing nothing is right for a confirmer that never asks (it is how an unattended
-    /// run fires nothing, PROMPT-9) and for one that only forwards. A confirmer that answers some
+    /// A hook that does nothing by default, and not a question: it decides nothing and carries
+    /// nothing from the request, so the failing-closed rule for questions does not reach it. Doing
+    /// nothing is right for a confirmer that never asks (it is how an unattended run fires nothing,
+    /// PROMPT-9) and for one that only forwards. A confirmer that answers some
     /// questions in advance has to call it for the others alone, since a question answered unasked
     /// is nobody being waited on.
     fn alert_when_asking(&mut self, _alert: Option<PromptAlert>) {}
