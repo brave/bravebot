@@ -60,6 +60,7 @@ pub mod mcp;
 pub mod memory;
 pub mod messages;
 pub mod mode;
+pub mod model_windows;
 pub mod named;
 pub mod notebook;
 pub mod open_loops;
