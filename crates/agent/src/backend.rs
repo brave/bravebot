@@ -980,9 +980,10 @@ pub fn refused_a_level(config: &Config, model: &str) -> bool {
         return !bedrock_reads_effort(model);
     }
     match config.provider_for(model) {
-        Some(route) => {
-            !bravebot_aichat::reads_effort(&route.provider.completion_url(), route.sent.as_ref())
-        }
+        Some(route) => !bravebot_aichat::reads_effort(
+            &route.provider.learned_route_for(route.key.as_ref()),
+            route.sent.as_ref(),
+        ),
         None => match config.chatgpt_model(model) {
             Some(wire_model) => !bravebot_aichat::reads_effort(
                 &crate::chatgpt::account_provider().completion_url(),
@@ -2189,7 +2190,12 @@ fn cache_key(
     })
 }
 
-/// A client pointed at `provider`, with its token resolved, in the protocol the provider speaks.
+/// A client pointed at `provider`, with its token resolved, in the protocol `model_key`'s entry
+/// speaks there: its own `npm` where it names one, and the entry's otherwise
+/// ([`Provider::protocol_for`](bravebot_config::provider::Provider::protocol_for),
+/// [BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)). Read by the map key and not the sent
+/// id, as options and variants are ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)): two
+/// keys may share one sent id and still speak different protocols.
 ///
 /// The token is read here rather than held on the variant, because it is read from the process
 /// environment at the point a request needs signing: a value read once at startup would go stale in a
@@ -2207,7 +2213,7 @@ fn gateway_client<'a>(
         |name| std::env::var(name).ok(),
         crate::google::bearer_token,
     )?;
-    let client = match provider.protocol() {
+    let client = match provider.protocol_for(model_key) {
         Protocol::ChatCompletions => {
             let client = AichatClient::new(config, egress)
                 .for_gateway(provider, wire_model, token)
@@ -6196,6 +6202,193 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// BACKEND-61: a model's own `npm` decides the route, the headers and the client built for
+    /// that model's request, not only the id `gateway_client` reads the entry by. An entry naming
+    /// `@ai-sdk/openai` whose model overrides to `@ai-sdk/openai-compatible` reaches chat
+    /// completions for that model, and an entry naming none, reached in chat completions by
+    /// default, whose model overrides to `@ai-sdk/openai`, to `@ai-sdk/anthropic` or to Ollama's
+    /// own SDK reaches the Responses route, the Messages route or Ollama's own `/chat`
+    /// respectively, each a route `completion_url` would not give for the entry's own protocol
+    /// ([BACKEND-57](../../../docs/specs/backends.md#BACKEND-57)): asserting the exact path besides
+    /// the client built would still pass if either client used it.
+    ///
+    /// The reverse, for the `anthropic` entry itself stating a `baseURL`: a model overridden to
+    /// `@ai-sdk/openai-compatible` or to `@ai-sdk/openai` reaches chat completions or the Responses
+    /// route with a bearer token and no `anthropic-version`, though the entry's own protocol,
+    /// Messages here, signs in `x-api-key` beside that fixed header. Asserting the route and the
+    /// bearer token alone would still pass if the chat-completions or the Responses client signed
+    /// the request as the entry's own protocol does rather than as the model's own does, since the
+    /// entry here reaches no other host.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+    fn a_request_reaches_the_route_its_models_own_protocol_states() {
+        const OLLAMA_WHOLE: &str = r#"{"message":{"role":"assistant","content":"hi"},"done":true,"prompt_eval_count":3,"eval_count":1}"#;
+        for (gateway_id, entry_sdk, model_npm, reply, content_type, route, name, value) in [
+            (
+                "a-gateway",
+                r#""npm": "@ai-sdk/openai","#,
+                "@ai-sdk/openai-compatible",
+                OPENAI_WHOLE,
+                "application/json",
+                "POST /v1/chat/completions HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
+            (
+                "a-gateway",
+                "",
+                "@ai-sdk/openai",
+                RESPONSES_STREAM,
+                "text/event-stream",
+                "POST /v1/responses HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
+            // BACKEND-57: a model's own `npm` naming the Anthropic SDK moves it to the Messages
+            // route with its key in `x-api-key` beside `anthropic-version`, though the entry's
+            // own protocol, chat completions here, has neither.
+            (
+                "a-gateway",
+                "",
+                "@ai-sdk/anthropic",
+                ANTHROPIC_WHOLE,
+                "application/json",
+                "POST /v1/messages HTTP/1.1",
+                "x-api-key",
+                "a-key",
+            ),
+            // BACKEND-72: a model's own `npm` naming an Ollama SDK moves it to Ollama's own
+            // `/chat`, not `/v1/chat/completions`, where a client reading the entry's protocol
+            // off `completion_url` would send it.
+            (
+                "a-gateway",
+                "",
+                "ollama-ai-provider-v2",
+                OLLAMA_WHOLE,
+                "application/json",
+                "POST /v1/chat HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
+            // BACKEND-61: the `anthropic` entry's own protocol is Messages, signed in `x-api-key`
+            // beside `anthropic-version`, so a model moved off it to chat completions or to the
+            // Responses route is the one case where the entry's own credential header and fixed
+            // headers do not already match the model's own.
+            (
+                "anthropic",
+                "",
+                "@ai-sdk/openai-compatible",
+                OPENAI_WHOLE,
+                "application/json",
+                "POST /v1/chat/completions HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
+            (
+                "anthropic",
+                "",
+                "@ai-sdk/openai",
+                RESPONSES_STREAM,
+                "text/event-stream",
+                "POST /v1/responses HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
+        ] {
+            let (endpoint, received) = answer_once(reply, content_type);
+            let config = with_providers(&format!(
+                r#"{{"provider": {{"{gateway_id}": {{{entry_sdk}
+                    "options": {{"baseURL": "{endpoint}/v1", "apiKey": "a-key"}},
+                    "models": {{"a-model": {{"npm": "{model_npm}"}}}}
+                }}}}}}"#
+            ));
+            let egress = Egress::new();
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut policy = bravebot_core::policy::Policy::begin(
+                {
+                    let mut routing = bravebot_core::policy::Routing::new();
+                    routing.insert_trusted("task", "say hello");
+                    routing
+                },
+                bravebot_core::policy::ReleasePlan::new(),
+                bravebot_core::capability::CapabilitySet::from_iter([
+                    bravebot_core::capability::Capability::WebFetch,
+                ]),
+                &mut sink,
+            )
+            .expect("policy");
+            let model = format!("{gateway_id}/a-model");
+            let request = ChatRequest::new(
+                model.as_str(),
+                vec![bravebot_aichat::protocol::Message::user("hi")],
+            );
+
+            let mut backend = Backend::select(&config, &egress, model.as_str());
+            let outcome = backend.complete(&mut policy, &request);
+
+            let said = format!("{gateway_id}, {model_npm}");
+            outcome.expect("the reply was read");
+            let received = received.recv().expect("the request arrived");
+            assert_eq!(received.0, route, "{said}");
+            assert_eq!(header(&received, name), Some(value), "{said}");
+            if model_npm == "@ai-sdk/anthropic" {
+                assert_eq!(header(&received, "authorization"), None, "{said}");
+                assert_eq!(
+                    header(&received, "anthropic-version"),
+                    Some("2023-06-01"),
+                    "{said}"
+                );
+            } else {
+                assert_eq!(header(&received, "anthropic-version"), None, "{said}");
+                assert_eq!(header(&received, "x-api-key"), None, "{said}");
+            }
+        }
+    }
+
+    /// BACKEND-61 and BACKEND-76 together: a model's own `npm` still decides the route when its
+    /// sent id is not its map key. `gateway_client` resolves the protocol by the key `Backend::select`
+    /// found the model under, not by the sent id a request carries: the sent id is not a configured
+    /// key here, so looking the protocol up by it would find no model and fall back to the entry's
+    /// chat-completions default instead of the model's own Responses override.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_models_own_protocol_is_found_by_its_key_even_when_its_sent_id_is_not_a_key() {
+        let (endpoint, received) = answer_once(RESPONSES_STREAM, "text/event-stream");
+        let config = with_providers(&format!(
+            r#"{{"provider": {{"a-gateway": {{
+                "options": {{"baseURL": "{endpoint}/v1", "apiKey": "a-key"}},
+                "models": {{"alias-model": {{"modelID": "served-model", "npm": "@ai-sdk/openai"}}}}
+            }}}}}}"#
+        ));
+        let egress = Egress::new();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut policy = bravebot_core::policy::Policy::begin(
+            {
+                let mut routing = bravebot_core::policy::Routing::new();
+                routing.insert_trusted("task", "say hello");
+                routing
+            },
+            bravebot_core::policy::ReleasePlan::new(),
+            bravebot_core::capability::CapabilitySet::from_iter([
+                bravebot_core::capability::Capability::WebFetch,
+            ]),
+            &mut sink,
+        )
+        .expect("policy");
+        let request = ChatRequest::new(
+            "a-gateway/alias-model",
+            vec![bravebot_aichat::protocol::Message::user("hi")],
+        );
+
+        let mut backend = Backend::select(&config, &egress, "a-gateway/alias-model");
+        let outcome = backend.complete(&mut policy, &request);
+
+        outcome.expect("the reply was read");
+        let received = received.recv().expect("the request arrived");
+        assert_eq!(received.0, "POST /v1/responses HTTP/1.1");
     }
 
     /// BACKEND-60: a header a block names reaches the request whichever protocol the gateway

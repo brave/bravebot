@@ -947,6 +947,12 @@ endpoint of its own, since the address compiled in is the one the other protocol
 An entry naming `@ai-sdk/openai` in `npm` is reached in the Responses protocol whatever its id,
 except `google-vertex`, whose id fixes its protocols ([BACKEND-61](#BACKEND-61)). Under the id `anthropic` it states an endpoint of its own, as one naming
 `@ai-sdk/openai-compatible` does, since the address compiled in is the one the Messages API is spoken at.
+A model's own `npm` outranks its entry's and reaches only that model, so one entry may list a model
+reached in the Responses protocol beside one reached in chat completions. Under `openai`, whose own
+host already speaks both, a model naming it needs no endpoint either; under any other known id or a
+Cloudflare one, naming it on a model needs a stated `baseURL`, since that id's own compiled or
+generated address does not speak the Responses protocol, and a model naming it with none keeps the
+entry's protocol instead.
 
 One thing differs for `openai` and `anthropic`: the name a reply reports is not compared with the name
 asked for, as [BACKEND-18](#BACKEND-18) compares a gateway's. A name such as `gpt-4o` or
@@ -984,10 +990,15 @@ what keeps a known name usable against a proxy or a private deployment.
 `verified-by: bravebot_config::provider::what_decides_the_protocol_of_an_entry_is_its_id_and_the_sdk_it_names`
 `verified-by: bravebot_config::provider::a_provider_without_a_base_url_is_not_offered`
 `verified-by: bravebot_config::provider::an_entry_naming_the_openai_sdk_is_reached_through_the_responses_api`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_under_an_entry_that_names_none_sends_to_responses`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_overrides_an_entrys_ai_sdk_openai_to_chat_completions`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_under_an_entry_naming_ai_sdk_openai_sends_to_chat_completions`
 `verified-by: bravebot_config::provider::only_a_chatgpt_entry_that_states_no_endpoint_names_the_accounts_models`
 `verified-by: bravebot_config::lib::a_provider_entry_named_chatgpt_keeps_the_name_and_no_model_is_the_accounts`
 `verified-by: bravebot_config::lib::a_name_qualified_with_a_known_service_that_has_no_block_is_flagged`
 `verified-by: bravebot_config::lib::a_name_for_amazon_bedrock_is_flagged_where_only_the_tier_variables_configure_the_account`
+`verified-by: bravebot_config::provider::a_models_own_npm_moving_it_off_messages_with_no_stated_endpoint_keeps_the_entrys_protocol`
+`verified-by: bravebot_config::provider::a_models_own_npm_moving_it_to_a_protocol_the_ids_compiled_address_does_not_speak_keeps_the_entrys_protocol`
 
 <a id="BACKEND-18"></a>
 ### BACKEND-18: a model name may say which gateway is meant, and only the rest of it is sent
@@ -4339,7 +4350,11 @@ A model that searches the web before it replies and is reached over chat complet
 ([LABEL-8](labels.md#LABEL-8)) is refused as a model the layer excludes is, by the same check in
 `Config::model_refused`, but no file is named: nothing a person wrote refused it, so the reason is
 that the model searches the web before it replies. A model the layer also denies keeps its file. The
-same id reached in the Responses protocol is not refused. Every route above asks the one check: the
+same id reached in the Responses protocol is not refused. The check reads the model's own effective
+protocol ([BACKEND-61](#BACKEND-61)), not only the entry's: a model moved to chat completions by
+its own `npm` is refused for searching there though its entry answers in the Responses protocol,
+and a sibling under the same entry and the same sent id that keeps the entry's protocol is not
+refused for it. Every route above asks the one check: the
 start, a recorded pick, the picker, a definition's `model`, the summary, advisor, plan and processor
 models, and the goal judge.
 
@@ -4376,6 +4391,7 @@ models, and the goal judge.
 `verified-by: bravebot_agent::compact::a_summary_model_that_searches_the_web_is_refused_over_chat_completions_only`
 `verified-by: bravebot_cli::plain::a_start_on_a_model_that_searches_the_web_is_ended_without_a_file`
 `verified-by: bravebot_config::lib::a_model_that_searches_the_web_is_refused_over_chat_completions_only`
+`verified-by: bravebot_config::lib::a_model_overridden_to_chat_completions_is_refused_for_searching_though_its_entry_speaks_responses`
 `verified-by: bravebot_agent::compact::a_summary_model_the_machine_refuses_is_not_the_one_a_side_request_runs_on`
 `verified-by: bravebot_agent::turn::a_summary_model_the_machine_excludes_refuses_the_compaction_and_leaves_the_conversation_whole`
 `verified-by: bravebot_agent::turn::a_summary_model_the_machine_excludes_sends_no_check`
@@ -4889,6 +4905,21 @@ where the entry names it. An endpoint the entry states is where requests go rega
 to in the same protocol, unless the entry names the OpenAI-compatible SDK ([BACKEND-17](#BACKEND-17)).
 The key is in no trace, no error text a refused request produces, and no session record.
 
+A model the block lists may name its own `npm` too, which outranks the entry's for that model
+alone ([BACKEND-61](#BACKEND-61)). Naming the Anthropic SDK there moves only that model to
+Messages, under the same rule as the entry's own naming it above: a known id, or a Cloudflare one,
+moves only where that model's entry states a `baseURL`, since the compiled address is not
+Messages's and the model names no address of its own there. An id of someone's choosing has no
+entry without a `baseURL` to begin with, so it moves there the same way, always. An `anthropic`
+entry's model naming another SDK moves off Messages only where the entry states a `baseURL`, for
+the reason the entry's own doing so needs one ([BACKEND-17](#BACKEND-17)): the compiled address
+speaks Messages alone. Where a model's own `npm` would move it to a protocol its entry has no
+address for, that model is reached in the entry's protocol instead. The request such a model
+carries is signed and headed by its own protocol, not the entry's: `x-api-key` and
+`anthropic-version` go on a model's request there whether or not the entry's own protocol is
+Messages, and a block naming either as a header of its own is refused the same way once one of its
+listed models reaches Messages ([BACKEND-60](#BACKEND-60)).
+
 The conversation is restated as turns of blocks by the function a Bedrock request uses as well: the
 system prompt is a top-level list, a tool result is a block on a user turn, turns of one role are
 merged, arguments cross as an object, and a request that offers no tool carries its calls and results
@@ -5031,6 +5062,10 @@ turning prompt caching off for the rest of the session.
 `verified-by: bravebot_config::import::an_ai_sdk_anthropic_entry_under_a_chosen_id_is_offered`
 `verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
 `verified-by: bravebot_config::import::the_anthropic_sdk_does_not_move_a_cloudflare_ids_generated_endpoint_to_messages`
+`verified-by: bravebot_config::provider::a_models_own_npm_naming_the_anthropic_sdk_moves_only_that_model_to_messages`
+`verified-by: bravebot_config::provider::a_models_own_npm_naming_the_openai_compatible_sdk_moves_only_that_model_off_messages`
+`verified-by: bravebot_config::provider::a_header_a_listed_models_own_protocol_fixes_is_refused_though_the_entry_speaks_another`
+`verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
 
 <a id="BACKEND-58"></a>
 ### BACKEND-58: a `google-vertex` entry naming no project is reached through the native `generateContent` API, with its key in `x-goog-api-key` and nowhere else
@@ -5163,6 +5198,7 @@ value, while which models read a budget at all is learned from a refusal as BACK
 `verified-by: bravebot_aichat::conversation::a_user_message_after_user_text_starts_a_new_paragraph`
 `verified-by: bravebot_config::provider::google_vertex_naming_the_anthropic_sdk_keeps_its_own_routing`
 `verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
+`verified-by: bravebot_config::provider::a_models_own_npm_under_google_vertex_never_outranks_the_entrys_own_protocol`
 
 <a id="BACKEND-59"></a>
 ### BACKEND-59: a streamed chat-completions reply hands the thinking it sends in `reasoning_content` to the screen and to nothing else
@@ -5218,6 +5254,17 @@ else is setting it. A block naming an `options.keyFile` names a credential, whet
 gives a key. `anthropic-version` is refused on an `anthropic` entry the same way, since this
 program sets it on every Messages request before a configured header is. An entry naming AWS sends
 no configured header at all, Bedrock signing over the headers it sends.
+
+A model the block lists may reach another protocol than the entry's own ([BACKEND-61](#BACKEND-61)),
+and its request is signed and headed by that protocol, not the entry's
+([BACKEND-57](#BACKEND-57)). The credential header and the fixed headers a protocol takes are
+refused the same way for a block whose entry does not answer in that protocol but lists a model
+that does: an entry reached in chat completions that lists a model moved to Messages refuses
+`x-api-key` and `anthropic-version` as an `anthropic` entry does, and an `anthropic` entry whose
+model moved off Messages still refuses them, since another model it lists may still reach Messages.
+Every name a protocol any of the block's models reaches fixes is refused, not only the one the
+entry's own protocol fixes.
+
 A name that is not a field name, a value holding a line ending or another character a header
 cannot carry, and a value holding `{env:` or `{file:` as part of something longer, are refused the
 same way. A name with nothing under it, and a `headers` that is not a map, configure no header and
@@ -5250,6 +5297,7 @@ credential into wherever the output goes.
 `verified-by: bravebot_config::provider::the_header_a_credential_goes_in_is_refused_only_where_one_is_named`
 `verified-by: bravebot_config::provider::a_vertex_block_refuses_the_header_its_key_goes_in`
 `verified-by: bravebot_config::provider::an_anthropic_block_refuses_the_header_its_key_goes_in`
+`verified-by: bravebot_config::provider::an_anthropic_block_also_refuses_a_header_a_listed_models_own_protocol_fixes`
 `verified-by: bravebot_config::provider::an_anthropic_block_refuses_the_version_header_the_api_requires`
 `verified-by: bravebot_config::provider::a_header_value_naming_a_variable_is_resolved_at_the_point_of_use`
 `verified-by: bravebot_config::provider::a_reference_inside_a_longer_header_value_is_refused`
@@ -5268,6 +5316,7 @@ credential into wherever the output goes.
 `verified-by: bravebot_config::lib::a_stored_key_reaches_through_from_sources_refuses_the_authorization_it_names`
 `verified-by: bravebot_cli::doctor::a_refused_header_is_reported_with_its_name_and_reason_and_never_its_value`
 `verified-by: bravebot_cli::running::doctor_names_a_refused_header_without_its_value`
+`verified-by: bravebot_config::provider::a_header_a_listed_models_own_protocol_fixes_is_refused_though_the_entry_speaks_another`
 
 <a id="BACKEND-61"></a>
 ### BACKEND-61: a service that takes the Responses protocol is sent a request in it and read in it, and nothing is asked to be kept
@@ -5400,15 +5449,16 @@ stopped at its ceiling or a turn of several rounds. No service has been seen to 
 `response.refusal.delta`, `response.refusal.done`, a content part event with a part of type `refusal` or a message
 item with a part of type `refusal`; those names are read from the protocol's published description.
 
-**Built:** the protocol for an entry that names `@ai-sdk/openai`, in `bravebot-aichat` beside the Anthropic
-and Gemini clients: the request, the events, calls and their results, usage, the level, the three endings
-of a stream, and the refusals, including a refusal content part, reached at the entry's `/responses` route
+**Built:** the protocol for an entry that names `@ai-sdk/openai`, or a model under one that names it
+where the entry names none or another SDK, in `bravebot-aichat` beside the Anthropic and Gemini
+clients: the request, the events, calls and their results, usage, the level, the three endings of a
+stream, and the refusals, including a refusal content part, reached at the entry's `/responses` route
 with its key as a bearer token.
 
-**Not built:** an `npm` on a model, so the SDK an entry names decides for every model it lists; a run's
-`--output-schema`, which the request does not carry; a document attachment, which is dropped
-([#3121](https://github.com/brave/bravebot/issues/3121)); and [IMPORT-3](import.md#IMPORT-3) still leaves
-an `openai` entry that names `@ai-sdk/openai`.
+**Not built:** a run's `--output-schema`, which the request does not carry; a document attachment,
+which is dropped ([#3121](https://github.com/brave/bravebot/issues/3121)); and
+[IMPORT-3](import.md#IMPORT-3) still leaves an `openai` entry that names `@ai-sdk/openai`, and does
+not read `npm` on a model.
 
 **Why.** The service decides the protocol, so the same JSON serves the ChatGPT account and a gateway that
 takes it, and the account's frame is that JSON encoded at the last step, so there is no second body to drift. `store` is `false` because a
@@ -5423,6 +5473,10 @@ and the ChatGPT host refuses `temperature`, so a field added for every service w
 clause was written for.
 
 `verified-by: bravebot_config::provider::an_entry_naming_the_openai_sdk_is_reached_through_the_responses_api`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_under_an_entry_that_names_none_sends_to_responses`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_overrides_an_entrys_ai_sdk_openai_to_chat_completions`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_under_an_entry_naming_ai_sdk_openai_sends_to_chat_completions`
+`verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
 `verified-by: bravebot_config::provider::an_openai_entry_is_reached_in_the_responses_protocol_at_openais_own_api_only`
 `verified-by: bravebot_aichat::responses::protocol::a_request_is_the_body_this_api_states`
 `verified-by: bravebot_aichat::responses::protocol::a_listed_code_reported_on_the_stream_is_a_refusal_and_no_other_failure`
@@ -6074,6 +6128,16 @@ Ollama's own protocol, whatever its id: a turn is `POST {baseURL}/chat`, the lis
 `{baseURL}/tags`, no credential is needed and none of another protocol's headers is sent. An entry
 without one of those SDKs, the bare `ollama` entry at `/v1` among them, keeps the protocol it had.
 
+A model the block lists whose own `npm` names one of those SDKs is reached there too, at the same
+route, where its entry states a `baseURL` of its own: a known id's or a Cloudflare one's own
+compiled or generated address does not speak this protocol, so a model there naming one of those
+SDKs with no endpoint of its own keeps the entry's protocol instead, under the same
+stated-endpoint rule [BACKEND-17](#BACKEND-17) states for naming `@ai-sdk/openai` on a model. One
+under an entry already in Ollama's own protocol that names another SDK moves off it the same way,
+under the rule a model's own `npm` moves it in or out of Messages by
+([BACKEND-57](#BACKEND-57)). `google-vertex` is excepted outright whatever a model there names, as
+it is from every other protocol ([BACKEND-58](#BACKEND-58)).
+
 The request carries the conversation as `messages`, the system prompt first; images as bare base64
 on the message; a call as `tool_calls` with its arguments as an object; and each result as a message
 of its own under the role `tool`, naming the function it answers. A result whose call was not sent
@@ -6118,6 +6182,8 @@ short rather than refused.
 `verified-by: bravebot_aichat::ollama_chat::protocol::the_last_line_states_the_cost_and_whether_the_ceiling_stopped_it`
 `verified-by: bravebot_aichat::ollama_chat::protocol::a_call_in_a_reply_is_given_an_id_and_its_arguments_as_a_string`
 `verified-by: bravebot_aichat::ollama_chat::protocol::an_error_line_is_a_failure_and_not_a_reply`
+`verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
+`verified-by: bravebot_config::provider::a_models_own_npm_moving_it_to_a_protocol_the_ids_compiled_address_does_not_speak_keeps_the_entrys_protocol`
 
 <a id="BACKEND-71"></a>
 ### BACKEND-71: the desktop window keeps which models each service shows in its picker, and in what order
