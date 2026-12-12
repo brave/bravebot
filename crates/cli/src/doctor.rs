@@ -285,6 +285,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "model" => t!(doctor_settings_model_ignored, path = path),
         "advisorModel" => t!(doctor_settings_advisor_ignored, path = path),
         "imageModel" => t!(doctor_settings_image_model_ignored, path = path),
+        "imageGif" => t!(doctor_settings_image_gif_ignored, path = path),
         "fallbackModel" => t!(doctor_settings_fallback_ignored, path = path),
         "summaryModel" => t!(doctor_settings_summary_ignored, path = path),
         "planModel" => t!(doctor_settings_plan_ignored, path = path),

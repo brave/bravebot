@@ -60,7 +60,8 @@ answered as an unknown tool even in plan mode or read-only sandbox. No delegate 
 <a id="IMAGEGEN-3"></a>
 ### IMAGEGEN-3: fixed schema, no `model` or `path_ref`, and refused in plan mode and read-only sandbox
 
-`image_generate` accepts `path` (routing) and `prompt` and `why` (content). It takes no `model`
+`image_generate` accepts `path` (routing), `prompt` and `why` (content), and the three GIF controls of
+[IMAGEGEN-11](#IMAGEGEN-11). It takes no `model`
 argument; an undeclared `model` argument is refused ([TOOL-3](tool-surface.md#TOOL-3)). A `path_ref`
 argument is refused with its own message telling the planner to name the file to save to. Because
 the tool writes a file, plan mode ([MODE-3](../permission-modes.md#MODE-3)) and the `read-only`
@@ -201,3 +202,31 @@ a pick applies to the session only and changes no inherited default
 `verified-by: bravebot_tui::app::tests::image_model::an_image_picker_opened_under_a_turn_is_settled_by_the_step_the_turn_takes_each_frame`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_command_sets_model_and_turns_off`
 `verified-by: bravebot_tui::command_table::tab_completes_the_image_model_words`
+
+<a id="IMAGEGEN-11"></a>
+### IMAGEGEN-11: an animated GIF is asked for only with `imageGif`, a `.gif` path and bounded controls
+
+`imageGif` in `settings.json` is a boolean with `Entitled::OwnOrNamed`. Only `~/.bravebot/settings.json`
+and a file passed with `--settings` may set it, a project or local file that names it is ignored and
+reported by `bravebot doctor`, and anything but `true` leaves GIF output off. The endpoint and model
+are the person's own and are not checked for GIF support, so the setting is the person saying the
+endpoint answers a GIF request.
+
+With it on, `image_generate` accepts `output_format` (the word `gif`, or absent for a still image),
+`frame_count` (a whole number from 2 to 16) and `frame_duration_ms` (a whole number from 20 to 2000).
+All three are JSON literals and routing ([TOOL-1](tool-surface.md#TOOL-1)). A call is refused before
+the person is asked and before any request is sent when `output_format` is anything but `gif`,
+`imageGif` is off, the destination does not end in `.gif`, either number is absent, not a whole number
+or outside its range, or a number is given without `output_format`. The approval names the format,
+the count and the duration beside the model and host, and the request carries the same three fields.
+A still-image request carries none of them.
+
+The result keeps everything [IMAGEGEN-7](#IMAGEGEN-7) and [IMAGEGEN-8](#IMAGEGEN-8) say of a still
+image: bounded decoding, staged replacement, `Label::untrusted_public()`, no read-back and no derived
+still preview.
+
+`verified-by: bravebot_config::settings::only_a_boolean_true_in_the_persons_own_layers_lets_an_image_be_a_gif`
+`verified-by: bravebot_config::settings::each_home_only_key_is_refused_to_the_layers_its_rule_names`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_refuses_a_badly_asked_gif_before_prompting_or_sending`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_sends_and_shows_the_gif_controls_and_quarantines_the_result`
+`verified-by: bravebot_cli::doctor::a_checkout_naming_any_home_only_key_is_reported_with_the_key_and_the_file`

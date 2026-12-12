@@ -10,7 +10,7 @@ guards:
   - symbol: Produced::problem
     sites:
       - crates/agent/src/tools.rs: 264
-      - crates/agent/src/tools/image_generate.rs: 26
+      - crates/agent/src/tools/image_generate.rs: 27
       - crates/agent/src/tools/message.rs: 14
       - crates/agent/src/tools/link.rs: 6
       - crates/agent/src/tools/recall.rs: 29
@@ -57,7 +57,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`fetch_url`](fetch-url.md) | `url`, `read` | none | a reference |
 | [`web_search`](web-search.md) | `service`, `country`, `search_lang`, `ui_lang`, `count`, `offset`, `safesearch`, `spellcheck`, `freshness`, `text_decorations`, `result_filter`, `units`, `extra_snippets`, `operators`, `operators_fallback`, `include_fetch_metadata`, `maximum_number_of_urls`, `maximum_number_of_tokens`, `context_threshold_mode`, `maximum_number_of_tokens_per_url`, `latitude`, `longitude`, `radius`, `read` | `q`, `location` | a reference |
 | [`download_url`](download-url.md) | `url`, `path` | none | the path and the byte count |
-| [`image_generate`](image-generate.md) | `path` | `prompt` | the path, byte count, and model |
+| [`image_generate`](image-generate.md) | `path`, `output_format`, `frame_count`, `frame_duration_ms` | `prompt` | the path, byte count, and model |
 | [`load_skill`](load-skill.md) | `name` | none | the skill's text |
 | [`search_skills`](search-skills.md) | `query` | none | matching skills' names and descriptions, or a count of further matches |
 | [`load_tool`](#TOOL-8) ([SERVERS-16](../mcp-servers.md#SERVERS-16) for a server's tool) | `name` | none | confirmation that the tool, a built-in held back or a server's tool, is offered from the next request |
