@@ -2377,6 +2377,7 @@ mod tests {
     /// regressions it rejects: a `remove` that leaves the tokens of a server nobody can name any
     /// more, and one that removes the tokens of a neighbouring alias.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn removing_a_server_removes_its_stored_sign_ins_and_no_other() {
         let directory = scratch("remove-sign-ins");
         let (outcome, _) = typing(

@@ -2898,7 +2898,7 @@ pub(crate) fn offer_for_test(entries: &[(&str, &str, &str)]) -> Offer {
 }
 
 /// An offer of the tools in `entries`, as [`offer_for_test`] makes it, called through `session`.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn offer_over_for_test(session: &Session, entries: &[(&str, &str, &str)]) -> Offer {
     Offer {
         session: session.clone(),
