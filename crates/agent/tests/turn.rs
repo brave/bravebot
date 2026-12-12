@@ -5240,6 +5240,255 @@ fn time_blocked_at_the_file_boundary_is_charged_to_file_wait_and_not_to_the_tool
     );
 }
 
+/// A round asking for two reads at once runs them as a read-ahead batch on their own threads
+/// (TURN-10, `tools::read_ahead`), each tagged by its own tool so a capture it blocks inside is
+/// read by that name and not a read beside it (`crate::timing::share_by_tool`). The boundary is
+/// held from outside the turn as the single-call test above holds it, and both reads block on it
+/// together: the search's wait lands on `search_ms`, and the listing's does not land anywhere,
+/// since `list_files` shares the batch with `search` but is not one of the four tools a figure is
+/// kept for.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_read_ahead_batch_credits_each_reads_wait_to_its_own_tool() {
+    let scratch = Scratch::new("timing-file-wait-read-ahead");
+    std::fs::write(scratch.path.join("needle.txt"), "the NEEDLE is here").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_sequence(vec![
+        two_tool_requests(
+            ("search", r#"{"pattern":"NEEDLE"}"#),
+            ("list_files", r#"{"directory":"."}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    let authority = bravebot_core::file_authority::FileAuthority::new(
+        bravebot_core::trust::TrustStore::new("/work"),
+    );
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let holder = {
+        let authority = authority.clone();
+        std::thread::spawn(move || {
+            let guard = authority.capture();
+            held_tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(guard);
+        })
+    };
+    held_rx.recv().unwrap();
+
+    let task =
+        Task::new("search for the needle and list the directory").with_file_authority(authority);
+    let outcome = turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+    holder.join().unwrap();
+
+    let timing = outcome.timing;
+    let by_tool = timing.file_wait_by_tool;
+    assert!(
+        timing.file_wait_ms >= 100,
+        "the wait at the boundary was not counted: {timing:?}"
+    );
+    assert!(
+        by_tool.search_ms >= 100,
+        "the search's wait was not attributed to search: {timing:?}"
+    );
+    assert_eq!(
+        by_tool.read_file_ms, 0,
+        "a tool that never ran was credited with a wait: {timing:?}"
+    );
+    assert_eq!(
+        by_tool.run_ms, 0,
+        "a tool that never ran was credited with a wait: {timing:?}"
+    );
+    assert_eq!(
+        by_tool.write_file_ms, 0,
+        "a tool that never ran was credited with a wait: {timing:?}"
+    );
+}
+
+/// Tells a background thread the instant the turn starts waiting on a delegate, so a test can
+/// time a hold to it rather than to a guessed duration. `delegate_waiting` is called once for the
+/// first delegate and again for the second, and each fires its own signal exactly once.
+struct DelegatesWaitedOn {
+    calls: std::sync::atomic::AtomicUsize,
+    first: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    second: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+}
+
+impl bravebot_agent::report::Reporter for DelegatesWaitedOn {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn delegate_waiting(&mut self, _delegate: bravebot_agent::report::DelegateId) {
+        let signal = match self.calls.fetch_add(1, Ordering::SeqCst) {
+            0 => &self.first,
+            1 => &self.second,
+            _ => return,
+        };
+        if let Some(signal) = signal.lock().unwrap().take() {
+            signal.send(()).ok();
+        }
+    }
+}
+
+/// #3727 asked the file-authority wait be visible by tool and not only as one combined figure
+/// (bravebot#3761). Two delegates of one run are each blocked at the real boundary inside a
+/// different tool, one after the other, and `/status`'s figures (`outcome.timing`) attribute the
+/// wait to the right one and not to a single bucket or to each other's.
+///
+/// The boundary is held from outside the turn, as `time_blocked_at_the_file_boundary_is_charged_
+/// to_file_wait_and_not_to_the_tool` holds it for a single call: real `RwLock` contention under
+/// test, not a fabricated figure. Neither hold is timed against a guessed duration from the turn's
+/// own start: each is acquired before the delegate it blocks can be spawned, but its fixed delay
+/// does not begin until [`DelegatesWaitedOn`] reports the turn is waiting on that delegate, which
+/// keeps the turn's own startup, the parent's planner round and `spawn_agent`'s dispatch out of the
+/// budget the delegate's call has to land inside. What is left inside the budget after that signal
+/// (the delegate's own planner round, its dispatch, and its attempt to enter the boundary) is a
+/// delay that remains: nothing outside the turn observes the instant a delegate's own call reaches
+/// the boundary, only that the turn has started waiting on it (TS-005). The second hold is in
+/// addition never acquired before [`DelegatesWaitedOn`] reports the turn waiting on the second
+/// delegate, which cannot happen before the first has fully ended, the planner has been asked
+/// again, and the second has been started, so the second hold is always in place before the
+/// second delegate's `write_file` can reach it. The two delegates never run at once, so the two
+/// windows cannot overlap, and each tool's figure is read from its own.
+#[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_blocked_in() {
+    let scratch = Scratch::new("timing-file-wait-by-tool-multi-delegate");
+    std::fs::write(scratch.path.join("present.md"), "THERE").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "ASK-ALL",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"READ-THE-FILE-NOW"}"#,
+                ),
+                reply_with("waiting on the read"),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"WRITE-THE-FILE-NOW"}"#,
+                ),
+                reply_with("waiting on the write"),
+                reply_with("both delegates are in"),
+            ],
+        ),
+        (
+            "READ-THE-FILE-NOW",
+            vec![
+                tool_request("read_file", r#"{"path":"present.md"}"#),
+                reply_with("read it"),
+            ],
+        ),
+        (
+            "WRITE-THE-FILE-NOW",
+            vec![
+                tool_request("write_file", r#"{"path":"written.md","contents":"hi"}"#),
+                reply_with("wrote it"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    let authority = bravebot_core::file_authority::FileAuthority::new(
+        bravebot_core::trust::TrustStore::new("/work"),
+    );
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (first_waiting_tx, first_waiting_rx) = std::sync::mpsc::channel();
+    let (second_tx, second_rx) = std::sync::mpsc::channel();
+    let staged = {
+        let authority = authority.clone();
+        std::thread::spawn(move || {
+            let first = authority.capture();
+            held_tx.send(()).unwrap();
+            // Waits for the turn itself to say it is now waiting on the first delegate, so the
+            // fixed delay below never has to cover the turn's own startup, the parent's planner
+            // round or spawn_agent's dispatch: only the delegate's own planner round, dispatch and
+            // attempt to enter the boundary are left inside it, and nothing outside the turn
+            // signals that last part (TS-005).
+            first_waiting_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the turn never waited on the first delegate");
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(first);
+            // Waits for the turn itself to say it is now waiting on the second delegate, so this
+            // is in place before that delegate's call can reach it, however long the first
+            // delegate and the round trip after it took.
+            second_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the turn never waited on a second delegate");
+            let second = authority.capture();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(second);
+        })
+    };
+    held_rx.recv().unwrap();
+
+    let mut reporter = DelegatesWaitedOn {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+        first: std::sync::Mutex::new(Some(first_waiting_tx)),
+        second: std::sync::Mutex::new(Some(second_tx)),
+    };
+    let task = Task::new("ASK-ALL").with_file_authority(authority);
+    let outcome = turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    staged.join().unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("written.md")).ok(),
+        Some("hi".to_string()),
+        "the delegate's write never landed"
+    );
+
+    let timing = outcome.timing;
+    let by_tool = timing.file_wait_by_tool;
+    assert!(
+        by_tool.read_file_ms >= 100,
+        "the read delegate's wait was not attributed to read_file: {timing:?}"
+    );
+    assert!(
+        by_tool.write_file_ms >= 100,
+        "the write delegate's wait was not attributed to write_file: {timing:?}"
+    );
+    assert_eq!(
+        by_tool.search_ms, 0,
+        "a tool that never ran was credited with a wait: {timing:?}"
+    );
+    assert_eq!(
+        by_tool.run_ms, 0,
+        "a tool that never ran was credited with a wait: {timing:?}"
+    );
+    assert!(
+        timing.file_wait_ms >= by_tool.write_file_ms + by_tool.read_file_ms,
+        "the two tools' figures came to more than the combined total: {timing:?}"
+    );
+}
+
 /// The property that matters: a refused write does not touch the disk.
 #[test]
 fn a_refused_write_does_not_happen() {

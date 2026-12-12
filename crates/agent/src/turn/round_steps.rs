@@ -1458,13 +1458,9 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
                 reporter.last_spent(),
                 reporter.take_inference(),
                 // Every span this delegate (and the delegates it joined) was blocked at the
-                // boundary, as two instants each, for the parent to clip to its join windows.
-                seeded
-                    .file_authority
-                    .all_waits()
-                    .into_iter()
-                    .map(crate::timing::Interval::from)
-                    .collect::<Vec<_>>(),
+                // boundary, each still named by the tool it was blocked inside, for the parent to
+                // clip to its join windows and read by tool (`crate::timing::share_by_tool`).
+                seeded.file_authority.all_waits(),
             )
             // `own` is dropped here, after the run and its report are done with the directory.
         });
@@ -2429,6 +2425,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     took: std::time::Duration,
     stalled: std::time::Duration,
     file_wait: std::time::Duration,
+    file_wait_by_tool: crate::timing::FileWaitByTool,
     output: &mut tools::Output,
 ) where
     S: Sink + ?Sized + Send,
@@ -2549,6 +2546,10 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     // what is left of the call so the parts cannot exceed it.
     let file_wait = file_wait.min(took.saturating_sub(stalled));
     state.spent.file_wait += file_wait;
+    state
+        .spent
+        .file_wait_by_tool
+        .add(file_wait_by_tool.capped_to(file_wait));
     // What the model waited for inside the call, which is not what the call spent working:
     // a processor is a request, and its seconds belong with the other requests'.
     let waited = match output.inference_interval {

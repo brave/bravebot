@@ -85,6 +85,120 @@ impl Activity {
     }
 }
 
+/// The tools a file-authority wait is named by, fixed and in this order: a later one is credited
+/// only for what an earlier one in it does not already cover, so the four together are never more
+/// than the figure they split (`Timing::file_wait_ms`). `read_file` leads for no reason beyond
+/// needing a fixed order at all.
+const FILE_WAIT_TOOLS: [&str; 4] = ["read_file", "search", "run", "write_file"];
+
+/// How long [`Timing::file_wait_ms`] was spent blocked inside each of the four tools #3727 asked
+/// for a figure by, named exactly as [`FILE_WAIT_TOOLS`] does.
+///
+/// A capture a wait came from that named no tool, or named one other than these four (`list_files`
+/// among them, which shares a read-ahead batch with `search` and is not read as it), is not in any
+/// of the four. It is still in [`Timing::file_wait_ms`]: this is a breakdown of part of that
+/// figure, not a second reckoning of it, and the total is never derived from or capped by this.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileWaitByTool {
+    #[serde(default)]
+    pub read_file_ms: u64,
+    #[serde(default)]
+    pub search_ms: u64,
+    #[serde(default)]
+    pub run_ms: u64,
+    #[serde(default)]
+    pub write_file_ms: u64,
+}
+
+impl FileWaitByTool {
+    /// Whether nothing was counted, which is what a record written before this was kept reads as.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn get(&self, tool: &str) -> u64 {
+        match tool {
+            "read_file" => self.read_file_ms,
+            "search" => self.search_ms,
+            "run" => self.run_ms,
+            "write_file" => self.write_file_ms,
+            _ => 0,
+        }
+    }
+
+    fn set(&mut self, tool: &str, millis: u64) {
+        match tool {
+            "read_file" => self.read_file_ms = millis,
+            "search" => self.search_ms = millis,
+            "run" => self.run_ms = millis,
+            "write_file" => self.write_file_ms = millis,
+            _ => {}
+        }
+    }
+
+    /// Add another turn's figures, for a total over a session.
+    pub fn add(&mut self, other: Self) {
+        self.read_file_ms = self.read_file_ms.saturating_add(other.read_file_ms);
+        self.search_ms = self.search_ms.saturating_add(other.search_ms);
+        self.run_ms = self.run_ms.saturating_add(other.run_ms);
+        self.write_file_ms = self.write_file_ms.saturating_add(other.write_file_ms);
+    }
+
+    /// This breakdown, shrunk if its four figures come to more than `cap`: the same four, in the
+    /// same fixed order, each kept ahead of the ones after it, the way `cap` itself was clamped
+    /// against what the call it describes had left to spend (`Timing::tools_ms`'s own note).
+    pub(crate) fn capped_to(self, cap: Duration) -> Self {
+        let mut remaining = millis(cap);
+        let mut out = Self::default();
+        for tool in FILE_WAIT_TOOLS {
+            let take = self.get(tool).min(remaining);
+            remaining -= take;
+            out.set(tool, take);
+        }
+        out
+    }
+}
+
+/// How much of `total` to credit to each of the four tools in [`FILE_WAIT_TOOLS`], from `spans`
+/// tagged by which one each was blocked inside, each instant of `window` counted at most once
+/// however many of the four's spans cover it: a later tool in the order is credited only for what
+/// an earlier one does not already, so the four together are never more than `total`.
+///
+/// `requests` is claimed before any tool, so a span's part that a request also covers adds nothing
+/// to that tool's share: `total` already excludes it (a request wins over a blocked span, see
+/// [`DelegateWait::collected`]), and crediting it to whichever tool's span happens to come first in
+/// the fixed order would move time that was never file wait into a tool's figure.
+///
+/// `total` is handed in rather than read off `spans` itself, because a caller clamps the raw union
+/// of a wait against other figures first (the call it ran inside, or an earlier join's charge);
+/// this divides whatever that clamp left, so the parts of this breakdown stay parts of that figure
+/// and not of some larger one `spans` alone would union to.
+pub(crate) fn share_by_tool(
+    spans: &[bravebot_core::file_authority::Wait],
+    requests: &[Interval],
+    window: Interval,
+    total: Duration,
+) -> FileWaitByTool {
+    let mut claimed: Vec<Interval> = requests.to_vec();
+    let mut remaining = total;
+    let mut out = FileWaitByTool::default();
+    for tool in FILE_WAIT_TOOLS {
+        let before = covered(&claimed, window);
+        claimed.extend(
+            spans
+                .iter()
+                .filter(|span| span.tool == Some(tool))
+                .copied()
+                .map(Interval::from),
+        );
+        let after = covered(&claimed, window);
+        let take = after.saturating_sub(before).min(remaining);
+        remaining = remaining.saturating_sub(take);
+        out.set(tool, millis(take));
+    }
+    out
+}
+
 /// How a turn's wall clock divided up, and what it did in that time.
 ///
 /// Nothing in here is content, a path, or a label. It is five counts of milliseconds and the
@@ -125,6 +239,12 @@ pub struct Timing {
     /// A record written before this figure existed reads as zero.
     #[serde(default)]
     pub file_wait_ms: u64,
+    /// How much of [`Timing::file_wait_ms`] was spent inside each of the four tools #3727 asked
+    /// about, where that much of it could be named a tool at all (see [`FileWaitByTool`]). Left
+    /// out of a record while nothing was counted, and read as nothing counted from a record
+    /// written before it was kept.
+    #[serde(default, skip_serializing_if = "FileWaitByTool::is_empty")]
+    pub file_wait_by_tool: FileWaitByTool,
     /// What the turn did while the clock ran. Left out of a record while nothing was counted, and
     /// read as nothing counted from a record written before it was kept.
     #[serde(default, skip_serializing_if = "Activity::is_empty")]
@@ -157,6 +277,7 @@ impl Timing {
         self.tools_ms += other.tools_ms;
         self.stalled_ms += other.stalled_ms;
         self.file_wait_ms += other.file_wait_ms;
+        self.file_wait_by_tool.add(other.file_wait_by_tool);
         self.activity.add(other.activity);
     }
 
@@ -169,6 +290,7 @@ impl Timing {
         self.tools_ms += other.tools_ms;
         self.stalled_ms += other.stalled_ms;
         self.file_wait_ms += other.file_wait_ms;
+        self.file_wait_by_tool.add(other.file_wait_by_tool);
         self.activity.add(other.activity);
     }
 }
@@ -187,6 +309,9 @@ pub struct Elapsed {
     pub stalled: Duration,
     /// Time blocked entering the file-authority boundary, see [`Timing::file_wait_ms`].
     pub file_wait: Duration,
+    /// How much of `file_wait` was spent inside each of the four tools, see
+    /// [`Timing::file_wait_by_tool`].
+    pub file_wait_by_tool: FileWaitByTool,
     /// Summaries the turn has made, see [`Activity::compactions`].
     pub compactions: u64,
 }
@@ -203,6 +328,7 @@ impl Elapsed {
             tools_ms: millis(self.tools),
             stalled_ms: millis(self.stalled),
             file_wait_ms: millis(self.file_wait),
+            file_wait_by_tool: self.file_wait_by_tool,
             activity: Activity::of(account, self.compactions),
         }
     }
@@ -281,6 +407,8 @@ fn covered(requests: &[Interval], wait: Interval) -> Duration {
 pub(crate) struct Collected {
     pub inference: Duration,
     pub file_wait: Duration,
+    /// `file_wait`, by which of the four tools a span blocked inside, where a capture named one.
+    pub by_tool: FileWaitByTool,
 }
 
 /// Join windows never overlap: the parent joins on one thread. A later join may return a
@@ -387,15 +515,23 @@ impl DelegateWait {
     /// later join can cover a span an earlier join already charged to file wait. That span stays
     /// charged to file wait, the charge for it is not repeated for inference, and the sum of the
     /// two charges stays equal to the union of the requests and blocked spans over the windows.
+    ///
+    /// `blocked`'s by-tool breakdown is read only from this join's own window and its own new
+    /// spans, not from the history `self.blocked` keeps for the total above: a span an earlier
+    /// join already charged to file wait keeps the tool it was credited to then, the same way its
+    /// charge is never moved once made. It is capped to `added.file_wait`, so it can fall short of
+    /// what a span's own union would be (an untagged span, or one a later request retroactively
+    /// claims some of, leaves the gap uncredited to any tool) but never exceed it.
     pub fn collected(
         &mut self,
         wait: Interval,
         requests: Vec<Interval>,
-        blocked: Vec<Interval>,
+        blocked: &[bravebot_core::file_authority::Wait],
     ) -> Collected {
         self.waits.push(wait);
         self.requests.extend(requests);
-        self.blocked.extend(blocked);
+        self.blocked
+            .extend(blocked.iter().copied().map(Interval::from));
         let inference: Duration = self
             .waits
             .iter()
@@ -413,9 +549,11 @@ impl DelegateWait {
         // union goes to inference.
         let blocked_total = file_wait.max(self.charged_blocked);
         let inference_total = either.saturating_sub(blocked_total);
+        let added_file_wait = blocked_total.saturating_sub(self.charged_blocked);
         let added = Collected {
             inference: inference_total.saturating_sub(self.charged),
-            file_wait: blocked_total.saturating_sub(self.charged_blocked),
+            file_wait: added_file_wait,
+            by_tool: share_by_tool(blocked, &self.requests, wait, added_file_wait),
         };
         self.charged = inference_total;
         self.charged_blocked = blocked_total;
@@ -431,6 +569,21 @@ mod tests {
         Interval {
             start: base + Duration::from_millis(start),
             end: base + Duration::from_millis(end),
+        }
+    }
+
+    /// A blocked span for [`DelegateWait::collected`]'s `blocked` argument, named `tool` or
+    /// untagged where a test does not care which tool it is read as.
+    fn wait(
+        base: Instant,
+        start: u64,
+        end: u64,
+        tool: Option<&'static str>,
+    ) -> bravebot_core::file_authority::Wait {
+        bravebot_core::file_authority::Wait {
+            start: base + Duration::from_millis(start),
+            end: base + Duration::from_millis(end),
+            tool,
         }
     }
 
@@ -478,7 +631,7 @@ mod tests {
                 .collected(
                     interval(base, 100, 150),
                     vec![interval(base, 120, 140)],
-                    vec![]
+                    &[]
                 )
                 .inference,
             Duration::from_millis(20)
@@ -487,11 +640,7 @@ mod tests {
         // spans a gap between joins; that gap is the parent's own work, not delegate wait.
         assert_eq!(
             waits
-                .collected(
-                    interval(base, 170, 200),
-                    vec![interval(base, 80, 190)],
-                    vec![]
-                )
+                .collected(interval(base, 170, 200), vec![interval(base, 80, 190)], &[])
                 .inference,
             Duration::from_millis(50)
         );
@@ -500,7 +649,7 @@ mod tests {
                 .collected(
                     interval(base, 220, 230),
                     vec![interval(base, 100, 190)],
-                    vec![]
+                    &[]
                 )
                 .inference,
             Duration::ZERO
@@ -514,11 +663,11 @@ mod tests {
     fn delegates_blocked_together_charge_the_union_once_and_a_request_wins() {
         let base = Instant::now();
         let mut waits = DelegateWait::default();
-        let blocked: Vec<_> = (0..30).map(|_| interval(base, 110, 150)).collect();
+        let blocked: Vec<_> = (0..30).map(|_| wait(base, 110, 150, None)).collect();
         let added = waits.collected(
             interval(base, 100, 200),
             vec![interval(base, 140, 160)],
-            blocked,
+            &blocked,
         );
         // 110..140 is blocked with no request; 140..150 is also inside a request, which wins.
         assert_eq!(added.file_wait, Duration::from_millis(30));
@@ -528,14 +677,14 @@ mod tests {
         let later = waits.collected(
             interval(base, 300, 320),
             vec![],
-            vec![interval(base, 100, 150)],
+            &[wait(base, 100, 150, None)],
         );
         assert_eq!(later.file_wait, Duration::from_millis(10));
         // Seen again, and with one new span inside a new window, only the new span is charged.
         let again = waits.collected(
             interval(base, 400, 410),
             vec![],
-            vec![interval(base, 100, 150), interval(base, 400, 405)],
+            &[wait(base, 100, 150, None), wait(base, 400, 405, None)],
         );
         assert_eq!(again.file_wait, Duration::from_millis(5));
     }
@@ -550,7 +699,7 @@ mod tests {
         let first = waits.collected(
             interval(base, 100, 140),
             vec![],
-            vec![interval(base, 100, 140)],
+            &[wait(base, 100, 140, None)],
         );
         assert_eq!(first.file_wait, Duration::from_millis(40));
         assert_eq!(first.inference, Duration::ZERO);
@@ -558,7 +707,7 @@ mod tests {
         let second = waits.collected(
             interval(base, 200, 210),
             vec![interval(base, 100, 140), interval(base, 200, 205)],
-            vec![],
+            &[],
         );
         assert_eq!(second.file_wait, Duration::ZERO);
         assert_eq!(second.inference, Duration::from_millis(5));
@@ -567,6 +716,144 @@ mod tests {
             first.inference + first.file_wait + second.inference + second.file_wait,
             Duration::from_millis(45)
         );
+    }
+
+    /// A span named for a tool charges `file_wait` to that tool's own figure, and one named for
+    /// nothing (an untagged capture, or a tool the four do not list) leaves the total charged but
+    /// credits none of them.
+    #[test]
+    fn collected_credits_file_wait_to_the_tool_a_blocked_span_names() {
+        let base = Instant::now();
+        for tool in ["read_file", "search", "run", "write_file"] {
+            let mut waits = DelegateWait::default();
+            let added = waits.collected(
+                interval(base, 100, 150),
+                vec![],
+                &[wait(base, 100, 150, Some(tool))],
+            );
+            assert_eq!(added.file_wait, Duration::from_millis(50), "{tool}");
+            assert_eq!(added.by_tool.get(tool), 50, "{tool}: {:?}", added.by_tool);
+        }
+        // Untagged, or a tool the four do not name: the total is still charged, and no bucket is.
+        for untracked in [None, Some("list_files")] {
+            let mut waits = DelegateWait::default();
+            let added = waits.collected(
+                interval(base, 100, 150),
+                vec![],
+                &[wait(base, 100, 150, untracked)],
+            );
+            assert_eq!(added.file_wait, Duration::from_millis(50));
+            assert_eq!(
+                added.by_tool,
+                FileWaitByTool::default(),
+                "{untracked:?} was credited to a bucket"
+            );
+        }
+    }
+
+    /// Two delegates blocked in the same window but on different tools, in disjoint spans, are
+    /// each credited to their own tool, and the two come to no more than the total (FILEWAIT-1).
+    #[test]
+    fn collected_splits_file_wait_between_two_tools_blocked_in_disjoint_spans() {
+        let base = Instant::now();
+        let mut waits = DelegateWait::default();
+        let added = waits.collected(
+            interval(base, 100, 200),
+            vec![],
+            &[
+                wait(base, 100, 140, Some("write_file")),
+                wait(base, 150, 200, Some("read_file")),
+            ],
+        );
+        assert_eq!(added.file_wait, Duration::from_millis(90));
+        assert_eq!(added.by_tool.write_file_ms, 40);
+        assert_eq!(added.by_tool.read_file_ms, 50);
+        assert_eq!(added.by_tool.search_ms, 0);
+        assert_eq!(added.by_tool.run_ms, 0);
+    }
+
+    /// The same instant covered by two different tools' spans (two delegates blocked on the same
+    /// boundary at once, each by a different call) is credited to exactly one of them, in the
+    /// fixed order, rather than to both: the four never come to more than the total they split.
+    #[test]
+    fn collected_credits_an_overlapping_instant_to_one_tool_in_the_fixed_order() {
+        let base = Instant::now();
+        let mut waits = DelegateWait::default();
+        let added = waits.collected(
+            interval(base, 100, 200),
+            vec![],
+            &[
+                wait(base, 100, 200, Some("write_file")),
+                wait(base, 100, 200, Some("search")),
+            ],
+        );
+        assert_eq!(added.file_wait, Duration::from_millis(100));
+        assert_eq!(
+            added.by_tool.search_ms + added.by_tool.write_file_ms,
+            100,
+            "{:?}",
+            added.by_tool
+        );
+        assert_eq!(
+            added.by_tool.search_ms, 100,
+            "search leads write_file in the fixed order: {:?}",
+            added.by_tool
+        );
+    }
+
+    /// A request covering part of a window where two different tools were blocked wins over the
+    /// span it covers, as the combined `file_wait` total already reflects (a request wins where it
+    /// overlaps a blocked span). The breakdown must agree: the tool whose span the request covers
+    /// is not credited for that part, and the credit lands on the tool actually blocked once the
+    /// request's coverage is excluded, not on whichever of the four happens to come first in the
+    /// fixed order (FILEWAIT-1).
+    #[test]
+    fn collected_excludes_a_requests_coverage_from_the_tool_it_covers_before_dividing() {
+        let base = Instant::now();
+        let mut waits = DelegateWait::default();
+        let added = waits.collected(
+            interval(base, 0, 100),
+            vec![interval(base, 0, 50)],
+            &[
+                wait(base, 0, 50, Some("read_file")),
+                wait(base, 50, 100, Some("write_file")),
+            ],
+        );
+        assert_eq!(added.file_wait, Duration::from_millis(50));
+        assert_eq!(
+            added.by_tool.write_file_ms, 50,
+            "the span not covered by the request was not credited to its own tool: {:?}",
+            added.by_tool
+        );
+        assert_eq!(
+            added.by_tool.read_file_ms, 0,
+            "the request's own coverage over read_file's span was credited to a tool as file \
+             wait: {:?}",
+            added.by_tool
+        );
+    }
+
+    /// A breakdown whose four figures come to more than a cap is shrunk to it, each tool kept
+    /// ahead of the ones after it in the fixed order.
+    #[test]
+    fn file_wait_by_tool_capped_to_shrinks_in_the_fixed_order() {
+        let over = FileWaitByTool {
+            read_file_ms: 30,
+            search_ms: 30,
+            run_ms: 30,
+            write_file_ms: 30,
+        };
+        let capped = over.capped_to(Duration::from_millis(50));
+        assert_eq!(
+            capped,
+            FileWaitByTool {
+                read_file_ms: 30,
+                search_ms: 20,
+                run_ms: 0,
+                write_file_ms: 0,
+            }
+        );
+        assert_eq!(over.capped_to(Duration::from_millis(200)), over);
     }
 
     /// A record written before the file-wait figure existed reads it as zero, not as an error.
@@ -604,14 +891,17 @@ mod tests {
             Wait {
                 start: at(0),
                 end: at(30),
+                tool: None,
             },
             Wait {
                 start: at(10),
                 end: at(40),
+                tool: None,
             },
             Wait {
                 start: at(10),
                 end: at(40),
+                tool: None,
             },
         ];
         // `now` is later than every span, so the window holds all of them.
@@ -818,6 +1108,36 @@ mod tests {
             serde_json::from_str(r#"{"activity":{"requests":2}}"#).expect("parses");
         assert_eq!(partial.activity.requests, 2);
         assert_eq!(partial.activity.written_tokens, 0);
+    }
+
+    /// An empty breakdown adds nothing to the record a turn is written in, a record from before it
+    /// was kept reads it as none counted, and a breakdown survives being written.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn file_wait_by_tool_is_left_out_while_empty_and_survives_a_round_trip() {
+        let none = serde_json::to_string(&Timing::default()).expect("serialises");
+        assert!(!none.contains("file_wait_by_tool"), "{none}");
+        let old: Timing = serde_json::from_str(
+            r#"{"wall_ms":10,"inference_ms":4,"tools_ms":3,"stalled_ms":1,"file_wait_ms":5}"#,
+        )
+        .expect("parses");
+        assert!(old.file_wait_by_tool.is_empty());
+
+        let counted = Timing {
+            file_wait_ms: 90,
+            file_wait_by_tool: FileWaitByTool {
+                read_file_ms: 10,
+                search_ms: 20,
+                run_ms: 30,
+                write_file_ms: 30,
+            },
+            ..Default::default()
+        };
+        let body = serde_json::to_string(&counted).expect("serialises");
+        assert_eq!(
+            serde_json::from_str::<Timing>(&body).expect("parses"),
+            counted
+        );
     }
 
     /// The figures are written into a session record, so they have to survive being one.

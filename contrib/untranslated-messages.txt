@@ -625,6 +625,10 @@ fr:status-server-openshell-image-only
 fr:status-server-openshell-manifest-runs
 fr:status-server-openshell-offered
 fr:status-server-openshell-sandbox
+fr:status-time-file-wait-read-file
+fr:status-time-file-wait-run
+fr:status-time-file-wait-search
+fr:status-time-file-wait-write-file
 fr:summary-model-unconfigured
 fr:transcript-copy-block
 fr:trigger-added

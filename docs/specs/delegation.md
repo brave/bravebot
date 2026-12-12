@@ -1103,7 +1103,8 @@ measured against the requests of everything beneath it and not only its own dele
 
 Time a delegate spent blocked entering the file-authority boundary is counted the same way, as the
 parent's `file_wait_ms` ([SESSION-12](sessions.md#SESSION-12)). Each delegate hands back the spans
-it was blocked for when it ends, as pairs of instants and nothing else. The parent charges the union
+it was blocked for when it ends, as pairs of instants and, where the capture named one, which of the
+four tools [SESSION-12](sessions.md#SESSION-12) splits that figure by. The parent charges the union
 of those spans clipped to its join windows, so thirty delegates blocked at once on one holder count
 the elapsed time once. Where a blocked span overlaps a request interval, the request is charged and
 the span is not: a delegate whose planner call ran while another of its calls waited was waiting on
@@ -1113,6 +1114,14 @@ figures never come to more than the time the delegates were waiting. A parent's 
 charged this way: their blocked spans are taken off the call that waited. The joins happen between a
 parent's rounds and not inside a call, so a span handed back by a delegate never falls inside the
 window of a parent's call and is not counted there as well.
+
+The by-tool split of one join's charge to `file_wait_ms` is read from that join's own window and the
+spans it was just handed, not from the running totals the paragraph above keeps across every join: a
+span an earlier join already charged keeps the tool it was credited to then. It is credited in the
+same fixed order [SESSION-12](sessions.md#SESSION-12) names, each tool only for what an earlier one
+in the order does not already cover, and capped at the join's own charge to `file_wait_ms`, so the
+four can fall short of that charge (an untagged span, or a late request narrowing an earlier join's
+charge, leaves the gap uncredited to any tool) but never add up to more than it.
 
 **Why.** Adding concurrent request durations would report time the parent did not spend waiting.
 A delegate's final duration alone cannot say which part fell inside a wait. Retaining intervals
@@ -1136,6 +1145,10 @@ again.
 `verified-by: bravebot_agent::turn::delegate_read_output_vetting_covers_parent_wait`
 `verified-by: bravebot_agent::turn::stopped_parents_collect_outstanding_delegate_usage_once`
 `verified-by: bravebot_agent::turn::delegate_processor_compaction_and_vetting_requests_cover_parent_waits`
+`verified-by: bravebot_agent::timing::collected_credits_file_wait_to_the_tool_a_blocked_span_names`
+`verified-by: bravebot_agent::timing::collected_splits_file_wait_between_two_tools_blocked_in_disjoint_spans`
+`verified-by: bravebot_agent::timing::collected_credits_an_overlapping_instant_to_one_tool_in_the_fixed_order`
+`verified-by: bravebot_agent::turn::a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_blocked_in`
 
 <a id="DELEGATE-35"></a>
 ### DELEGATE-35: a delegate's request starts with its parent's bytes, and the first of a call sends first

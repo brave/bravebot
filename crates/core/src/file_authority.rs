@@ -143,16 +143,21 @@ pub struct FileAuthority {
     shared: Arc<Shared>,
     root: Option<Arc<str>>,
     waits: Arc<Mutex<Vec<Wait>>>,
+    /// Named on every wait this handle is the one to record, by [`FileAuthority::tagged`].
+    tool: Option<&'static str>,
 }
 
 /// A span during which one capture was blocked from entering the boundary, on the monotonic clock.
 ///
-/// Two instants and nothing else: no path, label or bytes, so it may be carried, summed and shown
-/// without a release.
+/// Two instants, which tool's call it was blocked inside (where the handle that recorded it was
+/// told), and nothing else: no path, label or bytes, so it may be carried, summed and shown
+/// without a release. Core reads neither field to decide anything; `tool` is carried for
+/// `bravebot_agent::timing` to add up by name once the span is handed back.
 #[derive(Debug, Clone, Copy)]
 pub struct Wait {
     pub start: std::time::Instant,
     pub end: std::time::Instant,
+    pub tool: Option<&'static str>,
 }
 
 impl FileAuthority {
@@ -170,6 +175,7 @@ impl FileAuthority {
             }),
             root: None,
             waits: Arc::new(Mutex::new(Vec::new())),
+            tool: None,
         }
     }
 
@@ -177,13 +183,32 @@ impl FileAuthority {
     /// from every other handle's.
     ///
     /// For a delegate: the figure a turn reports is the time that turn waited, and a delegate's wait
-    /// is not the wait of the turn that started it (DELEGATE-18).
+    /// is not the wait of the turn that started it (DELEGATE-18). Untagged, whatever tag the handle
+    /// it is made from carries: a delegate's own calls name their own tool as they run, and it
+    /// begins with none of them under way.
     #[must_use]
     pub fn with_own_waits(&self) -> Self {
         Self {
             shared: self.shared.clone(),
             root: self.root.clone(),
             waits: Arc::new(Mutex::new(Vec::new())),
+            tool: None,
+        }
+    }
+
+    /// This handle, naming `tool` on every wait it is the one to record from here.
+    ///
+    /// For a turn to say which tool's call a capture is blocked inside while it dispatches one, so
+    /// a session that waited on `write_file` and one that waited on `run` are not read as the same
+    /// figure. The boundary stays shared: tagging a handle changes nothing about who excludes whom,
+    /// only what is written beside a wait this one goes on to record.
+    #[must_use]
+    pub fn tagged(&self, tool: &'static str) -> Self {
+        Self {
+            shared: self.shared.clone(),
+            root: self.root.clone(),
+            waits: self.waits.clone(),
+            tool: Some(tool),
         }
     }
 
@@ -216,7 +241,11 @@ impl FileAuthority {
 
     fn waited(&self, start: std::time::Instant) {
         let end = std::time::Instant::now();
-        self.log().push(Wait { start, end });
+        self.log().push(Wait {
+            start,
+            end,
+            tool: self.tool,
+        });
     }
 
     /// This authority, with a relative name read beneath `root` instead of the map's own root.
@@ -231,6 +260,7 @@ impl FileAuthority {
             shared: self.shared.clone(),
             root: Some(Arc::from(crate::trust::normalise(root))),
             waits: self.waits.clone(),
+            tool: self.tool,
         }
     }
 
@@ -241,6 +271,7 @@ impl FileAuthority {
             shared: self.shared.clone(),
             root: None,
             waits: self.waits.clone(),
+            tool: self.tool,
         }
     }
 

@@ -2572,6 +2572,25 @@ pub(crate) fn strip_namespace(name: &str) -> &str {
     name
 }
 
+/// The name to tag a capture with while `name` is dispatched, for a wait blocked inside it to be
+/// read by `crate::timing::share_by_tool`.
+///
+/// `read_file`, `search`, `run` and `write_file` are the four #3727 asked a figure by. `list_files`
+/// is named too, though it is not one of the four and so is never credited to a bucket of its own:
+/// it shares a read-ahead batch with `search` (`tools::can_read_ahead`), and without a name of its
+/// own a batch of the two would have a listing's wait read as a search's. Every other call is
+/// untagged, so its wait stays in `Timing::file_wait_ms` and in none of the four.
+pub(crate) fn file_wait_tag(name: &str) -> Option<&'static str> {
+    match strip_namespace(name) {
+        "read_file" => Some("read_file"),
+        "search" => Some("search"),
+        "run" => Some("run"),
+        "write_file" => Some("write_file"),
+        "list_files" => Some("list_files"),
+        _ => None,
+    }
+}
+
 /// Which argument names what a call is about.
 ///
 /// Chosen from the tool's own name, which dispatch already matches on, so this decides nothing
@@ -3295,6 +3314,12 @@ pub(crate) fn read_ahead<S: Sink>(
                         // beside it holds.
                         let held = workspace.clone();
                         held.hold_bypass_reach(reach);
+                        // Named for this read's own tool, so a capture blocked inside it is read
+                        // by that name and not another read's beside it (several run at once,
+                        // each on its own branch of the policy, so each tags its own).
+                        branch.exchange_file_authority(
+                            branch.file_authority().tagged(reading.name()),
+                        );
                         let produced = reading.run(&mut branch, &held, &arguments);
                         drop(branch);
                         done.lock()

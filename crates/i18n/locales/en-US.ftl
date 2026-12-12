@@ -3676,6 +3676,13 @@ status-time-stalled = waiting on you
 # only. Counted apart from the tool figure so a slow tool and a queue for the boundary are not the
 # same number.
 status-time-file-wait = waiting on file access
+# The row above split by which of four tools the wait was inside, read by #3727 (FILEWAIT-1).
+# Shown only where the row above is: a part of it, not a fifth figure beside it. A wait a capture
+# named no tool for, or named one other than these four, is in the row above and in none of these.
+status-time-file-wait-read-file = reading a file
+status-time-file-wait-search = searching
+status-time-file-wait-run = running a command
+status-time-file-wait-write-file = writing a file
 # The remainder, with its share of the whole so the reader need not divide it. A turn that
 # delegated reads delegate work that was not a model request here, so a large share is a reason to
 # look at what the delegates ran.
