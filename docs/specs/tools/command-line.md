@@ -293,6 +293,17 @@ counted from a directory nobody may have vouched for, so those refusals state th
 count taken from the directory's entries. Whether a line is refused for either is still one bit
 about the tree per call, which is listed under [Known costs](../labels.md#known-costs).
 
+An operand is text, so a name that is not valid UTF-8 cannot be one. The walk does not render such
+a name lossily, since the rendering is also the spelling of another file's name and the two would
+become one operand. A name that is not UTF-8 that a pattern would match, or a directory whose name
+is not UTF-8 that the walk would enter, refuses the line with a sentence that names no file and no
+count and tells the planner to write a pattern that does not match it. The name is never dropped,
+and no other file stands in for it. A name that is not UTF-8 that no part of the pattern reaches,
+including a name beginning with a dot that the pattern does not write the dot of and a directory
+that `**` does not enter, refuses nothing. Whether a line is refused for this is one more bit about
+the tree per call, of the same kind as the two above, and is listed under the same Known costs
+entry.
+
 **The names a pattern matched are for the person, not the planner.** What is said to the planner
 about a line is said in the words the planner wrote: the result of a run, the account of a job that
 started, moved or ended, an error that the line did not start or run, and a refusal by a deny rule,
@@ -407,6 +418,15 @@ everything and asks nothing.
 `verified-by: bravebot_agent::cmdline::names_past_the_bound_are_refused_without_a_count`
 `verified-by: bravebot_agent::cmdline::names_up_to_the_bound_still_expand`
 `verified-by: bravebot_agent::cmdline::a_walk_past_the_directory_ceiling_is_refused_with_the_cap_only`
+`verified-by: bravebot_agent::cmdline::a_pattern_matching_a_name_that_is_not_text_and_its_lookalike_is_refused`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_text_does_not_refuse_a_pattern_that_does_not_match_it`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_text_is_reached_by_a_star_and_not_by_a_literal`
+`verified-by: bravebot_agent::cmdline::a_directory_that_is_not_text_is_refused_where_the_walk_would_enter_it`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_utf8_is_not_held_as_its_lossy_lookalike`
+`verified-by: bravebot_agent::cmdline::a_walk_refuses_a_name_that_is_not_text_and_does_not_merge_it_with_its_lookalike`
+`verified-by: bravebot_agent::cmdline::a_hidden_directory_that_is_not_text_is_stepped_over_by_a_tree_pattern`
+`verified-by: bravebot_agent::cmdline::the_refusal_of_a_name_that_is_not_text_spells_no_name_and_no_count`
+`verified-by: bravebot_agent::turn::a_glob_matching_a_name_that_is_not_utf8_refuses_the_line_before_anyone_is_asked`
 `verified-by: bravebot_agent::turn::the_refusal_of_too_many_matched_names_does_not_state_how_many_matched`
 `verified-by: bravebot_agent::cmdline::a_tree_pattern_does_not_descend_into_an_ignored_directory`
 `verified-by: bravebot_agent::cmdline::a_dot_file_is_matched_only_by_a_pattern_that_writes_the_dot`

@@ -142,4 +142,4 @@ Stop and report what is left when:
 - 120 minutes have passed since the last push and the verdict is still pending, whether no account has reviewed the head or only some reviewers have answered it, in which case report that the review is still pending at that head and name each reviewer that has not answered;
 - the pull request was merged or closed.
 
-A failing check that does not touch the diff and also fails on the base is not this pull request's to fix: report it and leave it.
+A failing check that is not related to the diff is a defect of the base, not this pull request's to fix: follow pr-fix step 3 for it (cite an open issue or pull request, or file an issue and fix it in a new pull request from `upstream/main`, and re-run its job once on this pull request).

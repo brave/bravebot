@@ -319,19 +319,29 @@ fn the_reads_of_a_round_are_inside_their_captures_at_the_same_time() {
 }
 
 /// The regression it rejects: a limit that is not kept, whether no limit or a thread per
-/// call. Eight calls under a limit of four: each read waits until four are inside, then
-/// stays long enough for a fifth to arrive if the limit were not held.
+/// call. Eight calls under a limit of four: the first four reads wait until all four have
+/// arrived, then each stays long enough for a fifth to arrive if the limit were not held.
+/// Later reads do not wait, since the first four may have left by the time they start.
+/// `arrived` is never decremented, so the wait does not depend on how the threads are
+/// scheduled; `inside` is decremented and gives the most reads that ran at the same time.
 #[test]
 fn no_more_reads_run_at_once_than_the_limit() {
     let (_scratch, workspace) = fixture("ahead-limit");
     let inside = Arc::new(AtomicUsize::new(0));
+    let arrived = Arc::new(AtomicUsize::new(0));
     let highest = Arc::new(AtomicUsize::new(0));
     let gave_up = Arc::new(AtomicUsize::new(0));
-    let (now, most, failed) = (inside.clone(), highest.clone(), gave_up.clone());
+    let (now, came, most, failed) = (
+        inside.clone(),
+        arrived.clone(),
+        highest.clone(),
+        gave_up.clone(),
+    );
     workspace.hold_reads(move |_| {
         let here = now.fetch_add(1, Ordering::SeqCst) + 1;
         most.fetch_max(here, Ordering::SeqCst);
-        wait_for(&now, 4, &failed);
+        came.fetch_add(1, Ordering::SeqCst);
+        wait_for(&came, 4, &failed);
         std::thread::sleep(Duration::from_millis(200));
         most.fetch_max(now.load(Ordering::SeqCst), Ordering::SeqCst);
         now.fetch_sub(1, Ordering::SeqCst);

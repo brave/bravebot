@@ -294,10 +294,14 @@ a link leads and on whether a path exists. That is the same class as the `.git` 
 exceptions above: a path and file system metadata, and never file bytes.
 
 The same holds for whether a `run` line is refused for standing for more than 100 names, or for
-reading more than 4,096 directories (CMDLINE-4). The compile compares how many names the patterns
-matched with the bound, and the refusal states the cap and no count taken from the directory, so
-no number out of a directory nobody vouched for is spelled into a sentence the driver writes. What
-remains is one bit per call, whether the count passed the bound, which
+reading more than 4,096 directories (CMDLINE-4), and for a pattern reaching a name that is not valid
+UTF-8. The compile compares how many names the patterns matched with the bound, and the refusal
+states the cap and no count taken from the directory, so
+no number out of a directory nobody vouched for is spelled into a sentence the driver writes. The
+refusal for a name that is not valid UTF-8 is one fixed sentence that carries no name, no
+rendering of one and no count. What
+remains is one bit per call, whether the count passed the bound or whether a name the pattern
+reaches is not text, which
 [specs/labels.md](../specs/labels.md) lists under Known costs. A change that spelled the count, or
 chose the sentence from a name, would be a violation of shape 1 or 3 and is not covered by this
 paragraph.
