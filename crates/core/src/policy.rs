@@ -237,6 +237,15 @@ impl fmt::Display for Denial {
 
 impl std::error::Error for Denial {}
 
+/// A delegate the gate did not approve, and whether the reason is the turn's ceiling on running
+/// delegates, which lifts when a running one ends ([`Policy::before_delegate_or_wait`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unapproved {
+    pub denial: Denial,
+    /// Set by the gate where the tree held as many delegates as its bound, and for no other refusal.
+    pub tree_is_full: bool,
+}
+
 // The sink's trait, for the gates' signatures to name. Its methods are left to the code.
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -7024,6 +7033,42 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         budget: Option<&Labelled<u64>>,
         parent_left: Option<u64>,
     ) -> Gated<crate::delegate::DelegateSpec> {
+        self.approve_delegate(kind, task, keeping, budget, parent_left, &mut false)
+    }
+
+    /// [`Policy::before_delegate_within`] that also says whether a refusal is the turn's ceiling on
+    /// running delegates, the one bound a running delegate ending lifts (DELEGATE-7, DELEGATE-38).
+    ///
+    /// The answer is set where the gate finds the tree full and nowhere else, so a caller that
+    /// holds a task back until a place frees reads it from this return and never from the words of
+    /// the refusal.
+    pub fn before_delegate_or_wait(
+        &mut self,
+        kind: &Labelled<String>,
+        task: &Labelled<String>,
+        keeping: Option<&Labelled<Vec<String>>>,
+        budget: Option<&Labelled<u64>>,
+        parent_left: Option<u64>,
+    ) -> Result<crate::delegate::DelegateSpec, Unapproved> {
+        let mut tree_is_full = false;
+        self.approve_delegate(kind, task, keeping, budget, parent_left, &mut tree_is_full)
+            .map_err(|denial| Unapproved {
+                denial,
+                tree_is_full,
+            })
+    }
+
+    /// The checks of [`Policy::before_delegate_within`], setting `tree_is_full` where the refusal is
+    /// that the tree holds as many delegates as its bound.
+    fn approve_delegate(
+        &mut self,
+        kind: &Labelled<String>,
+        task: &Labelled<String>,
+        keeping: Option<&Labelled<Vec<String>>>,
+        budget: Option<&Labelled<u64>>,
+        parent_left: Option<u64>,
+        tree_is_full: &mut bool,
+    ) -> Gated<crate::delegate::DelegateSpec> {
         let next = self.spawned + 1;
         let Some(id) = self.number(next) else {
             let at = self.at.map(|at| at.to_string()).unwrap_or_default();
@@ -7168,6 +7213,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         };
 
         let Some(place) = self.tree.claim() else {
+            *tree_is_full = true;
             return Err(self.deny(
                 "delegate",
                 Principle::Capability,

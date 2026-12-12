@@ -2125,6 +2125,10 @@ struct Produced {
     tool_loaded: Option<String>,
     /// The board a `team_board` call declared, for the turn to keep.
     board: Option<bravebot_core::board::Board>,
+    /// Set by `spawn_agent` where the gate refused a delegate because the turn already has as many
+    /// running as its ceiling allows, which a running delegate ending lifts. Taken from the gate's
+    /// own answer, never from the words of the refusal.
+    tree_is_full: bool,
 }
 
 impl Produced {
@@ -2193,6 +2197,7 @@ impl Produced {
             message_sent: None,
             tool_loaded: None,
             board: None,
+            tree_is_full: false,
         }
     }
 
@@ -15665,7 +15670,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
         //
         // Gated once per delegate rather than once per call. A fan-out is several runs, and a
         // gate that saw one of them would be approving the others on the strength of a sibling.
-        let spec = match policy.before_delegate_within(
+        let spec = match policy.before_delegate_or_wait(
             &kind,
             task,
             keeping.as_ref(),
@@ -15673,14 +15678,17 @@ fn spawn_agent<S: Sink, R: Reporter>(
             parent_left,
         ) {
             Ok(spec) => spec,
-            Err(denial) if started.is_empty() => {
-                return Produced::problem(format!("refused: {denial}"));
+            Err(unapproved) if started.is_empty() => {
+                return Produced {
+                    tree_is_full: unapproved.tree_is_full,
+                    ..Produced::problem(format!("refused: {}", unapproved.denial))
+                };
             }
             // The tree filling up is the one refusal that can land partway through a fan-out.
             // The ones before it are started and on the screen, so they run and the planner is
             // told the rest did not.
-            Err(denial) => {
-                rest_refused = Some(denial.to_string());
+            Err(unapproved) => {
+                rest_refused = Some(unapproved.denial.to_string());
                 break;
             }
         };
@@ -15887,6 +15895,18 @@ fn spawn_agent<S: Sink, R: Reporter>(
     produced
 }
 
+/// How the start of one board task came out (DELEGATE-38).
+pub(crate) enum TaskStart {
+    /// The delegate was started.
+    Started(Vec<(crate::report::DelegateId, crate::delegate::Seeded)>),
+    /// The turn already has as many delegates running as its ceiling allows. The task keeps its
+    /// place and starts when a running delegate ends.
+    WaitsForAPlace,
+    /// The gate or the checkout refused the task for a reason that does not lift by itself, with the
+    /// sentence the driver wrote for it.
+    Refused(String),
+}
+
 /// Start the delegate a board's task asks for, as `spawn_agent` would start one of that kind
 /// with that instruction, and give it the reports of the tasks it depends on (DELEGATE-38,
 /// DELEGATE-40).
@@ -15894,8 +15914,10 @@ fn spawn_agent<S: Sink, R: Reporter>(
 /// The whole of the bounds `spawn_agent` keeps are kept here, because this is that function: the
 /// ceiling on running delegates, the depth, the budget a delegate may be given, the capabilities
 /// the kind holds narrowed by this run's, and the checkout a definition asks for. A task the gate
-/// refuses starts nothing and returns an empty list, and its status stays `waiting`. `reports` are
-/// carried to the delegate with the labels they have and are never read here.
+/// refuses starts nothing. Whether the refusal is the ceiling, which a delegate ending lifts, is the
+/// gate's own answer carried on the result and never read from the sentence; every other refusal
+/// comes back with the sentence `spawn_agent` gave. `reports` are carried to the delegate with the
+/// labels they have and are never read here.
 pub(crate) fn start_task<S: Sink, R: Reporter>(
     policy: &mut Policy<'_, S>,
     tools: &mut Tools<'_>,
@@ -15904,19 +15926,28 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
     isolation: Option<&str>,
     instruction: &str,
     reports: &[(String, Labelled<String>)],
-) -> Vec<(crate::report::DelegateId, crate::delegate::Seeded)> {
+) -> TaskStart {
     let mut arguments = json!({ "kind": kind, "task": instruction });
     if let Some(isolation) = isolation {
         arguments["isolation"] = json!(isolation);
     }
-    spawn_agent(policy, tools, reporter, &arguments)
-        .delegate
-        .into_iter()
-        .map(|(id, mut seeded)| {
-            seeded.reports.clone_from(&reports.to_vec());
-            (id, seeded)
-        })
-        .collect()
+    let produced = spawn_agent(policy, tools, reporter, &arguments);
+    if produced.delegate.is_empty() {
+        return match produced.tree_is_full {
+            true => TaskStart::WaitsForAPlace,
+            false => TaskStart::Refused(produced.text.into_trusted().unwrap_or_default()),
+        };
+    }
+    TaskStart::Started(
+        produced
+            .delegate
+            .into_iter()
+            .map(|(id, mut seeded)| {
+                seeded.reports.clone_from(&reports.to_vec());
+                (id, seeded)
+            })
+            .collect(),
+    )
 }
 
 /// One sentence naming what the delegates of a call were started without, or nothing where they

@@ -937,8 +937,17 @@ with it off nothing about delegates changes. Only your own file (`~/.bravebot/se
 the file `--settings` names are read for it. A settings file in a repository, or the managed file,
 cannot turn it on, since a file that arrives with a clone is not yours. A project or local file
 that names it is ignored and reported, and `bravebot doctor` names it. A change takes effect at the
-start of the next turn, and the planner and the delegates cannot change it. The setting is read
-today and the team features it turns on are not built yet, so turning it on changes nothing you see.
+start of the next turn, and the planner and the delegates cannot change it.
+
+With it on, the planner is offered `team_board`, which writes a board of tasks, each with the ids of
+the tasks it depends on. The driver starts each task's delegate when every task it depends on has
+finished, within the limit on running delegates ([`maxRunningDelegates`](#maxrunningdelegates)), and
+hands it the reports of those tasks. A task that cannot start for a reason that does not lift when a
+delegate ends, such as a checkout refused under the `read-only` sandbox mode, is marked failed and
+the planner is told why; the tasks that do not depend on it still start. The delegates of a board can
+send text to each other's tasks with `message_session`, nothing is asked for each message, and a
+delegate that has read content nobody vouched for cannot send. With it off, `team_board` is not
+offered and delegates cannot message each other.
 
 ### `deferMcpToolsAbove`
 

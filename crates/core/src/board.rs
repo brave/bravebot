@@ -393,6 +393,18 @@ impl Board {
         }
     }
 
+    /// The driver tried to start the task at `index` and the start was refused for a reason that
+    /// does not lift when a running delegate ends, so the task will not start. It is `failed`, which
+    /// no task depending on it starts after and which takes the task out of the ready ones, so the
+    /// tasks that do not depend on it still start (DELEGATE-38).
+    pub fn refused(&mut self, index: usize) {
+        if let Some(task) = self.tasks.get_mut(index)
+            && task.status == Status::Waiting
+        {
+            task.status = Status::Failed;
+        }
+    }
+
     /// The delegate started for a task ended with `report`.
     pub fn finished(&mut self, delegate: DelegateId, report: Labelled<String>) {
         if let Some(task) = self.running_for(delegate) {

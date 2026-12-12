@@ -8,7 +8,7 @@ governs:
   - crates/agent/src/tools/team_board.rs
   - crates/core/src/board.rs
 documented-by:
-  - none (gap: a page on running a team of delegates from a board, owed until the design is built)
+  - none (gap: a page on running a team of delegates from a board is owed)
 ---
 
 ## Scope

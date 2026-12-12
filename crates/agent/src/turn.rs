@@ -2874,6 +2874,10 @@ struct State<'s> {
     hook_notices: &'s mut Vec<String>,
     /// The rule files no file touched so far matches, for a round to add once one does (INSTR-16).
     held_rules: crate::rules::Held,
+    /// The tasks of the board the driver tried to start and the gate refused for a reason that does
+    /// not lift by itself, each with the sentence the driver wrote, until the planner is told
+    /// (DELEGATE-38).
+    refused_tasks: Vec<(String, String)>,
 }
 
 /// The delegates a turn has started and not yet collected, with what waiting on them has cost.
@@ -4211,6 +4215,7 @@ where
         servers,
         hook_notices,
         held_rules: preamble.held,
+        refused_tasks: Vec::new(),
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
@@ -4496,6 +4501,8 @@ where
             reporting,
             recording,
         );
+        // Said once, here, where the conversation holds no tool call that has not been answered.
+        round_steps::tell_of_refused_tasks(state, conversation);
         let (system, system_text) = match &grown {
             Some((system, text)) => (system, text.as_str()),
             None => (&plan.system, plan.system_text.as_str()),

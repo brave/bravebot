@@ -809,3 +809,80 @@ fn a_tasks_isolation_is_carried_to_the_start_and_a_refused_checkout_starts_no_de
         "the trail does not record the refusal's cause: {held:?}"
     );
 }
+
+/// DELEGATE-38. A task the delegate gate refuses for a reason that no running delegate lifts is
+/// set aside as `failed`, the planner is told why in the driver's words, and the tasks listed after
+/// it that do not depend on it still start. Under the sandbox mode `read-only` a task that asks for
+/// a checkout is refused for good, and the task after it, which asks for none, starts. A task that
+/// depends on the refused one is not started.
+///
+/// Rejects: a start pass that ends at the first task the gate refuses, which leaves every task
+/// after it unstarted for the rest of the turn, and one that drops the refusal so the planner is
+/// never told why.
+#[test]
+fn a_task_refused_for_good_does_not_hold_back_the_independent_tasks_listed_after_it() {
+    use bravebot_sandbox::SandboxMode::ReadOnly;
+    let board = serde_json::json!({"tasks": [
+        {"id": "first", "title": "first", "instruction": FIRST, "kind": "worker",
+         "isolation": "checkout"},
+        {"id": "second", "title": "second", "instruction": SECOND, "kind": "worker"},
+        {"id": "third", "title": "third", "instruction": THIRD, "kind": "worker",
+         "dependencies": ["first"]},
+    ]})
+    .to_string();
+    let mut conversation = Conversation::new();
+    let (bodies, trail) = run_under(
+        "team-board-refused-for-good",
+        true,
+        None,
+        Some(ReadOnly),
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![
+            (
+                PLANNER,
+                std::iter::once(tool_request("team_board", &board))
+                    .chain((0..4).map(|_| reply_with("waiting")))
+                    .chain(std::iter::once(reply_with("the team is done")))
+                    .collect(),
+            ),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+            (THIRD, vec![reply_with("the third task is done")]),
+        ],
+    );
+    assert_eq!(
+        started_tasks(&trail),
+        ["second"],
+        "the independent task listed after the refused one was not started, or one that was not \
+         to start was: {trail:?}"
+    );
+    let told: Vec<&String> = bodies
+        .iter()
+        .filter(|body| body.contains(PLANNER) && body.contains("could not start the task"))
+        .collect();
+    assert!(
+        !told.is_empty()
+            && told
+                .iter()
+                .all(|body| body.contains("the task 'first' of your board")
+                    && body.contains("the sandbox mode is read-only")),
+        "the planner was not told which task was refused and why: {told:?}"
+    );
+    let statuses: Vec<_> = conversation
+        .snapshot()
+        .board
+        .into_iter()
+        .map(|task| (task.id, task.status))
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("first".to_string(), "failed".to_string()),
+            ("second".to_string(), "finished".to_string()),
+            ("third".to_string(), "waiting".to_string())
+        ],
+        "the driver's record after the pass"
+    );
+}

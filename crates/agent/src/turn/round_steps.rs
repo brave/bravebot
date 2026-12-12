@@ -2425,9 +2425,13 @@ type StartedTask = (usize, String, Vec<(DelegateId, crate::delegate::Seeded)>);
 /// Reads the board's dependency lists and statuses, which only driver code sets, and nothing a
 /// report or a message says. Each starts through the path `spawn_agent` uses, so the ceiling on
 /// running delegates, the depth, the budget and the held set bound it as they bound any delegate
-/// (DELEGATE-7, DELEGATE-29, DELEGATE-4). A task the gate refuses stays `waiting` and the rest of
-/// the pass is left for the next, in the order the board lists them. The dependency reports go to
-/// the new delegate with the labels they have.
+/// (DELEGATE-7, DELEGATE-29, DELEGATE-4). A task the gate refuses because the turn already has as
+/// many delegates running as its ceiling allows stays `waiting` and ends the pass, so it and the
+/// tasks after it start when one ends, in the order the board lists them. A task refused for any
+/// other reason is set to `failed`, which the driver sets from the gate's own answer and no text,
+/// the pass goes on to the tasks after it, and the refusal is kept for
+/// [`tell_of_refused_tasks`]. The dependency reports go to the new delegate with the labels they
+/// have.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -2496,6 +2500,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     let may_delegate = false;
     let board_running = conversation.board().has_running();
     let mut started: Vec<StartedTask> = Vec::new();
+    let refused_now: Vec<(usize, String, String)>;
     {
         let (quarantine, reads) = conversation.for_a_tool();
         let mut tools = tools_for_a_call(
@@ -2510,8 +2515,9 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             may_delegate,
             board_running,
         );
+        let mut refused: Vec<(usize, String, String)> = Vec::new();
         for (at, id, kind, isolation, instruction, reports) in ready {
-            let seeded = tools::start_task(
+            match tools::start_task(
                 policy,
                 &mut tools,
                 reporter,
@@ -2519,12 +2525,21 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
                 isolation.as_deref(),
                 &instruction,
                 &reports,
-            );
-            if seeded.is_empty() {
-                break;
+            ) {
+                tools::TaskStart::Started(seeded) => started.push((at, id, seeded)),
+                // The ceiling lifts when a running delegate ends, so the pass stops and the task
+                // and the ones after it keep their places for the next.
+                tools::TaskStart::WaitsForAPlace => break,
+                // Nothing a running delegate does lifts this one, so the task is set aside and the
+                // tasks after it are tried.
+                tools::TaskStart::Refused(refusal) => refused.push((at, id, refusal)),
             }
-            started.push((at, id, seeded));
         }
+        refused_now = refused;
+    }
+    for (at, task_id, refusal) in refused_now {
+        conversation.board_mut().refused(at);
+        state.refused_tasks.push((task_id, refusal));
     }
     let mail = std::sync::Arc::clone(conversation.mail());
     for (at, task_id, mut seeded) in started {
@@ -2556,6 +2571,26 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             &state.turn_model,
             state.effort,
             &inherited,
+        );
+    }
+}
+
+/// Tell the planner which tasks of its board the driver could not start, and why, in the sentence
+/// the refusal gave, which the driver wrote (DELEGATE-38).
+///
+/// Said once for each refusal, before the next request, so a task the planner wrote is not left
+/// `failed` with no word of it. The sentence names no task text: the id is one the board accepted
+/// ([`bravebot_core::board::valid_id`]) and the reason is the one `spawn_agent` gives.
+pub(super) fn tell_of_refused_tasks(state: &mut State<'_>, conversation: &mut Conversation) {
+    for (task, refusal) in state.refused_tasks.drain(..) {
+        conversation.push_composed_from(
+            Message::user(format!(
+                "The driver could not start the task '{task}' of your board, so it is marked failed \
+                 and no task that depends on it will start. The other tasks are not held back by \
+                 it. {refusal}"
+            )),
+            Composed::Notice,
+            Provenance::Driver,
         );
     }
 }

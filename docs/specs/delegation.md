@@ -2062,6 +2062,14 @@ because a bound is reached waits, in the order the board lists it, and starts wh
 ends. A task whose dependency has the status `failed` or `stopped` is not started, and its status
 stays `waiting`.
 
+A bound that lifts when a running delegate ends is the ceiling on running delegates
+([DELEGATE-7](#DELEGATE-7)). The gate says whether a refusal is that one, as a value it returns and
+not from the words of the refusal. For any other refusal, such as the checkout a task asks for under
+the sandbox mode `read-only` ([CHECKOUT-5](checkouts.md#CHECKOUT-5)), the driver sets the task
+`failed`, so it is not tried again and no task that depends on it starts. It then tries the tasks
+listed after it and tells the planner, in the sentence the refusal gave, which task was not started.
+A task that does not depend on the refused one starts as it would have.
+
 A delegate that returns a report after using the whole of a bound its spec fixed, every round it was
 allowed or the token budget it was given ([DELEGATE-6](#DELEGATE-6), [DELEGATE-29](#DELEGATE-29)), is
 recorded `stopped` and not `finished`, because its report says it may not be finished. The driver
@@ -2081,6 +2089,7 @@ running delegates and the bounds. It reads no report and no message.
 `verified-by: bravebot_agent::team_board::a_task_whose_dependency_failed_is_never_started`
 `verified-by: bravebot_agent::team_board::a_board_start_waits_at_the_ceiling_on_running_delegates_and_starts_the_rest_as_slots_free`
 `verified-by: bravebot_agent::team_board::a_board_start_with_room_for_every_task_is_refused_nothing`
+`verified-by: bravebot_agent::team_board::a_task_refused_for_good_does_not_hold_back_the_independent_tasks_listed_after_it`
 `verified-by: bravebot_agent::turn::a_delegate_that_used_its_whole_bound_leaves_its_task_stopped_and_its_dependent_waiting`
 
 <a id="DELEGATE-39"></a>
@@ -2180,6 +2189,7 @@ receiver's context private, and a withheld one stays withheld.
 `verified-by: bravebot_agent::turn::a_team_message_is_delivered_under_the_label_it_was_sent_with`
 `verified-by: bravebot_core::policy::a_team_message_is_admitted_under_its_senders_label_and_cannot_be_raised`
 `verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
+`verified-by: bravebot_agent::tools::tests::team_board::a_message_to_a_task_whose_delegate_has_ended_is_refused_and_nothing_is_held`
 
 <a id="DELEGATE-45"></a>
 ### DELEGATE-45: a message carries no file, reference or quarantined content, starts nothing and changes nothing of its receiver

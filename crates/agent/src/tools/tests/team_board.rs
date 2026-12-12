@@ -548,3 +548,66 @@ fn a_tasks_isolation_reaches_the_board_and_a_bad_one_is_refused_before_it_starts
     assert!(answer.contains("writes nothing"), "{answer}");
     assert!(board.is_none());
 }
+
+/// DELEGATE-44, DELEGATE-47. A message to a task whose delegate has ended is refused to its sender
+/// as ended, nothing is held for the receiver, and the trail records the outcome `ended` with the
+/// receiver's delegate number and no words. A message to a task whose delegate is still running, sent
+/// the same way, is held (the control).
+///
+/// Rejects: a send that queues for a receiver the driver has recorded as ended, a refusal that is
+/// not told to the sender, and a trail that records the send as queued.
+#[test]
+fn a_message_to_a_task_whose_delegate_has_ended_is_refused_and_nothing_is_held() {
+    let mail = a_team();
+    mail.ended(DelegateId::nth(2));
+    let (answers, events) = team_message_call(
+        &[
+            ("two", "ARE-YOU-STILL-THERE"),
+            ("three", "A-NOTE-FOR-A-LIVE-TASK"),
+        ],
+        true,
+        Integrity::Trusted,
+        Some(&mail),
+    );
+    assert!(
+        answers[0].starts_with("refused:")
+            && answers[0].contains("the delegate of the task 'two' has ended"),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        mail.take("two").is_empty(),
+        "a message was held for a task whose delegate had ended"
+    );
+    assert!(
+        answers[1].contains("held for the task 'three'"),
+        "the control, a task still running, was not sent to: {}",
+        answers[1]
+    );
+    assert_eq!(mail.take("three").len(), 1);
+    let trail: Vec<&String> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: "message",
+                detail,
+            } => Some(detail),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(trail.len(), 2, "{events:?}");
+    assert!(
+        trail[0].contains("from delegate d1 to delegate d2") && trail[0].ends_with(": ended"),
+        "{}",
+        trail[0]
+    );
+    assert!(
+        trail[1].ends_with(": queued"),
+        "the control's outcome: {}",
+        trail[1]
+    );
+    assert!(
+        !format!("{events:?}").contains("ARE-YOU-STILL-THERE"),
+        "the trail holds the words"
+    );
+}
