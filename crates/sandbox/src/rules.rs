@@ -13,6 +13,9 @@ use crate::base::{Prelude, credential_locations, state_directories};
 use crate::policy::{
     SandboxPolicy, names_a_filesystem_root, spread_around, with_their_resolved_spelling,
 };
+/// The one function every refusal of a network path shares, reachable here for the crates that
+/// depend on this one and not on `bravebot-filetype`.
+pub use bravebot_filetype::network_path::is_network_path;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -156,7 +159,7 @@ pub enum Reason {
     NamesAVariable,
     /// It spells a network path, `\\host\share\x`, which Windows connects to the host of when the
     /// path is resolved. It is refused from its text, on every host, before the file system is
-    /// asked about it ([`names_a_network_path`]).
+    /// asked about it ([`is_network_path`]).
     NamesANetworkPath,
     /// Another entry decides the path: a refusal at the same path, or one the managed layer wrote.
     Overridden,
@@ -460,7 +463,7 @@ pub enum RequestRefusal {
     NotAbsolute,
     /// The path holds a wildcard. A request names one path.
     Wildcard,
-    /// The path names a share on another machine or a device ([`names_a_network_path`]). Windows
+    /// The path names a share on another machine or a device ([`is_network_path`]). Windows
     /// connects to the host when the file system is asked about such a path, so it is refused from
     /// its text before anything is.
     NetworkPath,
@@ -475,46 +478,6 @@ pub enum RequestRefusal {
     Rule(Reason),
     /// The person's own `denyRead` or `denyWrite` covers the path.
     Denied,
-}
-
-/// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which is a
-/// share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or a
-/// device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
-/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path, as `C:\work` is, and is not one.
-/// The text does not say whether a drive letter is a local disk or a mapped share; a name under a
-/// letter is judged as every other drive path is.
-///
-/// Windows connects to the host a network path names when the path is canonicalized, opened or
-/// asked about, so a path that is one is refused before any of those is done to it. It is judged
-/// from the text alone, on every host, so a name is refused alike wherever it is read: a host that
-/// separates with `/` only reads `//x` as `/x`.
-pub fn names_a_network_path(named: &Path) -> bool {
-    fn separator(c: char) -> bool {
-        c == '\\' || c == '/'
-    }
-    fn at_a_drive(text: &str) -> bool {
-        let mut chars = text.chars();
-        chars
-            .next()
-            .is_some_and(|letter| letter.is_ascii_alphabetic())
-            && chars.next() == Some(':')
-            && chars.next().is_none_or(separator)
-    }
-    let text = named.to_string_lossy();
-    if let Some(rest) = text
-        .strip_prefix(separator)
-        .and_then(|rest| rest.strip_prefix(separator))
-    {
-        let verbatim_drive = rest
-            .strip_prefix('?')
-            .and_then(|tail| tail.strip_prefix(separator))
-            .is_some_and(at_a_drive);
-        return !verbatim_drive;
-    }
-    text.strip_prefix(separator)
-        .and_then(|rest| rest.strip_prefix("??"))
-        .and_then(|rest| rest.strip_prefix(separator))
-        .is_some_and(|tail| !at_a_drive(tail))
 }
 
 /// The path a request names as the sandbox will be told it, or why it cannot be granted.
@@ -558,7 +521,7 @@ fn judged_request_through(
     canonicalize: impl Fn(&Path) -> io::Result<PathBuf>,
     exists: impl Fn(&Path) -> bool,
 ) -> Result<PathBuf, RequestRefusal> {
-    if names_a_network_path(named) {
+    if is_network_path(named) {
         return Err(RequestRefusal::NetworkPath);
     }
     let home = resolved_through(home.ok_or(RequestRefusal::NoHome)?, &canonicalize);
@@ -986,7 +949,7 @@ pub fn read_entry(spelled: &str, home: Option<&Path>, base: &Path) -> Result<Ent
     if starts_with_a_variable(spelled) {
         return Err(Reason::NamesAVariable);
     }
-    if names_a_network_path(Path::new(spelled)) {
+    if is_network_path(Path::new(spelled)) {
         return Err(Reason::NamesANetworkPath);
     }
     let (anchor, rest, absolute) = match spelled.strip_prefix('~') {
@@ -3224,43 +3187,6 @@ mod tests {
         }
     }
 
-    /// Rejects a classifier that misses a share spelling, including the spellings of this
-    /// machine's own share of a drive, or refuses a drive path spelled in its verbatim form. The
-    /// bridge's readers judge by this function, so this is the table for both.
-    #[test]
-    fn a_name_is_a_network_path_when_it_starts_with_two_separators() {
-        for named in [
-            "//host/share/x",
-            r"\\host\share\x",
-            r"\/host/share",
-            r"/\host/share",
-            r"\\?\UNC\host\share",
-            r"\\.\UNC\host\share",
-            r"\\.\pipe\x",
-            r"\??\UNC\host\share",
-            r"//?/UNC/host/share",
-            r"\\localhost\C$\work\a.png",
-            r"\\127.0.0.1\C$\work\a.png",
-            r"\\?\UNC\localhost\C$\work\a.png",
-            "//",
-        ] {
-            assert!(names_a_network_path(Path::new(named)), "{named}");
-        }
-        for named in [
-            "/home/me/a.png",
-            "/home//me/a.png",
-            r"C:\work\a.png",
-            "C:/work/a.png",
-            r"\work\a.png",
-            r"\\?\C:\work\a.png",
-            r"\??\C:\work\a.png",
-            "a.png",
-            "",
-        ] {
-            assert!(!names_a_network_path(Path::new(named)), "{named}");
-        }
-    }
-
     /// A share whose name holds bytes that are not text is still a share: the text of a name is
     /// judged without losing the bytes, so a name that is not UTF-8 is refused before the file
     /// system is asked, as the name spelling its replacement character is. A name that is not text
@@ -3281,7 +3207,7 @@ mod tests {
         let later = PathBuf::from(OsStr::from_bytes(b"\xff//host"));
 
         for named in [&invalid, &lookalike, &invalid_backslashes] {
-            assert!(names_a_network_path(named), "{named:?}");
+            assert!(is_network_path(named), "{named:?}");
             for write in [false, true] {
                 let asked = std::cell::RefCell::new(Vec::<PathBuf>::new());
                 let refused = judged_request_through(
@@ -3311,7 +3237,7 @@ mod tests {
                 );
             }
         }
-        assert!(!names_a_network_path(&later), "{later:?}");
+        assert!(!is_network_path(&later), "{later:?}");
     }
 
     /// The control for the network-path request test above: a name that is not a network path

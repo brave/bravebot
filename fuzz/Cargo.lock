@@ -250,6 +250,7 @@ dependencies = [
 name = "bravebot-sandbox"
 version = "0.25.0"
 dependencies = [
+ "bravebot-filetype",
  "bravebot-sandbox-rules",
  "landlock",
  "libc",

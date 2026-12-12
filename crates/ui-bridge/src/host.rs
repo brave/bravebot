@@ -1120,7 +1120,7 @@ impl Served {
         let wanted = request.string("directory")?;
         // On Windows `canonicalize` of a share connects to its host, so a network path is refused
         // from its text, before the file system is asked anything.
-        if crate::attached::names_a_network_path(&wanted) {
+        if bravebot_filetype::network_path::is_network_path(&wanted) {
             return Err(Failure::new(
                 ErrorCode::NotAllowed,
                 "that directory is a network path, which is not one of the host's workspaces",
