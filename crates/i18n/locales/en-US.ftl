@@ -955,6 +955,10 @@ doctor-settings-defer-mcp-tools-ignored =
 # for 1h, which only the person's own settings and the file --settings names may choose.
 doctor-settings-prompt-cache-ttl-ignored =
     promptCacheTtl in { $path } is not obeyed: it may ask for 5m and cannot ask for 1h, which only ~/.bravebot/settings.json and the file --settings names can ask for
+# A checkout's file arrives with the clone and is content, so it cannot start a team of delegates
+# that share a task board; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-ignored =
+    swarm in { $path } is not obeyed: a team of delegates is started only by ~/.bravebot/settings.json and the file --settings names
 # A key a checkout may only narrow that has no message of its own above, so a key added to the table
 # is reported before its words are written.
 doctor-settings-narrowed-ignored =
@@ -5972,6 +5976,7 @@ verb-watch-file = Watch
 verb-advisor = Advise
 verb-propose-plan = Plan
 verb-message-session = Message
+verb-team-board = Team
 verb-remember = Remember
 verb-propose-rule = Propose
 verb-set-link = Link

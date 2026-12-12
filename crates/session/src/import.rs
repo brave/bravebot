@@ -208,6 +208,7 @@ fn record_of(project: &Path, found: &Found) -> Record {
             retrieval_cut: 0,
             left_out: 0,
             pinned: Vec::new(),
+            board: Vec::new(),
         },
         // Where one turn ended and the next began is not something these files say (SESSION-25).
         history: None,

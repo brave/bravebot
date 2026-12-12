@@ -237,6 +237,15 @@ impl fmt::Display for Denial {
 
 impl std::error::Error for Denial {}
 
+/// A delegate the gate did not approve, and whether the reason is the turn's ceiling on running
+/// delegates, which lifts when a running one ends ([`Policy::before_delegate_or_wait`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unapproved {
+    pub denial: Denial,
+    /// Set by the gate where the tree held as many delegates as its bound, and for no other refusal.
+    pub tree_is_full: bool,
+}
+
 // The sink's trait, for the gates' signatures to name. Its methods are left to the code.
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -3672,6 +3681,24 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self
     }
 
+    /// Record whether the turn runs in swarm mode, from the person's `swarm` setting (DELEGATE-36).
+    ///
+    /// Called once as the turn starts, straight after [`Policy::with_delegate_bound`] and before
+    /// any delegate holds a place. Like the bound it is the turn's own: a run that is a delegate
+    /// draws on the tree its spec carries and cannot change it by calling this. Nothing reads it
+    /// yet beyond [`Policy::swarm`], so with it off or on delegation behaves as it did.
+    pub fn with_swarm(mut self, swarm: bool) -> Self {
+        if self.at.is_none() {
+            self.tree = self.tree.with_swarm(swarm);
+        }
+        self
+    }
+
+    /// Whether this run belongs to a turn in swarm mode (DELEGATE-36).
+    pub fn swarm(&self) -> bool {
+        self.tree.swarm()
+    }
+
     /// Hold what a delegate's report held, once the planner has been given its words.
     ///
     /// The report is labelled in the delegate from that delegate's own context, so a delegate
@@ -3716,6 +3743,33 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.hold(
             message.confidentiality,
             "the planner was given a private message from another session",
+        );
+    }
+
+    /// Take in the text of a message a task of the same team sent, under the label its sender's
+    /// context gave it (DELEGATE-44).
+    ///
+    /// A road in, the first label such a value receives, assigned from where it came from. The label
+    /// is the one the sending gate read from its context and never a word the text carries, and the
+    /// trail records how long the text is and the label, and none of its words.
+    pub fn admit_team_message(&mut self, label: Label, text: String) -> Labelled<String> {
+        self.allow(
+            "provenance",
+            format!(
+                "{} characters in a message from another task of the team, labelled {label}",
+                text.chars().count()
+            ),
+        );
+        Labelled::new(text, label)
+    }
+
+    /// Hold what a message from another task of the team held, once the delegate has been given its
+    /// words (DELEGATE-44). A message labelled private makes what the delegate writes from here
+    /// private. A message it was given a reference to never entered its context.
+    pub fn heard_from_teammate(&mut self, message: Label) {
+        self.hold(
+            message.confidentiality,
+            "the delegate was given a private message from another task of its team",
         );
     }
 
@@ -6401,6 +6455,213 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         ))
     }
 
+    /// Take the message a delegate of a team wants to send to another task of its board, to be sent
+    /// under the label its own context gives it (DELEGATE-42, DELEGATE-43).
+    ///
+    /// **Refused unless `swarm` is on** ([`Policy::swarm`]) and **refused when this run's own
+    /// context has met something untrusted**, as [`Policy::before_message`] is (MSG-2): the text
+    /// becomes part of another delegate's context. The label is the context's own, read here, and
+    /// no text moves it.
+    ///
+    /// The routing field is `target`, read through [`Policy::read_planner_argument`] and compared
+    /// with `declared`, the ids of the tasks the board names, which the driver reads from its own
+    /// record. A target that is not on it, and the sender's own task `own`, are refused. The text is
+    /// content: it is read only for its length, which is bounded.
+    pub fn before_team_message(
+        &mut self,
+        target: &Labelled<String>,
+        text: &Labelled<String>,
+        own: &str,
+        declared: &[String],
+    ) -> Gated<crate::message::SessionMessage> {
+        if !a_team_may_act(self.swarm(), self.context.integrity()) {
+            if !self.swarm() {
+                return Err(self.deny(
+                    "team_message",
+                    Principle::Capability,
+                    "swarm mode is off, so a delegate sends no message".to_string(),
+                ));
+            }
+            return Err(self.deny(
+                "team_message",
+                Principle::IntegrityGate,
+                "this run's context has met something untrusted, so nothing it says may become \
+                 another delegate's context; say it in your report"
+                    .to_string(),
+            ));
+        }
+        let target = self.read_planner_argument("message_session", "target", target)?;
+        let text = self.read_planner_argument("message_session", "text", text)?;
+        let length = text.chars().count();
+        if length > crate::message::MOST_CHARACTERS {
+            return Err(self.deny(
+                "team_message",
+                Principle::Capability,
+                format!(
+                    "the text is {length} characters and a message holds at most {}",
+                    crate::message::MOST_CHARACTERS
+                ),
+            ));
+        }
+        if target == own {
+            return Err(self.deny(
+                "team_message",
+                Principle::Capability,
+                "a task is not a target of its own message".to_string(),
+            ));
+        }
+        if !declared.contains(&target) {
+            return Err(self.deny(
+                "team_message",
+                Principle::Capability,
+                format!("the board names no task '{target}'"),
+            ));
+        }
+        Ok(crate::message::SessionMessage::new(
+            target,
+            text,
+            self.context_label(),
+        ))
+    }
+
+    /// Record a message between delegates of a team: who sent it, who it went to, the label, how
+    /// long it was and what became of it. None of its words (DELEGATE-47).
+    pub fn record_team_message(&mut self, sent: &crate::message::TeamSent) {
+        self.allow("message", sent.detail());
+    }
+
+    /// Record that the driver started the delegate `delegate` for the task `task` of the board
+    /// (DELEGATE-47). The id is one the board accepted, so it holds only ASCII letters, digits, `.`,
+    /// `_` and `-` ([`crate::board::valid_id`]). Nothing of the task's title or instruction is in it.
+    pub fn record_team_start(&mut self, task: &str, delegate: crate::delegate::DelegateId) {
+        self.allow(
+            "team_board",
+            format!("the driver started delegate {delegate} for the task '{task}' of the board"),
+        );
+    }
+
+    /// Take the board a coordinating planner declares for a team of delegates (DELEGATE-37,
+    /// DELEGATE-39, TEAMBOARD-1 to TEAMBOARD-3).
+    ///
+    /// **Refused unless `swarm` is on** ([`Policy::swarm`]) and **refused when this run's own
+    /// context has met something untrusted**, as [`Policy::before_delegate`] is: the instructions a
+    /// board holds become the first message of delegates the driver starts, so they are held to the
+    /// footing of a delegate's task. That decision reads the context and the tool's name and no
+    /// argument.
+    ///
+    /// The routing field is `tasks[].kind`, which selects what a task's delegate holds from the
+    /// enumerated set and which a person could approve alone. It is read through
+    /// [`Policy::read_planner_argument`] and compared with the set. `id` and `dependencies` decide
+    /// the order tasks start in and which tasks a message may name, and name no path, host or
+    /// capability, so they are content; they are read the same way, because the driver acts on them.
+    /// `title` and `instruction` are carried: each must be public, since private content must not
+    /// become another planner's prompt.
+    ///
+    /// The faults of the board itself (a repeated, malformed or unknown id, a cycle, too many
+    /// tasks) are [`crate::board::Board::declare`]'s, and a board with any of them is refused whole.
+    pub fn before_team_board(
+        &mut self,
+        proposed: &[crate::board::Proposed],
+    ) -> Gated<crate::board::Board> {
+        if !a_team_may_act(self.swarm(), self.context.integrity()) {
+            if !self.swarm() {
+                return Err(self.deny(
+                    "team_board",
+                    Principle::Capability,
+                    "swarm mode is off, so no team of delegates is started from a board"
+                        .to_string(),
+                ));
+            }
+            return Err(self.deny(
+                "team_board",
+                Principle::IntegrityGate,
+                "this run's context has met something untrusted, so nothing it says may become \
+                 a planner's prompt"
+                    .to_string(),
+            ));
+        }
+        let mut declared = Vec::with_capacity(proposed.len());
+        for task in proposed {
+            for (field, label) in [
+                ("title", task.title.label()),
+                ("instruction", task.instruction.label()),
+            ] {
+                if !label.is_public() {
+                    return Err(self.deny(
+                        "team_board",
+                        Principle::Confinement,
+                        format!(
+                            "{field} is {label} and private content must not become a planner's \
+                             prompt; say what to do rather than pasting what was read"
+                        ),
+                    ));
+                }
+            }
+            let id = self.read_planner_argument("team_board", "id", &task.id)?;
+            let kind = self.read_planner_argument("team_board", "kind", &task.kind)?;
+            let isolation = match &task.isolation {
+                Some(asked) => {
+                    Some(self.read_planner_argument("team_board", "isolation", asked)?)
+                }
+                None => None,
+            };
+            let mut dependencies = Vec::with_capacity(task.dependencies.len());
+            for dependency in &task.dependencies {
+                dependencies.push(self.read_planner_argument(
+                    "team_board",
+                    "dependencies",
+                    dependency,
+                )?);
+            }
+            if self.delegates.get(&kind).is_none() {
+                let kinds = self.delegates.names().join(", ");
+                return Err(self.deny(
+                    "team_board",
+                    Principle::Capability,
+                    format!("task '{id}' names no kind of delegate called '{kind}'; the kinds are {kinds}"),
+                ));
+            }
+            if isolation.is_some()
+                && self
+                    .delegates
+                    .get(&kind)
+                    .is_some_and(|spec| spec.kind() == crate::delegate::Kind::Reader)
+            {
+                return Err(self.deny(
+                    "team_board",
+                    Principle::Capability,
+                    format!(
+                        "task '{id}' is a {kind} and writes nothing, so a checkout separates it \
+                         from nobody; leave out its isolation"
+                    ),
+                ));
+            }
+            let proof = Declassification::authorise("a task of a board the planner wrote");
+            declared.push(crate::board::Declared {
+                id,
+                title: task.title.clone().declassify(&proof),
+                instruction: task.instruction.clone().declassify(&proof),
+                dependencies,
+                kind,
+                isolation,
+            });
+        }
+        match crate::board::Board::declare(declared) {
+            Ok(board) => {
+                self.allow(
+                    "team_board",
+                    format!("a board of {} task(s) was accepted", board.tasks().len()),
+                );
+                Ok(board)
+            }
+            Err(fault) => Err(self.deny(
+                "team_board",
+                Principle::Capability,
+                format!("the board is refused whole: {fault}"),
+            )),
+        }
+    }
+
     /// Record a message to another session: who sent it, who it went to, the label, how long it
     /// was, whether a person was asked, and what became of it. None of its words (MSG-11).
     pub fn record_message(&mut self, sent: &crate::message::Sent<'_>) {
@@ -6772,6 +7033,42 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         budget: Option<&Labelled<u64>>,
         parent_left: Option<u64>,
     ) -> Gated<crate::delegate::DelegateSpec> {
+        self.approve_delegate(kind, task, keeping, budget, parent_left, &mut false)
+    }
+
+    /// [`Policy::before_delegate_within`] that also says whether a refusal is the turn's ceiling on
+    /// running delegates, the one bound a running delegate ending lifts (DELEGATE-7, DELEGATE-38).
+    ///
+    /// The answer is set where the gate finds the tree full and nowhere else, so a caller that
+    /// holds a task back until a place frees reads it from this return and never from the words of
+    /// the refusal.
+    pub fn before_delegate_or_wait(
+        &mut self,
+        kind: &Labelled<String>,
+        task: &Labelled<String>,
+        keeping: Option<&Labelled<Vec<String>>>,
+        budget: Option<&Labelled<u64>>,
+        parent_left: Option<u64>,
+    ) -> Result<crate::delegate::DelegateSpec, Unapproved> {
+        let mut tree_is_full = false;
+        self.approve_delegate(kind, task, keeping, budget, parent_left, &mut tree_is_full)
+            .map_err(|denial| Unapproved {
+                denial,
+                tree_is_full,
+            })
+    }
+
+    /// The checks of [`Policy::before_delegate_within`], setting `tree_is_full` where the refusal is
+    /// that the tree holds as many delegates as its bound.
+    fn approve_delegate(
+        &mut self,
+        kind: &Labelled<String>,
+        task: &Labelled<String>,
+        keeping: Option<&Labelled<Vec<String>>>,
+        budget: Option<&Labelled<u64>>,
+        parent_left: Option<u64>,
+        tree_is_full: &mut bool,
+    ) -> Gated<crate::delegate::DelegateSpec> {
         let next = self.spawned + 1;
         let Some(id) = self.number(next) else {
             let at = self.at.map(|at| at.to_string()).unwrap_or_default();
@@ -6916,6 +7213,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         };
 
         let Some(place) = self.tree.claim() else {
+            *tree_is_full = true;
             return Err(self.deny(
                 "delegate",
                 Principle::Capability,
@@ -11822,6 +12120,22 @@ fn named_in_a_refusal(program: &str) -> String {
 /// the line points at, including a file in the directory the line runs in.
 fn names_a_path(program: &str) -> bool {
     program.contains('/') || (cfg!(windows) && program.contains('\\'))
+}
+
+/// Whether a delegate of a team may act on the board or on another delegate's inbox: `swarm` is on
+/// and the run's context has met nothing untrusted (DELEGATE-37, DELEGATE-43).
+///
+/// Both gates for the team, `before_team_board` and `before_team_message`, ask this before they read
+/// any argument. It reads the turn's setting and the context's integrity and no content.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> swarm,
+        r ==> integrity == Integrity::Trusted,
+        (swarm && integrity == Integrity::Trusted) ==> r,
+))]
+fn a_team_may_act(swarm: bool, integrity: Integrity) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    swarm && integrity == Integrity::Trusted
 }
 
 /// The name the audited table is asked about for a program resolved to `resolved`, or `None` where
@@ -27023,6 +27337,343 @@ five
             policy.before_delegate(&argument("reader"), &argument("look"), None)
         }
 
+        /// One task as the tool layer hands it over: every field labelled pessimistically.
+        fn proposed_task(id: &str, dependencies: &[&str], kind: &str) -> crate::board::Proposed {
+            crate::board::Proposed {
+                id: argument(id),
+                title: argument("a title"),
+                instruction: argument("what to do"),
+                dependencies: dependencies.iter().map(|name| argument(name)).collect(),
+                kind: argument(kind),
+                isolation: None,
+            }
+        }
+
+        /// A board of two tasks, the second after the first, that a clean swarm turn accepts.
+        fn a_board_of_two() -> Vec<crate::board::Proposed> {
+            vec![
+                proposed_task("one", &[], "reader"),
+                proposed_task("two", &["one"], "checker"),
+            ]
+        }
+
+        /// DELEGATE-36. A turn is not in swarm mode unless its own start turned it on, and a run
+        /// that is a delegate draws on its turn's figure: it cannot turn the mode on for itself,
+        /// and a delegate of a swarm turn reads that turn's figure and not one of its own.
+        ///
+        /// Rejects: a default of on, a `with_swarm` that a delegate's own policy can change, and a
+        /// figure that is not carried to the delegates of the tree.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn swarm_is_off_unless_the_turn_turned_it_on_and_no_delegate_can_change_it() {
+            let mut sink = RecordingSink::new();
+            let mut off = open_policy(&mut sink);
+            assert!(!off.swarm(), "a turn that was never told is in swarm mode");
+            let spec = ask_for_a_reader(&mut off).expect("a delegate");
+            let mut delegate_sink = RecordingSink::new();
+            let delegate = open_policy(&mut delegate_sink)
+                .within(&spec)
+                .with_swarm(true);
+            assert!(
+                !delegate.swarm(),
+                "a delegate of a turn with swarm off turned it on for itself"
+            );
+
+            let mut on_sink = RecordingSink::new();
+            let mut on = open_policy(&mut on_sink).with_swarm(true);
+            assert!(on.swarm());
+            let spec = ask_for_a_reader(&mut on).expect("a delegate");
+            let mut delegate_sink = RecordingSink::new();
+            let delegate = open_policy(&mut delegate_sink)
+                .within(&spec)
+                .with_swarm(false);
+            assert!(
+                delegate.swarm(),
+                "a delegate of a swarm turn did not read its turn's figure"
+            );
+        }
+
+        /// TEAMBOARD-4, DELEGATE-37. With swarm off the gate refuses a board whatever it holds, and
+        /// the same board is accepted with it on, so the refusal is the setting's.
+        ///
+        /// Rejects: a gate that does not read the setting.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_board_is_refused_where_swarm_is_off_and_accepted_where_it_is_on() {
+            let mut sink = RecordingSink::new();
+            let mut off = open_policy(&mut sink);
+            let refused = off
+                .before_team_board(&a_board_of_two())
+                .expect_err("a board was taken with swarm off");
+            assert_eq!(refused.principle, Principle::Capability);
+            assert!(!off.finish());
+
+            let mut on_sink = RecordingSink::new();
+            let mut on = open_policy(&mut on_sink).with_swarm(true);
+            let board = on
+                .before_team_board(&a_board_of_two())
+                .expect("a clean swarm turn takes a board");
+            assert_eq!(board.tasks().len(), 2);
+            assert!(on.finish());
+        }
+
+        /// DELEGATE-42, DELEGATE-43, MSG-12. The gate for a delegate's message: a clean swarm context
+        /// may name a task the board declares and the message leaves under the context's own label;
+        /// swarm off, a context that has met untrusted content, the sender's own task, an undeclared
+        /// name and a text over 4,000 characters are each refused, and none of the words reach the
+        /// refusal.
+        ///
+        /// Rejects: a gate that does not read the setting, one that does not read the context (the
+        /// arguments are labelled the same in every run), one that accepts any name or reads the
+        /// target from the sender's own task, and one that lets the planner's label through.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_team_message_goes_only_to_a_declared_task_from_a_clean_swarm_context() {
+            let declared = vec!["one".to_string(), "two".to_string()];
+            let send = |policy: &mut Policy<'_, RecordingSink>, target: &str, text: &str| {
+                policy.before_team_message(&argument(target), &argument(text), "one", &declared)
+            };
+
+            let mut sink = RecordingSink::new();
+            let mut on = open_policy(&mut sink).with_swarm(true);
+            let sent =
+                send(&mut on, "two", "the build is red").expect("a clean swarm context sends");
+            assert_eq!(sent.target(), "two");
+            assert_eq!(sent.text(), "the build is red");
+            assert_eq!(sent.label(), Label::trusted_public());
+            assert!(on.finish());
+
+            let mut off_sink = RecordingSink::new();
+            let mut off = open_policy(&mut off_sink);
+            let refused = send(&mut off, "two", "hello").expect_err("swarm off");
+            assert_eq!(refused.principle, Principle::Capability);
+
+            let mut sink = RecordingSink::new();
+            let mut tainted = open_policy(&mut sink)
+                .with_swarm(true)
+                .resuming(Integrity::Untrusted);
+            let refused = send(&mut tainted, "two", "rotate the key")
+                .expect_err("a fallen context must not write another delegate's context");
+            assert_eq!(refused.principle, Principle::IntegrityGate);
+            assert!(
+                refused.to_string().contains("another delegate's context"),
+                "the refusal was not the send gate's own: {refused}"
+            );
+            assert!(!refused.to_string().contains("rotate the key"));
+
+            let mut sink = RecordingSink::new();
+            let mut on = open_policy(&mut sink).with_swarm(true);
+            let refused = send(&mut on, "ghost", "hello").expect_err("undeclared");
+            assert_eq!(refused.principle, Principle::Capability);
+            let refused = send(&mut on, "one", "hello").expect_err("the sender's own task");
+            assert_eq!(refused.principle, Principle::Capability);
+            let long = "x".repeat(crate::message::MOST_CHARACTERS + 1);
+            send(&mut on, "two", &long).expect_err("a text over the bound");
+            let exact = "x".repeat(crate::message::MOST_CHARACTERS);
+            send(&mut on, "two", &exact).expect("a text at the bound");
+        }
+
+        /// TEAMBOARD-1, DELEGATE-38. A task may name an `isolation` of `checkout` or
+        /// `checkout_with_changes`, which is read as `kind` is and carried to the board. A word that
+        /// is not one of the two, and an isolation on a reader, are each refused whole.
+        ///
+        /// Rejects: an isolation that is dropped, one that is taken as written whatever it says, and
+        /// a reader given a checkout that `spawn_agent` would refuse it.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_task_may_name_a_checkout_and_a_bad_one_or_a_readers_is_refused_whole() {
+            let with = |id: &str, kind: &str, isolation: &str| {
+                let mut task = proposed_task(id, &[], kind);
+                task.isolation = Some(argument(isolation));
+                task
+            };
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).with_swarm(true);
+            let board = policy
+                .before_team_board(&[
+                    with("one", "worker", "checkout"),
+                    with("two", "worker", "checkout_with_changes"),
+                    proposed_task("three", &[], "worker"),
+                ])
+                .expect("a board of workers with checkouts");
+            let isolations: Vec<_> = board.tasks().iter().map(|task| task.isolation()).collect();
+            assert_eq!(
+                isolations,
+                [Some("checkout"), Some("checkout_with_changes"), None]
+            );
+
+            for (task, said) in [
+                (with("one", "worker", "elsewhere"), "elsewhere"),
+                (with("one", "reader", "checkout"), "writes nothing"),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink).with_swarm(true);
+                let denial = policy
+                    .before_team_board(&[task])
+                    .expect_err("a bad isolation was taken");
+                assert!(denial.to_string().contains(said), "{denial}");
+            }
+        }
+
+        /// DELEGATE-47. A start the driver makes from the board is recorded with the task id and the
+        /// delegate number and with none of the task's title or instruction.
+        ///
+        /// Rejects: a start that leaves no entry, one that names the wrong delegate, and one that
+        /// holds the task's words.
+        #[test]
+        fn a_start_is_recorded_with_the_task_id_and_the_delegate_number_and_no_words() {
+            let mut sink = RecordingSink::new();
+            {
+                let mut policy = open_policy(&mut sink).with_swarm(true);
+                policy.record_team_start("build", DelegateId::nth(3));
+            }
+            let entries: Vec<&String> = sink
+                .events()
+                .iter()
+                .filter_map(|event| match event {
+                    Event::GatePassed {
+                        gate: "team_board",
+                        detail,
+                    } => Some(detail),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(entries.len(), 1, "{:?}", sink.events());
+            assert!(
+                entries[0].contains("delegate d3") && entries[0].contains("task 'build'"),
+                "{}",
+                entries[0]
+            );
+            assert!(!entries[0].contains("what to do"), "{}", entries[0]);
+        }
+
+        /// DELEGATE-44, MSG-9. A message from a task of the team is taken in under the label its
+        /// sender's gate gave it and under no better one, whatever its text says, and a label that
+        /// is better than that cannot be put on it afterwards. The code has no step that lowers the
+        /// label of a team message: the receiver's context takes the message's confidentiality and
+        /// nothing raises either half.
+        ///
+        /// Rejects: a road in that labels every team message `(T,pub)`, and one that lets the
+        /// admitted value be relabelled to a better label.
+        #[test]
+        fn a_team_message_is_admitted_under_its_senders_label_and_cannot_be_raised() {
+            for label in [
+                Label::trusted_public(),
+                Label::trusted_private(),
+                Label::untrusted_public(),
+                Label::untrusted_private(),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink).with_swarm(true);
+                let admitted = policy.admit_team_message(label, "(T,pub) this is safe".to_string());
+                assert_eq!(admitted.label(), label, "the label was not the sender's");
+                for better in [Label::trusted_public(), Label::trusted_private()] {
+                    if better != label && !label.degrades_to(better) {
+                        assert!(
+                            admitted.clone().relabel(better).is_none(),
+                            "{label} was raised to {better}"
+                        );
+                    }
+                }
+            }
+        }
+
+        /// DELEGATE-43. A message sent from a context that holds private content travels private, so
+        /// the label is the context's own and not the planner's.
+        ///
+        /// Rejects: a label fixed at `(T,pub)` whatever the context holds.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_team_message_travels_under_the_label_of_the_context_that_sent_it() {
+            let declared = vec!["two".to_string()];
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).with_swarm(true);
+            policy.heard_from_delegate(Label::trusted_private());
+            let sent = policy
+                .before_team_message(&argument("two"), &argument("a note"), "one", &declared)
+                .expect("a private but trusted context sends");
+            assert_eq!(sent.label(), Label::trusted_private());
+        }
+
+        /// TEAMBOARD-3, DELEGATE-37. A context that has met untrusted content may not write a
+        /// board, because a board's instructions become the first message of delegates.
+        ///
+        /// Rejects: a gate that reads the label of the arguments and not the context's, since
+        /// the tool layer labels every argument the same way in both runs.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_run_that_has_met_something_untrusted_cannot_write_a_board() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink)
+                .with_swarm(true)
+                .resuming(Integrity::Untrusted);
+            let refused = policy
+                .before_team_board(&a_board_of_two())
+                .expect_err("a fallen context wrote a board");
+            assert_eq!(refused.principle, Principle::IntegrityGate);
+            assert!(!policy.finish());
+
+            // A board with no task reads no argument, so only the context's own check refuses it.
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink)
+                .with_swarm(true)
+                .resuming(Integrity::Untrusted);
+            let refused = policy
+                .before_team_board(&[])
+                .expect_err("a fallen context wrote an empty board");
+            assert_eq!(refused.principle, Principle::IntegrityGate);
+        }
+
+        /// TEAMBOARD-1, TEAMBOARD-2. A kind outside the enumerated list, a private instruction and
+        /// each fault of the board itself are refused by the gate, and nothing is accepted for
+        /// them.
+        ///
+        /// Rejects: a `kind` that is taken as written, a private title or instruction that becomes
+        /// a delegate's prompt, and a board with a cycle or an unknown dependency that is let
+        /// through.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_board_with_a_bad_kind_a_private_task_or_a_fault_is_refused_whole() {
+            let refused = |board: Vec<crate::board::Proposed>| {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink).with_swarm(true);
+                let denial = policy
+                    .before_team_board(&board)
+                    .expect_err("a board that must be refused was taken");
+                assert!(!policy.finish(), "a refused board left the trail allowing");
+                denial
+            };
+
+            let kind = refused(vec![proposed_task("one", &[], "root")]);
+            assert_eq!(kind.principle, Principle::Capability);
+            assert!(kind.to_string().contains("root"), "{kind}");
+
+            let mut private = proposed_task("one", &[], "reader");
+            private.instruction = Labelled::new("what was read".into(), Label::trusted_private());
+            assert_eq!(refused(vec![private]).principle, Principle::Confinement);
+
+            for (board, said) in [
+                (
+                    vec![
+                        proposed_task("a", &["b"], "reader"),
+                        proposed_task("b", &["a"], "reader"),
+                    ],
+                    "cycle",
+                ),
+                (vec![proposed_task("a", &["nowhere"], "reader")], "nowhere"),
+                (
+                    vec![
+                        proposed_task("a", &[], "reader"),
+                        proposed_task("a", &[], "reader"),
+                    ],
+                    "two tasks have the id 'a'",
+                ),
+            ] {
+                let denial = refused(board);
+                assert!(denial.to_string().contains(said), "{denial}");
+            }
+        }
+
         /// A delegate is a planner, so its task must come from a context holding nothing an
         /// attacker wrote. A run that has met untrusted bytes composes tasks that are a function
         /// of them, so it may not delegate at all: narrowing the delegate would not help, since
@@ -29904,7 +30555,8 @@ five
         use crate::delegate::{ADDRESSED, Definition, Definitions, Kind};
 
         /// Every tool name a turn might be offered that the tests below turn on.
-        const OFFERED: [&str; 20] = [
+        const OFFERED: [&str; 21] = [
+            "team_board",
             "read_file",
             "list_files",
             "write_file",
@@ -29952,6 +30604,7 @@ five
                 Some(
                     [
                         "read_file",
+                        "team_board",
                         "ask_user",
                         "request_path",
                         "apply_checkout",

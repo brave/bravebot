@@ -211,7 +211,8 @@ impl std::fmt::Display for Kind {
 ///
 /// `spawn_agent` is not here. Whether a delegate may delegate is a question about where it sits,
 /// not about what it is, so it is answered by [`MAX_DEPTH`] rather than by name.
-pub const NEVER_DELEGATED: [&str; 14] = [
+pub const NEVER_DELEGATED: [&str; 15] = [
+    "team_board",
     "ask_user",
     "request_path",
     "apply_checkout",
@@ -1161,6 +1162,10 @@ pub(crate) struct Tree(std::sync::Arc<Places>);
 struct Places {
     held: std::sync::atomic::AtomicU32,
     bound: u32,
+    /// Whether the turn runs in swarm mode, read once from the person's settings when the turn
+    /// starts (DELEGATE-36). Carried here so every delegate of the tree reads the turn's figure and
+    /// none can set its own.
+    swarm: bool,
 }
 
 impl Tree {
@@ -1169,7 +1174,23 @@ impl Tree {
         Self(std::sync::Arc::new(Places {
             held: std::sync::atomic::AtomicU32::new(0),
             bound,
+            swarm: false,
         }))
+    }
+
+    /// The same bound with no place held and swarm mode on or off (DELEGATE-36). Made when a turn
+    /// starts, before any delegate holds a place.
+    pub(crate) fn with_swarm(&self, swarm: bool) -> Self {
+        Self(std::sync::Arc::new(Places {
+            held: std::sync::atomic::AtomicU32::new(0),
+            bound: self.0.bound,
+            swarm,
+        }))
+    }
+
+    /// Whether the turn this tree belongs to runs in swarm mode.
+    pub(crate) fn swarm(&self) -> bool {
+        self.0.swarm
     }
 
     /// The most places it holds at once.

@@ -4,13 +4,20 @@ title: Delegated agents
 status: normative
 governs:
   - crates/core/src/delegate.rs
+  - crates/core/src/board.rs
+  - crates/core/src/message.rs
   - crates/core/src/policy.rs
+  - crates/agent/src/messages.rs
+  - crates/agent/src/tools/team_board.rs
+  - crates/agent/src/tools/message.rs
   - crates/agent/src/agents.rs
   - crates/agent/src/delegate.rs
   - crates/agent/src/report.rs
   - crates/agent/src/timing.rs
   - crates/agent/src/shared.rs
   - crates/agent/src/scratch.rs
+  - crates/config/src/settings.rs
+  - crates/config/src/lib.rs
 guards:
   - symbol: Policy::before_delegate
   - symbol: Policy::before_delegate_within
@@ -1974,6 +1981,278 @@ the directory prevents is a collision of names and not a delegate that goes look
 `verified-by: bravebot_agent::turn::a_delegate_of_a_session_with_no_scratch_directory_is_told_nothing_of_one_and_still_starts`
 `verified-by: bravebot_agent::scratch::a_delegate_is_given_a_directory_named_for_its_number_that_goes_when_it_ends`
 `verified-by: bravebot_agent::scratch::delegates_and_a_nested_delegate_are_each_given_a_directory_of_their_own`
+
+## A named team
+
+<a id="DELEGATE-36"></a>
+### DELEGATE-36: `swarm` is a boolean setting, off by default, that only the person's own files set
+
+`swarm` turns on a team of delegates that share a task board and may send each other text. It is
+off unless a settings file says `true`. A string, a number, `null`, a list and a `swarm` key inside
+another block leave it off. With it off nothing in delegation changes.
+
+The driver reads it once, when a turn starts, and carries it with the turn's bound on running
+delegates ([DELEGATE-7](#DELEGATE-7)). A delegate draws on its turn's figure and cannot set its own,
+and nothing a delegate or the planner reads or writes changes it.
+
+Only the person's home settings file and the file named with `--settings` are read for it. A
+settings file in a clone arrives with the clone and is content, as a hook
+([HOOK-1](hooks.md#HOOK-1)) and a server declaration ([SERVERS-1](mcp-servers.md#SERVERS-1)) in one
+are, so a project or local layer naming `swarm` is not obeyed and is reported.
+
+Decision D2: the setting is user scope only, for that reason.
+
+The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-48](#DELEGATE-48). They are built: the board
+in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
+`crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
+reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
+
+A **board** is the list of tasks a coordinating planner declares for one goal. A **task** has an id,
+a title, an instruction, the ids of the tasks it depends on, a kind and an optional isolation. A task is **finished** when the
+driver has recorded that its delegate ended with a report and had not used the whole of a bound
+([DELEGATE-38](#DELEGATE-38)). The **team** is the delegates the driver
+started from one board. The clauses below apply only with `swarm` on ([DELEGATE-36](#DELEGATE-36)).
+With it off the `team_board` tool is not offered and `message_session` is refused to a delegate as
+[MSG-12](session-messages.md#MSG-12) says.
+
+Decision D4: the board lives in the session record and nowhere else. It is written there as it
+changes and read back when the session is resumed ([DELEGATE-41](#DELEGATE-41)). There is no file of
+its own for a goal. A person who wants a board kept past a session keeps the session.
+
+Decision D5: this version starts a task's delegate in the planner's directory or, where the task
+names an `isolation`, in a checkout of its own as `spawn_agent` does ([TEAMBOARD-1](tools/team-board.md#TEAMBOARD-1)).
+
+`verified-by: bravebot_config::settings::only_a_boolean_true_turns_swarm_on`
+`verified-by: bravebot_config::settings::a_checkout_layer_or_the_managed_file_cannot_turn_swarm_on`
+`verified-by: bravebot_config::lib::swarm_reaches_the_configuration_off_unless_the_persons_file_says_on`
+
+<a id="DELEGATE-37"></a>
+### DELEGATE-37: the board is written by `team_board`, only from a context that has met nothing untrusted, and its statuses are the driver's
+
+The planner writes the board with the `team_board` tool ([team-board.md](tools/team-board.md)). The
+call is refused when the context has met untrusted content ([DELEGATE-2](#DELEGATE-2)), as a call to
+`spawn_agent` is, so the ids, titles, instructions and dependencies are text a context that read
+nothing untrusted wrote. Only the planner of the turn the person is watching writes a board: no
+delegate is offered `team_board`, because a delegate's dispatch and its tool list leave it out
+([TEAMBOARD-4](tools/team-board.md#TEAMBOARD-4)).
+
+Each task has one status from a closed set: `waiting`, `running`, `finished`, `failed` and
+`stopped`. Only the driver sets a status, from what it observed: it starts a delegate, the delegate
+ended with a report, ended with an error, or a person or a bound stopped it. No tool argument, task
+text, report or message names a status, and a board the planner writes carries none.
+
+**Why.** A board is the plan the driver acts on. If a context that had read a web page could write
+it, the page would choose which delegates start and what they are told. A status the planner or a
+delegate could write would let text decide which task starts next ([LABEL-5](labels.md#LABEL-5)).
+
+`verified-by: bravebot_core::policy::a_run_that_has_met_something_untrusted_cannot_write_a_board`
+`verified-by: bravebot_agent::tools::tests::team_board::a_call_to_team_board_with_swarm_off_or_from_a_delegate_is_an_unknown_tool`
+`verified-by: bravebot_core::board::a_task_starts_from_the_drivers_statuses_and_not_from_what_a_report_says`
+
+<a id="DELEGATE-38"></a>
+### DELEGATE-38: the driver starts a task when every dependency is finished by its own record, within the bounds delegation already has
+
+The driver starts a task, as `spawn_agent` would start a delegate of the kind the task names, when
+every task it depends on has the status `finished`. A task with no dependency starts when the board
+is written. Starting is bounded by the ceiling on running delegates and the depth
+([DELEGATE-7](#DELEGATE-7)), by the budget a delegate may be given ([DELEGATE-29](#DELEGATE-29)) and
+by the held set the kind gets ([DELEGATE-4](#DELEGATE-4)). A task that is ready and cannot start
+because a bound is reached waits, in the order the board lists it, and starts when a running delegate
+ends. A task whose dependency has the status `failed` or `stopped` is not started, and its status
+stays `waiting`.
+
+A bound that lifts when a running delegate ends is the ceiling on running delegates
+([DELEGATE-7](#DELEGATE-7)). The gate says whether a refusal is that one, as a value it returns and
+not from the words of the refusal. For any other refusal, such as the checkout a task asks for under
+the sandbox mode `read-only` ([CHECKOUT-5](checkouts.md#CHECKOUT-5)), the driver sets the task
+`failed`, so it is not tried again and no task that depends on it starts. It then tries the tasks
+listed after it and tells the planner, in the sentence the refusal gave, which task was not started.
+A task that does not depend on the refused one starts as it would have.
+
+A delegate that returns a report after using the whole of a bound its spec fixed, every round it was
+allowed or the token budget it was given ([DELEGATE-6](#DELEGATE-6), [DELEGATE-29](#DELEGATE-29)), is
+recorded `stopped` and not `finished`, because its report says it may not be finished. The driver
+compares two counts it holds with the two bounds and does not read the report, so a task that depends
+on it does not start on work that may be half done.
+
+The order of starts depends on the declared dependencies, the driver's statuses and the bounds. It
+does not depend on what a report or a message says: a report that claims the work succeeded starts no
+task, and a report that claims it failed stops none ([LABEL-5](labels.md#LABEL-5)).
+
+**What the start reads.** The board's dependency lists, the statuses the driver set, the count of
+running delegates and the bounds. It reads no report and no message.
+
+`verified-by: bravebot_core::board::a_task_starts_from_the_drivers_statuses_and_not_from_what_a_report_says`
+`verified-by: bravebot_core::board::a_task_waits_for_every_dependency_to_be_finished`
+`verified-by: bravebot_agent::team_board::a_dependent_task_starts_after_its_dependency_with_its_report_under_the_label_it_was_given`
+`verified-by: bravebot_agent::team_board::a_task_whose_dependency_failed_is_never_started`
+`verified-by: bravebot_agent::team_board::a_board_start_waits_at_the_ceiling_on_running_delegates_and_starts_the_rest_as_slots_free`
+`verified-by: bravebot_agent::team_board::a_board_start_with_room_for_every_task_is_refused_nothing`
+`verified-by: bravebot_agent::team_board::a_task_refused_for_good_does_not_hold_back_the_independent_tasks_listed_after_it`
+`verified-by: bravebot_agent::turn::a_delegate_that_used_its_whole_bound_leaves_its_task_stopped_and_its_dependent_waiting`
+
+<a id="DELEGATE-39"></a>
+### DELEGATE-39: a board with a cycle, an unknown id or a repeated id is refused when it is written
+
+A board is refused whole, before any task starts, when two tasks have the same id, when a task
+depends on an id the board does not declare, when a task depends on itself, or when the dependencies
+form a cycle. The refusal names the kind of fault and the ids involved, which are values the
+planner wrote in a context that has met nothing untrusted. A board written again replaces the one
+before it only when the tasks the earlier board started have all ended.
+
+**Why.** A cycle would leave tasks that never start, and a dependency on an unknown id would start a
+task early or never. Both are found when the board is written, where nothing has run.
+
+`verified-by: bravebot_core::board::a_cycle_an_unknown_a_repeated_and_a_bad_id_are_refused`
+`verified-by: bravebot_core::policy::a_board_with_a_bad_kind_a_private_task_or_a_fault_is_refused_whole`
+`verified-by: bravebot_agent::tools::tests::team_board::a_board_with_a_cycle_an_unknown_dependency_a_repeated_id_or_a_bad_kind_is_refused`
+`verified-by: bravebot_agent::tools::tests::team_board::a_new_board_is_refused_while_a_task_of_the_old_one_is_running`
+
+<a id="DELEGATE-40"></a>
+### DELEGATE-40: a task's delegate reads its own instruction and its dependencies' reports, each labelled, and writes one report
+
+A delegate started from a task is told that task's instruction and, after it, the report of each task
+it depends on. Each report keeps the label of the context that produced it ([DELEGATE-8](#DELEGATE-8)),
+and the delegate is told that label, so a report from a delegate that read untrusted content reaches
+the next delegate as untrusted content and not as the planner's words. Nothing else of a dependency
+crosses ([DELEGATE-9](#DELEGATE-9)): its conversation, its files and its references stay with it.
+
+The delegate writes one report when it ends, as any delegate does ([DELEGATE-8](#DELEGATE-8)). The
+driver stores that report on the board against the task, with its label.
+
+`verified-by: bravebot_agent::team_board::a_dependent_task_starts_after_its_dependency_with_its_report_under_the_label_it_was_given`
+
+<a id="DELEGATE-41"></a>
+### DELEGATE-41: the board is saved in the session record and restored when the session is resumed
+
+The board, with each task's status and the report and label of a finished one, is written to the
+session record ([SESSION-1](sessions.md#SESSION-1)) as it changes. A session that is resumed reads the
+board back. A task the record shows as `running` when the session ended is restored as `waiting`,
+because its delegate does not survive the session, and the driver starts it again by
+[DELEGATE-38](#DELEGATE-38). The saved reports keep the words they had. A record is a file and
+cannot prove the label a report had, so a report read back from it is labelled untrusted and public,
+and a task that depends on it is given a reference and not the words ([DELEGATE-40](#DELEGATE-40)).
+Saving the board again writes the words back as they were read.
+
+`verified-by: bravebot_core::board::a_saved_board_restores_with_running_tasks_waiting`
+`verified-by: bravebot_core::board::an_edited_record_restores_no_board_or_a_waiting_task`
+`verified-by: bravebot_core::board::a_restored_report_is_untrusted_and_is_written_back_as_it_was_read`
+`verified-by: bravebot_agent::team_board::a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again`
+
+<a id="DELEGATE-42"></a>
+### DELEGATE-42: a delegate of a swarm may send text to a task on its own board, and only text
+
+A delegate of a swarm may call `message_session` with a task id as its target, and the driver sends the text to the delegate of that task. Any task on the board may be named, not only a dependency (decision D3).
+A name the board does not declare is refused to the sender and nothing is kept. The text is the only
+content field the call has; the target is its routing field. The sender's own task id is not a
+valid target.
+
+A delegate that is not part of a swarm, and a processor, may not send ([MSG-12](session-messages.md#MSG-12)).
+
+**Why.** A team that can write only to its dependencies could not tell a task that runs beside it
+what it found. Naming the board as the route set keeps the reachable set to what the planner
+declared in a context that had met nothing untrusted ([DELEGATE-37](#DELEGATE-37)).
+
+`verified-by: bravebot_core::policy::a_team_message_goes_only_to_a_declared_task_from_a_clean_swarm_context`
+`verified-by: bravebot_agent::tools::tests::team_board::a_task_of_a_team_sends_text_to_a_declared_task_and_the_trail_names_both_delegates`
+`verified-by: bravebot_agent::tools::tests::team_board::a_message_to_an_undeclared_task_from_an_untrusted_context_or_from_outside_a_team_is_refused`
+`verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
+
+<a id="DELEGATE-43"></a>
+### DELEGATE-43: a delegate that has met untrusted content cannot send, and what it sends carries its label
+
+A send is refused to a delegate whose context has met untrusted content, as
+[MSG-2](session-messages.md#MSG-2) refuses a session's, and the refusal asks nobody. A send from a
+context that has met nothing untrusted carries the label that context held, which the driver
+assigns and the delegate cannot choose. A delegate that has met untrusted content reports instead,
+and its report is labelled ([DELEGATE-40](#DELEGATE-40)).
+
+`verified-by: bravebot_core::policy::a_team_message_goes_only_to_a_declared_task_from_a_clean_swarm_context`
+`verified-by: bravebot_core::policy::a_team_message_travels_under_the_label_of_the_context_that_sent_it`
+`verified-by: bravebot_agent::team_board::a_task_that_has_met_untrusted_content_cannot_send_and_nothing_reaches_the_receiver`
+
+<a id="DELEGATE-44"></a>
+### DELEGATE-44: each delegate has an inbox of its own, and a message reaches it at the start of its next request, under the label it was sent under
+
+The driver keeps one inbox per delegate. A message goes only into the inbox of the task it names and
+no delegate reads another's. At the start of the receiver's next request the driver puts each
+waiting message in front of it in a frame the driver composes from a fixed template, giving the
+sender's task number and the label ([MSG-7](session-messages.md#MSG-7)). A receiver that has ended
+takes none, and the sender is told that the task has ended.
+
+The receiver cannot raise the label of what a message told it ([MSG-9](session-messages.md#MSG-9)).
+This version has no step that lowers a team message's label either: the label the sender's gate gave
+is the label the message is taken in under. A message sent under a private label makes the
+receiver's context private, and a withheld one stays withheld.
+
+`verified-by: bravebot_agent::turn::a_team_message_is_delivered_under_the_label_it_was_sent_with`
+`verified-by: bravebot_core::policy::a_team_message_is_admitted_under_its_senders_label_and_cannot_be_raised`
+`verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
+`verified-by: bravebot_agent::tools::tests::team_board::a_message_to_a_task_whose_delegate_has_ended_is_refused_and_nothing_is_held`
+
+<a id="DELEGATE-45"></a>
+### DELEGATE-45: a message carries no file, reference or quarantined content, starts nothing and changes nothing of its receiver
+
+A message is text. It has no field that takes a file, a reference or quarantined content: the call
+holds a target and the text, and nothing is resolved from the text. A text that is written like a
+reference name is carried as the words it is. The driver does not read the text to refuse one, so
+this version does not refuse a text that looks like a reference to its sender (decision D6): a
+refusal would be a decision taken from the words, which [LABEL-5](labels.md#LABEL-5) forbids. It starts no
+delegate and no turn: a task that has not started stays as the board and the driver's statuses say
+([DELEGATE-38](#DELEGATE-38)). It changes none of the receiver's kind, tools, servers, budget,
+checkout or routing, which were fixed when it was started ([DELEGATE-4](#DELEGATE-4)).
+
+The driver does not read a message. It carries it from one inbox slot to another and checks its length
+against the bound of [DELEGATE-46](#DELEGATE-46), and no `if`, `match` or comparison in the driver
+has a condition drawn from its words ([LABEL-5](labels.md#LABEL-5)). The label a message is sent under
+is the one the sending gate returns with it: the inbox takes the gate's message and not a label of
+its caller's choosing.
+
+`verified-by: bravebot_agent::tools::tests::team_board::a_message_is_text_only_and_a_text_written_like_a_reference_is_carried_as_the_words_it_is`
+`verified-by: bravebot_agent::turn::a_team_message_is_delivered_under_the_label_it_was_sent_with`
+
+<a id="DELEGATE-46"></a>
+### DELEGATE-46: the messages a delegate sends and the messages held unread for it are bounded
+
+A delegate sends at most ten messages to one task in one run, and a message of more than 4,000
+characters is refused whole, the numbers [MSG-10](session-messages.md#MSG-10) and
+[MSG-6](session-messages.md#MSG-6) give. At most eight messages are held unread for one delegate, and a
+ninth is refused to its sender as full. A refused send asks nobody.
+
+**Why.** A delegate in a loop could otherwise fill another's inbox or its own request.
+
+`verified-by: bravebot_agent::tools::tests::team_board::a_task_sends_at_most_ten_messages_to_one_task_and_no_text_over_the_bound`
+`verified-by: bravebot_agent::tools::tests::team_board::at_most_eight_messages_are_held_unread_for_one_task`
+`verified-by: bravebot_core::policy::a_team_message_goes_only_to_a_declared_task_from_a_clean_swarm_context`
+
+<a id="DELEGATE-47"></a>
+### DELEGATE-47: the trail records each message by its sender's and receiver's task numbers, and each board write
+
+The audit trail records, for each message, the sender's delegate number, the receiver's delegate
+number, the label and the length, and no text ([DELEGATE-13](#DELEGATE-13),
+[MSG-11](session-messages.md#MSG-11)). It records each board write with the number of tasks and a
+refusal with its kind. It records each start the driver makes from the board with the task id and
+the delegate number.
+
+`verified-by: bravebot_agent::tools::tests::team_board::a_task_of_a_team_sends_text_to_a_declared_task_and_the_trail_names_both_delegates`
+`verified-by: bravebot_agent::team_board::the_trail_records_the_board_write_and_each_start_by_task_id_and_delegate_number`
+`verified-by: bravebot_core::policy::a_start_is_recorded_with_the_task_id_and_the_delegate_number_and_no_words`
+
+<a id="DELEGATE-48"></a>
+### DELEGATE-48: swarm on and a declared board are the approval of a message route, and nobody is asked per message
+
+A person who turns `swarm` on ([DELEGATE-36](#DELEGATE-36)) agrees that the delegates of a team may
+send each other text along the routes the board declares (decision D1). The first message to a task
+is not put to a person, and no later one is. This departs from the prompt a message to another
+session gets ([MSG-3](session-messages.md#MSG-3)) and from a delegate asking nobody and sending
+nothing of its own ([DELEGATE-12](#DELEGATE-12)).
+
+The departure is bounded by what the clauses above fix: the targets are the board's tasks, the text
+is labelled and never raises a label, a sender that met untrusted content cannot send, and the
+trail records each message.
+
+`verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
 
 ## Known costs
 

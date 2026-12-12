@@ -12,6 +12,40 @@ pub const MOST_CHARACTERS: usize = 4_000;
 /// How many messages one turn may put to one session (MSG-10).
 pub const MOST_PER_TARGET_PER_TURN: usize = 10;
 
+/// How many messages one delegate of a team may send to one task in one run (DELEGATE-46).
+pub const MOST_TEAM_PER_TARGET: usize = 10;
+
+/// How many messages may be held unread for one delegate of a team (DELEGATE-46).
+pub const MOST_TEAM_HELD_UNREAD: usize = 8;
+
+/// The facts about one message between delegates of a team that the trail keeps, and none of its
+/// words (DELEGATE-47, MSG-11).
+#[derive(Debug, Clone, Copy)]
+pub struct TeamSent {
+    /// The sender's delegate number.
+    pub from: crate::delegate::DelegateId,
+    /// The receiver's delegate number, or `None` where its task had not been started.
+    pub to: Option<crate::delegate::DelegateId>,
+    pub label: Label,
+    /// How many characters the text held.
+    pub length: usize,
+    /// What became of it, in a word from a fixed set.
+    pub outcome: &'static str,
+}
+
+impl TeamSent {
+    pub(crate) fn detail(&self) -> String {
+        let to = match self.to {
+            Some(to) => format!("delegate {to}"),
+            None => "a task whose delegate has not started".to_string(),
+        };
+        format!(
+            "a message of {} character(s) from delegate {} to {to}, labelled {}: {}",
+            self.length, self.from, self.label, self.outcome
+        )
+    }
+}
+
 /// A message the policy layer let through: the name the planner gave the target, the words, and
 /// the label the sender's own context gives them.
 ///

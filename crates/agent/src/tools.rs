@@ -48,6 +48,7 @@ mod image_generate;
 mod link;
 mod message;
 mod recall;
+mod team_board;
 mod web_search;
 use image_generate::image_generate;
 use link::set_link;
@@ -61,9 +62,10 @@ use offered::state_withheld;
 pub use offered::{
     Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
     for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_propose_plan,
-    offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_tool_loader,
-    offer_web_search, state_confinement, state_read_output_answer, state_vet_content_answer,
-    state_watching_route, state_what_is_beside, state_what_is_held, state_withheld_variables,
+    offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_team_board,
+    offer_team_message, offer_tool_loader, offer_web_search, state_confinement,
+    state_read_output_answer, state_vet_content_answer, state_watching_route, state_what_is_beside,
+    state_what_is_held, state_withheld_variables, team_may_call,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -403,6 +405,9 @@ pub struct Output {
     /// own name (TOOL-8) or a server tool's wire name (SERVERS-16). Carried back because what is
     /// held back is the turn's to hold.
     pub tool_loaded: Option<String>,
+    /// The board the planner declared with `team_board`, for the turn to keep in the conversation
+    /// and start tasks from (DELEGATE-37, DELEGATE-38). Built by the gate, never from a result.
+    pub board: Option<bravebot_core::board::Board>,
 }
 
 /// The directory `run` lines land in when they name none, carried from the last line that ran.
@@ -687,6 +692,14 @@ pub struct Tools<'a> {
     /// Whether the front end can put a line that starts with no sandbox to a person
     /// ([`Task::asks_about_unconfined`](crate::turn::Task)).
     pub asks_about_unconfined: bool,
+    /// Whether a task of this turn's board has a delegate running, which is when a new board may not
+    /// replace it (DELEGATE-39). The driver's own record, read from the conversation's board.
+    pub board_running: bool,
+    /// What a delegate that is a task of a team sends messages with, or `None` for a turn and for
+    /// every delegate the driver did not start from a board (DELEGATE-42).
+    ///
+    /// Read by dispatch as well as by the tool list, for the reason `messaging` is.
+    pub team: Option<crate::messages::Team>,
 }
 
 /// A host list a unit test sets for the runs on its thread, read in place of the settled one.
@@ -2110,6 +2123,12 @@ struct Produced {
     /// The name of the built-in (TOOL-8) or the wire name of the server tool (SERVERS-16) the
     /// planner loaded, for the turn to offer.
     tool_loaded: Option<String>,
+    /// The board a `team_board` call declared, for the turn to keep.
+    board: Option<bravebot_core::board::Board>,
+    /// Set by `spawn_agent` where the gate refused a delegate because the turn already has as many
+    /// running as its ceiling allows, which a running delegate ending lifts. Taken from the gate's
+    /// own answer, never from the words of the refusal.
+    tree_is_full: bool,
 }
 
 impl Produced {
@@ -2177,6 +2196,8 @@ impl Produced {
             skill: None,
             message_sent: None,
             tool_loaded: None,
+            board: None,
+            tree_is_full: false,
         }
     }
 
@@ -3587,12 +3608,13 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
                     && !delegate
                         .capabilities
                         .contains(&bravebot_core::capability::Capability::FileWrite))
-                && !delegate_may_call(
+                && !team_may_call(
                     &name,
                     delegate.capabilities,
                     tools.confined_to,
                     delegate.may_delegate,
                     delegate.in_checkout,
+                    tools.team.is_some() && policy.swarm(),
                 ) =>
         {
             Some(delegate.kind)
@@ -3865,6 +3887,16 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         "message_session" if !tools.delegated && tools.messaging.is_some() => {
             message::message_session(policy, tools, confirmer, reporter, &arguments)
         }
+        // A delegate the driver started from a board, with swarm on, sends text to another task of
+        // the board (DELEGATE-42). Any other delegate was refused above.
+        "message_session" if tools.delegated && tools.team.is_some() && policy.swarm() => {
+            message::team_message(policy, tools, &arguments)
+        }
+        // Offered only with `swarm` on and never to a delegate, so with it off, or from a
+        // delegate, a call is answered as an unknown name is (TEAMBOARD-4).
+        "team_board" if !tools.delegated && policy.swarm() => {
+            team_board::team_board(policy, tools, &arguments)
+        }
         other => match &server_tool {
             // A server declared to ask every call is put to the person, and a delegate's task came
             // from a planner and not from them, so the call is refused unasked (SERVERS-21).
@@ -4050,6 +4082,7 @@ fn output_of(
         skill: produced.skill,
         message_sent: produced.message_sent,
         tool_loaded: produced.tool_loaded,
+        board: produced.board,
     }
 }
 
@@ -15637,7 +15670,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
         //
         // Gated once per delegate rather than once per call. A fan-out is several runs, and a
         // gate that saw one of them would be approving the others on the strength of a sibling.
-        let spec = match policy.before_delegate_within(
+        let spec = match policy.before_delegate_or_wait(
             &kind,
             task,
             keeping.as_ref(),
@@ -15645,14 +15678,17 @@ fn spawn_agent<S: Sink, R: Reporter>(
             parent_left,
         ) {
             Ok(spec) => spec,
-            Err(denial) if started.is_empty() => {
-                return Produced::problem(format!("refused: {denial}"));
+            Err(unapproved) if started.is_empty() => {
+                return Produced {
+                    tree_is_full: unapproved.tree_is_full,
+                    ..Produced::problem(format!("refused: {}", unapproved.denial))
+                };
             }
             // The tree filling up is the one refusal that can land partway through a fan-out.
             // The ones before it are started and on the screen, so they run and the planner is
             // told the rest did not.
-            Err(denial) => {
-                rest_refused = Some(denial.to_string());
+            Err(unapproved) => {
+                rest_refused = Some(unapproved.denial.to_string());
                 break;
             }
         };
@@ -15857,6 +15893,61 @@ fn spawn_agent<S: Sink, R: Reporter>(
     produced.origin = format!("a {kind_name} delegate");
     produced.note = note;
     produced
+}
+
+/// How the start of one board task came out (DELEGATE-38).
+pub(crate) enum TaskStart {
+    /// The delegate was started.
+    Started(Vec<(crate::report::DelegateId, crate::delegate::Seeded)>),
+    /// The turn already has as many delegates running as its ceiling allows. The task keeps its
+    /// place and starts when a running delegate ends.
+    WaitsForAPlace,
+    /// The gate or the checkout refused the task for a reason that does not lift by itself, with the
+    /// sentence the driver wrote for it.
+    Refused(String),
+}
+
+/// Start the delegate a board's task asks for, as `spawn_agent` would start one of that kind
+/// with that instruction, and give it the reports of the tasks it depends on (DELEGATE-38,
+/// DELEGATE-40).
+///
+/// The whole of the bounds `spawn_agent` keeps are kept here, because this is that function: the
+/// ceiling on running delegates, the depth, the budget a delegate may be given, the capabilities
+/// the kind holds narrowed by this run's, and the checkout a definition asks for. A task the gate
+/// refuses starts nothing. Whether the refusal is the ceiling, which a delegate ending lifts, is the
+/// gate's own answer carried on the result and never read from the sentence; every other refusal
+/// comes back with the sentence `spawn_agent` gave. `reports` are carried to the delegate with the
+/// labels they have and are never read here.
+pub(crate) fn start_task<S: Sink, R: Reporter>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    reporter: &mut R,
+    kind: &str,
+    isolation: Option<&str>,
+    instruction: &str,
+    reports: &[(String, Labelled<String>)],
+) -> TaskStart {
+    let mut arguments = json!({ "kind": kind, "task": instruction });
+    if let Some(isolation) = isolation {
+        arguments["isolation"] = json!(isolation);
+    }
+    let produced = spawn_agent(policy, tools, reporter, &arguments);
+    if produced.delegate.is_empty() {
+        return match produced.tree_is_full {
+            true => TaskStart::WaitsForAPlace,
+            false => TaskStart::Refused(produced.text.into_trusted().unwrap_or_default()),
+        };
+    }
+    TaskStart::Started(
+        produced
+            .delegate
+            .into_iter()
+            .map(|(id, mut seeded)| {
+                seeded.reports.clone_from(&reports.to_vec());
+                (id, seeded)
+            })
+            .collect(),
+    )
 }
 
 /// One sentence naming what the delegates of a call were started without, or nothing where they
@@ -17915,6 +18006,7 @@ mod tests {
     /// person is asked, the bound and the standing answer, and what the planner and the screen are
     /// told (MSG-1 to MSG-5, MSG-10, MSG-12).
     mod session_messages;
+    mod team_board;
 
     /// TRUST-4 at the `read_file` call: the stamp is taken beside the preview and handed to the
     /// vouch, so a yes given while a `run` line started is not spent on the file.

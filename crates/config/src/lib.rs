@@ -1439,6 +1439,10 @@ pub struct Config {
     /// The most delegates one turn may have running at once, from the `maxRunningDelegates`
     /// setting. `None` leaves the kernel's own bound in force (`delegation.md` DELEGATE-7).
     pub max_running_delegates: Option<u32>,
+    /// Whether swarm mode is on, from the `swarm` setting, which only the person's own file and the
+    /// file `--settings` names can state. `false` leaves delegation as it was without the setting
+    /// (`delegation.md` DELEGATE-36).
+    pub swarm: bool,
     /// The model the settings in force name for a turn to move to when its own keeps failing, as
     /// the file spelled it.
     ///
@@ -1859,6 +1863,7 @@ impl Config {
         config.named_image_model = settings.named_image_model().map(str::to_string);
         config.defer_mcp_tools_above = settings.defer_mcp_tools_above();
         config.max_running_delegates = settings.max_running_delegates();
+        config.swarm = settings.swarm();
         config.fallback_model = settings.fallback_model().map(str::to_string);
         config.summary_model = settings.summary_model().map(str::to_string);
         config.plan_model = settings.plan_model().map(str::to_string);
@@ -2014,6 +2019,7 @@ impl Config {
             named_image_model: None,
             defer_mcp_tools_above: None,
             max_running_delegates: None,
+            swarm: false,
             fallback_model: None,
             summary_model: None,
             plan_model: None,
@@ -5370,6 +5376,19 @@ mod tests {
         ] {
             assert_eq!(bedrock.model_for(tier), Some(named));
         }
+    }
+
+    /// DELEGATE-36: the `swarm` setting reaches the configuration only from the person's own file;
+    /// absent, it is off.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn swarm_reaches_the_configuration_off_unless_the_persons_file_says_on() {
+        let on = Settings::parse(r#"{"swarm": true}"#);
+        let config = resolved(&on, |_| None, complete_env).expect("configured");
+        assert!(config.swarm);
+        let none = Settings::default();
+        let config = resolved(&none, |_| None, complete_env).expect("configured");
+        assert!(!config.swarm);
     }
 
     /// DELEGATE-7: the bound a settings file names on the delegates a turn may have running is what

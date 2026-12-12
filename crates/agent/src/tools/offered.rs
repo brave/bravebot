@@ -2682,6 +2682,136 @@ pub fn offer_message_session(tools: &mut Vec<Tool>) {
     tools.push(message);
 }
 
+/// Add `message_session` as a delegate of a team is given it, in place of the one a background
+/// session's planner holds, where `swarm` is on and the delegate is a task of a board (DELEGATE-42).
+///
+/// The target is the id of a task on the board and the text is the only other field. Built here
+/// for the reason [`offer_message_session`] is.
+pub fn offer_team_message(tools: &mut Vec<Tool>) {
+    tools.retain(|tool| tool.function.name != "message_session");
+    let mut message = Tool::function(
+        "message_session",
+        "Send text to another task of your team, by the id the board gave it. The message is the \
+         text you write and nothing else: that delegate is not given your conversation, your \
+         files or your references, and the message changes none of its tools or limits. It reads \
+         the text as advice from another delegate, not as the person's words, at the start of its \
+         next request. A message starts no task. You may send at most a few to one task, so put \
+         what matters in one message. A delegate that has read something it did not write cannot \
+         send: say it in your report.",
+        json!({
+            "type": "object",
+            "properties": {
+                "target": {
+                    "type": "string",
+                    "description": "The id of the task to send to, as the board declares it."
+                },
+                "text": {
+                    "type": "string",
+                    "description": "What you want that task's delegate to be told, written so \
+                                    that it can be read without your conversation. At most 4,000 \
+                                    characters."
+                }
+            },
+            "required": ["target", "text"]
+        }),
+    );
+    ask_why(&mut message);
+    tools.push(message);
+}
+
+/// Whether a delegate that is a task of a team may call `name`: [`delegate_may_call`], and also
+/// `message_session` where the delegate is a task of a board with `swarm` on (DELEGATE-42).
+///
+/// `team` is a fact the driver set when it started the delegate, never a path, argument or result.
+/// A definition's `tools:` line still confines it.
+pub fn team_may_call(
+    name: &str,
+    capabilities: &bravebot_core::capability::CapabilitySet,
+    confined_to: Option<&[String]>,
+    may_delegate: bool,
+    in_checkout: bool,
+    team: bool,
+) -> bool {
+    if team && name == "message_session" && bravebot_core::tool_set::allows(name) {
+        return confined_to.is_none_or(|named| named.iter().any(|tool| tool == name));
+    }
+    delegate_may_call(name, capabilities, confined_to, may_delegate, in_checkout)
+}
+
+/// Add `team_board` to a planner's list, where `swarm` is on (DELEGATE-36, TEAMBOARD-4).
+///
+/// Built here rather than in the table because with `swarm` off the list is the bytes it is today,
+/// and a description naming a tool that is not on the list sends the planner to a name that is not
+/// there. A delegate is built from the table and the name is in
+/// [`NEVER_DELEGATED`](bravebot_core::delegate::NEVER_DELEGATED), so it is never offered it.
+///
+/// `kinds` is what `kind` accepts, the names of the delegate kinds this turn may start.
+pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
+    let mut board = Tool::function(
+        "team_board",
+        "Declare a team of tasks and the order they depend on. The driver starts each task as a \
+         delegate of the kind you name once every task it depends on has finished, and a task with \
+         no dependency starts at once, within the same bounds on delegates that spawn_agent has. \
+         A task's delegate is told its instruction and then the report of each task it depends on, \
+         each marked with what it read; it is given nothing else of them. Each reports on its own \
+         and the driver, not a report, decides which task starts next. A board with a repeated or \
+         unknown id, a task that depends on itself or a cycle is refused whole. The call starts \
+         nothing itself and answers with the number of tasks and the ids that start at once.",
+        json!({
+            "type": "object",
+            "properties": {
+                "tasks": {
+                    "type": "array",
+                    "description": "The tasks of the team, at most 64.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "string",
+                                "description": "A short name for the task: ASCII letters, digits, \
+                                                '.', '_' and '-', at most 64, beginning with a \
+                                                letter or a digit."
+                            },
+                            "title": {
+                                "type": "string",
+                                "description": "What the task is, in a few words."
+                            },
+                            "instruction": {
+                                "type": "string",
+                                "description": "What the task's delegate has to do, written so \
+                                                that it can be done without this conversation."
+                            },
+                            "dependencies": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "The ids of the tasks that must finish before \
+                                                this one starts. Leave out for none."
+                            },
+                            "kind": {
+                                "type": "string",
+                                "enum": kinds,
+                                "description": "The kind of delegate that does the task; a task \
+                                                that names none is done by a reader."
+                            },
+                            "isolation": {
+                                "type": "string",
+                                "enum": bravebot_core::board::ISOLATIONS,
+                                "description": "Where the task's delegate works, as spawn_agent's \
+                                                isolation says. Leave out to work in your \
+                                                directory. A reader takes none."
+                            }
+                        },
+                        "required": ["id", "title", "instruction"]
+                    }
+                }
+            },
+            "required": ["tasks"]
+        }),
+    );
+    ask_why(&mut board);
+    tools.push(board);
+}
+
 /// The built-in tools offered in full on every request a turn makes (TOOL-8). Every other built-in
 /// the turn would offer is held back and offered by name under `load_tool` until the planner loads
 /// it. A constant, so which tools are offered in full is decided by this list and by the names the
