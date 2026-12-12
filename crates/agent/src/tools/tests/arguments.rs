@@ -174,6 +174,8 @@ pub(super) fn with_tools_over<R>(
         confine_runs: false,
         sandbox: bravebot_sandbox::SandboxMode::default(),
         asks_about_unconfined: false,
+        board_running: false,
+        team: None,
         remembering: None,
         budget_left: None,
         advising: None,

@@ -767,6 +767,11 @@ doctor-settings-defer-mcp-tools-ignored =
 # nommé par --settings peuvent choisir.
 doctor-settings-prompt-cache-ttl-ignored =
     promptCacheTtl dans { $path } n'est pas appliqué : il peut demander 5m et ne peut pas demander 1h, ce que seuls ~/.bravebot/settings.json et le fichier nommé par --settings peuvent faire
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# démarrer une équipe de délégués qui partagent un tableau de tâches, ce que seuls les réglages de la
+# personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-swarm-ignored =
+    swarm dans { $path } n'est pas appliqué : une équipe de délégués n'est démarrée que par ~/.bravebot/settings.json et le fichier nommé par --settings
 # Une clé qu'une copie de travail ne peut que restreindre et qui n'a pas de message propre ci-dessus,
 # de sorte qu'une clé ajoutée à la table est signalée avant que ses mots soient écrits.
 doctor-settings-narrowed-ignored =
@@ -4393,6 +4398,7 @@ verb-watch-file = Surveiller
 verb-advisor = Conseiller
 verb-propose-plan = Planifier
 verb-message-session = Message
+verb-team-board = Équipe
 verb-remember = Retenir
 verb-propose-rule = Proposer
 verb-set-link = Lier

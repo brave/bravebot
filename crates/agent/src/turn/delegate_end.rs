@@ -449,6 +449,19 @@ pub(super) struct Limit {
     pub budget: Option<u64>,
 }
 
+/// Whether a delegate that came back with a report had used the whole of a bound its spec fixed:
+/// every round it was allowed, or the token budget it was given (DELEGATE-38).
+///
+/// Two comparisons of counts the driver holds, the same two the sentences that say a delegate
+/// "may not be finished" make ([`answered_sentences`], [`budget_sentences`]). The report is not
+/// read. A delegate that used its whole bound is not recorded `finished`, so a task that depends on
+/// it does not start on work that may be half done.
+pub(super) fn used_its_bound(ran: Option<(Duration, usize)>, limit: Limit, tokens: u64) -> bool {
+    let rounds_used = ran.is_some_and(|(_, rounds)| rounds >= limit.rounds);
+    let budget_spent = limit.budget.is_some_and(|budget| tokens >= budget);
+    rounds_used || budget_spent
+}
+
 /// A delegate taken back: how it ended, what it cost, and the checkout it leaves to account for.
 ///
 /// What `collect_delegates` presents from, once the decisions, clock and record of the run are

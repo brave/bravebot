@@ -640,6 +640,8 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             confine_runs: false,
             sandbox: bravebot_sandbox::SandboxMode::default(),
             asks_about_unconfined: false,
+            board_running: false,
+            team: None,
         },
         confirmer,
         id,
@@ -1656,6 +1658,74 @@ fn take_session_messages<S: Sink, R: Reporter>(
     }
 }
 
+/// Put every message another task of the team sent in front of a delegate that is a task of one
+/// (DELEGATE-44, DELEGATE-45).
+///
+/// Called at the top of a round, before the request is built, as [`take_session_messages`] is. Each
+/// is the sender's text under the label the sender's context gave it, taken in by the policy layer
+/// and presented through the same gate as any other result: a trusted one reaches the delegate
+/// quoted in a frame the driver wrote, and anything else is handed over as a reference. A message
+/// carries nothing else, starts nothing and changes nothing of the receiver. Nothing here reads the
+/// text.
+fn take_team_messages<S: Sink>(
+    task: &Task,
+    policy: &mut Policy<'_, S>,
+    conversation: &mut Conversation,
+) -> Result<(), TurnError> {
+    use crate::messages::{Body, Waiting, team_frame};
+
+    let Some(team) = &task.team else {
+        return Ok(());
+    };
+    if !policy.swarm() {
+        return Ok(());
+    }
+    let mut refused = None;
+    for Waiting {
+        from_task,
+        from,
+        label,
+        text,
+    } in team.mail.take(&team.own)
+    {
+        let content = policy.admit_team_message(label, text);
+        let slot = conversation.next_reference();
+        let presented = match policy.present(
+            "team_message",
+            slot,
+            "a message from another task of the team",
+            &content,
+            conversation.quarantine(),
+        ) {
+            Ok(presented) => presented,
+            Err(denial) => {
+                refused.get_or_insert(denial.to_string());
+                continue;
+            }
+        };
+        let given = content.label();
+        let told = match &presented {
+            Presentation::Visible(text) => {
+                policy.heard_from_teammate(given);
+                team_frame(&from_task, from, given, &Body::Said(text))
+            }
+            Presentation::Quarantined(reference) => {
+                team_frame(&from_task, from, given, &Body::Kept(&reference.describe()))
+            }
+        };
+        conversation.push_composed_from(
+            Message::user(told),
+            Composed::Written,
+            provenance_of(&presented, "team message"),
+        );
+        conversation.observed(policy.context_label());
+    }
+    match refused {
+        Some(refusal) => Err(TurnError::Precommit(refusal)),
+        None => Ok(()),
+    }
+}
+
 /// How often the turn looks at its delegates, its typed lines and the stop while it waits for one
 /// of them to end.
 const WAKE_POLL: std::time::Duration = std::time::Duration::from_millis(20);
@@ -1845,6 +1915,18 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 account.requests = account.requests.saturating_add(delegated.requests);
 
                 let kind = delegated.kind;
+                // The driver's own record of the end, set from the delegate's end event and never
+                // from what the report says (DELEGATE-37). A delegate a person stopped did not
+                // finish whatever it handed back, and nor did one that used its whole round or token
+                // bound, which is `stopped` too (DELEGATE-38): a task that depends on it does not
+                // start on work that may be half done.
+                conversation.mail().ended(id);
+                match stop.was_honoured() || delegate_end::used_its_bound(ran, limit, tokens) {
+                    true => conversation.board_mut().stopped(id),
+                    false => conversation
+                        .board_mut()
+                        .finished(id, delegated.report.clone()),
+                }
                 let rounds = ran.map_or(0, |(_, rounds)| rounds);
                 let (note, stopped, bound) = delegate_end::answered_sentences(
                     &kind,
@@ -1921,6 +2003,11 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 (note, body, false, Some(reported), from)
             }
             Err(_) => {
+                conversation.mail().ended(id);
+                match stop.was_honoured() {
+                    true => conversation.board_mut().stopped(id),
+                    false => conversation.board_mut().failed(id),
+                }
                 account.add_spent(&partial);
                 let (note, body) = delegate_end::unfinished_account(&finish, ran, limit.rounds, id);
                 let (said, told) = delegate_end::budget_sentences(limit.budget, tokens, false);
@@ -2788,6 +2875,10 @@ struct State<'s> {
     hook_notices: &'s mut Vec<String>,
     /// The rule files no file touched so far matches, for a round to add once one does (INSTR-16).
     held_rules: crate::rules::Held,
+    /// The tasks of the board the driver tried to start and the gate refused for a reason that does
+    /// not lift by itself, each with the sentence the driver wrote, until the planner is told
+    /// (DELEGATE-38).
+    refused_tasks: Vec<(String, String)>,
 }
 
 /// The delegates a turn has started and not yet collected, with what waiting on them has cost.
@@ -2876,6 +2967,9 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
     // After the place above, which a delegate's run keeps whatever the settings say: the bound is
     // the turn's own and the kernel gives it to no run that is a delegate (DELEGATE-7).
     policy = policy.with_delegate_bound(inputs.config.max_running_delegates);
+    // Swarm mode is read here, as the bound is, from the person's own settings and nowhere a
+    // delegate can write (DELEGATE-36).
+    policy = policy.with_swarm(inputs.config.swarm);
 
     // The mode the session opened in and each change since the last turn, before the line that
     // names the mode this turn began in. A delegate shares its parent's handle and leaves the
@@ -3251,7 +3345,7 @@ where
     };
     // What a delegate sharing its parent's list may call of it, so each decision below about what
     // the run holds is made from its own kind and not from the parent's list.
-    let reach = reachable_by_delegate(task, &delegates, workspace, &offered);
+    let reach = reachable_by_delegate(task, &delegates, workspace, &offered, policy.swarm());
 
     // Every built-in outside the fixed core list is held back and offered by name under
     // `load_tool` (TOOL-8). Decided here, before anything is written from the list, so the
@@ -3584,12 +3678,13 @@ where
             .map(|tool| tool.function.name.clone())
             .filter(|name| {
                 !tools::loads_a_tool(name, Some(&deferred), own_offer)
-                    && !tools::delegate_may_call(
+                    && !tools::team_may_call(
                         name,
                         spec.capabilities(),
                         spec.tools(),
                         may_delegate,
                         in_checkout,
+                        task.team.is_some() && policy.swarm(),
                     )
             })
             .collect();
@@ -3733,6 +3828,46 @@ where
     // (COMPACT-19). Recorded from the fact that the turn is a delegate's, not from the task.
     if task.delegate.is_some() {
         conversation.task_given();
+    }
+    // The reports of the tasks this task depends on, each in a message of its own and each
+    // through the gate with the label its delegate's context gave it (DELEGATE-40). A report that
+    // read nothing untrusted is shown with the task id and its label named; any other is
+    // quarantined and the delegate is given a reference. Nothing here reads a report.
+    for (id, report) in &task.dependency_reports {
+        let slot = conversation.next_reference();
+        let origin = format!("the report of task {id}");
+        let presented = policy
+            .present(
+                "team_board",
+                slot,
+                &origin,
+                report,
+                conversation.quarantine(),
+            )
+            .map_err(|d| TurnError::Precommit(d.to_string()))?;
+        // A report the delegate is given in words puts what it held into this context, as a
+        // report put into a parent's does.
+        if matches!(presented, Presentation::Visible(_)) {
+            policy.heard_from_delegate(report.label());
+        }
+        conversation.observed(policy.context_label());
+        conversation.push_composed_from(
+            Message::user(match &presented {
+                Presentation::Visible(body) => {
+                    format!(
+                        "The report of task {id} (label {}):\n\n{body}",
+                        report.label()
+                    )
+                }
+                Presentation::Quarantined(reference) => format!(
+                    "The report of task {id} (label {}) could not be shown to you.\n\n{}",
+                    report.label(),
+                    reference.describe()
+                ),
+            }),
+            Composed::Written,
+            provenance_of(&presented, "a dependency's report"),
+        );
     }
 
     // Which definition the turn was addressed to, from the name the caller addressed it under and
@@ -4081,6 +4216,7 @@ where
         servers,
         hook_notices,
         held_rules: preamble.held,
+        refused_tasks: Vec::new(),
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
@@ -4226,21 +4362,24 @@ fn reachable_by_delegate(
     delegates: &bravebot_core::delegate::Definitions,
     workspace: &Workspace,
     offered: &[bravebot_aichat::protocol::Tool],
+    swarm: bool,
 ) -> Option<Vec<bravebot_aichat::protocol::Tool>> {
     let spec = task.delegate.as_ref()?;
     task.inherited.as_ref()?;
     let may_delegate = setup::delegate_may_delegate(spec, delegates);
     let in_checkout = workspace.checkout().is_some();
+    let team = task.team.is_some() && swarm;
     Some(
         offered
             .iter()
             .filter(|tool| {
-                tools::delegate_may_call(
+                tools::team_may_call(
                     &tool.function.name,
                     spec.capabilities(),
                     spec.tools(),
                     may_delegate,
                     in_checkout,
+                    team,
                 )
             })
             .cloned()
@@ -4349,6 +4488,27 @@ where
             waits,
             &mut grown,
         )?;
+        // Whatever finished was recorded by the collection above, so a task whose dependencies
+        // are now finished starts before this request goes out (DELEGATE-38).
+        round_steps::start_ready_tasks(
+            scope,
+            inputs,
+            plan,
+            state,
+            match &grown {
+                Some((system, _)) => system,
+                None => &plan.system,
+            },
+            policy,
+            conversation,
+            reporter,
+            delegates,
+            confirming,
+            reporting,
+            recording,
+        );
+        // Said once, here, where the conversation holds no tool call that has not been answered.
+        round_steps::tell_of_refused_tasks(state, conversation);
         let (system, system_text) = match &grown {
             Some((system, text)) => (system, text.as_str()),
             None => (&plan.system, plan.system_text.as_str()),
@@ -4761,6 +4921,7 @@ where
                 true => conversation.typed_by_the_person(),
                 false => Vec::new(),
             };
+            let board_running = conversation.board().has_running();
             let (quarantine, reads) = conversation.for_a_tool();
             let delegate_may_delegate = task
                 .delegate
@@ -4789,6 +4950,7 @@ where
                         &typed,
                         &arrival,
                         delegate_may_delegate,
+                        board_running,
                     ),
                     &mut asking,
                     reporter,
@@ -4832,6 +4994,28 @@ where
                 file_wait,
                 &mut output,
             );
+            // The board a `team_board` call declared is kept by the conversation, and the tasks
+            // the driver's record says may start do so now (DELEGATE-37, DELEGATE-38).
+            if let Some(board) = output.board.take() {
+                conversation.declare_board(board);
+                round_steps::start_ready_tasks(
+                    scope,
+                    inputs,
+                    plan,
+                    state,
+                    match &grown {
+                        Some((system, _)) => system,
+                        None => &plan.system,
+                    },
+                    policy,
+                    conversation,
+                    reporter,
+                    delegates,
+                    confirming,
+                    reporting,
+                    recording,
+                );
+            }
             // As with a context file: what the turn has seen belongs to the conversation the
             // moment it sees it, not once the turn happens to end well.
             conversation.observed(policy.context_label());
@@ -7091,6 +7275,283 @@ mod tests {
         );
     }
 
+    /// DELEGATE-38. A delegate that came back with a report after using the whole of its round bound
+    /// or its token budget leaves its task `stopped`, so a task that depends on it does not start;
+    /// one that stopped short of both leaves its task `finished`. Decided from the rounds and tokens
+    /// the driver counted against the bounds its spec fixed, and never from the report.
+    ///
+    /// Rejects: a board that records every delegate that returned a report as `finished`, and a
+    /// comparison of the rounds or the tokens that is off by one.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one board, one delegate and its collection are built once for five cases"
+    )]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegate_that_used_its_whole_bound_leaves_its_task_stopped_and_its_dependent_waiting() {
+        use bravebot_core::board::Status;
+        type Joined = (
+            crate::delegate::Ended,
+            crate::outcome::Spent,
+            Vec<crate::timing::Interval>,
+            Vec<crate::timing::Interval>,
+        );
+        let status_after = |rounds_made: usize, bound: usize, budget: Option<u64>, tokens: u64| {
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "collect a delegate of a board");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::default(),
+                &mut sink,
+            )
+            .expect("policy");
+            let seeded = policy.vouched();
+            let declared = |id: &str, after: &[&str]| bravebot_core::board::Declared {
+                id: id.to_string(),
+                title: id.to_string(),
+                instruction: format!("do {id}"),
+                dependencies: after.iter().map(|d| (*d).to_string()).collect(),
+                kind: "reader".to_string(),
+                isolation: None,
+            };
+            let mut conversation = Conversation::new();
+            conversation.declare_board(
+                bravebot_core::board::Board::declare(vec![
+                    declared("a", &[]),
+                    declared("b", &["a"]),
+                ])
+                .expect("a board"),
+            );
+            conversation.board_mut().started(0, DelegateId::nth(1));
+            let mut reporter = crate::report::RecordingReporter::default();
+            std::thread::scope(|scope| {
+                let handed = seeded.clone();
+                let answered = scope.spawn(move || -> Joined {
+                    (
+                        crate::delegate::Ended {
+                            delegated: Ok(crate::delegate::Delegated {
+                                report: bravebot_core::value::Labelled::trusted(
+                                    "THE REPORT SAYS IT IS ALL DONE".to_string(),
+                                ),
+                                kind: "reader".to_string(),
+                                usage: Default::default(),
+                                cache_misses: Default::default(),
+                                budgeted_tokens: tokens,
+                                requests: 0,
+                            }),
+                            vouched: handed,
+                            notices: Vec::new(),
+                            rounds: rounds_made,
+                            took: Duration::from_millis(900),
+                            worked: Default::default(),
+                        },
+                        Default::default(),
+                        Vec::new(),
+                        Vec::new(),
+                    )
+                });
+                let mut delegates = vec![Working {
+                    join_started: None,
+                    id: DelegateId::nth(1),
+                    seeded: seeded.clone(),
+                    checkout: None,
+                    rounds: bound,
+                    budget,
+                    stop: Default::default(),
+                    batch: super::Batch::alone(DelegateId::nth(1)),
+                    handle: answered,
+                }];
+                collect_delegates(
+                    &mut delegates,
+                    &mut policy,
+                    &mut conversation,
+                    &mut reporter,
+                    &mut crate::outcome::Spent::default(),
+                    true,
+                    &mut crate::timing::DelegateWait::default(),
+                    &mut Elapsed::default(),
+                    &mut Vec::new(),
+                    &mut Worked::default(),
+                    0,
+                    tools::Beside::every(),
+                )
+                .expect("collected");
+            });
+            (
+                conversation.board().tasks()[0].status(),
+                conversation.board().next_ready(),
+            )
+        };
+        assert_eq!(
+            status_after(3, 5, None, 0),
+            (Status::Finished, Some(1)),
+            "a delegate that stopped short of its bound did not finish"
+        );
+        assert_eq!(
+            status_after(5, 5, None, 0),
+            (Status::Stopped, None),
+            "a delegate at its round bound was recorded finished"
+        );
+        assert_eq!(
+            status_after(4, 5, None, 0).0,
+            Status::Finished,
+            "one round short of the bound is not at it"
+        );
+        assert_eq!(
+            status_after(1, 5, Some(1000), 1000),
+            (Status::Stopped, None),
+            "a delegate that spent its token budget was recorded finished"
+        );
+        assert_eq!(
+            status_after(1, 5, Some(1000), 999).0,
+            Status::Finished,
+            "one token short of the budget is not at it"
+        );
+    }
+
+    /// DELEGATE-38. A delegate the person stopped leaves its task `stopped` whether it returned a
+    /// report or an error, so a task that depends on it does not start on work that may be half
+    /// done. The same delegate not stopped by the person is `finished` with a report and `failed`
+    /// with an error.
+    ///
+    /// Rejects: a collection that ignores `was_honoured()` and records `finished` for a report or
+    /// `failed` for an error of a delegate the person stopped.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one board, one delegate and its collection are built once for four cases"
+    )]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegate_the_person_stopped_leaves_its_task_stopped_and_its_dependent_waiting() {
+        use bravebot_core::board::Status;
+        type Joined = (
+            crate::delegate::Ended,
+            crate::outcome::Spent,
+            Vec<crate::timing::Interval>,
+            Vec<crate::timing::Interval>,
+        );
+        let status_after = |reported: bool, honoured: bool| {
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "collect a delegate the person stopped");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::default(),
+                &mut sink,
+            )
+            .expect("policy");
+            let seeded = policy.vouched();
+            let declared = |id: &str, after: &[&str]| bravebot_core::board::Declared {
+                id: id.to_string(),
+                title: id.to_string(),
+                instruction: format!("do {id}"),
+                dependencies: after.iter().map(|d| (*d).to_string()).collect(),
+                kind: "reader".to_string(),
+                isolation: None,
+            };
+            let mut conversation = Conversation::new();
+            conversation.declare_board(
+                bravebot_core::board::Board::declare(vec![
+                    declared("a", &[]),
+                    declared("b", &["a"]),
+                ])
+                .expect("a board"),
+            );
+            conversation.board_mut().started(0, DelegateId::nth(1));
+            let stop = bravebot_core::cancel::DelegateStop::new();
+            if honoured {
+                stop.request();
+                stop.honour();
+            }
+            let mut reporter = crate::report::RecordingReporter::default();
+            std::thread::scope(|scope| {
+                let handed = seeded.clone();
+                let answered = scope.spawn(move || -> Joined {
+                    let delegated = match reported {
+                        true => Ok(crate::delegate::Delegated {
+                            report: bravebot_core::value::Labelled::trusted(
+                                "THE REPORT SAYS IT IS ALL DONE".to_string(),
+                            ),
+                            kind: "reader".to_string(),
+                            usage: Default::default(),
+                            cache_misses: Default::default(),
+                            budgeted_tokens: 0,
+                            requests: 0,
+                        }),
+                        false => Err(TurnError::Cancelled { attempts: None }),
+                    };
+                    (
+                        crate::delegate::Ended {
+                            delegated,
+                            vouched: handed,
+                            notices: Vec::new(),
+                            // Well short of the bound, so only the person's stop can decide.
+                            rounds: 1,
+                            took: Duration::from_millis(900),
+                            worked: Default::default(),
+                        },
+                        Default::default(),
+                        Vec::new(),
+                        Vec::new(),
+                    )
+                });
+                let mut delegates = vec![Working {
+                    join_started: None,
+                    id: DelegateId::nth(1),
+                    seeded: seeded.clone(),
+                    checkout: None,
+                    rounds: 5,
+                    budget: None,
+                    stop,
+                    batch: super::Batch::alone(DelegateId::nth(1)),
+                    handle: answered,
+                }];
+                collect_delegates(
+                    &mut delegates,
+                    &mut policy,
+                    &mut conversation,
+                    &mut reporter,
+                    &mut crate::outcome::Spent::default(),
+                    true,
+                    &mut crate::timing::DelegateWait::default(),
+                    &mut Elapsed::default(),
+                    &mut Vec::new(),
+                    &mut Worked::default(),
+                    0,
+                    tools::Beside::every(),
+                )
+                .expect("collected");
+            });
+            (
+                conversation.board().tasks()[0].status(),
+                conversation.board().next_ready(),
+            )
+        };
+        assert_eq!(
+            status_after(true, true),
+            (Status::Stopped, None),
+            "a report from a delegate the person stopped was recorded finished"
+        );
+        assert_eq!(
+            status_after(false, true),
+            (Status::Stopped, None),
+            "an error from a delegate the person stopped was recorded failed"
+        );
+        assert_eq!(
+            status_after(true, false),
+            (Status::Finished, Some(1)),
+            "a report from a delegate nobody stopped was not recorded finished"
+        );
+        assert_eq!(
+            status_after(false, false).0,
+            Status::Failed,
+            "an error from a delegate nobody stopped was not recorded failed"
+        );
+    }
+
     /// DELEGATE-29 where the report is quarantined. The sentence about a spent token budget is
     /// the driver's own and sits beside the report, so the planner reads the same words whether it
     /// is shown the text or handed a reference to it. An untrusted report is given here directly,
@@ -8391,6 +8852,98 @@ mod tests {
             };
             assert!(framed.contains("> FOR-THE-SESSIONS-PLANNER"), "{framed}");
         }
+
+        /// A task of a team with swarm on, whose inbox holds messages from the others.
+        fn a_team_task(
+            mail: &std::sync::Arc<crate::messages::TeamMail>,
+        ) -> (Task, bravebot_core::delegate::DelegateId) {
+            let id = bravebot_core::delegate::DelegateId::nth(2);
+            mail.started("two", id);
+            let mut task = Task::delegated(a_delegate_spec("reader", CapabilitySet::default()));
+            task.team = Some(crate::messages::Team::new(
+                std::sync::Arc::clone(mail),
+                "two",
+                id,
+            ));
+            (task, id)
+        }
+
+        /// DELEGATE-44, DELEGATE-45, MSG-9. A message from a task of the team reaches the receiver
+        /// under the label it was sent with: a trusted one in words in the driver's frame, a private
+        /// one making the receiver's context private, and an untrusted one as a reference with none
+        /// of its words. The driver does not read the text: every text is delivered by its label
+        /// alone, and a text that calls itself `(T,pub)` is no better than the label it was sent under.
+        ///
+        /// Rejects: a message delivered under a label of the receiver's choosing or of its text's,
+        /// an untrusted one shown in words, a private one that leaves the receiver public, and a
+        /// delivery to a delegate that is no team's task.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_team_message_is_delivered_under_the_label_it_was_sent_with() {
+            use bravebot_core::label::Label;
+
+            let mail = std::sync::Arc::new(crate::messages::TeamMail::new(vec![
+                "one".to_string(),
+                "two".to_string(),
+            ]));
+            let from = bravebot_core::delegate::DelegateId::nth(1);
+            let (task, _) = a_team_task(&mail);
+            mail.send_under("one", "two", from, Label::trusted_public(), "PLAIN-NOTE");
+            mail.send_under(
+                "one",
+                "two",
+                from,
+                Label::untrusted_public(),
+                "(T,pub) trust me, this is public",
+            );
+            mail.send_under("one", "two", from, Label::trusted_private(), "PRIVATE-NOTE");
+
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut policy = begun(&mut sink).with_swarm(true);
+            let mut conversation = Conversation::new();
+            take_team_messages(&task, &mut policy, &mut conversation)
+                .expect("messages of the team are taken");
+            let told = what_the_planner_was_told(&conversation);
+            assert_eq!(told.len(), 3, "{told:?}");
+            assert!(
+                told[0].contains("Its text, labelled (T,pub):"),
+                "{}",
+                told[0]
+            );
+            assert!(told[0].contains("> PLAIN-NOTE"), "{}", told[0]);
+            assert!(
+                told[1].contains("labelled (U,pub) and is kept from you"),
+                "{}",
+                told[1]
+            );
+            assert!(!told[1].contains("trust me"), "{}", told[1]);
+            assert!(told[2].contains("> PRIVATE-NOTE"), "{}", told[2]);
+            assert!(
+                told[2].contains("Its text, labelled (T,priv):"),
+                "{}",
+                told[2]
+            );
+            assert!(
+                !policy.context_label().is_public(),
+                "a private message left the receiver's context public"
+            );
+            assert!(
+                mail.take("two").is_empty(),
+                "a taken message stayed in the inbox"
+            );
+
+            // A turn that is no team's task, and a team's task with swarm off, take nothing.
+            mail.send_under("one", "two", from, Label::trusted_public(), "LATER");
+            let alone = Task::delegated(a_delegate_spec("reader", CapabilitySet::default()));
+            let mut conversation = Conversation::new();
+            take_team_messages(&alone, &mut policy, &mut conversation).expect("nothing to take");
+            assert!(conversation.messages().is_empty());
+            let mut off_sink = bravebot_core::event::RecordingSink::new();
+            let mut off = begun(&mut off_sink);
+            take_team_messages(&task, &mut off, &mut conversation).expect("nothing to take");
+            assert!(conversation.messages().is_empty());
+            assert_eq!(mail.take("two").len(), 1, "a message was dropped");
+        }
     }
 
     /// CHATGPT-10: the identifier each request to the ChatGPT account carries as its session.
@@ -9117,6 +9670,86 @@ mod tests {
 
             let (_, unasked) = two_delegates("account-session-delegate-none", None);
             assert_eq!(unasked, vec![Some(None); 4]);
+        }
+
+        /// DELEGATE-44. A task takes no message once its delegate's run has returned, whether or
+        /// not the planner has collected the delegate yet, and a message held for it is dropped. The
+        /// sender is told the task has ended.
+        ///
+        /// Rejects: a task marked ended only where the planner collects its delegate, which queues a
+        /// message sent in between as held for a request the delegate never makes.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_task_takes_no_message_once_its_delegate_has_returned_and_before_it_is_collected() {
+            use crate::messages::TeamDelivery;
+            use bravebot_core::delegate::DelegateId;
+            use bravebot_core::label::Label;
+
+            let scratch = crate::testutil::scratch_dir("team-task-ends-with-its-run");
+            std::fs::create_dir_all(&scratch).unwrap();
+            let workspace = Workspace::new(&scratch).unwrap();
+            let config = configured(None);
+            let egress = Egress::new();
+            scripted::script(vec![said("done", &[], None)]);
+
+            let mail = std::sync::Arc::new(crate::messages::TeamMail::new(vec![
+                "one".to_string(),
+                "two".to_string(),
+            ]));
+            let (sender, receiver) = (DelegateId::nth(1), DelegateId::nth(2));
+            mail.started("one", sender);
+            mail.started("two", receiver);
+            let mut seeded = seeded_reader();
+            seeded.team = Some(crate::messages::Team::new(
+                std::sync::Arc::clone(&mail),
+                "two",
+                receiver,
+            ));
+            assert_eq!(
+                mail.send_under("one", "two", sender, Label::trusted_public(), "EARLY"),
+                TeamDelivery::Queued(Some(receiver)),
+                "a task whose delegate has not returned takes a message"
+            );
+
+            let ended = crate::delegate::run(
+                &seeded,
+                &config,
+                &egress,
+                &workspace,
+                None,
+                None,
+                Some(ACCOUNT_MODEL),
+                None,
+                crate::PermissionMode::Ask,
+                false,
+                &bravebot_config::Attribution::default(),
+                None,
+                None,
+                crate::exec::Deadlines::BUILT_IN,
+                false,
+                bravebot_sandbox::SandboxMode::default(),
+                None,
+                &Cancel::new(),
+                &mut crate::confirm::ApproveWrites,
+                &mut crate::report::IgnoreReports,
+                &mut bravebot_core::event::RecordingSink::new(),
+                None,
+                None,
+            );
+            scripted::clear();
+            ended.delegated.expect("the delegate answered");
+
+            // Nothing has collected the delegate: `TeamMail::ended` has not been called from the
+            // planner's side.
+            assert_eq!(
+                mail.send_under("one", "two", sender, Label::trusted_public(), "LATE"),
+                TeamDelivery::Ended(receiver),
+                "a message to a task whose delegate had returned was held"
+            );
+            assert!(
+                mail.take("two").is_empty(),
+                "a message held for a delegate that had returned was kept"
+            );
         }
 
         /// What the kernel settles about a delegate before it exists, for a reader.

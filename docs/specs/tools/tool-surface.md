@@ -11,7 +11,8 @@ guards:
     sites:
       - crates/agent/src/tools.rs: 264
       - crates/agent/src/tools/image_generate.rs: 27
-      - crates/agent/src/tools/message.rs: 14
+      - crates/agent/src/tools/message.rs: 21
+      - crates/agent/src/tools/team_board.rs: 3
       - crates/agent/src/tools/link.rs: 6
       - crates/agent/src/tools/recall.rs: 29
       - crates/agent/src/tools/web_search.rs: 8
@@ -62,6 +63,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`search_skills`](search-skills.md) | `query` | none | matching skills' names and descriptions, or a count of further matches |
 | [`load_tool`](#TOOL-8) ([SERVERS-16](../mcp-servers.md#SERVERS-16) for a server's tool) | `name` | none | confirmation that the tool, a built-in held back or a server's tool, is offered from the next request |
 | [`todo_write`](todo-write.md) | none | `todos` | confirmation |
+| [`team_board`](team-board.md) (offered only with `swarm` on) | `tasks[].kind`, `tasks[].isolation` | `tasks[].id`, `tasks[].title`, `tasks[].instruction`, `tasks[].dependencies` | the task count and the ids that start at once |
 | [`schedule_next`](schedule-next.md) | `delay_seconds`, `noop` | `reason` | the wait that will happen |
 | [`watch_file`](watch-file.md) | `path` | none | confirmation that the watch exists |
 | [`advisor`](advisor.md) | none | `question` | the advisor's reply |

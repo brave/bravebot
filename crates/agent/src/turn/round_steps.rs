@@ -23,7 +23,7 @@ use super::{
     Worked, Working, adopt_and_say, collect_delegates, collect_jobs, fire_hooks,
     narrate_between_calls, note_rules_added, record_answer, rule_notices, say_prompt_notices,
     show_what_running_jobs_have_printed, stopped_at, take_interjections, take_session_messages,
-    tell_of_kept_jobs, token_limit_reached, wait_for_a_wake,
+    take_team_messages, tell_of_kept_jobs, token_limit_reached, wait_for_a_wake,
 };
 use crate::backend::BackendError;
 use crate::confirm::Confirmer;
@@ -529,6 +529,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // reaches the planner at the start of a request, so a session with no turn running
     // keeps it until a person starts one (MSG-6).
     take_session_messages(task, policy, conversation, reporter)?;
+    take_team_messages(task, policy, conversation)?;
 
     // Before anything new is sent, compaction included, since a summary is a request that
     // spends tokens (TURN-8). A delegate's own task carries no limit: what it spends
@@ -2290,6 +2291,7 @@ pub(super) fn tools_for_a_call<'a>(
     typed: &'a [String],
     arrival: &crate::interjections::Arrival,
     delegate_may_delegate: bool,
+    board_running: bool,
 ) -> tools::Tools<'a> {
     let Inputs {
         config,
@@ -2386,6 +2388,8 @@ pub(super) fn tools_for_a_call<'a>(
         // call is decided under, in every one of its decisions (SANDBOX-22).
         sandbox: task.sandbox.get(),
         asks_about_unconfined: task.asks_about_unconfined,
+        board_running,
+        team: task.team.clone(),
     }
 }
 
@@ -2399,6 +2403,195 @@ fn keep_references<P: Reporter + ?Sized>(
     let new = crate::links::merge(&mut state.references, found, crate::links::PER_TURN);
     if !new.is_empty() {
         reporter.references(&new);
+    }
+}
+
+/// A task the board has ready: its place, id, kind, isolation, instruction and the reports it
+/// depends on.
+type ReadyTask = (
+    usize,
+    String,
+    String,
+    Option<String>,
+    String,
+    Vec<(String, bravebot_core::value::Labelled<String>)>,
+);
+
+/// A task started in one pass: its place, id and the delegates it was started as.
+type StartedTask = (usize, String, Vec<(DelegateId, crate::delegate::Seeded)>);
+
+/// Start every task of the board that the driver's own record says may start (DELEGATE-38).
+///
+/// Reads the board's dependency lists and statuses, which only driver code sets, and nothing a
+/// report or a message says. Each starts through the path `spawn_agent` uses, so the ceiling on
+/// running delegates, the depth, the budget and the held set bound it as they bound any delegate
+/// (DELEGATE-7, DELEGATE-29, DELEGATE-4). A task the gate refuses because the turn already has as
+/// many delegates running as its ceiling allows stays `waiting` and ends the pass, so it and the
+/// tasks after it start when one ends, in the order the board lists them. A task refused for any
+/// other reason is set to `failed`, which the driver sets from the gate's own answer and no text,
+/// the pass goes on to the tasks after it, and the refusal is kept for
+/// [`tell_of_refused_tasks`]. The dependency reports go to the new delegate with the labels they
+/// have.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "the arguments are the turn's scope, inputs, plan, state and policy, the conversation holding the board, the delegates and the three shared channels a started delegate borrows, and the body is one pass that reads the ready tasks, starts them and hands each its team"
+)]
+pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    inputs: Inputs<'scope>,
+    plan: &Plan<'scope>,
+    state: &mut State<'_>,
+    system: &Prompt,
+    policy: &mut Policy<'_, K>,
+    conversation: &mut Conversation,
+    reporter: &mut P,
+    delegates: &mut Vec<Working<'scope>>,
+    confirming: &'scope crate::shared::Lent<'_, C>,
+    reporting: &'scope crate::shared::Lent<'_, R>,
+    recording: &'scope crate::shared::Lent<'_, S>,
+) where
+    S: Sink + ?Sized + Send,
+    C: Confirmer + ?Sized + Send,
+    R: Reporter + ?Sized + Send,
+    P: Reporter,
+    K: Sink,
+{
+    let Inputs {
+        config,
+        egress,
+        workspace,
+        task,
+        cancel,
+        ..
+    } = inputs;
+    // Only the turn the person is watching writes a board, and a board with nothing ready starts
+    // nothing and costs nothing.
+    if task.delegate.is_some() || !policy.swarm() {
+        return;
+    }
+    let ready: Vec<ReadyTask> = conversation
+        .board()
+        .ready()
+        .into_iter()
+        .map(|at| {
+            let task = &conversation.board().tasks()[at];
+            (
+                at,
+                task.id().to_string(),
+                task.kind().to_string(),
+                task.isolation().map(str::to_string),
+                task.brief().to_string(),
+                conversation.board().reports_for(at),
+            )
+        })
+        .collect();
+    if ready.is_empty() {
+        return;
+    }
+    // The team's delegates are offered `message_session` for the other tasks of the board in place
+    // of the planner's own (DELEGATE-42). The list is the same for every task of the team.
+    let mut team_tools = state.offered.clone();
+    tools::offer_team_message(&mut team_tools);
+    let inherited = super::Inherited {
+        tools: team_tools,
+        system: system.clone().without_trusted("kept facts"),
+    };
+    let may_delegate = false;
+    let board_running = conversation.board().has_running();
+    let mut started: Vec<StartedTask> = Vec::new();
+    let refused_now: Vec<(usize, String, String)>;
+    {
+        let (quarantine, reads) = conversation.for_a_tool();
+        let mut tools = tools_for_a_call(
+            inputs,
+            plan,
+            &mut *state,
+            quarantine,
+            reads,
+            &[],
+            &[],
+            &crate::interjections::Arrival::never(),
+            may_delegate,
+            board_running,
+        );
+        let mut refused: Vec<(usize, String, String)> = Vec::new();
+        for (at, id, kind, isolation, instruction, reports) in ready {
+            match tools::start_task(
+                policy,
+                &mut tools,
+                reporter,
+                &kind,
+                isolation.as_deref(),
+                &instruction,
+                &reports,
+            ) {
+                tools::TaskStart::Started(seeded) => started.push((at, id, seeded)),
+                // The ceiling lifts when a running delegate ends, so the pass stops and the task
+                // and the ones after it keep their places for the next.
+                tools::TaskStart::WaitsForAPlace => break,
+                // Nothing a running delegate does lifts this one, so the task is set aside and the
+                // tasks after it are tried.
+                tools::TaskStart::Refused(refusal) => refused.push((at, id, refusal)),
+            }
+        }
+        refused_now = refused;
+    }
+    for (at, task_id, refusal) in refused_now {
+        conversation.board_mut().refused(at);
+        state.refused_tasks.push((task_id, refusal));
+    }
+    let mail = std::sync::Arc::clone(conversation.mail());
+    for (at, task_id, mut seeded) in started {
+        if let Some((id, first)) = seeded.first_mut() {
+            conversation.board_mut().started(at, *id);
+            policy.record_team_start(&task_id, *id);
+            mail.started(&task_id, *id);
+            first.team = Some(crate::messages::Team::new(
+                std::sync::Arc::clone(&mail),
+                task_id,
+                *id,
+            ));
+        }
+        start_delegates(
+            scope,
+            seeded,
+            1,
+            delegates,
+            state.servers.as_deref(),
+            confirming,
+            reporting,
+            recording,
+            config,
+            egress,
+            workspace,
+            task,
+            cancel,
+            plan.premium_key,
+            &state.turn_model,
+            state.effort,
+            &inherited,
+        );
+    }
+}
+
+/// Tell the planner which tasks of its board the driver could not start, and why, in the sentence
+/// the refusal gave, which the driver wrote (DELEGATE-38).
+///
+/// Said once for each refusal, before the next request, so a task the planner wrote is not left
+/// `failed` with no word of it. The sentence names no task text: the id is one the board accepted
+/// ([`bravebot_core::board::valid_id`]) and the reason is the one `spawn_agent` gives.
+pub(super) fn tell_of_refused_tasks(state: &mut State<'_>, conversation: &mut Conversation) {
+    for (task, refusal) in state.refused_tasks.drain(..) {
+        conversation.push_composed_from(
+            Message::user(format!(
+                "The driver could not start the task '{task}' of your board, so it is marked failed \
+                 and no task that depends on it will start. The other tasks are not held back by \
+                 it. {refusal}"
+            )),
+            Composed::Notice,
+            Provenance::Driver,
+        );
     }
 }
 
