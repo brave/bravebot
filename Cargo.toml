@@ -79,8 +79,17 @@ ratatui = { version = "0.30", features = [
     "unstable-rendered-line-info",
 ] }
 serde = { version = "1", features = ["derive", "rc"] }
-# Decoding a picture the user dropped or pasted so the terminal can show it back to them.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Decoding a picture the user dropped or pasted so the terminal can show it back to them. tiff,
+# gif and webp let the Linux clipboard reader decode those flavours and send them as PNG, as
+# AppKit already does for TIFF on macOS (PASTE-7); see the pull request that added them for why
+# three more of this crate's own features cost less than a second crate would.
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "tiff",
+    "gif",
+    "webp",
+] }
 ratatui-image = { version = "11.1", default-features = false, features = ["crossterm"] }
 serde_json = "1"
 sha2 = "0.10"

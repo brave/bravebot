@@ -517,9 +517,17 @@ mod platform {
 
     pub const PNG: &str = "image/png";
     pub const JPEG: &str = "image/jpeg";
+    pub const TIFF: &str = "image/tiff";
+    pub const GIF: &str = "image/gif";
+    pub const WEBP: &str = "image/webp";
 
-    /// The media types a picture can be on, in the order they are tried. Nothing here converts
-    /// between formats, so each is sent as it is.
+    /// The media types a picture can be on, in the order they are tried.
+    ///
+    /// PNG and JPEG are sent as they are. A TIFF, a GIF or a WebP is read the same way, decoded
+    /// and sent as the PNG [`bravebot_agent::picture::recoded_as_png`] makes of it, which is what
+    /// AppKit does for a TIFF on macOS ([PASTE-7](../../../docs/specs/pasting.md#PASTE-7)):
+    /// nothing here has a reason to prefer one of the three over another, so they are tried in the
+    /// order the issue that added them named.
     pub const FLAVOURS: &[Flavour] = &[
         Flavour {
             offered: PNG,
@@ -528,6 +536,18 @@ mod platform {
         Flavour {
             offered: JPEG,
             media_type: JPEG,
+        },
+        Flavour {
+            offered: TIFF,
+            media_type: PNG,
+        },
+        Flavour {
+            offered: GIF,
+            media_type: PNG,
+        },
+        Flavour {
+            offered: WEBP,
+            media_type: PNG,
         },
     ];
 
@@ -560,10 +580,23 @@ mod platform {
     }
 
     /// [`image`] with the lookup that turns a tool's name into the program started.
+    ///
+    /// A flavour sent as itself, PNG or JPEG, is the bytes a tool printed. One sent as PNG but
+    /// offered as something else, TIFF, GIF or WebP, is read the same way and then decoded and
+    /// re-encoded by [`bravebot_agent::picture::recoded_as_png`], which reads `None` the same way
+    /// a flavour the clipboard does not hold does: the next flavour's turn, or no picture once
+    /// every one has been tried.
     pub(super) fn image_found_by(
         find: impl Fn(&OsStr) -> Option<PathBuf>,
     ) -> Option<(&'static str, Vec<u8>)> {
-        first_picture(FLAVOURS, |flavour| read_type(&find, flavour.offered))
+        first_picture(FLAVOURS, |flavour| {
+            let raw = read_type(&find, flavour.offered)?;
+            if flavour.offered == flavour.media_type {
+                Some(raw)
+            } else {
+                bravebot_agent::picture::recoded_as_png(&raw)
+            }
+        })
     }
 
     pub fn has_image() -> bool {
@@ -1802,6 +1835,154 @@ esac"#,
         assert!(!holds_text_only);
     }
 
+    /// Writes `bytes` to a file beside the fake tools [`fake_tools`] builds for `label`, and
+    /// returns a shell `case` body that prints them for the call naming `offered`, so a fake
+    /// `wl-paste` or `xclip` can answer a Linux picture flavour with a real picture this build
+    /// decodes, rather than placeholder text a reader that no longer sends the flavour as itself
+    /// could not be told apart from.
+    ///
+    /// The path is computed before [`fake_tools`] is called, since the body naming it has to be
+    /// built first, and the file is written after, since `fake_tools` clears the directory on its
+    /// way in.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn cat_fixture(label: &str, name: &str, offered: &str) -> (PathBuf, String) {
+        let path = crate::testutil::scratch_dir(label).join(name);
+        let body = format!(
+            "case \"$*\" in\n  *\"--type {offered}\"*) cat '{}' ;;\n  *) exit 1 ;;\nesac",
+            path.display()
+        );
+        (path, body)
+    }
+
+    /// A clipboard holding only a TIFF is a picture on a Wayland desktop too, read as a PNG of the
+    /// same picture rather than as the TIFF bytes under a PNG label, since nothing here sends a
+    /// TIFF as itself (PASTE-7).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_tiff_only_clipboard_through_wl_paste_is_read_as_a_png_of_the_same_picture() {
+        let label = "clipboard-linux-wl-tiff";
+        let (fixture, body) = cat_fixture(label, "picture.tiff", platform::TIFF);
+        let (directory, find) = fake_tools(label, Some(&body), None);
+        std::fs::write(&fixture, red_pixel_tiff()).unwrap();
+
+        let found = platform::image_found_by(find);
+
+        let _ = std::fs::remove_dir_all(&directory);
+        let (media_type, bytes) = found.expect("a TIFF within the limits should decode");
+        assert_eq!(media_type, "image/png");
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "not PNG bytes");
+        let drawn = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+        assert_eq!(drawn.get_pixel(0, 0).0, [255, 0, 0]);
+    }
+
+    /// A clipboard holding only a GIF is a picture too, read as a PNG of the same picture, through
+    /// the other display server's tool this time.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_gif_only_clipboard_through_xclip_is_read_as_a_png_of_the_same_picture() {
+        let label = "clipboard-linux-xclip-gif";
+        let gif = picture_as(image::ImageFormat::Gif);
+        let path = crate::testutil::scratch_dir(label).join("picture.gif");
+        let body = format!(
+            "case \"$*\" in\n  \"-selection clipboard -t image/gif -o\") cat '{}' ;;\n  *) exit 1 ;;\nesac",
+            path.display()
+        );
+        let (directory, find) = fake_tools(label, None, Some(&body));
+        std::fs::write(&path, &gif).unwrap();
+
+        let found = platform::image_found_by(find);
+
+        let _ = std::fs::remove_dir_all(&directory);
+        let (media_type, bytes) = found.expect("a GIF should decode");
+        assert_eq!(media_type, "image/png");
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "not PNG bytes");
+        let drawn = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+        assert_eq!(drawn.get_pixel(0, 0).0, [200, 30, 30]);
+    }
+
+    /// A clipboard holding only a WebP is a picture too, read as a PNG of the same picture.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_webp_only_clipboard_through_wl_paste_is_read_as_a_png_of_the_same_picture() {
+        let label = "clipboard-linux-wl-webp";
+        let webp = picture_as(image::ImageFormat::WebP);
+        let (fixture, body) = cat_fixture(label, "picture.webp", platform::WEBP);
+        let (directory, find) = fake_tools(label, Some(&body), None);
+        std::fs::write(&fixture, &webp).unwrap();
+
+        let found = platform::image_found_by(find);
+
+        let _ = std::fs::remove_dir_all(&directory);
+        let (media_type, bytes) = found.expect("a WebP should decode");
+        assert_eq!(media_type, "image/png");
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "not PNG bytes");
+        let drawn = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+        assert_eq!(drawn.get_pixel(0, 0).0, [200, 30, 30]);
+    }
+
+    /// With a PNG, a JPEG, a TIFF, a GIF and a WebP all on offer, the PNG is still asked for
+    /// first, so a build that widened the Linux flavour list has not moved PNG and JPEG behind
+    /// the three it added (PASTE-7's order).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_png_is_still_asked_for_before_the_newly_added_flavours() {
+        let (directory, find) = fake_tools(
+            "clipboard-linux-png-first-of-five",
+            Some(
+                r#"
+case "$*" in
+  *"--type image/png"*) printf 'png bytes' ;;
+  *"--type image/tiff"*) printf 'tiff bytes' ;;
+  *"--type image/gif"*) printf 'gif bytes' ;;
+  *"--type image/webp"*) printf 'webp bytes' ;;
+  *) exit 1 ;;
+esac"#,
+            ),
+            None,
+        );
+
+        let found = platform::image_found_by(find);
+
+        let _ = std::fs::remove_dir_all(&directory);
+        assert_eq!(found, Some(("image/png", b"png bytes".to_vec())));
+    }
+
+    /// A TIFF of a few megabytes that declares a canvas of gigabytes is not drawn here either: the
+    /// decode limits [`bravebot_agent::picture::recoded_as_png`] holds to are the ones
+    /// [`bravebot_agent::picture::downscaled`] does, not something AppKit alone enforces. The same
+    /// bytes at a size the limits allow are drawn.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_tiff_declaring_a_canvas_past_the_limit_is_not_drawn_on_linux_either() {
+        let past_label = "clipboard-linux-wl-tiff-past-limit";
+        let past_tiff = compressed_black_tiff(12000);
+        let (past_fixture, past_body) = cat_fixture(past_label, "past.tiff", platform::TIFF);
+        let (past_directory, past_find) = fake_tools(past_label, Some(&past_body), None);
+        std::fs::write(&past_fixture, &past_tiff).unwrap();
+
+        let within_label = "clipboard-linux-wl-tiff-within-limit";
+        let within_tiff = compressed_black_tiff(1000);
+        let (within_fixture, within_body) =
+            cat_fixture(within_label, "within.tiff", platform::TIFF);
+        let (within_directory, within_find) = fake_tools(within_label, Some(&within_body), None);
+        std::fs::write(&within_fixture, &within_tiff).unwrap();
+
+        let past = platform::image_found_by(past_find);
+        let within = platform::image_found_by(within_find);
+
+        let _ = std::fs::remove_dir_all(&past_directory);
+        let _ = std::fs::remove_dir_all(&within_directory);
+        assert_eq!(past, None);
+        let (media_type, _) = within.expect("a TIFF within the limits should decode");
+        assert_eq!(media_type, "image/png");
+    }
+
     /// GNOME's file managers leave their own type, a `copy` line and then one URI per line, and the
     /// `text/uri-list` is not one a clipboard tool can be assumed to be offered.
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -1968,7 +2149,7 @@ esac"#,
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     fn picture_as(format: image::ImageFormat) -> Vec<u8> {
         let mut out = Vec::new();
         image::RgbImage::from_pixel(8, 8, image::Rgb([200, 30, 30]))
@@ -1978,9 +2159,11 @@ esac"#,
     }
 
     /// A big-endian RGB TIFF of one strip, `width` by `height` pixels, with the strip as given and
-    /// `compression` the TIFF code for how it is packed. The `image` crate here has no TIFF encoder,
-    /// and a TIFF is what the test needs the pasteboard to hold.
-    #[cfg(target_os = "macos")]
+    /// `compression` the TIFF code for how it is packed. Built by hand rather than with this
+    /// crate's own TIFF encoder, which declares a canvas that matches the strip it writes and
+    /// cannot write PackBits: [`compressed_black_tiff`] needs both, a canvas declared larger than
+    /// the bytes behind it and a packing that keeps the file small while it does.
+    #[cfg(unix)]
     fn tiff_with(width: u16, height: u16, compression: u16, strip: &[u8]) -> Vec<u8> {
         let mut tiff = vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 9];
         // Tag, type (3 is SHORT, 4 is LONG), count, then the value or the offset of it. The values
@@ -2009,14 +2192,14 @@ esac"#,
     }
 
     /// A one pixel, uncompressed TIFF of a red pixel.
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     fn red_pixel_tiff() -> Vec<u8> {
         tiff_with(1, 1, 1, &[255, 0, 0])
     }
 
     /// A TIFF of black, `side` pixels square, packed with PackBits: a few megabytes that declare a
     /// canvas of gigabytes once it is drawn.
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     fn compressed_black_tiff(side: u16) -> Vec<u8> {
         let row_bytes = usize::from(side) * 3;
         // A run of `n` zero bytes is the header `257 - n` and the byte, and `n` is at most 128.

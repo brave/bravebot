@@ -143,7 +143,7 @@ refused for its length as it was before, and the over-cap bytes are not sent in 
 within the cap that will not decode, or whose scaled copy is over the cap, is carried as the bytes
 it has, since the cap is what a request holds. A PNG or JPEG is read for this only up to 64 MiB: the
 length the file system reports is checked before any byte is read, and a longer file is refused
-unread. A GIF, a WebP and a PDF have no decoder here and keep the
+unread. A GIF, a WebP and a PDF are never scaled, whatever decoder is built in, and keep the
 8 MiB cap. Only the read of a dropped file scales, and only where the kernel labelled the file
 trusted, which the drop's own grant does ([DROP-2](#DROP-2)): the same picture read by a tool call,
 or read under an untrusted label, is carried as it is or refused. The branches are on the file's
@@ -453,9 +453,10 @@ the case DROP-8 already says carries its files.
 - **A scaled picture is not the picture the person dropped.** A PNG or JPEG over 8 MiB or over 2048
   pixels reaches the model as a PNG of at most 2048 pixels on its longest side, so its format and
   its fine detail change, and a JPEG source can become a larger file. A GIF or WebP over 8 MiB is
-  refused, because the build has no codec for either. A person is told nothing at the drop: the
-  terminal checks the size when the turn reads the file ([DROP-10](#DROP-10)), and the thumbnail
-  is drawn only for a file under 8 MiB, so a larger picture shows a marker and no drawing.
+  refused regardless of whether the build can decode it: DROP-4 only scales a PNG or a JPEG. A
+  person is told nothing at the drop: the terminal checks the size when the turn reads the file
+  ([DROP-10](#DROP-10)), and the thumbnail is drawn only for a file under 8 MiB, so a larger
+  picture shows a marker and no drawing.
 - **A front end's word is the whole of a protocol drop's justification.** The checks
   [DROP-10](#DROP-10) puts on a `dropped` or `attachments` entry establish that a file is there,
   not that anybody dragged it: a path the caller invented and a path a person dropped are the same
