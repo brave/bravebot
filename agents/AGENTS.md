@@ -84,6 +84,15 @@ diff before the work is called done.
 before a commit and before a push, what one commit contains, the specs the code is developed
 against, the security scan, configuration, releasing, and how an issue is titled and labelled.
 
+[docs/development/checks.md](docs/development/checks.md) says which check runs when. Run
+`make check-spec` before a commit that changes a spec clause, a test a clause names, a guarded
+symbol, or `agents/unverified-clauses.txt`. Before a push, run `direnv exec . make check-affected`
+from the checkout being pushed. That target reads the commits and the uncommitted edits and runs
+the host checks those paths need, the way CI chooses its jobs. Say in the
+pull request which of those checks passed and which were left to CI. Run `cargo fmt --all -- --check`
+and clippy before the push when the push changes a file a compiler reads. A push of documentation
+alone does not need them.
+
 To file an issue, use the [issue-poster](agents/agents/issue-poster.md) definition: a person runs
 `/agent issue-poster`, and a session or a skill hands it the draft as a delegate. No script files
 an issue. The definition searches open and closed
