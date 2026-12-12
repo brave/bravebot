@@ -148,7 +148,10 @@ gh label create develop-on/windows --repo brave/bravebot --color 1d76db \
 
 ## Where the work is
 
-An `area` label says which part of the tree an issue lands in. An issue takes the narrowest area
+An `area` label says which part of the tree an issue lands in. The names are written once, in
+[agents/areas.py](../../agents/areas.py), and the scripts that label issues load them from there. Adding
+an area is one edit to that file and one row in this table. `infrastructure` is not an area name and
+stays a separate label. An issue takes the narrowest area
 that holds it, so a plugin issue is `area/plugins` and not `area/interface`, and an MCP issue is
 `area/mcp` and not `area/tools`.
 

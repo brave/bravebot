@@ -552,6 +552,11 @@ class Work(unittest.TestCase):
                     self.assertNotIn("session-analysis", labels)
                     self.assertFalse([l for l in labels if l.split("/")[0] in ("importance", "urgency", "size", "security", "severity")])
 
+    def test_infrastructure_is_not_an_area_here_and_gets_no_label(self):
+        for kind in ("bug", "enhancement"):
+            with self.subTest(kind=kind):
+                self.assertEqual(lr.labels_for(dict(PROBLEM, kind=kind, area="infrastructure")), [kind])
+
     def test_a_draft_carries_the_kind_and_area_labels_in_drafts_json(self):
         self.analysis([PROBLEM])
         self.check("p1", verdict="confirmed")

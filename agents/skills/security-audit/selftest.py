@@ -4530,6 +4530,25 @@ def test_labels():
         drafts.label_set({"kind": "violation", "impact": "low", "area": "kernel"})
         == ["bug", "needs-security-review", "security", "severity/low"],
     )
+    pipeline_spec = importlib.util.spec_from_file_location("review_pipeline", HERE.parents[1] / "review_pipeline.py")
+    pipeline = importlib.util.module_from_spec(pipeline_spec)
+    pipeline_spec.loader.exec_module(pipeline)
+    check(
+        "the bare area names are the pipeline's area labels without the prefix",
+        {label.removeprefix("area/") for label in pipeline.AREAS} == set(drafts.AREAS)
+        and len(drafts.AREAS) == len(set(drafts.AREAS)),
+    )
+    check(
+        "every area name gives its own area label",
+        all(
+            drafts.label_set({"kind": "violation", "impact": "low", "area": area}).count(f"area/{area}") == 1
+            for area in drafts.AREAS
+        ),
+    )
+    check(
+        "infrastructure is a separate label and not an area name",
+        "infrastructure" not in drafts.AREAS and drafts.INFRASTRUCTURE == pipeline.INFRASTRUCTURE,
+    )
 
 
 def test_titles():
