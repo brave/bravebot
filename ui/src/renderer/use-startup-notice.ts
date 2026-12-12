@@ -21,11 +21,14 @@ export interface StartupNoticeMethods {
 export function useStartupNotice({ due, mark }: StartupNoticeMethods): { shown: boolean; dismiss: () => void } {
   const [shown, setShown] = useState(false)
   useEffect(() => {
+    let live = true
     void call<{ due?: boolean }>(due).then((answer) => {
       if (answer.due !== true) return
+      if (!live) return
       setShown(true)
       void call(mark).catch(() => {})
     }).catch(() => {})
+    return () => { live = false }
   }, [due, mark])
   const dismiss = useCallback(() => setShown(false), [])
   return { shown, dismiss }

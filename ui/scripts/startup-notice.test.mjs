@@ -55,6 +55,7 @@ function bridge(answers) {
     call(method) {
       log.push({ method, shownByThen: instances.map((instance) => instance.shown()) })
       const answer = answers[method] ?? { fail: new Error('unknown method') }
+      if ('defer' in answer) return answer.defer
       return 'fail' in answer ? Promise.reject(answer.fail) : Promise.resolve(answer.ok)
     },
     useState(initial) {
@@ -62,10 +63,10 @@ function bridge(answers) {
       return [slot.value, (value) => { slot.value = value }]
     },
     useEffect(run, deps) {
-      const slot = this.slot(() => ({ deps: null }))
+      const slot = this.slot(() => ({ deps: null, cleanup: undefined }))
       if (slot.deps && deps.length === slot.deps.length && deps.every((dep, i) => Object.is(dep, slot.deps[i]))) return
       slot.deps = deps
-      this.effects.push(run)
+      this.effects.push({ slot, run })
     },
     useCallback(run, deps) {
       const slot = this.slot(() => ({ run, deps }))
@@ -86,13 +87,24 @@ function bridge(answers) {
       slots: {},
       next: 0,
       shown: () => instance.slots[0]?.value === true,
-      render() {
+      /** One render, with the methods the window gives this time. A changed pair re-runs the effect, after its previous cleanup. */
+      render(given = methods) {
         globalThis.__startupNotice.current = instance
         instance.next = 0
-        const result = useStartupNotice(methods)
+        const result = useStartupNotice(given)
         const effects = globalThis.__startupNotice.effects.splice(0)
-        for (const run of effects) run()
+        for (const { slot, run } of effects) {
+          slot.cleanup?.()
+          slot.cleanup = run()
+        }
         return result
+      },
+      /** The window drops the notice: every effect's cleanup runs. */
+      unmount() {
+        for (const slot of Object.values(instance.slots)) {
+          slot.cleanup?.()
+          slot.cleanup = undefined
+        }
       },
     }
     instances.push(instance)
@@ -184,6 +196,53 @@ test('dismissing the crash reports notice leaves the usage ping notice', async (
   crash.render().dismiss()
   assert.equal(crash.render().shown, false)
   assert.equal(usage.render().shown, true)
+})
+
+// Rejects an effect with no stale guard: one that shows the notice and marks it from whatever answer
+// arrives, even after the methods changed and the effect's cleanup ran. The answer to the first
+// pair's question is held back, the window renders again with another pair, and only then does the
+// first answer arrive as due. It must neither show the notice nor mark the first pair; the second
+// pair's own answer still shows and marks as before.
+test('an answer that arrives after the notice methods changed shows and marks nothing', async () => {
+  const A = { due: 'a.notice_due', mark: 'a.mark_notice_shown' }
+  const B = { due: 'b.notice_due', mark: 'b.mark_notice_shown' }
+  let answerA
+  const heldA = new Promise((resolve) => { answerA = resolve })
+  const { log, mount } = bridge({
+    [A.due]: { defer: heldA }, [A.mark]: { ok: {} },
+    [B.due]: { ok: { due: false } }, [B.mark]: { ok: {} },
+  })
+  const notice = mount(A)
+  notice.render()
+  assert.deepEqual(log.map((entry) => entry.method), [A.due])
+  notice.render(B)
+  await flush()
+  assert.deepEqual(log.map((entry) => entry.method), [A.due, B.due], 'the new pair is asked')
+  answerA({ due: true })
+  await flush()
+  assert.equal(notice.render(B).shown, false, 'the late answer for the old pair shows nothing')
+  assert.deepEqual(log.map((entry) => entry.method), [A.due, B.due], 'the old pair is not marked')
+
+  // The current pair is unaffected: its own answer shows and marks.
+  const current = bridge({ [A.due]: { defer: new Promise(() => {}) }, [B.due]: { ok: { due: true } }, [B.mark]: { ok: {} } })
+  const second = current.mount(A)
+  second.render()
+  second.render(B)
+  await flush()
+  assert.deepEqual(current.log.map((entry) => entry.method), [A.due, B.due, B.mark])
+  assert.equal(second.render(B).shown, true)
+
+  // An unmount also marks the pending answer stale.
+  let answerC
+  const heldC = new Promise((resolve) => { answerC = resolve })
+  const gone = bridge({ [A.due]: { defer: heldC }, [A.mark]: { ok: {} } })
+  const unmounted = gone.mount(A)
+  unmounted.render()
+  unmounted.unmount()
+  answerC({ due: true })
+  await flush()
+  assert.deepEqual(gone.log.map((entry) => entry.method), [A.due], 'an unmounted notice marks nothing')
+  assert.equal(unmounted.shown(), false)
 })
 
 test('the window gives each banner its own pair, hides the one the button was on, and draws the usage ping first', () => {
