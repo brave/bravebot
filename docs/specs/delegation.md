@@ -1131,6 +1131,9 @@ again.
 `verified-by: bravebot_agent::timing::a_late_request_over_an_earlier_blocked_span_is_not_charged_twice`
 `verified-by: bravebot_agent::shared::a_nested_delegates_requests_reach_every_delegate_above_it`
 `verified-by: bravebot_agent::timing::successive_collections_charge_each_covered_instant_once`
+`verified-by: bravebot_agent::timing::a_join_takes_the_start_of_the_wait_once_and_the_next_join_starts_at_itself`
+`verified-by: bravebot_agent::timing::ending_a_wait_after_a_join_took_it_saves_no_second_window`
+`verified-by: bravebot_agent::timing::a_wait_closed_without_a_join_keeps_its_window_for_a_later_collection`
 `verified-by: bravebot_agent::turn::overlapping_delegate_requests_charge_one_elapsed_wait`
 `verified-by: bravebot_agent::turn::failed_parent_keeps_overlapping_delegate_retry_waits`
 `verified-by: bravebot_agent::turn::reporting_between_delegate_joins_is_not_inference_wait`
