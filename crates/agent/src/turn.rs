@@ -856,7 +856,14 @@ pub fn discover_subscription(
     egress: &Egress,
     model: Option<&str>,
 ) -> Option<crate::PremiumKey> {
-    let asked_for = model.unwrap_or(&config.default_model);
+    let resolved;
+    let asked_for = match model {
+        Some(named) => named,
+        None => {
+            resolved = config.default_model_now();
+            resolved.as_str()
+        }
+    };
     if !crate::backend::Backend::select(config, egress, asked_for).spends_a_subscription() {
         return None;
     }
@@ -921,7 +928,12 @@ fn adopt(
                 skill = skill,
                 model = written
             ));
-        } else if turn_model.as_deref().unwrap_or(&config.default_model) != resolved {
+        } else if turn_model
+            .as_deref()
+            .map(str::to_string)
+            .unwrap_or_else(|| config.default_model_now())
+            != resolved
+        {
             said.push(t!(skill_asks_a_model, skill = skill, model = written));
             *turn_model = Some(resolved);
         }
@@ -934,7 +946,14 @@ fn adopt(
         // ChatGPT account is sent the level its session began with for all of it, or none where a
         // model has refused a level, so a skill's level changes nothing there, and saying it would be
         // asking for what is not going to happen (CHATGPT-10).
-        let asked_of = turn_model.as_deref().unwrap_or(&config.default_model);
+        let owned;
+        let asked_of = match turn_model.as_deref() {
+            Some(named) => named,
+            None => {
+                owned = config.default_model_now();
+                owned.as_str()
+            }
+        };
         if config.chatgpt_model(asked_of).is_some() {
             said.push(t!(
                 skill_effort_kept_for_account,
@@ -4353,7 +4372,14 @@ where
         let round = Phase::of_round(state.steps);
         reporter.phase(round);
 
-        let model = state.turn_model.as_deref().unwrap_or(&config.default_model);
+        let owned;
+        let model = match state.turn_model.as_deref() {
+            Some(named) => named,
+            None => {
+                owned = config.default_model_now();
+                owned.as_str()
+            }
+        };
         // The level lowered for this one request after a reply that thought until the ceiling,
         // and the turn's own otherwise (TURN-7). Taken, so the request after it is sent the
         // turn's level; `state.effort` is never changed by it.

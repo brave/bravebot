@@ -1563,7 +1563,14 @@ pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
     may_compact: bool,
     may_call_tools: bool,
 ) -> Result<Recovery, TurnError> {
-    let model = turn_model.as_deref().unwrap_or(&config.default_model);
+    let resolved;
+    let model = match turn_model.as_deref() {
+        Some(named) => named,
+        None => {
+            resolved = config.default_model_now();
+            resolved.as_str()
+        }
+    };
     // A failure the person's fallback model may answer for: the same request goes to it
     // and the rest of the turn runs on it (BACKEND-53). Decided from the category the
     // driver derived from the status, which no reply wrote.
@@ -2260,7 +2267,14 @@ pub(super) fn note_substituted_models<R: Reporter>(
     // The same comparison for a model a loaded skill moved the turn onto, naming the skill and
     // the model as its file wrote it (SKILL-15). A delegate's turn is covered here too.
     if let Some((skill, written)) = &state.switched_by {
-        let resolved = state.turn_model.as_deref().unwrap_or(&config.default_model);
+        let owned;
+        let resolved = match state.turn_model.as_deref() {
+            Some(named) => named,
+            None => {
+                owned = config.default_model_now();
+                owned.as_str()
+            }
+        };
         if model_was_substituted(config, resolved, answered) {
             let said = t!(skill_model_substituted, skill = skill, model = written);
             reporter.notice(said.clone());

@@ -210,9 +210,12 @@ A proxy the environment names carries this request as it carries every other
 | LM Studio | a server answering [IMPORT-12](#IMPORT-12)'s request with a language model trained for tool use | `provider.lmstudio`: `{"name": "LM Studio (local)", "options": {"baseURL": "<address>/v1"}}`, with `"contextWindow": <tokens>` added to `options` where [IMPORT-5](#IMPORT-5) says, and `model: "lmstudio/<key>"` for the model [IMPORT-12](#IMPORT-12) chooses |
 | llama-server | a server answering [IMPORT-12](#IMPORT-12)'s request with a listing it owns | `provider.llama-server`: `{"name": "llama-server (local)", "options": {"baseURL": "<address>/v1"}}`, and `model: "llama-server/<id>"` for the entry [IMPORT-12](#IMPORT-12) chooses |
 
-**A host must name somewhere.** An entry whose host is not an `http` or `https` URL, or still holds
-one of opencode's `{env:...}` substitutions, is not offered, because this program makes no
-substitution and would send its requests nowhere. It is listed as left ([IMPORT-4](#IMPORT-4)).
+**A host must name somewhere.** An entry whose host is not an `http` or `https` URL, and is not a
+whole-value `{env:NAME}`, is not offered. A host that holds `{env:` or `{file:` inside a longer
+value is not offered, because this program makes no substitution inside a longer value and would
+send its requests nowhere. It is listed as left ([IMPORT-4](#IMPORT-4)). A whole-value
+`{env:NAME}` is written as `options.baseURL` and resolved when a request needs the host
+([BACKEND-77](backends.md#BACKEND-77)).
 
 **An entry with no `npm` is read as opencode reads it.** opencode serves `azure`, `cohere`, `google`,
 `google-vertex` and `google-vertex-anthropic` through their own SDKs when the entry names none, and
@@ -547,8 +550,10 @@ the variable opencode itself reads for that id, compiled in beside the endpoint 
 is known, the entry is written with no credential, which is what a local model server needs, and the
 line says so.
 
-A `{file:path}` credential is not followed. It is treated as a declined key, and its line names the
-path.
+A whole-value `{file:path}` in `options.apiKey` is written as `options.keyFile`, with `~` and `~/`
+expanded to the profile directory the way [BACKEND-16](backends.md#BACKEND-16) expands them, and
+with no `apiKey`. The file is not read. A path that is not absolute after that expansion is a
+declined key, and its line names the path.
 
 **Where the source runs a command for the key** (Claude Code's `apiKeyHelper`, [IMPORT-3](#IMPORT-3)),
 no value is read and no question about a key is asked. The entry names `ANTHROPIC_API_KEY`, and the
@@ -571,11 +576,11 @@ spec's known costs, which an import should not make the easy path.
 
 `verified-by: bravebot_config::import::an_env_reference_becomes_a_variable_name_not_a_token`
 `verified-by: bravebot_config::import::a_literal_key_is_held_apart_from_the_entry`
-`verified-by: bravebot_config::import::a_file_reference_is_not_followed`
+`verified-by: bravebot_config::import::a_file_reference_is_written_as_a_key_file_and_not_read`
 `verified-by: bravebot_config::import::a_key_built_from_a_substitution_is_left`
 `verified-by: bravebot_cli::import::a_held_key_is_asked_about_separately_and_never_drawn`
 `verified-by: bravebot_cli::import::a_declined_key_names_the_variable_to_export`
-`verified-by: bravebot_cli::import::a_file_key_is_shown_by_path_and_treated_as_declined`
+`verified-by: bravebot_cli::import::a_file_key_is_shown_by_path_and_written_as_a_key_file`
 
 <a id="IMPORT-7"></a>
 ### IMPORT-7: the import writes the user layer only, and replaces no value bravebot reads

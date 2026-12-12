@@ -230,6 +230,13 @@ impl<'a> GenerateContentClient<'a> {
     fn build(&self, request: &ChatRequest, streaming: bool) -> Result<Request, ChatError> {
         // A model whose name could move the request has no URL, and nothing is sent: the key goes
         // only where the entry names.
+        if self
+            .provider
+            .endpoint(|name| std::env::var(name).ok())
+            .is_err()
+        {
+            return Err(ChatError::UnresolvedHost);
+        }
         let url = self
             .provider
             .generate_content_url(&self.model, streaming)

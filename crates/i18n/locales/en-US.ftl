@@ -751,6 +751,14 @@ doctor-header-reserved = { $name } in the provider block is not sent: this progr
 doctor-header-not-a-name = { $name } in the provider block is not sent: it is not a header name
 doctor-header-not-a-value = { $name } in the provider block is not sent: a header value cannot hold a line ending or a control character
 doctor-header-substitution = { $name } in the provider block is not sent: a variable reference is read as the whole value, not inside a longer one
+# A provider field whose value held `{env:` or `{file:` inside a longer string. The field name is
+# one of options.apiKey, options.baseURL and model. The value is not said.
+doctor-provider-substitution = { $field } in the provider block is not used: a variable or file reference is read as the whole value, not inside a longer one
+# The top-level model key, refused for the same reason.
+doctor-model-substitution = model is not used: a variable or file reference is read as the whole value, not inside a longer one
+# A turn whose model is a whole-value `{env:NAME}` and the variable holds nothing. The name is the
+# variable, never a secret and never the braces.
+backend-model-variable-unset = no request is made for this model: { $name } holds nothing. Export it, or set model to the id the service knows.
 doctor-gateway-keys = gateway keys
 doctor-gateway-keys-unreadable =
     { $path } cannot be read, so no key in it is sent (bravebot auth login gateway leaves it as it is)
@@ -1303,7 +1311,7 @@ import-adds = Importing it adds these to { $file }:
 import-adds-gateway = provider.{ $id }, reached at { $endpoint }: { $entry }
 import-key-held = provider.{ $id }: a key is held for it, which is asked about on its own
 import-key-file =
-    provider.{ $id }: its key is read from { $path }, which is not followed, so no key is written
+    provider.{ $id }: its key is read from { $path }, which is written as options.keyFile and not read now
 # The command is never named or shown, since it can hold a key itself, and nothing here runs it.
 import-key-command =
     provider.{ $id }: its key comes from a command, which is never run: export what it prints as { $variables }
@@ -6021,6 +6029,8 @@ summary-model-not-served =
 # has that id. The model and the id are from the person's own settings.
 summary-model-unconfigured =
     { $model } is set as the summary model, but no provider block named { $id } is configured, so nothing was sent. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
+summary-model-variable-unset =
+    the summary model is the variable { $name }, and it holds nothing, so nothing was sent. Export it, or set summaryModel to the id the service knows.
 # The model `processorModel` or `--processor-model` named, both the person's own. A processor call is
 # refused rather than sent to the turn's model, since the name is a cost boundary.
 processor-model-needs-sign-in =
@@ -6034,6 +6044,8 @@ processor-model-not-served =
 # The same name written for a service bravebot knows, where no `provider` block has that id.
 processor-model-unconfigured =
     { $model } is set as the processor model, but no provider block named { $id } is configured, so nothing was sent. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
+processor-model-variable-unset =
+    the processor model is the variable { $name }, and it holds nothing, so nothing was sent. Export it, or set processorModel to the id the service knows.
 # The endpoint substitutes a model it will not serve rather than refusing. The name it answered
 # with is left out, because a notice is the driver's own words. The model is the one the person named.
 processor-model-substituted = A processor asked for { $model } and was answered by a different model

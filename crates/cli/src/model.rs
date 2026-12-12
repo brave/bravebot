@@ -352,6 +352,9 @@ pub(crate) fn nothing_serves(config: &Config, model: &str) -> Option<String> {
         bravebot_agent::backend::Serving::Unconfigured { id } => {
             Some(unconfigured_service(model, &id))
         }
+        bravebot_agent::backend::Serving::ModelVariableUnset { name } => {
+            Some(t!(backend_model_variable_unset, name = name))
+        }
         bravebot_agent::backend::Serving::Configured => None,
     }
 }
@@ -474,7 +477,7 @@ pub(crate) fn model_for_this_run(named: Option<&str>, config: &Config) -> String
         .into_deciding()
         .into_model(),
     )
-    .unwrap_or_else(|| config.default_model.clone())
+    .unwrap_or_else(|| config.default_model_now())
 }
 
 /// The complaint a run has when one model was asked for and another answered, if it has one.

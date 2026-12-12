@@ -140,7 +140,14 @@ fn mode_of(hosting: Option<&crate::host::Hosting>, skip_permissions: bool) -> Pe
 /// there is none: a pick the layer refuses was set aside for the default, or was left in force
 /// because the default is refused as well, and either way this is the model a turn would ask for.
 fn refused_model(config: &Config, model: Option<&str>) -> Option<String> {
-    let model = model.unwrap_or(&config.default_model);
+    let resolved;
+    let model = match model {
+        Some(named) => named,
+        None => {
+            resolved = config.default_model_now();
+            resolved.as_str()
+        }
+    };
     let (file, why) = config.model_refused(model)?;
     Some(crate::model::managed_refusal(model, file, why))
 }
@@ -811,9 +818,13 @@ fn begin(
         return ended;
     }
 
+    let shown = model
+        .as_deref()
+        .map(str::to_string)
+        .unwrap_or_else(|| config.default_model_now());
     say_startup_notes(
         &mut asking,
-        model.as_deref().unwrap_or(&config.default_model),
+        &shown,
         hosted_start.mode,
         set_aside,
         &rejected,
@@ -868,7 +879,7 @@ fn begin(
         .as_ref()
         .and_then(|agent| agent.model.clone())
         .or_else(|| model.clone())
-        .unwrap_or_else(|| config.default_model.clone());
+        .unwrap_or_else(|| config.default_model_now());
     let reads_effort = bravebot_tui::app::adopt_listing_for_model(&mut config, &named);
 
     // The level the turns below ask for: the recorded pick and the settings layers, ranked as

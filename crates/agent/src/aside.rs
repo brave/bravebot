@@ -525,7 +525,14 @@ pub fn ask<S: Sink>(
     // never takes the keys that name a tool list from a model's `options` (BACKEND-15), so nothing
     // below adds to it. A question that could call a tool would be a turn, and a turn is the
     // thing this exists to avoid being.
-    let model = chat.model.unwrap_or(&chat.config.default_model);
+    let resolved;
+    let model = match chat.model {
+        Some(named) => named,
+        None => {
+            resolved = chat.config.default_model_now();
+            resolved.as_str()
+        }
+    };
     // Each picture the question carries, one by one, so the trail says what arrived rather than that
     // something did: pasting.md PASTE-8 accounts for every paste, and a question is one of the three
     // requests one can travel in. Before the request is built, because building it consumes the

@@ -217,8 +217,12 @@ impl<'a> OllamaChatClient<'a> {
         let body =
             serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))?;
 
+        let url = self
+            .provider
+            .completion_url_in(|name| std::env::var(name).ok())
+            .map_err(|_| ChatError::UnresolvedHost)?;
         Ok(addressed(
-            self.provider.completion_url(),
+            url,
             body,
             self.provider,
             self.token.as_ref(),

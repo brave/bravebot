@@ -1014,6 +1014,10 @@ fn plain(written: &str) -> Option<String> {
 /// Outside the test module below so the resolution tests in [`crate`] can write one without a
 /// second spelling of the file's name.
 #[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "a scratch directory that cannot be written is a broken test, and the message names it"
+)]
 pub(crate) fn scratch(name: &str, text: &str) -> Managed {
     let dir = crate::testutil::scratch_dir(name);
     std::fs::create_dir_all(&dir).expect("a scratch directory");
@@ -1532,6 +1536,29 @@ mod tests {
             gateways[0].credential(|_| None),
             crate::provider::Credential::NotNeeded
         ));
+    }
+
+    /// BACKEND-16, BACKEND-38: a `{file:path}` in `apiKey` is a key file, so this layer drops it
+    /// with `options.keyFile`. A `{env:NAME}` in `baseURL` is a variable name and is kept.
+    #[test]
+    fn a_file_reference_in_api_key_is_dropped_and_an_env_base_url_is_kept() {
+        let managed = scratch(
+            "managed-file-reference",
+            r#"{"provider": {"approved": {"options": {
+                "baseURL": "{env:GATEWAY_HOST}",
+                "apiKey": "{file:/etc/a-key}"
+            }}}}"#,
+        );
+        let gateways = managed.gateways().expect("a block");
+        assert!(gateways[0].key_file.is_none());
+        assert!(gateways[0].api_key.is_none());
+        assert_eq!(gateways[0].base_url, "{env:GATEWAY_HOST}");
+        let host =
+            |name: &str| (name == "GATEWAY_HOST").then(|| "https://gateway.example/v1".to_string());
+        assert_eq!(
+            gateways[0].endpoint(host).as_deref(),
+            Ok("https://gateway.example/v1")
+        );
     }
 
     /// A blank is how a line is commented out everywhere else in this configuration, so it cannot

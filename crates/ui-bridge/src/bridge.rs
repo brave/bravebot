@@ -2356,7 +2356,7 @@ impl Bridge {
             .get_mut(&handle)
             .ok_or_else(Failure::no_such_session)?;
         let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
-        let model = model.unwrap_or_else(|| config.default_model.clone());
+        let model = model.unwrap_or_else(|| config.default_model_now());
         let choice = config.choose_variant(&model, word);
         let offered = config.variants_offered(&model);
         crate::variant::apply(choice, word, &mut open.variant, &model, &offered)

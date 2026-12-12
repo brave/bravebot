@@ -29,6 +29,9 @@ pub fn summary_model_refusal(refusal: &crate::compact::SideModelRefusal) -> Stri
         SideModelRefusal::Unconfigured { model, id } => {
             bravebot_i18n::t!(summary_model_unconfigured, model = model, id = id)
         }
+        SideModelRefusal::VariableUnset { name } => {
+            bravebot_i18n::t!(summary_model_variable_unset, name = name)
+        }
     }
 }
 
@@ -200,6 +203,9 @@ pub fn processor_model_refusal(refusal: &crate::compact::SideModelRefusal) -> St
         }
         SideModelRefusal::Unconfigured { model, id } => {
             bravebot_i18n::t!(processor_model_unconfigured, model = model, id = id)
+        }
+        SideModelRefusal::VariableUnset { name } => {
+            bravebot_i18n::t!(processor_model_variable_unset, name = name)
         }
     }
 }

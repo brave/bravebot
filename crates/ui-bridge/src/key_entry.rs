@@ -70,7 +70,7 @@ fn host(ready: &Ready<'_>) -> Option<String> {
     ready
         .offer
         .as_ref()
-        .map(|offer| offer.provider.host().to_string())
+        .map(|offer| offer.provider.host_in(|name| std::env::var(name).ok()))
 }
 
 fn records(ready: &Ready<'_>) -> bool {

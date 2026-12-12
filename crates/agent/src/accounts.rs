@@ -1117,7 +1117,7 @@ pub fn host_a_key_works_at(config: &Result<Config, ConfigError>, id: &str) -> Op
             .find(|provider| provider.bedrock.is_none() && provider.id == id)
     });
     match block {
-        Some(provider) => Some(provider.host().to_string()),
+        Some(provider) => Some(provider.host_in(|name| std::env::var(name).ok())),
         None => Provider::known(id)
             .or_else(|| {
                 (id == GOOGLE_VERTEX_ID)
@@ -1828,7 +1828,7 @@ mod tests {
             .map(|offer| {
                 (
                     offer.unconfigured,
-                    offer.provider.host().to_string(),
+                    offer.provider.host_in(|name| std::env::var(name).ok()),
                     offer.entry.is_empty(),
                 )
             })

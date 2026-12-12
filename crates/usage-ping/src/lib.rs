@@ -138,7 +138,14 @@ impl Backend {
 ///
 /// [`Backend::None`] where neither names a model.
 pub fn backend(config: &Config, model: Option<&str>) -> Backend {
-    let model = model.unwrap_or(&config.default_model);
+    let resolved;
+    let model = match model {
+        Some(named) => named,
+        None => {
+            resolved = config.default_model_now();
+            resolved.as_str()
+        }
+    };
     if model.trim().is_empty() {
         return Backend::None;
     }
