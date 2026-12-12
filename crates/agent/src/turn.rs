@@ -7269,12 +7269,12 @@ mod tests {
     ///
     /// Rejects: a board that records every delegate that returned a report as `finished`, and a
     /// comparison of the rounds or the tokens that is off by one.
-    #[test]
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[expect(
         clippy::too_many_lines,
         reason = "one board, one delegate and its collection are built once for five cases"
     )]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_delegate_that_used_its_whole_bound_leaves_its_task_stopped_and_its_dependent_waiting() {
         use bravebot_core::board::Status;
         type Joined = (
