@@ -414,7 +414,9 @@ pub fn uri_to_path(uri: &str) -> Option<String> {
         }
     }
     path.push_str(&String::from_utf8(buffer).ok()?);
-    (!path.is_empty() && !bravebot_core::spelling::is_network_path(&path)).then_some(path)
+    (!path.is_empty()
+        && !bravebot_sandbox::rules::names_a_network_path(std::path::Path::new(&path)))
+    .then_some(path)
 }
 
 /// Every location in a result, with whatever text it carried discarded.

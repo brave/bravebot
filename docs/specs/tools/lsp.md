@@ -232,7 +232,7 @@ label asks whether an entry backs the name. The answer keeps its other locations
 a drive (`\\?\C:\work`) is a drive path and is not dropped for that.
 
 `verified-by: bravebot_lsp::protocol::a_uri_that_decodes_to_a_network_path_is_not_a_path`
-`verified-by: bravebot_core::spelling::a_name_is_a_network_path_when_it_starts_with_two_separators`
+`verified-by: bravebot_sandbox::rules::a_name_is_a_network_path_when_it_starts_with_two_separators`
 
 **A file is labelled under every name it has.** The trust map holds a rule about one spelling, and a
 file can be reached by others ([TRUST-2](../trust-map.md#TRUST-2), [TRUST-4](../trust-map.md#TRUST-4)):

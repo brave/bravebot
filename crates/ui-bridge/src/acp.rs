@@ -991,7 +991,7 @@ fn path_of(uri: &str) -> Option<String> {
     String::from_utf8(bytes)
         .ok()
         .filter(|path| !path.contains('\0'))
-        .filter(|path| !bravebot_core::spelling::is_network_path(path))
+        .filter(|path| !crate::attached::names_a_network_path(path))
 }
 
 // ---------------------------------------------------------------- events

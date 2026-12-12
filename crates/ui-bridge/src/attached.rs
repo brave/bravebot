@@ -302,7 +302,7 @@ fn dropped_attachment(named: &str) -> Result<&'static str, Failure> {
 }
 
 fn dropped_attachment_on(disk: &impl FileSystem, named: &str) -> Result<&'static str, Failure> {
-    if bravebot_core::spelling::is_network_path(named) {
+    if names_a_network_path(named) {
         return Err(Failure::bad_request(format!(
             "{named} is a network path, and dropping one is refused"
         )));
