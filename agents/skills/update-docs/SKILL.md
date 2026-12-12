@@ -113,7 +113,7 @@ A run that changed files ends by opening a pull request, without being asked. Do
 2. Copy the changed files into the worktree, including `docs/docs-updated-to-sha` and `docs/docs-deferred`. Leave out files the run did not write, such as `docs/maintenance-reviewed`.
 3. Commit in the worktree with the person's own git configuration, following [commits.md](../../../docs/development/commits.md). The commit title is `docs: bring the site up to the specs through #<number>`.
 4. Push the branch to `origin` with `git push -u origin <branch>`. Never push to `upstream`.
-5. Open the pull request with `gh pr create --repo brave/bravebot --base main --title <title> --body-file <file>` from the worktree, so `gh` takes the head from the branch's remote. The body lists the pages changed, the commits deferred with their reasons, and that `make -C docs/website check` passed. It does not describe how the run went.
+5. Open the pull request with `gh pr create --repo brave/bravebot --base main --title <title> --body-file <file>` from the worktree, so `gh` takes the head from the branch's remote. The body lists the pages changed, the commits deferred with their reasons, and that `make -C docs/website check` passed. It does not describe how the run went. Then run `gh pr view <number> --repo brave/bravebot` with the number `gh` printed, so the session takes the pull request as its link ([commits.md](../../../docs/development/commits.md#opening-the-pull-request)).
 
 A change to this skill is a separate pull request from its own worktree, never part of a documentation pull request.
 

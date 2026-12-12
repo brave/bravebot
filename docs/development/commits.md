@@ -43,6 +43,16 @@ git remote get-url origin
 A worker that was handed a branch to push does not open the pull request unless its brief says to.
 It reports the branch, and whoever owns the pull request opens it with the command above.
 
+**Name the pull request in the next command.** A session shows its pull request in the info panel and
+the desktop sidebar only once its link is set. Nothing reads the address `gh pr create` prints
+([PANEL-18](../specs/info-panel.md#PANEL-18)), so a session that opens a pull request and never
+names it again has no link. Right after `gh pr create` or `pr-fix.py open` exits cleanly, run
+`gh pr view <number> --repo brave/bravebot`, with the number from the address `gh` printed. That
+call names the pull request in its own arguments, so the session takes it as its link, and it reads
+the pull request back to check the title and base. A link the person gave with `/pr`, `--pr` or
+`set_link` is never replaced. The same applies to `gh issue create` and `gh issue view`. Check the
+link in the panel afterwards, and say so in the reply if it is not the pull request just opened.
+
 **A defect the change finds and does not fix has an issue, and the description cites it.** A defect
 is another call site, platform or program with the same weakness as the one the change fixes, or
 another defect found while making it. File the issue first, with the
