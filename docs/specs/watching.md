@@ -823,13 +823,18 @@ still active:
 
 ```
   ✓ turn 3 done (12.1k tokens, 41s)
-  ● still active  ·  looping, next in 4m 12s  ·  1 in the background  ·  /status for the list
+  ● still active  ·  looping, next in 4m 12s  ·  1 background job running  ·  click or /status for the list
 ```
 
 The row reads the driver's own tables and no content: the loop's number and next moment, how many
 watches are live, and how many jobs are running. It names no line, path, command or output. The
-words for a loop and for a job are the ones the hint line uses ([LOOP-13](loop.md#LOOP-13),
-[RUN-26](tools/run.md#RUN-26)), read from one place, so the two cannot disagree.
+words for a loop are the ones the hint line uses ([LOOP-13](loop.md#LOOP-13)), read from one place,
+so the two cannot disagree. A job is said as `background job running`, because the line above the row
+says the turn is done and `in the background` read as a place and not as work still going on.
+
+A click on the row is a click on the pointer at its end: it runs `/status`, as typing the command
+would, and so lists each loop, watch and job. The row is the click target only while it is drawn,
+so a click on its cells after the last thing going on has ended does nothing.
 
 The light before the label is full for one second and hollow for the next, and the screen is drawn
 again once a second while anything is live, so the light changes on a screen where nothing else
@@ -858,6 +863,7 @@ has to spend a turn asking whether the session is still working.
 `verified-by: bravebot_tui::app::tests::loops_and_goals::a_session_is_owed_a_frame_once_a_second_and_only_while_something_is_active`
 `verified-by: bravebot_tui::indicator::the_standing_light_changes_every_second`
 `verified-by: bravebot_tui::indicator::the_standing_light_stays_on_where_no_motion_is_asked_for`
+`verified-by: bravebot_tui::app::tests::hints::a_click_on_the_still_active_row_asks_for_the_status_list`
 
 ## Known costs
 

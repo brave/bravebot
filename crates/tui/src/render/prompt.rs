@@ -7,7 +7,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use crate::state::{Hit, Session, Status, Target};
+use crate::state::{Footer, Hit, Session, Status, Target};
 use crate::theme;
 use crate::wrap;
 
@@ -308,7 +308,10 @@ fn covered(row: &str, start: usize, span: (usize, usize)) -> Option<(usize, usiz
 /// and the next prompt is usually thought of during it, so the line being typed has to stay on
 /// screen. It was drawn over, and someone typing through a slow turn watched their words go
 /// nowhere, which is indistinguishable from an interface that has stopped responding.
-pub(super) fn draw_status(frame: &mut Frame, area: Rect, session: &Session) {
+///
+/// Gives back the cells a click acts on: the row that says something is still active, where one
+/// is drawn and fits, which runs `/status`.
+pub(super) fn draw_status(frame: &mut Frame, area: Rect, session: &Session) -> Vec<Target> {
     let working = session.status == Status::Working;
     let running = session.status == Status::Running;
 
@@ -394,9 +397,18 @@ pub(super) fn draw_status(frame: &mut Frame, area: Rect, session: &Session) {
             .take(room)
             .map(|row| Line::from(Span::styled(format!("    {row}"), dim()))),
     );
+    // The row is the last, so it is on screen only where the rows before it left room for it.
+    let targets = match u16::try_from(lines.len()) {
+        Ok(above) if standing.is_some() && above < area.height => vec![Target::on_screen(
+            Rect::new(area.x, area.y + above, area.width, 1),
+            Hit::Footer(Footer::Standing),
+        )],
+        _ => Vec::new(),
+    };
     lines.extend(standing);
 
     frame.render_widget(Paragraph::new(lines), area);
+    targets
 }
 
 /// The row that says a session whose turn is over still has something going on, which is the one
@@ -404,7 +416,7 @@ pub(super) fn draw_status(frame: &mut Frame, area: Rect, session: &Session) {
 /// watch or a job that goes on after it is otherwise a dim part at the far end of the bottom row.
 ///
 /// ```text
-///   ● still active  ·  looping, next in 4m 12s  ·  1 in the background  ·  /status for the list
+///   ● still active  ·  looping, next in 4m 12s  ·  1 background job running  ·  click or /status for the list
 /// ```
 ///
 /// Every figure is the driver's own count or clock, and no part names a command, a path or a line
@@ -427,7 +439,7 @@ fn standing_row_at(session: &Session, width: u16, second: u64) -> Line<'static> 
     });
     parts.push(match session.jobs_running() {
         0 => String::new(),
-        count => t!(jobs_hint, count = count),
+        count => t!(standing_jobs, count = count),
     });
     parts.retain(|part| !part.is_empty());
 

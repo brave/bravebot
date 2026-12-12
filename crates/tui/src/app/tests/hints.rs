@@ -669,3 +669,49 @@ fn a_note_that_names_a_key_is_drawn_whole_with_its_target_or_not_at_all() {
         "the note was drawn whole at only {whole} widths"
     );
 }
+
+/// A session whose turn has ended with one background job still running, which the row above the box
+/// says is still active.
+fn with_a_job_running_after_the_turn() -> Session {
+    use bravebot_agent::report::JobEvent;
+    let mut session = Session::new("kernel-enforced");
+    session.type_char('a');
+    session.submit();
+    session.complete("done", Vec::new(), 0);
+    session.job(JobEvent::Started {
+        name: "job:1".to_string(),
+        line: "sleep 600".to_string(),
+        moved_after: None,
+        stop: bravebot_core::cancel::JobStop::new(),
+    });
+    session
+}
+
+/// A click on the row that says the session is still active lists what is going on, as the pointer
+/// at its end says. Rejects: a row that says it and does nothing when clicked, a click that lands
+/// only on the label, and a row that stays clickable after the last thing going on has ended.
+#[test]
+fn a_click_on_the_still_active_row_asks_for_the_status_list() {
+    use bravebot_agent::report::{JobEvent, Outcome};
+    let mut session = with_a_job_running_after_the_turn();
+    let buffer = drawn(&mut session);
+    let (row, column) = find_cell(&buffer, "still active");
+    for offset in [0, 20] {
+        let mut session = with_a_job_running_after_the_turn();
+        drawn(&mut session);
+        let action = click(&mut session, row, column + offset);
+        assert_eq!(action, Action::Status, "a click {offset} cells in");
+    }
+
+    session.job(JobEvent::Ended {
+        name: "job:1".to_string(),
+        outcome: Outcome::Succeeded,
+    });
+    drawn(&mut session);
+    let action = click(&mut session, row, column);
+    assert_ne!(
+        action,
+        Action::Status,
+        "the row was clicked after it was gone"
+    );
+}

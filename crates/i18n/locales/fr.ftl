@@ -4561,10 +4561,16 @@ jobs-hint = { $count ->
 # que personne ne tape : une boucle, une ligne que /after retient, une surveillance de fichier ou une
 # tâche en arrière-plan. Le libellé ouvre la ligne, et le renvoi la ferme là où elle tient en entier.
 standing-label = toujours actif
-standing-pointer = /status pour la liste
+standing-pointer = clic ou /status pour la liste
 standing-watches = { $count ->
     [one] surveille 1 fichier
    *[other] surveille { $count } fichiers
+    }
+# Les tâches en arrière-plan dans la ligne au-dessus de la zone de saisie, dites comme ce qui se passe
+# et non comme l'endroit où elles sont, puisque la ligne au-dessus dit que le tour est terminé.
+standing-jobs = { $count ->
+    [one] 1 tâche en arrière-plan en cours
+   *[other] { $count } tâches en arrière-plan en cours
     }
 # Où en est une tâche en arrière-plan, dans la vue qu'ouvre sa ligne et dans /status. La durée vient
 # de l'horloge de ce côté, comptée depuis le lancement de la ligne.
@@ -5140,6 +5146,7 @@ hover-footer-watch = cliquer pour ouvrir la vue de ce qu'a fait le tour
 hover-footer-outputs = cliquer pour ouvrir ce que les commandes ont affiché
 hover-footer-background = cliquer pour passer la commande en arrière-plan
 hover-footer-held = cliquer pour revenir à la fin
+hover-standing = cliquer pour lister ce qui continue
 hover-footer-cancel-shell = cliquer pour quitter le mode shell
 hover-footer-paste = cliquer pour coller l'image
 hover-item = cliquer pour choisir celui-ci, cliquer encore pour le prendre

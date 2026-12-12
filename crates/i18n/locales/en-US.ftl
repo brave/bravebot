@@ -4344,10 +4344,16 @@ events-hint-several = { $aliases }: { $count } events waiting  ·  /event
 # line held by /after, a file watch or a background job. The label opens the row, and the pointer
 # closes it where there is room for the whole of it.
 standing-label = still active
-standing-pointer = /status for the list
+standing-pointer = click or /status for the list
 standing-watches = { $count ->
     [one] watching 1 file
    *[other] watching { $count } files
+    }
+# The background jobs in the row above the box, said as what is going on and not where it is, since
+# the line above the row says the turn is done.
+standing-jobs = { $count ->
+    [one] 1 background job running
+   *[other] { $count } background jobs running
     }
 # Where a background job is, in the view a row opens and in /status. How long is this end's clock,
 # counted from when the line started.
@@ -6873,6 +6879,7 @@ hover-footer-watch = click to open the view of what the turn did
 hover-footer-outputs = click to open what the commands printed
 hover-footer-background = click to move the command to the background
 hover-footer-held = click to return to the end
+hover-standing = click to list what is still going on
 hover-footer-cancel-shell = click to leave shell mode
 hover-footer-paste = click to paste the picture
 hover-item = click to choose this one, click again to take it
