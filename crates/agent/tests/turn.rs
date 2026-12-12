@@ -122768,6 +122768,521 @@ fn a_respelled_file_nobody_vouched_for_is_a_reference_and_is_offered_for_a_vouch
     );
 }
 
+/// One `edit_file` call against `scratch`, run the same way [`read_respelled`] runs `read_file`
+/// (EDIT-9). Returns the text the planner was sent and the trail.
+fn edit_respelled<C: bravebot_agent::Confirmer + Send>(
+    scratch: &Scratch,
+    arguments: &str,
+    task: Task,
+    trust: Option<bravebot_core::trust::TrustStore>,
+    confirmer: &mut C,
+) -> (String, RecordingSink) {
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("edit_file", arguments),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    match trust {
+        Some(trust) => {
+            turns::run_with_trust(
+                &config, &egress, &workspace, &task, confirmer, &mut sink, trust,
+            )
+            .expect("turn runs");
+        }
+        None => {
+            turns::run(&config, &egress, &workspace, &task, confirmer, &mut sink)
+                .expect("turn runs");
+        }
+    }
+    let last = received
+        .try_iter()
+        .last()
+        .expect("the planner was sent a result");
+    (newest_tool_result_text(&last), sink)
+}
+
+/// EDIT-9. A name typed with an ordinary space edits the file whose name holds U+202F there, in
+/// the text the planner may see, and the result says another spelling was edited without naming
+/// it.
+#[test]
+fn an_edit_finds_the_file_whose_space_is_another_kind() {
+    let scratch = Scratch::new("respell-edit");
+    std::fs::write(scratch.path.join(format!("{NARROW}.txt")), "the old body").unwrap();
+    let typed = format!("{}.txt", NARROW.replace('\u{202f}', " "));
+    let arguments = json!({
+        "path": typed,
+        "old_text": "old",
+        "new_text": "new",
+    })
+    .to_string();
+
+    let (told, _) = edit_respelled(
+        &scratch,
+        &arguments,
+        Task::new("fix the typo"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("edited"), "not edited: {told}");
+    assert!(
+        told.contains("differs only in the kind of space"),
+        "the planner was not told another spelling was edited: {told}"
+    );
+    // The headline names the file the planner typed, which is its own words coming back and
+    // carries no byte it did not give; the disk's own spelling, which it never typed, is not in
+    // it.
+    assert!(told.contains(&typed), "{told}");
+    assert!(
+        !told.contains('\u{202f}'),
+        "the result names the disk's own spelling: {told}"
+    );
+    let written = std::fs::read_to_string(scratch.path.join(format!("{NARROW}.txt"))).unwrap();
+    assert_eq!(written, "the new body");
+}
+
+/// EDIT-9. A name that is there is edited as it is, leaving the file at the other spelling
+/// untouched, and a name with no such file under any spelling still says so, with the hint that
+/// the kind of space may differ.
+#[test]
+fn an_edit_of_a_name_that_is_there_or_matches_nothing_is_not_respelled() {
+    let scratch = Scratch::new("respell-edit-none");
+    std::fs::write(scratch.path.join("a b.txt"), "exact body").unwrap();
+    std::fs::write(scratch.path.join("a\u{202f}b.txt"), "other body").unwrap();
+    let arguments = json!({
+        "path": "a b.txt",
+        "old_text": "exact",
+        "new_text": "changed",
+    })
+    .to_string();
+    let (told, _) = edit_respelled(
+        &scratch,
+        &arguments,
+        Task::new("edit it"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("edited"), "{told}");
+    assert!(
+        !told.contains("differs only in the kind of space"),
+        "{told}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("a\u{202f}b.txt")).unwrap(),
+        "other body",
+        "the wrong file was edited"
+    );
+
+    let arguments = json!({
+        "path": "no such name.txt",
+        "old_text": "x",
+        "new_text": "y",
+    })
+    .to_string();
+    let (told, _) = edit_respelled(
+        &scratch,
+        &arguments,
+        Task::new("edit it"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("No such file or directory"), "{told}");
+    assert!(
+        !told.contains("differs only in the kind of space"),
+        "{told}"
+    );
+    assert!(
+        told.contains("another kind of space than the one given"),
+        "a name with a space that matches nothing does not say the space may differ: {told}"
+    );
+}
+
+/// EDIT-9. The spelling opened is gated as itself: a deny rule on it refuses the edit, the file's
+/// bytes are not changed, and the refusal does not name the file's own spelling.
+#[test]
+fn a_deny_rule_on_the_spelling_opened_refuses_the_edit() {
+    let scratch = Scratch::new("respell-edit-denied");
+    std::fs::write(
+        scratch.path.join("secret\u{202f}file.txt"),
+        "SECRET_TOKEN=hunter2",
+    )
+    .unwrap();
+    let arguments = json!({
+        "path": "secret file.txt",
+        "old_text": "SECRET",
+        "new_text": "CHANGED",
+    })
+    .to_string();
+    let (told, _) = edit_respelled(
+        &scratch,
+        &arguments,
+        Task::new("edit it").with_permissions(rules(&["Edit(./secret\u{202f}file.txt)"], &[], &[])),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("deny rule"), "no refusal: {told}");
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("secret\u{202f}file.txt")).unwrap(),
+        "SECRET_TOKEN=hunter2",
+        "a denied file was edited"
+    );
+    assert!(
+        !told.contains('\u{202f}'),
+        "the refusal names the file: {told}"
+    );
+}
+
+/// EDIT-9. The spelling opened is gated as itself for the vouch half too: with no trust store at
+/// all, the file found under another spelling is refused as closed to editing, exactly as the
+/// file would be under its own name, and its bytes are not changed.
+#[test]
+fn no_trust_store_refuses_the_edit_of_the_spelling_opened_as_closed_to_editing() {
+    let scratch = Scratch::new("respell-edit-unvouched");
+    std::fs::write(scratch.path.join("secret\u{202f}file.txt"), "the old body").unwrap();
+    let arguments = json!({
+        "path": "secret file.txt",
+        "old_text": "old",
+        "new_text": "new",
+    })
+    .to_string();
+    let (told, _) = edit_respelled(
+        &scratch,
+        &arguments,
+        Task::new("edit it"),
+        None,
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(
+        told.contains("closed to edit_file"),
+        "not refused as closed to editing: {told}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("secret\u{202f}file.txt")).unwrap(),
+        "the old body",
+        "an unvouched file was edited"
+    );
+}
+
+/// One `list_files` call against `scratch`, run the same way [`read_respelled`] runs `read_file`
+/// (LIST-8). Returns the text the planner was sent and the trail.
+fn list_respelled<C: bravebot_agent::Confirmer + Send>(
+    scratch: &Scratch,
+    directory: &str,
+    task: Task,
+    trust: Option<bravebot_core::trust::TrustStore>,
+    confirmer: &mut C,
+) -> (String, RecordingSink) {
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let arguments = json!({ "directory": directory }).to_string();
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("list_files", &arguments),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    match trust {
+        Some(trust) => {
+            turns::run_with_trust(
+                &config, &egress, &workspace, &task, confirmer, &mut sink, trust,
+            )
+            .expect("turn runs");
+        }
+        None => {
+            turns::run(&config, &egress, &workspace, &task, confirmer, &mut sink)
+                .expect("turn runs");
+        }
+    }
+    let last = received
+        .try_iter()
+        .last()
+        .expect("the planner was sent a result");
+    (newest_tool_result_text(&last), sink)
+}
+
+/// LIST-8. A directory name typed with an ordinary space lists the directory whose name holds
+/// U+202F there, and the result says another spelling was listed without naming it.
+#[test]
+fn a_listing_finds_the_directory_whose_space_is_another_kind() {
+    let scratch = Scratch::new("respell-list");
+    std::fs::create_dir_all(scratch.path.join("with\u{202f}space")).unwrap();
+    std::fs::write(scratch.path.join("with\u{202f}space/kept.txt"), "x").unwrap();
+
+    let (told, _) = list_respelled(
+        &scratch,
+        "with space",
+        Task::new("list it"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("kept.txt"), "not listed: {told}");
+    assert!(
+        told.contains("differs only in the kind of space"),
+        "the planner was not told another spelling was listed: {told}"
+    );
+}
+
+/// LIST-8. A respelled directory nobody vouched for is listed over references, one per entry,
+/// the same as any other quarantined listing, and the sentence naming where each came from is
+/// built from the name the planner typed, never the disk's own spelling (LIST-2).
+#[test]
+fn a_quarantined_listing_of_a_respelled_directory_does_not_name_the_disk_spelling() {
+    let scratch = Scratch::new("respell-list-quarantined");
+    std::fs::create_dir_all(scratch.path.join("with\u{202f}space")).unwrap();
+    std::fs::write(scratch.path.join("with\u{202f}space/kept.txt"), "x").unwrap();
+
+    let (told, _) = list_respelled(
+        &scratch,
+        "with space",
+        Task::new("list it"),
+        None,
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("ref:"), "no reference: {told}");
+    assert!(
+        told.contains("an entry in \"with space\""),
+        "the origin does not name the typed directory: {told}"
+    );
+    assert!(
+        !told.contains('\u{202f}'),
+        "the result names the disk's own spelling: {told}"
+    );
+}
+
+/// LIST-8. A directory that is there is listed as it is, and a directory with no such name under
+/// any spelling still says so, with the hint that the kind of space may differ.
+#[test]
+fn a_listing_of_a_directory_that_is_there_or_matches_nothing_is_not_respelled() {
+    let scratch = Scratch::new("respell-list-none");
+    std::fs::create_dir_all(scratch.path.join("a b")).unwrap();
+    std::fs::write(scratch.path.join("a b/exact.txt"), "x").unwrap();
+    std::fs::create_dir_all(scratch.path.join("a\u{202f}b")).unwrap();
+    std::fs::write(scratch.path.join("a\u{202f}b/other.txt"), "x").unwrap();
+
+    let (told, _) = list_respelled(
+        &scratch,
+        "a b",
+        Task::new("list it"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(
+        told.contains("exact.txt") && !told.contains("other.txt"),
+        "{told}"
+    );
+    assert!(
+        !told.contains("differs only in the kind of space"),
+        "{told}"
+    );
+
+    let (told, _) = list_respelled(
+        &scratch,
+        "no such directory",
+        Task::new("list it"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("No such file or directory"), "{told}");
+    assert!(
+        !told.contains("differs only in the kind of space"),
+        "{told}"
+    );
+    assert!(
+        told.contains("another kind of space than the one given"),
+        "a name with a space that matches nothing does not say the space may differ: {told}"
+    );
+}
+
+/// LIST-8. The directory opened is gated as itself: a deny rule on it refuses the listing, the
+/// file it holds is not shown by name or content, and the refusal does not name the directory's
+/// own spelling.
+#[test]
+fn a_deny_rule_on_the_spelling_opened_refuses_the_listing() {
+    let scratch = Scratch::new("respell-list-denied");
+    std::fs::create_dir_all(scratch.path.join("secret\u{202f}dir")).unwrap();
+    std::fs::write(
+        scratch.path.join("secret\u{202f}dir/hunter2.txt"),
+        "SECRET_TOKEN=hunter2",
+    )
+    .unwrap();
+    let (told, _) = list_respelled(
+        &scratch,
+        "secret dir",
+        Task::new("list it").with_permissions(rules(&["Read(./secret\u{202f}dir/**)"], &[], &[])),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("deny rule"), "no refusal: {told}");
+    assert!(
+        !told.contains("hunter2"),
+        "a denied directory's entry was shown: {told}"
+    );
+    assert!(
+        !told.contains('\u{202f}'),
+        "the refusal names the directory: {told}"
+    );
+}
+
+/// One `search` call against `scratch` for the pattern `needle`, run the same way
+/// [`read_respelled`] runs `read_file` (SEARCH-15). Returns the text the planner was sent and
+/// the trail.
+fn search_respelled<C: bravebot_agent::Confirmer + Send>(
+    scratch: &Scratch,
+    directory: &str,
+    task: Task,
+    trust: Option<bravebot_core::trust::TrustStore>,
+    confirmer: &mut C,
+) -> (String, RecordingSink) {
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let arguments = json!({ "pattern": "needle", "directory": directory }).to_string();
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("search", &arguments),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    match trust {
+        Some(trust) => {
+            turns::run_with_trust(
+                &config, &egress, &workspace, &task, confirmer, &mut sink, trust,
+            )
+            .expect("turn runs");
+        }
+        None => {
+            turns::run(&config, &egress, &workspace, &task, confirmer, &mut sink)
+                .expect("turn runs");
+        }
+    }
+    let last = received
+        .try_iter()
+        .last()
+        .expect("the planner was sent a result");
+    (newest_tool_result_text(&last), sink)
+}
+
+/// SEARCH-15. A directory name typed with an ordinary space searches the directory whose name
+/// holds U+202F there, and the result says another spelling was searched without naming it.
+#[test]
+fn a_search_finds_the_directory_whose_space_is_another_kind() {
+    let scratch = Scratch::new("respell-search");
+    std::fs::create_dir_all(scratch.path.join("with\u{202f}space")).unwrap();
+    std::fs::write(
+        scratch.path.join("with\u{202f}space/kept.txt"),
+        "needle here",
+    )
+    .unwrap();
+
+    let (told, _) = search_respelled(
+        &scratch,
+        "with space",
+        Task::new("search it"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("needle here"), "not searched: {told}");
+    assert!(
+        told.contains("differs only in the kind of space"),
+        "the planner was not told another spelling was searched: {told}"
+    );
+}
+
+/// SEARCH-15. A search of a respelled directory nobody vouched for comes back as one reference,
+/// quarantined the way any untrusted search result is, and the reference is described by the
+/// name the planner typed, never the disk's own spelling (LIST-2).
+#[test]
+fn a_quarantined_search_of_a_respelled_directory_does_not_name_the_disk_spelling() {
+    let scratch = Scratch::new("respell-search-quarantined");
+    std::fs::create_dir_all(scratch.path.join("with\u{202f}space")).unwrap();
+    std::fs::write(
+        scratch.path.join("with\u{202f}space/kept.txt"),
+        "needle here",
+    )
+    .unwrap();
+
+    let (told, _) = search_respelled(
+        &scratch,
+        "with space",
+        Task::new("search it"),
+        None,
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("ref:"), "no reference: {told}");
+    assert!(told.contains("with space"), "{told}");
+    assert!(
+        !told.contains('\u{202f}'),
+        "the result names the disk's own spelling: {told}"
+    );
+}
+
+/// SEARCH-15. A directory that is there is searched as it is, and a directory with no such name
+/// under any spelling still says so, with the hint that the kind of space may differ.
+#[test]
+fn a_search_of_a_directory_that_is_there_or_matches_nothing_is_not_respelled() {
+    let scratch = Scratch::new("respell-search-none");
+    std::fs::create_dir_all(scratch.path.join("a b")).unwrap();
+    std::fs::write(scratch.path.join("a b/exact.txt"), "needle one").unwrap();
+    std::fs::create_dir_all(scratch.path.join("a\u{202f}b")).unwrap();
+    std::fs::write(scratch.path.join("a\u{202f}b/other.txt"), "needle two").unwrap();
+
+    let (told, _) = search_respelled(
+        &scratch,
+        "a b",
+        Task::new("search it"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(
+        told.contains("needle one") && !told.contains("needle two"),
+        "{told}"
+    );
+    assert!(
+        !told.contains("differs only in the kind of space"),
+        "{told}"
+    );
+
+    let (told, _) = search_respelled(
+        &scratch,
+        "no such directory",
+        Task::new("search it"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("No such file or directory"), "{told}");
+    assert!(
+        !told.contains("differs only in the kind of space"),
+        "{told}"
+    );
+    assert!(
+        told.contains("another kind of space than the one given"),
+        "a name with a space that matches nothing does not say the space may differ: {told}"
+    );
+}
+
+/// SEARCH-15. The directory opened is gated as itself: a deny rule on it refuses the search, no
+/// match from it reaches the planner, and the refusal does not name the directory's own spelling.
+#[test]
+fn a_deny_rule_on_the_spelling_opened_refuses_the_search() {
+    let scratch = Scratch::new("respell-search-denied");
+    // Empty, so the walk itself has nothing to deny: were the directory gated only as what it
+    // holds, this directory would search clean. It is denied as itself.
+    std::fs::create_dir_all(scratch.path.join("secret\u{202f}dir")).unwrap();
+    let (told, _) = search_respelled(
+        &scratch,
+        "secret dir",
+        Task::new("search it").with_permissions(rules(&["Read(./secret\u{202f}dir/**)"], &[], &[])),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("deny rule"), "no refusal: {told}");
+    assert!(
+        !told.contains('\u{202f}'),
+        "the refusal names the directory: {told}"
+    );
+}
+
 /// Guards every test below that points the diagnostic log at a real directory, so two of them
 /// configuring it at once do not race (DIAG-7).
 static DIAG_LOG: std::sync::Mutex<()> = std::sync::Mutex::new(());

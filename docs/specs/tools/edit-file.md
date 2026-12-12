@@ -313,3 +313,25 @@ what a read of the notebook shows.
 `verified-by: bravebot_agent::notebook::an_insert_at_zero_goes_first_and_past_the_end_is_refused`
 `verified-by: bravebot_agent::notebook::an_insert_into_a_format_without_cell_ids_adds_none`
 `verified-by: bravebot_agent::notebook::a_delete_removes_exactly_the_named_cell`
+
+<a id="EDIT-9"></a>
+### EDIT-9: a name that matches no file is edited as the file that differs from it in the kind of space
+
+`edit_file` respells a typed `path` the same way `read_file` does
+([READ-11](read-file.md#READ-11)): the same three kinds of space, the same strategy for choosing the
+candidates, and the same fixed sentence, which names neither spelling, added once a file is read
+under another spelling. `edit_file` always reads a file that is already there before it writes one,
+so a miss is never the start of a new file the way it is for `write_file`, which does not respell
+([READ-11](read-file.md#READ-11)). The spelling opened is gated as itself: a deny rule, confinement,
+the trust key and label, the vouch offer and the change token all apply to it, exactly as they do
+for a respelled read. Where no candidate is a file either, and the last component of the typed name
+holds a space, the not-found error gets the same hint `read_file` gives.
+
+**Why.** A model that typed a space another kind of space replaces on disk cannot edit the file by
+name any more than it can read it, for the reason [read-file.md](read-file.md) gives: the model
+types the space it sees, and the file holds another.
+
+`verified-by: bravebot_agent::turn::an_edit_finds_the_file_whose_space_is_another_kind`
+`verified-by: bravebot_agent::turn::an_edit_of_a_name_that_is_there_or_matches_nothing_is_not_respelled`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_the_spelling_opened_refuses_the_edit`
+`verified-by: bravebot_agent::turn::no_trust_store_refuses_the_edit_of_the_spelling_opened_as_closed_to_editing`
