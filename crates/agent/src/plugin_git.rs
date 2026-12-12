@@ -400,6 +400,12 @@ mod tests {
     /// directory a stage may write, and keeps one that does not. The start is the one `command`
     /// makes, which passes the directories this process has recorded.
     ///
+    /// The directory kept is `/usr/bin` and not `/usr`. Tests of a stage that is given every path
+    /// the account can write record the entries of `/` as rows held where the account can write,
+    /// and such a row counts as held when the account owns or can write something inside it, so on a
+    /// host where the account can write a directory under `/usr` the judgment removes `/usr` once
+    /// one of them has run in this process. `/usr/bin` is no entry of `/`, so no row is inside it.
+    ///
     /// Rejects: a launcher that passes a judgment answering only whether a directory lies inside a
     /// row, such as the plain function `outside_stage_writable`, which keeps `XDG_CONFIG_HOME` when
     /// it is the parent of the session directory.
@@ -432,7 +438,7 @@ mod tests {
             "the session directory itself was kept"
         );
         assert!(
-            !removed(Path::new("/usr")),
+            !removed(Path::new("/usr/bin")),
             "a directory no stage may write was removed"
         );
     }

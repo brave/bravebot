@@ -8,9 +8,12 @@ use super::*;
 use crate::plugin_git::fixtures;
 
 /// The clone's start with `parent` passed on unchecked: this process's environment and `parent`,
-/// no variable removed.
+/// no variable removed except a `GIT_SSH_COMMAND` the process holds and `parent` does not set.
+/// `git` prefers `GIT_SSH_COMMAND` to `core.sshCommand`, so a runner that holds one would make the
+/// `GIT_CONFIG_COUNT` control start the runner's `ssh` and not the planted script.
 fn unchecked(git: &Resolved, parent: &[(&str, String)]) -> Command {
     let mut command = Command::new(git.as_path());
+    command.env_remove("GIT_SSH_COMMAND");
     for (name, value) in parent {
         command.env(name, value);
     }
