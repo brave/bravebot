@@ -695,10 +695,15 @@ impl ChatPresenter {
 
     /// Stop telling the platform, for a session the app has left. An action still in flight ends
     /// without telling it.
+    ///
+    /// The subscription number is taken before `unsubscribe` is called, so the subscription lock
+    /// is not held while the session locks its own state. A second call, and the one from `Drop`,
+    /// finds no number and does not unsubscribe again.
     pub fn stop(&self) {
         self.stopped
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Some(number) = lock(&self.subscription).take() {
+        let number = lock(&self.subscription).take();
+        if let Some(number) = number {
             self.session.session.unsubscribe(number);
         }
     }

@@ -557,23 +557,26 @@ fn run_background_description(beside: &dyn Fn(&str) -> bool) -> String {
 /// on the list. A turn without it is not released output by `read`, so it is told the argument does
 /// nothing there and where the output goes.
 fn run_read_description(beside: &dyn Fn(&str) -> bool) -> String {
-    if beside("read_output") {
-        "Return the output as text here where read_output would release it without asking; \
-         otherwise, or if too long, a reference."
-            .to_string()
-    } else {
-        "Changes nothing in this turn; output you may not read stays a reference.".to_string()
-    }
+    read_description(beside, "")
 }
 
-/// The description of `job_output`'s `read` argument, naming `read_output` only where `beside`
-/// says it is on the list, for the reason [`run_read_description`] does.
+/// The description of `job_output`'s `read` argument: [`run_read_description`]'s, with a sentence
+/// on the report of the job's end where `read_output` is on the list.
 fn job_output_read_description(beside: &dyn Fn(&str) -> bool) -> String {
+    read_description(
+        beside,
+        " The report of the job's end follows the latest look's read.",
+    )
+}
+
+/// The wording `run` and `job_output` share for `read`: the text where `read_output` is on the
+/// list, followed by `where_offered`, and the statement that it does nothing where it is not.
+fn read_description(beside: &dyn Fn(&str) -> bool, where_offered: &str) -> String {
     if beside("read_output") {
-        "Return the output as text here where read_output would release it without asking; \
-         otherwise, or if too long, a reference. The report of the job's end follows the latest \
-         look's read."
-            .to_string()
+        format!(
+            "Return the output as text here where read_output would release it without asking; \
+             otherwise, or if too long, a reference.{where_offered}"
+        )
     } else {
         "Changes nothing in this turn; output you may not read stays a reference.".to_string()
     }

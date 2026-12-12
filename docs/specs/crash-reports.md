@@ -261,7 +261,7 @@ notice on, and whether the host process reports is decided in the host's process
 `verified-by: bravebot_ui_bridge::crash_notice::a_record_left_by_the_terminal_stops_the_window`
 `verified-by: bravebot_ui_bridge::crash_notice::the_bridge_says_nothing_while_it_is_not_reporting`
 `verified-by: bravebot_ui_bridge::allowlist::a_method_the_host_does_not_name_is_refused_whether_or_not_the_bridge_has_it`
-`verified-by: by-construction (the renderer is not a crate this workspace compiles, so ui/scripts/crash-reports-notice.test.mjs asserts that the banner names what a report holds, Brave, the Settings switch and BRAVEBOT_CRASH_REPORTS=0, that App.tsx asks crash_reports.notice_due before it marks the notice shown and marks nothing unless the answer is due, and that the main process allows both methods; make check-ui runs it)`
+`verified-by: by-construction (the renderer is not a crate this workspace compiles, so ui/scripts/crash-reports-notice.test.mjs asserts that the banner names what a report holds, Brave, the Settings switch and BRAVEBOT_CRASH_REPORTS=0, and that the main process allows both methods, and ui/scripts/startup-notice.test.mjs asserts that the hook the window uses for the notice asks crash_reports.notice_due before it marks the notice shown, marks nothing unless the answer is due, and is given the crash_reports pair by App.tsx; make check-ui runs both)`
 
 <a id="CRASH-10"></a>
 ### CRASH-10: nothing identifies an installation across reports
@@ -362,7 +362,7 @@ security page and the changelog.
 `verified-by: bravebot_ui_bridge::crash_reports_editor::a_person_the_terminal_or_the_window_told_is_not_told_again_by_the_editor`
 `verified-by: bravebot_ui_bridge::crash_reports_editor::a_launch_that_is_not_reporting_says_nothing_to_the_editor`
 `verified-by: bravebot_ui_bridge::acp::the_binary_writes_only_protocol_messages_to_stdout`
-`verified-by: by-construction (the bridge has no method that holds a report back or takes an answer to a question about sending one: the four methods of CRASH-11 are the whole of it, and ui/scripts/crash-reports-notice.test.mjs pins that the window draws the notice only after notice_due said it was due and marks it after drawing it)`
+`verified-by: by-construction (the bridge has no method that holds a report back or takes an answer to a question about sending one: the four methods of CRASH-11 are the whole of it, and ui/scripts/startup-notice.test.mjs pins that the window draws the notice only after notice_due said it was due and marks it after drawing it)`
 
 <a id="CRASH-13"></a>
 ### CRASH-13: the terminal's `/crash-reports` reads and writes the person's own key and says what holds it off

@@ -26,6 +26,7 @@ def _load(name, path):
     return module
 
 
+areas = _load("areas", HERE / "areas.py")
 drafting = _load("check_spec_draft_issues", HERE / "skills" / "check-spec" / "draft-issues.py")
 TITLE_LIMIT = drafting.TITLE_LIMIT
 
@@ -606,15 +607,10 @@ def claims_prepare(manifest, work_dir, out, rule):
     return index
 
 
-AREAS = (
-    "area/trust", "area/tools", "area/turns", "area/interface", "area/cli",
-    "area/delegation", "area/backends", "area/skus", "area/i18n", "area/acp", "area/plugins",
-    "area/mcp", "area/background", "area/remote", "area/sandbox", "area/browser", "area/desktop",
-    "area/release", "area/connectors", "area/caching",
-)
+AREAS = areas.LABELS
 
 
-INFRASTRUCTURE = "infrastructure"
+INFRASTRUCTURE = areas.INFRASTRUCTURE
 
 
 INFRASTRUCTURE_PATHS = ("contrib/", "agents/", ".github/", "Makefile", "scripts/")

@@ -3293,6 +3293,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     }
 
     /// [`Policy::set_inherited_variables`] as a builder.
+    #[cfg(test)]
     pub fn with_inherited_variables<I, N>(mut self, names: I) -> Self
     where
         I: IntoIterator<Item = N>,

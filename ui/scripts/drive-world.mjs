@@ -9,6 +9,12 @@
 // `bridge` starts `bravebot-rpc` on a world's env, for a driver that has to seed the store through
 // the real bridge before the app starts.
 //
+// `attachHostWindow` connects to the window a host started for the prototype drivers, over the
+// debugging port the host passed it.
+//
+// `launchThemed` and `startProject` launch in the window size and colour scheme the screenshot
+// drivers use, and the second also opens the project.
+//
 // `playwright-core` is loaded when a launch happens, so the helpers that only take a page or an
 // app can be tested without a browser driver installed.
 import { spawn } from 'node:child_process'
@@ -73,10 +79,11 @@ export async function startModelService(reply) {
 /**
  * A temporary root holding `home`, `profile` and, unless `project` is false, `project`, with the
  * `local/test` provider written into `home/.bravebot/settings.json` and merged with `settings`.
- * `dirs` are further directories to create, relative to the root. `env` is a plain object for the
- * driver to change before it launches.
+ * `dirs` are further directories to create, relative to the root. `apiKey`, when given, is written
+ * beside the provider's `baseURL`, for a driver whose service checks the bearer token. `env` is a
+ * plain object for the driver to change before it launches.
  */
-export function makeWorld(prefix, { service, baseURL, realpath = true, project = true, dirs = [], settings = {} } = {}) {
+export function makeWorld(prefix, { service, baseURL, apiKey, realpath = true, project = true, dirs = [], settings = {} } = {}) {
   if (!service && !baseURL) throw new Error('makeWorld needs a service or a baseURL for the provider')
   const created = mkdtempSync(join(tmpdir(), prefix))
   const root = realpath ? realpathSync(created) : created
@@ -86,7 +93,7 @@ export function makeWorld(prefix, { service, baseURL, realpath = true, project =
   const directories = [join(home, '.bravebot'), profile, ...(project ? [projectDir] : []), ...dirs.map((dir) => join(root, dir))]
   for (const path of directories) mkdirSync(path, { recursive: true })
   writeFileSync(join(home, '.bravebot/settings.json'), JSON.stringify({
-    provider: { local: { options: { baseURL: baseURL ?? `http://127.0.0.1:${service.address().port}/v1` }, models: { test: {} } } },
+    provider: { local: { options: { baseURL: baseURL ?? `http://127.0.0.1:${service.address().port}/v1`, ...(apiKey === undefined ? {} : { apiKey }) }, models: { test: {} } } },
     model: 'local/test',
     ...settings,
   }))
@@ -172,6 +179,50 @@ export async function launchElectron(options) {
   return electron.launch(options)
 }
 
+/**
+ * Connect over the debugging `port` of a window the host started, and return `{ browser, page }`
+ * for the page whose URL holds `prototype.html`, looked for in every context every `pollMs` until
+ * `deadlineMs` has passed. It then sets the page's default wait to 20 seconds and pushes the page's
+ * errors onto `errors`: its `pageerror` messages, the text of its console errors other than a
+ * failed resource load, and with `failedRequests` the URL of each failed request. When no page
+ * comes up it closes the connection it made and rejects with the output `said()` returns by then.
+ * `chromium`, `now` and `sleep` are for a test; the driver closes `browser` when it is done.
+ */
+export async function attachHostWindow({
+  port,
+  said,
+  errors,
+  failedRequests = false,
+  deadlineMs = 40_000,
+  pollMs = 300,
+  chromium,
+  now = Date.now,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}) {
+  const driver = chromium ?? (await import('playwright-core')).chromium
+  const started = now()
+  let browser
+  let page
+  while (!page) {
+    if (now() - started > deadlineMs) {
+      await browser?.close().catch(() => undefined)
+      throw new Error(`the window never came up. The host said:\n${said()}`)
+    }
+    try {
+      browser ??= await driver.connectOverCDP(`http://127.0.0.1:${port}`)
+      page = browser.contexts().flatMap((context) => context.pages()).find((candidate) => candidate.url().includes('prototype.html'))
+    } catch {
+      browser = undefined
+    }
+    if (!page) await sleep(pollMs)
+  }
+  page.setDefaultTimeout(20_000)
+  page.on('pageerror', (error) => errors.push(error.message))
+  if (failedRequests) page.on('requestfailed', (request) => errors.push(`${request.url()} failed`))
+  page.on('console', (message) => message.type() === 'error' && !/Failed to load resource/.test(message.text()) && errors.push(message.text()))
+  return { browser, page }
+}
+
 /** Answer the native folder picker with `project`, press Open project and answer the trust question. */
 export async function openProject(page, app, project, { trust = true } = {}) {
   await app.evaluate(({ dialog }, path) => {
@@ -182,4 +233,40 @@ export async function openProject(page, app, project, { trust = true } = {}) {
   if (trust) await approveTrust(question)
   else await question.getByRole('button', { name: "Don't trust", exact: true }).click()
   await question.waitFor({ state: 'hidden' })
+}
+
+const THEMED_VIEWPORT = { width: 1200, height: 800 }
+
+/**
+ * `launchWorld` in a 1200 by 800 window (or `viewport`) that prefers the `theme` colour scheme, `dark`
+ * or otherwise light, for the screenshots a driver takes in the theme it was asked for. A driver that
+ * has to do something between the launch and opening a project, or that starts the app again on the
+ * same profile, takes this and calls `openProject` itself. The app is closed again if the colour
+ * scheme cannot be set.
+ */
+export async function launchThemed({ theme, viewport = THEMED_VIEWPORT, ...launch }, start) {
+  const launched = await launchWorld({ ...launch, viewport }, start)
+  try {
+    await launched.page.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' })
+  } catch (error) {
+    await launched.app.close().catch(() => undefined)
+    throw error
+  }
+  return launched
+}
+
+/**
+ * `launchThemed` and then `openProject` for `project`, answering its trust question as `trust` says.
+ * Returns what `launchWorld` does. The app is closed again if either step fails, since the caller
+ * is given no app to close.
+ */
+export async function startProject({ project, trust, ...launch }, start) {
+  const launched = await launchThemed(launch, start)
+  try {
+    await openProject(launched.page, launched.app, project, { trust })
+  } catch (error) {
+    await launched.app.close().catch(() => undefined)
+    throw error
+  }
+  return launched
 }

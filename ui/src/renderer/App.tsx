@@ -66,6 +66,7 @@ import { useEnhance } from './use-enhance'
 import { useCompact } from './use-compact'
 import { useGoal } from './use-goal'
 import { type HandingOff, useHandoff } from './use-handoff'
+import { useStartupNotice } from './use-startup-notice'
 import { armed, sourceOf } from './handoff'
 import { useAppearance } from './use-appearance'
 import { conversationKey } from '../shared/experience'
@@ -178,27 +179,19 @@ export function App(): React.JSX.Element {
       : null
   }, [updateStatus, dismissedUpdate, download])
   /** Whether to say what the usage ping sends. Recorded as shown by the bridge as soon as it is drawn. */
-  const [usagePingNoticeShown, setUsagePingNoticeShown] = useState(false)
-  useEffect(() => {
-    void call<{ due?: boolean }>('usage_ping.notice_due').then((answer) => {
-      if (answer.due !== true) return
-      setUsagePingNoticeShown(true)
-      void call('usage_ping.mark_notice_shown').catch(() => {})
-    }).catch(() => {})
-  }, [])
+  const { shown: usagePingNoticeShown, dismiss: dismissUsagePingNotice } = useStartupNotice({
+    due: 'usage_ping.notice_due',
+    mark: 'usage_ping.mark_notice_shown',
+  })
   /**
    * Whether to say that crash reports are sent. Due only for a launch that is reporting and that no
    * front end has told yet; the bridge records it, in the marker the terminal reads, as soon as it
    * is drawn.
    */
-  const [crashReportsNoticeShown, setCrashReportsNoticeShown] = useState(false)
-  useEffect(() => {
-    void call<{ due?: boolean }>('crash_reports.notice_due').then((answer) => {
-      if (answer.due !== true) return
-      setCrashReportsNoticeShown(true)
-      void call('crash_reports.mark_notice_shown').catch(() => {})
-    }).catch(() => {})
-  }, [])
+  const { shown: crashReportsNoticeShown, dismiss: dismissCrashReportsNotice } = useStartupNotice({
+    due: 'crash_reports.notice_due',
+    mark: 'crash_reports.mark_notice_shown',
+  })
   // The composer's text lives here rather than in `Transcript` because the Send menu item
   // has to be grey when there is nothing to send, and only this component talks to the menu.
   const draftKey = live ? liveKey(live) : ''
@@ -1283,13 +1276,13 @@ export function App(): React.JSX.Element {
   }, [])
   // Memoised because the composer it docks on is, and redraws on a new element.
   const usagePingNotice = useMemo(() => usagePingNoticeShown
-    ? <UsagePingNotice onSettings={() => { setUsagePingNoticeShown(false); openSettingsPage('general') }}
-      onDismiss={() => setUsagePingNoticeShown(false)} />
-    : null, [usagePingNoticeShown, openSettingsPage])
+    ? <UsagePingNotice onSettings={() => { dismissUsagePingNotice(); openSettingsPage('general') }}
+      onDismiss={dismissUsagePingNotice} />
+    : null, [usagePingNoticeShown, dismissUsagePingNotice, openSettingsPage])
   const crashReportsNotice = useMemo(() => crashReportsNoticeShown
-    ? <CrashReportsNotice onSettings={() => { setCrashReportsNoticeShown(false); openSettingsPage('general') }}
-      onDismiss={() => setCrashReportsNoticeShown(false)} />
-    : null, [crashReportsNoticeShown, openSettingsPage])
+    ? <CrashReportsNotice onSettings={() => { dismissCrashReportsNotice(); openSettingsPage('general') }}
+      onDismiss={dismissCrashReportsNotice} />
+    : null, [crashReportsNoticeShown, dismissCrashReportsNotice, openSettingsPage])
   // `Transcript` has one notice slot, so the first-launch banners share it.
   const startupNotices = useMemo(() => usagePingNotice || crashReportsNotice
     ? <>{usagePingNotice}{crashReportsNotice}</>

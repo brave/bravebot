@@ -29,6 +29,9 @@ _drafts = importlib.util.spec_from_file_location(
 )
 shared = importlib.util.module_from_spec(_drafts)
 _drafts.loader.exec_module(shared)
+_areas = importlib.util.spec_from_file_location("areas", _here.parents[1] / "areas.py")
+areas = importlib.util.module_from_spec(_areas)
+_areas.loader.exec_module(areas)
 
 # The length this drafter shortens a title to, which is its own and not `check-spec`'s. That one is
 # GitHub's hard cap, reported rather than cut to, because a summary loses its cost off the end. This
@@ -125,15 +128,11 @@ MECHANICAL_FOUND_BY = (
     "is triaged and no `importance`, `urgency` or `size` has been judged."
 )
 
-AREAS = (
-    "trust", "sandbox", "tools", "mcp", "browser", "connectors", "turns", "background", "delegation",
-    "plugins", "backends", "skus", "interface", "desktop", "acp", "remote", "cli", "release", "i18n",
-    "caching",
-)
+AREAS = areas.NAMES
 
 # The build and the tracker rather than the product. There is no `area/` for it, and a finding about a
 # workflow belongs to whoever owns the pipeline.
-INFRASTRUCTURE = "infrastructure"
+INFRASTRUCTURE = areas.INFRASTRUCTURE
 
 
 def readers_of(finding):

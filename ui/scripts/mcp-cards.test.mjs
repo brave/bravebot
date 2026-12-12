@@ -245,6 +245,28 @@ test('the later calls an answer covers are drawn as lists of their own inside a 
   assert.match(css, /\.mcp-also \{[^}]*flex-direction: column;[^}]*gap: var\(--leo-spacing-m\)/, 'the later calls have no rule that keeps them apart')
 })
 
+const row = (name, value) => `<div><dt><code>${name}</code></dt><dd><pre class="mcp-argument">${value}</pre></dd></div>`
+
+test('the first call and every later call draw their argument rows the same way, in the order supplied', () => {
+  const markup = draw(call({
+    arguments: [{ name: 'b', value: '1' }, { name: 'a', value: '"x"' }],
+    also: [[{ name: 'b', value: '2' }, { name: 'a', value: '"y"' }], []],
+  }))
+  const lists = markup.split('<dl class="mcp-arguments"').slice(1)
+  assert.equal(lists.length, 3, markup)
+  // The first list is the one marked as deciding, and each later list stands unmarked on its own.
+  assert.ok(lists[0].startsWith(` data-deciding="all">${row('b', '1')}${row('a', '&quot;x&quot;')}</dl>`), lists[0])
+  assert.ok(lists[1].startsWith(`>${row('b', '2')}${row('a', '&quot;y&quot;')}</dl>`), lists[1])
+  // A later call with no arguments still gets a list of its own.
+  assert.ok(lists[2].startsWith('></dl>'), lists[2])
+})
+
+test('a later call’s argument is drawn as text and never as markup', () => {
+  const markup = draw(call({ also: [[{ name: '<b>n</b>', value: '"<img src=x>"' }]] }))
+  assert.ok(markup.includes(row('&lt;b&gt;n&lt;/b&gt;', '&quot;&lt;img src=x&gt;&quot;')), markup)
+  assert.ok(!markup.includes('<img'), markup)
+})
+
 test('the move card shows the declaration, the destination and the host a yes reaches', () => {
   const markup = draw(move())
   assert.ok(markup.includes('https://weather.example/mcp'), markup)

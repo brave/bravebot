@@ -289,8 +289,6 @@ def _filler_body(name, lines=40):
 
 
 STUB_MCP_SERVER = HERE / "fixtures" / "stub_mcp_server.py"
-# Seconds the selftest lets the stand-in server take for its whole exchange.
-STUB_DEADLINE = 30
 
 
 def _setup_configured_home(home):

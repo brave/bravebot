@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SessionLimit } from '../../shared/protocol'
 import { Button, Icon, Input } from '../nala'
-import { call } from '../rpc'
+import { callSession } from '../rpc'
 import { Modal } from './Modal'
 
 const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
@@ -38,7 +38,7 @@ export function SpendLimit({ session, running, pending }: {
 
   useEffect(() => {
     let current = true
-    call<SessionLimit>('session.limit', { session })
+    callSession('session.limit', { session })
       .then((read) => { if (current) setFigures(read) })
       // A session the bridge does not hold yet (a bot's first page) has no limit to show.
       .catch(() => { if (current) setFigures(null) })
@@ -92,7 +92,7 @@ export function SpendLimitDialog({ session, figures, onDone }: {
     if (busy) return
     setBusy(true)
     try {
-      onDone(await call<SessionLimit>('session.limit', { session, limit }))
+      onDone(await callSession('session.limit', { session, limit }))
     } catch (error) {
       setRefused(error instanceof Error ? error.message : String(error))
       setBusy(false)

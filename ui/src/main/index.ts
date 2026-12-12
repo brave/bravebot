@@ -91,6 +91,7 @@ import { forgetSummons, noteTurnEnded, summons } from './summons'
 import { Summoning, sendSummonedTurn, type Answer, type Services } from './summon-turn'
 import { refusedAgentPick, sendAddressedTurn } from './addressing'
 import { raiseMainWindow, takeSingleInstance } from './single-instance'
+import { REQUEST_CHANNEL } from '../shared/channels'
 
 /**
  * One instance per user-data profile, taken before anything makes a window, reads state or starts
@@ -868,7 +869,7 @@ function noteOpenedRoot(method: string, params: unknown, ok: unknown): void {
 if (primary) app.whenReady().then(() => {
   if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(join(DEV_ICON_DIR, 'icon.png'))
   caffeinate = new Caffeinate(powerSaveBlocker)
-  ipcMain.handle('bravebot:request', async (_event, method: unknown, params: unknown) => {
+  ipcMain.handle(REQUEST_CHANNEL, async (_event, method: unknown, params: unknown) => {
     if (typeof method !== 'string' || !ALLOWED.has(method)) {
       return { error: { code: 'bad_request', message: `not a permitted method: ${String(method)}` } }
     }

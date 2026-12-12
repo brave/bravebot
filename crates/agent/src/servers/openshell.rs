@@ -70,6 +70,90 @@ impl OpenShellPlaces {
     }
 }
 
+/// The fields of an OpenShell server's plan that its start and handshake read.
+#[cfg(unix)]
+pub(super) struct OpenShellFields {
+    pub(super) program: String,
+    pub(super) arguments: Vec<String>,
+    pub(super) image: String,
+    pub(super) declared: bravebot_config::mcp::Digest,
+    pub(super) tools: Vec<String>,
+    pub(super) exclude_tools: Vec<String>,
+    pub(super) ask_every_call: bool,
+    pub(super) choice_arguments: bravebot_config::mcp::ChoiceArguments,
+    pub(super) apply_arguments: bravebot_config::mcp::ApplyArguments,
+    pub(super) covered_tools: bravebot_config::mcp::CoveredTools,
+}
+
+/// Start the server `fields` describes in a new sandbox and handshake with it, within `timeouts`.
+/// Run on the server's own thread, as [`start_in_openshell`] is.
+///
+/// A server in a sandbox is never told it may ask for input (SERVERS-28), and its declaration's
+/// event senders are not passed on (SERVERS-29): nothing an OpenShell server writes between
+/// requests is read for an event.
+#[cfg(unix)]
+pub(super) fn start_and_handshake_in_openshell(
+    alias: &str,
+    fields: OpenShellFields,
+    hosts: Vec<String>,
+    places: &OpenShellPlaces,
+    timeouts: bravebot_config::mcp::Timeouts,
+    diagnostics: Stream,
+) -> McpResult<crate::mcp::Reached> {
+    let OpenShellFields {
+        program,
+        arguments,
+        image,
+        declared,
+        tools,
+        exclude_tools,
+        ask_every_call,
+        choice_arguments,
+        apply_arguments,
+        covered_tools,
+    } = fields;
+    // The sandbox is held by the server from here, so a start or a handshake that fails drops it,
+    // and the sandbox goes with it.
+    start_in_openshell(
+        alias,
+        &program,
+        &arguments,
+        &image,
+        &hosts,
+        diagnostics,
+        places,
+    )
+    .and_then(|(server, sandbox, name)| {
+        let started = t!(
+            servers_openshell_started,
+            alias = alias,
+            name = &name,
+            image = &image
+        )
+        .to_string();
+        let shown = crate::mcp::Sandboxed { name, image, hosts };
+        super::handshake_local(
+            server,
+            declared,
+            None,
+            timeouts,
+            &tools,
+            &exclude_tools,
+            false,
+            Vec::new(),
+        )
+        .map(|reached| {
+            reached
+                .in_a_sandbox_for_manifest_runs(sandbox, shown)
+                .asking_every_call(ask_every_call)
+                .choosing(choice_arguments)
+                .applying(apply_arguments)
+                .covered(covered_tools)
+                .noting(vec![started])
+        })
+    })
+}
+
 /// Start `program` in a new OpenShell sandbox made from `image`, reaching `hosts` alone, and give
 /// back the server, the sandbox it holds and the sandbox's name. Run on the server's own thread:
 /// creating a sandbox and confirming its policy take seconds, which the declaration's startup bound

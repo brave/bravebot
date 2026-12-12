@@ -58,12 +58,14 @@ test('the request handler makes a bot home again for session.new and session.ope
 
 const GATE_ARGUMENT = '(params as { directory?: unknown } | null)?.directory'
 
-// The text of the bravebot:request handler from its opening line up to `at`. A forward in this
-// stretch would reach the bridge before the check at `at` runs, so a test that the first forward
-// after the check exists is not enough on its own: none may come before it either.
+// The text of the request handler from its first statement, the allow-list check, up to `at`. A
+// forward in this stretch would reach the bridge before the check at `at` runs, so a test that the
+// first forward after the check exists is not enough on its own: none may come before it either.
+// The start is found by that statement and not by the registration, so the channel's name is not
+// repeated here.
 function beforeGate(index, at) {
-  const opening = index.indexOf("ipcMain.handle('bravebot:request'")
-  assert.ok(opening >= 0 && opening < at, 'the gate is inside the bravebot:request handler')
+  const opening = index.indexOf("if (typeof method !== 'string' || !ALLOWED.has(method))")
+  assert.ok(opening >= 0 && opening < at, 'the gate is inside the request handler')
   return index.slice(opening, at)
 }
 

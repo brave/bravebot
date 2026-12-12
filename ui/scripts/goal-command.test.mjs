@@ -75,7 +75,7 @@ test('the composer sends a /goal line to the goal in each place it sends one, be
   const goal = readFileSync('src/renderer/use-goal.ts', 'utf8')
   const command = goal.slice(goal.indexOf('const command = '), goal.indexOf('const receive = '))
   // The answer is drawn as a row, and the line is never a prompt.
-  assert.match(command, /call<GoalAnswer>\('session\.goal', \{ session: handle, argument, \.\.\.markersOf\(staged\) \}\)/)
+  assert.match(command, /callSession\('session\.goal', \{ session: handle, argument, \.\.\.markersOf\(staged\) \}\)/)
   assert.match(command, /t\.goalNoticed\(answer\.lines\.join\('\\n'\), answerTone\(answer\)\)/)
   assert.doesNotMatch(command, /turn\.send|turn\.interject|\bsend\(/)
 })
