@@ -22,7 +22,9 @@ use bravebot_agent::confirm::{
     RunRequest, ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision,
     WriteRequest,
 };
-use bravebot_agent::report::{self, Activity, CallId, Landing, Phase, Reporter, Shown, Why};
+use bravebot_agent::report::{
+    self, Activity, CallId, Landing, Phase, Reporter, Request, Shown, Why,
+};
 use bravebot_core::ask::{Answer, AnswerMemo, Asking};
 use bravebot_core::delegate::DelegateId;
 use bravebot_core::event::Sink;
@@ -336,6 +338,13 @@ pub struct BridgeReporter {
     /// The session's mode handle and the mode the window was last told, or `None` for a reporter
     /// that does not watch one. See [`BridgeReporter::watching_mode`].
     mode: Option<(bravebot_agent::LiveMode, bravebot_agent::PermissionMode)>,
+    /// The context window BACKEND-7 holds for the model this turn is sent to, for a usage update
+    /// after each round (ACP's `usage_update`), or `None` for a reporter that does not report one.
+    /// See [`BridgeReporter::measuring_usage`].
+    window: Option<u64>,
+    /// The session's credits spent, read for a usage update's cost where the session spends them
+    /// (TURN-8). Set together with `window`.
+    spend_limit: Option<bravebot_agent::SpendLimit>,
 }
 
 impl BridgeReporter {
@@ -355,6 +364,8 @@ impl BridgeReporter {
             published: None,
             tool_calls: 0,
             mode: None,
+            window: None,
+            spend_limit: None,
         }
     }
 
@@ -396,6 +407,16 @@ impl BridgeReporter {
     /// Keep the exchange each round's request is built over in `slot`, replacing the one before.
     pub fn publishing(mut self, slot: ExchangeSlot) -> Self {
         self.published = Some(slot);
+        self
+    }
+
+    /// Send a usage update after each round (ACP's `usage_update`): the tokens now in context
+    /// against `window`, the context window BACKEND-7 holds for the model this turn is sent to,
+    /// and the credits `spend_limit` counts where the session spends them. A reporter nobody
+    /// calls this on sends none.
+    pub fn measuring_usage(mut self, window: u64, spend_limit: bravebot_agent::SpendLimit) -> Self {
+        self.window = Some(window);
+        self.spend_limit = Some(spend_limit);
         self
     }
 
@@ -500,6 +521,27 @@ impl BridgeReporter {
             json!({ "text": said.sentence, "command": said.command }),
         );
     }
+
+    /// A usage update for the round that just finished (ACP's `usage_update`): the tokens the
+    /// request left in context, the window held for the model, and the session's credits spent
+    /// where it has any. Sent only where [`Self::measuring_usage`] was called; `cost` is sent only
+    /// where the session has spent at least one credit, so a session that spends none is never
+    /// given an invented cost.
+    fn usage(&self, spent: &bravebot_agent::Spent) {
+        let Some(window) = self.window else {
+            return;
+        };
+        let mut data = json!({ "used": spent.context_tokens, "size": window });
+        if let Some(credits) = self
+            .spend_limit
+            .as_ref()
+            .map(bravebot_agent::SpendLimit::credits)
+            .filter(|credits| *credits > 0)
+        {
+            data["cost"] = json!({ "amount": credits as f64, "currency": "credits" });
+        }
+        self.say("usage", data);
+    }
 }
 
 impl Reporter for BridgeReporter {
@@ -508,6 +550,14 @@ impl Reporter for BridgeReporter {
         if let Some(reports) = &self.reports {
             crate::reports::hold(reports).spent(&spent);
         }
+    }
+
+    /// A round finished. The cumulative total is reported as [`Reporter::spent`] always is, and a
+    /// usage update follows it where this reporter was given a window to measure against
+    /// (ACP's `usage_update`, after each round).
+    fn request_spent(&mut self, _request: Request, spent: bravebot_agent::Spent) {
+        self.usage(&spent);
+        self.spent(spent);
     }
 
     /// Built only for a reporter that keeps it, since building one copies every span.
@@ -1649,3 +1699,7 @@ mod written_tests;
 #[cfg(test)]
 #[path = "mode_event_tests.rs"]
 mod mode_event_tests;
+
+#[cfg(test)]
+#[path = "usage_tests.rs"]
+mod usage_tests;

@@ -399,3 +399,37 @@ field is empty, as the emptiness check of `say()` is.
 `verified-by: bravebot_config::settings::only_a_boolean_true_under_acp_turns_the_slash_commands_on`
 `verified-by: bravebot_config::settings::a_checkout_layer_cannot_turn_the_slash_commands_on`
 `verified-by: bravebot_config::settings::a_managed_file_cannot_turn_the_slash_commands_on`
+
+<a id="ACP-14"></a>
+### ACP-14: a usage update follows each round, with no cost invented for a session that spent none
+
+After the planner's own request of each round answers, the session is sent a `usage_update`: the
+tokens its conversation now holds in context and the context window
+[BACKEND-7](backends.md#BACKEND-7) holds for the model that answered. Where the session has spent
+a credential of its own ([TURN-8](turns.md#TURN-8)), the cumulative count is sent too, as a cost
+whose amount is that count and whose currency is `credits`; a session that has spent none carries
+no `cost` field at all. Every figure is a count the driver already keeps for the model in force and
+the session's own spend, and none of them is read from a reply.
+
+**Why.** A figure invented for a session that spent nothing would read as money or credentials
+spent that never were, and the protocol's own cost field is optional for exactly that reason.
+
+`verified-by: bravebot_ui_bridge::usage_tests::a_round_sends_a_usage_update_with_the_tokens_in_context_and_the_window`
+`verified-by: bravebot_ui_bridge::usage_tests::a_reporter_given_no_window_sends_no_usage_update`
+`verified-by: bravebot_ui_bridge::usage_tests::a_usage_update_carries_no_cost_until_the_session_spends_one`
+`verified-by: bravebot_ui_bridge::usage_tests::a_usage_updates_cost_is_the_sessions_cumulative_credits_once_it_has_spent_one`
+`verified-by: bravebot_ui_bridge::acp::a_usage_event_is_sent_as_a_usage_update_with_no_invented_cost`
+`verified-by: bravebot_ui_bridge::acp::a_usage_events_cost_crosses_as_the_bridge_sent_it`
+
+<a id="ACP-15"></a>
+### ACP-15: a session info update follows the title the first time it is set, and again on a rename
+
+The session is sent a `session_info_update` naming its title the first time it is derived from
+the person's own first prompt, as [SESSION-4](sessions.md#SESSION-4) describes, and again whenever
+it is renamed. The title crosses as the record's own words, with its control characters pictured
+as any text sent over ACP is ([ACP-6](#ACP-6)). A session whose title does not change between two
+turns is told nothing a second time.
+
+`verified-by: bravebot_ui_bridge::acp::a_title_is_sent_on_first_set_and_again_on_rename`
+`verified-by: bravebot_ui_bridge::acp::a_titles_control_characters_are_pictured`
+`verified-by: bravebot_ui_bridge::bridge::the_title_is_announced_once_set_and_again_on_rename`
