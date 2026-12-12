@@ -36,8 +36,8 @@ test('the dialog offers Remove only while a limit is set', async () => {
 
 test('the control reads and sets the limit through session.limit, and reads it again when a turn ends', () => {
   const source = readFileSync('src/renderer/components/SpendLimit.tsx', 'utf8')
-  assert.match(source, /call<SessionLimit>\('session\.limit', \{ session \}\)/, 'read with no limit named')
-  assert.match(source, /call<SessionLimit>\('session\.limit', \{ session, limit \}\)/, 'set with a figure, or null to remove')
+  assert.match(source, /callSession\('session\.limit', \{ session \}\)/, 'read with no limit named')
+  assert.match(source, /callSession\('session\.limit', \{ session, limit \}\)/, 'set with a figure, or null to remove')
   assert.match(source, /\}, \[session, running, pending\]\)/, 'read again when the turn ends or a question is answered')
   const composer = readFileSync('src/renderer/components/Composer.tsx', 'utf8')
   assert.match(composer, /<SpendLimit [^>]*session=\{session\} running=\{running\} pending=\{pending\}/)

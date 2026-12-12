@@ -472,9 +472,15 @@ export interface RecapParams { session: string; model: string | null }
 export interface AsideCancelParams { session: string }
 /**
  * `session.goal`: a typed `/goal` line's argument (CMD-1, GOAL-1). Answered with `GoalAnswer`.
- * `files` are text files dropped on the line, each put back into the argument as its name (DROP-4).
+ * `files` are text files dropped on the line, each put back into the argument as its name (DROP-4),
+ * and `pictures` the markers of pictures dropped or pasted on it.
  */
-export interface GoalParams { session: string; argument: string; files?: { marker: string; name: string }[] }
+export interface GoalParams {
+  session: string
+  argument: string
+  files?: { marker: string; name: string }[]
+  pictures?: string[]
+}
 /**
  * `session.goal.continue`: the goal's next step, asked once a turn has ended and the queued prompts
  * have gone, or once a check sent the work back. Answered with `GoalContinued`.
@@ -565,12 +571,13 @@ export interface SessionLimit {
 
 /**
  * `session.variant`'s params (BACKEND-66). `model` is the composer's pick, which can differ from
- * the session's model until the next `turn.send`. Without `variant` the call only reads. `null` or
- * `"off"` drops the pick, and a name picks one the model offers.
+ * the session's model until the next `turn.send`; `null` is a composer with no pick, as it is for
+ * `session.btw`. Without `variant` the call only reads. `null` or `"off"` drops the pick, and a
+ * name picks one the model offers.
  */
 export interface SessionVariantParams {
   session: string
-  model?: string
+  model?: string | null
   variant?: string | null
 }
 
@@ -603,6 +610,22 @@ export interface SessionAgent {
   source: AgentSource | null
   offered: string[]
   fixed: boolean
+}
+
+/**
+ * The session methods whose parameters the renderer builds, each with the parameters it takes and
+ * the answer it gets. `callSession` in `renderer/rpc.ts` checks a request against this.
+ * `session.aside.cancel` is listed so its parameters are written down; the renderer has no call for it.
+ */
+export interface SessionRequests {
+  'session.btw': { params: BtwParams; answer: import('./aside').AsideStarted }
+  'session.recap': { params: RecapParams; answer: import('./aside').AsideStarted }
+  'session.aside.cancel': { params: AsideCancelParams; answer: Record<string, never> }
+  'session.goal': { params: GoalParams; answer: import('./goal').GoalAnswer }
+  'session.goal.continue': { params: GoalContinueParams; answer: import('./goal').GoalContinued }
+  'session.limit': { params: SessionLimitParams; answer: SessionLimit }
+  'session.variant': { params: SessionVariantParams; answer: SessionVariant }
+  'session.agent': { params: SessionAgentParams; answer: SessionAgent }
 }
 
 export function nextPermissionMode(mode: PermissionMode): PermissionMode {

@@ -166,7 +166,7 @@ test('a /btw goes out at once while a turn runs and lines wait, and a mid-turn /
   const turn = readFileSync('src/renderer/use-turn.ts', 'utf8')
   const body = turn.slice(turn.indexOf('const askAside = '), turn.indexOf('const planRun = '))
   // Nothing reads the queue or the running flag before asking: the bridge decides.
-  assert.doesNotMatch(body.slice(0, body.indexOf("call<AsideStarted>('session.btw'")), /\.queued|\.running/)
+  assert.doesNotMatch(body.slice(0, body.indexOf("callSession('session.btw'")), /\.queued|\.running/)
   // Only a recap the bridge refused with `turn_in_flight` is queued, marked as one, and never as a prompt.
   assert.match(body, /kind === 'recap' && error instanceof RequestFailed && error\.code === 'turn_in_flight' && !queuedAlready/)
   assert.match(body, /queued: \[\.\.\.\(old\.queued \?\? \[\]\), \{ prompt: line, attachments: \[\], staged: \[\], aside: 'recap' \}\]/)
@@ -188,8 +188,8 @@ test('a /btw sends what was staged on its line with the request, and a recap sen
   assert.match(body, /pastes: grantsOf\(staged\)\.pastes/)
   assert.match(body, /drops: staged\.flatMap\(\(item\) => item\.via === 'drop' && item\.file\.kind !== 'text' \? \[item\.file\.id\] : \[\]\)/)
   assert.match(body, /files: markersOf\(staged\.filter\(\(item\) => item\.via === 'drop' && item\.file\.kind === 'text'\)\)\.files/)
-  assert.match(body, /call<AsideStarted>\('session\.btw', \{ session: handle, question, model, \.\.\.carried \}\)/)
-  assert.match(body, /call<AsideStarted>\('session\.recap', \{ session: handle, model \}\)/)
+  assert.match(body, /callSession\('session\.btw', \{ session: handle, question, model, \.\.\.carried \}\)/)
+  assert.match(body, /callSession\('session\.recap', \{ session: handle, model \}\)/)
   // Sent items leave the composer, and a refused line goes back to it with them.
   assert.match(body, /if \(staged\.length > 0\) updateSession\(handle, \(old\) => old \? \{ \.\.\.old, staging: sent\(old\.staging\) \} : old\)/)
   assert.match(body, /if \(staged\.length > 0 && handleRef\.current === handle\) setDraft\(line\)/)

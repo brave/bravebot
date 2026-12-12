@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { SessionVariant } from '../../shared/protocol'
 import { Button, ButtonMenu, Icon } from '../nala'
 import { useFocusReturn, useMenuItemRoles } from '../hooks'
-import { call } from '../rpc'
+import { callSession } from '../rpc'
 
 /** What the trigger says: the pick, or that the model's own options are sent. */
 export function variantLabel({ variant }: SessionVariant): string {
@@ -34,7 +34,7 @@ export function VariantPicker({ session, model, running }: {
 
   useEffect(() => {
     let current = true
-    call<SessionVariant>('session.variant', { session, model })
+    callSession('session.variant', { session, model })
       .then((answer) => { if (current) { setRead(answer); setRefused(null) } })
       // A session the bridge does not hold yet (a bot's first page) has no variant to pick.
       .catch(() => { if (current) setRead(null) })
@@ -43,7 +43,7 @@ export function VariantPicker({ session, model, running }: {
 
   const pick = async (variant: string | null) => {
     try {
-      setRead(await call<SessionVariant>('session.variant', { session, model, variant }))
+      setRead(await callSession('session.variant', { session, model, variant }))
       setRefused(null)
     } catch (error) {
       setRefused(error instanceof Error ? error.message : String(error))

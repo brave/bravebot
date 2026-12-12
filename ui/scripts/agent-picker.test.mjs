@@ -99,7 +99,7 @@ test('a divider sets Default apart from the agents, and is left out where no age
 
 test('a refused pick goes to the window’s error toast, and the menu is read again', () => {
   const source = readFileSync(COMPONENT, 'utf8')
-  assert.match(source, /onRefused\(error instanceof RequestFailed \? error\.reason[^\n]*\n\s*await call<SessionAgent>\('session\.agent', \{ session \}\)/)
+  assert.match(source, /onRefused\(error instanceof RequestFailed \? error\.reason[^\n]*\n\s*await callSession\('session\.agent', \{ session \}\)/)
   const transcript = readFileSync('src/renderer/components/Transcript.tsx', 'utf8')
   assert.match(transcript, /onAgentRefused=\{agentRefused\}/)
   assert.match(transcript, /const agentRefused = useEvent\(\(reason: string\) => \{[^}]*setDismissed\(null\)\s*onProblem\(reason\)/)
@@ -138,8 +138,8 @@ test('the composer shows the control in a chat that is no bot’s, and it reads 
   const transcript = readFileSync('src/renderer/components/Transcript.tsx', 'utf8')
   assert.match(transcript, /<Composer\n[^]*?botChat=\{botChat\}/)
   const source = readFileSync(COMPONENT, 'utf8')
-  assert.match(source, /call<SessionAgent>\('session\.agent', \{ session \}\)/, 'a read names no agent')
-  assert.match(source, /call<SessionAgent>\('session\.agent', \{ session, name \}\)/, 'a pick names one, or null for Default')
+  assert.match(source, /callSession\('session\.agent', \{ session \}\)/, 'a read names no agent')
+  assert.match(source, /callSession\('session\.agent', \{ session, name \}\)/, 'a pick names one, or null for Default')
   assert.match(source, /message\.event === 'session\.agent'/, 'read again when a turn settles the agent')
   assert.match(source, /\}, \[session, askingTrust, running\]\)/)
 })
