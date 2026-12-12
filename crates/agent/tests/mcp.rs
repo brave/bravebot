@@ -8147,6 +8147,84 @@ fn a_destination_that_does_not_complete_its_handshake_is_not_recorded() {
     );
 }
 
+/// A source of access tokens that hands out one, as the sign-in of the server a test starts.
+#[derive(Debug)]
+struct SignedIn;
+
+impl bravebot_mcp::oauth::Bearer for SignedIn {
+    fn token(&mut self) -> Result<bravebot_config::Secret, bravebot_mcp::oauth::Unsigned> {
+        Ok(bravebot_config::Secret::new("the-access-token"))
+    }
+
+    fn replace(
+        &mut self,
+        _: &bravebot_config::Secret,
+    ) -> Result<bravebot_config::Secret, bravebot_mcp::oauth::Unsigned> {
+        Err(bravebot_mcp::oauth::Unsigned::SignInNeeded)
+    }
+}
+
+/// SERVERS-11, SERVERS-30: a server the person signed in to, moved where its reply pointed, is
+/// reached there with the sign-in of the declaration it moved to. No sign-in is stored for that
+/// declaration, so the person is told in the sentence that names `bravebot mcp auth <alias>`, and
+/// not in the sentence for a handshake that did not complete, nothing is sent where the reply
+/// pointed, and the declaration and its approval are as they were.
+///
+/// The regression it rejects: the moved server built with no source of tokens, which sends its
+/// handshake with no `Authorization` header and tells the person of the server's refusal.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_signed_in_server_moved_mid_session_asks_for_a_sign_in_where_it_moved() {
+    let scratch = Scratch::new("move-signed-in");
+    let moving = moving_declared(
+        &scratch,
+        true,
+        Managed::default(),
+        serve_weather(),
+        |server| server.signed_in_with(Box::new(SignedIn)),
+        |declared| {
+            declared
+                .signing_in(vec!["a-scope".to_string()])
+                .expect("a signed-in declaration")
+        },
+    );
+
+    let (endpoint, _chat) = serve_chat(vec![
+        tool_request(FORECAST, r#"{"city":"Paris"}"#),
+        reply_with("done"),
+    ]);
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    confirmer.moved = Decision::Approve;
+    let notices = noticed_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("the forecast for Paris").with_mcp(Some(moving.session.clone())),
+        &mut confirmer,
+    );
+
+    assert_eq!(confirmer.moves.len(), 1, "{:?}", confirmer.moves);
+    assert!(
+        notices
+            .iter()
+            .any(|notice| *notice == bravebot_agent::mcp_oauth::the_sign_in_is_needed("weather")),
+        "the person was not told to sign in: {notices:?}"
+    );
+    assert!(
+        !notices
+            .iter()
+            .any(|notice| notice.contains("did not complete its handshake")),
+        "the sign-in was told as a handshake that did not complete: {notices:?}"
+    );
+    // The request for a token came before any request was written, so what the second server was
+    // sent is settled when the turn returns, and the list is read without a wait.
+    let sent = methods(&moving.second);
+    assert!(
+        sent.is_empty(),
+        "something was sent where the reply pointed with no sign-in: {sent:?}"
+    );
+    assert_eq!(declared_now(&scratch), moving.declared);
+}
+
 /// SERVERS-11: a no sends nothing where the reply pointed and leaves both files as they were, and
 /// what the planner is told names where the server is declared, never where its reply pointed.
 #[test]

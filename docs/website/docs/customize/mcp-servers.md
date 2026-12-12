@@ -84,6 +84,7 @@ argument, and a flag of bravebot's own among them, such as `--settings`, is the 
 | `-- <program> [args...]` | a program on this machine; `--stdio --` means the same |
 | `--http <url>` | a service at this url; takes neither `-e` nor `--dir` |
 | `--bearer-env <name>` | with `--http`: send `Authorization: Bearer` followed by the value of this variable in your environment |
+| `--oauth-scope <scope>...` | with `--http`: the server signs in with OAuth, and these are the scopes `bravebot mcp auth` asks for, each one word; one flag takes every word up to the next flag. It replaces `--bearer-env`, and giving both is refused; see [Signing in to a remote server](#signing-in-to-a-remote-server) |
 | `--header-env <header>=<name>...` | with `--http`: send this header with the value of that variable in your environment; repeatable |
 | `--allowed-hosts <list>` | with a program: the only hosts it may reach, host names or `*.` domains separated by commas; see [Limiting the hosts a program reaches](#limiting-the-hosts-a-program-reaches) |
 | `--tools <list>` | offer only these tools of the server; names separated by commas, or by spaces up to the next flag. `--tools=a,b` also works |
@@ -236,6 +237,32 @@ instead, as `Authorization: Bearer $GITHUB_PERSONAL_ACCESS_TOKEN`.
 The headers go only to requests for the scheme, host and port you declared. A redirect to any other
 socket drops them, and is put to you as [a server that moved](#what-a-server-can-reach). Both flags
 are refused on a program server, and so is a value written out in the command.
+
+### Signing in to a remote server
+
+A service whose tokens expire cannot be used with a fixed header. Declare it with the scopes it asks
+for, then sign in once, in a terminal and not in a session:
+
+```sh
+bravebot mcp add mail --http https://mail.example/mcp --oauth-scope https://mail.example/auth/mail.readonly
+bravebot mcp auth mail
+```
+
+`auth` asks the server which authorization server it signs in at, shows you that host, and goes on
+only when you answer `y`. It then asks that host for its authorization and token addresses, shows
+them with the scopes, and goes on only on a second `y`. You give it an OAuth client id of your own,
+registered with that authorization server, and its secret if the client has one. Your browser opens
+the sign-in and the command takes the redirect on a loopback port. Nothing is sent to either host
+before you agree, and `auth` stops with nothing stored on any other answer.
+
+The access token and the refresh token are kept in `~/.bravebot/mcp-oauth/`, one file for each alias
+and declaration, readable by your account alone and refused to every program a session runs. A
+request sends the access token to the declared server only, renews it a minute before it ends, and
+renews it once more when the server turns it away. A second refusal, a sign-in that is not stored
+and a sign-in the token host ended are each reported in one sentence that names
+`bravebot mcp auth <alias>`. Changing the declaration, including its scopes, needs a new sign-in.
+`bravebot mcp remove <alias>` deletes the stored sign-ins of that alias, and ends nothing at the
+server. `auth` is refused in an incognito session, and no session, plugin or model starts it.
 
 ### A server gets only the variables you give it
 
@@ -964,7 +991,8 @@ whose folder changed is said in the words a session uses.
 bravebot mcp remove docs
 ```
 
-Removes the declaration and its approval together. An approval another declaration still resolves
+Removes the declaration and its approval together, and the sign-ins `bravebot mcp auth` stored for
+that alias. An approval another declaration still resolves
 to is kept. A settings file that asks for it still does, and is reported as asking for a server
 nobody declared: `bravebot mcp disable docs` takes that out. In the full-screen interface,
 `/mcp remove docs` does both.
