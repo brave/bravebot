@@ -13,7 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { attachHostWindow, bridge, inheritedEnv, launchArgs, launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
+import { attachHostWindow, bridge, inheritedEnv, launchArgs, launchThemed, launchWorld, makeWorld, openProject, startModelService, startProject } from './drive-world.mjs'
 
 const post = (service, body) =>
   fetch(`http://127.0.0.1:${service.address().port}/v1/chat/completions`, { method: 'POST', body: JSON.stringify(body) })
@@ -407,6 +407,103 @@ test('openProject declines the trust question when told not to trust, and approv
     ['click', question, ['role', 'button', { name: "Don't trust", exact: true }]],
     ['waitFor', question, { state: 'hidden' }],
   ])
+})
+
+// An app and a page that record into one list, in order, what a launch and a project opening ask of them.
+function themedDouble({ failAt } = {}) {
+  const calls = []
+  const step = (name, ...detail) => {
+    calls.push([name, ...detail])
+    if (failAt === name) throw new Error(`${name} failed`)
+  }
+  const target = (path) => ({
+    click: async () => step('click', ...path),
+    evaluate: async () => step('read', ...path),
+    waitFor: async (options) => step('waitFor', ...path, options),
+    locator: (selector) => target([...path, ['locator', selector]]),
+    getByRole: (role, options) => target([...path, ['role', role, options]]),
+  })
+  const page = {
+    setDefaultTimeout: (ms) => step('setDefaultTimeout', ms),
+    setViewportSize: async (size) => step('setViewportSize', size),
+    on: () => undefined,
+    emulateMedia: async (options) => step('emulateMedia', options),
+    getByRole: (role, options) => target([['role', role, options]]),
+  }
+  const app = {
+    firstWindow: async () => page,
+    evaluate: async () => step('evaluate'),
+    close: async () => calls.push(['close']),
+  }
+  return { app, page, calls }
+}
+
+const trusted = [
+  ['evaluate'],
+  ['click', ['role', 'button', { name: 'Open project', exact: true }]],
+  ['read', ['role', 'dialog', { name: 'Project trust', exact: true }]],
+  ['click', ['role', 'dialog', { name: 'Project trust', exact: true }], ['locator', '[data-test="trust-approve"]']],
+  ['waitFor', ['role', 'dialog', { name: 'Project trust', exact: true }], { state: 'hidden' }],
+]
+
+test('startProject launches in a 1200 by 800 window, sets the colour scheme, then opens the project, and returns the launch', async () => {
+  const { app, page, calls } = themedDouble()
+  const started = await startProject({ profile: 'p', env: {}, project: '/tmp/project', theme: 'dark' }, async () => app)
+  assert.equal(started.app, app)
+  assert.equal(started.page, page)
+  assert.deepEqual(started.errors, [])
+  assert.deepEqual(calls, [
+    ['setDefaultTimeout', 30000],
+    ['setViewportSize', { width: 1200, height: 800 }],
+    ['emulateMedia', { colorScheme: 'dark' }],
+    ...trusted,
+  ])
+})
+
+test('startProject takes the light scheme when no theme is given and for any theme but dark', async () => {
+  for (const theme of [undefined, 'light', 'sepia']) {
+    const { app, calls } = themedDouble()
+    await startProject({ profile: 'p', env: {}, project: '/tmp/project', theme }, async () => app)
+    assert.deepEqual(calls.find(([name]) => name === 'emulateMedia'), ['emulateMedia', { colorScheme: 'light' }], String(theme))
+  }
+})
+
+test('startProject declines trust when told not to trust', async () => {
+  const { app, calls } = themedDouble()
+  await startProject({ profile: 'p', env: {}, project: '/tmp/project', theme: 'light', trust: false }, async () => app)
+  assert.deepEqual(calls.at(-2), ['click', ['role', 'dialog', { name: 'Project trust', exact: true }], ['role', 'button', { name: "Don't trust", exact: true }]])
+})
+
+test('launchThemed sets the colour scheme and opens no project, and passes on the launch options', async () => {
+  const { app, calls } = themedDouble()
+  const started = []
+  await launchThemed({ profile: '/tmp/profile', env: { HOME: '/h' }, theme: 'dark', timeout: 15000, viewport: { width: 900, height: 700 } }, async (options) => { started.push(options); return app })
+  assert.equal(started[0].env.HOME, '/h')
+  assert.deepEqual(calls, [['setDefaultTimeout', 15000], ['setViewportSize', { width: 900, height: 700 }], ['emulateMedia', { colorScheme: 'dark' }]])
+})
+
+test('startProject closes the app and rethrows when the colour scheme cannot be set', async () => {
+  const { app, calls } = themedDouble({ failAt: 'emulateMedia' })
+  await assert.rejects(startProject({ profile: 'p', env: {}, project: '/tmp/project', theme: 'dark' }, async () => app), /emulateMedia failed/)
+  assert.deepEqual(calls.at(-1), ['close'])
+  assert.equal(calls.some(([name]) => name === 'evaluate'), false, 'no project was opened')
+})
+
+test('startProject closes the app and rethrows when the project cannot be opened', async () => {
+  const { app, calls } = themedDouble({ failAt: 'evaluate' })
+  await assert.rejects(startProject({ profile: 'p', env: {}, project: '/tmp/project', theme: 'dark' }, async () => app), /evaluate failed/)
+  assert.deepEqual(calls.at(-1), ['close'])
+})
+
+test('the drivers that start a themed project use startProject, and no driver of the six repeats the launch, colour scheme and open', () => {
+  for (const driver of ['loop-status', 'aside', 'after-command', 'goal', 'loop-command', 'manifest']) {
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), `drive-${driver}.mjs`), 'utf8')
+    assert.match(source, /startProject\(/, driver)
+    assert.doesNotMatch(source, /emulateMedia/, driver)
+  }
+  for (const driver of ['aside', 'aside-staged']) {
+    assert.match(readFileSync(join(dirname(fileURLToPath(import.meta.url)), `drive-${driver}.mjs`), 'utf8'), /launchThemed\(/, driver)
+  }
 })
 
 // A browser over the debugging port, holding `contexts` of pages. A page records its listeners and

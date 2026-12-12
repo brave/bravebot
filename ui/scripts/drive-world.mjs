@@ -12,6 +12,9 @@
 // `attachHostWindow` connects to the window a host started for the prototype drivers, over the
 // debugging port the host passed it.
 //
+// `launchThemed` and `startProject` launch in the window size and colour scheme the screenshot
+// drivers use, and the second also opens the project.
+//
 // `playwright-core` is loaded when a launch happens, so the helpers that only take a page or an
 // app can be tested without a browser driver installed.
 import { spawn } from 'node:child_process'
@@ -229,4 +232,40 @@ export async function openProject(page, app, project, { trust = true } = {}) {
   if (trust) await approveTrust(question)
   else await question.getByRole('button', { name: "Don't trust", exact: true }).click()
   await question.waitFor({ state: 'hidden' })
+}
+
+const THEMED_VIEWPORT = { width: 1200, height: 800 }
+
+/**
+ * `launchWorld` in a 1200 by 800 window (or `viewport`) that prefers the `theme` colour scheme, `dark`
+ * or otherwise light, for the screenshots a driver takes in the theme it was asked for. A driver that
+ * has to do something between the launch and opening a project, or that starts the app again on the
+ * same profile, takes this and calls `openProject` itself. The app is closed again if the colour
+ * scheme cannot be set.
+ */
+export async function launchThemed({ theme, viewport = THEMED_VIEWPORT, ...launch }, start) {
+  const launched = await launchWorld({ ...launch, viewport }, start)
+  try {
+    await launched.page.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' })
+  } catch (error) {
+    await launched.app.close().catch(() => undefined)
+    throw error
+  }
+  return launched
+}
+
+/**
+ * `launchThemed` and then `openProject` for `project`, answering its trust question as `trust` says.
+ * Returns what `launchWorld` does. The app is closed again if either step fails, since the caller
+ * is given no app to close.
+ */
+export async function startProject({ project, trust, ...launch }, start) {
+  const launched = await launchThemed(launch, start)
+  try {
+    await openProject(launched.page, launched.app, project, { trust })
+  } catch (error) {
+    await launched.app.close().catch(() => undefined)
+    throw error
+  }
+  return launched
 }

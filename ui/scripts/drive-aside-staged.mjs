@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
+import { launchThemed, makeWorld, openProject, startModelService } from './drive-world.mjs'
 import { COMPOSER_NAME, SHOTS_DIR, copyImage, dragFiles, heldTurns, menuPaste, picture, untilIn } from './drive-support.mjs'
 
 const theme = process.argv.includes('--theme') ? process.argv[process.argv.indexOf('--theme') + 1] : 'light'
@@ -33,9 +33,8 @@ const output = process.env.BRAVEBOT_DRIVE_OUTPUT ?? SHOTS_DIR
 mkdirSync(output, { recursive: true })
 let app, page, errors
 try {
-  ;({ app, page, errors } = await launchWorld({ profile, env, viewport: { width: 1200, height: 800 } }))
+  ;({ app, page, errors } = await launchThemed({ profile, env, theme }))
   await app.evaluate(async ({ clipboard }) => { globalThis.keptClipboard = await clipboard.read().catch(() => []) })
-  await page.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' })
 
   const dropped = join(desktop, 'shot.png')
   const orange = await picture(app, 48, [0xd0, 0x60, 0x20, 0xff])

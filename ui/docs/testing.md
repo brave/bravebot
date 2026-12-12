@@ -411,6 +411,12 @@ bridge before the app starts takes `bridge(world.env)` from the same file. `driv
 `drive-prototype-phones` do not launch the app: the host does, and each attaches to its window over
 the debugging port with `attachHostWindow` from the same file.
 
+The screenshot drivers that take `--theme` (`drive-aside`, `drive-aside-staged`, `drive-after-command`, `drive-goal`,
+`drive-loop-command`, `drive-loop-status` and `drive-manifest`) launch in a 1200 by 800 window with the colour scheme
+the flag names. `startProject` from `scripts/drive-world.mjs` does that launch and opens the project, and `launchThemed` does
+the launch alone, for a driver that has to do something before it opens the project or that starts the app again on its
+profile. Both close the app if a step after the launch fails.
+
 `drive-agents`, `drive-answer-note`, `drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
 `drive-session-list`, `drive-shown`, `drive-turn-details`, `drive-unconfined-run`,
 `drive-ux-acceptance`, `drive-visual` and `drive-window-lifecycle` replace the bridge and launch

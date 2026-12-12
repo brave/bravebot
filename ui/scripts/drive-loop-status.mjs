@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
+import { makeWorld, startModelService, startProject } from './drive-world.mjs'
 import { COMPOSER_NAME, SHOTS_DIR, untilIn } from './drive-support.mjs'
 
 const theme = process.argv.includes('--theme') ? process.argv[process.argv.indexOf('--theme') + 1] : 'light'
@@ -21,9 +21,7 @@ const output = process.env.BRAVEBOT_DRIVE_OUTPUT ?? SHOTS_DIR
 mkdirSync(output, { recursive: true })
 let app, page, errors
 try {
-  ;({ app, page, errors } = await launchWorld({ profile, env, viewport: { width: 1200, height: 800 } }))
-  await page.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' })
-  await openProject(page, app, project)
+  ;({ app, page, errors } = await startProject({ profile, env, project, theme }))
 
   const composer = page.getByRole('textbox', { name: COMPOSER_NAME })
   const stop = page.locator('.composer .stop')
