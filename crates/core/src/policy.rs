@@ -324,13 +324,17 @@ pub open spec fn spec_granted<'sink, S: Sink>(
 pub uninterp spec fn spec_slot_name(slot: SlotId) -> Seq<char>;
 }
 
-// What a contract may say about a policy: the integrity of the context the planner writes from,
-// which is the integrity of what it writes. `Policy` is opaque to Verus, so this is uninterpreted:
-// `Policy::context_integrity` is assumed to return it, and `Policy::absorb` to meet it, each by
-// handing the call to its `Context`, whose functions Verus proves.
+// What a contract may say about a policy: the integrity and confidentiality of the context the
+// planner writes from, which is the label of what it writes. `Policy` is opaque to Verus, so both
+// are uninterpreted: `Policy::context_integrity` is assumed to return integrity, `Policy::absorb`
+// to meet integrity, and `Policy::hold` to join confidentiality, each by handing the call to its
+// `Context`, whose functions Verus proves.
 #[cfg(verus_keep_ghost)]
 verus! {
 pub uninterp spec fn spec_context<'sink, S: Sink>(policy: Policy<'sink, S>) -> Integrity;
+pub uninterp spec fn spec_confidentiality<'sink, S: Sink>(
+    policy: Policy<'sink, S>,
+) -> Confidentiality;
 }
 
 // What the settings file's rules say about each action a gate refuses on a `deny` rule.
@@ -1997,6 +2001,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             spec_context(*final(self)) == spec_context(*old(self)),
+            spec_confidentiality(*final(self)) == spec_confidentiality(*old(self)),
     ))]
     fn deny(&mut self, gate: &'static str, principle: Principle, message: String) -> Denial {
         self.refusals.push(format!("{gate}: {message}"));
@@ -2013,6 +2018,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures
             spec_context(*final(self)) == spec_context(*old(self)),
+            spec_confidentiality(*final(self)) == spec_confidentiality(*old(self)),
     ))]
     fn allow(&mut self, gate: &'static str, detail: String) {
         self.sink.emit(Event::GatePassed { gate, detail });
@@ -4167,6 +4173,15 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     ///
     /// One way: [`Confidentiality::join`] cannot lower it, so nothing shown later makes a
     /// context public again.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures
+            spec_context(*final(self)) == spec_context(*old(self)),
+            spec_confidentiality(*final(self)) == crate::spec::join(
+                spec_confidentiality(*old(self)),
+                shown,
+            ),
+    ))]
     fn hold(&mut self, shown: Confidentiality, how: &str) {
         if self.context.hold(shown) {
             self.allow(
@@ -4192,6 +4207,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures
             spec_context(*final(self)) == crate::spec::meet(spec_context(*old(self)), observed),
+            spec_confidentiality(*final(self)) == spec_confidentiality(*old(self)),
     ))]
     fn absorb(&mut self, observed: Integrity) {
         if self.context.absorb(observed) {
@@ -5095,6 +5111,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             r is Ok <==> label.integrity == Integrity::Trusted,
+            spec_context(*final(self)) == spec_context(*old(self)),
+            spec_confidentiality(*final(self)) == spec_confidentiality(*old(self)),
     ))]
     fn refuse_untrusted(&mut self, gate: &'static str, what: &str, label: Label) -> Gated<()> {
         if label.is_trusted() {
@@ -6277,6 +6295,53 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 "call {call} to the advisor {model}: a question of {question} character(s), \
                  costing {cost} tokens"
             ),
+        );
+    }
+
+    /// Release trusted workspace content (such as a target diff or `REVIEW.md`) to be sent in a
+    /// peer-review request to a reviewer model.
+    ///
+    /// Refuses untrusted content before releasing a byte, records the release with the content's
+    /// label and none of its words, and absorbs the content's integrity and confidentiality into
+    /// the policy's context so that [`Policy::adopt_model_output`] labels the reviewer's reply
+    /// `(T,priv)` whenever it read private workspace content.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok <==> crate::value::spec_label_of(&content).integrity == Integrity::Trusted,
+            r is Ok ==> spec_context(*final(self)) == crate::spec::meet(
+                spec_context(*old(self)),
+                crate::value::spec_label_of(&content).integrity,
+            ),
+            r is Ok ==> spec_confidentiality(*final(self)) == crate::spec::join(
+                spec_confidentiality(*old(self)),
+                crate::value::spec_label_of(&content).confidentiality,
+            ),
+            r is Ok ==> r->Ok_0 == crate::value::spec_value_of(&content),
+    ))]
+    pub fn before_peer_review(&mut self, what: &str, content: Labelled<String>) -> Gated<String> {
+        let label = content.label();
+        self.refuse_untrusted("peer_review", what, label)?;
+        self.absorb(label.integrity);
+        let why = format!("peer_review: {what} released to the reviewer model at {label}");
+        self.hold(label.confidentiality, why.as_str());
+        self.allow(
+            "peer_review",
+            format!("{what}, {label}, released to be sent to the peer reviewer model"),
+        );
+        let proof =
+            Declassification::authorise("trusted content released to a peer reviewer model");
+        Ok(content.declassify(&proof))
+    }
+
+    /// Record one peer-review round: which reviewer model answered, which round it was, and what
+    /// it cost.
+    ///
+    /// `model` is the resolved reviewer model requested, `round` counts rounds from one, and no
+    /// word of the review or the diff enters the trail.
+    pub fn record_peer_review(&mut self, model: &str, round: usize, cost: u64) {
+        self.allow(
+            "peer_review",
+            format!("round {round} by reviewer {model}: costing {cost} tokens"),
         );
     }
 
@@ -12287,6 +12352,77 @@ mod tests {
                     if detail.contains("call 2")
                         && detail.contains("advisor-model")
                         && detail.contains("230 tokens")
+            )),
+            "{:?}",
+            sink.events()
+        );
+    }
+
+    /// A peer-review round is a request to a reviewer model, so it is in the trail with its model,
+    /// round number and token cost.
+    #[test]
+    fn a_peer_review_round_is_recorded_with_its_model_and_cost() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        policy.record_peer_review("reviewer-model", 2, 410);
+        drop(policy);
+        assert!(
+            sink.events().iter().any(|e| matches!(
+                e,
+                Event::GatePassed { gate: "peer_review", detail }
+                    if detail.contains("round 2")
+                        && detail.contains("reviewer-model")
+                        && detail.contains("410 tokens")
+            )),
+            "{:?}",
+            sink.events()
+        );
+    }
+
+    /// Untrusted diff or rule content is never released to a peer reviewer model.
+    #[test]
+    fn before_peer_review_refuses_untrusted_content() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let untrusted = Labelled::new("untrusted diff".to_string(), Label::untrusted_private());
+        let Err(denial) = policy.before_peer_review("repository diff", untrusted) else {
+            unreachable!("untrusted content must be refused");
+        };
+        assert_eq!(denial.principle, Principle::IntegrityGate);
+    }
+
+    /// Releasing private trusted content to a peer reviewer raises the policy context's
+    /// confidentiality to private so the reviewer's reply is adopted as `(T,priv)`.
+    #[test]
+    fn before_peer_review_absorbs_confidentiality_so_model_output_is_private() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        assert_eq!(policy.context_label(), Label::trusted_public());
+
+        let diff = Labelled::new(
+            "secret workspace diff".to_string(),
+            Label::trusted_private(),
+        );
+        assert_eq!(
+            policy.before_peer_review("repository diff", diff),
+            Ok("secret workspace diff".to_string())
+        );
+        assert_eq!(policy.context_label(), Label::trusted_private());
+
+        let transport_reply = Labelled::new("PASS\nClean.".to_string(), Label::untrusted_public());
+        let Ok(adopted) = policy.adopt_model_output("peer_review", transport_reply) else {
+            unreachable!("transport reply should be adopted");
+        };
+        assert_eq!(adopted.label(), Label::trusted_private());
+        drop(policy);
+
+        assert!(
+            sink.events().iter().any(|e| matches!(
+                e,
+                Event::GatePassed { gate: "peer_review", detail }
+                    if detail.contains("repository diff")
+                        && detail.contains("(T,priv)")
+                        && !detail.contains("secret workspace diff")
             )),
             "{:?}",
             sink.events()

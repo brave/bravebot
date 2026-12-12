@@ -417,8 +417,8 @@ A command typed while a turn is in flight is one of two kinds, and a column of t
 
 | Kind | Commands | Enter mid-turn |
 |---|---|---|
-| touches nothing the turn holds | `/cost`; `/context`; `/lsp`; `/open`; `/limit` in every form; `/status`; `/copy`; `/export`; `/rename`, `/issue` and `/pr`; `/issues` and `/prs`; `/note`; `/forget-trust`; `/sandbox` in every form; `/model` and `/model session`, `/theme`, `/effort` and `/effort session`, and `/variant` in every form; `/config`; `/language` in every form; `/crash-reports` in every form; `/advisor`, `/image-model` and `/style` in every form; `/watch` in every form but the one that arms a watch on a path ([FSWATCH-13](file-watches.md#FSWATCH-13)); `/jobs` in every form; `/outputs`; `/sessions`; `/panel`; `/sidebar`; `/diff`; `/todos`; `/caffeinate`; `/redraw`; `/thinking`; `/request`; `/changelog`; `/btw <question>`, which asks over the exchange the turn last sent and holds nothing the turn holds; `/loop` and `/goal` in every form but the one that starts a loop or sets a goal; `/schedule` alone and `/schedule list`, `pending` and `history`; `/mcp` alone and `/mcp list` | carried out as it is typed |
-| everything else | every other command, `/loop <interval> <prompt>`, `/goal <condition>`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
+| touches nothing the turn holds | `/cost`; `/context`; `/lsp`; `/open`; `/limit` in every form; `/status`; `/copy`; `/export`; `/rename`, `/issue` and `/pr`; `/issues` and `/prs`; `/note`; `/forget-trust`; `/sandbox` in every form; `/model` and `/model session`, `/theme`, `/effort` and `/effort session`, and `/variant` in every form; `/config`; `/language` in every form; `/crash-reports` in every form; `/advisor`, `/image-model` and `/style` in every form; `/watch` in every form but the one that arms a watch on a path ([FSWATCH-13](file-watches.md#FSWATCH-13)); `/jobs` in every form; `/outputs`; `/sessions`; `/panel`; `/sidebar`; `/diff`; `/todos`; `/caffeinate`; `/redraw`; `/thinking`; `/request`; `/changelog`; `/btw <question>`, which asks over the exchange the turn last sent and holds nothing the turn holds; `/loop` and `/goal` in every form but the one that starts a loop or sets a goal; `/peer-review` alone and `/peer-review stop`, which read or end a standing peer review loop; `/schedule` alone and `/schedule list`, `pending` and `history`; `/mcp` alone and `/mcp list` | carried out as it is typed |
+| everything else | every other command, `/loop <interval> <prompt>`, `/goal <condition>`, every other form of `/peer-review`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
 
 A command that reads or ends something, or that changes only how the screen is drawn, what the
 box edits in or what a later start reads (`/theme`, `/config`, `/language` and `/crash-reports`), goes ahead of every line already waiting, and a line behind
@@ -1685,7 +1685,7 @@ refusal for an unknown word in step.
 `verified-by: bravebot_tui::app::tests::commands_effort::tab_leaves_a_line_alone_while_the_caret_is_not_at_its_end`
 
 <a id="CMD-22"></a>
-### CMD-22: `/sandbox`, `/limit`, `/review`, `/reach`, `/mcp` and `/schedule` spell out what they take after the word
+### CMD-22: `/sandbox`, `/limit`, `/review`, `/peer-review`, `/reach`, `/mcp` and `/schedule` spell out what they take after the word
 
 Once `/sandbox ` is typed, the box draws the four modes it takes, `strict`, `read-only`,
 `workspace-write` and `off`, after the caret in place of `[<mode>]`. `/sandbox standard` is read
@@ -1696,7 +1696,8 @@ the end of the line, finishes it by the rule CMD-21 gives for `/effort`, so `/sa
 
 `/limit` draws `[<n>[k|m] | <n> credits | off]`, the figures it takes, and not the words `tokens`
 and `credits` as choices. `/review` draws `[staged | since <ref> | commit <ref> | pr <n>] [focus]`,
-the targets its parser reads. `/reach` draws the credential scopes, the `write` and `always`
+the targets its parser reads. `/peer-review` draws `[[model=<name>] [rounds=<n>] [staged | since <ref> | commit <ref>] [focus] | stop]`,
+the flags, targets, and stop word its parser reads. `/reach` draws the credential scopes, the `write` and `always`
 words, `remove <n>` and `keys`. `/mcp` draws `[list | reconnect | disable | remove]`, the
 constants its parser reads, where the table and the list keep `[action]`. In each, the words are
 the ones the parser compares against, taken

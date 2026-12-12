@@ -8996,6 +8996,7 @@ fn schedule_next<S: Sink>(
         | Scheduling::TheirInterval
         | Scheduling::UnderALoop
         | Scheduling::UnderAGoal
+        | Scheduling::UnderAPeerReview
         | Scheduling::UnderAWatch
         | Scheduling::NoLaterLook => format!(
             "scheduled: this loop runs again in {held} seconds, sending the user's own prompt \
@@ -9048,12 +9049,19 @@ fn watch_file<S: Sink>(
                  and ask again.",
             );
         }
-        Arming::UnderAGoal => {
-            return Produced::problem(
-                "refused: this session is working towards a goal, and a fire would spend rounds \
-                 the user set aside for the work. Answer from a read now, and say that a standing \
-                 watch needs the goal cleared first.",
-            );
+        Arming::UnderAGoal | Arming::UnderAPeerReview => {
+            return Produced::problem(match arming {
+                Arming::UnderAGoal => {
+                    "refused: this session is working towards a goal, and a fire would spend \
+                     rounds the user set aside for the work. Answer from a read now, and say that \
+                     a standing watch needs the goal cleared first."
+                }
+                _ => {
+                    "refused: this session is running a peer review, and a fire would spend \
+                     rounds the user set aside for the review. Answer from a read now, and say \
+                     that a standing watch needs the peer review stopped first."
+                }
+            });
         }
         Arming::Full => {
             return Produced::problem(

@@ -241,6 +241,7 @@ fn status_report(
         watches: session.watches(),
         jobs: session.jobs().collect(),
         goal: session.goal(),
+        peer_review: session.peer_review(),
         remembered: record
             .as_ref()
             .map(|(store, lines)| crate::status::Remembered {
@@ -817,6 +818,44 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
             Some(asked) => Action::Submit(session.start_review(&asked, names)),
             None => {
                 session.note(t!(review_usage));
+                Action::Redraw
+            }
+        };
+    }
+    // Bare `/peer-review` reports status while a review is active or a turn is running and starts
+    // one only when idle, so typing the command mid-turn inspects progress without starting a
+    // second loop (PEERREV-1).
+    if let Some(argument) = argument_to(line, PEER_REVIEW_COMMAND) {
+        use bravebot_agent::peer_review::{Asked, LoopAsked, ParseError, ROUNDS_MAX};
+        return match bravebot_agent::peer_review::parse(argument) {
+            Ok(Asked::Stop) => {
+                if !session.stop_peer_review() {
+                    session.note(t!(peer_review_none));
+                }
+                Action::Redraw
+            }
+            Ok(Asked::Bare) => {
+                if session.peer_review().is_some() || session.status != crate::state::Status::Idle {
+                    session.report_peer_review();
+                    Action::Redraw
+                } else {
+                    Action::StartPeerReview(LoopAsked::default_uncommitted())
+                }
+            }
+            Ok(Asked::Start(asked)) => {
+                if session.peer_review().is_some() {
+                    session.note(t!(peer_review_already_running));
+                    Action::Redraw
+                } else {
+                    Action::StartPeerReview(asked)
+                }
+            }
+            Err(ParseError::PullRequestUnsupported) => {
+                session.note(t!(peer_review_pr_unsupported));
+                Action::Redraw
+            }
+            Err(_) => {
+                session.note(t!(peer_review_command_usage, max = ROUNDS_MAX));
                 Action::Redraw
             }
         };
@@ -3326,6 +3365,9 @@ fn event_loop(
             }
             Action::Recap => held.recap(terminal, config)?,
             Action::CommitMessage(asked) => held.commit_message(terminal, config, &asked)?,
+            Action::StartPeerReview(asked) => {
+                suggesting = held.start_peer_review(terminal, config, &asked)?;
+            }
             Action::Manifest(task, pasted, attached) => {
                 // Sized against the window of the model that answers it, as a turn is.
                 adopt_the_awaited_budget(held.session, config, Some(BUDGET_WAIT));

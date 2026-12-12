@@ -162,7 +162,7 @@ fn a_file_named_from_the_home_directory_is_armed_on_the_path_it_stands_for() {
 }
 
 /// A session does one thing at a time that happens without anybody typing, and the
-/// planner is told which of the three reasons it is so that it can say so.
+/// planner is told which of the four reasons it is so that it can say so.
 #[test]
 fn a_session_already_doing_something_untyped_refuses_and_says_which() {
     let scratch = Scratch::new("busy");
@@ -172,6 +172,7 @@ fn a_session_already_doing_something_untyped_refuses_and_says_which() {
     for (arming, expected) in [
         (Arming::UnderALoop, "a loop is running"),
         (Arming::UnderAGoal, "working towards a goal"),
+        (Arming::UnderAPeerReview, "running a peer review"),
         (Arming::Full, "as many watches as it keeps"),
     ] {
         let mut count = 0;

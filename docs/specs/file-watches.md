@@ -36,8 +36,9 @@ The comparison a watch is built on is the change token a read hands back, which 
 [tools/read-file.md](tools/read-file.md): a file's size and modification time, compared between two
 looks. This document does not change it. Which paths may be read at all is
 [trust-map.md](trust-map.md). What a repeating prompt is, and what ends one, is
-[loop.md](loop.md), and one condition judged after every turn is [goal.md](goal.md). A watch is
-neither, and a session holds one of the three at a time ([FSWATCH-6](#FSWATCH-6)).
+[loop.md](loop.md), one condition judged after every turn is [goal.md](goal.md), and an automated
+multi-round review loop is [peer-review.md](peer-review.md). A watch is none of those, and a
+session holds one of the four at a time ([FSWATCH-6](#FSWATCH-6)).
 
 The tool a turn arms a watch with is [tools/watch-file.md](tools/watch-file.md): one tool with one
 field, a path. What this document fixes is what the driver owes whoever calls it.
@@ -219,24 +220,26 @@ queue of held fires would be several turns all reporting the same sentence.
 `verified-by: bravebot_tui::app::tests::loops_and_goals::a_fire_whose_turn_failed_stops_being_the_turn_in_flight`
 
 <a id="FSWATCH-6"></a>
-### FSWATCH-6: a watch, a loop and a goal are never live together, and a watch asked for under one is refused
+### FSWATCH-6: a watch, a loop, a goal, and a peer review are never live together, and a watch asked for under one is refused
 
-A session does one of the three at a time. A turn that would arm a watch while a loop is running or
-a goal is set arms nothing and says why, and a person who starts a loop or sets a goal while
-watches are live is told that they have ended. Several watches may be live together, up to the
-count in [FSWATCH-8](#FSWATCH-8): the rule is about kinds, not about watches.
+A session does one of the four at a time. A turn that would arm a watch while a loop is running, a
+goal is set, or a peer review is running arms nothing and says why, and a person who starts a loop,
+sets a goal, or starts a peer review while watches are live is told that they have ended. Several
+watches may be live together, up to the count in [FSWATCH-8](#FSWATCH-8): the rule is about kinds,
+not about watches.
 
-**Why.** All three make a session work without anybody typing, and the reason a loop and a goal
-already exclude each other is that each spoils the other's meaning. A goal is judged after every
-turn and has a fixed number of rounds, so fires would spend a budget the person set aside for the
-work, and the condition would be judged against a turn that was reporting a file rather than doing
-anything towards it. A loop is no better served: its interval is what the person asked for, and a
-watch firing between ticks makes the interval a floor rather than a pace.
+**Why.** All four make a session work without anybody typing, and the reason a loop, a goal, and a
+peer review already exclude each other is that each spoils the other's meaning. A goal or peer
+review is judged after every turn and has a fixed number of rounds, so fires would spend a budget
+the person set aside for the work or review, and the condition or diff would be checked against a
+turn that was reporting a file rather than advancing it. A loop is no better served: its interval is
+what the person asked for, and a watch firing between ticks makes the interval a floor rather than
+a pace.
 
-**Why a turn is refused where a person is not.** A person typing `/loop` or setting a goal is
-present and means it, so their second request stands and the watches end saying so. A watch is
-asked for by a turn, and a turn that silently took somebody's goal off would be ending work they
-are waiting on in order to watch a file.
+**Why a turn is refused where a person is not.** A person typing `/loop`, setting a goal, or
+starting `/peer-review` is present and means it, so their second request stands and the watches end
+saying so. A watch is asked for by a turn, and a turn that silently took somebody's goal or peer
+review off would be ending work they are waiting on in order to watch a file.
 
 `verified-by: bravebot_tui::state::tests::a_watch_asked_for_under_a_loop_or_a_goal_is_refused_and_says_why`
 `verified-by: bravebot_tui::state::tests::a_person_starting_a_loop_or_a_goal_is_told_the_watches_have_ended`
@@ -354,7 +357,7 @@ saved a file sees the fire as a consequence of saving it.
 | the person ends one | `/watch stop <n>`, naming the number the report gives it, which leaves the others |
 | the person interrupts | Ctrl-C with nothing nearer to stop, which ends every live watch |
 | a fire's turn is stopped | the watch that fired ends with the turn it started, and the others stand |
-| the person asks for a loop or a goal | every live watch ends, since a session does one of the three at a time |
+| the person asks for a loop, a goal, or a peer review | every live watch ends, since a session does one of the four at a time |
 | the path stops being readable | the answer that armed it no longer holds |
 | the session moves on | `/clear`, and leaving |
 | age | 7 days after it was armed |
@@ -474,18 +477,20 @@ path is or another way the working directory resolves to the same file (`./notes
 `notes.md`, or a link to it). A ninth watch is refused as a turn's is
 ([FSWATCH-8](#FSWATCH-8)).
 
-Under a loop or a goal it arms nothing, and the refusal says how to end the loop (`/loop stop`) or
-the goal (`/goal clear`). Typed while a turn is running, the line arms nothing then: it waits
+Under a loop, a goal, or a peer review it arms nothing, and the refusal says how to end the loop
+(`/loop stop`), the goal (`/goal clear`), or the peer review (`/peer-review stop`). Typed while a
+turn is running, the line arms nothing then: it waits
 in the queue ([CMD-8](commands.md#CMD-8)) and arms the watch once the turn ends, so the person
 does not type it again; listing and stopping are carried out at once. The report shows the watch as armed by you
 ([FSWATCH-10](#FSWATCH-10)), and it fires, coalesces, ages and ends like any other. Its fire's
 prompt is the same sentence a turn's watch fires with ([FSWATCH-4](#FSWATCH-4)): the path in it is
 one the person typed, so it is not untrusted bytes either, and it cannot have changed since.
 
-**Why the person is refused under a loop or a goal.** A person starting a loop or a goal ends the
-watches because the second request stands ([FSWATCH-6](#FSWATCH-6)). Applied here that would end
-the person's own loop or goal to arm a watch, which is a larger consequence than typing a path
-suggests. Refusing and naming the command that clears it leaves the choice with them.
+**Why the person is refused under a loop, a goal, or a peer review.** A person starting a loop, a
+goal, or a peer review ends the watches because the second request stands
+([FSWATCH-6](#FSWATCH-6)). Applied here that would end the person's own loop, goal, or peer review
+to arm a watch, which is a larger consequence than typing a path suggests. Refusing and naming the
+command that clears it leaves the choice with them.
 
 **Why nothing is armed while a turn runs.** The first look may need the trust map, which a running
 turn holds ([FSWATCH-7](#FSWATCH-7)). The terminal already holds the line, so it keeps it until the

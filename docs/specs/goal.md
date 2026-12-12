@@ -274,7 +274,7 @@ work is finished, and an interrupted turn says only that the person did not want
 goal stays set, and what is judged is the next turn there is something to judge.
 
 Ctrl-C therefore means one thing at a time: a mode open over the session, then the half-written
-line, then the turn in flight, then the goal, then leaving. Each is nearer than the next. A person
+line, then the turn in flight, then the goal or standing peer review ([peer-review.md](peer-review.md)), then leaving. Each is nearer than the next. A person
 watching a goal go somewhere wrong stops that turn and says something else, which is the only way to
 steer work that keeps going, and a key that took the condition off along with the turn would leave
 them retyping it every time. The press that ends the goal is the one made with nothing running.

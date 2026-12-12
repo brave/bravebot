@@ -76,6 +76,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [loop.md](loop.md) | `LOOP` | 18 | sending a prompt again and again until somebody stops it, or once after a delay |
 | [triggers.md](triggers.md) | `TRIGGER` | 11 | `bravebot trigger`: a prompt registered under a name and an event, the loopback listener that starts it for a signed delivery, and what it is given and allowed |
 | [goal.md](goal.md) | `GOAL` | 20 | one condition a person set, judged after every turn, until it holds |
+| [peer-review.md](peer-review.md) | `PEERREV` | 10 | an automated multi-round peer review loop with a separate reviewer model, read-only and taint-gated, over a forked exchange and trusted diff |
 | [open-loops.md](open-loops.md) | `OPEN` | 7 | proposed, nothing built: the unfinished business a session leaves, found by fixed rules, shown when it changes, and told to the planner |
 | [file-watches.md](file-watches.md) | `FSWATCH` | 13 | a standing watch on one path, firing with no turn running to notice it |
 | [sessions.md](sessions.md) | `SESSION` | 41 | what is kept between runs: the record of a session, the questions asked beside it, and the prompts a person typed |

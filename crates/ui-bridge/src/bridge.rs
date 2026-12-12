@@ -6255,6 +6255,7 @@ fn later_look_of(
         the_persons: typed_by_the_person,
         sent_again_after_a_wait,
         loop_live,
+        peer_review_live: false,
         goal: held,
         watch_live: watches.lock().map_or(true, |live| !live.is_empty()),
     })

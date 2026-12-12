@@ -793,6 +793,54 @@ pub fn goal<S: Sink>(
     done
 }
 
+/// Run one read-only peer-review round against the forked exchange and workspace, outside any turn.
+///
+/// The conversation is never mutated: [`crate::peer_review::Check`] carries a forked copy and the
+/// conversation's integrity. The policy grants [`Capability::FileRead`] (so target diffs and
+/// `REVIEW.md` are read through the trust map) and [`Capability::WebFetch`] (for the model call),
+/// and never writes or executes commands. An untrusted conversation exchange produces
+/// [`crate::peer_review::Verdict::Quarantined`] and an untrusted target diff produces
+/// [`crate::peer_review::Verdict::UntrustedDiff`], both without sending a reviewer request, so the
+/// driver never reads or branches on untrusted bytes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "peer_review takes the same model-call and workspace collaborators as commit_message, plus the forked review check"
+)]
+pub fn peer_review<S: Sink>(
+    config: &Config,
+    egress: &Egress,
+    session: &crate::chatgpt::AccountSession,
+    workspace: &Workspace,
+    check: crate::peer_review::Check,
+    session_model: Option<&str>,
+    sink: &mut S,
+    trust: TrustStore,
+    cancel: &Cancel,
+) -> Result<crate::peer_review::Reviewed, crate::peer_review::PeerReviewError> {
+    let resolved = check.resolved_model(config, egress, session_model)?;
+
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "peer review the session's changes");
+
+    let capabilities = CapabilitySet::from_iter([Capability::FileRead, Capability::WebFetch]);
+    let mut policy = Policy::begin(routing, ReleasePlan::new(), capabilities, sink)?
+        .with_trust(trust)
+        .with_root(workspace.root())
+        .with_scratch(workspace.scratch())
+        .with_backslash_separates(crate::workspace::BACKSLASH_SEPARATES)
+        .resuming(check.context());
+
+    let mut subscription = discover_subscription(config, egress, Some(&resolved));
+    let mut chat = crate::processor::Chat::new(config, egress, session)
+        .spending(subscription.as_mut())
+        .on(session_model)
+        .stoppable_by(cancel);
+
+    let done = crate::peer_review::assess(&mut policy, &mut chat, workspace, &resolved, check);
+    policy.finish();
+    done
+}
+
 /// Draft a commit message from a diff, outside any turn.
 ///
 /// What `/commit-message` runs. No conversation reaches here, so nothing the draft is made from or
@@ -6089,6 +6137,10 @@ mod tests {
         for (later_look, scheduling) in [
             (LaterLook::UnderALoop, tools::Scheduling::UnderALoop),
             (LaterLook::UnderAGoal, tools::Scheduling::UnderAGoal),
+            (
+                LaterLook::UnderAPeerReview,
+                tools::Scheduling::UnderAPeerReview,
+            ),
             (LaterLook::UnderAWatch, tools::Scheduling::UnderAWatch),
         ] {
             let under = Task::new("x").later_look(later_look);

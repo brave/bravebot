@@ -59685,6 +59685,1004 @@ fn a_check_over_an_exchange_that_met_something_untrusted_comes_back_quarantined(
     assert_eq!(assessed.verdict, bravebot_agent::goal::Verdict::Quarantined);
 }
 
+/// Create a real git repository in a temp directory with an initial commit on `main`, and return
+/// the directory, workspace, and a trust store trusting the whole repo.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn init_trusted_repo() -> (
+    tempfile::TempDir,
+    bravebot_agent::Workspace,
+    bravebot_core::trust::TrustStore,
+) {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    run_test_git(dir.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 1 }\n").expect("write");
+    run_test_git(dir.path(), &["add", "lib.rs"]);
+    run_test_git(dir.path(), &["commit", "-q", "-m", "initial"]);
+    let workspace = bravebot_agent::Workspace::new(dir.path()).expect("workspace");
+    let mut trust = bravebot_core::trust::TrustStore::new(dir.path());
+    trust.trust(".");
+    (dir, workspace, trust)
+}
+
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_test_git(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .status()
+        .expect("git ran");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+/// PEERREV-3, PEERREV-4, PEERREV-7: a peer-review round runs as one read-only, no-tools request
+/// on the chosen reviewer model, attaches unstaged and untracked working-tree hunks through
+/// `Policy::before_peer_review`, labels the reply `(T,priv)`, leaves the conversation untouched,
+/// and records the release and round in the trail.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_check_reaches_the_reviewer_model_with_no_tools_and_records_the_trail() {
+    let (dir, workspace, trust) = init_trusted_repo();
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 2 }\n").expect("unstaged edit");
+    std::fs::write(
+        dir.path().join("added.rs"),
+        "pub fn added() -> bool { true }\n",
+    )
+    .expect("untracked file");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with(
+        "CHANGES\n1. blocker src/parser.rs:12 missing EOF check",
+    )]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let conversation = an_exchange_to_ask_beside();
+    let before = conversation.len();
+
+    let reviewed = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Uncommitted,
+            Some("bounds checking".to_string()),
+            1,
+            3,
+            Some("reviewer-model".to_string()),
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("peer review must not be refused");
+
+    assert_eq!(
+        reviewed.verdict,
+        bravebot_agent::peer_review::Verdict::Changes {
+            findings: "1. blocker src/parser.rs:12 missing EOF check".to_string(),
+        }
+    );
+    assert_eq!(
+        reviewed.label,
+        bravebot_core::label::Label::trusted_private(),
+        "reviewer reply derived from a (T,priv) diff must carry (T,priv)"
+    );
+    assert_eq!(
+        conversation.len(),
+        before,
+        "peer review mutated conversation"
+    );
+
+    let body = received.recv().expect("the reviewer request");
+    assert!(body.contains("reviewer-model"), "{body}");
+    assert!(body.contains("bounds checking"), "{body}");
+    assert!(
+        body.contains("-pub fn a() -> u32 { 1 }"),
+        "missing old line: {body}"
+    );
+    assert!(
+        body.contains("+pub fn a() -> u32 { 2 }"),
+        "missing unstaged hunk: {body}"
+    );
+    assert!(
+        body.contains("+pub fn added() -> bool { true }"),
+        "missing untracked file: {body}"
+    );
+    assert!(
+        !body.contains("\"tools\""),
+        "the reviewer was offered tools: {body}"
+    );
+    assert!(
+        received.try_recv().is_err(),
+        "peer review sent extra requests"
+    );
+
+    assert!(
+        sink.events().iter().any(|event| matches!(
+            event,
+            bravebot_core::event::Event::GatePassed {
+                gate: "peer_review",
+                detail
+            } if detail.contains("repository diff") && detail.contains("(T,priv)")
+        )),
+        "before_peer_review release was not recorded in the trail: {:?}",
+        sink.events()
+    );
+    assert!(
+        sink.events().iter().any(|event| matches!(
+            event,
+            bravebot_core::event::Event::GatePassed {
+                gate: "peer_review",
+                detail
+            } if detail.contains("round 1") && detail.contains("reviewer-model")
+        )),
+        "peer review round was not recorded in the trail: {:?}",
+        sink.events()
+    );
+}
+
+/// PEERREV-1, PEERREV-3: `Staged`, `Commit`, and `Since` targets (including working-tree changes
+/// on top of `HEAD` and a ref ending in `.` such as `main.` parsed via pair syntax rather than
+/// `...` symmetric range) attach their exact hunks or fail cleanly on unknown refs.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_attaches_staged_since_and_commit_diffs_and_handles_trailing_dot_refs() {
+    let (dir, workspace, trust) = init_trusted_repo();
+    run_test_git(dir.path(), &["tag", "v1"]);
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 2 }\n").expect("v2");
+    run_test_git(dir.path(), &["add", "lib.rs"]);
+    run_test_git(dir.path(), &["commit", "-q", "-m", "second"]);
+    std::fs::write(dir.path().join("staged.rs"), "pub fn staged_only() {}\n").expect("staged");
+    run_test_git(dir.path(), &["add", "staged.rs"]);
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 3 }\n").expect("unstaged");
+
+    let (endpoint, received) = serve_sequence(vec![
+        reply_with("PASS\nstaged ok"),
+        reply_with("PASS\ncommit ok"),
+        reply_with("PASS\nsince ok"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let conversation = an_exchange_to_ask_beside();
+
+    for (target, expected_hunks) in [
+        (
+            bravebot_agent::peer_review::Target::Staged,
+            vec!["+pub fn staged_only() {}"],
+        ),
+        (
+            bravebot_agent::peer_review::Target::Commit("HEAD".to_string()),
+            vec!["-pub fn a() -> u32 { 1 }", "+pub fn a() -> u32 { 2 }"],
+        ),
+        (
+            bravebot_agent::peer_review::Target::Since("v1".to_string()),
+            vec![
+                "+pub fn a() -> u32 { 2 }",
+                "+pub fn staged_only() {}",
+                "+pub fn a() -> u32 { 3 }",
+            ],
+        ),
+    ] {
+        let mut sink = RecordingSink::new();
+        let reviewed = turn::peer_review(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            &workspace,
+            bravebot_agent::peer_review::Check::of(
+                &conversation,
+                target.clone(),
+                None,
+                1,
+                3,
+                None,
+                None,
+                bravebot_agent::Work::default(),
+            ),
+            None,
+            &mut sink,
+            trust.clone(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("trusted target review must succeed");
+        assert!(matches!(
+            reviewed.verdict,
+            bravebot_agent::peer_review::Verdict::Pass { .. }
+        ));
+        assert_eq!(
+            reviewed.label,
+            bravebot_core::label::Label::trusted_private()
+        );
+        let body = received.recv().expect("request body");
+        for hunk in expected_hunks {
+            assert!(
+                body.contains(hunk),
+                "target {target:?} missing {hunk}: {body}"
+            );
+        }
+    }
+
+    // A ref ending in `.` (`main.`) is sent as pair `main. HEAD` and refused as an unknown ref,
+    // never parsed as a `main...HEAD` symmetric range.
+    let mut sink = RecordingSink::new();
+    let err = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Since("main.".to_string()),
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect_err("trailing-dot unknown ref must fail cleanly");
+    assert!(
+        matches!(&err, bravebot_agent::peer_review::PeerReviewError::Unavailable(msg) if !msg.contains("range")),
+        "trailing dot was parsed as a range: {err:?}"
+    );
+}
+
+/// PEERREV-3, PEERREV-5: `REVIEW.md` is attached when trusted and clean, and dropped when
+/// untrusted or credential-bearing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_includes_trusted_review_md_and_drops_untrusted_or_credential_bearing_rules() {
+    let (dir, workspace, base_trust) = init_trusted_repo();
+    std::fs::write(
+        dir.path().join("REVIEW.md"),
+        "Always verify bounds checks.\n",
+    )
+    .expect("rules");
+    run_test_git(dir.path(), &["add", "REVIEW.md"]);
+    run_test_git(dir.path(), &["commit", "-q", "-m", "rules"]);
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 9 }\n").expect("edit");
+    run_test_git(dir.path(), &["add", "lib.rs"]);
+
+    let (endpoint, received) = serve_sequence(vec![
+        reply_with("PASS\nwith rules"),
+        reply_with("PASS\nuntrusted rules dropped"),
+        reply_with("PASS\ncred rules dropped"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let conversation = an_exchange_to_ask_beside();
+    let run_staged = |trust: bravebot_core::trust::TrustStore| {
+        let mut sink = RecordingSink::new();
+        let reviewed = turn::peer_review(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            &workspace,
+            bravebot_agent::peer_review::Check::of(
+                &conversation,
+                bravebot_agent::peer_review::Target::Staged,
+                None,
+                1,
+                3,
+                None,
+                None,
+                bravebot_agent::Work::default(),
+            ),
+            None,
+            &mut sink,
+            trust,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("staged review");
+        assert!(matches!(
+            reviewed.verdict,
+            bravebot_agent::peer_review::Verdict::Pass { .. }
+        ));
+        received.recv().expect("request body")
+    };
+
+    // 1. Trusted REVIEW.md is included.
+    let body_trusted = run_staged(base_trust.clone());
+    assert!(
+        body_trusted.contains("Always verify bounds checks."),
+        "{body_trusted}"
+    );
+
+    // 2. Distrusted REVIEW.md is dropped while the trusted staged diff on lib.rs still runs.
+    let mut distrust_rules = base_trust.clone();
+    distrust_rules.distrust("REVIEW.md");
+    let body_untrusted = run_staged(distrust_rules);
+    assert!(
+        !body_untrusted.contains("Always verify bounds checks."),
+        "{body_untrusted}"
+    );
+
+    // 3. Credential-bearing REVIEW.md is dropped.
+    let synthetic_token = format!("{}_{}", "ghp", "1234567890abcdef1234567890abcdef1234");
+    std::fs::write(
+        dir.path().join("REVIEW.md"),
+        format!("Rule token: {synthetic_token}\n"),
+    )
+    .expect("cred rules");
+    let body_cred = run_staged(base_trust);
+    assert!(!body_cred.contains(&synthetic_token), "{body_cred}");
+}
+
+/// PEERREV-3: a diff exceeding `DIFF_MAX` is truncated and annotated with `(truncated to fit)`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_truncates_oversized_diffs_with_truncation_note() {
+    let (dir, workspace, trust) = init_trusted_repo();
+    let big = "pub const LINE: &str = \"0123456789abcdef0123456789abcdef\";\n".repeat(1400);
+    std::fs::write(dir.path().join("lib.rs"), &big).expect("big edit");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\ntruncated ok")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let conversation = an_exchange_to_ask_beside();
+
+    turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Uncommitted,
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("truncated diff review");
+
+    let body = received.recv().expect("request body");
+    assert!(
+        body.contains("(truncated to fit)"),
+        "missing truncation note: {}",
+        body.len()
+    );
+}
+
+/// PEERREV-5: a trusted diff holding a credential returns `PeerReviewError::Credential` and sends
+/// no request to the reviewer model across working-tree, staged, commit, range, and `HEAD`-only
+/// paths.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_refuses_credential_bearing_diffs_without_sending() {
+    let (dir, workspace, trust) = init_trusted_repo();
+    run_test_git(dir.path(), &["tag", "v1"]);
+    let synthetic_token = format!("{}_{}", "ghp", "abcdef1234567890abcdef1234567890abcd");
+    let secret_body =
+        format!("pub fn a() -> u32 {{ 1 }}\npub const KEY: &str = \"{synthetic_token}\";\n");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nshould not send")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let conversation = an_exchange_to_ask_beside();
+
+    let assert_refused = |label: &str, target: bravebot_agent::peer_review::Target| {
+        let mut sink = RecordingSink::new();
+        let err = turn::peer_review(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            &workspace,
+            bravebot_agent::peer_review::Check::of(
+                &conversation,
+                target,
+                None,
+                1,
+                3,
+                None,
+                None,
+                bravebot_agent::Work::default(),
+            ),
+            None,
+            &mut sink,
+            trust.clone(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect_err("credential diff must be refused");
+        assert!(
+            matches!(
+                err,
+                bravebot_agent::peer_review::PeerReviewError::Credential
+            ),
+            "{label}: got {err:?}"
+        );
+        assert_eq!(
+            received.try_iter().count(),
+            0,
+            "{label}: credential diff was sent"
+        );
+    };
+
+    // 1. Working-tree edit (`Uncommitted`).
+    std::fs::write(dir.path().join("lib.rs"), &secret_body).expect("write secret");
+    assert_refused(
+        "uncommitted",
+        bravebot_agent::peer_review::Target::Uncommitted,
+    );
+
+    // 2. Staged diff (`scan_git_answer` in `read_git_section`).
+    run_test_git(dir.path(), &["add", "lib.rs"]);
+    assert_refused("staged", bravebot_agent::peer_review::Target::Staged);
+
+    // 3. Committed diff (`Commit("HEAD")` and `Since("v1")`, `scan_git_answer` in
+    // `read_git_section`).
+    run_test_git(dir.path(), &["commit", "-q", "-m", "add secret"]);
+    assert_refused(
+        "commit HEAD",
+        bravebot_agent::peer_review::Target::Commit("HEAD".to_string()),
+    );
+    assert_refused(
+        "since v1",
+        bravebot_agent::peer_review::Target::Since("v1".to_string()),
+    );
+
+    // 4. Secret present only in `HEAD` with an unrelated clean working-tree edit (`scan_git_read`
+    // in `read_head_blob`).
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 2 }\n").expect("clean edit");
+    assert_refused(
+        "head-only",
+        bravebot_agent::peer_review::Target::Uncommitted,
+    );
+}
+
+/// PEERREV-1, PEERREV-3: an unavailable diff (non-git directory or unknown git revision) fails
+/// with `PeerReviewError::Unavailable` and sends no request instead of silently passing on nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_fails_cleanly_on_unavailable_diff_without_sending() {
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nshould not send")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let conversation = an_exchange_to_ask_beside();
+
+    // 1. Non-git directory.
+    let non_git = tempfile::TempDir::new().expect("temp dir");
+    let workspace = bravebot_agent::Workspace::new(non_git.path()).expect("workspace");
+    let mut trust = bravebot_core::trust::TrustStore::new(non_git.path());
+    trust.trust(".");
+    let mut sink = RecordingSink::new();
+    let err = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Uncommitted,
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect_err("non-git directory must fail");
+    assert!(
+        matches!(
+            err,
+            bravebot_agent::peer_review::PeerReviewError::Unavailable(_)
+        ),
+        "got {err:?}"
+    );
+
+    // 2. Bad ref in a valid trusted repo.
+    let (_dir, repo_ws, repo_trust) = init_trusted_repo();
+    let mut sink = RecordingSink::new();
+    let err = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &repo_ws,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Since("nonexistent-branch".to_string()),
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink,
+        repo_trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect_err("unknown ref must fail");
+    assert!(
+        matches!(
+            err,
+            bravebot_agent::peer_review::PeerReviewError::Unavailable(_)
+        ),
+        "got {err:?}"
+    );
+    assert_eq!(
+        received.try_iter().count(),
+        0,
+        "request sent for unavailable diff"
+    );
+}
+
+/// PEERREV-5: an exchange that met untrusted content short-circuits with `Verdict::Quarantined`
+/// before any billable reviewer request leaves the process, so the driver never reads or branches
+/// on untrusted bytes and spends zero tokens.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_over_an_untrusted_exchange_comes_back_quarantined() {
+    let (_dir, workspace, trust) = init_trusted_repo();
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\neverything looks great")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut conversation = an_exchange_to_ask_beside();
+    conversation.observed(bravebot_core::label::Label::untrusted_public());
+
+    let reviewed = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Uncommitted,
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("quarantined peer review settles cleanly");
+
+    assert_eq!(
+        reviewed.verdict,
+        bravebot_agent::peer_review::Verdict::Quarantined
+    );
+    assert_eq!(
+        reviewed.label,
+        bravebot_core::label::Label::untrusted_private()
+    );
+    assert_eq!(reviewed.usage.total(), 0);
+    assert_eq!(
+        received.try_iter().count(),
+        0,
+        "an untrusted exchange must short-circuit without sending a billable reviewer request"
+    );
+}
+
+/// PEERREV-5: a staged or uncommitted diff touching an unvouched path returns
+/// `Verdict::UntrustedDiff` before any model request leaves the process, so untrusted diff bytes
+/// are neither read nor sent.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_over_an_untrusted_staged_diff_comes_back_quarantined_without_sending() {
+    let (dir, workspace, _trust) = init_trusted_repo();
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 2 }\n").expect("write");
+    run_test_git(dir.path(), &["add", "lib.rs"]);
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nlooks good")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let conversation = an_exchange_to_ask_beside();
+
+    for target in [
+        bravebot_agent::peer_review::Target::Staged,
+        bravebot_agent::peer_review::Target::Uncommitted,
+    ] {
+        let mut sink = RecordingSink::new();
+        let reviewed = turn::peer_review(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            &workspace,
+            bravebot_agent::peer_review::Check::of(
+                &conversation,
+                target,
+                None,
+                1,
+                3,
+                None,
+                None,
+                bravebot_agent::Work::default(),
+            ),
+            None,
+            &mut sink,
+            bravebot_core::trust::TrustStore::new(dir.path()),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("untrusted diff settles cleanly");
+
+        assert_eq!(
+            reviewed.verdict,
+            bravebot_agent::peer_review::Verdict::UntrustedDiff
+        );
+        assert_eq!(reviewed.usage.total(), 0);
+    }
+    assert_eq!(
+        received.try_iter().count(),
+        0,
+        "a model request was sent for an untrusted diff"
+    );
+}
+
+/// PEERREV-5: when the repository root is trusted but one path (`lib.rs`) is distrusted,
+/// per-file trust checks on `Staged`, `Uncommitted`, `Commit`, and `Since` targets must all return
+/// `Verdict::UntrustedDiff` with zero model requests sent, even alongside changes to a trusted
+/// file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_refuses_an_unvouched_file_inside_an_otherwise_trusted_repo_without_sending() {
+    let (dir, workspace, mut trust) = init_trusted_repo();
+    std::fs::write(dir.path().join("trusted.rs"), "pub fn ok() -> u32 { 1 }\n").expect("write");
+    run_test_git(dir.path(), &["add", "trusted.rs"]);
+    run_test_git(dir.path(), &["commit", "-q", "-m", "add trusted"]);
+    run_test_git(dir.path(), &["tag", "base"]);
+
+    // Commit a change touching both the trusted file and the distrusted file so Commit and Since
+    // cover an unvouched path inside a trusted `.git`.
+    std::fs::write(dir.path().join("trusted.rs"), "pub fn ok() -> u32 { 2 }\n").expect("write");
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 2 }\n").expect("write");
+    run_test_git(dir.path(), &["add", "trusted.rs", "lib.rs"]);
+    run_test_git(dir.path(), &["commit", "-q", "-m", "touch both"]);
+
+    // Also stage a further edit to both files so Staged and Uncommitted cover the distrusted file.
+    std::fs::write(dir.path().join("trusted.rs"), "pub fn ok() -> u32 { 3 }\n").expect("write");
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 3 }\n").expect("write");
+    run_test_git(dir.path(), &["add", "trusted.rs", "lib.rs"]);
+
+    trust.distrust("lib.rs");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nlooks good")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let conversation = an_exchange_to_ask_beside();
+
+    for target in [
+        bravebot_agent::peer_review::Target::Staged,
+        bravebot_agent::peer_review::Target::Uncommitted,
+        bravebot_agent::peer_review::Target::Commit("HEAD".to_string()),
+        bravebot_agent::peer_review::Target::Since("base".to_string()),
+    ] {
+        let mut sink = RecordingSink::new();
+        let reviewed = turn::peer_review(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            &workspace,
+            bravebot_agent::peer_review::Check::of(
+                &conversation,
+                target.clone(),
+                None,
+                1,
+                3,
+                None,
+                None,
+                bravebot_agent::Work::default(),
+            ),
+            None,
+            &mut sink,
+            trust.clone(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("untrusted diff settles cleanly");
+
+        assert_eq!(
+            reviewed.verdict,
+            bravebot_agent::peer_review::Verdict::UntrustedDiff,
+            "target {target:?} must refuse when a distrusted file is touched"
+        );
+        assert_eq!(reviewed.usage.total(), 0, "target {target:?}");
+    }
+    assert_eq!(
+        received.try_iter().count(),
+        0,
+        "a model request was sent when a distrusted file was in the diff"
+    );
+}
+
+/// PEERREV-3: `Query::Show` stops at 2000 lines, so diffing a truncated `HEAD` blob against a full
+/// working file would fabricate `+` additions for every line past line 2000. Both an edit and a
+/// deletion of a tracked file over 2000 lines must emit the inline too-large note instead.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_emits_too_large_note_instead_of_fake_additions_for_files_over_2000_lines() {
+    let (dir, workspace, trust) = init_trusted_repo();
+    let original: String = (1..=2100).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(dir.path().join("big.txt"), &original).expect("write big.txt");
+    run_test_git(dir.path(), &["add", "big.txt"]);
+    run_test_git(dir.path(), &["commit", "-q", "-m", "add big file"]);
+
+    // One-line edit at the top of the 2100-line file.
+    let edited = original.replacen("line 1\n", "line 1 edited\n", 1);
+    std::fs::write(dir.path().join("big.txt"), &edited).expect("edit big.txt");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nok"), reply_with("PASS\nok")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let conversation = an_exchange_to_ask_beside();
+
+    let mut sink = RecordingSink::new();
+    let reviewed = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Uncommitted,
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink,
+        trust.clone(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("peer review over large tracked edit succeeds");
+    assert!(matches!(
+        reviewed.verdict,
+        bravebot_agent::peer_review::Verdict::Pass { .. }
+    ));
+
+    let edit_body = received.recv().expect("edit review request");
+    assert!(
+        edit_body.contains("(file too large to diff inline)"),
+        "expected too-large note for >2000-line tracked file: {edit_body}"
+    );
+    assert!(
+        edit_body.contains("Repository diff (truncated to fit):"),
+        "expected truncated note: {edit_body}"
+    );
+    assert!(
+        !edit_body.contains("+line 2001"),
+        "must not fabricate additions past line 2000: {edit_body}"
+    );
+
+    // Deleting the same >2000-line tracked file must also emit the note instead of a partial diff.
+    std::fs::remove_file(dir.path().join("big.txt")).expect("remove big.txt");
+    let mut sink2 = RecordingSink::new();
+    let reviewed2 = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Uncommitted,
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink2,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("peer review over large tracked deletion succeeds");
+    assert!(matches!(
+        reviewed2.verdict,
+        bravebot_agent::peer_review::Verdict::Pass { .. }
+    ));
+
+    let del_body = received.recv().expect("deletion review request");
+    assert!(
+        del_body.contains("(file too large to diff inline)"),
+        "expected too-large note for deleted >2000-line tracked file: {del_body}"
+    );
+    assert!(
+        !del_body.contains("-line 2000"),
+        "must not emit partial deletion diff: {del_body}"
+    );
+}
+
+/// PEERREV-3: tracked files whose paths contain spaces must resolve cleanly via `HEAD:<path>` so
+/// working-tree edits render as normal modifications rather than new files.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_diffs_tracked_files_whose_paths_contain_spaces() {
+    let (dir, workspace, trust) = init_trusted_repo();
+    std::fs::write(
+        dir.path().join("my file.rs"),
+        "pub fn space() -> u32 { 1 }\n",
+    )
+    .expect("write");
+    run_test_git(dir.path(), &["add", "my file.rs"]);
+    run_test_git(dir.path(), &["commit", "-q", "-m", "add spaced file"]);
+
+    std::fs::write(
+        dir.path().join("my file.rs"),
+        "pub fn space() -> u32 { 2 }\n",
+    )
+    .expect("edit");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nok")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let conversation = an_exchange_to_ask_beside();
+
+    let reviewed = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Uncommitted,
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("peer review over spaced filename succeeds");
+    assert!(matches!(
+        reviewed.verdict,
+        bravebot_agent::peer_review::Verdict::Pass { .. }
+    ));
+
+    let body = received.recv().expect("review request");
+    assert!(
+        body.contains("-pub fn space() -> u32 { 1 }"),
+        "missing old line for spaced file: {body}"
+    );
+    assert!(
+        body.contains("+pub fn space() -> u32 { 2 }"),
+        "missing new line for spaced file: {body}"
+    );
+    assert!(
+        !body.contains("new file mode"),
+        "spaced file must be diffed against HEAD, not treated as new: {body}"
+    );
+}
+
+/// PEERREV-2: a reviewer model that searches the web or names an unconfigured provider is refused
+/// cleanly before any network request goes out.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_with_a_refused_or_unconfigured_model_sends_nothing() {
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nok")]);
+    let config = a_config_listing_a_search_model(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let workspace = bravebot_agent::Workspace::new(dir.path()).expect("workspace");
+    let conversation = an_exchange_to_ask_beside();
+
+    for bad_model in ["openai/gpt-5-search-api", "anthropic/claude-opus-4-6"] {
+        let mut sink = RecordingSink::new();
+        let err = turn::peer_review(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            &workspace,
+            bravebot_agent::peer_review::Check::of(
+                &conversation,
+                bravebot_agent::peer_review::Target::Uncommitted,
+                None,
+                1,
+                3,
+                Some(bad_model.to_string()),
+                None,
+                bravebot_agent::Work::default(),
+            ),
+            None,
+            &mut sink,
+            bravebot_core::trust::TrustStore::new(dir.path()),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect_err("unusable reviewer model must be refused");
+        assert!(
+            matches!(err, bravebot_agent::peer_review::PeerReviewError::Model(_)),
+            "{bad_model}: got {err:?}"
+        );
+    }
+    assert_eq!(
+        received.try_iter().count(),
+        0,
+        "a request went out to a refused or unconfigured reviewer model"
+    );
+}
+
+/// PEERREV-8: cancelling a peer-review round stops the request and returns no verdict.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_stop_pressed_during_a_peer_review_reaches_the_request_and_returns_no_verdict() {
+    let (_dir, workspace, trust) = init_trusted_repo();
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nok")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let conversation = an_exchange_to_ask_beside();
+    let cancel = bravebot_core::cancel::Cancel::new();
+    cancel.cancel();
+
+    let err = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Uncommitted,
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink,
+        trust,
+        &cancel,
+    )
+    .expect_err("a cancelled peer review returns no verdict");
+
+    assert!(
+        matches!(
+            &err,
+            bravebot_agent::peer_review::PeerReviewError::Chat(chat) if chat.is_cancelled()
+        ),
+        "got {err:?}"
+    );
+    assert_eq!(
+        received.try_iter().count(),
+        0,
+        "a request went out after cancellation"
+    );
+}
+
 /// What `/btw` runs. Its own path, like `/compact`'s: a policy it builds itself, so it has to
 /// grant itself what reaching the model needs, and one request with no tools offered.
 #[test]

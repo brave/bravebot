@@ -437,6 +437,7 @@ fn every_tool_offered_asks_why_it_is_being_called() {
         Scheduling::TheirInterval,
         Scheduling::UnderALoop,
         Scheduling::UnderAGoal,
+        Scheduling::UnderAPeerReview,
         Scheduling::UnderAWatch,
         Scheduling::NoLaterLook,
     ] {
@@ -444,6 +445,7 @@ fn every_tool_offered_asks_why_it_is_being_called() {
             Arming::Allowed { free: 1 },
             Arming::UnderALoop,
             Arming::UnderAGoal,
+            Arming::UnderAPeerReview,
             Arming::Full,
             Arming::Unavailable,
         ] {
@@ -515,6 +517,7 @@ fn no_tool_offered_installs_or_changes_a_plugin() {
         Scheduling::TheirInterval,
         Scheduling::UnderALoop,
         Scheduling::UnderAGoal,
+        Scheduling::UnderAPeerReview,
         Scheduling::UnderAWatch,
         Scheduling::NoLaterLook,
     ] {
@@ -522,6 +525,7 @@ fn no_tool_offered_installs_or_changes_a_plugin() {
             Arming::Allowed { free: 1 },
             Arming::UnderALoop,
             Arming::UnderAGoal,
+            Arming::UnderAPeerReview,
             Arming::Full,
             Arming::Unavailable,
         ] {
@@ -805,6 +809,7 @@ fn every_list_a_turn_can_offer() -> Vec<Tool> {
         Scheduling::TheirInterval,
         Scheduling::UnderALoop,
         Scheduling::UnderAGoal,
+        Scheduling::UnderAPeerReview,
         Scheduling::UnderAWatch,
         Scheduling::NoLaterLook,
     ] {
@@ -812,6 +817,7 @@ fn every_list_a_turn_can_offer() -> Vec<Tool> {
             Arming::Allowed { free: 1 },
             Arming::UnderALoop,
             Arming::UnderAGoal,
+            Arming::UnderAPeerReview,
             Arming::Full,
             Arming::Unavailable,
         ] {

@@ -215,6 +215,8 @@ pub struct Facts<'a> {
     ///
     /// Left out when there is none, for the reason the loop is.
     pub goal: Option<&'a crate::goals::Running>,
+    /// Active multi-round peer review loop, where the person started one.
+    pub peer_review: Option<&'a bravebot_agent::peer_review::Running>,
     /// The standing watches this session holds, oldest first.
     ///
     /// Empty says nothing at all, for the reason the loop's absence says nothing. A live one is
@@ -970,6 +972,31 @@ fn running_lines(facts: &Facts<'_>) -> Vec<Line> {
         lines.push(Line::new(t!(status_goal), goal.condition()).with_note(note));
     }
 
+    if let Some(review) = facts.peer_review {
+        let rounds = t!(
+            status_peer_review_rounds,
+            round = review.round(),
+            rounds = review.max_rounds()
+        );
+        let note = t!(
+            status_peer_review_usage,
+            note = rounds,
+            elapsed = crate::indicator::format_elapsed(review.elapsed(std::time::Instant::now())),
+            tokens = tokens(review.spent(facts.tokens.saturating_add(facts.tokens_in_flight)))
+        );
+        lines.push(
+            Line::new(
+                t!(status_peer_review),
+                format!(
+                    "{} ({})",
+                    review.model(),
+                    crate::state::peer_review_target_label(review.target())
+                ),
+            )
+            .with_note(note),
+        );
+    }
+
     // The third thing that happens without anybody typing, and the one with the least to go on
     // elsewhere: a fire arrives hours after the turn that armed it, so the line carries the
     // number a person ends the watch by, which turn armed it, and how long it has left.
@@ -1653,6 +1680,8 @@ mod tests {
             looping: &[],
             // Nothing to work towards, on the same footing.
             goal: None,
+            // No peer review running, on the same footing.
+            peer_review: None,
             // Nothing watched, on the same footing. The test about the watch lines builds its
             // own registry and sets it.
             watches: &[],
@@ -4859,6 +4888,35 @@ mod tests {
             ),
             "/home/alice/data"
         );
+    }
+
+    /// A peer review loop spends tokens and sends authoring turns without further user input, so
+    /// `/status` is where the person sees it running, which reviewer model it uses, which target
+    /// it reviews, and what it has cost so far (PEERREV-9); an idle session with no peer review
+    /// must omit the row so status stays quiet.
+    #[test]
+    fn the_report_says_when_a_peer_review_is_running_and_omits_it_otherwise() {
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let plain = rendered(&report(&facts(&config, &trust)));
+        assert!(!plain.contains(t!(status_peer_review)), "{plain}");
+
+        let review = bravebot_agent::peer_review::Running::begin(
+            "claude-opus".to_string(),
+            bravebot_agent::peer_review::Target::Staged,
+            None,
+            4,
+            100,
+        );
+        let mut active = facts(&config, &trust);
+        active.tokens = 350;
+        active.peer_review = Some(&review);
+        let shown = rendered(&report(&active));
+        assert!(shown.contains(t!(status_peer_review)), "{shown}");
+        assert!(shown.contains("claude-opus"), "{shown}");
+        assert!(shown.contains("staged"), "{shown}");
+        assert!(shown.contains("round 1 of 4"), "{shown}");
+        assert!(shown.contains("250 tokens"), "{shown}");
     }
 
     /// A trailing slash on `HOME` is not a component of it.

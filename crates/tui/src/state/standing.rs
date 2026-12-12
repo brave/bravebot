@@ -27,6 +27,10 @@ impl Session {
             self.note(t!(loop_not_armed_under_a_goal));
             return;
         }
+        if bravebot_agent::peer_review::refuses_a_turns_loop(self.peer_review.as_ref()) {
+            self.note(t!(loop_not_armed_under_a_peer_review));
+            return;
+        }
         // And refused while a standing watch is live, for the same reason: a session does one
         // thing at a time that happens without anybody typing, and a turn that took somebody's
         // watch off to start a loop would be ending the standing answer to replace it with the
@@ -71,6 +75,9 @@ impl Session {
         }
         if bravebot_agent::goal::taken_off_by_a_loop(&mut self.goal) {
             self.note(t!(loop_replaces_goal));
+        }
+        if bravebot_agent::peer_review::taken_off_by_another(&mut self.peer_review) {
+            self.note(t!(loop_replaces_peer_review));
         }
         self.end_watches_for_another_kind();
         match request.adjusted {
@@ -211,6 +218,9 @@ impl Session {
         if self.goal.is_some() {
             return Arming::UnderAGoal;
         }
+        if self.peer_review.is_some() {
+            return Arming::UnderAPeerReview;
+        }
         match watch::MAX_LIVE.saturating_sub(self.watches.live().len()) {
             0 => Arming::Full,
             free => Arming::Allowed { free },
@@ -244,6 +254,7 @@ impl Session {
             Refusals {
                 under_a_loop: t!(watch_not_armed_under_a_loop),
                 under_a_goal: t!(watch_not_armed_under_a_goal),
+                under_a_peer_review: t!(watch_not_armed_under_a_peer_review),
                 unreadable: t!(watch_not_armed_unreadable, path = path),
             },
         );
@@ -281,6 +292,7 @@ impl Session {
             Refusals {
                 under_a_loop: t!(watch_refused_under_a_loop),
                 under_a_goal: t!(watch_refused_under_a_goal),
+                under_a_peer_review: t!(watch_refused_under_a_peer_review),
                 unreadable: t!(watch_refused_unreadable, path = path),
             },
         );
@@ -302,6 +314,10 @@ impl Session {
         }
         if self.goal.is_some() {
             self.note(refusals.under_a_goal);
+            return;
+        }
+        if self.peer_review.is_some() {
+            self.note(refusals.under_a_peer_review);
             return;
         }
         match self
@@ -690,5 +706,6 @@ impl Session {
 struct Refusals {
     under_a_loop: &'static str,
     under_a_goal: &'static str,
+    under_a_peer_review: &'static str,
     unreadable: String,
 }

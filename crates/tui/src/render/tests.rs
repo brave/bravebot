@@ -7572,6 +7572,7 @@ fn every_command_row_reads_the_label_the_spec_table_gives_it() {
         "/schedule",
         "/mcp",
         "/watch",
+        "/peer-review",
     ];
     // Waits for the turn to end.
     const QUEUED: &[&str] = &[

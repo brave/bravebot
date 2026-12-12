@@ -40,6 +40,9 @@ pub enum Arming {
     UnderALoop,
     /// A goal is set, whose rounds a fire would spend on something other than the work.
     UnderAGoal,
+    /// A peer review loop is running, whose rounds a fire would spend on something other than
+    /// the review.
+    UnderAPeerReview,
     /// Every slot is taken.
     Full,
     /// This surface holds no watches at all, so the tool is not offered.
@@ -1174,7 +1177,12 @@ mod tests {
     /// told why rather than left to guess from a tool that is not there.
     #[test]
     fn a_turn_that_may_not_arm_one_right_now_is_still_offered_the_tool() {
-        for arming in [Arming::UnderALoop, Arming::UnderAGoal, Arming::Full] {
+        for arming in [
+            Arming::UnderALoop,
+            Arming::UnderAGoal,
+            Arming::UnderAPeerReview,
+            Arming::Full,
+        ] {
             assert!(arming.offered(), "{arming:?}");
         }
         assert!(Arming::Allowed { free: 8 }.offered());

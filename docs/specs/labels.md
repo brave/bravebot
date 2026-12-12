@@ -19,6 +19,7 @@ guards:
       - crates/agent/src/lsp.rs: 6
       - crates/agent/src/manifest.rs: 4
       - crates/agent/src/mcp.rs: 3
+      - crates/agent/src/peer_review.rs: 3
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/tools.rs: 32
@@ -36,7 +37,7 @@ guards:
       - crates/aichat/src/ollama_chat.rs: 5
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
-      - crates/core/src/policy.rs: 161
+      - crates/core/src/policy.rs: 164
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/browser_group_aliases.rs: 1
@@ -74,7 +75,7 @@ guards:
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 83
+      - crates/core/src/policy.rs: 84
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 6
@@ -91,6 +92,7 @@ guards:
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/manifest.rs: 13
       - crates/agent/src/mcp.rs: 1
+      - crates/agent/src/peer_review.rs: 4
       - crates/agent/src/preamble.rs: 1
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
@@ -118,7 +120,7 @@ guards:
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 77
+      - crates/core/src/policy.rs: 78
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5
@@ -170,6 +172,7 @@ guards:
       - crates/agent/src/classifier.rs: 1
       - crates/agent/src/goal.rs: 1
       - crates/agent/src/lsp.rs: 4
+      - crates/agent/src/peer_review.rs: 1
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/turn.rs: 15
       - crates/core/src/policy.rs: 11
@@ -181,6 +184,7 @@ guards:
       - crates/agent/src/images.rs: 1
       - crates/agent/src/manifest.rs: 8
       - crates/agent/src/mcp.rs: 3
+      - crates/agent/src/peer_review.rs: 6
       - crates/agent/src/servers.rs: 1
       - crates/agent/src/skills.rs: 2
       - crates/agent/src/tools.rs: 43
@@ -191,6 +195,7 @@ guards:
       - crates/core/src/policy.rs: 7
   - symbol: Policy::render_pair_in_place
     sites:
+      - crates/agent/src/peer_review.rs: 2
       - crates/agent/src/tools.rs: 2
       - crates/core/src/policy.rs: 1
   - symbol: note_for
@@ -210,9 +215,10 @@ guards:
       - crates/agent/src/compact.rs: 1
       - crates/agent/src/goal.rs: 1
       - crates/agent/src/manifest.rs: 1
+      - crates/agent/src/peer_review.rs: 1
       - crates/agent/src/tools.rs: 2
       - crates/agent/src/turn.rs: 2
-      - crates/core/src/policy.rs: 4
+      - crates/core/src/policy.rs: 5
   - symbol: Policy::declassify_into_workspace
     sites:
       - crates/agent/src/manifest.rs: 1
@@ -292,6 +298,10 @@ guards:
     sites:
       - crates/agent/src/tools.rs: 1
       - crates/core/src/policy.rs: 6
+  - symbol: Policy::before_peer_review
+    sites:
+      - crates/agent/src/peer_review.rs: 2
+      - crates/core/src/policy.rs: 3
   - symbol: Policy::before_image_generate
     sites:
       - crates/agent/src/tools/image_generate.rs: 1

@@ -1041,6 +1041,10 @@ pub struct Session {
     /// conversation somebody resumed to read and keep working it, with nothing in the transcript
     /// to say why.
     goal: Option<crate::goals::Running>,
+    /// Active multi-round peer review loop, kept in memory only and never saved to disk.
+    peer_review: Option<bravebot_agent::peer_review::Running>,
+    /// Whether the turn starting now is a driver-written carry-on prompt from a peer-review round.
+    peer_review_carrying_on: bool,
     /// What every turn of this session did, added in order (OPEN-1).
     work: bravebot_agent::Work,
     /// The files a resumed session's record says it wrote, whose calls replay without what they
@@ -1608,6 +1612,8 @@ impl Session {
             events_waiting: Vec::new(),
             events_looked_at: None,
             goal: None,
+            peer_review: None,
+            peer_review_carrying_on: false,
             work: bravebot_agent::Work::default(),
             written_before: Vec::new(),
             open_loops: Default::default(),
@@ -2055,6 +2061,8 @@ impl Session {
         // there was no goal, and after the transcript was emptied, so the line is the new
         // conversation's first.
         self.clear_goal();
+        self.stop_peer_review();
+        self.peer_review_carrying_on = false;
         // And the watches, for the sharper version of the same reason again: a fire is a sentence
         // this program writes about a file, and one arriving in a conversation that never asked
         // for it has nothing above it to explain itself by.
@@ -3643,6 +3651,9 @@ impl Session {
         if bravebot_agent::goal::taken_off_by_a_loop(&mut self.goal) {
             self.note(t!(loop_replaces_goal));
         }
+        if bravebot_agent::peer_review::taken_off_by_another(&mut self.peer_review) {
+            self.note(t!(loop_replaces_peer_review));
+        }
         // A person typing `/loop` is present and means it, so their request stands and the
         // watches end saying so. A turn asking for a watch under a loop is refused instead: a
         // turn that silently took somebody's loop off would be ending work they are waiting on.
@@ -4002,16 +4013,218 @@ impl Session {
         if !started.loops_ended.is_empty() {
             self.note(t!(goal_replaces_loop));
         }
+        if bravebot_agent::peer_review::taken_off_by_another(&mut self.peer_review) {
+            self.note(t!(goal_replaces_peer_review));
+        }
         self.end_watches_for_another_kind();
         self.note(said);
     }
 
-    /// Add what a turn did to the session's record (OPEN-1) and to the goal's, where a goal is set
-    /// (GROUND-4).
+    /// Add what a turn did to the session's record (OPEN-1), to the goal's, and to an active peer
+    /// review's grounding record.
     pub fn worked(&mut self, work: bravebot_agent::Work) {
         self.work.then(work);
         if let Some(goal) = self.goal.as_mut() {
             goal.worked(work);
+        }
+        if let Some(review) = self.peer_review.as_mut() {
+            review.worked(work);
+        }
+    }
+
+    /// The active multi-round peer review loop, where one is running.
+    pub fn peer_review(&self) -> Option<&bravebot_agent::peer_review::Running> {
+        self.peer_review.as_ref()
+    }
+
+    /// Whether the turn starting now is a driver-written carry-on turn from a peer-review round.
+    pub fn peer_review_is_carrying_on(&self) -> bool {
+        self.peer_review_carrying_on
+    }
+
+    /// Start a multi-round peer review loop, clearing any standing goal, loops, or watches.
+    pub fn start_peer_review(
+        &mut self,
+        model: String,
+        target: bravebot_agent::peer_review::Target,
+        focus: Option<String>,
+        max_rounds: usize,
+    ) {
+        let target_label = peer_review_target_label(&target);
+        let started = bravebot_agent::peer_review::Running::begin(
+            model.clone(),
+            target,
+            focus,
+            max_rounds,
+            self.tokens.saturating_add(self.progress.tokens),
+        );
+        let rounds = started.max_rounds();
+        let cleared = bravebot_agent::peer_review::start(
+            &mut self.peer_review,
+            &mut self.goal,
+            &mut self.looping,
+            started,
+        );
+        if cleared.replaced_goal {
+            self.note(t!(peer_review_replaces_goal));
+        }
+        if !cleared.loops_ended.is_empty() {
+            self.note(t!(peer_review_replaces_loop));
+        }
+        self.end_watches_for_another_kind();
+        self.note(t!(
+            peer_review_started,
+            model = model,
+            target = target_label,
+            rounds = rounds
+        ));
+    }
+
+    /// Drop the active peer review without announcing, returning whether one was running.
+    pub fn drop_peer_review(&mut self) -> bool {
+        bravebot_agent::peer_review::taken_off_by_another(&mut self.peer_review)
+    }
+
+    /// Stop the active peer review and announce it, returning whether one was running.
+    pub fn stop_peer_review(&mut self) -> bool {
+        let stopped = self.drop_peer_review();
+        if stopped {
+            self.note(t!(peer_review_stopped));
+        }
+        stopped
+    }
+
+    /// Report the active peer review loop, or say none is running.
+    pub fn report_peer_review(&mut self) {
+        let Some(review) = self.peer_review.as_ref() else {
+            self.note(t!(peer_review_none));
+            return;
+        };
+        let model = review.model().to_string();
+        let target = peer_review_target_label(review.target());
+        let round = review.round();
+        let rounds = review.max_rounds();
+        let last = review.last_findings().map(str::to_string);
+        let usage = self.peer_review_usage();
+        self.note(t!(
+            peer_review_active,
+            model = model,
+            target = target,
+            round = round,
+            rounds = rounds
+        ));
+        self.note_usage(usage);
+        if let Some(findings) = last {
+            self.note(t!(peer_review_last_findings, findings = findings));
+        }
+    }
+
+    /// Elapsed time and tokens spent since the peer review loop started.
+    fn peer_review_usage(&self) -> Option<String> {
+        let review = self.peer_review.as_ref()?;
+        Some(t!(
+            peer_review_usage,
+            elapsed = crate::indicator::format_elapsed(review.elapsed(Instant::now())),
+            tokens = crate::status::tokens(review.spent(self.spent_tokens()))
+        ))
+    }
+
+    /// Settle one peer-review round outcome and return the next driver-written authoring prompt
+    /// when changes were requested and rounds remain.
+    pub fn peer_review_judged(
+        &mut self,
+        judged: Result<bravebot_agent::peer_review::Verdict, String>,
+    ) -> Option<String> {
+        use bravebot_agent::peer_review::Settled;
+        let usage = self.peer_review_usage();
+        match bravebot_agent::peer_review::settle(&mut self.peer_review, judged) {
+            Settled::Ignored => None,
+            Settled::Failed { problem } => {
+                self.note(t!(peer_review_failed, problem = problem));
+                None
+            }
+            Settled::Passed {
+                round,
+                model,
+                summary,
+                ..
+            } => {
+                if summary.is_empty() {
+                    self.note(t!(peer_review_pass_unsaid, model = model, round = round));
+                } else {
+                    self.note(t!(
+                        peer_review_pass,
+                        model = model,
+                        round = round,
+                        summary = summary
+                    ));
+                }
+                self.note_usage(usage);
+                None
+            }
+            Settled::Exhausted {
+                rounds,
+                model,
+                findings,
+            } => {
+                if findings.is_empty() {
+                    self.note(t!(peer_review_cap_unsaid, model = model, rounds = rounds));
+                } else {
+                    self.note(t!(
+                        peer_review_cap,
+                        model = model,
+                        rounds = rounds,
+                        findings = findings
+                    ));
+                }
+                self.note_usage(usage);
+                None
+            }
+            Settled::Unreadable { model } => {
+                self.note(t!(peer_review_unreadable, model = model));
+                None
+            }
+            Settled::UntrustedDiff { model } => {
+                self.note(t!(peer_review_untrusted_diff, model = model));
+                None
+            }
+            Settled::Quarantined { model } => {
+                self.note(t!(peer_review_quarantined, model = model));
+                None
+            }
+            Settled::CarryOn {
+                round,
+                max_rounds,
+                model,
+                prompt,
+                findings,
+            } => {
+                if findings.is_empty() {
+                    self.note(t!(
+                        peer_review_changes_unsaid,
+                        model = model,
+                        round = round,
+                        rounds = max_rounds
+                    ));
+                } else {
+                    self.note(t!(
+                        peer_review_changes,
+                        model = model,
+                        round = round,
+                        rounds = max_rounds,
+                        findings = findings
+                    ));
+                }
+                // Driver-written prompt quoting reviewer findings: no `@path` vouches for anything.
+                let started = self.begin_turn(
+                    prompt,
+                    (Vec::new(), Vec::new()),
+                    Vec::new(),
+                    NamesFrom::nothing(),
+                );
+                self.peer_review_carrying_on = true;
+                Some(started)
+            }
         }
     }
 
@@ -4395,6 +4608,7 @@ impl Session {
             turns: self.turns,
             transcript_len: self.transcript.len(),
         };
+        self.peer_review_carrying_on = false;
         // A list of hunks describes the turn before this one, and a number typed after this turn
         // must be read beside a list of its own. So must the links of the latest reply, which this
         // turn is about to replace.
@@ -4885,6 +5099,17 @@ impl Session {
 
     pub fn is_quitting(&self) -> bool {
         self.status == Status::Quitting
+    }
+}
+
+/// Localized description of a peer-review target for UI notes and `/status`.
+pub(crate) fn peer_review_target_label(target: &bravebot_agent::peer_review::Target) -> String {
+    use bravebot_agent::peer_review::Target;
+    match target {
+        Target::Uncommitted => t!(peer_review_target_uncommitted).to_string(),
+        Target::Staged => t!(peer_review_target_staged).to_string(),
+        Target::Since(name) => t!(peer_review_target_since, name = name),
+        Target::Commit(name) => t!(peer_review_target_commit, name = name),
     }
 }
 /// What a checkout takes on disk: whole kilobytes, rounded up, under a megabyte, megabytes under a

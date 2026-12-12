@@ -114,6 +114,7 @@ fn a_turn_that_cannot_keep_a_wait_is_offered_no_way_to_schedule_one() {
         Scheduling::NoLaterLook,
         Scheduling::UnderALoop,
         Scheduling::UnderAGoal,
+        Scheduling::UnderAPeerReview,
         Scheduling::UnderAWatch,
     ] {
         let offered = available(
@@ -197,6 +198,7 @@ fn a_call_from_a_turn_this_was_withheld_from_is_answered_as_an_unknown_name() {
         (Scheduling::TheirInterval, false, true),
         (Scheduling::UnderALoop, false, true),
         (Scheduling::UnderAGoal, false, true),
+        (Scheduling::UnderAPeerReview, false, true),
         (Scheduling::UnderAWatch, false, true),
         (Scheduling::NoLaterLook, false, true),
     ] {

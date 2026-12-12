@@ -32,6 +32,40 @@ pub fn summary_model_refusal(refusal: &crate::compact::SideModelRefusal) -> Stri
     }
 }
 
+/// What a person is told when a peer-review model cannot be asked.
+///
+/// Lives here rather than in [`crate::peer_review`] because that module is planner-facing and may
+/// not look up messages in a catalog (`tests/audience.rs`).
+pub fn peer_review_model_refusal(refusal: &crate::peer_review::ReviewerModelRefusal) -> String {
+    use crate::peer_review::ReviewerModelRefusal;
+    match refusal {
+        ReviewerModelRefusal::Refused { model, file, why } => bravebot_i18n::t!(
+            peer_review_model_refused,
+            model = model,
+            reason = crate::backend::refusal_reason(file.as_deref(), *why)
+        ),
+        ReviewerModelRefusal::NotServed(model) => {
+            bravebot_i18n::t!(peer_review_model_not_served, model = model)
+        }
+        ReviewerModelRefusal::Unconfigured { model, id } => {
+            bravebot_i18n::t!(peer_review_model_unconfigured, model = model, id = id)
+        }
+        ReviewerModelRefusal::NeedsSignIn(model) => {
+            bravebot_i18n::t!(peer_review_model_needs_sign_in, model = model)
+        }
+    }
+}
+
+/// What a person is told when a peer-review diff looks like it holds a credential.
+pub fn peer_review_credential_refusal() -> &'static str {
+    bravebot_i18n::t!(peer_review_credential)
+}
+
+/// What a person is told when the target diff for a peer review cannot be read.
+pub fn peer_review_diff_unavailable(reason: &str) -> String {
+    bravebot_i18n::t!(peer_review_diff_unavailable, reason = reason)
+}
+
 /// The source half of the line a person approves when a write puts the file a picture slot holds
 /// into the workspace ([WRITE-9](../../../docs/specs/tools/write-file.md#WRITE-9)): the slot, the
 /// media type the driver recorded for it and how many bytes the file will hold.

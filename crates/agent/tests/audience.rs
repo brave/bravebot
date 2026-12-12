@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The modules whose every string is read by the model rather than by a person.
-const PLANNER_FACING: [&str; 8] = [
+const PLANNER_FACING: [&str; 9] = [
     "src/tools.rs",
     "src/tools/offered.rs",
     "src/preamble.rs",
@@ -28,6 +28,7 @@ const PLANNER_FACING: [&str; 8] = [
     "src/processor.rs",
     "src/programs.rs",
     "src/goal.rs",
+    "src/peer_review.rs",
     "src/turn/prompts.rs",
 ];
 
@@ -78,6 +79,7 @@ fn tools_as_sent() -> Vec<Value> {
         Scheduling::TheirInterval,
         Scheduling::UnderALoop,
         Scheduling::UnderAGoal,
+        Scheduling::UnderAPeerReview,
         Scheduling::UnderAWatch,
         Scheduling::NoLaterLook,
     ] {
@@ -85,6 +87,7 @@ fn tools_as_sent() -> Vec<Value> {
             Arming::Allowed { free: 1 },
             Arming::UnderALoop,
             Arming::UnderAGoal,
+            Arming::UnderAPeerReview,
             Arming::Full,
             Arming::Unavailable,
         ] {
