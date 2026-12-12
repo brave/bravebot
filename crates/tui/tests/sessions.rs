@@ -2876,6 +2876,7 @@ fn a_rewind_point_keeps_no_cache_figure_in_the_record() {
 
     let mut snapshot = a_point_before_turn_two(&conversation);
     snapshot.cached = Some(bravebot_aichat::protocol::Cached {
+        written_1h_tokens: 0,
         read_tokens: 800,
         written_tokens: 100,
         stated: true,

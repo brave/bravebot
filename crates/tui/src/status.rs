@@ -4663,6 +4663,7 @@ mod tests {
         let trust = trusting();
         let mut hit = facts(&config, &trust);
         hit.cached = Some(bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 41_200,
             written_tokens: 1_800,
             stated: true,
@@ -4732,6 +4733,7 @@ mod tests {
             let trust = trusting();
             let mut turn = facts(&config, &trust);
             turn.cached = Some(bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 2_400,
                 stated: true,
@@ -4777,6 +4779,7 @@ mod tests {
         let trust = trusting();
         let mut first = facts(&config, &trust);
         first.cached = Some(bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 0,
             written_tokens: 2_400,
             stated: true,

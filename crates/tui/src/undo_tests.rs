@@ -472,6 +472,7 @@ fn undoing_a_turn_takes_its_split_back_with_its_tokens() {
                 11,
                 4,
                 bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 6,
                     written_tokens: 1,
                     stated: true,
@@ -481,6 +482,7 @@ fn undoing_a_turn_takes_its_split_back_with_its_tokens() {
                 12,
                 7,
                 bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 8,
                     written_tokens: 2,
                     stated: true,
@@ -523,6 +525,7 @@ fn undoing_a_turn_takes_its_split_back_with_its_tokens() {
                 read: 12,
                 written: 11,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 14,
                     written_tokens: 3,
                     stated: true,
@@ -548,6 +551,7 @@ fn undoing_a_turn_takes_its_split_back_with_its_tokens() {
         assert_eq!(
             session.split(),
             sessions::Split::of(11, 4).with_cache(bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 6,
                 written_tokens: 1,
                 stated: true,

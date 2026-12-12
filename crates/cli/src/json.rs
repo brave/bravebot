@@ -246,6 +246,9 @@ pub struct RequestTokens {
     pub output: u64,
     pub cache_read: u64,
     pub cache_written: u64,
+    /// Of `cache_written`, what was written for the one-hour lifetime, which is charged above the
+    /// five-minute rate. Zero where the service states no split.
+    pub cache_written_1h: u64,
     pub delegate_depth: Option<usize>,
     pub since_previous_request_ms: Option<u64>,
 }
@@ -260,6 +263,7 @@ pub fn usage_event(tokens: &Tokens, request: Option<&RequestTokens>) -> String {
             ("output", request.output.to_string()),
             ("cache_read", request.cache_read.to_string()),
             ("cache_written", request.cache_written.to_string()),
+            ("cache_written_1h", request.cache_written_1h.to_string()),
         ];
         if let Some(depth) = request.delegate_depth {
             own.push(("delegate_depth", depth.to_string()));
@@ -742,13 +746,14 @@ mod tests {
             input: 7,
             output: 2,
             cache_read: 1,
-            cache_written: 0,
+            cache_written: 3,
+            cache_written_1h: 2,
             delegate_depth: Some(1),
             since_previous_request_ms: Some(2500),
         };
         assert_eq!(
             usage_event(&tokens, Some(&request)),
-            r#"{"schema":1,"event":"usage","tokens":{"total":9,"output":2,"context":7,"cache_read":1,"cache_written":0},"request":{"input":7,"output":2,"cache_read":1,"cache_written":0,"delegate_depth":1,"since_previous_request_ms":2500}}"#
+            r#"{"schema":1,"event":"usage","tokens":{"total":9,"output":2,"context":7,"cache_read":1,"cache_written":0},"request":{"input":7,"output":2,"cache_read":1,"cache_written":3,"cache_written_1h":2,"delegate_depth":1,"since_previous_request_ms":2500}}"#
         );
         // The first request of a run has no earlier one, so the field is absent and not zero: a zero
         // reads as a request sent the instant the last one ended.

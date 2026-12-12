@@ -2442,6 +2442,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: read,
                 written_tokens: 0,
                 stated: true,

@@ -475,6 +475,7 @@ impl From<WireUsage> for Usage {
                 .unwrap_or(0)
                 .saturating_add(usage.thoughts_token_count.unwrap_or(0)),
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: usage.cached_content_token_count.unwrap_or(0),
                 written_tokens: 0,
                 stated: usage.cached_content_token_count.is_some(),

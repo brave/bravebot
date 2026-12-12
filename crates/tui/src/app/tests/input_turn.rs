@@ -1619,6 +1619,7 @@ fn a_suggestions_cost_is_charged_to_the_session() {
         prompt_tokens: 90,
         completion_tokens: 30,
         cached: bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 60,
             written_tokens: 0,
             stated: true,
@@ -1632,6 +1633,7 @@ fn a_suggestions_cost_is_charged_to_the_session() {
             read: 90,
             written: 30,
             cache: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 60,
                 written_tokens: 0,
                 stated: true,
