@@ -21,6 +21,13 @@ to another file moves that file's count.
 
 ## crates/agent/src/workspace.rs
 
+Issue #5157. `Workspace::keep_backup` stays and owns the scratch check, the checkout gap, the call
+to `kept` and the test hook, between the two journal calls. `kept`, `read_regular` and `left_at`,
+the shared walk helpers, the protected-restore checks in `put_back`, the confinement checks and every
+trust, label and release decision stay. Only the journal operations moved to `workspace/backups.rs`.
+
+## crates/agent/src/workspace.rs
+
 Issue #2097. The read, write, search and git methods stay, with `make_checkout`, `checkout_for`,
 `checkout_in`, `checkout_status` and `read_checkout_file`. `Workspace::grep_shaped` stays: it
 compares each line of the files a search walks with the pattern, which `labels.md` lists as a place

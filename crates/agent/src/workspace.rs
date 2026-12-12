@@ -98,6 +98,7 @@ fn space_variants(named: &str) -> Vec<String> {
     found
 }
 
+mod backups;
 mod bypass;
 mod carry;
 mod checkouts;
@@ -2508,42 +2509,30 @@ impl Workspace {
             self.mark_rewind_gap(CoverageGap::Scratch);
             return;
         }
-        // The guard is held to look and to push, and not across the read: a read that waits
-        // would keep `take_backups` waiting with it.
-        let room = {
-            let Ok(backups) = self.backups.lock() else {
+        // The journal is locked to look and to insert, and not across the read: a read that
+        // waits would keep `take_backups` waiting with it.
+        let room = match backups::room_for(&self.backups, resolved) {
+            Ok(Some(room)) => room,
+            Ok(None) => return,
+            Err(backups::Unavailable) => {
                 self.mark_rewind_gap(CoverageGap::BackupUnavailable);
                 return;
-            };
-            if backups.iter().any(|backup| backup.path == resolved) {
-                return;
             }
-            MAX_REWIND_BYTES.saturating_sub(bytes_held(&backups))
         };
 
         #[cfg(test)]
         self.hold_while_backing_up(resolved);
-        let mut was = kept(resolved, room);
+        let was = kept(resolved, room);
 
-        let Ok(mut backups) = self.backups.lock() else {
-            self.mark_rewind_gap(CoverageGap::BackupUnavailable);
-            return;
-        };
-        if backups.iter().any(|backup| backup.path == resolved) {
-            return;
-        }
-        // Another backup may have been taken while this one was read, so the room it was read
-        // for may be gone.
-        let room = MAX_REWIND_BYTES.saturating_sub(bytes_held(&backups));
-        if matches!(&was, Before::Bytes(bytes) if bytes.len() > room) {
-            was = Before::NotKept;
-        }
-        backups.push(Backup {
+        let backup = Backup {
             captured_trust,
             path: resolved.to_path_buf(),
             was,
             kept: kept_store,
-        });
+        };
+        if backups::insert(&self.backups, backup).is_err() {
+            self.mark_rewind_gap(CoverageGap::BackupUnavailable);
+        }
     }
 
     /// Record an effect that file backups do not fully cover.
@@ -2570,11 +2559,10 @@ impl Workspace {
 
     /// What this turn has written so far, clearing it so the next turn starts with none.
     pub fn take_backups(&self) -> Vec<Backup> {
-        let Ok(mut guard) = self.backups.lock() else {
+        backups::drain(&self.backups).unwrap_or_else(|backups::Unavailable| {
             self.mark_rewind_gap(CoverageGap::BackupUnavailable);
-            return Vec::new();
-        };
-        std::mem::take(&mut *guard)
+            Vec::new()
+        })
     }
 
     /// Put one path back as it stood, or say it could not be.
@@ -2805,17 +2793,6 @@ fn read_regular(path: &Path, most: usize) -> Option<Vec<u8>> {
         .read_to_end(&mut bytes)
         .ok()?;
     (bytes.len() <= most).then_some(bytes)
-}
-
-/// The bytes the backups taken so far hold, which is what the budget is spent on.
-fn bytes_held(backups: &[Backup]) -> usize {
-    backups
-        .iter()
-        .map(|backup| match &backup.was {
-            Before::Bytes(bytes) => bytes.len(),
-            Before::Nothing | Before::NotKept => 0,
-        })
-        .sum()
 }
 
 /// What a line left at a destination it opened, as text, up to `room` bytes.
@@ -7151,6 +7128,81 @@ mod tests {
         assert!(!old.is_complete());
         assert!(!recent.is_complete());
         assert!(workspace.take_backups().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A backup that is recorded while another is read can spend the room the other was read
+    /// for, and the bytes that no longer fit are not kept: the path is recorded as `NotKept`.
+    #[test]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    fn a_backup_read_that_loses_its_room_to_another_backup_is_not_kept() {
+        let root = crate::testutil::scratch_dir("rewind-budget-shrinks");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (first, big) = (root.join("first.txt"), root.join("big.bin"));
+        std::fs::write(&first, "ten bytes!").unwrap();
+        std::fs::write(&big, vec![0_u8; MAX_REWIND_BYTES - 5]).unwrap();
+        let workspace = Workspace::new(&root).unwrap();
+        {
+            let (inner, big) = (workspace.clone(), big.clone());
+            let spent = std::sync::atomic::AtomicBool::new(false);
+            workspace.hold_backup_reads(move |_| {
+                if !spent.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    inner.record_backup(&big, bravebot_core::label::Integrity::Trusted);
+                }
+            });
+        }
+
+        workspace.record_backup(&first, bravebot_core::label::Integrity::Trusted);
+
+        let backups = workspace.take_backups();
+        let was = |path: &Path| {
+            backups
+                .iter()
+                .find(|backup| backup.path == path)
+                .map(|backup| backup.was.clone())
+        };
+        assert_eq!(backups.len(), 2);
+        assert_eq!(was(&first), Some(Before::NotKept));
+        assert!(
+            matches!(was(&big), Some(Before::Bytes(bytes)) if bytes.len() == MAX_REWIND_BYTES - 5)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A path recorded while its own preimage is read keeps the first preimage, and the one read
+    /// afterwards is dropped.
+    #[test]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    fn a_path_recorded_during_its_own_read_keeps_the_first_preimage() {
+        let root = crate::testutil::scratch_dir("rewind-first-preimage");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("shared.txt");
+        std::fs::write(&path, "original").unwrap();
+        let workspace = Workspace::new(&root).unwrap();
+        {
+            let (inner, path) = (workspace.clone(), path.clone());
+            let recorded = std::sync::atomic::AtomicBool::new(false);
+            workspace.hold_backup_reads(move |_| {
+                if !recorded.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    inner.record_backup(&path, bravebot_core::label::Integrity::Trusted);
+                    std::fs::write(&path, "changed").unwrap();
+                }
+            });
+        }
+
+        workspace.record_backup(&path, bravebot_core::label::Integrity::Trusted);
+
+        let backups = workspace.take_backups();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].was, Before::Bytes(b"original".to_vec()));
         std::fs::remove_dir_all(root).unwrap();
     }
 
