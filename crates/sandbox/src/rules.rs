@@ -1243,17 +1243,21 @@ pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
     comparable(left) == comparable(right)
 }
 
-/// Whether `path` is at or beneath `denied`, each name compared as written or in canonical
-/// decomposition.
+/// Whether `path` is at or beneath `denied`, each name compared as written or as the volume that
+/// folds case and Unicode form opens it, and a `\\?\` prefix on a drive taken off either whatever
+/// the length ([`comparable`]).
 ///
 /// An entry for a path that is not on disk keeps the spelling it was typed in beneath the part that
 /// is ([`resolved`]), and a volume such as APFS opens a name made later under every canonically
-/// equivalent form of it, so a byte comparison misses the file once it exists in the other form.
-/// The path of a request is on disk and carries the form the volume stored. A volume that holds
-/// the two forms apart is refused more than the entry spells and never less, as for a glob
-/// ([`matches_folded`]). Case is not folded, and a name that is not text is compared as the bytes it
-/// is, so it is not taken for its lossy lookalike.
+/// equivalent form of it and in either case, so a byte comparison misses the file once it exists
+/// in the other form. The fold is the one a glob is met in ([`matches_folded`]): canonical
+/// decomposition, then upper and lower case, which joins `claß` and `class`. A volume that holds
+/// the spellings apart (NTFS holds those two apart) is refused more than the entry spells and never
+/// less. A name that is not text is compared as the bytes it is, so it is not taken for its lossy
+/// lookalike. The prefix is text compared and never handed to the system, so the limit that keeps
+/// a long path nameable does not apply to it.
 fn starts_with_folded(path: &Path, denied: &Path) -> bool {
+    let (path, denied) = (comparable(path), comparable(denied));
     let mut path = path.components();
     denied.components().all(|want| {
         path.next()
@@ -1271,10 +1275,18 @@ fn same_component_folded(left: Component, right: Component) -> bool {
         (Component::Normal(left), Component::Normal(right)) => {
             left == right
                 || matches!((left.to_str(), right.to_str()), (Some(left), Some(right))
-                    if crate::canonical::decompose(left) == crate::canonical::decompose(right))
+                    if folded(left) == folded(right))
         }
         (left, right) => left == right,
     }
+}
+
+/// `name` in the fold a volume that folds case and Unicode form opens it under ([`units`] joined),
+/// so a letter whose case is two letters is the two letters it folds to. The capital sharp s folds
+/// to the small one in the first pass and the small one to `ss` in the second, so the fold is
+/// taken twice.
+fn folded(name: &str) -> String {
+    units(&units(name).concat()).concat()
 }
 
 /// Every path a pattern names.
@@ -4009,6 +4021,53 @@ mod tests {
         );
     }
 
+    /// An allowance and a refusal that name one file in the two spellings of a letter whose case is
+    /// two letters (`claß` and `class`) are the same path, in either direction, and a refusal
+    /// pinned for a directory decides a file beneath it spelled the other way. An allowance for an
+    /// unrelated name stays in force. Rejects an override that compares names by Unicode form only.
+    #[test]
+    fn an_allowance_is_overridden_by_a_refusal_spelled_with_the_other_case_of_a_two_letter_name() {
+        let home = fresh("overridden-fold-home");
+        let base = fresh("overridden-fold-base");
+        let at = |name: &str| home.join(name).to_str().unwrap().to_owned();
+        for (allowed, denied) in [("class.md", "cla\u{df}.md"), ("cla\u{df}.md", "class.md")] {
+            let lists = Lists {
+                allow_read: vec![entry(&at(allowed)), entry(&at("other.md"))],
+                deny_read: vec![entry(&at(denied))],
+                ..Lists::default()
+            };
+            let rules = resolve(&lists, Some(&home), None, &base);
+            let states: Vec<_> = rules
+                .items()
+                .iter()
+                .filter(|item| item.list == List::AllowRead)
+                .map(|item| item.state.clone())
+                .collect();
+            assert_eq!(states.len(), 2, "{allowed:?} against {denied:?}");
+            assert_eq!(
+                states[0],
+                State::Refused(Reason::Overridden),
+                "an allowance for {allowed:?} beside a refusal of {denied:?}"
+            );
+            assert!(
+                matches!(states[1], State::InForce(_)),
+                "an allowance for an unrelated name was dropped: {:?}",
+                states[1]
+            );
+        }
+        let lists = Lists {
+            deny_read: vec![pinned(&at("cla\u{df}"))],
+            allow_read: vec![entry(home.join("CLASS").join("inner").to_str().unwrap())],
+            ..Lists::default()
+        };
+        let rules = resolve(&lists, Some(&home), None, &base);
+        assert_eq!(
+            refusal_of(&rules),
+            Some(Reason::Overridden),
+            "an allowance beneath a pinned refusal spelled the other way"
+        );
+    }
+
     /// The comparison joins the two Unicode forms of a name and nothing else: a different name, a
     /// longer name that starts with the same letters, the same name in another case and a name that
     /// is not text beside the one its lossy rendering spells each stay apart.
@@ -4027,13 +4086,133 @@ mod tests {
         assert!(!starts_with_folded(&at("caf\u{e9}s"), &at(nfc)));
         assert!(!starts_with_folded(&Path::new("/d").join(nfd), &at(nfc)));
         assert!(!same_path_folded(&Path::new("/d").join(nfd), &at(nfc)));
-        // Another case is another name here, as it is for an entry without a wildcard.
-        assert!(!starts_with_folded(&at("CAF\u{c9}"), &at(nfc)));
         // The directory above is not the entry.
         assert!(!starts_with_folded(
             &Path::new("/e").join(nfd).join("key"),
             &at(nfc)
         ));
+    }
+
+    /// A denied path is met in the other case as well, and by a letter whose case is two letters
+    /// in its other spelling, since a volume such as APFS opens `class.md` as the file stored as
+    /// `claß.md` and the person's entry names one of them (permissions.md says a deny rule covers
+    /// `claß` and `class`). A name that differs by more than case, a longer name and a name above
+    /// the entry stay apart. Rejects a comparison that folds Unicode form only, and one that folds
+    /// the letter in one direction (the entry's spelling into the path's) only.
+    #[test]
+    fn a_denied_path_is_met_in_the_other_case_and_by_a_letter_whose_case_is_two_letters() {
+        let at = |name: &str| Path::new("/d").join(name);
+        let pairs: [(&str, &str); 8] = [
+            ("cla\u{df}.md", "class.md"),
+            ("class.md", "cla\u{df}.md"),
+            ("class.md", "CLASS.MD"),
+            ("cla\u{df}.md", "CLA\u{1e9e}.md"),
+            ("cla\u{df}.md", "CLASS.md"),
+            ("caf\u{e9}.md", "CAF\u{c9}.md"),
+            ("src", "\u{17f}rc"),
+            ("cafe\u{301}.md", "CAF\u{c9}.MD"),
+        ];
+        for (entry, path) in pairs {
+            assert!(
+                starts_with_folded(&at(path), &at(entry)),
+                "{path:?} is not met by an entry for {entry:?}"
+            );
+            assert!(
+                same_path_folded(&at(path), &at(entry)) && same_path_folded(&at(entry), &at(path)),
+                "{path:?} and {entry:?} are not the same path"
+            );
+            // Beneath the entry, and the entry spelled for a directory above the name.
+            assert!(starts_with_folded(&at(path).join("key"), &at(entry)));
+            assert!(!starts_with_folded(&at(entry), &at(path).join("key")));
+        }
+        for (entry, path) in [
+            ("cla\u{df}.md", "clas.md"),
+            ("cla\u{df}.md", "classes.md"),
+            ("cla\u{df}.md", "xclass.md"),
+            ("class.md", "classe.md"),
+            ("cafe", "caf\u{e9}"),
+        ] {
+            assert!(
+                !starts_with_folded(&at(path), &at(entry)),
+                "{path:?} is met by an entry for {entry:?}"
+            );
+        }
+        assert!(!starts_with_folded(
+            &Path::new("/e").join("class.md"),
+            &at("cla\u{df}.md")
+        ));
+    }
+
+    /// A `\\?\` prefix on a drive path is the same path as the path without it, in an entry and in
+    /// the path judged, whatever the length: the text is only compared, and the limit that keeps a
+    /// long path nameable ([`without_verbatim_prefix`]) is about handing it to the system. A
+    /// different drive, a longer name and a share are not it. Rejects a comparison that compares
+    /// the prefix as part of the name, as `under` does not.
+    #[test]
+    fn a_denied_path_is_met_with_or_without_a_verbatim_prefix() {
+        for (plain, verbatim) in [
+            (r"C:\work\key".to_string(), r"\\?\C:\work\key".to_string()),
+            (r"c:\work\key".to_string(), r"\\?\c:\work\key".to_string()),
+            (
+                format!(r"C:\{}\key", "d".repeat(300)),
+                format!(r"\\?\C:\{}\key", "d".repeat(300)),
+            ),
+        ] {
+            let (plain, verbatim) = (Path::new(&plain), Path::new(&verbatim));
+            assert!(starts_with_folded(plain, verbatim), "{verbatim:?} entry");
+            assert!(starts_with_folded(verbatim, plain), "{plain:?} entry");
+            assert!(same_path_folded(plain, verbatim));
+            assert!(same_path_folded(verbatim, plain));
+        }
+        assert!(!starts_with_folded(
+            Path::new(r"\\?\D:\work\key"),
+            Path::new(r"C:\work\key")
+        ));
+        assert!(!starts_with_folded(
+            Path::new(r"C:\work\key"),
+            Path::new(r"\\?\C:\work\keys")
+        ));
+        assert!(!starts_with_folded(
+            Path::new(r"\\?\C:\work"),
+            Path::new(r"C:\work\key")
+        ));
+        assert!(!starts_with_folded(
+            Path::new(r"\\?\UNC\host\share\key"),
+            Path::new(r"C:\work\key")
+        ));
+    }
+
+    /// On a Windows host the prefix is a component of its own and the entry and the path are
+    /// compared beneath it, so an entry for a directory meets a file inside it in either spelling.
+    #[cfg(windows)]
+    #[test]
+    fn a_denied_directory_is_met_beneath_a_verbatim_prefix_and_without_it() {
+        let plain = Path::new(r"C:\work\dir");
+        let verbatim = Path::new(r"\\?\C:\work\dir");
+        let inside_plain = Path::new(r"C:\work\dir\key");
+        let inside_verbatim = Path::new(r"\\?\C:\work\dir\key");
+        assert!(starts_with_folded(inside_verbatim, plain));
+        assert!(starts_with_folded(inside_plain, verbatim));
+        assert!(same_path_folded(plain, verbatim));
+        assert!(!starts_with_folded(verbatim, inside_plain));
+    }
+
+    /// The person's `denyRead` entry for a file that is not on disk keeps the spelling it was typed
+    /// in, and `denies` meets the file under the other spelling of its name, as the volume opens it
+    /// (CMDLINE-5). A file under another name is not met.
+    #[test]
+    fn denies_meets_a_source_spelled_with_the_other_case_of_a_two_letter_name() {
+        let dir = fresh("denies-two-letter-case");
+        let base = fresh("denies-two-letter-case-base");
+        let lists = only(List::DenyRead, dir.join("cla\u{df}.md").to_str().unwrap());
+        let rules = resolve(&lists, Some(&base), None, &base);
+        let dir = resolved(&dir);
+        for named in ["cla\u{df}.md", "class.md", "CLASS.md", "CLA\u{1e9e}.md"] {
+            assert!(denies(&rules, &dir.join(named), false), "{named}");
+        }
+        for named in ["clas.md", "classes.md", "other.md"] {
+            assert!(!denies(&rules, &dir.join(named), false), "{named}");
+        }
     }
 
     /// A name that is not text is compared as the bytes it is, and is not the name its lossy

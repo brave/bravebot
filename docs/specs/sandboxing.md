@@ -3840,9 +3840,18 @@ was written in beneath the part that is. A volume that opens a name under every 
 equivalent form (APFS) opens a file made there later under either form, so the path of a request and
 an allowance at the path a refusal names are compared with the refusal one name at a time, as
 written or in canonical decomposition, whichever form the entry and the file are in. A name that is not
-text is compared as the bytes it is. Case is not folded, since the entry names one path and not a
-pattern, and a volume that holds the two forms apart is refused more than the entry spells and never
-less. A recorded writable directory and a `PATH` entry that do not exist, spelled in different
+text is compared as the bytes it is. The comparison also folds case as a glob does (canonical
+decomposition, then upper and lower case), so an entry for `claß.md` meets `class.md` and `CLASS.md`,
+and a `\\?\` prefix on a drive is taken off either side whatever the length, since the text is only
+compared. A volume that holds the spellings apart (NTFS holds `claß.md` and `class.md` apart) is
+refused more than the entry spells and never less: that over-refusal is a decision, taken so that
+APFS, which opens them as one file, is covered.
+
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_in_the_other_case_and_by_a_letter_whose_case_is_two_letters`
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_with_or_without_a_verbatim_prefix`
+`verified-by: bravebot_sandbox::rules::denies_meets_a_source_spelled_with_the_other_case_of_a_two_letter_name`
+
+A recorded writable directory and a `PATH` entry that do not exist, spelled in different
 forms, are compared by name only ([SANDBOX-30](#SANDBOX-30)).
 
 A glob in `denyRead` folds by the comparison above and does not ask the volume, so what a volume does
