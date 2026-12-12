@@ -3571,6 +3571,8 @@ declaration, from two terminals, share a file and a claim, and the later one rep
 `verified-by: bravebot_mcp::oauth::the_endpoints_are_those_of_the_issuer_agreed_to_and_of_no_other`
 `verified-by: bravebot_agent::servers::a_server_signed_in_to_with_no_sign_in_stored_is_not_started_and_is_sent_nothing`
 `verified-by: bravebot_agent::mcp::a_call_to_a_server_whose_sign_in_is_needed_names_the_command_that_signs_in`
+`verified-by: bravebot_agent::mcp::an_apply_steps_call_to_a_server_whose_sign_in_is_needed_names_the_command_that_signs_in`
+`verified-by: bravebot_agent::servers::a_handshake_that_ended_for_a_sign_in_is_noted_with_the_command_that_signs_in`
 `verified-by: bravebot_skus::mcp_oauth::tests::every_sign_in_of_an_alias_is_forgotten_and_no_other_file`
 `verified-by: bravebot_cli::mcp::removing_a_server_removes_its_stored_sign_ins_and_no_other`
 `verified-by: bravebot_cli::mcp_auth::a_sign_in_that_stopped_tells_the_person_to_run_this_command_again`

@@ -4482,23 +4482,7 @@ done
             &mut sink,
         )
         .expect("policy");
-        let resolved = Labelled::new(
-            bravebot_core::apply::Resolved {
-                calls: vec![bravebot_core::apply::Call {
-                    tool: 0,
-                    name: "ask".to_string(),
-                    arguments: Vec::new(),
-                    sent: Vec::new(),
-                    after: None,
-                }],
-                dropped: Default::default(),
-            },
-            bravebot_core::label::Label::trusted_public(),
-        );
-        policy
-            .keep_applied("weather", &resolved, &[0])
-            .map_err(|denial| denial.message)
-            .expect("the call is kept");
+        let resolved = kept_one_call(&mut policy, "weather", "ask");
         let mut confirmer = can();
         let mut reporter = crate::report::RecordingReporter::default();
         let Called::Answered(output) = call_applied(
@@ -4604,6 +4588,34 @@ done
         }
     }
 
+    /// A resolved list of one call to `tool` of `alias`, as an `apply` step makes it, with the call
+    /// kept as the person's tick keeps it.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn kept_one_call<S: Sink>(
+        policy: &mut Policy<'_, S>,
+        alias: &str,
+        tool: &str,
+    ) -> Labelled<bravebot_core::apply::Resolved> {
+        let resolved = Labelled::new(
+            bravebot_core::apply::Resolved {
+                calls: vec![bravebot_core::apply::Call {
+                    tool: 0,
+                    name: tool.to_string(),
+                    arguments: Vec::new(),
+                    sent: Vec::new(),
+                    after: None,
+                }],
+                dropped: Default::default(),
+            },
+            bravebot_core::label::Label::trusted_public(),
+        );
+        policy
+            .keep_applied(alias, &resolved, &[0])
+            .map_err(|denial| denial.message)
+            .expect("the call is kept");
+        resolved
+    }
+
     /// A source of tokens with no sign-in behind it, as a server whose stored sign-in ended is.
     #[derive(Debug)]
     struct NoSignIn;
@@ -4677,6 +4689,63 @@ done
             panic!("the call did not end as a problem");
         };
         assert_eq!(said, crate::mcp_oauth::the_sign_in_is_needed("mail"));
+        assert!(said.contains("bravebot mcp auth mail"), "{said}");
+        assert!(!said.contains("error: calling"), "{said}");
+    }
+
+    /// SERVERS-30: a call of an `apply` step to a server whose sign-in is needed ends in the same
+    /// sentence a turn's call does, which names `bravebot mcp auth <alias>`, and not in the
+    /// catch-all's words.
+    ///
+    /// The regression it rejects: `call_applied` wording the error itself as `error: calling
+    /// <name> failed: ...`, which names no command.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn an_apply_steps_call_to_a_server_whose_sign_in_is_needed_names_the_command_that_signs_in() {
+        let listing = bravebot_mcp::protocol::listed_or_none(
+            "mail",
+            Err(McpError::Server {
+                code: -32601,
+                method: "tools/list".to_string(),
+            }),
+        )
+        .expect("an empty listing");
+        let reached = Reached::new(
+            Connection::Http(
+                bravebot_mcp::HttpServer::new("mail", "http://127.0.0.1:9/mcp")
+                    .signed_in_with(Box::new(NoSignIn)),
+            ),
+            listing,
+            Digest::parse(&"d".repeat(64)).expect("a digest"),
+        );
+        let session = Session::new(
+            vec![reached],
+            PathBuf::new(),
+            None,
+            false,
+            Managed::default(),
+        );
+        let offer = offer_over_for_test(&session, &[("mcp__mail__list", "mail", "list")]);
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for(&mut sink, "mail");
+        let resolved = kept_one_call(&mut policy, "mail", "list");
+
+        let called = call_applied(
+            &mut policy,
+            &offer,
+            &bravebot_net::Egress::new(),
+            &mut can(),
+            &mut crate::report::RecordingReporter::default(),
+            "mail",
+            0,
+            &resolved,
+            false,
+        );
+
+        let Called::Problem(said) = called else {
+            panic!("the call did not end as a problem");
+        };
         assert!(said.contains("bravebot mcp auth mail"), "{said}");
         assert!(!said.contains("error: calling"), "{said}");
     }

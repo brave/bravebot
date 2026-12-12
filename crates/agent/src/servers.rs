@@ -11685,14 +11685,43 @@ for line in sys.stdin:
         let failure = outcome.err().expect("the server was started");
         assert!(matches!(failure, McpError::SignInNeeded), "{failure:?}");
         assert!(hop.is_none());
-        // The note a session gives for it is the one sentence that names the command, and nothing
-        // the server said.
-        let note = crate::mcp_oauth::the_sign_in_is_needed("mail");
-        assert!(note.contains("bravebot mcp auth mail"), "{note}");
         assert!(
             bodies.recv_timeout(Duration::from_millis(300)).is_err(),
             "a request reached the server before anyone signed in"
         );
+    }
+
+    /// SERVERS-30: a server whose handshake ended because the sign-in is needed, with no hop for
+    /// the person, is noted in the one sentence that names `bravebot mcp auth <alias>`, and not in
+    /// the sentence for a handshake that did not complete.
+    ///
+    /// The regression it rejects: the outcome falling through to the catch-all arm, which says the
+    /// handshake did not complete with the error's words and names no command.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_handshake_that_ended_for_a_sign_in_is_noted_with_the_command_that_signs_in() {
+        let (sender, received) = mpsc::channel();
+        sender
+            .send(("mail".to_string(), Err(McpError::SignInNeeded), None))
+            .expect("the receiver is held");
+        let waiting = vec![(
+            "mail".to_string(),
+            Instant::now() + Duration::from_secs(30),
+            5,
+        )];
+        let mut notes = Vec::new();
+        let mut hops = Vec::new();
+
+        let started = collect_handshakes(waiting, &received, &mut notes, &mut hops);
+
+        assert!(started.is_empty());
+        assert!(hops.is_empty(), "no hop was sent, so none is asked about");
+        let [note] = notes.as_slice() else {
+            panic!("one note was expected: {notes:?}");
+        };
+        assert!(note.contains("bravebot mcp auth mail"), "{note}");
+        assert!(!note.contains("did not complete its handshake"), "{note}");
     }
 
     /// As [`serving`] with the weather server, reporting the headers of each request instead of its
