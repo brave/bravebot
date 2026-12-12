@@ -58,7 +58,9 @@ mod policy_view;
 #[cfg(all(unix, test))]
 use openshell::{OPENSHELL_LEDGER, openshell_policy_directory};
 #[cfg(unix)]
-use openshell::{OpenShellPlaces, start_in_openshell, sweep_openshell};
+use openshell::{
+    OpenShellFields, OpenShellPlaces, start_and_handshake_in_openshell, sweep_openshell,
+};
 use policy_view::nameable;
 pub use policy_view::{Access, EffectivePolicy, PolicyEgress, PolicyRow};
 
@@ -3795,8 +3797,7 @@ fn start_under_offering(
     if plans.is_empty() {
         return Vec::new();
     }
-    let (sender, received) =
-        mpsc::channel::<(String, McpResult<crate::mcp::Reached>, Option<Hop>)>();
+    let (sender, received) = mpsc::channel::<Startup>();
     let mut waiting: Vec<(String, Instant, u64)> = Vec::new();
     let sandbox = plans
         .iter()
@@ -3853,8 +3854,7 @@ fn start_under_offering(
                         continue;
                     }
                 };
-                waiting.push(wait_for(&alias, timeouts));
-                std::thread::spawn(move || {
+                schedule(&mut waiting, sender, alias, timeouts, move |_| {
                     // Held apart from the handshake, so a server that fails one has been stopped
                     // by the time its home is removed.
                     let outcome = handshake_local(
@@ -3878,7 +3878,7 @@ fn start_under_offering(
                             .applying(apply_arguments)
                             .covered(covered_tools)
                     });
-                    let _ = sender.send((alias, outcome, None));
+                    (outcome, None)
                 });
             }
             Plan::OpenShell {
@@ -3908,53 +3908,28 @@ fn start_under_offering(
                     sweep_openshell(home, notes);
                     let places = OpenShellPlaces::of(home);
                     let hosts = openshell_hosts(session, allowed_hosts.as_deref());
-                    waiting.push(wait_for(&alias, timeouts));
-                    std::thread::spawn(move || {
-                        // The sandbox is held by the server from here, so a start or a handshake
-                        // that fails drops it, and the sandbox goes with it.
-                        let outcome = start_in_openshell(
-                            &alias,
-                            &program,
-                            &arguments,
-                            &image,
-                            &hosts,
-                            diagnostics,
+                    let fields = OpenShellFields {
+                        program,
+                        arguments,
+                        image,
+                        declared,
+                        tools,
+                        exclude_tools,
+                        ask_every_call,
+                        choice_arguments,
+                        apply_arguments,
+                        covered_tools,
+                    };
+                    schedule(&mut waiting, sender, alias, timeouts, move |alias| {
+                        let outcome = start_and_handshake_in_openshell(
+                            alias,
+                            fields,
+                            hosts,
                             &places,
-                        )
-                        .and_then(|(server, sandbox, name)| {
-                            let started = t!(
-                                servers_openshell_started,
-                                alias = &alias,
-                                name = &name,
-                                image = &image
-                            )
-                            .to_string();
-                            let shown = crate::mcp::Sandboxed { name, image, hosts };
-                            handshake_local(
-                                server,
-                                declared,
-                                None,
-                                timeouts,
-                                &tools,
-                                &exclude_tools,
-                                false,
-                                // Nothing an OpenShell server writes between requests is read for
-                                // an event, so its declaration's senders are not passed on.
-                                Vec::new(),
-                            )
-                            .map(|reached| {
-                                reached
-                                    .in_a_sandbox_for_manifest_runs(sandbox, shown)
-                                    .asking_every_call(ask_every_call)
-                                    .choosing(choice_arguments)
-                                    .applying(apply_arguments)
-                                    .covered(covered_tools)
-                                    .noting(vec![started])
-                            })
-                        });
-                        // A session that stopped waiting has no use for the server, and dropping
-                        // it here removes its sandbox.
-                        sender.send((alias, outcome, None)).ok();
+                            timeouts,
+                            diagnostics,
+                        );
+                        (outcome, None)
                     });
                 }
             }
@@ -3968,10 +3943,9 @@ fn start_under_offering(
                 exclude_tools,
                 ask_every_call,
             } => {
-                waiting.push(wait_for(&alias, timeouts));
-                std::thread::spawn(move || {
+                schedule(&mut waiting, sender, alias, timeouts, move |alias| {
                     let (outcome, hop) = handshake_remote(
-                        &alias,
+                        alias,
                         url.clone(),
                         headers,
                         declared,
@@ -3981,13 +3955,13 @@ fn start_under_offering(
                     );
                     let outcome = outcome.map(|reached| reached.asking_every_call(ask_every_call));
                     let hop = hop.map(|destination| Hop {
-                        alias: alias.clone(),
+                        alias: alias.to_string(),
                         url,
                         declared,
                         declaration,
                         destination,
                     });
-                    let _ = sender.send((alias, outcome, hop));
+                    (outcome, hop)
                 });
             }
         }
@@ -4177,6 +4151,34 @@ fn collect_handshakes(
     }
     started.sort_by(|one, other| one.alias().cmp(other.alias()));
     started
+}
+
+/// What one server's startup worker sends back: its alias, how its handshake went, and where its
+/// handshake was redirected to, for a remote server a hop refused it.
+type Startup = (String, McpResult<crate::mcp::Reached>, Option<Hop>);
+
+/// Give the server `alias` its deadline and run `work` on a thread of its own, which sends the
+/// outcome and the hop `work` returns to `sender`.
+///
+/// The deadline is registered before the thread starts, so a handshake that never returns is still
+/// given up on. `work` is given the alias, and the result it returns is carried to
+/// [`collect_handshakes`] without being read here. A session that stopped waiting has no use for
+/// the outcome, and dropping it where it could not be sent stops the server it holds, which for one
+/// in an OpenShell sandbox removes the sandbox.
+fn schedule<W>(
+    waiting: &mut Vec<(String, Instant, u64)>,
+    sender: mpsc::Sender<Startup>,
+    alias: String,
+    timeouts: Timeouts,
+    work: W,
+) where
+    W: FnOnce(&str) -> (McpResult<crate::mcp::Reached>, Option<Hop>) + Send + 'static,
+{
+    waiting.push(wait_for(&alias, timeouts));
+    std::thread::spawn(move || {
+        let (outcome, hop) = work(&alias);
+        let _ = sender.send((alias, outcome, hop));
+    });
 }
 
 /// The server `alias`, the time its handshake is given up on, and the seconds each of its
@@ -12396,5 +12398,52 @@ done
             assert_eq!(openshell_policy_directory(&home), None, "{why}");
             assert_eq!(OpenShellPlaces::of(&home).policy_directory, None, "{why}");
         }
+    }
+
+    /// A handshake that never returns is still given up on, and a handshake that does is heard once
+    /// under its own alias, whichever transport started it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_startup_worker_has_its_deadline_registered_before_its_work_runs_and_sends_one_outcome() {
+        let (sender, received) = mpsc::channel::<Startup>();
+        let (release, gate) = mpsc::channel::<()>();
+        let mut waiting = Vec::new();
+        let timeouts = Timeouts {
+            startup: Some(7),
+            ..Timeouts::default()
+        };
+        schedule(
+            &mut waiting,
+            sender,
+            "held".to_string(),
+            timeouts,
+            move |alias| {
+                assert_eq!(alias, "held");
+                gate.recv_timeout(Duration::from_secs(30))
+                    .expect("the test lets the work finish");
+                (Err(McpError::Confinement("refused".to_string())), None)
+            },
+        );
+        let [(waited, deadline, seconds)] = waiting.as_slice() else {
+            panic!("one deadline is registered by the time schedule returns");
+        };
+        assert_eq!((waited.as_str(), *seconds), ("held", 7));
+        assert!(*deadline > Instant::now() + Duration::from_secs(21));
+        assert!(
+            received.try_recv().is_err(),
+            "nothing is sent while the work is still running"
+        );
+        release.send(()).unwrap();
+        let (alias, outcome, hop) = received
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the outcome is sent");
+        assert_eq!(alias, "held");
+        assert!(matches!(outcome, Err(McpError::Confinement(reason)) if reason == "refused"));
+        assert!(hop.is_none());
+        assert!(
+            received.recv_timeout(Duration::from_secs(30)).is_err(),
+            "exactly one outcome is sent"
+        );
     }
 }
