@@ -180,6 +180,13 @@ pub struct Activity {
     target: LeftOut,
     pub shown_target: String,
     pub shown_file: String,
+    /// Left out: the protocol `kind` and `locations` an editor speaking ACP is sent are built from
+    /// this field, and a phone's card draws none of it (ACP-14).
+    #[serde(deserialize_with = "crate::questions::sent")]
+    tool: LeftOut,
+    /// Left out, for the reason `tool` is.
+    #[serde(deserialize_with = "crate::questions::sent")]
+    names_a_file: LeftOut,
     pub why: String,
     /// None while the call runs.
     #[serde(deserialize_with = "crate::questions::sent")]

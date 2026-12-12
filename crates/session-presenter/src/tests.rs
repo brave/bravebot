@@ -481,7 +481,8 @@ fn strict_rows() -> Vec<(RowKind, &'static str, Value)> {
             "tool.finished",
             json!({
                 "call": 3, "verb": "Edit", "target": "src/lib.rs", "shownTarget": "src/lib.rs",
-                "shownFile": "src/lib.rs", "why": "", "note": "1 line", "failed": false,
+                "shownFile": "src/lib.rs", "tool": "edit_file", "namesAFile": true,
+                "why": "", "note": "1 line", "failed": false,
                 "untrusted": false, "changes": [{"kind": "added", "text": "x"}], "waitedSeconds": null,
             }),
         ),
@@ -755,7 +756,8 @@ fn every_kind_of_row_reads_and_a_placeholder_keeps_its_place() {
         "tool.finished",
         json!({
             "call": 3, "verb": "Read", "target": "src/lib.rs", "shownTarget": "src/lib.rs",
-            "shownFile": "src/lib.rs", "why": "", "note": "120 lines", "failed": false,
+            "shownFile": "src/lib.rs", "tool": "read_file", "namesAFile": true,
+            "why": "", "note": "120 lines", "failed": false,
             "untrusted": false, "changes": [], "waitedSeconds": null,
         }),
     );

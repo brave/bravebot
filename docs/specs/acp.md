@@ -399,3 +399,30 @@ field is empty, as the emptiness check of `say()` is.
 `verified-by: bravebot_config::settings::only_a_boolean_true_under_acp_turns_the_slash_commands_on`
 `verified-by: bravebot_config::settings::a_checkout_layer_cannot_turn_the_slash_commands_on`
 `verified-by: bravebot_config::settings::a_managed_file_cannot_turn_the_slash_commands_on`
+
+<a id="ACP-14"></a>
+### ACP-14: a started call names its kind and, where it has one, its path
+
+The `tool_call` a call's start sends carries a `kind` chosen from a closed table of the tool's own
+name: a read is `read`, a write, `apply_checkout`, `download_url` and `image_generate` are `edit`,
+`search` and `search_skills` and `web_search` are `search`, `run`, `spawn_agent` and `propose_plan`
+are `execute`, `spawn_processor` and `advisor` are `think`, `fetch_url` is `fetch`, and every other
+name, including a server's own tool, is `other`. The table sits beside the one the permission
+request's own kind comes from ([ACP-3](#ACP-3)), and is keyed the same way: a write is `edit`
+there too, `run` is `execute`, `fetch_url` is `fetch`.
+
+The same update carries `locations`, one `{ path }`, where the tool's own routing field names a
+path or a directory, the same field that decides whether a screen spells the call's target as a
+file's name ([PROMPT-1](prompting.md#PROMPT-1)). The path is the target as the permission request
+for the same path spells it, joined onto the session's directory as a landed write's diff path is
+([ACP-12](#ACP-12)), so the editor is offered an absolute path, and then pictured, so a control
+character the target carried does not reach the editor raw ([ACP-6](#ACP-6)). A call whose routing
+field is not a path, such as `run` or `fetch_url`, and a call whose target is empty, sends no
+`locations`.
+
+Both are decided from the tool's own name and routing field, which dispatch matched and a person
+could approve, and never from anything the call returned.
+
+`verified-by: bravebot_ui_bridge::acp::a_tool_calls_kind_comes_from_the_closed_table`
+`verified-by: bravebot_ui_bridge::acp::a_call_whose_tool_names_a_file_sends_the_editor_a_location_with_the_path_pictured`
+`verified-by: bravebot_ui_bridge::acp::a_call_whose_tool_names_no_file_sends_no_locations`
