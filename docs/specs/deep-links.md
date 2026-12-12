@@ -117,7 +117,7 @@ any directory would choose where somebody else's files are read from, one a pers
 `verified-by: bravebot_cli::deep_link::a_directory_nobody_vouched_for_starts_in_home_and_says_so`
 `verified-by: bravebot_cli::deep_link::a_relative_directory_is_refused`
 `verified-by: bravebot_cli::deep_link::a_network_path_as_the_directory_is_refused_from_its_text`
-`verified-by: bravebot_cli::deep_link::the_refusal_of_a_network_path_does_not_repeat_it`
+`verified-by: bravebot_cli::deep_link::the_refusal_of_a_network_path_names_its_kind_and_differs_from_a_relative_directory`
 `verified-by: bravebot_cli::deep_link::the_list_of_vouched_directories_is_asked_before_the_directory_is_looked_at`
 `verified-by: bravebot_cli::deep_link::a_network_path_is_not_looked_at_or_listed_by_place`
 `verified-by: bravebot_cli::deep_link::a_real_directory_spelled_with_two_leading_separators_is_not_entered`

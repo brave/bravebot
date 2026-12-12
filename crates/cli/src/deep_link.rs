@@ -6,6 +6,7 @@
 //! about the link's own shape and about which directory the session may start in.
 
 use bravebot_core::spelling::is_network_path;
+use bravebot_filetype::network_path::is_network_path as path_is_network_path;
 use bravebot_i18n::t;
 use std::path::{Path, PathBuf};
 
@@ -183,7 +184,7 @@ fn place_with(
             note: None,
         };
     };
-    if !is_network_path(&asked.to_string_lossy()) && listed(asked) && is_dir(asked) {
+    if !path_is_network_path(asked) && listed(asked) && is_dir(asked) {
         return Placement {
             start_in: Some(asked.to_path_buf()),
             note: None,
@@ -326,10 +327,12 @@ mod tests {
         assert!(parse(&format!("bravebot://open?dir={dir}")).is_ok());
     }
 
-    /// LINK-1, LINK-3: the refusal of a network path says what it refused and does not repeat the
-    /// path, which is the sender's text.
+    /// LINK-1, LINK-3: the refusal of a network path names its kind and differs from the refusal of
+    /// a relative directory. That the refusal does not repeat the path, which is the sender's text,
+    /// is pinned by `a_link_that_asks_for_more_or_is_switched_off_starts_nothing` in `running.rs`,
+    /// which checks that stderr holds no `attacker-host`.
     #[test]
-    fn the_refusal_of_a_network_path_does_not_repeat_it() {
+    fn the_refusal_of_a_network_path_names_its_kind_and_differs_from_a_relative_directory() {
         let said = Refused::NetworkPath.said();
         assert_ne!(said, Refused::Directory.said());
         assert!(said.contains("network"), "{said}");
