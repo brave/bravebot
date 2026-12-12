@@ -1013,11 +1013,13 @@ impl Workspace {
         // form it spells the root. A drop is read where it lands (`resolve_attachment`), which
         // canonicalizes an absolute name and no other, so the name an absolute one lands on is asked
         // about the same way. A relative name is never resolved against the process's directory:
-        // it names a file below the root, and the process may be somewhere else.
+        // it names a file below the root, and the process may be somewhere else. On Windows
+        // `canonicalize` on a network path connects to its host, so such a name, and one that goes
+        // through a link to one, is not asked about the file system. The read of it is refused
+        // from its text (`resolve_attachment`).
         asked(named)
             || self.below_root(named).is_some_and(|inside| asked(&inside))
-            || Path::new(named)
-                .is_absolute()
+            || (Path::new(named).is_absolute() && !leads_to_a_network_path(Path::new(named)))
                 .then(|| Path::new(named).canonicalize().ok())
                 .flatten()
                 .is_some_and(|landed| self.landed_name_is_denied(policy, &landed))
@@ -7971,6 +7973,46 @@ mod tests {
         assert!(
             !workspace.rule_denies_reading(&policy, &spelled("main.rs").to_string_lossy()),
             "a link from outside the root to an uncovered file was covered"
+        );
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// A dropped name that spells a network path is not canonicalized to find the file a rule is
+    /// written about, since on Windows that call connects to the host (DROP-7). A Unix host reads
+    /// `//dir/x` as the local `/dir/x`, so the link under it that lands on a covered file shows that
+    /// only the text decides. The control is the single-separator spelling of the same link, which
+    /// is covered.
+    #[cfg(unix)]
+    #[test]
+    fn a_dropped_name_that_spells_a_network_path_is_not_landed_when_a_deny_rule_is_in_force() {
+        let scratch = crate::testutil::scratch_dir("deny-network-name");
+        std::fs::remove_dir_all(&scratch).ok();
+        let project = scratch.join("project");
+        std::fs::create_dir_all(project.join("held/src")).unwrap();
+        std::fs::write(project.join("held/src/lib.rs"), "x").unwrap();
+        let outside = scratch.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(project.join("held/src/lib.rs"), outside.join("held.rs"))
+            .unwrap();
+        let workspace = Workspace::new(&project).unwrap();
+        let mut sink = bravebot_core::RecordingSink::new();
+        let policy = denying_reads(&mut sink, "held/src/lib.rs");
+
+        let single = workspace
+            .root()
+            .parent()
+            .unwrap()
+            .join("outside")
+            .join("held.rs")
+            .to_string_lossy()
+            .to_string();
+        assert!(
+            workspace.rule_denies_reading(&policy, &single),
+            "the control, the link spelled with one separator, was not covered"
+        );
+        assert!(
+            !workspace.rule_denies_reading(&policy, &format!("/{single}")),
+            "a name that spells a network path was canonicalized"
         );
         std::fs::remove_dir_all(&scratch).ok();
     }

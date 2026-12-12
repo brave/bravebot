@@ -256,7 +256,10 @@ every host and before `is_file` or `canonicalize` is called, and the line is a p
 way goes through a link whose target is one is refused the same way, the links read one at a time
 and none followed. The agent's read of a dropped file ([DROP-3](#DROP-3)) refuses such an absolute
 name before `canonicalize` as well, so a name that reaches it by another road is not asked about
-either. The verbatim form of a drive (`\\?\C:\work`) is a drive path and is not refused for that.
+either, and the check of a `deny` rule against a dropped name does not canonicalize one. The names a
+Ctrl-V takes from the clipboard ([PASTE-12](pasting.md#PASTE-12)) are held to the same refusal before
+the file system is asked whether each is a file. The verbatim form of a drive (`\\?\C:\work`) is a
+drive path and is not refused for that.
 
 **Why.** Guessing wrong in the permissive direction would attach a file because somebody mentioned
 its name, which is a path nobody's gesture put there.
@@ -281,6 +284,8 @@ its name, which is a path nobody's gesture put there.
 `verified-by: bravebot_tui::dropped::a_path_through_a_link_to_a_network_path_is_not_followed`
 `verified-by: bravebot_tui::drop::a_pasted_network_path_is_text_even_where_the_host_would_find_a_file_under_it`
 `verified-by: bravebot_agent::workspace::a_dropped_name_that_spells_a_network_path_is_refused_before_the_file_system_is_asked`
+`verified-by: bravebot_agent::workspace::a_dropped_name_that_spells_a_network_path_is_not_landed_when_a_deny_rule_is_in_force`
+`verified-by: bravebot_tui::clipboard::a_network_path_on_the_clipboard_is_not_asked_about`
 
 <a id="DROP-8"></a>
 ### DROP-8: a file dropped onto a line queued mid-turn is named, not carried

@@ -30,7 +30,7 @@ pub struct Dropped {
 /// On Windows a call on `\\host\share\x` connects to the host it names, and the text of a paste is
 /// chosen by whoever wrote it, so such a name is refused from its text on every host before any
 /// call is made on it (DROP-7).
-fn names_a_file(path: &str, exists: &impl Fn(&str) -> bool) -> bool {
+pub(crate) fn names_a_file(path: &str, exists: &impl Fn(&str) -> bool) -> bool {
     !is_network_path(path) && exists(path)
 }
 
