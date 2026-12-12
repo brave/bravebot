@@ -675,6 +675,60 @@ button.fresh-project:disabled { cursor: default; color: inherit; }
 .welcome-open { flex: none; }
 .welcome-shortcut { font: var(--type-caption); color: var(--ink-tertiary); }
 .welcome .composer-tray { margin: 0; border-bottom: 1px solid var(--border-subtle); border-radius: var(--radius-card); }
+.tip-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--leo-spacing-s);
+  padding: var(--leo-spacing-l) var(--leo-spacing-xl);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+}
+.tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--leo-spacing-m);
+}
+.tip-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--leo-spacing-s);
+  font: var(--type-caption);
+  color: var(--ink-accent);
+}
+.tip-badge leo-icon { --leo-icon-size: var(--icon-control); }
+.tip-nav { display: inline-flex; align-items: center; gap: var(--leo-spacing-s); }
+.tip-title {
+  margin: 0;
+  font: var(--type-meta-strong);
+  color: var(--ink-primary);
+  text-wrap: balance;
+}
+.tip-body {
+  margin: 0;
+  font: var(--type-meta);
+  color: var(--ink-secondary);
+  text-wrap: pretty;
+}
+.tip-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--leo-spacing-m);
+  margin-top: var(--leo-spacing-s);
+}
+.tip-doc-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--leo-spacing-s);
+  font: var(--type-caption);
+  color: var(--ink-link);
+  text-decoration: none;
+}
+.tip-doc-link:hover { text-decoration: underline; }
+.tip-doc-link leo-icon { --leo-icon-size: var(--icon-meta); }
+.tip-turn-off { flex: none; }
 .welcome-recents { display: flex; flex-direction: column; margin-top: var(--leo-spacing-2xl); }
 
 /* Text for a screen reader and a search, drawn nowhere. */

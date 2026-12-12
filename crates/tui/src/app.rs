@@ -96,7 +96,7 @@ use records::*;
 
 mod session_commands;
 use session_commands::*;
-pub use session_commands::{set_image_model, set_language};
+pub use session_commands::{config_picked, set_image_model, set_language};
 
 mod side_requests;
 use side_requests::*;
@@ -2616,6 +2616,9 @@ fn say_startup_notes(
     if let Some(newer) = bravebot_update::at_startup(settings.update_check()) {
         session.note(newer);
     }
+    session.set_tip_of_the_day(bravebot_config::tip_of_the_day::enabled(
+        settings.tip_of_the_day(),
+    ));
     // After the line about a release for the same reason, and said once: a build that sends crash
     // reports tells the person on the first launch that does, with the two ways of stopping it.
     if let Some(notice) = crate::crash_notice::at_startup() {

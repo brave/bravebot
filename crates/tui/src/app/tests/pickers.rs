@@ -569,6 +569,7 @@ fn the_preferences_picker_opened_mid_turn_takes_a_press_and_the_wheel_too() {
     session.open_picking(Picking::Editing(crate::config_prompt::Picker::new(
         crate::vim::Editing::Ordinary,
         bravebot_config::usage_ping::UsagePing::On,
+        true,
     )));
     drawn(&mut session);
     handle_mouse(&mut session, drag(MouseEventKind::ScrollDown, 1, 1));
@@ -577,6 +578,44 @@ fn the_preferences_picker_opened_mid_turn_takes_a_press_and_the_wheel_too() {
     click(&mut session, row, column);
     assert!(session.picking().is_none());
     assert!(matches!(session.take_pick(), Some(Picked::Editing(_))));
+}
+
+/// Rejects: a `/config` pick that changed only the session flag, or only the drawn screen, which
+/// would leave the person's choice not applied where they see it.
+#[test]
+fn picking_tip_of_the_day_in_config_updates_session_and_opening_screen() {
+    let mut session = Session::new("kernel-enforced");
+    assert!(session.tip_of_the_day());
+
+    let text_of = |session: &mut Session| -> String {
+        drawn(session)
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    };
+
+    crate::app::session_commands::config_picked(
+        &mut session,
+        crate::config_prompt::Row::TipOfTheDay(false),
+    );
+    assert!(!session.tip_of_the_day());
+    let hidden = text_of(&mut session);
+    assert!(
+        !hidden.contains(bravebot_i18n::t!(opening_tip_of_the_day)),
+        "tip heading still drawn after picking off: {hidden}"
+    );
+
+    crate::app::session_commands::config_picked(
+        &mut session,
+        crate::config_prompt::Row::TipOfTheDay(true),
+    );
+    assert!(session.tip_of_the_day());
+    let shown = text_of(&mut session);
+    assert!(
+        shown.contains(bravebot_i18n::t!(opening_tip_of_the_day)),
+        "tip heading missing after picking on: {shown}"
+    );
 }
 
 /// MOUSE-45, MOUSE-47. Rejects: the release of the press that closed a picker, which the session

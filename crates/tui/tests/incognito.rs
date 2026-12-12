@@ -865,3 +865,44 @@ fn an_image_model_chosen_applies_to_the_session_and_is_not_recorded() {
         "an incognito session wrote an unexpected file under ~/.bravebot"
     );
 }
+
+/// INPUT-55: picking Tip of the Day off through `/config` (`config_picked`) in an incognito
+/// session cannot write settings, so it applies the choice for the current session, hides the tip
+/// on the opening screen, leaves disk untouched, and emits the session-only unsaved note.
+#[test]
+fn picking_tip_of_the_day_when_save_fails_notes_session_only_and_hides_tip() {
+    let scratch = Scratch::incognito("tip-of-the-day-command");
+    let seeded = scratch.contents();
+
+    let mut session = bravebot_tui::state::Session::new("test").with_stored_history();
+    assert!(session.tip_of_the_day());
+
+    bravebot_tui::app::config_picked(
+        &mut session,
+        bravebot_tui::config_prompt::Row::TipOfTheDay(false),
+    );
+    assert!(!session.tip_of_the_day());
+
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(90, 32)).unwrap();
+    terminal
+        .draw(|frame| {
+            bravebot_tui::render::draw(frame, &session);
+        })
+        .unwrap();
+    let screen: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        !screen.contains(bravebot_i18n::t!(opening_tip_of_the_day)),
+        "tip heading still drawn after failed save: {screen}"
+    );
+    assert!(
+        screen.contains(bravebot_i18n::t!(session_tip_of_the_day_unsaved_off)),
+        "session-only unsaved note missing: {screen}"
+    );
+    assert_eq!(scratch.contents(), seeded);
+}

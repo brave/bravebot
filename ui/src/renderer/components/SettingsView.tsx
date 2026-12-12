@@ -30,7 +30,7 @@ const PAGES: readonly { id: SettingsPage; label: string; icon: IconName; title: 
  * Unsaved hook edits are asked about before the page is left, the question the dialog used to ask
  * when it was closed.
  */
-export function SettingsView({ page, onPage, onBack, session, chosen, running, onAppearance, onChanged, onAccountsChanged }: {
+export function SettingsView({ page, onPage, onBack, session, chosen, running, onAppearance, onTipOfTheDayChanged, onChanged, onAccountsChanged }: {
   page: SettingsPage
   onPage: (page: SettingsPage) => void
   onBack: () => void
@@ -39,6 +39,7 @@ export function SettingsView({ page, onPage, onBack, session, chosen, running, o
   /** A turn is running in the session shown, which a restart would end. */
   running: boolean
   onAppearance: (appearance: Appearance) => void
+  onTipOfTheDayChanged?: (enabled: boolean) => void
   onChanged: () => void
   /** A sign-in, a key or a sign-out on the Providers page changed the accounts, as no other page does. */
   onAccountsChanged: () => void
@@ -124,7 +125,7 @@ export function SettingsView({ page, onPage, onBack, session, chosen, running, o
                   ? <Plugins />
                 : shown === 'schedules'
                   ? <Schedules />
-                : <GeneralSettings chosen={chosen} running={running} onAppearance={onAppearance} />}
+                : <GeneralSettings chosen={chosen} running={running} onAppearance={onAppearance} onTipOfTheDayChanged={onTipOfTheDayChanged} />}
           </div>
         </div>
       </main>
