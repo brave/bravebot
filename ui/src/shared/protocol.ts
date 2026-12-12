@@ -661,6 +661,23 @@ export interface ModelCatalogue {
   warningCommands?: (string | null)[]
 }
 
+/**
+ * `models.startOn`: whether to ask which of the stored accounts' models a conversation uses
+ * (BACKEND-39). `model` is the model the window picked for the conversation, sent only where one
+ * was picked. Answered with `StartOnAnswer`.
+ */
+export interface StartOnParams { session: string; model?: string }
+
+/**
+ * The answer to `models.startOn`. `asks` is false where the conversation's model is served, a model
+ * was named, no sign-in is stored, or no account offered a model; `warnings` then says why an
+ * account that was asked offered none. Where `asks` is true, `rows` are the models the accounts'
+ * listings offered, the ChatGPT account's first, and `heading` names the accounts.
+ */
+export type StartOnAnswer =
+  | { asks: false; warnings?: string[]; warningCommands?: (string | null)[] }
+  | { asks: true; heading: string; rows: ModelOption[]; warnings: string[]; warningCommands?: (string | null)[] }
+
 /** An effort level `/effort` and the model picker record, cheapest first. */
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type EffortLevel = typeof EFFORT_LEVELS[number]

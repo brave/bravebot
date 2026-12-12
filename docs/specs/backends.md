@@ -42,6 +42,7 @@ governs:
   - crates/config/src/managed.rs
   - crates/bedrock/src/lib.rs
   - crates/agent/src/bedrock_refusals.rs
+  - crates/agent/src/model_windows.rs
   - crates/aichat/src/lib.rs
   - crates/aichat/src/protocol.rs
   - crates/aichat/src/call.rs
@@ -3525,7 +3526,7 @@ case, whatever the aichat fields hold. The model asked about is the one the run 
 request, which is a name given on the command line, then the one a session recorded unless
 [BACKEND-47](#BACKEND-47) sets it aside, then the configured default. A start by `bravebot`,
 `bravebot -i`, `bravebot --plain`, `bravebot --bg` or a one-shot run asks about that model, and the
-desktop window does not. `bravebot -i "<prompt>" --model chatgpt/<model>` therefore opens where a stored
+desktop window refuses no start. It asks a question of its own instead (below). `bravebot -i "<prompt>" --model chatgpt/<model>` therefore opens where a stored
 ChatGPT sign-in serves the model named, and is refused where nothing serves it, whichever model would be
 in force without the flag.
 
@@ -3618,6 +3619,27 @@ them and the rows are offered; where none did, nothing is asked and the refusal 
 line. The compiled names that stand in for a listing in a picker are not rows here, and no list is built in
 for the xAI account. The refusal is built from the sign-ins as they stand after the listings, so a sign-in a
 listing found ended is said to have ended, with the routes, and is not said to be stored.
+
+**The desktop window asks the same question per conversation.** Where a stored sign-in is all that is
+configured, nothing serves a conversation's model in force, and the conversation names no model (none picked
+in it, and none recorded by its session other than the configured default, which a session that ran on the
+default records without a model being named), the window lists the rows above, from the same test, in the same
+order and under the same heading, in a dialog with no row chosen. The dialog does not open by itself: the
+question is offered by a button beside the conversation's model picker, and the dialog opens when that is
+pressed, so an answer that comes while the person types takes no focus from the composer. An account that offered none is said in the
+window's own sentence for that listing, which names the window's way to sign in again, and a listing that fell
+back to the compiled names is said as one that could not be read. Where no account offered a row, nothing
+is asked: the window says those sentences once after the accounts change, in a notice that needs no
+answer, and its model picker goes on saying them, with its way to sign in again, until the accounts
+change, beside what its own listing says and without repeating a sentence that says. It asks when such a
+conversation opens and again after a sign-in is stored or the accounts change in Settings. It does not ask in
+a bot's conversation, whose model the bot names, or while a turn runs; a turn sent while the dialog is open
+closes it, and the question is offered again, unanswered, once the turn ends. Use applies the chosen row to that
+conversation, as a pick in its model picker does, and the window says the conversation will use it. The pick
+is the conversation's and is not recorded as the CLI's `/model` pick, so another conversation on the same
+default is asked again. Not now and Escape decline and record nothing, and that
+conversation is not asked again until the accounts change. A Bedrock or gateway block is not asked about in
+the window. The window lists an account's models only at those times, never while it polls a session.
 
 **A start with a Bedrock or gateway block asks the same question about that service's models.** Where
 the start would be refused for the model in force being Brave's own, a Bedrock or gateway block is
@@ -3775,6 +3797,18 @@ refusal exists because one does not.
 `verified-by: bravebot_tui::app::tests::backends_models::a_start_is_offered_what_the_account_listed_in_the_pickers_order_and_nothing_else`
 `verified-by: bravebot_tui::app::tests::backends_models::a_start_is_not_offered_a_model_the_machine_level_layer_refuses`
 `verified-by: bravebot_tui::app::tests::backends_models::a_start_is_not_offered_an_xai_model_the_machine_level_layer_refuses`
+`verified-by: bravebot_agent::backend::accounts_to_ask_names_the_stored_accounts_only_where_nothing_serves_and_nothing_was_named`
+`verified-by: bravebot_ui_bridge::models::a_start_offers_the_accounts_listed_models_without_a_refused_one`
+`verified-by: bravebot_ui_bridge::models::a_start_offers_no_compiled_row_and_says_the_listing_failed`
+`verified-by: bravebot_ui_bridge::models::a_refused_or_ended_account_offers_nothing_and_says_why`
+`verified-by: bravebot_ui_bridge::models::a_start_asks_only_the_stored_accounts`
+`verified-by: bravebot_ui_bridge::models::the_chatgpt_rows_come_before_the_xai_rows`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_served_model_is_not_asked_about_and_no_account_is_asked`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_named_model_is_never_asked_about`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_recorded_model_is_never_asked_about`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_stored_sign_in_on_an_unserved_default_asks_with_the_accounts_rows`
+`verified-by: by-construction (the renderer is not a crate this workspace compiles, so ui/scripts/pick-account-model.test.mjs holds the question to a conversation that is not a bot's, runs no turn and has no model picked, keeps a decline until the accounts change, holds a malformed bridge answer to being no question, and holds a pick to being stored for that conversation alone; make check-ui runs the test)`
+`verified-by: by-construction (ui/scripts/allow-list.test.mjs holds models.startOn to being allowed and to forwarding only the session and the model to the bridge; make check-ui runs the test)`
 
 <a id="BACKEND-40"></a>
 ### BACKEND-40: completed replies keep reported usage even when their content is unusable
@@ -5580,6 +5614,26 @@ turn does not wait for it again. A lookup about a model that is no longer the on
 before anything waits for it, because the pick that replaced that model brought a window of its own
 ([BACKEND-7](#BACKEND-7)). A one-shot run has no frame and takes its one lookup before it begins.
 
+**The window a listing last reported for a model is kept, and read before the listing above is
+asked again.** Once a listing names the window of the model a session opens on, the figure is kept
+with the time it was found in `model-windows.json` in the state directory, under the model's own
+name. The file holds that figure, that time and nothing else: no byte of what a service sent beyond
+the window itself. A later start on that model reads the kept figure before the listing is asked
+again and compacts against it from the first frame, rather than the default, for as long as it is
+less than thirty days old in either direction, the period [BACKEND-63](#BACKEND-63) already keeps a
+Bedrock refusal for and the same reasoning: a figure unconfirmed for a month is more likely to be
+stale than one confirmed yesterday. Past that the entry is treated as absent and the default stands
+in until the listing answers. A window set by hand (`BRAVEBOT_CONTEXT_BUDGET`) outranks a kept
+one exactly as it already outranks the listing's own figure ([BACKEND-14](#BACKEND-14)): the kept
+figure and the listing's answer are both adopted through the one function that is a no-op where a
+budget was set by hand, so the kept window is a fallback for neither a settings figure nor a fresh
+listing being available yet and never one that overrides either. The listing's own answer, once it
+arrives, replaces what was kept and is written in its place, whether or not the figure changed; a
+listing that answers with no window leaves what was kept as it was, to expire on its own rather than
+a single quiet listing erasing a figure other requests still confirm. An incognito session reads the
+kept window exactly as it reads everything but the one answer [INCOG-5](incognito.md#INCOG-5)
+names, and writes none, the same as the kept refusal of BACKEND-63.
+
 **Built:** `bravebot_config::Config::{serves, roster_scope_for_a_turn}` and `RosterScope`;
 `bravebot_aichat::roster::ask`, which decides which gateways and whether Brave are asked, makes each
 request through `bravebot_aichat::models::{concurrently, listing_egress}` and gives the entries back in
@@ -5587,11 +5641,14 @@ the configuration's order, and which the roster of the terminal (`bravebot_tui::
 of the window (`bravebot_ui_bridge::models::roster`) both take their answers from; the listings of the
 two accounts (`bravebot_agent::chatgpt::account_models` and `bravebot_agent::xai::account_models`), which
 ask through the same egress; `ask_for_the_budget_of_the_model_in_force` and `adopt_the_awaited_budget`
-in the terminal.
+in the terminal; `bravebot_agent::model_windows::Store`, read by `kept_window_of` and written by
+`keep_window`, both in the terminal around those two functions.
 
 **Not built:** rows of a picker appearing as each service answers, and a roster kept from one opening of
 the picker to the next, so the picker still waits for its slowest service each time it opens. The
-window of the model a session opened on is still looked up on every start.
+window of the model a session opened on is still looked up on every start, and a first start on a
+model, or one whose kept window has expired, still opens on the default for as long as the lookup
+takes.
 
 **Why.** Each service that says what is offered is a network request, and a person waits on all of
 them. Measured on 2026-10-28 against stand-in gateways on this machine, with six gateways that name no
@@ -5601,7 +5658,11 @@ to draw and 2.3 s for `/model`, the sum of their latencies. Asking them at once 
 because it asks only that one. A gateway that takes the connection and never answers holds a request
 for as long as a reply is allowed, 600 seconds unless the request states a bound. The model names the
 service ([BACKEND-3](#BACKEND-3)), so a lookup about one model has no use for the rosters of the
-others.
+others. A session that already knows the window from an earlier one does not need to guess at the
+default for however long the lookup above takes, which is the same gain BACKEND-63 banks for a
+Bedrock refusal and for the same reason: a figure a service stated before is a better fallback than
+one that was never true of any service, and is wrong in the direction that costs a summary sooner
+rather than the direction that removes compaction altogether.
 
 `verified-by: bravebot_config::lib::a_roster_for_a_model_asks_the_service_that_answers_it_and_no_other`
 `verified-by: bravebot_tui::app::tests::backends_models::a_lookup_for_one_models_row_asks_only_the_gateway_that_serves_it`
@@ -5623,6 +5684,19 @@ others.
 `verified-by: bravebot_tui::app::tests::backends_models::a_lookup_about_a_model_that_is_no_longer_in_force_is_dropped_and_not_waited_for`
 `verified-by: bravebot_tui::app::tests::backends_models::a_turn_waits_for_a_lookup_once_and_the_loop_still_takes_its_late_answer`
 `verified-by: bravebot_tui::app::tests::backends_models::a_turn_waits_for_the_window_it_is_sized_against_for_a_bounded_time`
+`verified-by: bravebot_agent::model_windows::a_window_kept_by_one_session_is_read_by_the_next_for_that_model_only`
+`verified-by: bravebot_agent::model_windows::a_window_is_believed_for_thirty_days_and_not_after`
+`verified-by: bravebot_agent::model_windows::a_stamp_in_the_future_is_believed_for_the_period_and_no_longer`
+`verified-by: bravebot_agent::model_windows::a_window_of_zero_is_not_kept`
+`verified-by: bravebot_agent::model_windows::a_file_that_is_not_this_record_holds_nothing_and_is_replaced_by_the_next_finding`
+`verified-by: bravebot_agent::model_windows::the_file_keeps_the_newest_sixty_four_models_and_none_that_expired`
+`verified-by: bravebot_agent::model_windows::the_file_holds_only_the_documented_fields`
+`verified-by: bravebot_cli::window_lookup::a_fresh_kept_window_is_used_while_the_listing_is_asked_again`
+`verified-by: bravebot_cli::window_lookup::a_kept_window_older_than_thirty_days_is_not_used`
+`verified-by: bravebot_cli::window_lookup::a_listing_with_no_window_leaves_the_kept_entry_as_it_was`
+`verified-by: bravebot_cli::window_lookup::a_budget_set_by_hand_outranks_a_fresher_kept_window`
+`verified-by: bravebot_cli::window_lookup::an_incognito_session_reads_a_window_an_earlier_session_kept`
+`verified-by: bravebot_cli::window_lookup::an_incognito_session_writes_no_kept_window`
 
 <a id="BACKEND-65"></a>
 ### BACKEND-65: a Vertex AI project with no key is signed in by a Google sign-in held by bravebot, or by the Google Cloud CLI

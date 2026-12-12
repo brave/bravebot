@@ -20,6 +20,7 @@ use crate::confine::developer_directory;
 use crate::confirm::MoveRequest;
 use crate::mcp::{Connection, Session, Unmoved, managed_refusal, shown, unreadable};
 use crate::plugin_servers::{self, Listed, PluginServers, Stop};
+use crate::workspace::leads_to_a_network_path;
 use bravebot_config::mcp::{
     self, Approvals, ChoiceArguments, Declaration, Declarations, Digest, Problem, Projects,
     Timeouts,
@@ -1789,10 +1790,15 @@ pub(crate) fn outside_any_repository(name: &str) -> Option<PathBuf> {
 /// stored name that now resolves to another place is a directory that became a link since it was
 /// approved, and a name written by hand through a link is refused the same way. The refusal names
 /// where the name leads.
+///
+/// A network path (`\\host\share\x`), or a name that leads to one through a link, is refused before
+/// it is resolved: resolving it makes Windows connect to the host it names and offer the person's
+/// credentials, and a plugin's `servers.json` can name one before anyone has been asked about the
+/// server. It is refused as one that leads to no directory, on every host.
 fn resolved_directory(declared: &str) -> Result<PathBuf, String> {
-    let resolved = Path::new(declared)
-        .canonicalize()
-        .ok()
+    let resolved = Some(declared)
+        .filter(|declared| !leads_to_a_network_path(Path::new(declared)))
+        .and_then(|declared| Path::new(declared).canonicalize().ok())
         .filter(|resolved| resolved.is_dir())
         .ok_or_else(|| t!(servers_directory_not_found, path = shown(declared)))?;
     let plain = |path: PathBuf| bravebot_sandbox::rules::without_verbatim_prefix(path);
@@ -1809,9 +1815,10 @@ fn resolved_directory(declared: &str) -> Result<PathBuf, String> {
 /// Whether `directory`, a place [`resolved_directory`] found, still leads to itself: no part of
 /// its name has become a link or been removed since.
 fn holds(directory: &Path) -> bool {
-    directory
-        .canonicalize()
-        .is_ok_and(|resolved| resolved == directory && resolved.is_dir())
+    !leads_to_a_network_path(directory)
+        && directory
+            .canonicalize()
+            .is_ok_and(|resolved| resolved == directory && resolved.is_dir())
 }
 
 /// Why a server is not started in `directory`, which is not the place it was judged at or is in a
@@ -2352,7 +2359,7 @@ pub fn with_reads(
     let mut files: Vec<PathBuf> = Vec::new();
     for word in env.values().chain(argv) {
         let path = Path::new(word);
-        if !path.is_absolute() {
+        if !path.is_absolute() || leads_to_a_network_path(path) {
             continue;
         }
         let Ok(file) = std::fs::canonicalize(path) else {
@@ -4489,6 +4496,9 @@ fn confinement(
     // A recorded read is resolved already, so one that resolves elsewhere now is a file replaced by
     // a link since it was shown, or reached through a directory that was, and not the file shown.
     for file in reads {
+        if leads_to_a_network_path(file) {
+            continue;
+        }
         let resolved = file.canonicalize().is_ok_and(|resolved| &resolved == file);
         if resolved && file.is_file() {
             policy = policy.allow_read(file);
@@ -5876,6 +5886,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// SERVERS-10, #5066: a declared directory that is a network path is refused before anything
+    /// resolves it, with the answer for a directory that leads nowhere, and never started in. The
+    /// regression it rejects: resolving first, which on Windows connects to the host the path names.
+    /// `//tmp` leads to a real directory on Unix, so a refusal that came after resolving would name
+    /// where it leads (the link refusal) instead.
+    #[test]
+    fn a_declared_directory_that_is_a_network_path_is_refused_unresolved() {
+        for declared in ["//tmp", r"\\host\share\x", r"\\?\UNC\host\share\x", "//"] {
+            assert_eq!(
+                resolved_directory(declared),
+                Err(t!(servers_directory_not_found, path = shown(declared))),
+                "{declared}"
+            );
+            assert!(!holds(Path::new(declared)), "{declared}");
+        }
+    }
+
+    /// SERVERS-10, #5066: a declared directory that is a link whose target is a network path is
+    /// refused before it is resolved, as one that leads nowhere. `//tmp` resolves to a real
+    /// directory on Unix, so a refusal that came after resolving would be the link refusal naming
+    /// where it leads. The regression it rejects: judging the declared text alone.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    fn a_declared_directory_that_is_a_link_to_a_network_path_is_refused_unresolved() {
+        let root = scratch("cli-servers-directory-link-to-network-path");
+        let link = root.join("link");
+        std::os::unix::fs::symlink("//tmp", &link).expect("a link");
+        let declared = link.display().to_string();
+        assert_eq!(
+            resolved_directory(&declared),
+            Err(t!(servers_directory_not_found, path = shown(&declared)))
+        );
+        assert!(!holds(&link));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// SERVERS-10, #4596: a directory that cannot be resolved to a directory is refused when the
     /// plan is made, and is not left as the name it was declared with to be granted later. The
     /// regression it rejects: keeping the declared name where nothing resolves.
@@ -6475,6 +6526,78 @@ mod tests {
         std::fs::remove_dir_all(&judged).expect("remove");
         std::os::unix::fs::symlink(&elsewhere, &judged).expect("link");
         assert_eq!(unreached(&declaration, files.clone(), &|_| None), files);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, #5066: a word of an argument or stored value that is a network path is not taken
+    /// for a file to read, and is not resolved to find out. `//dir/file` resolves to a real file on
+    /// Unix, so a word taken for one after resolving would be granted as the file it leads to. The
+    /// regression it rejects: resolving the word first, which on Windows connects to its host.
+    #[cfg(unix)]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_word_that_is_a_network_path_is_not_taken_for_a_file_to_read() {
+        if Prelude::current().is_none() {
+            return;
+        }
+        let root = scratch("cli-servers-with-reads-network-word");
+        let program = installed(
+            &scratch("cli-servers-with-reads-network-word-program").join("bin"),
+            "weather-mcp",
+        );
+        let file = root.join("data");
+        std::fs::write(&file, "x").expect("a file");
+        let state = root.join("state");
+        std::fs::create_dir_all(&state).expect("state");
+        let reads_for = |word: String| {
+            let declaration = Declaration::stdio(
+                words(&[program.to_str().expect("utf-8"), &word]),
+                Vec::new(),
+                None,
+            )
+            .expect("declaration");
+            with_reads(declaration, &state, &|_| None)
+                .expect("reads")
+                .reads()
+                .to_vec()
+        };
+        let plain = file.display().to_string();
+        assert_eq!(reads_for(plain.clone()), vec![plain.clone()], "control");
+        assert!(reads_for(format!("/{plain}")).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, #5066: a recorded read that is a network path is granted no row, and is not
+    /// resolved to find out. `//dir/file` resolves to the real file on Unix and compares equal to it
+    /// as a path, so a read granted after resolving would be granted. The regression it rejects:
+    /// resolving a read first, which on Windows connects to its host.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    fn a_recorded_read_that_is_a_network_path_is_granted_no_row() {
+        let root = scratch("cli-servers-network-read-row");
+        let program = installed(&root.join("bin"), "weather-mcp");
+        let file = root.join("data");
+        std::fs::write(&file, "x").expect("a file");
+        let own = root.join("own");
+        let policy = |read: PathBuf| confinement_here(&program, &[], &[read], None, &own);
+        let Some(control) = policy(file.clone()) else {
+            eprintln!("SKIPPED (no confinement here)");
+            return;
+        };
+        assert!(reads(&control, &file), "control");
+        let network = PathBuf::from(format!("/{}", file.display()));
+        let refused = policy(network.clone()).expect("a policy");
+        assert!(!refused.readable.contains(&network));
+        assert!(!reads(&refused, &file));
         let _ = std::fs::remove_dir_all(&root);
     }
 

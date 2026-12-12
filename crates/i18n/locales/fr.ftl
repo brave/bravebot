@@ -820,6 +820,7 @@ sandbox-rule-state-directory = aucune liste n'ajoute d'accès au dossier d'état
 sandbox-rule-holds-credentials = sur cette plateforme, une ligne sur un dossier donne accès à tout ce qu'il contient, donc aucune liste n'ajoute un dossier qui contient un emplacement d'identifiants comme ~/.ssh, ~/.aws ou le dossier d'état
 sandbox-rule-too-broad = son joker a regardé plus du disque qu'un motif ne le peut, donc ce qu'il désigne est inconnu
 sandbox-rule-names-a-variable = il commence par une variable, et aucune variable n'est développée dans un chemin, donc il serait lu comme un chemin relatif au dossier de la session ; écrivez le chemin en entier, ou commencez-le par ~/
+sandbox-rule-names-a-network-path = il désigne un chemin réseau, \\hôte\partage, et ouvrir un chemin sur un hôte fait se connecter cette machine à cet hôte, donc il est refusé d'après son texte et jamais consulté
 sandbox-rule-overridden = une autre entrée décide de ce chemin : un refus au même chemin, ou un refus écrit par le fichier géré
 sandbox-rule-cannot-subtract = cette plateforme ne peut pas retenir un chemin situé dans un dossier accordé à chaque étape, donc une étape est refusée au lieu d'être lancée avec le chemin accessible
 doctor-settings-allow-ignored =
@@ -1551,8 +1552,8 @@ mcp-problem-value = la valeur qu'env donne à { $name } n'est pas un texte qu'un
 mcp-problem-twice =
     { $name } est donnée deux fois : une variable a une valeur, enregistrée ou lue dans votre
     environnement
-mcp-problem-reads = reads n'est pas une liste de chemins absolus
-mcp-problem-directory = le répertoire n'est pas un chemin absolu
+mcp-problem-reads = reads n'est pas une liste de chemins absolus locaux
+mcp-problem-directory = le répertoire n'est pas un chemin absolu local
 mcp-problem-url = l'url n'est pas en http ou en https avec un hôte et, si elle écrit un port, un nombre jusqu'à 65535
 mcp-problem-credentials =
     l'url porte un utilisateur ou un mot de passe, ce qui garderait un identifiant en clair
@@ -3752,6 +3753,8 @@ desktop-chatgpt-models-compiled = Impossible de charger les modèles de ChatGPT,
 desktop-chatgpt-models-usage-limit = Impossible de charger les modèles de ChatGPT parce que le compte a atteint sa limite d'utilisation, donc réessayez plus tard.
 desktop-chatgpt-models-not-permitted = Impossible de charger les modèles de ChatGPT parce qu'OpenAI n'autorise pas ce compte à être utilisé de cette façon, donc utilisez un autre compte ou un modèle d'un autre service.
 desktop-xai-models-unreadable = Impossible de charger les modèles de xAI, donc réessayez, ou lancez { $command } dans un terminal pour vous reconnecter.
+desktop-chatgpt-models-empty = Le compte ChatGPT ne propose aucun modèle que cette machine autorise, donc aucun de ses modèles ne peut être choisi.
+desktop-xai-models-empty = Le compte xAI ne propose aucun modèle que cette machine autorise, donc aucun de ses modèles ne peut être choisi.
 
 ## Ce que la fenêtre dit du compte xAI
 
@@ -5227,6 +5230,14 @@ ui-unconfigured-body = Connectez-vous à un compte, ou configurez une passerelle
 ui-unconfigured-open-settings = Ouvrir les réglages de l'agent
 ui-unconfigured-continue = Continuer la navigation
 ui-unconfigured-details = Détails techniques
+ui-pick-account-model-title = Choisir un modèle
+ui-pick-account-model-use = Utiliser
+ui-pick-account-model-not-now = Pas maintenant
+ui-pick-account-model-open = Choisir un modèle
+ui-pick-account-model-open-hint = Rien de ce qui est configuré ne sert le modèle de cette conversation. Choisissez l'un des modèles de vos comptes.
+ui-pick-account-model-none-title = Aucun modèle à choisir
+ui-pick-account-model-picked = Cette conversation utilisera { $name }
+ui-pick-account-model-picked-hint = Vous pouvez en changer dans le sélecteur de modèle.
 ui-usage-ping-notice = Une fois par jour, BraveBot envoie à Brave un signal d'utilisation anonyme avec la version, votre système d'exploitation, la façon dont il a été installé, l'interface et le type de service que vous utilisez, si vous avez premium, et s'il s'agit de votre première utilisation du jour, de la semaine et du mois. Il ne contient jamais vos invites, vos fichiers ni vos clés. Vous pouvez le désactiver dans les réglages, sous Général.
 ui-usage-ping-notice-short = Une fois par jour, BraveBot envoie à Brave un signal d'utilisation anonyme. Il ne contient jamais vos invites, vos fichiers ni vos clés.
 ui-usage-ping-notice-more = Plus…

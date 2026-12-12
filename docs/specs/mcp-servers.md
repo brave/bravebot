@@ -1294,6 +1294,19 @@ The home these rows keep out is the person's profile directory, and not the stat
 it that bravebot keeps its own files in. It is compared with its links followed, as the rows are,
 so a home reached through a link is kept out as well.
 
+**A declared directory or read is never a network path.** A name that starts with two separators,
+such as `\\host\share\x`, `//host/share`, `\\?\UNC\host\share` or `\\.\pipe\x`, is refused where the
+declaration is read, in `directory` and in each `reads` entry, on every platform. Resolving one on
+Windows connects to the host it names and offers the person's credentials, and a plugin's
+`servers.json` supplies both fields before anybody has been asked about the server. The plan, the
+start and the confinement do not resolve one either, whatever stored it, nor one that leads to one
+through a link whose target is one: a directory that is one is refused as one that leads nowhere, a
+read that is one is granted no row, and a word of an
+argument or stored value that is one is not taken for a file to read. The verbatim spelling of a
+drive, `\\?\C:\work`, is a local path and is not refused by this. The rule is spelled in text and
+not by asking the platform, so it holds where `Path::is_absolute` would call the name a drive-less
+path.
+
 **What a server may write is not searched for programs.** Each directory the policy a server is
 launched under lets it write, its declared directory and its own home among them, is left out of
 the lookup of the programs bravebot starts itself, as a stage's rows are
@@ -1401,6 +1414,13 @@ the server is not started either, and the line says why.
 `verified-by: bravebot_agent::servers::a_declared_directory_holding_a_repository_is_refused`
 `verified-by: bravebot_agent::servers::a_declared_directory_that_became_a_link_after_it_was_judged_is_not_granted`
 `verified-by: bravebot_agent::servers::a_declared_directory_that_leads_nowhere_is_refused`
+`verified-by: bravebot_agent::servers::a_declared_directory_that_is_a_network_path_is_refused_unresolved`
+`verified-by: bravebot_agent::servers::a_declared_directory_that_is_a_link_to_a_network_path_is_refused_unresolved`
+`verified-by: bravebot_agent::servers::a_word_that_is_a_network_path_is_not_taken_for_a_file_to_read`
+`verified-by: bravebot_agent::servers::a_recorded_read_that_is_a_network_path_is_granted_no_row`
+`verified-by: bravebot_config::mcp::a_directory_is_not_a_network_path`
+`verified-by: bravebot_config::mcp::a_file_to_read_is_not_a_network_path`
+`verified-by: bravebot_sandbox::rules::a_name_is_a_network_path_when_it_starts_with_two_separators`
 `verified-by: bravebot_agent::servers::a_declared_directory_that_leads_elsewhere_than_its_name_is_refused`
 `verified-by: bravebot_agent::servers::a_stored_directory_replaced_by_a_link_is_refused_when_planned_again`
 `verified-by: bravebot_agent::servers::a_declared_directory_inside_a_credential_location_is_given_no_row`

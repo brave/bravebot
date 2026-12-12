@@ -38,6 +38,7 @@
 //! ```
 
 use bravebot_sandbox::hosts::HostRule;
+use bravebot_sandbox::rules::names_a_network_path;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -304,9 +305,9 @@ pub enum Problem {
     Value(String),
     /// This variable is given two answers: it is in `variables` and in `env`, or given two values.
     Twice(String),
-    /// `reads` is not a list of absolute paths.
+    /// `reads` is not a list of absolute local paths (a network path is not one).
     Reads,
-    /// `directory` is not an absolute path.
+    /// `directory` is not an absolute local path (a network path is not one).
     Directory,
     /// `url` is missing, is not a string, is not `http` or `https`, names no host, or writes a
     /// port that is not a number up to 65535.
@@ -751,7 +752,10 @@ impl Declaration {
         };
         let mut kept: Vec<String> = Vec::with_capacity(reads.len());
         for file in reads {
-            if file.contains('\0') || !Path::new(&file).is_absolute() {
+            if file.contains('\0')
+                || !Path::new(&file).is_absolute()
+                || names_a_network_path(Path::new(&file))
+            {
                 return Err(Problem::Reads);
             }
             if !kept.contains(&file) {
@@ -2275,8 +2279,12 @@ fn names(variables: Vec<String>) -> Result<Vec<String>, Problem> {
 ///
 /// Absolute because a relative one would be relative to wherever a session happened to start, and
 /// the digest would then bind to a spelling rather than to a place.
+///
+/// Not a network path (`\\host\share\x`), which is absolute on Windows: resolving it makes Windows
+/// connect to the host it names and offer the person's credentials, before anyone has been asked
+/// about the server. It is judged from the text, so it is refused on every host (SERVERS-10).
 fn absolute(directory: &str) -> Result<(), Problem> {
-    match Path::new(directory).is_absolute() {
+    match Path::new(directory).is_absolute() && !names_a_network_path(Path::new(directory)) {
         true => Ok(()),
         false => Err(Problem::Directory),
     }
@@ -3597,6 +3605,79 @@ mod tests {
             Declaration::stdio(words(&["server"]), Vec::new(), Some("srv/weather".into())),
             Err(Problem::Directory)
         );
+    }
+
+    /// SERVERS-10: a network path is refused as a directory on every host, though Windows takes it
+    /// for absolute. Rejects a check that is `is_absolute` alone: `//host/share/x` is absolute on
+    /// Unix and `\\host\share\x` is on Windows, and each would let a plugin's declaration make
+    /// resolving the directory connect to a host it chose. A drive path and a rooted path stay.
+    #[test]
+    fn a_directory_is_not_a_network_path() {
+        for network in [
+            "//host/share/x",
+            r"\\host\share\x",
+            r"\\?\UNC\host\share\x",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share",
+            "//",
+        ] {
+            assert_eq!(
+                Declaration::stdio(words(&["server"]), Vec::new(), Some(network.into())),
+                Err(Problem::Directory),
+                "{network}"
+            );
+            let text = format!(
+                r#"{{"servers": {{"weather": {{"transport": "stdio", "argv": ["server"], "directory": {}}}}}}}"#,
+                serde_json::Value::String(network.into())
+            );
+            assert_eq!(
+                Declarations::parse(&text)
+                    .unwrap()
+                    .get("weather")
+                    .unwrap()
+                    .declaration,
+                Err(Problem::Directory),
+                "{network} written in a file"
+            );
+        }
+        for local in ["/srv/weather", "/home//me/weather"] {
+            assert!(
+                Declaration::stdio(words(&["server"]), Vec::new(), Some(local.into())).is_ok(),
+                "{local}"
+            );
+        }
+    }
+
+    /// SERVERS-10: a file to read that is a network path is refused on every host, as a directory
+    /// is. Rejects a `reads` check that is `is_absolute` alone, which lets the confinement resolve
+    /// a path on a host the declaration's author chose.
+    #[test]
+    fn a_file_to_read_is_not_a_network_path() {
+        for network in [
+            "//host/share/key",
+            r"\\host\share\key",
+            r"\\?\UNC\host\share\key",
+        ] {
+            assert_eq!(
+                weather().reading(words(&["/srv/key", network])),
+                Err(Problem::Reads),
+                "{network}"
+            );
+            let text = format!(
+                r#"{{"servers": {{"weather": {{"transport": "stdio", "argv": ["server"], "reads": [{}]}}}}}}"#,
+                serde_json::Value::String(network.into())
+            );
+            assert_eq!(
+                Declarations::parse(&text)
+                    .unwrap()
+                    .get("weather")
+                    .unwrap()
+                    .declaration,
+                Err(Problem::Reads),
+                "{network} written in a file"
+            );
+        }
+        assert!(weather().reading(words(&["/srv/key"])).is_ok());
     }
 
     #[test]

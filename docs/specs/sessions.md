@@ -1732,8 +1732,11 @@ and a session never runs it.
 
 A session is the workspace's when the directory Claude Code recorded inside it is that workspace,
 resolved as paths are everywhere else. The name of the directory it sits in is not consulted, since
-it is lossy ([Known costs](#known-costs)). A session that records no directory is skipped, as is one
-in which nobody said anything in words.
+it is lossy ([Known costs](#known-costs)). A recorded directory that spells a network path
+(`\\host\share\x`, `//host/share/x`, `\\?\UNC\host\share`, `\\.\pipe\x`) is not resolved, since
+Windows connects to the host a network path names when it is resolved: it is the workspace's only
+where its text is the workspace's own, and is judged from the text on every host. A session that
+records no directory is skipped, as is one in which nobody said anything in words.
 
 What is taken is what a person typed and what the model answered in prose. Tool calls and their
 results, the model's reasoning, pictures, summaries and the other program's own notes to itself are
@@ -1769,6 +1772,8 @@ second copy a no-op without a field in the record that every earlier build would
 `verified-by: bravebot_session::import::only_what_was_said_in_words_is_taken`
 `verified-by: bravebot_session::import::the_programs_own_bookkeeping_is_not_a_prompt`
 `verified-by: bravebot_session::import::a_session_without_a_workspace_or_from_another_one_is_skipped`
+`verified-by: bravebot_session::import::a_session_recorded_in_a_network_path_is_skipped_without_resolving_it`
+`verified-by: bravebot_session::import::a_recorded_directory_is_a_network_path_when_it_starts_with_two_separators`
 `verified-by: bravebot_session::import::a_session_nobody_spoke_in_is_skipped`
 `verified-by: bravebot_session::import::nothing_that_draws_or_reorders_survives`
 `verified-by: bravebot_session::import::a_line_that_is_not_text_does_not_end_the_reading`

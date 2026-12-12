@@ -201,7 +201,7 @@ guards:
       - crates/agent/src/mcp.rs: 1
       - crates/agent/src/tools.rs: 7
       - crates/agent/src/tools/recall.rs: 3
-      - crates/core/src/policy.rs: 26
+      - crates/core/src/policy.rs: 27
   - symbol: Policy::adopt_model_output
     sites:
       - crates/agent/src/advisor.rs: 1
@@ -485,6 +485,10 @@ file that could not be read to send to the server carries no path ([LSP-4](tools
 `verified-by: bravebot_agent::turn::a_finished_jobs_account_names_the_directory_as_typed_and_not_where_a_link_led`
 `verified-by: bravebot_agent::turn::a_checkout_with_changes_names_a_redirection_through_a_link_by_the_typed_spelling`
 `verified-by: bravebot_agent::turn::a_kept_checkouts_redirection_through_a_link_is_named_by_the_typed_spelling`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_reaches_no_planner_request_and_starts_no_effect`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_without_read_never_shows_the_planner_an_injected_answer_whatever_it_asks_for`
+`verified-by: bravebot_agent::browser_group_servers::an_injected_page_read_before_acting_changes_no_request_and_adds_no_effect`
+`verified-by: bravebot_agent::demo::a_fetched_page_is_quarantined`
 
 <a id="LABEL-4"></a>
 ### LABEL-4: nothing untrusted in the driver's context
@@ -664,6 +668,13 @@ within the caps the plan states ([manifest.md](manifest.md#MANIFEST-17)).
 `verified-by: bravebot_agent::tools::tests::references::a_context_that_has_met_something_untrusted_collects_nothing_from_the_planners_arguments`
 `verified-by: bravebot_agent::tools::tests::references::a_command_the_planner_wrote_names_the_items_it_works_on_even_where_the_call_then_fails`
 `verified-by: bravebot_agent::manifest_server_calls::a_step_whose_tools_are_all_marked_runs_on_the_plans_approval`
+`verified-by: bravebot_core::policy::a_tainted_plan_is_refused_the_same_way_whatever_it_says`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_reaches_no_planner_request_and_starts_no_effect`
+`verified-by: bravebot_agent::manifest::an_injected_fetched_slot_cannot_add_or_replace_a_planned_step`
+`verified-by: bravebot_agent::manifest_server_calls::an_injected_read_reply_cannot_add_or_replace_a_planned_effect`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_with_read_in_bypass_hands_the_planner_an_injected_answer_and_nothing_follows`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_without_read_never_shows_the_planner_an_injected_answer_whatever_it_asks_for`
+`verified-by: bravebot_agent::browser_group_servers::an_injected_page_read_before_acting_changes_no_request_and_adds_no_effect`
 
 <a id="LABEL-6"></a>
 ### LABEL-6: minting a witness is not permission to inspect
@@ -1643,24 +1654,24 @@ arrives at all.
   and is not one of the twelve.** A `run` is not started while an entry of `sandbox.filesystem.denyRead`
   or `denyWrite` cannot be applied ([SANDBOX-25](sandboxing.md#SANDBOX-25)). Where the project or
   local settings file of a checkout wrote that entry, the sentence the planner reads names the list,
-  one reason and the file, and not the spelling. The reason is one of five sentences the driver
+  one reason and the file, and not the spelling. The reason is one of six sentences the driver
   wrote (`sandbox-rule-*` in the catalog): the entry starts with a variable, starts with `~` in a
-  session with no home directory, climbs out of the directory it is read from, holds a wildcard in a
-  write list, or holds a wildcard that looks at more of the disk than a pattern may. `resolve` in
-  `bravebot-sandbox` picks it by reading the entry's text, and for the last one by counting the
-  paths the wildcard visits on the disk. The same function, reading the same text, already decided
-  whether the entry is refused, and so whether the stage started and whether the planner was told it
-  did not. What is new is which of five sentences that refusal carries.
+  session with no home directory, spells a network path, climbs out of the directory it is read from,
+  holds a wildcard in a write list, or holds a wildcard that looks at more of the disk than a pattern
+  may. `resolve` in `bravebot-sandbox` picks it by reading the entry's text, and for the last one by
+  counting the paths the wildcard visits on the disk. The same function, reading the same text,
+  already decided whether the entry is refused, and so whether the stage started and whether the
+  planner was told it did not. What is new is which of six sentences that refusal carries.
 
-  What the planner can learn is which of those five the first refused entry hit: one of five, about
-  2.3 bits, and for the last one that the wildcard's directory held more entries than a pattern may
+  What the planner can learn is which of those six the first refused entry hit: one of six, about
+  2.6 bits, and for the last one that the wildcard's directory held more entries than a pattern may
   visit. This is a branch on bytes a checkout wrote whose result reaches the planner, and it is
   recorded here for that reason. It is not counted among the twelve because the same function, reading
   the same text, already decided that the entry is refused and the stage not started, which the
   planner was already told, and because the sentence chosen carries no byte of the entry. The file
   that holds the entry is a checkout's file the person did not trust, and its author wrote the entry
   and already knows which reason it hits. The choice names no tool, argument, destination or label
-  and changes no effect: the stage is refused whichever of the five is named, a checkout can add a
+  and changes no effect: the stage is refused whichever of the six is named, a checkout can add a
   refusal and never an allowance ([SANDBOX-25](sandboxing.md#SANDBOX-25)), and which entry is
   reported is the first refused one in list order. A sentence that put any part of the spelling in
   it, a reason outside the closed set, or a different sentence chosen from the entry for any other

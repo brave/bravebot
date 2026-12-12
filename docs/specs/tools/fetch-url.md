@@ -63,6 +63,8 @@ without a further question about confidentiality, and there is nothing of theirs
 
 `verified-by: bravebot_core::policy::approving_a_fetch_never_trusts_what_comes_back`
 `verified-by: bravebot_agent::turn::a_fetched_page_never_reaches_the_planner`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_reaches_no_planner_request_and_starts_no_effect`
+`verified-by: bravebot_agent::demo::a_fetched_page_is_quarantined`
 `verified-by: bravebot_agent::turn::a_fetched_page_can_be_processed_and_written_without_being_read`
 
 <a id="FETCH-2"></a>

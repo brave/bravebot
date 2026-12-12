@@ -97,6 +97,9 @@ wrote is an attacker choosing the steps, and there is no repair for that.
 `verified-by: bravebot_core::policy::a_plan_from_a_clean_context_is_adopted`
 `verified-by: bravebot_core::policy::a_plan_from_a_tainted_context_is_refused`
 `verified-by: bravebot_core::policy::a_tainted_planner_is_refused_at_the_call_and_at_adoption`
+`verified-by: bravebot_core::policy::a_tainted_plan_is_refused_the_same_way_whatever_it_says`
+`verified-by: bravebot_agent::manifest_server_calls::an_injected_read_reply_cannot_add_or_replace_a_planned_effect`
+`verified-by: bravebot_agent::manifest::an_injected_fetched_slot_cannot_add_or_replace_a_planned_step`
 
 <a id="MANIFEST-3"></a>
 ### MANIFEST-3: a run that stopped comes back with what it produced
@@ -158,6 +161,8 @@ plan is asked of does not add one ([BACKEND-15](backends.md#BACKEND-15)).
 `verified-by: bravebot_agent::manifest::a_connector_fetch_fills_one_slot_that_no_planner_reads`
 `verified-by: bravebot_agent::manifest::a_connector_fetch_fills_one_unread_slot_and_the_act_sends_the_released_text`
 `verified-by: bravebot_agent::manifest::injected_text_in_a_file_cannot_add_a_step`
+`verified-by: bravebot_agent::manifest::an_injected_fetched_slot_cannot_add_or_replace_a_planned_step`
+`verified-by: bravebot_agent::manifest_server_calls::an_injected_read_reply_cannot_add_or_replace_a_planned_effect`
 `verified-by: bravebot_agent::manifest::the_driver_runs_every_step_of_the_plan_once_and_in_plan_order`
 `verified-by: bravebot_agent::manifest::the_planner_is_shown_capabilities_and_no_tool_names`
 `verified-by: bravebot_agent::manifest::the_planning_requests_through_a_gateway_carry_no_tool_list_the_models_options_state`
@@ -688,6 +693,7 @@ call nobody approved.
 `verified-by: bravebot_agent::manifest_server_calls::a_deny_rule_refuses_a_planned_call_in_every_mode_and_asks_nobody`
 `verified-by: bravebot_agent::manifest_server_calls::a_plan_cannot_name_a_choice`
 `verified-by: bravebot_agent::manifest_server_calls::a_plan_reads_a_tool_marked_read_only_into_a_slot_and_answers_from_it`
+`verified-by: bravebot_agent::manifest_server_calls::an_injected_read_reply_cannot_add_or_replace_a_planned_effect`
 `verified-by: bravebot_agent::manifest::a_read_is_offered_only_where_a_tool_is_marked_read_only`
 `verified-by: bravebot_agent::manifest_server_calls::a_read_whose_reply_arrived_fills_its_slot_whatever_it_holds`
 `verified-by: bravebot_agent::manifest_server_calls::a_declined_or_denied_read_ends_the_run_before_the_steps_after_it`

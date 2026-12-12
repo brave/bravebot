@@ -3779,7 +3779,12 @@ added to the person's and cannot be lifted by an entry at or beneath it.
 A path is absolute, `~/`-prefixed or relative to the first directory the session was opened on. An
 entry that starts with a variable, `$` or `${` before a name or `%` before a name and a closing `%`,
 is refused: no variable is expanded, so it would be read as a relative path that is not the directory
-it names. An entry is resolved to, and compared with a row in, one spelling, so that a Windows drive path with
+it names. An entry that spells a network path (`\\host\share\x`, `//host/share/x`, `\\?\UNC\host\share\x`,
+`\??\UNC\host\share\x` or a device such as `\\.\pipe\x`) is refused from its text, on every host and
+before any path is resolved or any glob listed, since Windows connects to the host a network path
+names when it resolves the path, and the text of an entry in a checkout's settings file is chosen by
+the checkout's author. The verbatim form of a drive (`\\?\C:\work`) is a drive path and is not refused.
+An entry is resolved to, and compared with a row in, one spelling, so that a Windows drive path with
 the `\\?\` prefix the file system returns is the same path as the one without it. An entry that
 climbs out of the directory it is read from, holds `..` where it is absolute, or starts with `~` in
 a session that names no home directory is refused. Each path is judged where it leads: the
@@ -3860,8 +3865,8 @@ An entry that is refused is not in force. A refused allowance leaves reach where
 is, and the result names the key and the entry, with one exception: an entry a checkout's project or
 local file wrote is text the person did not write, and the result reaches the planner as the driver's
 own sentence, so it names the key, the reason and the file and does not repeat the spelling. The
-reason is one of five sentences the driver wrote, chosen from the spelling by the code that decides
-that the entry is refused, and which of the five the planner can learn is a Known cost
+reason is one of six sentences the driver wrote, chosen from the spelling by the code that decides
+that the entry is refused, and which of the six the planner can learn is a Known cost
 ([Known costs in labels.md](labels.md#known-costs)). The entry
 is marked as a checkout's by the layer that wrote it, never by what it says. A file `--settings`
 names is the person's own wherever it sits, as [PERM-14](permissions.md#PERM-14) says, so its entries
@@ -3917,6 +3922,8 @@ because the path it names is the one the person was protecting.
 `verified-by: bravebot_sandbox::rules::a_windows_prefix_does_not_count_as_a_name_holding_a_wildcard`
 `verified-by: bravebot_sandbox::rules::the_absolute_spelling_of_an_entry_is_read_the_same_exactly_where_the_directory_can_anchor_it`
 `verified-by: bravebot_sandbox::rules::an_entry_that_starts_with_a_variable_is_refused_in_every_list`
+`verified-by: bravebot_sandbox::rules::an_entry_that_spells_a_network_path_is_refused_in_every_list_from_its_text`
+`verified-by: bravebot_agent::tools::tests::confinement::a_checkouts_network_path_entry_is_told_by_its_reason_in_both_starts`
 `verified-by: bravebot_sandbox::rules::a_link_is_judged_by_where_it_leads`
 `verified-by: bravebot_sandbox::rules::a_write_row_over_the_home_or_the_root_is_refused`
 `verified-by: bravebot_sandbox::rules::an_entry_that_adds_reach_inside_ssh_is_refused`

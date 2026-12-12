@@ -533,6 +533,7 @@ impl Bridge {
                     crate::settings::config(directory.as_deref(), self.settings.as_deref())?;
                 Ok(crate::models::list(&config))
             }
+            "models.startOn" => self.models_to_start_on(request),
             "session.list" => self.list(request),
             "background.list" => Ok(crate::background::list(
                 &mut self.background_reader,
@@ -853,6 +854,38 @@ impl Bridge {
             "configured": crate::settings::config(None, self.settings.as_deref()).is_ok(),
             "home": bravebot_session::store::directory().map(|d| d.display().to_string()),
         })
+    }
+
+    /// Whether to ask which of the stored accounts' models a conversation uses, and the rows to ask
+    /// with ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)), as the terminal's start
+    /// decides it.
+    ///
+    /// The model in force is the `model` the window picked for the conversation, else the session's
+    /// recorded one, else the configured default. Either of the first two is a model named, which is
+    /// never asked about. Where the model in force is served, or no sign-in is stored, the answer is
+    /// `{asks: false}` and no account is asked for its listing.
+    fn models_to_start_on(&self, request: &Request) -> Result<Value, Failure> {
+        let open = self
+            .open
+            .get(&request.string("session")?)
+            .ok_or_else(Failure::no_such_session)?;
+        let picked = crate::models::selection(request.params.get("model"))?;
+        let config = crate::settings::config(Some(&open.project), self.settings.as_deref())?;
+        // A session records the model its turn ran on, which is the default where nothing was
+        // picked; that is no model named, so a default the session ran on still asks.
+        let named = picked.or_else(|| {
+            open.model
+                .clone()
+                .filter(|model| model != &config.default_model)
+        });
+        let in_force = named.as_deref().unwrap_or(&config.default_model);
+        let serving = crate::models::serving(&config, in_force);
+        Ok(
+            match bravebot_agent::backend::accounts_to_ask(&serving, named.as_deref()) {
+                Some(accounts) => crate::models::to_start_on(&config, accounts),
+                None => json!({ "asks": false }),
+            },
+        )
     }
 
     // ------------------------------------------------------------ sessions
@@ -1510,7 +1543,14 @@ impl Bridge {
     }
 
     fn new_session(&mut self, request: &Request) -> Result<Value, Failure> {
-        let directory = PathBuf::from(request.string("directory")?);
+        let named = request.string("directory")?;
+        // Before the file system is asked anything: on Windows `is_dir` on a share connects to its host.
+        if crate::attached::names_a_network_path(&named) {
+            return Err(Failure::bad_request(format!(
+                "{named} is a network path, and opening a session in one is refused"
+            )));
+        }
+        let directory = PathBuf::from(named);
         let handed_off_from = self.handed_off_from(request)?;
 
         if !directory.is_dir() {
@@ -9220,6 +9260,44 @@ mod additional_directories_tests {
         assert!(bridge.open.is_empty(), "a refused session.new minted one");
     }
 
+    /// A `directory` that spells a network path is refused for being one before `is_dir` is asked
+    /// about it, since on Windows that connects to the host it names. A name the file system finds
+    /// is not enough to tell the refusal from the check that comes after it, so on a host where
+    /// `//dir` is the directory `/dir` the last case is one that exists: an implementation that
+    /// asks `is_dir` first opens a session on it, and one that finds nothing fails with
+    /// `NotADirectory` instead of `BadRequest`.
+    #[test]
+    fn session_new_refuses_a_network_path_without_asking_the_file_system() {
+        let project = tempfile::tempdir().unwrap();
+        let mut spellings = vec![
+            r"\\host\share\x".to_string(),
+            "//host/share/x".to_string(),
+            r"\\?\UNC\host\share\x".to_string(),
+            r"\\.\pipe\x".to_string(),
+        ];
+        if cfg!(unix) {
+            spellings.push(format!("/{}", project.path().display()));
+        }
+        for named in spellings {
+            let mut bridge = Bridge::new(Box::new(|_| {}));
+            let request = Request::parse(
+                &json!({"id": 1, "method": "session.new", "params": {"directory": named}})
+                    .to_string(),
+            )
+            .unwrap();
+            let refused = bridge.dispatch(&request).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::BadRequest, "{named}: {refused:?}");
+            assert!(
+                refused.message.contains("network path"),
+                "{named}: {refused:?}"
+            );
+            assert!(
+                bridge.open.is_empty(),
+                "{named}: a refused session.new minted one"
+            );
+        }
+    }
+
     /// PERM-16. While `permissions.readsStayInWorkspace` holds, every turn's workspace refuses a
     /// directory beside the project, so `session.new` refuses one before a session is minted, and
     /// says which key refused it. The failure this rejects is a session opened with the directory
@@ -9888,3 +9966,7 @@ mod memory_list_tests;
 #[cfg(test)]
 #[path = "plugin_servers_tests.rs"]
 mod plugin_servers_tests;
+
+#[cfg(test)]
+#[path = "models_start_on_tests.rs"]
+mod models_start_on_tests;

@@ -357,9 +357,16 @@ impl Acp {
     }
 
     fn new_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
-        let cwd = params
-            .get("cwd")
-            .and_then(Value::as_str)
+        let named = params.get("cwd").and_then(Value::as_str);
+        // On Windows a share is an absolute path, and asking the file system about one connects
+        // to its host, so it is refused from its text before anything is asked.
+        if named.is_some_and(crate::attached::names_a_network_path) {
+            return Err((
+                INVALID_PARAMS,
+                "`cwd` must not be a network path".to_string(),
+            ));
+        }
+        let cwd = named
             .filter(|cwd| Path::new(cwd).is_absolute())
             .ok_or((INVALID_PARAMS, "`cwd` must be an absolute path".to_string()))?;
         let mut session_params = json!({ "directory": cwd });

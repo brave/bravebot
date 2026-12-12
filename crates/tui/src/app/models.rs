@@ -339,17 +339,7 @@ pub(super) fn xai_problem_said(account: &bravebot_agent::xai::AccountModels) -> 
 pub fn account_models_to_start_on(
     config: &Config,
 ) -> Result<Vec<bravebot_aichat::models::Model>, bravebot_agent::chatgpt::AccountModels> {
-    match ask_the_account(config) {
-        listed @ bravebot_agent::chatgpt::AccountModels::Offered(_) => {
-            match requestable(config, account_rows(listed, &config.default_model)) {
-                rows if rows.is_empty() => {
-                    Err(bravebot_agent::chatgpt::AccountModels::Offered(Vec::new()))
-                }
-                rows => Ok(rows),
-            }
-        }
-        none => Err(none),
-    }
+    bravebot_agent::backend::chatgpt_rows_to_start_on(config, ask_the_account(config))
 }
 
 /// The rows of the Bedrock account and the gateways a start nothing serves offers to choose a model
@@ -375,17 +365,7 @@ pub fn configured_models_to_start_on(config: &Config) -> Vec<bravebot_aichat::mo
 pub fn xai_models_to_start_on(
     config: &Config,
 ) -> Result<Vec<bravebot_aichat::models::Model>, bravebot_agent::xai::AccountModels> {
-    match ask_the_xai_account(config) {
-        listed @ bravebot_agent::xai::AccountModels::Offered(_) => {
-            match requestable(config, xai_rows(listed, &config.default_model)) {
-                rows if rows.is_empty() => {
-                    Err(bravebot_agent::xai::AccountModels::Offered(Vec::new()))
-                }
-                rows => Ok(rows),
-            }
-        }
-        none => Err(none),
-    }
+    bravebot_agent::backend::xai_rows_to_start_on(config, ask_the_xai_account(config))
 }
 
 /// The roster without the models the machine-level layer refuses (BACKEND-48).
@@ -437,16 +417,10 @@ pub(super) fn combined(
 /// where they would look for it. Sorted rather than capped, because a picker filters as it is typed
 /// and dropping rows would decide somebody may not choose a model their gateway serves.
 pub(super) fn in_reading_order(
-    mut models: Vec<bravebot_aichat::models::Model>,
+    models: Vec<bravebot_aichat::models::Model>,
     chosen: &str,
 ) -> Vec<bravebot_aichat::models::Model> {
-    models.sort_by(|left, right| {
-        let ranked = |model: &bravebot_aichat::models::Model| model.key != chosen;
-        ranked(left)
-            .cmp(&ranked(right))
-            .then_with(|| left.key.cmp(&right.key))
-    });
-    models
+    bravebot_agent::backend::in_reading_order(models, chosen)
 }
 
 /// The models a Bedrock configuration offers, strongest tier first.
@@ -529,8 +503,25 @@ pub(super) fn provider_models(
 /// A listing that cannot be fetched is not worth a word. The budget falls back to the default, which
 /// is what it was before this existed, and a session that is merely offline should not open with a
 /// complaint about a request nobody asked for.
-pub(super) fn ask_for_the_budget_of_the_model_in_force(session: &mut Session, config: &Config) {
+pub(super) fn ask_for_the_budget_of_the_model_in_force(session: &mut Session, config: &mut Config) {
     note_whether_the_model_in_force_is_the_accounts(session, config);
+    let in_force = model_in_force(session.model(), config).to_string();
+    // The window a listing last reported for this model, kept in the state directory from an
+    // earlier session (BACKEND-64). Settings-stated outranks it as it outranks everything
+    // (`Config::adopt_window` drops it where `budget_was_chosen`), and the listing asked for
+    // below replaces it with a fresh figure once it answers. Read, and not written, by an
+    // incognito session like the rest of what this reads (INCOG-5): `kept_window_of` goes
+    // through `home::directory`, which an incognito session still has.
+    //
+    // Not run under `#[cfg(test)]`: a unit test builds its session and config in memory, with
+    // no state directory of its own, and this would otherwise read whatever the person running
+    // the tests has kept in their own `~/.bravebot`. The behaviour is exercised through the
+    // built binary instead, in `bravebot_cli::window_lookup`, which runs with a state directory
+    // of its own.
+    #[cfg(not(test))]
+    if config.adopt_window(kept_window_of(&in_force)) {
+        session.update_budget(config.context_budget, config.budget_is_guessed());
+    }
     let (send, arrival) = mpsc::channel();
     let asked = config.clone();
     let chosen = session.model().map(str::to_string);
@@ -543,7 +534,42 @@ pub(super) fn ask_for_the_budget_of_the_model_in_force(session: &mut Session, co
     ask();
     #[cfg(not(test))]
     drop(thread::spawn(ask));
-    session.await_listing(model_in_force(session.model(), config).to_string(), arrival);
+    session.await_listing(in_force, arrival);
+}
+
+/// The window a listing last reported for `model`, where it is still believed, so a start on a
+/// slow service compacts against it rather than the default while the listing above is asked
+/// again ([BACKEND-64](../../../../docs/specs/backends.md#BACKEND-64)).
+///
+/// `None` with no state directory, with nothing kept for `model`, or where what was kept has
+/// expired: each leaves [`Config::adopt_window`] to fall back to the default.
+///
+/// `#[cfg(not(test))]`, for the reason its one caller is.
+#[cfg(not(test))]
+fn kept_window_of(model: &str) -> Option<u64> {
+    let home = bravebot_agent::home::directory()?;
+    bravebot_agent::model_windows::Store::new(&home).window(model, std::time::SystemTime::now())
+}
+
+/// Keep `advertised` as the window a listing just reported for `model`
+/// ([BACKEND-64](../../../../docs/specs/backends.md#BACKEND-64)).
+///
+/// Writes nothing where `advertised` states no window ([`bravebot_config::budget_for_window`]),
+/// with no state directory, or in an incognito session, which `home::writable` already answers
+/// `None` for (INCOG-5). A write that fails is not reported: the figure just stays unkept.
+///
+/// `#[cfg(not(test))]`, for the reason its one caller is.
+#[cfg(not(test))]
+fn keep_window(model: &str, advertised: Option<u64>) {
+    let Some(window) = bravebot_config::budget_for_window(advertised) else {
+        return;
+    };
+    let Some(home) = bravebot_agent::home::writable() else {
+        return;
+    };
+    bravebot_agent::model_windows::Store::new(&home)
+        .keep(model, window, std::time::SystemTime::now())
+        .ok();
 }
 
 /// Adopt the budget asked for by [`ask_for_the_budget_of_the_model_in_force`], if its answer has
@@ -622,10 +648,21 @@ pub(super) fn adopt_listing(
     // model nobody chose in this session, and a start that opens with it reads as a report about
     // something the person did not do. The hint line carries the context used against it. A pick
     // says it ([`model_picked`]).
-    config.adopt_window_of_model_in_force(session.model(), |in_force| {
-        advertised_window(models, Some(in_force))
-    });
     let in_force = model_in_force(session.model(), config).to_string();
+    let advertised = advertised_window(models, Some(&in_force));
+    config.adopt_window(advertised);
+    // Kept for the session that next opens on this model, so a start on a slow service compacts
+    // against this figure rather than the default while the listing is asked again
+    // (BACKEND-64). Written only where this listing advertised a window: one that answered with
+    // nothing leaves what was kept before as it was, to expire on its own after thirty days,
+    // rather than a single quiet listing erasing a figure other requests still confirm.
+    //
+    // Not run under `#[cfg(test)]`, for the reason `ask_for_the_budget_of_the_model_in_force`
+    // does not read the state directory under it either: a unit test's roster is invented in
+    // memory under a model name chosen for that test, and writing it to the person running the
+    // tests' own `~/.bravebot` is not a thing a test run should do.
+    #[cfg(not(test))]
+    keep_window(&in_force, advertised);
     config.adopt_inputs(&in_force, advertised_inputs(models, Some(&in_force)));
     // On every listing, whether or not the window moved, because a budget that did not move can
     // still have stopped being one the endpoint advertised: nothing changed for compaction, and
