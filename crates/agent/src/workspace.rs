@@ -11177,4 +11177,123 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(home.parent().expect("base"));
     }
+
+    /// TRUST-10: on Windows, asking the file system about a network path connects to the host it
+    /// names, so a file tool refuses one from its text before it asks anything. Every spelling
+    /// of one is refused on every host, including one with a `..` after the share.
+    ///
+    /// The regression it rejects: a name that is refused after `symlink_metadata` or `canonicalize`
+    /// has been called on it. On a host that reads `\\host\share\x` as one file name, such a name
+    /// resolves under the root, so the test fails there unless the text is judged first.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_network_path_is_refused_by_resolve_from_its_text() {
+        let (home, project) = home_and_project("resolve-network-path");
+        let workspace = Workspace::new(&project)
+            .expect("workspace")
+            .with_home(Some(home.clone()));
+        for named in [
+            r"\\host\share\x",
+            "//host/share/x",
+            r"\/host\share",
+            r"\\host\share\..\x",
+            r"\\?\UNC\host\share\x",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share\x",
+        ] {
+            assert!(
+                matches!(
+                    workspace.resolve(named),
+                    Err(WorkspaceError::Escapes {
+                        remedy: Remedy::Nothing,
+                        ..
+                    })
+                ),
+                "'{named}' was not refused as a path that leaves the workspace: {:?}",
+                workspace.resolve(named)
+            );
+        }
+    }
+
+    /// TRUST-10: the verbatim form of a drive, and a name that holds two separators after a name,
+    /// are not network paths, so a directory on this machine is still reached by them.
+    ///
+    /// The regression it rejects: a refusal of every name with a `\\` or a `\\?\` in it, which
+    /// would end the use of a drive path the platform spells that way.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_name_that_is_not_a_network_path_is_still_resolved() {
+        let (_, project) = home_and_project("resolve-not-network-path");
+        let workspace = Workspace::new(&project).expect("workspace");
+        for named in [r"\\?\C:\work\x", r"a\\b", "work//repo", r"x\\y"] {
+            assert!(
+                workspace.resolve(named).is_ok(),
+                "'{named}' was refused: {:?}",
+                workspace.resolve(named)
+            );
+        }
+    }
+
+    /// TRUST-10: where a path lands is not asked of the file system for a network path, so
+    /// `destination` names none, whether or not a prefix of the path exists on this host.
+    ///
+    /// The regression it rejects: `destination` walking up from the name to the deepest entry that
+    /// exists, which is a `symlink_metadata` call on the name itself. On a Unix host `//host/share/x`
+    /// walks up to `/` and lands on `/host/share/x`, so the test fails there unless the text is
+    /// judged first. It reaches `confines`, `paths_reached` and the redirection of a `run` as well.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn where_a_network_path_lands_is_not_asked_of_the_file_system() {
+        for named in [
+            "//host/share/x",
+            r"\\host\share\x",
+            r"\\?\UNC\host\share\x",
+            r"\??\UNC\host\share\x",
+        ] {
+            assert_eq!(destination(Path::new(named)), None, "{named}");
+        }
+        let (_, project) = home_and_project("destination-network-path");
+        let workspace = Workspace::new(&project).expect("workspace");
+        assert!(
+            matches!(
+                workspace.confines(Path::new("//host/share/x")),
+                Err(WorkspaceError::Escapes { .. })
+            ),
+            "a destination on a network path was confined"
+        );
+        assert!(
+            workspace
+                .paths_reached(Path::new("//host/share/x"))
+                .is_empty(),
+            "a network path was given another name by asking the file system"
+        );
+    }
+
+    /// TRUST-10: a network path with a `..` after the share is not climbed, so the file system is
+    /// not asked about the share it names, and `expanded`, `climbed_to` and `paths_reached` leave
+    /// it unresolved.
+    ///
+    /// The regression it rejects: the check living in `resolve` alone. `//host/share/../x` is
+    /// taken out as `/host/x` on a Unix host by any of these callers unless `climbed` judges the
+    /// text first, and on Windows the same walk calls `symlink_metadata` on the share.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_network_path_with_a_parent_is_not_climbed() {
+        let (_, project) = home_and_project("climb-network-path");
+        let workspace = Workspace::new(&project).expect("workspace");
+        for named in [
+            r"\\host\share\..\x",
+            "//host/share/../x",
+            r"\/host\share\..\x",
+        ] {
+            assert_eq!(workspace.expanded(named), named, "expanded '{named}'");
+            assert_eq!(workspace.climbed_to(named), None, "climbed_to '{named}'");
+            assert!(
+                workspace.paths_reached(Path::new(named)).is_empty(),
+                "paths_reached '{named}': {:?}",
+                workspace.paths_reached(Path::new(named))
+            );
+        }
+    }
 }
