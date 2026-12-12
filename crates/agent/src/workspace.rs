@@ -990,7 +990,8 @@ impl Workspace {
         locked(&self.fetch_hosts).contains(host)
     }
 
-    /// The hosts kept for fetching, in name order.
+    /// The hosts kept for fetching, in name order. Only tests read the whole list.
+    #[cfg(test)]
     pub fn kept_fetch_hosts(&self) -> Vec<String> {
         locked(&self.fetch_hosts).iter().cloned().collect()
     }
