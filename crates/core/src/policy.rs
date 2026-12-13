@@ -6379,6 +6379,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// endpoint as content, and nothing in the driver reads it.
     ///
     /// The release is recorded with the path and the label the file carried and none of its bytes.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok <==> spec_granted(*old(self), tool@, field@, path@),
+    ))]
     pub fn release_reference_image(
         &mut self,
         tool: &str,
@@ -6388,14 +6392,20 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     ) -> Gated<Vec<u8>> {
         let label = image.label();
         self.consume_grant(tool, field, path)?;
+        self.allow_a_reference_image(path, label);
+        let proof = Declassification::authorise("a reference image a person approved sending");
+        Ok(image.declassify(&proof))
+    }
+
+    /// The trail line for [`Policy::release_reference_image`].
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    fn allow_a_reference_image(&mut self, path: &str, label: Label) {
         self.allow(
             "image_generate",
             format!(
                 "the reference image {path}, {label}, released to be sent to the image endpoint"
             ),
         );
-        let proof = Declassification::authorise("a reference image a person approved sending");
-        Ok(image.declassify(&proof))
     }
 
     /// Record one call to `image_generate`: which model was asked, which host answered, what it

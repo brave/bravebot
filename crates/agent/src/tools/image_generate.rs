@@ -2959,8 +2959,39 @@ mod tests {
         args: &Value,
         expected: &str,
     ) {
+        assert_refused_before_prompting_under(
+            &[],
+            workspace,
+            config,
+            egress,
+            cancel,
+            args,
+            expected,
+        );
+    }
+
+    /// As [`assert_refused_before_prompting`], with the person's `deny` rules in force.
+    fn assert_refused_before_prompting_under(
+        deny_rules: &[&str],
+        workspace: &Workspace,
+        config: &bravebot_config::Config,
+        egress: &bravebot_net::Egress,
+        cancel: &Cancel,
+        args: &Value,
+        expected: &str,
+    ) {
+        let (permissions, rejected) = bravebot_core::permissions::Permissions::parse(
+            &deny_rules
+                .iter()
+                .map(|rule| rule.to_string())
+                .collect::<Vec<_>>(),
+            &[],
+            &[],
+            &bravebot_core::permissions::Anchors::none(),
+        );
+        assert!(rejected.is_empty(), "a rule did not parse: {rejected:?}");
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink);
+        let mut policy = open_policy(&mut sink).with_permissions(permissions);
         let mut confirmer = RecordingConfirmer::approving();
         let out = run_dispatch(
             &mut policy,
@@ -3290,10 +3321,10 @@ mod tests {
     }
 
     /// IMAGEGEN-12. Each badly named reference is refused before the person is asked and before a
-    /// request is sent. Rejects: a path outside the workspace, a file that is not a picture, a GIF
-    /// or PDF (a media type, but not an allowed one), a file that is not there, the same file twice,
-    /// too many files, a list holding a non-string, a string where a list belongs, and a picture
-    /// over its size limit being sent.
+    /// request is sent, with the reason that applies. Rejects: a path outside the workspace, a file
+    /// that is not a picture, a GIF or PDF (a media type, but not an allowed one), a file that is not
+    /// there, a directory named like a picture, the same file twice, too many files, a list holding
+    /// a non-string, a string where a list belongs, and a picture over its size limit being sent.
     #[test]
     fn image_generate_refuses_badly_named_references_before_prompting_or_sending() {
         let (dir, server) = edit_fixture();
@@ -3309,6 +3340,8 @@ mod tests {
         let outside = tempfile::tempdir().expect("outside");
         std::fs::write(outside.path().join("secret.png"), REFERENCE_PNG).expect("outside png");
         let outside_path = outside.path().join("secret.png").display().to_string();
+        // Named like a picture, so only the check for a directory can refuse it.
+        std::fs::create_dir(dir.path().join("album.png")).expect("directory");
         let workspace = Workspace::new(dir.path()).expect("workspace");
         let config = config_with_openai_stub(&server.base_url, Some("k"));
         let egress = bravebot_net::Egress::new();
@@ -3319,11 +3352,18 @@ mod tests {
             })
         };
         let cases = [
-            (with(serde_json::json!([outside_path])), ""),
+            (
+                with(serde_json::json!([outside_path])),
+                "resolves outside the workspace",
+            ),
             (with(serde_json::json!(["notes.txt"])), "is a .png"),
             (with(serde_json::json!(["anim.gif"])), "is a .png"),
             (with(serde_json::json!(["doc.pdf"])), "is a .png"),
-            (with(serde_json::json!(["missing.png"])), ""),
+            (with(serde_json::json!(["missing.png"])), "'missing.png': "),
+            (
+                with(serde_json::json!(["album.png"])),
+                "is a directory, not a file",
+            ),
             (
                 with(serde_json::json!(["photo.png", "photo.png"])),
                 "the same file twice",
@@ -3351,6 +3391,68 @@ mod tests {
         }
         assert_eq!(server.hits.load(Ordering::SeqCst), 0);
         assert!(!dir.path().join("out.png").exists());
+    }
+
+    /// IMAGEGEN-12. A reference a `deny` rule for reading covers is refused before the person is
+    /// asked and before a request is sent, whether it is the only one or follows an allowed one, and
+    /// the same call with no rule goes through. Rejects: the rule being left out of the refusals made
+    /// before the approval, so the file is shown to the person and uploaded.
+    #[test]
+    fn image_generate_refuses_a_reference_a_deny_rule_covers_before_prompting_or_sending() {
+        let (dir, server) = edit_fixture();
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let config = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let with = |paths: Value| {
+            serde_json::json!({
+                "path": "out.png", "prompt": "x", "why": "test", "reference_paths": paths
+            })
+        };
+        for (rule, paths) in [
+            ("Read(photo.png)", serde_json::json!(["photo.png"])),
+            (
+                "Read(logo.jpg)",
+                serde_json::json!(["photo.png", "logo.jpg"]),
+            ),
+        ] {
+            assert_refused_before_prompting_under(
+                &[rule],
+                &workspace,
+                &config,
+                &egress,
+                &cancel,
+                &with(paths.clone()),
+                "a deny rule in the user's settings covers",
+            );
+        }
+        assert_eq!(server.hits.load(Ordering::SeqCst), 0);
+        assert!(!dir.path().join("out.png").exists());
+
+        // The rule is what refuses it: with another file denied, the same call is put to the person.
+        let mut sink = RecordingSink::new();
+        let (permissions, _) = bravebot_core::permissions::Permissions::parse(
+            &["Read(unrelated.png)".to_string()],
+            &[],
+            &[],
+            &bravebot_core::permissions::Anchors::none(),
+        );
+        let mut policy = open_policy(&mut sink).with_permissions(permissions);
+        let mut confirmer = RecordingConfirmer::approving();
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+        let out = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            &call_json("image_generate", &with(serde_json::json!(["photo.png"]))),
+        );
+        assert!(text_of(&mut policy, &out).contains("created out.png"));
+        assert_eq!(confirmer.writes.len(), 1);
     }
 
     /// IMAGEGEN-12. Bytes leave only for the path the person was shown. Rejects: a release that
