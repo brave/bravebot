@@ -261,7 +261,7 @@ covered by this paragraph.
 The reason in the sentence for a checkout's refused filesystem entry (SANDBOX-25) is chosen from
 the entry's spelling by `resolve` in `bravebot-sandbox`, which already decides from that spelling
 whether the entry is refused. It is a branch on bytes a checkout wrote whose result reaches the
-planner. It is one of five sentences the driver wrote, it carries no byte of the entry, and it
+planner. It is one of six sentences the driver wrote, it carries no byte of the entry, and it
 changes no effect, so it is recorded under Known costs in
 [specs/labels.md](../specs/labels.md) and is not counted among the twelve. A sentence that put any part of the
 spelling in it, a reason outside the closed set, or a choice made from the spelling for another
@@ -284,20 +284,71 @@ part of the target reaches the planner, a sentence or a label, and no label is b
 change that put part of a target in a sentence, or chose from it anything but whether to follow,
 would be a violation of shape 1.
 
+Whether a `gitdir:` or `commondir` value in a checkout's `.git` file is a network path decides one
+thing: whether that value is followed (`is_network_path` in `bravebot-filetype`, used by `find_git` and
+`origin_of` in `bravebot-session` and by `linked_git_directory` in `bravebot-agent`). It is a branch
+on the text of a value a checkout wrote, taken before any call is made on it, and the text is
+already what those functions branch on to find the file's `gitdir:` line. Its only effect is that a
+read does not happen, because on Windows a call on a share connects to the host it names. No byte of
+the value reaches the planner, a label or an effect, and no label is built or changed. A change that
+put any part of the value in a sentence, or chose from it anything but whether to read, would be a
+violation of shape 1.
+
+Whether a directory name is refused as a network path (`is_network_path`, in
+`existing_directory` through `is_refused_as_a_typed_network_path`, and in
+`refuse_network_path_from_settings`, both in `bravebot-agent`, which `opening::named_to_open`, the ACP
+`additionalDirectories` adapter and `request_path` call) is the same shape. The name is a typed one or
+an entry of
+`additionalDirectories`, which a checkout may have written, and the branch is on its text alone,
+taken before the name is joined, expanded or resolved. Its only effect is that the file system is
+not asked about the name, which on Windows would connect to the host it names, and a refusal that
+the session reports with the name and a fixed reason. No byte of a file is read, no label is built or
+changed, and the reason is a sentence the driver wrote that holds no part of the name. A change that
+chose the reason from the name, read the name's host, or let the text decide anything but whether to
+resolve, would be a violation of shape 1.
+
+Whether a `bravebot://open` link's `dir` is refused as a network path (`parse` in
+`crates/cli/src/deep_link.rs`, and `place`, which sends one home without asking `listed` or the file
+system) is the same shape. The link is the person's own command-line argument, decoded in the
+command-line program, and is not content any context holds. The branch is on the text of `dir` alone,
+`bravebot_filetype::network_path::is_network_path`, taken before a `Path` is made of it. Its effect is that the
+link starts nothing, with a sentence the driver wrote that holds no part of the path, and that the file
+system is not asked about the name, which on Windows would connect to the host it names. No label is
+built or changed. A change that put the path in that sentence, or chose from it anything but whether to
+refuse, would be a violation of shape 1.
+
 `Workspace::landing` answering `NotText` for a name that lands on a name that is not UTF-8, and the
 `hard_links()` arm that answers `None`, decide from file-system metadata (link status and whether a
 file name is UTF-8). They only add a refusal or a question, and neither reads file bytes. A change
 that read a file's content to decide either one would be a violation of shape 1.
+
+`Workspace::names_of_a_linked_file` and its use in `refused_source` are the same class. The link
+count, device and inode of the file a `<` source lands on, and the names the walk of the open
+directories finds with that identity, decide whether the source is judged under another name and
+whether it is refused because a name was not found. They add a refusal, and nothing from a file's
+bytes or from a name is spelled into a label or a sentence. A change that read a file's content to
+decide either one would be a violation of shape 1.
+
+`Workspace::second_paths_of_a_landing` and its use in `refused_source` are the same class. They
+compare the device and inode of the directories above where a `<` source lands with those of the
+working directory and the added directories, and they branch on path ancestors and on whether a
+name is UTF-8. The source is then judged under its spelling beneath each open directory that is the
+same directory. It adds a refusal, and no file's bytes are read. A change that read a file's
+content to decide it would be a violation of shape 1.
 
 The wording of the refusal `refused_source` gives for a `<` source in a `run` line depends on where
 a link leads and on whether a path exists. That is the same class as the `.git` and `hard_links()`
 exceptions above: a path and file system metadata, and never file bytes.
 
 The same holds for whether a `run` line is refused for standing for more than 100 names, or for
-reading more than 4,096 directories (CMDLINE-4). The compile compares how many names the patterns
-matched with the bound, and the refusal states the cap and no count taken from the directory, so
-no number out of a directory nobody vouched for is spelled into a sentence the driver writes. What
-remains is one bit per call, whether the count passed the bound, which
+reading more than 4,096 directories (CMDLINE-4), and for a pattern reaching a name that is not valid
+UTF-8. The compile compares how many names the patterns matched with the bound, and the refusal
+states the cap and no count taken from the directory, so
+no number out of a directory nobody vouched for is spelled into a sentence the driver writes. The
+refusal for a name that is not valid UTF-8 is one fixed sentence that carries no name, no
+rendering of one and no count. What
+remains is one bit per call, whether the count passed the bound or whether a name the pattern
+reaches is not text, which
 [specs/labels.md](../specs/labels.md) lists under Known costs. A change that spelled the count, or
 chose the sentence from a name, would be a violation of shape 1 or 3 and is not covered by this
 paragraph.
@@ -392,6 +443,18 @@ violation of shape 1, and a path that releases the reply's text around `Policy::
 shape 3. The skill eval branches only on the released `Verdict` variants and on the `Rubric` enum
 built from them. It counts a withheld verdict and a request that was denied or failed apart, and
 reads the text of neither.
+
+The quiet-run `silent` bit ([SCHEDULE-9](../specs/schedule.md#SCHEDULE-9),
+[CLI-12](../specs/cli.md#CLI-12)) is not one of the eleven either. Only when `Task::check_quiet_marker`
+is enabled for a `--quiet` scheduled firing (`BRAVEBOT_SCHEDULE_ENTRY` beside
+`BRAVEBOT_SCHEDULE_QUIET=1`), `is_silent_answer` in `crates/agent/src/turn/result.rs` checks
+`answer.label().is_trusted()` while the policy is open and reads only a trusted `Outcome::answer`
+through `Policy::read_trusted_content` to test whether its trimmed text equals `[SILENT]`. The CLI
+emits that single driver-computed boolean as `"silent"` on the `--json` result object, and
+`bravebot-schedule` scans only that top-level boolean outside JSON strings to decide whether to skip
+`--deliver-to` on a `--quiet` entry. It never decodes `reply` or any untrusted field. A change that
+decodes `reply` outside `Policy::read_trusted_content` or lets an untrusted answer set `silent` to
+`true` is a violation of shape 1 or 3 and is not covered by this paragraph.
 
 ## The inverse mistake: inventing a violation
 

@@ -139,10 +139,16 @@ pub(super) fn choose_editing<B: ratatui::backend::Backend>(
 ) {
     let wheel = session.wheel_rows();
     let usage_ping = session.usage_ping();
-    let chosen =
-        crate::config_prompt::choose(terminal, session.editing(), usage_ping, wheel, |frame| {
+    let chosen = crate::config_prompt::choose(
+        terminal,
+        session.editing(),
+        usage_ping,
+        session.tip_of_the_day(),
+        wheel,
+        |frame| {
             render::draw(frame, session);
-        });
+        },
+    );
     session.end_a_pickers_press();
     if let Some(row) = chosen {
         config_picked(session, row);
@@ -150,7 +156,7 @@ pub(super) fn choose_editing<B: ratatui::backend::Backend>(
 }
 
 /// Carry out the row picked from the panel of preferences.
-pub(super) fn config_picked(session: &mut Session, row: crate::config_prompt::Row) {
+pub fn config_picked(session: &mut Session, row: crate::config_prompt::Row) {
     use crate::config_prompt::Row;
     match row {
         Row::Editing(editing) => editing_picked(session, editing),
@@ -159,6 +165,7 @@ pub(super) fn config_picked(session: &mut Session, row: crate::config_prompt::Ro
             session_usage_ping_locked,
             reason = crate::config_prompt::reason(why)
         )),
+        Row::TipOfTheDay(on) => tip_of_the_day_picked(session, on),
         Row::InForce { .. } => {}
     }
 }
@@ -184,6 +191,22 @@ fn usage_ping_picked(session: &mut Session, on: bool) {
     }
 }
 
+/// Keep whether the person wants Tip of the Day shown on the opening screen, and say so.
+fn tip_of_the_day_picked(session: &mut Session, on: bool) {
+    match session.choose_tip_of_the_day(on) {
+        Ok(()) => session.note(if on {
+            t!(session_tip_of_the_day_on)
+        } else {
+            t!(session_tip_of_the_day_off)
+        }),
+        Err(_) => session.note(if on {
+            t!(session_tip_of_the_day_unsaved_on)
+        } else {
+            t!(session_tip_of_the_day_unsaved_off)
+        }),
+    }
+}
+
 /// Keep the style of editing the person chose, and say so.
 pub(super) fn editing_picked(session: &mut Session, editing: crate::vim::Editing) {
     session.choose_editing(editing);
@@ -199,7 +222,11 @@ pub(super) fn editing_picked(session: &mut Session, editing: crate::vim::Editing
 /// Open the panel of preferences as a mode of the session, for a turn that is running.
 pub(super) fn open_editing_picker(session: &mut Session) {
     session.open_picking(crate::picking::Picking::Editing(
-        crate::config_prompt::Picker::new(session.editing(), session.usage_ping()),
+        crate::config_prompt::Picker::new(
+            session.editing(),
+            session.usage_ping(),
+            session.tip_of_the_day(),
+        ),
     ));
 }
 

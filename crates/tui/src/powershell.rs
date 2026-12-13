@@ -315,6 +315,33 @@ mod tests {
             .any(|(set, now)| set == OsStr::new(name) && now.is_none())
     }
 
+    /// SANDBOX-30. The regression it rejects: `PSModulePath` or `PERL5LIB` judged only by whether an
+    /// entry lies inside a directory a stage may write, so an entry that holds one is kept and
+    /// PowerShell or Perl loads the module a stage wrote below it. The entry beside the row is the
+    /// control, and one entry that holds the row among good ones takes the whole list off.
+    #[cfg(unix)]
+    #[test]
+    fn a_module_path_entry_that_holds_a_directory_a_stage_may_write_is_removed() {
+        let fixture = Fixture::new("holds-row");
+        let holder = fixture.session.parent().unwrap().to_path_buf();
+        let holding = std::env::join_paths([&fixture.safe, &holder]).unwrap();
+        let beside = std::env::join_paths([&fixture.safe]).unwrap();
+
+        assert!(withheld("PSModulePath", &holder, &fixture));
+        assert!(withheld("PSModulePath", &holding, &fixture));
+        assert!(!withheld("PSModulePath", &beside, &fixture));
+        for name in ["PERL5LIB", "PERLLIB"] {
+            assert!(
+                removed_by("/usr/bin/wl-copy", name, &holding, &fixture),
+                "{name}: an entry holding a row"
+            );
+            assert!(
+                !removed_by("/usr/bin/wl-copy", name, &beside, &fixture),
+                "{name}: a list beside the row"
+            );
+        }
+    }
+
     /// SANDBOX-30. `systemd-inhibit` connects to the system bus with sd-bus, which runs the
     /// program a `unixexec:` address names. The address is not a path, so it is removed whatever it
     /// holds, and sd-bus uses its default system bus. The list is from systemd v255 source and was

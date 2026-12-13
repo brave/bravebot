@@ -20,6 +20,7 @@ use crate::confine::developer_directory;
 use crate::confirm::MoveRequest;
 use crate::mcp::{Connection, Session, Unmoved, managed_refusal, shown, unreadable};
 use crate::plugin_servers::{self, Listed, PluginServers, Stop};
+use crate::workspace::leads_to_a_network_path;
 use bravebot_config::mcp::{
     self, Approvals, ChoiceArguments, Declaration, Declarations, Digest, Problem, Projects,
     Timeouts,
@@ -53,13 +54,19 @@ mod openshell;
 #[cfg(test)]
 mod plugin_tests;
 mod policy_view;
+#[cfg(test)]
+mod recipe_tests;
+mod runner;
 
 #[cfg(all(unix, test))]
 use openshell::{OPENSHELL_LEDGER, openshell_policy_directory};
 #[cfg(unix)]
-use openshell::{OpenShellPlaces, start_in_openshell, sweep_openshell};
+use openshell::{
+    OpenShellFields, OpenShellPlaces, start_and_handshake_in_openshell, sweep_openshell,
+};
 use policy_view::nameable;
 pub use policy_view::{Access, EffectivePolicy, PolicyEgress, PolicyRow};
+use runner::{Unpinned, fetches};
 
 /// Who answers for a server no answer of the person's covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1789,10 +1796,15 @@ pub(crate) fn outside_any_repository(name: &str) -> Option<PathBuf> {
 /// stored name that now resolves to another place is a directory that became a link since it was
 /// approved, and a name written by hand through a link is refused the same way. The refusal names
 /// where the name leads.
+///
+/// A network path (`\\host\share\x`), or a name that leads to one through a link, is refused before
+/// it is resolved: resolving it makes Windows connect to the host it names and offer the person's
+/// credentials, and a plugin's `servers.json` can name one before anyone has been asked about the
+/// server. It is refused as one that leads to no directory, on every host.
 fn resolved_directory(declared: &str) -> Result<PathBuf, String> {
-    let resolved = Path::new(declared)
-        .canonicalize()
-        .ok()
+    let resolved = Some(declared)
+        .filter(|declared| !leads_to_a_network_path(Path::new(declared)))
+        .and_then(|declared| Path::new(declared).canonicalize().ok())
         .filter(|resolved| resolved.is_dir())
         .ok_or_else(|| t!(servers_directory_not_found, path = shown(declared)))?;
     let plain = |path: PathBuf| bravebot_sandbox::rules::without_verbatim_prefix(path);
@@ -1809,9 +1821,10 @@ fn resolved_directory(declared: &str) -> Result<PathBuf, String> {
 /// Whether `directory`, a place [`resolved_directory`] found, still leads to itself: no part of
 /// its name has become a link or been removed since.
 fn holds(directory: &Path) -> bool {
-    directory
-        .canonicalize()
-        .is_ok_and(|resolved| resolved == directory && resolved.is_dir())
+    !leads_to_a_network_path(directory)
+        && directory
+            .canonicalize()
+            .is_ok_and(|resolved| resolved == directory && resolved.is_dir())
 }
 
 /// Why a server is not started in `directory`, which is not the place it was judged at or is in a
@@ -2075,6 +2088,7 @@ fn planned(
             tools,
             exclude_tools,
             ask_every_call,
+            oauth_scopes: _,
         } => {
             let headers = http_headers(bearer_env.as_deref(), env_http_headers, environment)?;
             return Ok(Plan::Http {
@@ -2352,7 +2366,7 @@ pub fn with_reads(
     let mut files: Vec<PathBuf> = Vec::new();
     for word in env.values().chain(argv) {
         let path = Path::new(word);
-        if !path.is_absolute() {
+        if !path.is_absolute() || leads_to_a_network_path(path) {
             continue;
         }
         let Ok(file) = std::fs::canonicalize(path) else {
@@ -2764,6 +2778,13 @@ pub fn drawn(alias: &str, declaration: &Declaration, digest: &str) -> Vec<String
         ));
     }
     lines.extend(headers_line(declaration).map(|line| format!("{indent}{line}")));
+    // The scopes are part of the digest an approval binds to, so they are said (SERVERS-30).
+    if !declaration.oauth_scopes().is_empty() {
+        lines.push(format!(
+            "{indent}{}",
+            t!(mcp_scopes, scopes = declaration.oauth_scopes().join(" "))
+        ));
+    }
     let timeouts = declaration.timeouts();
     if !timeouts.is_default() {
         lines.push(format!(
@@ -2923,6 +2944,7 @@ pub fn problem(found: &Problem) -> String {
         Problem::ApplyWhileAsking => t!(mcp_problem_apply_while_asking).to_string(),
         Problem::PlanCovers => t!(mcp_problem_plan_covers).to_string(),
         Problem::EventSenders => t!(mcp_problem_event_senders).to_string(),
+        Problem::Scope => t!(mcp_problem_scope).to_string(),
     }
 }
 
@@ -3020,673 +3042,6 @@ pub fn fetching(alias: &str, declaration: &Declaration) -> Vec<String> {
         format!("{indent}{line}")
     }));
     lines
-}
-
-/// A program that fetches what it runs as it starts, and what its words say of the version it runs
-/// where they do not say it is one exact version.
-#[derive(Debug, PartialEq, Eq)]
-struct Fetches {
-    /// The runner, as the words it was invoked with.
-    runner: String,
-    /// Each package the line installs that names no exact version, in the order the words name
-    /// them, then the flag the words could not be read past.
-    unpinned: Vec<Unpinned>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Unpinned {
-    /// The package, which names no exact version.
-    Package(String),
-    /// A flag this does not know, which may take the next word as its value, so which word is the
-    /// package is not known.
-    Unread(String),
-}
-
-/// Whether `argv` starts a runner that resolves a package when it runs (SERVERS-6).
-///
-/// Read off the words the person declared and nothing else, so it says what the line asks for and
-/// cannot say what the runner will find.
-fn fetches(argv: &[String]) -> Option<Fetches> {
-    let program = Path::new(argv.first()?).file_stem()?.to_str()?;
-    let invocation = Invocation::of(program)?;
-    let (runner, located, ecosystem) = match invocation.after_subcommand(&argv[1..]) {
-        Ok(Some(located)) => (invocation.runner.to_string(), located, invocation.ecosystem),
-        Ok(None) => return None,
-        Err(flag) => {
-            return Some(Fetches {
-                runner: invocation.runner.to_string(),
-                unpinned: vec![Unpinned::Unread(flag)],
-            });
-        }
-    };
-    let read = packages(located.rest, ecosystem, located.earlier);
-    let unpinned = read
-        .named
-        .into_iter()
-        .filter(|package| !ecosystem.pinned(package))
-        .map(Unpinned::Package)
-        .chain(read.unread.map(Unpinned::Unread))
-        .collect();
-    Some(Fetches { runner, unpinned })
-}
-
-/// The options a program takes before the word that names what it does, as they are written
-/// (`-y`, `--yes`), split by whether the next word is their value.
-#[derive(Debug, Clone, Copy)]
-struct Globals {
-    switches: &'static [&'static str],
-    valued: &'static [&'static str],
-}
-
-/// How a program names a runner: the words after the program that name it, each with every
-/// spelling the program accepts for it, and the options it takes in front of each word.
-#[derive(Debug, Clone, Copy)]
-struct Invocation {
-    /// What the prompt calls the runner, whichever spelling was declared.
-    runner: &'static str,
-    ecosystem: Ecosystem,
-    words: &'static [&'static [&'static str]],
-    globals: Globals,
-}
-
-/// Options npm takes before its sub-command: every switch and valued option in npm's own
-/// definitions (`@npmcli/config`, npm 11.19), with the short forms and shorthands it resolves.
-const NPM_GLOBALS: Globals = Globals {
-    switches: &[
-        "--all",
-        "--allow-same-version",
-        "--allow-scripts-pending",
-        "--allow-scripts-pin",
-        "--audit",
-        "--bin-links",
-        "--browser",
-        "--bypass-2fa",
-        "--color",
-        "--commit-hooks",
-        "--dangerously-allow-all-scripts",
-        "--dd",
-        "--ddd",
-        "--desc",
-        "--description",
-        "--dev",
-        "--diff-ignore-all-space",
-        "--diff-name-only",
-        "--diff-no-prefix",
-        "--diff-text",
-        "--dry-run",
-        "--engine-strict",
-        "--expect-results",
-        "--force",
-        "--foreground-scripts",
-        "--format-package-lock",
-        "--fund",
-        "--git-tag-version",
-        "--global",
-        "--global-style",
-        "--help",
-        "--if-present",
-        "--ignore-scripts",
-        "--include-attestations",
-        "--include-staged",
-        "--include-workspace-root",
-        "--init-private",
-        "--install-links",
-        "--iwr",
-        "--json",
-        "--legacy-bundling",
-        "--legacy-peer-deps",
-        "--link",
-        "--local",
-        "--long",
-        "--no",
-        "--offline",
-        "--omit-lockfile-registry-resolved",
-        "--optional",
-        "--package-lock",
-        "--package-lock-only",
-        "--packages-all",
-        "--parseable",
-        "--porcelain",
-        "--prefer-dedupe",
-        "--prefer-offline",
-        "--prefer-online",
-        "--production",
-        "--progress",
-        "--provenance",
-        "--quiet",
-        "--read-only",
-        "--readonly",
-        "--rebuild-bundle",
-        "--save",
-        "--save-bundle",
-        "--save-dev",
-        "--save-exact",
-        "--save-optional",
-        "--save-peer",
-        "--save-prod",
-        "--shrinkwrap",
-        "--sign-git-commit",
-        "--sign-git-tag",
-        "--silent",
-        "--strict-allow-scripts",
-        "--strict-peer-deps",
-        "--strict-ssl",
-        "--timing",
-        "--unicode",
-        "--update-notifier",
-        "--usage",
-        "--verbose",
-        "--version",
-        "--versions",
-        "--workspaces",
-        "--workspaces-update",
-        "--ws",
-        "--yes",
-        "-?",
-        "-B",
-        "-D",
-        "-E",
-        "-H",
-        "-O",
-        "-P",
-        "-S",
-        "-a",
-        "-d",
-        "-dd",
-        "-ddd",
-        "-f",
-        "-g",
-        "-h",
-        "-l",
-        "-n",
-        "-p",
-        "-q",
-        "-s",
-        "-v",
-        "-y",
-    ],
-    valued: &[
-        "--_auth",
-        "--access",
-        "--allow-directory",
-        "--allow-file",
-        "--allow-git",
-        "--allow-remote",
-        "--allow-scripts",
-        "--also",
-        "--audit-level",
-        "--auth-type",
-        "--before",
-        "--ca",
-        "--cache",
-        "--cache-max",
-        "--cache-min",
-        "--cafile",
-        "--call",
-        "--cert",
-        "--cidr",
-        "--cpu",
-        "--depth",
-        "--diff",
-        "--diff-dst-prefix",
-        "--diff-src-prefix",
-        "--diff-unified",
-        "--editor",
-        "--enjoy-by",
-        "--expect-result-count",
-        "--expires",
-        "--fetch-retries",
-        "--fetch-retry-factor",
-        "--fetch-retry-maxtimeout",
-        "--fetch-retry-mintimeout",
-        "--fetch-timeout",
-        "--git",
-        "--globalconfig",
-        "--heading",
-        "--https-proxy",
-        "--include",
-        "--init-author-email",
-        "--init-author-name",
-        "--init-author-url",
-        "--init-license",
-        "--init-module",
-        "--init-type",
-        "--init-version",
-        "--install-strategy",
-        "--key",
-        "--libc",
-        "--local-address",
-        "--location",
-        "--lockfile-version",
-        "--loglevel",
-        "--logs-dir",
-        "--logs-max",
-        "--maxsockets",
-        "--message",
-        "--min-release-age",
-        "--min-release-age-exclude",
-        "--name",
-        "--node-gyp",
-        "--node-options",
-        "--noproxy",
-        "--omit",
-        "--only",
-        "--orgs",
-        "--orgs-permission",
-        "--os",
-        "--otp",
-        "--pack-destination",
-        "--package",
-        "--packages",
-        "--packages-and-scopes-permission",
-        "--password",
-        "--prefix",
-        "--preid",
-        "--provenance-file",
-        "--proxy",
-        "--reg",
-        "--registry",
-        "--replace-registry-host",
-        "--save-prefix",
-        "--sbom-format",
-        "--sbom-type",
-        "--scope",
-        "--scopes",
-        "--script-shell",
-        "--searchexclude",
-        "--searchlimit",
-        "--searchopts",
-        "--searchstaleness",
-        "--shell",
-        "--tag",
-        "--tag-version-prefix",
-        "--token-description",
-        "--umask",
-        "--user-agent",
-        "--userconfig",
-        "--viewer",
-        "--which",
-        "--workspace",
-        "-C",
-        "-L",
-        "-c",
-        "-m",
-        "-w",
-    ],
-};
-
-/// Options pnpm takes before its sub-command, from `pnpm --help` (pnpm 11.28).
-const PNPM_GLOBALS: Globals = Globals {
-    switches: &[
-        "-v",
-        "--version",
-        "-y",
-        "--yes",
-        "--ignore-workspace",
-        "--color",
-        "--no-progress",
-        "--stream",
-        "--aggregate-output",
-        "--use-stderr",
-        "-r",
-        "--recursive",
-        "-w",
-        "--workspace-root",
-        "--fail-if-no-match",
-        "--no-fail-if-no-match",
-        "--include-workspace-root",
-        "--no-include-workspace-root",
-        "--sort",
-        "--no-sort",
-        "--reverse",
-        "--parallel",
-        "-h",
-        "--help",
-    ],
-    valued: &[
-        "-C",
-        "--dir",
-        "--store-dir",
-        "--state-dir",
-        "--npmrc-auth-file",
-        "--userconfig",
-        "--workspace-packages",
-        "--registry",
-        "--https-proxy",
-        "--http-proxy",
-        "--no-proxy",
-        "--reporter",
-        "--loglevel",
-        "-F",
-        "--filter",
-        "--filter-prod",
-        "--test-pattern",
-        "--changed-files-ignore-pattern",
-        "--workspace-concurrency",
-    ],
-};
-
-/// Options uv takes before `tool` and `run`, written from the global options uv documents and not
-/// read from an installed uv. An option missing from this list makes the line read as unknown,
-/// which draws the more cautious prompt.
-const UV_GLOBALS: Globals = Globals {
-    switches: &[
-        "-q",
-        "--quiet",
-        "-v",
-        "--verbose",
-        "-n",
-        "--no-cache",
-        "--no-progress",
-        "--offline",
-        "--native-tls",
-        "--no-native-tls",
-        "--no-config",
-        "--isolated",
-        "--preview",
-        "--no-preview",
-        "--no-python-downloads",
-        "--managed-python",
-        "--no-managed-python",
-        "-h",
-        "--help",
-        "-V",
-        "--version",
-    ],
-    valued: &[
-        "--color",
-        "--cache-dir",
-        "--python-preference",
-        "--config-file",
-        "--directory",
-        "--project",
-        "--allow-insecure-host",
-    ],
-};
-
-/// Options pipx takes before `run`, written from the global options pipx documents and not read
-/// from an installed pipx. An option missing from this list makes the line read as unknown, which
-/// draws the more cautious prompt.
-const PIPX_GLOBALS: Globals = Globals {
-    switches: &[
-        "-q",
-        "--quiet",
-        "-v",
-        "--verbose",
-        "--global",
-        "-h",
-        "--help",
-        "--version",
-    ],
-    valued: &[],
-};
-
-/// A program whose options before its sub-command are not known, so that any option there is read
-/// as one this does not know.
-const NO_GLOBALS: Globals = Globals {
-    switches: &[],
-    valued: &[],
-};
-
-/// Where a runner's own words begin: the words after its sub-command, and the packages that
-/// package flags in front of the sub-command named.
-struct Located<'a> {
-    rest: &'a [String],
-    earlier: Vec<String>,
-}
-
-impl Invocation {
-    /// The runner a program of this name starts, if it starts one by itself or with a sub-command.
-    fn of(program: &str) -> Option<Self> {
-        let named = |runner, ecosystem, words, globals| Self {
-            runner,
-            ecosystem,
-            words,
-            globals,
-        };
-        Some(match program {
-            "npx" => named("npx", Ecosystem::Node, &[], NO_GLOBALS),
-            "bunx" => named("bunx", Ecosystem::Node, &[], NO_GLOBALS),
-            "pnpm" => named("pnpm dlx", Ecosystem::Node, &[&["dlx"]], PNPM_GLOBALS),
-            "yarn" => named("yarn dlx", Ecosystem::Node, &[&["dlx"]], NO_GLOBALS),
-            // `exe` and `exec` are the abbreviations npm resolves to `exec` (the word `ex` is
-            // ambiguous with `explain` and `explore`), and `x` is its alias.
-            "npm" => named(
-                "npm exec",
-                Ecosystem::Node,
-                &[&["exec", "exe", "x"]],
-                NPM_GLOBALS,
-            ),
-            "uvx" => named("uvx", Ecosystem::Python, &[], NO_GLOBALS),
-            "uv" => named(
-                "uv tool run",
-                Ecosystem::Python,
-                &[&["tool"], &["run"]],
-                UV_GLOBALS,
-            ),
-            "pipx" => named("pipx run", Ecosystem::Python, &[&["run"]], PIPX_GLOBALS),
-            _ => return None,
-        })
-    }
-
-    /// The words after the ones that name the runner, skipping the program's own options in front
-    /// of each. None where the words name something else. Err with the option where one this does
-    /// not know comes in front of a word that could be the one asked for, because it may take that
-    /// word as its value and then the line is not read.
-    ///
-    /// A package flag listed among the program's valued options (`npm --package=x exec`) names a
-    /// package like the same flag after the sub-command does, so its value is returned in
-    /// `earlier` and is not skipped.
-    fn after_subcommand<'a>(&self, arguments: &'a [String]) -> Result<Option<Located<'a>>, String> {
-        let mut rest = arguments;
-        let mut earlier = Vec::new();
-        for spellings in self.words {
-            loop {
-                let Some(word) = rest.first() else {
-                    return Ok(None);
-                };
-                if !word.starts_with('-') {
-                    if !spellings.contains(&word.as_str()) {
-                        return Ok(None);
-                    }
-                    rest = &rest[1..];
-                    break;
-                }
-                if word == "--" {
-                    return Ok(None);
-                }
-                let globals = self.globals;
-                let (flag, attached) = match word.split_once('=') {
-                    Some((flag, value)) => (flag, Some(value)),
-                    None => (word.as_str(), None),
-                };
-                if globals.valued.contains(&flag) && self.ecosystem.package_flags().contains(&flag)
-                {
-                    match attached {
-                        Some(value) => {
-                            earlier.push(value.to_string());
-                            rest = &rest[1..];
-                        }
-                        None => {
-                            earlier.extend(rest.get(1).cloned());
-                            rest = rest.get(2..).unwrap_or_default();
-                        }
-                    }
-                    continue;
-                }
-                let valued = globals.valued.contains(&word.as_str());
-                if word.contains('=')
-                    || globals.switches.contains(&word.as_str())
-                    || (!valued
-                        && !globals.switches.is_empty()
-                        && self.ecosystem == Ecosystem::Node
-                        && word.starts_with("--no-"))
-                {
-                    rest = &rest[1..];
-                } else if valued {
-                    rest = rest.get(2..).unwrap_or_default();
-                } else {
-                    let next_could_name_it = rest[1..]
-                        .iter()
-                        .take(2)
-                        .any(|next| spellings.contains(&next.as_str()));
-                    return if next_could_name_it {
-                        Err(word.clone())
-                    } else {
-                        Ok(None)
-                    };
-                }
-            }
-        }
-        Ok(Some(Located { rest, earlier }))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ecosystem {
-    Node,
-    Python,
-}
-
-impl Ecosystem {
-    /// The flags naming the package where it is not the first word. Once one is given, the first
-    /// word that is not a flag is the command to run in it.
-    fn package_flags(self) -> &'static [&'static str] {
-        match self {
-            Self::Node => &["-p", "--package"],
-            Self::Python => &["--from", "--spec"],
-        }
-    }
-
-    /// The flags naming a package that is installed beside the one that runs, and so leave the
-    /// first word that is not a flag where it was.
-    fn added_package_flags(self) -> &'static [&'static str] {
-        match self {
-            Self::Node => &[],
-            Self::Python => &["--with", "-w"],
-        }
-    }
-
-    /// The flags before the package that take no value.
-    fn switches(self) -> &'static [&'static str] {
-        match self {
-            Self::Node => &["-y", "--yes", "--no", "-q", "--quiet", "--bun", "--offline"],
-            Self::Python => &[
-                "-q",
-                "--quiet",
-                "-v",
-                "--verbose",
-                "--isolated",
-                "--offline",
-                "-n",
-                "--no-cache",
-                "--refresh",
-            ],
-        }
-    }
-
-    /// The flags before the package whose value is some other word.
-    fn valued(self) -> &'static [&'static str] {
-        match self {
-            Self::Node => &["--registry", "--cache", "--userconfig"],
-            Self::Python => &["--python", "-p", "--index", "--index-url", "-i"],
-        }
-    }
-
-    /// Whether a package names one exact version.
-    fn pinned(self, package: &str) -> bool {
-        match self {
-            // `@scope/name@1.2.3`: the version follows the last `@` that is not the first
-            // character. A tag, a range, or no version at all is a different program on
-            // different days, and so is `1.2`, which npm reads as every `1.2.x`.
-            Self::Node => package
-                .char_indices()
-                .rfind(|&(at, c)| c == '@' && at > 0)
-                .is_some_and(|(at, _)| release(&package[at + 1..]) == Some(3)),
-            // `name==1.2.3`, or uvx's own `name@1.2.3`. Here `1.2` is `1.2.0` and nothing else.
-            Self::Python => package
-                .split_once("==")
-                .or_else(|| package.split_once('@'))
-                .is_some_and(|(_, version)| release(version.trim_start_matches('=')).is_some()),
-        }
-    }
-}
-
-/// How many numbers a version's release is, where it is numbers joined by dots with at most a
-/// pre-release or build suffix after them, and so one release rather than a range or a tag.
-fn release(version: &str) -> Option<usize> {
-    let release = version.split(['-', '+']).next().unwrap_or_default();
-    let parts: Vec<&str> = release.split('.').collect();
-    parts
-        .iter()
-        .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
-        .then_some(parts.len())
-}
-
-/// What a runner's arguments name: every package the line installs, and the flag before the
-/// command that they cannot be read past.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Packages {
-    named: Vec<String>,
-    unread: Option<String>,
-}
-
-/// Every package a runner's arguments name, or the flag before the command that they cannot be read
-/// past.
-///
-/// `earlier` is the packages that package flags in front of the runner's sub-command named. A
-/// package flag (`-p`, `--package`, `--from`, `--spec`) names a package each time it is given,
-/// and once one is given, there or here, the first word that is not a flag is the command to run
-/// in it. With none,
-/// that word is the package. A flag that adds a package beside the one that runs (`--with`) names
-/// one and leaves that word where it was. Over-naming a word that turns out not to be a package
-/// costs the person one more line at the question, and leaving one out draws a floating package as
-/// pinned, so the reading names a word where it is not sure.
-///
-/// A flag this does not know may take the next word as its value, and then that word is not the
-/// package: guessing either way could name a pinned word and leave the package unnamed.
-fn packages(arguments: &[String], ecosystem: Ecosystem, earlier: Vec<String>) -> Packages {
-    let mut flagged = !earlier.is_empty();
-    let mut read = Packages {
-        named: earlier,
-        unread: None,
-    };
-    let mut words = arguments.iter();
-    while let Some(word) = words.next() {
-        let (flag, value) = match word.split_once('=') {
-            Some((flag, value)) if flag.starts_with('-') => (flag, Some(value)),
-            _ => (word.as_str(), None),
-        };
-        let named = ecosystem.package_flags().contains(&flag);
-        if named || ecosystem.added_package_flags().contains(&flag) {
-            flagged |= named;
-            read.named
-                .extend(value.map(str::to_string).or_else(|| words.next().cloned()));
-            continue;
-        }
-        if word == "--" {
-            if !flagged {
-                read.named.extend(words.next().cloned());
-            }
-            return read;
-        }
-        if !word.starts_with('-') {
-            if !flagged {
-                read.named.push(word.clone());
-            }
-            return read;
-        }
-        if value.is_some() || ecosystem.switches().contains(&flag) {
-            continue;
-        }
-        if ecosystem.valued().contains(&flag) {
-            words.next();
-            continue;
-        }
-        read.unread = Some(word.clone());
-        return read;
-    }
-    read
 }
 
 /// Start every planned server, and wait for each handshake for the startup bound its declaration
@@ -3788,8 +3143,7 @@ fn start_under_offering(
     if plans.is_empty() {
         return Vec::new();
     }
-    let (sender, received) =
-        mpsc::channel::<(String, McpResult<crate::mcp::Reached>, Option<Hop>)>();
+    let (sender, received) = mpsc::channel::<Startup>();
     let mut waiting: Vec<(String, Instant, u64)> = Vec::new();
     let sandbox = plans
         .iter()
@@ -3846,8 +3200,7 @@ fn start_under_offering(
                         continue;
                     }
                 };
-                waiting.push(wait_for(&alias, timeouts));
-                std::thread::spawn(move || {
+                schedule(&mut waiting, sender, alias, timeouts, move |_| {
                     // Held apart from the handshake, so a server that fails one has been stopped
                     // by the time its home is removed.
                     let outcome = handshake_local(
@@ -3871,7 +3224,7 @@ fn start_under_offering(
                             .applying(apply_arguments)
                             .covered(covered_tools)
                     });
-                    let _ = sender.send((alias, outcome, None));
+                    (outcome, None)
                 });
             }
             Plan::OpenShell {
@@ -3901,53 +3254,28 @@ fn start_under_offering(
                     sweep_openshell(home, notes);
                     let places = OpenShellPlaces::of(home);
                     let hosts = openshell_hosts(session, allowed_hosts.as_deref());
-                    waiting.push(wait_for(&alias, timeouts));
-                    std::thread::spawn(move || {
-                        // The sandbox is held by the server from here, so a start or a handshake
-                        // that fails drops it, and the sandbox goes with it.
-                        let outcome = start_in_openshell(
-                            &alias,
-                            &program,
-                            &arguments,
-                            &image,
-                            &hosts,
-                            diagnostics,
+                    let fields = OpenShellFields {
+                        program,
+                        arguments,
+                        image,
+                        declared,
+                        tools,
+                        exclude_tools,
+                        ask_every_call,
+                        choice_arguments,
+                        apply_arguments,
+                        covered_tools,
+                    };
+                    schedule(&mut waiting, sender, alias, timeouts, move |alias| {
+                        let outcome = start_and_handshake_in_openshell(
+                            alias,
+                            fields,
+                            hosts,
                             &places,
-                        )
-                        .and_then(|(server, sandbox, name)| {
-                            let started = t!(
-                                servers_openshell_started,
-                                alias = &alias,
-                                name = &name,
-                                image = &image
-                            )
-                            .to_string();
-                            let shown = crate::mcp::Sandboxed { name, image, hosts };
-                            handshake_local(
-                                server,
-                                declared,
-                                None,
-                                timeouts,
-                                &tools,
-                                &exclude_tools,
-                                false,
-                                // Nothing an OpenShell server writes between requests is read for
-                                // an event, so its declaration's senders are not passed on.
-                                Vec::new(),
-                            )
-                            .map(|reached| {
-                                reached
-                                    .in_a_sandbox_for_manifest_runs(sandbox, shown)
-                                    .asking_every_call(ask_every_call)
-                                    .choosing(choice_arguments)
-                                    .applying(apply_arguments)
-                                    .covered(covered_tools)
-                                    .noting(vec![started])
-                            })
-                        });
-                        // A session that stopped waiting has no use for the server, and dropping
-                        // it here removes its sandbox.
-                        sender.send((alias, outcome, None)).ok();
+                            timeouts,
+                            diagnostics,
+                        );
+                        (outcome, None)
                     });
                 }
             }
@@ -3961,12 +3289,21 @@ fn start_under_offering(
                 exclude_tools,
                 ask_every_call,
             } => {
-                waiting.push(wait_for(&alias, timeouts));
-                std::thread::spawn(move || {
+                schedule(&mut waiting, sender, alias, timeouts, move |alias| {
+                    // A server the person signed in to is sent the access token of that sign-in,
+                    // made for this declaration and no other (SERVERS-30).
+                    let bearer: Option<Box<dyn bravebot_mcp::oauth::Bearer>> =
+                        (!declaration.oauth_scopes().is_empty()).then(|| {
+                            Box::new(crate::mcp_oauth::StoredSignIn::open(
+                                alias,
+                                &declared.to_string(),
+                            )) as Box<dyn bravebot_mcp::oauth::Bearer>
+                        });
                     let (outcome, hop) = handshake_remote(
-                        &alias,
+                        alias,
                         url.clone(),
                         headers,
+                        bearer,
                         declared,
                         timeouts,
                         &tools,
@@ -3974,13 +3311,13 @@ fn start_under_offering(
                     );
                     let outcome = outcome.map(|reached| reached.asking_every_call(ask_every_call));
                     let hop = hop.map(|destination| Hop {
-                        alias: alias.clone(),
+                        alias: alias.to_string(),
                         url,
                         declared,
                         declaration,
                         destination,
                     });
-                    let _ = sender.send((alias, outcome, hop));
+                    (outcome, hop)
                 });
             }
         }
@@ -4150,6 +3487,11 @@ fn collect_handshakes(
                 started.push(server);
             }
             (Err(_), Some(hop)) => hops.push(hop),
+            // A server the person signed in to that turned the sign-in away: the one sentence that
+            // names the command that signs in again, drawn from the alias and nothing a server said.
+            (Err(bravebot_mcp::McpError::SignInNeeded), None) => {
+                notes.push(crate::mcp_oauth::the_sign_in_is_needed(&alias))
+            }
             // Only a server started on its own thread, as one in an OpenShell sandbox is, can be
             // refused its confinement after the loop has moved on.
             (Err(bravebot_mcp::McpError::Confinement(reason)), None) => {
@@ -4170,6 +3512,34 @@ fn collect_handshakes(
     }
     started.sort_by(|one, other| one.alias().cmp(other.alias()));
     started
+}
+
+/// What one server's startup worker sends back: its alias, how its handshake went, and where its
+/// handshake was redirected to, for a remote server a hop refused it.
+type Startup = (String, McpResult<crate::mcp::Reached>, Option<Hop>);
+
+/// Give the server `alias` its deadline and run `work` on a thread of its own, which sends the
+/// outcome and the hop `work` returns to `sender`.
+///
+/// The deadline is registered before the thread starts, so a handshake that never returns is still
+/// given up on. `work` is given the alias, and the result it returns is carried to
+/// [`collect_handshakes`] without being read here. A session that stopped waiting has no use for
+/// the outcome, and dropping it where it could not be sent stops the server it holds, which for one
+/// in an OpenShell sandbox removes the sandbox.
+fn schedule<W>(
+    waiting: &mut Vec<(String, Instant, u64)>,
+    sender: mpsc::Sender<Startup>,
+    alias: String,
+    timeouts: Timeouts,
+    work: W,
+) where
+    W: FnOnce(&str) -> (McpResult<crate::mcp::Reached>, Option<Hop>) + Send + 'static,
+{
+    waiting.push(wait_for(&alias, timeouts));
+    std::thread::spawn(move || {
+        let (outcome, hop) = work(&alias);
+        let _ = sender.send((alias, outcome, hop));
+    });
 }
 
 /// The server `alias`, the time its handshake is given up on, and the seconds each of its
@@ -4228,10 +3598,15 @@ fn handshake_local(
 ///
 /// Under a policy holding the fetch capability and the grant naming this server, and no other:
 /// the handshake is a request to one declared destination, and a hop off it is refused.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the declaration's fields and the sign-in's token source, which the one caller adds"
+)]
 fn handshake_remote(
     alias: &str,
     url: String,
     headers: Vec<(String, String)>,
+    bearer: Option<Box<dyn bravebot_mcp::oauth::Bearer>>,
     declared: Digest,
     timeouts: Timeouts,
     tools: &[String],
@@ -4259,6 +3634,7 @@ fn handshake_remote(
         alias,
         url,
         headers,
+        bearer,
         declared,
         timeouts,
         tools,
@@ -4281,6 +3657,7 @@ fn handshake_at(
     alias: &str,
     url: String,
     headers: Vec<(String, String)>,
+    bearer: Option<Box<dyn bravebot_mcp::oauth::Bearer>>,
     declared: Digest,
     timeouts: Timeouts,
     tools: &[String],
@@ -4289,6 +3666,9 @@ fn handshake_at(
     let mut server = HttpServer::new(alias, url)
         .with_headers(headers.clone())
         .starting_within(timeouts.startup());
+    if let Some(bearer) = bearer {
+        server = server.signed_in_with(bearer);
+    }
     server.initialize(policy, egress, "bravebot", env!("CARGO_PKG_VERSION"))?;
     let listing = bravebot_mcp::listed_or_none(alias, server.list_tools(policy, egress))?
         .filtered(tools, exclude_tools);
@@ -4489,6 +3869,9 @@ fn confinement(
     // A recorded read is resolved already, so one that resolves elsewhere now is a file replaced by
     // a link since it was shown, or reached through a directory that was, and not the file shown.
     for file in reads {
+        if leads_to_a_network_path(file) {
+            continue;
+        }
         let resolved = file.canonicalize().is_ok_and(|resolved| &resolved == file);
         if resolved && file.is_file() {
             policy = policy.allow_read(file);
@@ -5876,6 +5259,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// SERVERS-10, #5066: a declared directory that is a network path is refused before anything
+    /// resolves it, with the answer for a directory that leads nowhere, and never started in. The
+    /// regression it rejects: resolving first, which on Windows connects to the host the path names.
+    /// `//tmp` leads to a real directory on Unix, so a refusal that came after resolving would name
+    /// where it leads (the link refusal) instead.
+    #[test]
+    fn a_declared_directory_that_is_a_network_path_is_refused_unresolved() {
+        for declared in ["//tmp", r"\\host\share\x", r"\\?\UNC\host\share\x", "//"] {
+            assert_eq!(
+                resolved_directory(declared),
+                Err(t!(servers_directory_not_found, path = shown(declared))),
+                "{declared}"
+            );
+            assert!(!holds(Path::new(declared)), "{declared}");
+        }
+    }
+
+    /// SERVERS-10, #5066: a declared directory that is a link whose target is a network path is
+    /// refused before it is resolved, as one that leads nowhere. `//tmp` resolves to a real
+    /// directory on Unix, so a refusal that came after resolving would be the link refusal naming
+    /// where it leads. The regression it rejects: judging the declared text alone.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    fn a_declared_directory_that_is_a_link_to_a_network_path_is_refused_unresolved() {
+        let root = scratch("cli-servers-directory-link-to-network-path");
+        let link = root.join("link");
+        std::os::unix::fs::symlink("//tmp", &link).expect("a link");
+        let declared = link.display().to_string();
+        assert_eq!(
+            resolved_directory(&declared),
+            Err(t!(servers_directory_not_found, path = shown(&declared)))
+        );
+        assert!(!holds(&link));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// SERVERS-10, #4596: a directory that cannot be resolved to a directory is refused when the
     /// plan is made, and is not left as the name it was declared with to be granted later. The
     /// regression it rejects: keeping the declared name where nothing resolves.
@@ -6475,6 +5899,78 @@ mod tests {
         std::fs::remove_dir_all(&judged).expect("remove");
         std::os::unix::fs::symlink(&elsewhere, &judged).expect("link");
         assert_eq!(unreached(&declaration, files.clone(), &|_| None), files);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, #5066: a word of an argument or stored value that is a network path is not taken
+    /// for a file to read, and is not resolved to find out. `//dir/file` resolves to a real file on
+    /// Unix, so a word taken for one after resolving would be granted as the file it leads to. The
+    /// regression it rejects: resolving the word first, which on Windows connects to its host.
+    #[cfg(unix)]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_word_that_is_a_network_path_is_not_taken_for_a_file_to_read() {
+        if Prelude::current().is_none() {
+            return;
+        }
+        let root = scratch("cli-servers-with-reads-network-word");
+        let program = installed(
+            &scratch("cli-servers-with-reads-network-word-program").join("bin"),
+            "weather-mcp",
+        );
+        let file = root.join("data");
+        std::fs::write(&file, "x").expect("a file");
+        let state = root.join("state");
+        std::fs::create_dir_all(&state).expect("state");
+        let reads_for = |word: String| {
+            let declaration = Declaration::stdio(
+                words(&[program.to_str().expect("utf-8"), &word]),
+                Vec::new(),
+                None,
+            )
+            .expect("declaration");
+            with_reads(declaration, &state, &|_| None)
+                .expect("reads")
+                .reads()
+                .to_vec()
+        };
+        let plain = file.display().to_string();
+        assert_eq!(reads_for(plain.clone()), vec![plain.clone()], "control");
+        assert!(reads_for(format!("/{plain}")).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, #5066: a recorded read that is a network path is granted no row, and is not
+    /// resolved to find out. `//dir/file` resolves to the real file on Unix and compares equal to it
+    /// as a path, so a read granted after resolving would be granted. The regression it rejects:
+    /// resolving a read first, which on Windows connects to its host.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "cleanup of a directory the test made"
+    )]
+    #[test]
+    fn a_recorded_read_that_is_a_network_path_is_granted_no_row() {
+        let root = scratch("cli-servers-network-read-row");
+        let program = installed(&root.join("bin"), "weather-mcp");
+        let file = root.join("data");
+        std::fs::write(&file, "x").expect("a file");
+        let own = root.join("own");
+        let policy = |read: PathBuf| confinement_here(&program, &[], &[read], None, &own);
+        let Some(control) = policy(file.clone()) else {
+            eprintln!("SKIPPED (no confinement here)");
+            return;
+        };
+        assert!(reads(&control, &file), "control");
+        let network = PathBuf::from(format!("/{}", file.display()));
+        let refused = policy(network.clone()).expect("a policy");
+        assert!(!refused.readable.contains(&network));
+        assert!(!reads(&refused, &file));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -10589,6 +10085,7 @@ done
             "weather",
             url,
             Vec::new(),
+            None,
             declared.digest(),
             timeouts,
             &[],
@@ -11493,6 +10990,95 @@ for line in sys.stdin:
         (started, notes)
     }
 
+    /// SERVERS-30: a server declared to sign in with OAuth, started where nothing is stored for it,
+    /// is not started and is not sent anything, and the person is told in one sentence to run
+    /// `bravebot mcp auth <alias>`. The state directory is empty, so no file holds a sign-in.
+    ///
+    /// The regressions it rejects: a handshake sent with no token, which the server answers with a
+    /// 401 that a session would then have to explain; a note that quotes what the server said; and
+    /// a session that starts the sign-in itself.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_server_signed_in_to_with_no_sign_in_stored_is_not_started_and_is_sent_nothing() {
+        let (url, bodies) = serving(weather, String::new());
+        let declared = Declaration::http(url.clone())
+            .and_then(|declaration| declaration.signing_in(vec!["a-scope".to_string()]))
+            .expect("declaration");
+        let state = scratch("servers-signed-in-nothing-stored");
+        let nothing_stored = crate::mcp_oauth::StoredSignIn::at(state.join("mail.json"));
+
+        // What `start` does for a declaration that signs in, with the file a test names.
+        let (outcome, hop) = handshake_remote(
+            "mail",
+            url.clone(),
+            Vec::new(),
+            Some(Box::new(nothing_stored)),
+            declared.digest(),
+            Timeouts::default(),
+            &[],
+            &[],
+        );
+
+        let failure = outcome.err().expect("the server was started");
+        assert!(matches!(failure, McpError::SignInNeeded), "{failure:?}");
+        assert!(hop.is_none());
+        // Nothing can be waited for here: a request not made raises no event. `handshake_remote`
+        // has returned, so a request it made was written before it did, and the delay only gives a
+        // late connection time to arrive. The handshake after it, with no sign-in, shows the server
+        // reports a request it is sent.
+        assert!(
+            bodies.recv_timeout(Duration::from_millis(300)).is_err(),
+            "a request reached the server before anyone signed in"
+        );
+        let (reached, _) = handshake_remote(
+            "mail",
+            url,
+            Vec::new(),
+            None,
+            declared.digest(),
+            Timeouts::default(),
+            &[],
+            &[],
+        );
+        assert!(reached.is_ok(), "the server did not complete a handshake");
+        bodies
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the server was sent a request and did not report it");
+    }
+
+    /// SERVERS-30: a server whose handshake ended because the sign-in is needed, with no hop for
+    /// the person, is noted in the one sentence that names `bravebot mcp auth <alias>`, and not in
+    /// the sentence for a handshake that did not complete.
+    ///
+    /// The regression it rejects: the outcome falling through to the catch-all arm, which says the
+    /// handshake did not complete with the error's words and names no command.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_handshake_that_ended_for_a_sign_in_is_noted_with_the_command_that_signs_in() {
+        let (sender, received) = mpsc::channel();
+        sender
+            .send(("mail".to_string(), Err(McpError::SignInNeeded), None))
+            .expect("the receiver is held");
+        let waiting = vec![(
+            "mail".to_string(),
+            Instant::now() + Duration::from_secs(30),
+            5,
+        )];
+        let mut notes = Vec::new();
+        let mut hops = Vec::new();
+
+        let started = collect_handshakes(waiting, &received, &mut notes, &mut hops);
+
+        assert!(started.is_empty());
+        assert!(hops.is_empty(), "no hop was sent, so none is asked about");
+        let [note] = notes.as_slice() else {
+            panic!("one note was expected: {notes:?}");
+        };
+        assert!(note.contains("bravebot mcp auth mail"), "{note}");
+        assert!(!note.contains("did not complete its handshake"), "{note}");
+    }
+
     /// As [`serving`] with the weather server, reporting the headers of each request instead of its
     /// body, names in lower case.
     fn serving_reporting_headers() -> (String, mpsc::Receiver<Vec<(String, String)>>) {
@@ -12273,5 +11859,52 @@ done
             assert_eq!(openshell_policy_directory(&home), None, "{why}");
             assert_eq!(OpenShellPlaces::of(&home).policy_directory, None, "{why}");
         }
+    }
+
+    /// A handshake that never returns is still given up on, and a handshake that does is heard once
+    /// under its own alias, whichever transport started it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_startup_worker_has_its_deadline_registered_before_its_work_runs_and_sends_one_outcome() {
+        let (sender, received) = mpsc::channel::<Startup>();
+        let (release, gate) = mpsc::channel::<()>();
+        let mut waiting = Vec::new();
+        let timeouts = Timeouts {
+            startup: Some(7),
+            ..Timeouts::default()
+        };
+        schedule(
+            &mut waiting,
+            sender,
+            "held".to_string(),
+            timeouts,
+            move |alias| {
+                assert_eq!(alias, "held");
+                gate.recv_timeout(Duration::from_secs(30))
+                    .expect("the test lets the work finish");
+                (Err(McpError::Confinement("refused".to_string())), None)
+            },
+        );
+        let [(waited, deadline, seconds)] = waiting.as_slice() else {
+            panic!("one deadline is registered by the time schedule returns");
+        };
+        assert_eq!((waited.as_str(), *seconds), ("held", 7));
+        assert!(*deadline > Instant::now() + Duration::from_secs(21));
+        assert!(
+            received.try_recv().is_err(),
+            "nothing is sent while the work is still running"
+        );
+        release.send(()).unwrap();
+        let (alias, outcome, hop) = received
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the outcome is sent");
+        assert_eq!(alias, "held");
+        assert!(matches!(outcome, Err(McpError::Confinement(reason)) if reason == "refused"));
+        assert!(hop.is_none());
+        assert!(
+            received.recv_timeout(Duration::from_secs(30)).is_err(),
+            "exactly one outcome is sent"
+        );
     }
 }

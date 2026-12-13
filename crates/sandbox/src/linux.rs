@@ -1809,6 +1809,8 @@ mod tests {
             ".bravebot/chatgpt-account.json",
             ".bravebot/xai-account.json",
             ".bravebot/google-account.json",
+            ".bravebot/mcp-oauth/mail.0123456789abcdef.json",
+            ".bravebot/mcp-oauth/mcp-oauth.lock",
             ".bravebot/mcp.json",
             ".bravebot/hooks-approved",
             ".bravebot-browser/secret",

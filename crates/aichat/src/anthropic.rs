@@ -27,7 +27,7 @@ pub mod protocol;
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, SseDecoder, Usage};
 use crate::{
-    Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress, addressed,
+    Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress, ReplyWithin, addressed,
     attempts_allowed, learned_key, pause_before_retry, read_in_background, refuses_the_body,
     reply_bound, worth_another_attempt,
 };
@@ -240,7 +240,7 @@ impl<'a> AnthropicClient<'a> {
 
     /// What a refusal is remembered against: the service, and the name the model goes out under.
     fn refusal_key(&self) -> String {
-        learned_key(&self.provider.completion_url(), &self.model)
+        learned_key(&self.provider.messages_url(), &self.model)
     }
 
     /// The order a refusal of the body is answered in by [`AnthropicClient::complete`]: the level,
@@ -359,14 +359,21 @@ impl<'a> AnthropicClient<'a> {
         let body =
             serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))?;
 
+        // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
+        // gives the entry's protocol: this client is built only where `self.model`'s own is the
+        // Messages one, which a model's `npm` may state though the entry's does not.
         Ok(addressed(
-            self.provider.completion_url(),
+            self.provider.messages_url(),
             body,
             self.provider,
+            &self.key,
             self.token.as_ref(),
             &self.headers,
-            streaming,
-            bound,
+            if streaming {
+                ReplyWithin::Streamed(bound)
+            } else {
+                ReplyWithin::Whole(bound)
+            },
         ))
     }
 

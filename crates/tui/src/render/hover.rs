@@ -180,6 +180,7 @@ fn says(session: &Session, laid: &Laid, hit: Hit) -> Option<Says> {
         Hit::Footer(Footer::Held) => said(t!(hover_footer_held)),
         Hit::Footer(Footer::CancelShell) => said(t!(hover_footer_cancel_shell)),
         Hit::Footer(Footer::Paste) => said(t!(hover_footer_paste)),
+        Hit::Footer(Footer::Standing) => said(t!(hover_standing)),
         Hit::Item(_) => said(t!(hover_item)),
         Hit::Scrollbar => said(t!(hover_scrollbar)),
         Hit::Pinned(_) => said(t!(hover_pinned)),

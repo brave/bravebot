@@ -293,6 +293,17 @@ counted from a directory nobody may have vouched for, so those refusals state th
 count taken from the directory's entries. Whether a line is refused for either is still one bit
 about the tree per call, which is listed under [Known costs](../labels.md#known-costs).
 
+An operand is text, so a name that is not valid UTF-8 cannot be one. The walk does not render such
+a name lossily, since the rendering is also the spelling of another file's name and the two would
+become one operand. A name that is not UTF-8 that a pattern would match, or a directory whose name
+is not UTF-8 that the walk would enter, refuses the line with a sentence that names no file and no
+count and tells the planner to write a pattern that does not match it. The name is never dropped,
+and no other file stands in for it. A name that is not UTF-8 that no part of the pattern reaches,
+including a name beginning with a dot that the pattern does not write the dot of and a directory
+that `**` does not enter, refuses nothing. Whether a line is refused for this is one more bit about
+the tree per call, of the same kind as the two above, and is listed under the same Known costs
+entry.
+
 **The names a pattern matched are for the person, not the planner.** What is said to the planner
 about a line is said in the words the planner wrote: the result of a run, the account of a job that
 started, moved or ended, an error that the line did not start or run, and a refusal by a deny rule,
@@ -407,6 +418,15 @@ everything and asks nothing.
 `verified-by: bravebot_agent::cmdline::names_past_the_bound_are_refused_without_a_count`
 `verified-by: bravebot_agent::cmdline::names_up_to_the_bound_still_expand`
 `verified-by: bravebot_agent::cmdline::a_walk_past_the_directory_ceiling_is_refused_with_the_cap_only`
+`verified-by: bravebot_agent::cmdline::a_pattern_matching_a_name_that_is_not_text_and_its_lookalike_is_refused`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_text_does_not_refuse_a_pattern_that_does_not_match_it`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_text_is_reached_by_a_star_and_not_by_a_literal`
+`verified-by: bravebot_agent::cmdline::a_directory_that_is_not_text_is_refused_where_the_walk_would_enter_it`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_utf8_is_not_held_as_its_lossy_lookalike`
+`verified-by: bravebot_agent::cmdline::a_walk_refuses_a_name_that_is_not_text_and_does_not_merge_it_with_its_lookalike`
+`verified-by: bravebot_agent::cmdline::a_hidden_directory_that_is_not_text_is_stepped_over_by_a_tree_pattern`
+`verified-by: bravebot_agent::cmdline::the_refusal_of_a_name_that_is_not_text_spells_no_name_and_no_count`
+`verified-by: bravebot_agent::turn::a_glob_matching_a_name_that_is_not_utf8_refuses_the_line_before_anyone_is_asked`
 `verified-by: bravebot_agent::turn::the_refusal_of_too_many_matched_names_does_not_state_how_many_matched`
 `verified-by: bravebot_agent::cmdline::a_tree_pattern_does_not_descend_into_an_ignored_directory`
 `verified-by: bravebot_agent::cmdline::a_dot_file_is_matched_only_by_a_pattern_that_writes_the_dot`
@@ -598,12 +618,26 @@ judge a path against, and the table is not applied there; a name that holds a wi
 person's `denyRead` entries that are absolute paths are still refused.
 
 A link swapped in between the check made immediately before the open and the open itself is the
-window a destination has, and is not closed here. A hard link to a credential file is judged by the
-path of the link, since the check reads names and file system metadata and the link count of a
-file is not used to find its other names.
+window a destination has, and is not closed here.
 
-Only the path, the file system and the person's settings decide; no byte of a
-file is read. The credential table `judged_request` reads is the table the stage profile is built
+A hard link to a credential file, or to a file the person's `denyRead` covers, is judged under
+each other name the file has. The file system gives the link count of the file the source lands on,
+and the open directories are walked for the names with the same device and inode. Each name found
+is judged as the landing is. Where fewer names are found than the link count says, or the walk did
+not finish, the source is refused when the session has a home directory or the person denies
+something, since a rule may be about a name that was not found. A name of a file in a directory
+that is not open is such a name, so a file with a second link outside the open directories is
+refused in a session with a home directory.
+
+A second absolute path to the working directory or to an open directory (a macOS firmlink, a Linux
+bind mount) gives the file a name that no entry about the first path matches, and the landing of
+that name is itself. The directory identities (device and inode) of the working directory and of
+the open directories are compared with the directories the landing is beneath, and the file is
+judged under its spelling beneath each open directory that is the same directory. A spelling that
+is not UTF-8 is a name that cannot be found, as above.
+
+Only the path, the file system and the person's settings decide; no byte of a file is read. The
+credential table `judged_request` reads is the table the stage profile is built
 from (`CREDENTIAL_DIRECTORIES` and the platform tables of `bravebot_sandbox::base`). It holds every
 platform's rows, where a stage's profile holds the running platform's.
 
@@ -622,6 +656,14 @@ platform's rows, where a stage's profile holds the running platform's.
 `verified-by: bravebot_sandbox::rules::a_source_too_long_for_the_ordinary_spelling_is_refused_beneath_a_short_protected_place`
 `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_path_alone_reaches`
 `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_spelled_with_dotdot_is_refused_and_one_with_a_trailing_space_is_not`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_on_this_machines_own_share_of_a_drive_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_the_other_spelling_of_a_letter_whose_case_is_two_letters`
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_with_or_without_a_verbatim_prefix`
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_in_the_other_case_and_by_a_letter_whose_case_is_two_letters`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_hard_link_to_a_file_that_is_refused_by_its_path_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_a_denied_name_found_among_its_other_names`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_file_whose_every_name_is_found_and_allowed_still_runs`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_whose_other_names_cannot_all_be_found_is_refused_where_a_rule_could_apply`
 
 Neither does an output redirection to `/dev/null`, spelled exactly so. It discards the stream: the
 route stays in the plan and at the prompt, but the path joins no write set, takes none of the write

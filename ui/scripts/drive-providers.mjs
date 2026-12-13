@@ -66,7 +66,7 @@ try {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.locator('[data-test="settings-view"]')
   assert.deepEqual(await settings.locator('[data-test^="settings-page-"]').evaluateAll((items) => items.map((item) => item.dataset.test)),
-    ['settings-page-general', 'settings-page-providers', 'settings-page-connectors', 'settings-page-agent'])
+    ['settings-page-general', 'settings-page-providers', 'settings-page-connectors', 'settings-page-plugins', 'settings-page-schedules', 'settings-page-agent'])
   await settings.locator('[data-test="settings-page-providers"]').click()
   await settings.getByRole('heading', { name: 'Model service configured', exact: true, level: 2 }).waitFor()
   await settings.getByRole('heading', { name: 'Accounts', exact: true, level: 2 }).waitFor()

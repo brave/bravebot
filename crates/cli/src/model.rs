@@ -106,28 +106,17 @@ pub(crate) fn how_to_configure_a_model(
 }
 
 /// The accounts whose models a start that asks which to use would list, each a stored sign-in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Accounts {
-    chatgpt: bool,
-    xai: bool,
-}
+pub(crate) use bravebot_agent::backend::StoredAccounts as Accounts;
 
 /// The accounts a start asks about, where `serving` is a start that asks which of the accounts' models
-/// to use (BACKEND-39): nothing serves the model in force, no model was named on the command line, and
-/// a stored sign-in, ChatGPT's or xAI's or both, is the way out. A person who can be asked, and an
+/// to use (BACKEND-39), decided by [`bravebot_agent::backend::accounts_to_ask`], which the desktop
+/// window shares. `named` is the model named on the command line. A person who can be asked, and an
 /// account that lists a model, are the further conditions [`ask_which_of_the_accounts_models`] puts.
 pub(crate) fn asks_which_of_the_accounts_models(
     serving: &bravebot_agent::backend::Serving,
     named: Option<&str>,
 ) -> Option<Accounts> {
-    let bravebot_agent::backend::Serving::NothingConfigured { chatgpt, xai, .. } = serving else {
-        return None;
-    };
-    let accounts = Accounts {
-        chatgpt: *chatgpt == AccountFile::Stored,
-        xai: *xai == AccountFile::Stored,
-    };
-    (named.is_none() && (accounts.chatgpt || accounts.xai)).then_some(accounts)
+    bravebot_agent::backend::accounts_to_ask(serving, named)
 }
 
 /// What a start that asks which of the account's models to use came to.
@@ -164,35 +153,32 @@ pub(crate) fn ask_which_of_the_accounts_models(config: &Config, accounts: Accoun
     if !import::a_person_can_be_asked() {
         return Asked::Nobody;
     }
-    let mut models = Vec::new();
-    let mut offered = Accounts {
-        chatgpt: false,
-        xai: false,
+    let start = bravebot_agent::backend::ToStartOn {
+        chatgpt: accounts
+            .chatgpt
+            .then(|| bravebot_tui::app::account_models_to_start_on(config)),
+        xai: accounts
+            .xai
+            .then(|| bravebot_tui::app::xai_models_to_start_on(config)),
     };
+    let heading = start.heading();
+    let mut models = Vec::new();
     // What each account that gave no row said, in the order the accounts are asked.
     let mut said = Vec::new();
-    if accounts.chatgpt {
-        match bravebot_tui::app::account_models_to_start_on(config) {
-            Ok(rows) => {
-                offered.chatgpt = true;
-                models.extend(rows);
-            }
-            Err(listing) => said.push(why_no_model_was_offered(&listing)),
-        }
+    match start.chatgpt {
+        Some(Ok(rows)) => models.extend(rows),
+        Some(Err(listing)) => said.push(why_no_model_was_offered(&listing)),
+        None => {}
     }
-    if accounts.xai {
-        match bravebot_tui::app::xai_models_to_start_on(config) {
-            Ok(rows) => {
-                offered.xai = true;
-                models.extend(rows);
-            }
-            Err(listing) => said.push(why_no_xai_model_was_offered(&listing)),
-        }
+    match start.xai {
+        Some(Ok(rows)) => models.extend(rows),
+        Some(Err(listing)) => said.push(why_no_xai_model_was_offered(&listing)),
+        None => {}
     }
-    if models.is_empty() {
+    let Some(heading) = heading else {
         return Asked::NothingOffered(said.join("\n"));
-    }
-    ask_among(config, &models, heading_of(offered), &said)
+    };
+    ask_among(config, &models, heading, &said)
 }
 
 /// Whether `serving` is a start that asks which of a configured service's models to use
@@ -271,15 +257,6 @@ fn ask_among(
     match read_back {
         true => Asked::InForce,
         false => Asked::Declined,
-    }
-}
-
-/// What is said above the rows, which names the accounts that offered them.
-fn heading_of(offered: Accounts) -> &'static str {
-    match (offered.chatgpt, offered.xai) {
-        (true, true) => t!(accounts_start_heading),
-        (true, false) => t!(chatgpt_start_heading),
-        (false, _) => t!(xai_start_heading),
     }
 }
 
@@ -917,9 +894,22 @@ mod tests {
         all.sort();
         assert!(all.windows(2).all(|pair| pair[0] != pair[1]), "{all:?}");
 
-        let heading = |chatgpt, xai| heading_of(Accounts { chatgpt, xai });
-        assert_eq!(heading(true, false), t!(chatgpt_start_heading));
-        assert_eq!(heading(false, true), t!(xai_start_heading));
-        assert_eq!(heading(true, true), t!(accounts_start_heading));
+        let heading = |chatgpt: bool, xai: bool| {
+            bravebot_agent::backend::ToStartOn {
+                chatgpt: Some(match chatgpt {
+                    true => Ok(Vec::new()),
+                    false => Err(bravebot_agent::chatgpt::AccountModels::Unreadable),
+                }),
+                xai: Some(match xai {
+                    true => Ok(Vec::new()),
+                    false => Err(AccountModels::Unlisted),
+                }),
+            }
+            .heading()
+        };
+        assert_eq!(heading(true, false), Some(t!(chatgpt_start_heading)));
+        assert_eq!(heading(false, true), Some(t!(xai_start_heading)));
+        assert_eq!(heading(true, true), Some(t!(accounts_start_heading)));
+        assert_eq!(heading(false, false), None);
     }
 }

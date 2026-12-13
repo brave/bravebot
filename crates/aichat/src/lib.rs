@@ -871,7 +871,7 @@ impl<'a> AichatClient<'a> {
                 let (name, value) = if gateway.access_token {
                     bravebot_config::provider::Provider::bearer_header(token)
                 } else {
-                    gateway.provider.credential_header(token)
+                    gateway.provider.credential_header_for(&gateway.key, token)
                 };
                 http = if gateway.redirects_refused {
                     http.socket_header(name, value)
@@ -1403,31 +1403,55 @@ pub(crate) fn merge_options_one_level_down(
     }
 }
 
+/// How long [`addressed`] waits for a reply, and whether it reads it as it arrives: a stream's
+/// headers come at once and the model writes after them, where a reply asked for whole is
+/// written before any of it is sent.
+pub(crate) enum ReplyWithin {
+    Whole(Duration),
+    Streamed(Duration),
+}
+
+impl ReplyWithin {
+    fn apply(self, http: Request) -> Request {
+        match self {
+            Self::Whole(bound) => http.reply_within(bound),
+            Self::Streamed(bound) => http.stream_within(bound),
+        }
+    }
+}
+
 /// A model request to `url` carrying `body`, addressed, authenticated and bounded.
 ///
 /// The one place the Anthropic, generateContent and Ollama clients attach the service's fixed
 /// headers, the key the entry names (`token`), the headers the block's `options.headers` asked for
 /// and the bound on the reply, so a change to any of them is made once.
+///
+/// `key` is the block's own key for the model this request is for, read for
+/// [`Provider::protocol_for`](bravebot_config::provider::Provider::protocol_for) so the headers
+/// attached are the ones that model's own protocol fixes where its `npm` moved it to another one
+/// than the entry's.
 pub(crate) fn addressed(
     url: String,
     body: Vec<u8>,
     provider: &bravebot_config::provider::Provider,
+    key: &str,
     token: Option<&Secret>,
     headers: &[(String, Secret)],
-    streaming: bool,
-    bound: Duration,
+    within: ReplyWithin,
 ) -> Request {
     let mut http = Request::post(url, body)
         .with_client_certificate()
         .header("content-type", "application/json");
-    for (name, value) in provider.fixed_headers() {
+    for (name, value) in
+        bravebot_config::provider::Provider::fixed_headers_for(provider.protocol_for(key))
+    {
         http = http.header(*name, *value);
     }
     if let Some(token) = token.map(Secret::expose) {
         // Attached to the socket the request was addressed to and to no other, so a hop to
         // another host does not carry the key along. `authorization` gets that from the egress
         // layer, which does not know this header is a credential.
-        let (name, value) = provider.credential_header(token);
+        let (name, value) = provider.credential_header_for(key, token);
         http = http.socket_header(name, value);
     }
     // After the credential, and never over it: a name this request already set is refused
@@ -1436,13 +1460,7 @@ pub(crate) fn addressed(
     for (name, value) in headers {
         http = http.header(name.clone(), value.expose());
     }
-    // A stream's headers come at once and the model writes after them; a reply asked for whole
-    // is written before any of it is sent.
-    let mut http = if streaming {
-        http.stream_within(bound)
-    } else {
-        http.reply_within(bound)
-    };
+    let mut http = within.apply(http);
     if let Some(gap) = provider.patience.idle_timeout {
         http = http.idle_within(gap);
     }

@@ -1649,47 +1649,9 @@ fn pointer_target(text: &str, from: &str) -> Option<String> {
                 // pointer. Following one would read the same file twice and report the second
                 // read as the source.
                 && token.trim_start_matches("./") != from
-                && !names_a_network_path(token)
+                && !bravebot_filetype::network_path::is_network_path(token)
         })
         .map(str::to_string)
-}
-
-/// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which
-/// is a share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or
-/// a device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
-/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path and is not one.
-///
-/// Windows connects to the host of a network path when its type is asked for, so a name that is
-/// one is refused before `is_file` is called on it. It is judged from the text alone, on every
-/// host, so that a pointer is read alike wherever the repository is opened: a host that
-/// separates with `/` only reads `//x` as `/x`.
-fn names_a_network_path(named: &str) -> bool {
-    fn separator(c: char) -> bool {
-        c == '\\' || c == '/'
-    }
-    fn at_a_drive(text: &str) -> bool {
-        let mut chars = text.chars();
-        chars
-            .next()
-            .is_some_and(|letter| letter.is_ascii_alphabetic())
-            && chars.next() == Some(':')
-            && chars.next().is_none_or(separator)
-    }
-    if let Some(rest) = named
-        .strip_prefix(separator)
-        .and_then(|rest| rest.strip_prefix(separator))
-    {
-        let verbatim_drive = rest
-            .strip_prefix('?')
-            .and_then(|tail| tail.strip_prefix(separator))
-            .is_some_and(at_a_drive);
-        return !verbatim_drive;
-    }
-    named
-        .strip_prefix(separator)
-        .and_then(|rest| rest.strip_prefix("??"))
-        .and_then(|rest| rest.strip_prefix(separator))
-        .is_some_and(|tail| !at_a_drive(tail))
 }
 
 #[cfg(test)]

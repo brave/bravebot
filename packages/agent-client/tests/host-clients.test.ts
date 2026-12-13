@@ -186,10 +186,11 @@ test('a question is shown to both clients, the first answer lands, and a later a
   // tests.
   desk.type(`decide ${request} reject`)
   await desk.next(/^failed: /)
-  await desk.next(/status completed actor phone/)
+  // The view that ends the turn may be said before or after the line about a refused answer.
+  await desk.reached(/status completed actor phone/)
   assert.equal(readFileSync(join(host.project, 'out.txt'), 'utf8'), 'written after approval\n')
   // Each client's view names the client that acted last, the phone for the answer.
-  await phone.next(/status completed actor phone/)
+  await phone.reached(/status completed actor phone/)
 })
 
 test('a client leaving keeps the question for the one that stays, and a question the other cannot answer is shown as one to answer elsewhere', async () => {
@@ -217,7 +218,8 @@ test('a client leaving keeps the question for the one that stays, and a question
   assert.ok(request.length > 0)
   desk.type('approve')
   await desk.next(/^approve request/)
-  await desk.next(/status completed actor desk/)
+  // The view that ends the turn may be said before or after the line about the answer.
+  await desk.reached(/status completed actor desk/)
   assert.equal(readFileSync(join(host.project, 'out.txt'), 'utf8'), 'written after approval\n')
 })
 

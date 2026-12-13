@@ -1129,6 +1129,11 @@ impl Request {
         self.usage.cached.written_tokens
     }
 
+    /// Of what the service wrote into its cache, what it wrote for the one-hour lifetime.
+    pub fn cache_written_1h(&self) -> u64 {
+        self.usage.cached.written_1h_tokens
+    }
+
     /// How far below the turn the delegate that made the request sits, or `None` where the turn's
     /// own planner made it.
     pub fn delegate_depth(&self) -> Option<usize> {
@@ -1793,6 +1798,7 @@ pub(crate) fn verb_for(tool: &str) -> &'static str {
         "advisor" => t!(verb_advisor),
         "propose_plan" => t!(verb_propose_plan),
         "message_session" => t!(verb_message_session),
+        "team_board" => t!(verb_team_board),
         "remember" => t!(verb_remember),
         "propose_rule" => t!(verb_propose_rule),
         "set_link" => t!(verb_set_link),

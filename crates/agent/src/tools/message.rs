@@ -8,13 +8,82 @@
 use super::{Produced, Tools, named_argument};
 use crate::confirm::{Confirmer, MessageDecision, MessageRequest};
 use crate::conversation::Composed;
-use crate::messages::{Delivery, Found};
+use crate::messages::{Delivery, Found, TeamDelivery};
 use crate::report::{Reporter, SentMessage};
 use bravebot_core::event::Sink;
-use bravebot_core::message::{Answered, MOST_PER_TARGET_PER_TURN, Sent};
+use bravebot_core::message::{Answered, MOST_PER_TARGET_PER_TURN, MOST_TEAM_PER_TARGET, Sent};
 use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
 use serde_json::Value;
+
+/// Put the text a delegate of a team wrote to the task it named and say what became of it
+/// (DELEGATE-42 to DELEGATE-46).
+///
+/// Every refusal is the driver's own words and names only what the delegate asked for. Nobody is
+/// asked: swarm on and a declared board are the approval of the route (DELEGATE-48). The target is
+/// compared with the ids the board declares after the gate has passed, so a delegate that has met
+/// untrusted content learns nothing about the board (DELEGATE-43). The text is stored for the
+/// receiver and read by nothing on the way (DELEGATE-45).
+pub(super) fn team_message<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    arguments: &Value,
+) -> Produced {
+    let (Some(target), Some(text)) = (
+        named_argument(arguments, "target"),
+        named_argument(arguments, "text"),
+    ) else {
+        return Produced::problem(
+            "error: 'target' and 'text' are required and must be strings: the id of the task, \
+             and what to tell it",
+        );
+    };
+    let Some(team) = tools.team.as_ref() else {
+        return Produced::problem("error: no such tool 'message_session'");
+    };
+    let declared = team.mail.declared();
+    let message = match policy.before_team_message(&target, &text, &team.own, &declared) {
+        Ok(message) => message,
+        Err(denial) => return Produced::problem(format!("refused: {denial}")),
+    };
+    let asked_for = message.target();
+    let label = message.label();
+    let length = message.text().chars().count();
+    let delivery = team.mail.send(&team.own, team.id, &message);
+    policy.record_team_message(&bravebot_core::message::TeamSent {
+        from: team.id,
+        to: delivery.receiver(),
+        label,
+        length,
+        outcome: delivery.word(),
+    });
+    match delivery {
+        TeamDelivery::Queued(_) => Produced::new(
+            Labelled::trusted(format!(
+                "the message is held for the task '{asked_for}'. It is read at the start of that \
+                 delegate's next request, and a message starts no task."
+            )),
+            String::new(),
+            format!("message sent to task {asked_for}"),
+        ),
+        TeamDelivery::Full => Produced::problem(format!(
+            "refused: the task '{asked_for}' already holds as many unread messages as it will \
+             wait for, and kept none of this one. Say what is left in your report instead."
+        )),
+        TeamDelivery::TooMany => Produced::problem(format!(
+            "refused: you have already sent {MOST_TEAM_PER_TARGET} messages to the task \
+             '{asked_for}', which is as many as a run may. Say what is left in your report \
+             instead."
+        )),
+        TeamDelivery::Ended(_) => Produced::problem(format!(
+            "refused: the delegate of the task '{asked_for}' has ended, so it would not read the \
+             message."
+        )),
+        TeamDelivery::Unknown => {
+            Produced::problem(format!("refused: the board names no task '{asked_for}'."))
+        }
+    }
+}
 
 /// Put the planner's text to the session it named and say what became of it.
 ///

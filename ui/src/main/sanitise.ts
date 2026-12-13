@@ -90,6 +90,9 @@ export function sanitised(method: string, params: unknown): Record<string, unkno
   // The choice is the only thing the switch records, so no other field reaches the bridge.
   if (method === 'crash_reports.set') return { enabled: held.enabled }
   if (method === 'accounts.list') return { session: held.session }
+  // Whether to ask which of the accounts' models a conversation uses is read for a session and the
+  // model the window picked for it, and nothing else crosses.
+  if (method === 'models.startOn') return { session: held.session, model: held.model }
   if (method === 'accounts.signOut') return { session: held.session, way: held.way, id: held.id }
   // A spend report reads a folder and a number of days (CLI-37), and no other field crosses.
   if (method === 'session.stats') return { directory: held.directory, days: held.days }
@@ -134,6 +137,16 @@ export function sanitised(method: string, params: unknown): Record<string, unkno
       ? held.files.map((file: { marker?: unknown; name?: unknown }) => ({ marker: file?.marker, name: file?.name }))
       : undefined
     return { session: held.session, argument: held.argument, files, pictures: held.pictures }
+  }
+  // Structured schedule management from the Settings > Schedules page: only the entry id crosses.
+  if (method === 'schedule.list') return {}
+  if (
+    method === 'schedule.pause'
+    || method === 'schedule.resume'
+    || method === 'schedule.clear'
+    || method === 'schedule.run'
+  ) {
+    return { id: held.id }
   }
   // A `/btw` question carries what was staged on its line (CMD-5) the way a turn does: pictures
   // pasted and pictures or PDFs dropped, named by the ids this process minted and composed here,

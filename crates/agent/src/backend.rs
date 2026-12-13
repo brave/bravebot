@@ -980,9 +980,10 @@ pub fn refused_a_level(config: &Config, model: &str) -> bool {
         return !bedrock_reads_effort(model);
     }
     match config.provider_for(model) {
-        Some(route) => {
-            !bravebot_aichat::reads_effort(&route.provider.completion_url(), route.sent.as_ref())
-        }
+        Some(route) => !bravebot_aichat::reads_effort(
+            &route.provider.learned_route_for(route.key.as_ref()),
+            route.sent.as_ref(),
+        ),
         None => match config.chatgpt_model(model) {
             Some(wire_model) => !bravebot_aichat::reads_effort(
                 &crate::chatgpt::account_provider().completion_url(),
@@ -1174,6 +1175,142 @@ fn serving_with(
         chatgpt,
         xai,
     }
+}
+
+/// The accounts whose models a front end that asks which to use would list, each a stored sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredAccounts {
+    /// Whether the ChatGPT sign-in is stored.
+    pub chatgpt: bool,
+    /// Whether the xAI sign-in is stored.
+    pub xai: bool,
+}
+
+/// The accounts to ask about, where `serving` calls for asking which of the accounts' models to use
+/// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)): nothing serves the model in force, no
+/// model was `named`, and a stored sign-in, ChatGPT's or xAI's or both, is the way out. Whether a
+/// person can be asked, and whether an account lists a model, are for the caller to decide.
+pub fn accounts_to_ask(serving: &Serving, named: Option<&str>) -> Option<StoredAccounts> {
+    let Serving::NothingConfigured { chatgpt, xai, .. } = serving else {
+        return None;
+    };
+    let accounts = StoredAccounts {
+        chatgpt: *chatgpt == crate::chatgpt::AccountFile::Stored,
+        xai: *xai == crate::chatgpt::AccountFile::Stored,
+    };
+    (named.is_none() && (accounts.chatgpt || accounts.xai)).then_some(accounts)
+}
+
+/// What the stored accounts offer a start nothing serves, from the listings each account gave
+/// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)). The terminal's start and the desktop
+/// window's question both read it, so the rows, their order and the heading are the same in both, and
+/// only the words for an account that gave no row are each front end's own.
+#[derive(Debug, PartialEq)]
+pub struct ToStartOn {
+    /// The ChatGPT account's rows, or the listing that gave none. `None` where it was not asked.
+    pub chatgpt: Option<Result<Vec<bravebot_aichat::models::Model>, crate::chatgpt::AccountModels>>,
+    /// The xAI account's rows, or the listing that gave none. `None` where it was not asked.
+    pub xai: Option<Result<Vec<bravebot_aichat::models::Model>, crate::xai::AccountModels>>,
+}
+
+impl ToStartOn {
+    /// The accounts in `accounts` asked with `chatgpt` and `xai`, each of which asks for its account's
+    /// listing and is called only for an account `accounts` names.
+    pub fn asked(
+        config: &Config,
+        accounts: StoredAccounts,
+        chatgpt: impl FnOnce() -> crate::chatgpt::AccountModels,
+        xai: impl FnOnce() -> crate::xai::AccountModels,
+    ) -> Self {
+        Self {
+            chatgpt: accounts
+                .chatgpt
+                .then(|| chatgpt_rows_to_start_on(config, chatgpt())),
+            xai: accounts.xai.then(|| xai_rows_to_start_on(config, xai())),
+        }
+    }
+
+    /// The accounts that offered a row.
+    pub fn offered(&self) -> StoredAccounts {
+        StoredAccounts {
+            chatgpt: matches!(self.chatgpt, Some(Ok(_))),
+            xai: matches!(self.xai, Some(Ok(_))),
+        }
+    }
+
+    /// What is said above the rows, which names the accounts that offered them, or `None` where none
+    /// did and nothing is asked.
+    pub fn heading(&self) -> Option<&'static str> {
+        let offered = self.offered();
+        match (offered.chatgpt, offered.xai) {
+            (true, true) => Some(t!(accounts_start_heading)),
+            (true, false) => Some(t!(chatgpt_start_heading)),
+            (false, true) => Some(t!(xai_start_heading)),
+            (false, false) => None,
+        }
+    }
+}
+
+/// The rows of the ChatGPT account that a start nothing serves offers, from the listing it gave
+/// (BACKEND-39): only rows the service listed, without the models the machine-level layer refuses
+/// (BACKEND-48), in [`in_reading_order`]. Where there is none, the listing that gave none: a compiled
+/// list stands in for a listing that could not be had and could name a model the account does not
+/// serve, so it is no row here, and a listing read and emptied by the refusals is an empty one.
+pub fn chatgpt_rows_to_start_on(
+    config: &Config,
+    listing: crate::chatgpt::AccountModels,
+) -> Result<Vec<bravebot_aichat::models::Model>, crate::chatgpt::AccountModels> {
+    match listing {
+        crate::chatgpt::AccountModels::Offered(rows) => match requestable_rows(config, rows) {
+            rows if rows.is_empty() => Err(crate::chatgpt::AccountModels::Offered(Vec::new())),
+            rows => Ok(rows),
+        },
+        none => Err(none),
+    }
+}
+
+/// The rows of the xAI account that a start nothing serves offers, as
+/// [`chatgpt_rows_to_start_on`] gives the ChatGPT account's.
+pub fn xai_rows_to_start_on(
+    config: &Config,
+    listing: crate::xai::AccountModels,
+) -> Result<Vec<bravebot_aichat::models::Model>, crate::xai::AccountModels> {
+    match listing {
+        crate::xai::AccountModels::Offered(rows) => match requestable_rows(config, rows) {
+            rows if rows.is_empty() => Err(crate::xai::AccountModels::Offered(Vec::new())),
+            rows => Ok(rows),
+        },
+        none => Err(none),
+    }
+}
+
+/// `rows` without the models the machine-level layer refuses (BACKEND-48), in [`in_reading_order`]
+/// around the configured default.
+fn requestable_rows(
+    config: &Config,
+    rows: Vec<bravebot_aichat::models::Model>,
+) -> Vec<bravebot_aichat::models::Model> {
+    let rows = rows
+        .into_iter()
+        .filter(|row| config.model_refused(&row.key).is_none())
+        .collect();
+    in_reading_order(rows, &config.default_model)
+}
+
+/// A listed roster in the order a person should meet it: `chosen` first, then everything else by
+/// key, so the provider id groups the rows and a name somebody half-remembers is where they would
+/// look for it.
+pub fn in_reading_order(
+    mut models: Vec<bravebot_aichat::models::Model>,
+    chosen: &str,
+) -> Vec<bravebot_aichat::models::Model> {
+    models.sort_by(|left, right| {
+        let ranked = |model: &bravebot_aichat::models::Model| model.key != chosen;
+        ranked(left)
+            .cmp(&ranked(right))
+            .then_with(|| left.key.cmp(&right.key))
+    });
+    models
 }
 
 /// The model `planModel` names, where a turn that begins in plan mode may be sent to it
@@ -2053,7 +2190,12 @@ fn cache_key(
     })
 }
 
-/// A client pointed at `provider`, with its token resolved, in the protocol the provider speaks.
+/// A client pointed at `provider`, with its token resolved, in the protocol `model_key`'s entry
+/// speaks there: its own `npm` where it names one, and the entry's otherwise
+/// ([`Provider::protocol_for`](bravebot_config::provider::Provider::protocol_for),
+/// [BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)). Read by the map key and not the sent
+/// id, as options and variants are ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)): two
+/// keys may share one sent id and still speak different protocols.
 ///
 /// The token is read here rather than held on the variant, because it is read from the process
 /// environment at the point a request needs signing: a value read once at startup would go stale in a
@@ -2071,7 +2213,7 @@ fn gateway_client<'a>(
         |name| std::env::var(name).ok(),
         crate::google::bearer_token,
     )?;
-    let client = match provider.protocol() {
+    let client = match provider.protocol_for(model_key) {
         Protocol::ChatCompletions => {
             let client = AichatClient::new(config, egress)
                 .for_gateway(provider, wire_model, token)
@@ -2306,6 +2448,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: read,
                 written_tokens: 0,
                 stated: true,
@@ -2735,6 +2878,189 @@ mod tests {
                 "{configured}"
             );
         }
+    }
+
+    /// BACKEND-39: `accounts_to_ask` names the stored accounts only where nothing serves the model in
+    /// force and no model was named. The regressions it rejects are asking about a model that is
+    /// served, refused or written for an unconfigured service, asking where a model was named, asking
+    /// an account whose sign-in cannot be read, and asking beside a Bedrock or gateway block.
+    #[test]
+    fn accounts_to_ask_names_the_stored_accounts_only_where_nothing_serves_and_nothing_was_named() {
+        let nothing = |chatgpt, xai| Serving::NothingConfigured {
+            a_service_is_configured: chatgpt == AccountFile::Stored || xai == AccountFile::Stored,
+            chatgpt,
+            xai,
+        };
+        let accounts = |chatgpt, xai| Some(StoredAccounts { chatgpt, xai });
+        for (chatgpt, xai, asked) in [
+            (
+                AccountFile::Stored,
+                AccountFile::NotStored,
+                accounts(true, false),
+            ),
+            (
+                AccountFile::NotStored,
+                AccountFile::Stored,
+                accounts(false, true),
+            ),
+            (
+                AccountFile::Stored,
+                AccountFile::Stored,
+                accounts(true, true),
+            ),
+            (
+                AccountFile::Stored,
+                AccountFile::Unreadable,
+                accounts(true, false),
+            ),
+            (AccountFile::NotStored, AccountFile::NotStored, None),
+            (AccountFile::Unreadable, AccountFile::NotStored, None),
+            (AccountFile::Unreadable, AccountFile::Unreadable, None),
+        ] {
+            assert_eq!(
+                accounts_to_ask(&nothing(chatgpt, xai), None),
+                asked,
+                "{chatgpt:?} {xai:?}"
+            );
+            assert_eq!(
+                accounts_to_ask(&nothing(chatgpt, xai), Some("chatgpt/gpt-5.5")),
+                None,
+                "a named model, {chatgpt:?} {xai:?}"
+            );
+        }
+        for serving in [
+            Serving::Configured,
+            Serving::Refused {
+                file: None,
+                why: ModelRefusal::Retrieves,
+            },
+            Serving::Unconfigured {
+                id: "openrouter".to_string(),
+            },
+        ] {
+            assert_eq!(accounts_to_ask(&serving, None), None, "{serving:?}");
+        }
+
+        // Beside a Bedrock or gateway block the sign-in files read `NotStored`, so nothing is asked
+        // whatever they hold.
+        let egress = Egress::new();
+        let beside_a_gateway = serving_with(
+            &braves_endpoint_with_a_gateway(),
+            &egress,
+            DEFAULT_MODEL,
+            || AccountFile::Stored,
+            || AccountFile::Stored,
+        );
+        assert_eq!(accounts_to_ask(&beside_a_gateway, None), None);
+        let alone = serving_with(
+            &braves_endpoint_without_premium(),
+            &egress,
+            DEFAULT_MODEL,
+            || AccountFile::Stored,
+            || AccountFile::NotStored,
+        );
+        assert_eq!(accounts_to_ask(&alone, None), accounts(true, false));
+    }
+
+    /// BACKEND-39: what the accounts offer a start is one rule for the terminal and the window: the
+    /// rows a listing offered without the refused ones, the configured default first and the rest by
+    /// key, a compiled or emptied listing as the listing that gave none, only the accounts named
+    /// asked, and the heading naming the accounts that offered a row. The regressions it rejects are a
+    /// front end ordering the rows by name, offering a refused or compiled row, asking an account not
+    /// named, and a heading over a question that offers nothing.
+    #[test]
+    fn what_the_accounts_offer_a_start_is_one_rule_for_every_front_end() {
+        use crate::chatgpt::AccountModels as ChatGpt;
+        use crate::xai::AccountModels as Xai;
+        let row = |key: &str, name: &str| bravebot_aichat::models::Model {
+            key: key.to_string(),
+            display_name: name.to_string(),
+            premium: false,
+            reads_effort: true,
+            provider: None,
+            conversation_tokens: None,
+            advertised: bravebot_aichat::models::Advertised::default(),
+        };
+        let (models, _file) = models_from(
+            "backend-models-start-on",
+            r#"{"models": {"deny": ["chatgpt/refused"]}}"#,
+        );
+        let mut config = braves_endpoint_without_premium();
+        config.default_model = "chatgpt/z-default".to_string();
+        config.models = models;
+        let keys = |rows: &[bravebot_aichat::models::Model]| -> Vec<String> {
+            rows.iter().map(|row| row.key.clone()).collect()
+        };
+
+        let both = StoredAccounts {
+            chatgpt: true,
+            xai: true,
+        };
+        let start = ToStartOn::asked(
+            &config,
+            both,
+            || {
+                ChatGpt::Offered(vec![
+                    row("chatgpt/b", "A by name"),
+                    row("chatgpt/refused", "Refused"),
+                    row("chatgpt/z-default", "Z"),
+                    row("chatgpt/a", "B by name"),
+                ])
+            },
+            || Xai::Offered(Vec::new()),
+        );
+        let rows = match &start.chatgpt {
+            Some(Ok(rows)) => keys(rows),
+            gave_none => vec![format!("no row: {gave_none:?}")],
+        };
+        assert_eq!(
+            rows,
+            ["chatgpt/z-default", "chatgpt/a", "chatgpt/b"],
+            "the default first, the rest by key, the refused one dropped"
+        );
+        assert_eq!(start.xai, Some(Err(Xai::Offered(Vec::new()))));
+        assert_eq!(start.heading(), Some(t!(chatgpt_start_heading)));
+
+        let refused_only = || ChatGpt::Offered(vec![row("chatgpt/refused", "Refused")]);
+        assert_eq!(
+            chatgpt_rows_to_start_on(&config, refused_only()),
+            Err(ChatGpt::Offered(Vec::new())),
+            "a listing emptied by the refusals was not said to be empty"
+        );
+        assert!(matches!(
+            chatgpt_rows_to_start_on(&config, ChatGpt::Compiled(vec![row("chatgpt/a", "A")])),
+            Err(ChatGpt::Compiled(_))
+        ));
+
+        let chatgpt_asked = std::cell::Cell::new(false);
+        let xai_alone = ToStartOn::asked(
+            &config,
+            StoredAccounts {
+                chatgpt: false,
+                xai: true,
+            },
+            || {
+                chatgpt_asked.set(true);
+                ChatGpt::Unreadable
+            },
+            || Xai::Offered(vec![row("xai/grok", "Grok")]),
+        );
+        assert!(
+            !chatgpt_asked.get(),
+            "an account that was not named was asked"
+        );
+        assert_eq!(xai_alone.chatgpt, None);
+        assert_eq!(xai_alone.heading(), Some(t!(xai_start_heading)));
+
+        let nothing = ToStartOn::asked(&config, both, || ChatGpt::Unreadable, || Xai::Unlisted);
+        assert_eq!(nothing.heading(), None);
+        assert_eq!(
+            nothing.offered(),
+            StoredAccounts {
+                chatgpt: false,
+                xai: false
+            }
+        );
     }
 
     /// A model a configured service serves has a service, whatever the aichat fields hold. The
@@ -5877,6 +6203,193 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// BACKEND-61: a model's own `npm` decides the route, the headers and the client built for
+    /// that model's request, not only the id `gateway_client` reads the entry by. An entry naming
+    /// `@ai-sdk/openai` whose model overrides to `@ai-sdk/openai-compatible` reaches chat
+    /// completions for that model, and an entry naming none, reached in chat completions by
+    /// default, whose model overrides to `@ai-sdk/openai`, to `@ai-sdk/anthropic` or to Ollama's
+    /// own SDK reaches the Responses route, the Messages route or Ollama's own `/chat`
+    /// respectively, each a route `completion_url` would not give for the entry's own protocol
+    /// ([BACKEND-57](../../../docs/specs/backends.md#BACKEND-57)): asserting the exact path besides
+    /// the client built would still pass if either client used it.
+    ///
+    /// The reverse, for the `anthropic` entry itself stating a `baseURL`: a model overridden to
+    /// `@ai-sdk/openai-compatible` or to `@ai-sdk/openai` reaches chat completions or the Responses
+    /// route with a bearer token and no `anthropic-version`, though the entry's own protocol,
+    /// Messages here, signs in `x-api-key` beside that fixed header. Asserting the route and the
+    /// bearer token alone would still pass if the chat-completions or the Responses client signed
+    /// the request as the entry's own protocol does rather than as the model's own does, since the
+    /// entry here reaches no other host.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+    fn a_request_reaches_the_route_its_models_own_protocol_states() {
+        const OLLAMA_WHOLE: &str = r#"{"message":{"role":"assistant","content":"hi"},"done":true,"prompt_eval_count":3,"eval_count":1}"#;
+        for (gateway_id, entry_sdk, model_npm, reply, content_type, route, name, value) in [
+            (
+                "a-gateway",
+                r#""npm": "@ai-sdk/openai","#,
+                "@ai-sdk/openai-compatible",
+                OPENAI_WHOLE,
+                "application/json",
+                "POST /v1/chat/completions HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
+            (
+                "a-gateway",
+                "",
+                "@ai-sdk/openai",
+                RESPONSES_STREAM,
+                "text/event-stream",
+                "POST /v1/responses HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
+            // BACKEND-57: a model's own `npm` naming the Anthropic SDK moves it to the Messages
+            // route with its key in `x-api-key` beside `anthropic-version`, though the entry's
+            // own protocol, chat completions here, has neither.
+            (
+                "a-gateway",
+                "",
+                "@ai-sdk/anthropic",
+                ANTHROPIC_WHOLE,
+                "application/json",
+                "POST /v1/messages HTTP/1.1",
+                "x-api-key",
+                "a-key",
+            ),
+            // BACKEND-72: a model's own `npm` naming an Ollama SDK moves it to Ollama's own
+            // `/chat`, not `/v1/chat/completions`, where a client reading the entry's protocol
+            // off `completion_url` would send it.
+            (
+                "a-gateway",
+                "",
+                "ollama-ai-provider-v2",
+                OLLAMA_WHOLE,
+                "application/json",
+                "POST /v1/chat HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
+            // BACKEND-61: the `anthropic` entry's own protocol is Messages, signed in `x-api-key`
+            // beside `anthropic-version`, so a model moved off it to chat completions or to the
+            // Responses route is the one case where the entry's own credential header and fixed
+            // headers do not already match the model's own.
+            (
+                "anthropic",
+                "",
+                "@ai-sdk/openai-compatible",
+                OPENAI_WHOLE,
+                "application/json",
+                "POST /v1/chat/completions HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
+            (
+                "anthropic",
+                "",
+                "@ai-sdk/openai",
+                RESPONSES_STREAM,
+                "text/event-stream",
+                "POST /v1/responses HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
+        ] {
+            let (endpoint, received) = answer_once(reply, content_type);
+            let config = with_providers(&format!(
+                r#"{{"provider": {{"{gateway_id}": {{{entry_sdk}
+                    "options": {{"baseURL": "{endpoint}/v1", "apiKey": "a-key"}},
+                    "models": {{"a-model": {{"npm": "{model_npm}"}}}}
+                }}}}}}"#
+            ));
+            let egress = Egress::new();
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut policy = bravebot_core::policy::Policy::begin(
+                {
+                    let mut routing = bravebot_core::policy::Routing::new();
+                    routing.insert_trusted("task", "say hello");
+                    routing
+                },
+                bravebot_core::policy::ReleasePlan::new(),
+                bravebot_core::capability::CapabilitySet::from_iter([
+                    bravebot_core::capability::Capability::WebFetch,
+                ]),
+                &mut sink,
+            )
+            .expect("policy");
+            let model = format!("{gateway_id}/a-model");
+            let request = ChatRequest::new(
+                model.as_str(),
+                vec![bravebot_aichat::protocol::Message::user("hi")],
+            );
+
+            let mut backend = Backend::select(&config, &egress, model.as_str());
+            let outcome = backend.complete(&mut policy, &request);
+
+            let said = format!("{gateway_id}, {model_npm}");
+            outcome.expect("the reply was read");
+            let received = received.recv().expect("the request arrived");
+            assert_eq!(received.0, route, "{said}");
+            assert_eq!(header(&received, name), Some(value), "{said}");
+            if model_npm == "@ai-sdk/anthropic" {
+                assert_eq!(header(&received, "authorization"), None, "{said}");
+                assert_eq!(
+                    header(&received, "anthropic-version"),
+                    Some("2023-06-01"),
+                    "{said}"
+                );
+            } else {
+                assert_eq!(header(&received, "anthropic-version"), None, "{said}");
+                assert_eq!(header(&received, "x-api-key"), None, "{said}");
+            }
+        }
+    }
+
+    /// BACKEND-61 and BACKEND-76 together: a model's own `npm` still decides the route when its
+    /// sent id is not its map key. `gateway_client` resolves the protocol by the key `Backend::select`
+    /// found the model under, not by the sent id a request carries: the sent id is not a configured
+    /// key here, so looking the protocol up by it would find no model and fall back to the entry's
+    /// chat-completions default instead of the model's own Responses override.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_models_own_protocol_is_found_by_its_key_even_when_its_sent_id_is_not_a_key() {
+        let (endpoint, received) = answer_once(RESPONSES_STREAM, "text/event-stream");
+        let config = with_providers(&format!(
+            r#"{{"provider": {{"a-gateway": {{
+                "options": {{"baseURL": "{endpoint}/v1", "apiKey": "a-key"}},
+                "models": {{"alias-model": {{"modelID": "served-model", "npm": "@ai-sdk/openai"}}}}
+            }}}}}}"#
+        ));
+        let egress = Egress::new();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut policy = bravebot_core::policy::Policy::begin(
+            {
+                let mut routing = bravebot_core::policy::Routing::new();
+                routing.insert_trusted("task", "say hello");
+                routing
+            },
+            bravebot_core::policy::ReleasePlan::new(),
+            bravebot_core::capability::CapabilitySet::from_iter([
+                bravebot_core::capability::Capability::WebFetch,
+            ]),
+            &mut sink,
+        )
+        .expect("policy");
+        let request = ChatRequest::new(
+            "a-gateway/alias-model",
+            vec![bravebot_aichat::protocol::Message::user("hi")],
+        );
+
+        let mut backend = Backend::select(&config, &egress, "a-gateway/alias-model");
+        let outcome = backend.complete(&mut policy, &request);
+
+        outcome.expect("the reply was read");
+        let received = received.recv().expect("the request arrived");
+        assert_eq!(received.0, "POST /v1/responses HTTP/1.1");
     }
 
     /// BACKEND-60: a header a block names reaches the request whichever protocol the gateway

@@ -1610,6 +1610,7 @@ def build_incremental(root):
         if source.name != "selftest.py":
             copy_into(root, source, f"agents/skills/check-spec/{source.name}")
     copy_into(root, SKILL.parents[1] / "work_dir.py", "agents/work_dir.py")
+    copy_into(root, SKILL.parents[1] / "areas.py", "agents/areas.py")
     copy_into(
         root,
         SKILL.parent / "peer-advisories" / "peer-advisories.py",
