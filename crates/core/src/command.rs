@@ -2069,10 +2069,17 @@ mod tests {
         let mut one_option_the_line_wrote = step("python3", &["-P", "x.py"]);
         one_option_the_line_wrote.hardened = false;
         assert_eq!(one_option_the_line_wrote.written_args(), ["-P", "x.py"]);
-        let told = Steps::Pipeline(vec![hardened])
-            .display_with_operands(&[vec!["x.py".into()]], &[vec![]], Path::new("/work"), None)
-            .expect("one list per step");
-        assert!(told.ends_with(" -P x.py"), "{told}");
+        let told = Steps::Pipeline(vec![hardened]).display_with_operands(
+            &[vec!["x.py".into()]],
+            &[vec![]],
+            Path::new("/work"),
+            None,
+        );
+        assert!(
+            told.as_deref()
+                .is_some_and(|told| told.ends_with(" -P x.py")),
+            "{told:?}"
+        );
     }
 
     /// And on the path the file is started by, so a grant given for a venv's `python` is not

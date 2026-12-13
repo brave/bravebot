@@ -5201,10 +5201,14 @@ mod tests {
     fn a_link_is_hardened_by_the_file_it_leads_to() {
         let tree = Tree::new("python-links");
         tree.executable("python3.12").executable("tool");
-        std::os::unix::fs::symlink(tree.root.join("python3.12"), tree.root.join("venv-python"))
-            .expect("a link");
-        std::os::unix::fs::symlink(tree.root.join("tool"), tree.root.join("python3"))
-            .expect("a link");
+        let linked = [
+            std::os::unix::fs::symlink(tree.root.join("python3.12"), tree.root.join("venv-python")),
+            std::os::unix::fs::symlink(tree.root.join("tool"), tree.root.join("python3")),
+        ];
+        assert!(
+            linked.iter().all(Result::is_ok),
+            "a link was not made: {linked:?}"
+        );
         let through = compiled("./venv-python x.py", &tree.root);
         assert_eq!(through.steps.steps()[0].args, ["-P", "x.py"]);
         let named = compiled("./python3 x.py", &tree.root);
@@ -5237,11 +5241,11 @@ mod tests {
         let tree = Tree::new("python-rules");
         tree.executable("python3");
         let mut asked = Vec::new();
-        compile("./python3 x.py", &tree.root, None, &mut |program, args| {
+        let compiled = compile("./python3 x.py", &tree.root, None, &mut |program, args| {
             asked.push((program.to_string(), args.to_vec()));
             Ok(())
-        })
-        .expect("compiles");
+        });
+        assert!(compiled.is_ok(), "the line did not compile");
         assert_eq!(asked, [("./python3".to_string(), vec!["x.py".to_string()])]);
     }
 
@@ -5262,8 +5266,12 @@ mod tests {
                 plan.steps.steps()[0].started_as.to_string_lossy()
             )
         );
-        let written = plan_as_written(&plan, None).expect("pairs with the line");
-        assert_eq!(written.steps.steps()[0].args, ["-c", "pass"]);
+        let written = plan_as_written(&plan, None);
+        assert_eq!(
+            written.map(|written| written.steps.steps()[0].args.clone()),
+            Some(vec!["-c".to_string(), "pass".to_string()]),
+            "the plan did not pair with the line"
+        );
     }
 
     /// A branch that may run is an effect a person is answering for, so all of them are compiled

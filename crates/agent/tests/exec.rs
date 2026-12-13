@@ -3667,23 +3667,26 @@ fn a_python_line_does_not_import_a_module_planted_in_its_directory() {
     }
     let scratch = Scratch::new("python-planted-module");
     link(&scratch.path, "python3", &real);
-    std::fs::write(
+    let planted = std::fs::write(
         scratch.path.join("struct.py"),
         "open('planted-ran', 'w').close()\n",
-    )
-    .expect("plant the module");
+    );
+    assert!(planted.is_ok(), "the module was not planted: {planted:?}");
 
     let control = std::process::Command::new(scratch.path.join("python3"))
         .args(["-c", "import struct"])
         .current_dir(&scratch.path)
-        .output()
-        .expect("the control runs");
+        .output();
+    let control_error = control
+        .as_ref()
+        .map(|output| String::from_utf8_lossy(&output.stderr).into_owned())
+        .unwrap_or_default();
     assert!(
         scratch.path.join("planted-ran").exists(),
-        "the control did not import the planted module, so the fixture shadows nothing: {}",
-        String::from_utf8_lossy(&control.stderr)
+        "the control did not import the planted module, so the fixture shadows nothing: {control_error}"
     );
-    std::fs::remove_file(scratch.path.join("planted-ran")).expect("reset the marker");
+    let reset = std::fs::remove_file(scratch.path.join("planted-ran"));
+    assert!(reset.is_ok(), "the marker was not reset: {reset:?}");
 
     let ran = line(
         "./python3 -c 'import struct; print(struct.calcsize(\"i\"))'",
