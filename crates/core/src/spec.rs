@@ -175,6 +175,7 @@ pub open spec fn from_a_pattern(step: Step, index: int) -> bool {
         started_as: _,
         args,
         matched,
+        hardened: _,
         environment: _,
         expansions: _,
         routes: _,
@@ -211,6 +212,7 @@ pub open spec fn step_is_its_entry(step: Step) -> bool {
         args: _,
         // Which arguments a pattern produced. The arguments themselves are held.
         matched: _,
+        hardened: _,
         environment,
         expansions,
         routes,
@@ -818,6 +820,7 @@ pub open spec fn entry_is_step(command: Command, step: Step, directory: PathBuf)
         args,
         // The person vouched for the expanded arguments, whichever a pattern produced.
         matched: _,
+        hardened: _,
         // Refused before an entry is consulted, by `Plan::carries_an_assignment`, which
         // `run_reason_is_sound` states.
         environment: _,
@@ -1300,6 +1303,7 @@ pub open spec fn remembered_step_matches(held: RememberedStep, step: Step, publi
         args,
         // Which arguments a pattern produced. The arguments themselves are compared.
         matched: _,
+        hardened: _,
         environment,
         expansions,
         routes,

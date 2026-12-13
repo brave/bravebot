@@ -3641,6 +3641,65 @@ fn a_program_that_could_not_be_started_says_what_of_the_line_had_started() {
     }
 }
 
+/// CMDLINE-18, RUN-2: a Python line does not import a module out of the directory it runs in. A
+/// file named like a standard-library module (`struct`) is planted beside the program, and the line
+/// imports that module with `-c` and uses it. The regression it rejects is a line that runs
+/// without the option, where the planted file runs in place of the library module. The control
+/// starts the same interpreter in the same directory without the option, so the test fails on a
+/// fixture that no longer shadows the module instead of passing for the wrong reason.
+#[cfg(unix)]
+#[test]
+fn a_python_line_does_not_import_a_module_planted_in_its_directory() {
+    let Some(real) = bravebot_agent::programs::resolve("python3", std::path::Path::new("/")) else {
+        eprintln!("skipped: python3 is not installed");
+        return;
+    };
+    let supports_the_option = std::process::Command::new(&real)
+        .args([
+            "-c",
+            "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)",
+        ])
+        .status()
+        .is_ok_and(|status| status.success());
+    if !supports_the_option {
+        eprintln!("skipped: python3 here is older than 3.11");
+        return;
+    }
+    let scratch = Scratch::new("python-planted-module");
+    link(&scratch.path, "python3", &real);
+    std::fs::write(
+        scratch.path.join("struct.py"),
+        "open('planted-ran', 'w').close()\n",
+    )
+    .expect("plant the module");
+
+    let control = std::process::Command::new(scratch.path.join("python3"))
+        .args(["-c", "import struct"])
+        .current_dir(&scratch.path)
+        .output()
+        .expect("the control runs");
+    assert!(
+        scratch.path.join("planted-ran").exists(),
+        "the control did not import the planted module, so the fixture shadows nothing: {}",
+        String::from_utf8_lossy(&control.stderr)
+    );
+    std::fs::remove_file(scratch.path.join("planted-ran")).expect("reset the marker");
+
+    let ran = line(
+        "./python3 -c 'import struct; print(struct.calcsize(\"i\"))'",
+        &scratch.path,
+    );
+    assert_eq!(
+        ran.stdout.trim(),
+        "4",
+        "the standard library module did not load"
+    );
+    assert!(
+        !scratch.path.join("planted-ran").exists(),
+        "the planted module ran"
+    );
+}
+
 /// SANDBOX-17, RUN-2: a link repointed after approval, in the part of a line after `&&`, is
 /// refused with the earlier part recorded as started. The regression it rejects is the position
 /// dropped where the start paths are checked again, so the planner is told nothing of the line
@@ -3732,6 +3791,7 @@ fn expanding(program: &std::path::Path, args: &[&str], expansions: Vec<Expansion
         started_as: program.to_path_buf(),
         args: args.iter().map(|arg| (*arg).to_string()).collect(),
         matched: Vec::new(),
+        hardened: false,
         environment: Vec::new(),
         expansions,
         routes: Vec::new(),

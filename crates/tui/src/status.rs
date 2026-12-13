@@ -2690,6 +2690,7 @@ mod tests {
                     .map(String::from)
                     .to_vec(),
                 matched: Vec::new(),
+                hardened: false,
                 environment: Vec::new(),
                 expansions: Vec::new(),
                 routes: Vec::new(),

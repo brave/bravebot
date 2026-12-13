@@ -2696,6 +2696,16 @@ impl Compiler<'_, '_> {
             routes.push(self.route(redirection)?);
         }
 
+        // After the rules have judged the words the line wrote and the program is resolved, so the
+        // option is part of the argv every later gate, key and prompt sees (CMDLINE-18).
+        let hardened = puts_python_off_the_working_directory(&resolved, &args);
+        if hardened {
+            args.insert(0, bravebot_core::command::PYTHON_SAFE_PATH.to_string());
+            if !matched.is_empty() {
+                matched.insert(0, false);
+            }
+        }
+
         let mut environment = Vec::new();
         let mut expansions = Vec::new();
         for assignment in &command.assignments {
@@ -2710,6 +2720,7 @@ impl Compiler<'_, '_> {
             resolved,
             started_as,
             args,
+            hardened,
             matched,
             environment,
             expansions,
@@ -2854,6 +2865,42 @@ impl Compiler<'_, '_> {
         }
         Ok(path)
     }
+}
+
+/// Whether a step that starts `resolved` with `args` gets [`bravebot_core::command::PYTHON_SAFE_PATH`]
+/// in front of its arguments (CMDLINE-18).
+///
+/// Decided from the name of the file the program resolved to and from the first argument the line
+/// wrote, and from no byte of any file. The name is `python` or `python` followed by a version
+/// (`python3`, `python3.12`, `python3.13t`), with `.exe` and `.com` read as the sandbox reads them.
+/// A name that spells a version before 3.11 is left alone, since those interpreters reject `-P`
+/// and the line would fail where it ran before. A name with no version, such as `python3`, is
+/// hardened. A line whose first argument is already `-P` or `-I`, which implies it, is left as
+/// written.
+fn puts_python_off_the_working_directory(resolved: &Path, args: &[String]) -> bool {
+    let Some(name) = bravebot_sandbox::programs::program_name(resolved) else {
+        return false;
+    };
+    let Some(version) = name.strip_prefix("python") else {
+        return false;
+    };
+    let version = version.trim_end_matches(['t', 'd']);
+    if !version.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return false;
+    }
+    let mut parts = version.split('.');
+    let major = parts.next().filter(|part| !part.is_empty());
+    let minor = parts.next();
+    let supported = match (major, minor) {
+        (None, _) => true,
+        (Some(major), minor) => match (major.parse::<u32>(), minor.map(str::parse::<u32>)) {
+            (Ok(major), _) if major > 3 => true,
+            (Ok(3), None) => true,
+            (Ok(3), Some(Ok(minor))) => minor >= 11,
+            _ => false,
+        },
+    };
+    supported && !matches!(args.first().map(String::as_str), Some("-P" | "-I"))
 }
 
 /// What to do instead, for an invocation that would want a terminal.
@@ -5068,6 +5115,155 @@ mod tests {
         assert_eq!(steps[0].program, "cat");
         assert!(steps[0].resolved.is_absolute());
         assert!(steps[0].resolved.ends_with("cat"));
+    }
+
+    /// CMDLINE-18: a step whose resolved file is a Python interpreter starts with `-P`, so the
+    /// interpreter does not import a same-named module from the working directory or the script's
+    /// directory. The plausible mistakes are leaving the vector alone, appending the option after
+    /// the planner's arguments (where `-c` or a script name has already ended the options), and
+    /// losing the planner's own arguments.
+    #[test]
+    fn a_python_step_starts_with_the_safe_path_option() {
+        let tree = Tree::new("python-safe-path");
+        tree.executable("python3");
+        let plan = compiled("./python3 -c 'import base64'", &tree.root);
+        let step = plan.steps.steps()[0];
+        assert_eq!(step.args, ["-P", "-c", "import base64"]);
+        assert!(step.hardened);
+        assert_eq!(step.written_args(), ["-c", "import base64"]);
+    }
+
+    /// CMDLINE-18: the name of the file the program resolved to decides, and a version before 3.11
+    /// is left alone because those interpreters reject `-P`. The wrong implementations harden every
+    /// program, match any name that contains `python`, or harden a version that rejects the option.
+    #[test]
+    fn only_a_python_that_takes_the_option_is_hardened() {
+        let tree = Tree::new("python-names");
+        for (name, hardened) in [
+            ("python", true),
+            ("python3", true),
+            ("python3.11", true),
+            ("python3.12", true),
+            ("python3.13t", true),
+            ("python3.14", true),
+            ("python4", true),
+            ("python2", false),
+            ("python2.7", false),
+            ("python3.10", false),
+            ("python3.9", false),
+            ("python3.8", false),
+            ("python3-config", false),
+            ("pythonw3", false),
+            ("mypython3", false),
+            ("pypy3", false),
+            ("node", false),
+        ] {
+            tree.executable(name);
+            let plan = compiled(&format!("./{name} script.py"), &tree.root);
+            let step = plan.steps.steps()[0];
+            assert_eq!(step.hardened, hardened, "{name}");
+            let expected: &[&str] = if hardened {
+                &["-P", "script.py"]
+            } else {
+                &["script.py"]
+            };
+            assert_eq!(step.args, expected, "{name}");
+        }
+    }
+
+    /// CMDLINE-18: a line that already starts with `-P`, or with `-I` which implies it, is left as
+    /// the planner wrote it, and an option that is neither is not mistaken for either. The wrong
+    /// implementation adds a second `-P` or skips a line that wrote a different first option.
+    #[test]
+    fn a_python_line_that_already_isolates_its_path_is_not_changed() {
+        let tree = Tree::new("python-already");
+        tree.executable("python3");
+        for (line, args, hardened) in [
+            ("./python3 -P x.py", vec!["-P", "x.py"], false),
+            ("./python3 -I x.py", vec!["-I", "x.py"], false),
+            ("./python3 -B x.py", vec!["-P", "-B", "x.py"], true),
+            ("./python3 x.py -P", vec!["-P", "x.py", "-P"], true),
+            ("./python3", vec!["-P"], true),
+        ] {
+            let plan = compiled(line, &tree.root);
+            let step = plan.steps.steps()[0];
+            assert_eq!(step.args, args, "{line}");
+            assert_eq!(step.hardened, hardened, "{line}");
+        }
+    }
+
+    /// CMDLINE-18: a link is hardened by the file it leads to, as the sandbox's own tables read a
+    /// program. A virtual environment's `python` is a link to an interpreter, and a link named
+    /// `python3` that leads to another program is not an interpreter. The wrong implementation reads
+    /// the name the line used.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_hardened_by_the_file_it_leads_to() {
+        let tree = Tree::new("python-links");
+        tree.executable("python3.12").executable("tool");
+        std::os::unix::fs::symlink(tree.root.join("python3.12"), tree.root.join("venv-python"))
+            .expect("a link");
+        std::os::unix::fs::symlink(tree.root.join("tool"), tree.root.join("python3"))
+            .expect("a link");
+        let through = compiled("./venv-python x.py", &tree.root);
+        assert_eq!(through.steps.steps()[0].args, ["-P", "x.py"]);
+        let named = compiled("./python3 x.py", &tree.root);
+        assert_eq!(named.steps.steps()[0].args, ["x.py"]);
+        assert!(!named.steps.steps()[0].hardened);
+    }
+
+    /// CMDLINE-18: the marks of the arguments a pattern produced stay one for one with the
+    /// arguments after the option is put in front, so the option is not read as a name a pattern
+    /// matched and a matched name is not read as the option. The wrong implementation leaves the
+    /// marks as they were, which shifts every mark one place to the left.
+    #[test]
+    fn the_marks_of_a_hardened_step_stay_with_their_arguments() {
+        let tree = Tree::new("python-marks");
+        tree.executable("python3").file("a.py");
+        let plan = compiled("./python3 *.py x", &tree.root);
+        let step = plan.steps.steps()[0];
+        assert_eq!(step.args, ["-P", "a.py", "x"]);
+        assert_eq!(step.matched, [false, true, false]);
+        assert!(!step.from_a_pattern(0));
+        assert!(step.from_a_pattern(1));
+    }
+
+    /// CMDLINE-18, PERM-7: the rules are asked about the words the line wrote, so a rule written
+    /// about `python3 x.py` still matches the line and an option the compiler added is not an
+    /// argument a person's rule has to anticipate. The wrong implementation inserts the option
+    /// before the rules run.
+    #[test]
+    fn the_rules_are_asked_about_the_words_the_line_wrote() {
+        let tree = Tree::new("python-rules");
+        tree.executable("python3");
+        let mut asked = Vec::new();
+        compile("./python3 x.py", &tree.root, None, &mut |program, args| {
+            asked.push((program.to_string(), args.to_vec()));
+            Ok(())
+        })
+        .expect("compiles");
+        assert_eq!(asked, [("./python3".to_string(), vec!["x.py".to_string()])]);
+    }
+
+    /// CMDLINE-18, RUN-2: the argument vector that is shown, told and run is the hardened one, so a
+    /// person approves what executes and the planner is told what ran. The wrong implementation
+    /// shows the line as written while running another.
+    #[test]
+    fn the_vector_that_is_shown_and_told_is_the_hardened_one() {
+        let tree = Tree::new("python-shown");
+        tree.executable("python3");
+        let plan = compiled("./python3 -c pass", &tree.root);
+        let binary = plan.steps.steps()[0].binary();
+        assert_eq!(plan.display(), format!("{binary} -P -c pass"));
+        assert_eq!(
+            display_as_written(&plan, None),
+            format!(
+                "{} -P -c pass",
+                plan.steps.steps()[0].started_as.to_string_lossy()
+            )
+        );
+        let written = plan_as_written(&plan, None).expect("pairs with the line");
+        assert_eq!(written.steps.steps()[0].args, ["-c", "pass"]);
     }
 
     /// A branch that may run is an effect a person is answering for, so all of them are compiled

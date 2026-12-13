@@ -355,6 +355,7 @@ pub fn spent_by(plan: &Plan) -> Vec<Spent> {
             args,
             // Which words a pattern produced changes nothing a program reaches.
             matched: _,
+            hardened: _,
             environment,
             expansions,
             routes: _,
@@ -677,6 +678,7 @@ mod tests {
             started_as: PathBuf::from(format!("/usr/bin/{}", program_name(program))),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
             matched: Vec::new(),
+            hardened: false,
             environment: Vec::new(),
             expansions: Vec::new(),
             routes: Vec::new(),

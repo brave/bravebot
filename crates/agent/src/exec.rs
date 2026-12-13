@@ -1980,6 +1980,7 @@ fn still_approved(steps: &[Step]) -> Result<(), ExecError> {
             started_as,
             args: _,
             matched: _,
+            hardened: _,
             environment: _,
             expansions: _,
             routes: _,
@@ -2333,6 +2334,7 @@ fn command_for(
         started_as,
         args: _,
         matched: _,
+        hardened: _,
         environment: _,
         // Their values are `expanded`, worked out by the caller for the whole pipeline before its
         // first step starts.

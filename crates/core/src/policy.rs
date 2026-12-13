@@ -10108,7 +10108,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     fn plan_words(plan: &crate::command::Plan) -> Vec<Vec<&str>> {
         plan.steps()
             .iter()
-            .map(|step| rule_words(&step.program, &step.args))
+            .map(|step| rule_words(&step.program, step.written_args()))
             .collect()
     }
 
@@ -15265,6 +15265,7 @@ five
             started_as: std::path::PathBuf::from(format!("/usr/bin/{program}")),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
             matched: Vec::new(),
+            hardened: false,
             environment: Vec::new(),
             expansions: Vec::new(),
             routes: Vec::new(),
