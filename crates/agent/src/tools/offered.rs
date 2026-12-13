@@ -2326,7 +2326,9 @@ pub fn offer_image_generate(tools: &mut Vec<Tool>) {
          mode refuses, bypass mode approves). The saved image is marked untrusted and \
          quarantined, and only its path and byte count are returned; you cannot read it back. \
          Never pass private content in the prompt. A still image is the default. An animated GIF \
-         is asked for with output_format \"gif\" and works only where the user has turned it on.",
+         is asked for with output_format \"gif\" and works only where the user has turned it on. \
+         To edit or restyle existing pictures, name them in reference_paths: the user is shown each \
+         file and approves sending it to the image service.",
         json!({
             "type": "object",
             "properties": {
@@ -2339,6 +2341,16 @@ pub fn offer_image_generate(tools: &mut Vec<Tool>) {
                     "type": "string",
                     "description": "Text description of the image to generate. Must not contain \
                                     private content."
+                },
+                "reference_paths": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "description": "Workspace paths of .png, .jpg, .jpeg or .webp files to edit \
+                                    or use as references. Each is shown to the user and \
+                                    uploaded to the image service only if they approve. Leave \
+                                    out to generate from the prompt alone."
                 },
                 "output_format": {
                     "type": "string",

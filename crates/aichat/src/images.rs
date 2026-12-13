@@ -55,6 +55,127 @@ pub fn returns_base64_image(model: &str) -> bool {
 /// Extra room above the base64-encoded image cap for the JSON envelope (`data`, `usage`, etc.).
 const JSON_ENVELOPE_OVERHEAD: usize = 64 * 1024;
 
+/// The most bytes one `/images/edits` request body may hold, the reference images included
+/// (IMAGEGEN-12). `bravebot_net::Request` carries no cap of its own, so the builder holds this one.
+pub const MAX_EDIT_REQUEST_BYTES: usize = 32 * 1024 * 1024;
+
+/// One reference image to upload: the file name to present it under and its bytes.
+#[derive(Debug)]
+pub struct ReferenceImage {
+    pub file_name: String,
+    pub media: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+/// A `multipart/form-data` body for `/images/edits`, with the `Content-Type` that names its boundary.
+#[derive(Debug)]
+pub struct EditBody {
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Why an edit body could not be built.
+#[derive(Debug, PartialEq, Eq)]
+pub enum EditBodyError {
+    /// The body would be larger than the cap it was given.
+    TooLarge { cap: usize },
+}
+
+/// Quote a value for a `Content-Disposition` parameter: a quote, a backslash or a line break would
+/// end the parameter early, so each is replaced rather than escaped.
+fn quoted(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' | '\r' | '\n' => '_',
+            other => other,
+        })
+        .collect()
+}
+
+/// A boundary no part needs to be searched for: 128 bits from the standard library's per-process
+/// random hasher keys. The image bytes are carried and never looked into, so the builder takes no
+/// decision from them (LABEL-4).
+fn random_boundary() -> String {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let mut hex = String::new();
+    for salt in 0u8..2 {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u8(salt);
+        hex.push_str(&format!("{:016x}", hasher.finish()));
+    }
+    format!("----bravebot-edit-{hex}")
+}
+
+/// Build the `multipart/form-data` body of an `/images/edits` request: the text `fields` and then
+/// one `image[]` part for each reference image.
+///
+/// The total is worked out from the lengths of the parts and checked against `cap` before any byte
+/// is copied, so an oversized request is refused without being built (IMAGEGEN-12).
+pub fn edit_body(
+    fields: &[(&str, &str)],
+    images: &[ReferenceImage],
+    cap: usize,
+) -> Result<EditBody, EditBodyError> {
+    let boundary = random_boundary();
+    let field_heads: Vec<String> = fields
+        .iter()
+        .map(|(name, _)| {
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n",
+                quoted(name)
+            )
+        })
+        .collect();
+    let image_heads: Vec<String> = images
+        .iter()
+        .map(|image| {
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"image[]\"; \
+                 filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+                quoted(&image.file_name),
+                image.media
+            )
+        })
+        .collect();
+    let closing = format!("--{boundary}--\r\n");
+
+    // Each part is its head, its content and the line break that ends it.
+    let part_len =
+        |head: &String, content: usize| head.len().saturating_add(content).saturating_add(2);
+    let total = field_heads
+        .iter()
+        .zip(fields)
+        .map(|(head, (_, value))| part_len(head, value.len()))
+        .chain(
+            image_heads
+                .iter()
+                .zip(images)
+                .map(|(head, image)| part_len(head, image.bytes.len())),
+        )
+        .fold(closing.len(), usize::saturating_add);
+    if total > cap {
+        return Err(EditBodyError::TooLarge { cap });
+    }
+
+    let mut bytes = Vec::with_capacity(total);
+    for (head, (_, value)) in field_heads.iter().zip(fields) {
+        bytes.extend_from_slice(head.as_bytes());
+        bytes.extend_from_slice(value.as_bytes());
+        bytes.extend_from_slice(b"\r\n");
+    }
+    for (head, image) in image_heads.iter().zip(images) {
+        bytes.extend_from_slice(head.as_bytes());
+        bytes.extend_from_slice(&image.bytes);
+        bytes.extend_from_slice(b"\r\n");
+    }
+    bytes.extend_from_slice(closing.as_bytes());
+    Ok(EditBody {
+        content_type: format!("multipart/form-data; boundary={boundary}"),
+        bytes,
+    })
+}
+
 /// A decoded generated image, carrying the label of the HTTP stream it arrived on.
 #[derive(Debug)]
 pub struct GeneratedImage {
@@ -652,5 +773,79 @@ mod tests {
         exact.resize(cap, b' ');
         let image = serve(exact).expect("a body ending at the cap is read");
         assert_eq!(image.byte_count, 3);
+    }
+
+    fn sample(name: &str, bytes: &[u8]) -> ReferenceImage {
+        ReferenceImage {
+            file_name: name.to_string(),
+            media: "image/png",
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    /// IMAGEGEN-12. The body is multipart with the fields first and one `image[]` part per file,
+    /// closed by the boundary the header names. Rejects: a body whose boundary differs from the
+    /// header's, a file part under another field name, and a missing closing line.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn edit_body_carries_fields_and_each_file_under_the_boundary_its_header_names() {
+        let body = edit_body(
+            &[("model", "gpt-image-1"), ("prompt", "make it blue")],
+            &[sample("a.png", b"AAAA"), sample("b.png", b"BBBB")],
+            1024,
+        )
+        .expect("within the cap");
+        let boundary = body
+            .content_type
+            .strip_prefix("multipart/form-data; boundary=")
+            .expect("boundary");
+        let text = String::from_utf8(body.bytes).expect("text");
+        assert!(text.ends_with(&format!("--{boundary}--\r\n")), "{text}");
+        assert_eq!(
+            text.matches(&format!("--{boundary}\r\n")).count(),
+            4,
+            "{text}"
+        );
+        assert!(text.contains("name=\"model\"\r\n\r\ngpt-image-1\r\n"));
+        assert!(text.contains(
+            "name=\"image[]\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nAAAA\r\n"
+        ));
+        assert!(text.contains("filename=\"b.png\""));
+    }
+
+    /// IMAGEGEN-12. A body over the cap is refused and one exactly at it is built, counting the
+    /// part headers and the closing line. Rejects: a cap that counts only the file bytes, and an
+    /// off-by-one at the limit.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn edit_body_is_refused_over_its_cap_and_built_at_it() {
+        let images = [sample("a.png", &[7u8; 100])];
+        let built = edit_body(&[("model", "m")], &images, usize::MAX).expect("uncapped");
+        let exact = built.bytes.len();
+        assert!(edit_body(&[("model", "m")], &images, exact).is_ok());
+        assert_eq!(
+            edit_body(&[("model", "m")], &images, exact - 1).err(),
+            Some(EditBodyError::TooLarge { cap: exact - 1 })
+        );
+        // The file bytes alone fit in a cap that the whole body does not.
+        assert!(edit_body(&[("model", "m")], &images, 100).is_err());
+    }
+
+    /// IMAGEGEN-12. A file name cannot end its `filename` parameter early or start a header, and two
+    /// bodies do not share a boundary. Rejects: a name carrying a quote or a line break written into
+    /// the head as given, and a fixed boundary.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn edit_body_quotes_a_file_name_and_picks_a_fresh_boundary() {
+        let hostile = sample("a\".png\r\nX-Injected: 1", b"A");
+        let one = edit_body(&[], std::slice::from_ref(&hostile), 1024).expect("built");
+        let text = String::from_utf8(one.bytes.clone()).expect("text");
+        assert!(!text.contains("\r\nX-Injected"), "{text}");
+        assert!(
+            text.contains("filename=\"a_.png__X-Injected: 1\""),
+            "{text}"
+        );
+        let two = edit_body(&[], std::slice::from_ref(&hostile), 1024).expect("built");
+        assert_ne!(one.content_type, two.content_type);
     }
 }
