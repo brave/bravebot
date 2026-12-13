@@ -2179,6 +2179,8 @@ mod input_vi;
 mod instructions;
 mod interrupt;
 mod jump;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod keyboard_query;
 mod loops_and_goals;
 mod mentioned_sessions;
 mod menu;
