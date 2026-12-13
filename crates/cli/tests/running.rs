@@ -25942,7 +25942,10 @@ fn the_zsh_hook_run_in_a_real_zsh_skips_a_question_and_keeps_the_record_private(
     let scratch = Scratch::new("cli-running-shell-init-zsh");
     let Some(output) = a_shell_session(
         "zsh",
-        &["-f", "-i"],
+        // An interactive zsh with no terminal on stdin or stdout opens its controlling terminal where
+        // it has one. `+m` keeps it from taking that terminal's foreground and `+Z` from reading its
+        // line editor there, so a run from a terminal does not wait on the keyboard.
+        &["-f", "-i", "+m", "+Z"],
         &scratch,
         "",
         &[
