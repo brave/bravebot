@@ -2,7 +2,7 @@
 
 use crate::git::config::parse_config;
 use crate::servers::repository_holding;
-use bravebot_core::spelling::is_network_path;
+use bravebot_filetype::network_path::is_network_path;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 

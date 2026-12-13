@@ -551,6 +551,9 @@ mod tests {
         let name = format!("bravebot-workspace-own-share-{}", std::process::id());
         let parents = [
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-scratch"),
+            // The name carries the process id and is made with `create_dir`, which refuses a name
+            // that exists, so a directory this run did not create is never reused.
+            // nosemgrep: rust.lang.security.temp-dir.temp-dir
             std::env::temp_dir(),
         ];
         let mut created = None;

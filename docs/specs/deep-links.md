@@ -88,7 +88,7 @@ for them. A session the person then opens with `/resume` reads the setting as an
 [TRUST-18](trust-map.md#TRUST-18) defines as one, which covers a share (`\\host\share`), the verbatim
 form of one (`\\?\UNC\host\share`), a device path (`\\.\pipe\x`) and the native `\??\` forms, is refused
 with the link ([LINK-1](#LINK-1)), before a path is made of it and before any file-system call, so the
-refusal does not repeat it. It is told from the text by `bravebot_core::spelling::is_network_path`,
+refusal does not repeat it. It is told from the text by `bravebot_filetype::network_path::is_network_path`,
 the same on every host, because on Windows `is_dir` and `canonicalize` of a share connect to the host it
 names, and `Path` knows those prefixes only where it is compiled for Windows. The verbatim form of a
 drive (`\\?\C:\work`) is a directory on this machine and is not refused for that. `//host/share` is

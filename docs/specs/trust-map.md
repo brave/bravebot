@@ -2008,7 +2008,7 @@ device path have no such spelling, and every door that opens a directory by name
 would be read as a path inside the project.
 
 A name that is a network path is refused from its text before it is resolved. It is one in either of two
-cases, and `bravebot_core::spelling::is_network_path` tells them, the same on every host. The first is a
+cases, and `bravebot_filetype::network_path::is_network_path` tells them, the same on every host. The first is a
 name that starts with two separators, `\` or `/` in any mix, which covers a share (`\\host\share`), the
 verbatim form of one (`\\?\UNC\host\share`) and a device path (`\\.\pipe\x`), except the verbatim form of
 a drive (`\\?\C:\work`), which is a directory on this machine. The second is the native form `\??\`
@@ -2166,8 +2166,6 @@ run whose output lands there is labelled by the answer about the project.
 `verified-by: bravebot_tui::app::tests::permissions::add_dir_and_cd_refuse_a_network_path_before_resolving_it`
 `verified-by: bravebot_ui_bridge::bridge::session_new_refuses_a_network_path_before_resolving_it`
 `verified-by: bravebot_cli::main::a_network_path_named_by_add_dir_stops_the_run_before_it_is_resolved`
-`verified-by: bravebot_core::spelling::a_name_starting_with_two_separators_is_a_network_path`
-`verified-by: bravebot_core::spelling::a_name_on_this_machine_is_not_a_network_path`
 `verified-by: bravebot_agent::workspace::a_directory_on_a_drive_letter_is_opened_under_a_key_spelled_from_slash`
 `verified-by: bravebot_core::policy::an_operand_in_another_unicode_form_of_the_root_is_also_named_relative_to_the_project`
 `verified-by: bravebot_core::policy::a_line_reading_a_distrusted_file_spelled_in_another_unicode_form_of_the_root_is_untrusted`

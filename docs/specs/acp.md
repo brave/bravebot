@@ -224,7 +224,7 @@ parameters and decides nothing of its own.
 That refusal is outside the Verus setup, as the rest of `bravebot-ui-bridge` is. The property it
 holds is that no entry classified as a network or device name, this machine's own share included,
 reaches session creation or directory resolution; the classifier's contract
-(`spelling::is_network_path`) does not verify that ordering, and the test below pins it.
+(`network_path::is_network_path`) does not verify that ordering, and the test below pins it.
 
 A `cwd` that starts with two separators, each `\` or `/`, is a network path on Windows
 ([DROP-10](dropping.md#DROP-10)), and asking the file system whether it is a directory connects to

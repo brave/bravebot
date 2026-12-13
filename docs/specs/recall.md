@@ -73,8 +73,8 @@ The first time the workspace is trusted, what was kept under its path moves to t
 `verified-by: bravebot_agent::recall::project::a_linked_worktree_is_named_by_its_repositorys_origin`
 `verified-by: bravebot_agent::recall::project::a_gitdir_that_is_a_network_path_is_not_followed`
 `verified-by: bravebot_agent::recall::project::a_commondir_that_is_a_network_path_is_not_followed`
-`verified-by: bravebot_core::spelling::a_name_starting_with_two_separators_is_a_network_path`
-`verified-by: bravebot_core::spelling::a_name_on_this_machine_is_not_a_network_path`
+`verified-by: bravebot_filetype::network_path::a_name_starting_with_two_separators_is_a_network_path`
+`verified-by: bravebot_filetype::network_path::a_name_on_this_machine_is_not_a_network_path`
 `verified-by: bravebot_agent::recall::project::a_directory_outside_a_repository_is_named_by_its_path`
 `verified-by: bravebot_agent::recall::project::the_directory_name_is_sixteen_hex_of_the_ids_hash`
 `verified-by: bravebot_agent::turn::a_turn_with_only_home_rules_makes_no_projects_directory`

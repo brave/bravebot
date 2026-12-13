@@ -77,7 +77,7 @@ in: crates/core/src/counts.rs::saturating_token_sum
 was: if a > u64::MAX - b {
 now: if a >= u64::MAX - b {
 
-survivor: A name of exactly four characters has no room for a drive after its fourth, so names_a_drive_at answers false and the verbatim form is not read either way.
-in: crates/core/src/spelling.rs::is_network_path_of
-was: let verbatim_drive = chars.len() >= 4
-now: let verbatim_drive = chars.len() > 4
+survivor: A name of exactly four bytes has no room for a drive after its fourth, so names_a_drive_from answers false and the verbatim form is not read either way.
+in: crates/sandbox-rules/src/network_text.rs::is_network_bytes
+was: let verbatim_drive = bytes.len() >= 4
+now: let verbatim_drive = bytes.len() > 4

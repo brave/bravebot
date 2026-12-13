@@ -5,7 +5,8 @@
 
 use super::{Workspace, WorkspaceError, destination, expand_home, locked, refuse_unkeyable};
 use crate::scratch::ScratchDirectory;
-use bravebot_core::spelling::{is_network_path, own_share_drive_path};
+use bravebot_core::spelling::own_share_drive_path;
+use bravebot_filetype::network_path::is_network_path;
 use bravebot_i18n::t;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;

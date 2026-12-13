@@ -5,8 +5,7 @@
 //! never looked at: they are carried to the box as a paste is, and the only decisions made here are
 //! about the link's own shape and about which directory the session may start in.
 
-use bravebot_core::spelling::is_network_path;
-use bravebot_filetype::network_path::is_network_path as path_is_network_path;
+use bravebot_filetype::network_path::is_network_path;
 use bravebot_i18n::t;
 use std::path::{Path, PathBuf};
 
@@ -184,7 +183,7 @@ fn place_with(
             note: None,
         };
     };
-    if !path_is_network_path(asked) && listed(asked) && is_dir(asked) {
+    if !is_network_path(asked) && listed(asked) && is_dir(asked) {
         return Placement {
             start_in: Some(asked.to_path_buf()),
             note: None,
