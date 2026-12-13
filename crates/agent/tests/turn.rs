@@ -123096,6 +123096,35 @@ fn no_trust_store_refuses_the_edit_of_the_spelling_opened_as_closed_to_editing()
     );
 }
 
+/// EDIT-9. A respelling found, an edit refused for an unrelated reason afterward: the refusal
+/// still says another spelling was opened, not only a result that reached the write.
+#[test]
+fn an_edit_refused_after_a_respelling_keeps_the_respelling_note() {
+    let scratch = Scratch::new("respell-edit-old-text-missing");
+    std::fs::write(scratch.path.join(format!("{NARROW}.txt")), "the old body").unwrap();
+    let typed = format!("{}.txt", NARROW.replace('\u{202f}', " "));
+    let arguments = json!({
+        "path": typed,
+        "old_text": "text that is not there",
+        "new_text": "new",
+    })
+    .to_string();
+
+    let (told, _) = edit_respelled(
+        &scratch,
+        &arguments,
+        Task::new("fix the typo"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(
+        told.contains("differs only in the kind of space"),
+        "the planner was not told another spelling was opened: {told}"
+    );
+    let written = std::fs::read_to_string(scratch.path.join(format!("{NARROW}.txt"))).unwrap();
+    assert_eq!(written, "the old body", "a failed edit changed the file");
+}
+
 /// One `list_files` call against `scratch`, run the same way [`read_respelled`] runs `read_file`
 /// (LIST-8). Returns the text the planner was sent and the trail.
 fn list_respelled<C: bravebot_agent::Confirmer + Send>(

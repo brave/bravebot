@@ -6479,8 +6479,12 @@ fn list_files<S: Sink>(
         respelled = Some(Respelled::Directory);
     }
     // Applied to every result from here on, so a failure after the directory was found under
-    // another spelling still says so (READ-11).
-    let priced = |produced: Produced| produced.respelling(respelled);
+    // another spelling still says so (READ-11): the field is set directly, since `respelling`
+    // leaves a failed result alone.
+    let priced = |mut produced: Produced| {
+        produced.respelled = respelled;
+        produced
+    };
 
     // A filter only narrows a confined, non-destructive read, so it is promotable on the
     // same terms as the directory itself.
@@ -8457,9 +8461,12 @@ fn edit_file<S: Sink, C: Confirmer>(
         respelled = Some(Respelled::File);
     }
     // Applied to every result from here on, so a failure after the file was found under another
-    // spelling still says so (READ-11): the planner is told it, exactly as a stop during
-    // `read_file`'s vouch check is.
-    let priced = |produced: Produced| produced.respelling(respelled);
+    // spelling still says so (READ-11): the field is set directly, exactly as `read_file`'s stop
+    // during its vouch check sets it, since `respelling` leaves a failed result alone.
+    let priced = |mut produced: Produced| {
+        produced.respelled = respelled;
+        produced
+    };
     let (proposed, destination, shown_path, proposed_path) =
         (found.path, found.destination, found.shown, found.released);
     let cell_request = match cell_request(arguments) {
@@ -17403,8 +17410,12 @@ fn search<S: Sink>(
         respelled = Some(Respelled::Directory);
     }
     // Applied to every result from here on, so a failure after the directory was found under
-    // another spelling still says so (READ-11).
-    let priced = |produced: Produced| produced.respelling(respelled);
+    // another spelling still says so (READ-11): the field is set directly, since `respelling`
+    // leaves a failed result alone.
+    let priced = |mut produced: Produced| {
+        produced.respelled = respelled;
+        produced
+    };
 
     let include = match argument(arguments, "include") {
         Some(proposed) => match policy.promote_confined_read("search", "include", &proposed) {
