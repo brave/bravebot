@@ -2874,8 +2874,8 @@ impl Compiler<'_, '_> {
 /// wrote, and from no byte of any file. The name is `python` followed by a version of 3.11 or later
 /// (`python3.12`, `python3.13t`, `python4`), with `.exe` and `.com` read as the sandbox reads them.
 /// A name that spells an earlier version is left alone, since those interpreters reject `-P` and the
-/// line would fail where it ran before. A name that spells no minor version (`python`, `python3`)
-/// is left alone as well: a link to an interpreter resolves to the versioned file, but a file with
+/// line would fail where it ran before. A name that spells no version, or Python 3 with no minor
+/// version (`python`, `python3`), is left alone as well: a link to an interpreter resolves to the versioned file, but a file with
 /// that name is the interpreter itself, a stub or a shim, and which version it runs is not in the
 /// name. A line whose first argument is already `-P` or `-I`, which implies it, is left as written.
 fn puts_python_off_the_working_directory(resolved: &Path, args: &[String]) -> bool {

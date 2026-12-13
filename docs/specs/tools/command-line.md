@@ -1619,7 +1619,8 @@ wrote, and from no byte of any file ([LABEL-4](../labels.md#LABEL-4)):
   `python3.12`.
 - A name that spells a version before 3.11 is left as written, since those interpreters reject
   `-P` and the line would fail where it ran before.
-- A name that spells no minor version (`python`, `python3`) is left as written. A file with that
+- A name that spells no version, or Python 3 with no minor version (`python`, `python3`), is left as
+  written. A file with that
   name is the interpreter itself, a stub or a shim (macOS's `/usr/bin/python3`, a pyenv or asdf
   shim, a virtual environment made with `--copies`), and which version it runs is not in the name,
   so `-P` could make a line that ran fail with `Unknown option: -P`. Such a line keeps Python's
