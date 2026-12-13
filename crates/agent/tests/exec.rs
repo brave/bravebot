@@ -3665,6 +3665,14 @@ fn a_python_line_does_not_import_a_module_planted_in_its_directory() {
         eprintln!("skipped: python3 here is older than 3.11");
         return;
     }
+    let versioned = real
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("python3."));
+    if !versioned {
+        eprintln!("skipped: python3 here is a file with no version in its name");
+        return;
+    }
     let scratch = Scratch::new("python-planted-module");
     link(&scratch.path, "python3", &real);
     let planted = std::fs::write(

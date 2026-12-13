@@ -20286,6 +20286,67 @@ five
         assert!(!policy.plan_needs_approval(&a_plan()));
     }
 
+    /// A policy at `/work` that holds exactly these rules, for a test that asks what they decide.
+    fn ruled_by<'a>(
+        sink: &'a mut RecordingSink,
+        deny: &[&str],
+        ask: &[&str],
+        allow: &[&str],
+    ) -> Policy<'a, RecordingSink> {
+        open_policy(sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
+            .with_permissions(permissions(deny, ask, allow))
+    }
+
+    /// CMDLINE-18, PERM-6, PERM-7: a rule is matched against the words the line wrote, so an allow, an
+    /// ask or a deny rule written for `python3 x.py` still decides a plan whose step the compiler
+    /// hardened with `-P`. The wrong implementation matches the rules against the whole vector, so
+    /// the allow rule stops answering the prompt, a deny rule stops refusing and the pattern `-P`
+    /// is something a person's rule would have to name. Each of the three callers of `plan_words` is
+    /// read: `plan_needs_approval` (the allow rule), `before_plan_rules` (the deny rule) and
+    /// `a_rule_could_answer`.
+    #[test]
+    fn a_rule_written_for_the_line_still_decides_a_plan_the_compiler_hardened() {
+        let hardened = || {
+            let mut step = step_named("python3.12", &["-P", "x.py"]);
+            step.hardened = true;
+            plan_of(vec![step])
+        };
+
+        let mut sink = RecordingSink::new();
+        let mut allowing = ruled_by(&mut sink, &[], &[], &["Bash(python3.12 x.py)"]);
+        assert!(
+            !allowing.plan_needs_approval(&hardened()),
+            "an allow rule for the words the line wrote did not answer the hardened plan"
+        );
+        assert!(
+            !allowing.a_rule_could_answer(&hardened()),
+            "a line an allow rule already answers was offered advice about a rule"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut denying = ruled_by(&mut sink, &["Bash(python3.12 x.py)"], &[], &[]);
+        assert!(
+            denying.before_plan_rules(&hardened()).is_err(),
+            "a deny rule for the words the line wrote did not refuse the hardened plan"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut asking = ruled_by(&mut sink, &[], &["Bash(python3.12 x.py)"], &[]);
+        assert!(
+            asking.plan_needs_approval(&hardened()),
+            "an ask rule for the words the line wrote did not ask about the hardened plan"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut naming_the_option = ruled_by(&mut sink, &["Bash(python3.12 -P x.py)"], &[], &[]);
+        assert!(
+            naming_the_option.before_plan_rules(&hardened()).is_ok(),
+            "a rule that names the inserted option matched the words the line wrote"
+        );
+    }
+
     /// A register holding the address of the person's account.
     fn registering(values: &[&str]) -> crate::private_values::PrivateValues {
         crate::private_values::PrivateValues::new(values)

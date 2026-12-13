@@ -1611,13 +1611,19 @@ the person is asked again.
 The interpreter is identified from the name of the resolved file and the first argument the line
 wrote, and from no byte of any file ([LABEL-4](../labels.md#LABEL-4)):
 
-- The name is `python`, or `python` followed by a version made of digits and dots and an optional
-  `t` or `d` (`python3`, `python3.12`, `python3.13t`). `.exe` and `.com` are read as
+- The name is `python` followed by a version of 3.11 or later and an optional `t` or `d`
+  (`python3.12`, `python3.13t`, `python4`). `.exe` and `.com` are read as
   [SANDBOX-30](../sandboxing.md#SANDBOX-30) reads them. `pypy3`, `pythonw3`, `python3-config` and a
   name that merely contains `python` are not Python. A program started through a link is identified
-  by the file the link leads to, as every other table here reads one ([RUN-2](run.md#RUN-2)).
+  by the file the link leads to, so a virtual environment's `python` is hardened when it leads to a
+  `python3.12`.
 - A name that spells a version before 3.11 is left as written, since those interpreters reject
   `-P` and the line would fail where it ran before.
+- A name that spells no minor version (`python`, `python3`) is left as written. A file with that
+  name is the interpreter itself, a stub or a shim (macOS's `/usr/bin/python3`, a pyenv or asdf
+  shim, a virtual environment made with `--copies`), and which version it runs is not in the name,
+  so `-P` could make a line that ran fail with `Unknown option: -P`. Such a line keeps Python's
+  default module search path, which is recorded under Known costs.
 - A line whose first argument is `-P` or `-I`, which implies it, is left as written.
 
 The rules a person wrote ([permissions.md](../permissions.md)) are matched against the words the line
@@ -1653,6 +1659,7 @@ and installed packages may rely on.
 `verified-by: bravebot_agent::cmdline::the_rules_are_asked_about_the_words_the_line_wrote`
 `verified-by: bravebot_agent::cmdline::the_vector_that_is_shown_and_told_is_the_hardened_one`
 `verified-by: bravebot_core::command::a_hardened_step_hides_its_inserted_option_from_the_rules_and_not_from_its_key`
+`verified-by: bravebot_core::policy::a_rule_written_for_the_line_still_decides_a_plan_the_compiler_hardened`
 `verified-by: bravebot_agent::exec::a_python_line_does_not_import_a_module_planted_in_its_directory`
 
 ## Amendments to existing specs
@@ -1704,14 +1711,17 @@ nothing until you have opened that file.
 
 ## Known costs
 
-- **A Python started by another program keeps its module search path ([CMDLINE-18](#CMDLINE-18)).**
+- **A Python started by another program, or by a file with no version in its name, keeps its module
+  search path ([CMDLINE-18](#CMDLINE-18)).**
   The compiler identifies an interpreter by the file a step's program resolved to, so `env python3`,
   `sh -c 'python3 ...'`, `uv run`, `make` and a script whose shebang names Python run with Python's
-  default path, and a file beside the script or in the working directory can still be imported. Naming
-  the interpreter's file in the line, as `python3 script.py`, is hardened. Finding a Python inside
-  another program's arguments or a script's first line would read an argument's meaning or a file's
-  bytes, which the compiler does not do. No test pins the cost, since the behaviour it records is a
-  gap in what the compiler reads.
+  default path, and a file beside the script or in the working directory can still be imported. So
+  does a step whose resolved file is named `python` or `python3`, which is a stub, a shim or a copy
+  of an interpreter of any version; only a link to a `python3.N` file, which resolves to that name,
+  is hardened. Finding a Python inside another program's arguments or a script's first line, or
+  asking an interpreter for its version, would read an argument's meaning or a file's bytes or
+  start a program, which the compiler does not do. The pinned part is that an unversioned name is
+  left as written (`bravebot_agent::cmdline::only_a_python_that_takes_the_option_is_hardened`).
 - **A compiler is a thing that can be wrong.** It is smaller than a shell and it is the only reader
   of the line, so a bug is a wrong plan rather than a divergence between two interpreters, but a
   wrong plan is still shown to a person as if it were right. The mitigation is that the plan, not

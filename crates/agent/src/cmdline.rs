@@ -2871,12 +2871,13 @@ impl Compiler<'_, '_> {
 /// in front of its arguments (CMDLINE-18).
 ///
 /// Decided from the name of the file the program resolved to and from the first argument the line
-/// wrote, and from no byte of any file. The name is `python` or `python` followed by a version
-/// (`python3`, `python3.12`, `python3.13t`), with `.exe` and `.com` read as the sandbox reads them.
-/// A name that spells a version before 3.11 is left alone, since those interpreters reject `-P`
-/// and the line would fail where it ran before. A name with no version, such as `python3`, is
-/// hardened. A line whose first argument is already `-P` or `-I`, which implies it, is left as
-/// written.
+/// wrote, and from no byte of any file. The name is `python` followed by a version of 3.11 or later
+/// (`python3.12`, `python3.13t`, `python4`), with `.exe` and `.com` read as the sandbox reads them.
+/// A name that spells an earlier version is left alone, since those interpreters reject `-P` and the
+/// line would fail where it ran before. A name that spells no minor version (`python`, `python3`)
+/// is left alone as well: a link to an interpreter resolves to the versioned file, but a file with
+/// that name is the interpreter itself, a stub or a shim, and which version it runs is not in the
+/// name. A line whose first argument is already `-P` or `-I`, which implies it, is left as written.
 fn puts_python_off_the_working_directory(resolved: &Path, args: &[String]) -> bool {
     let Some(name) = bravebot_sandbox::programs::program_name(resolved) else {
         return false;
@@ -2889,16 +2890,13 @@ fn puts_python_off_the_working_directory(resolved: &Path, args: &[String]) -> bo
         return false;
     }
     let mut parts = version.split('.');
-    let major = parts.next().filter(|part| !part.is_empty());
-    let minor = parts.next();
-    let supported = match (major, minor) {
-        (None, _) => true,
-        (Some(major), minor) => match (major.parse::<u32>(), minor.map(str::parse::<u32>)) {
-            (Ok(major), _) if major > 3 => true,
-            (Ok(3), None) => true,
-            (Ok(3), Some(Ok(minor))) => minor >= 11,
-            _ => false,
-        },
+    let supported = match (
+        parts.next().map(str::parse::<u32>),
+        parts.next().map(str::parse::<u32>),
+    ) {
+        (Some(Ok(major)), _) if major > 3 => true,
+        (Some(Ok(3)), Some(Ok(minor))) => minor >= 11,
+        _ => false,
     };
     supported && !matches!(args.first().map(String::as_str), Some("-P" | "-I"))
 }
@@ -5125,8 +5123,8 @@ mod tests {
     #[test]
     fn a_python_step_starts_with_the_safe_path_option() {
         let tree = Tree::new("python-safe-path");
-        tree.executable("python3");
-        let plan = compiled("./python3 -c 'import base64'", &tree.root);
+        tree.executable("python3.12");
+        let plan = compiled("./python3.12 -c 'import base64'", &tree.root);
         let step = plan.steps.steps()[0];
         assert_eq!(step.args, ["-P", "-c", "import base64"]);
         assert!(step.hardened);
@@ -5140,8 +5138,8 @@ mod tests {
     fn only_a_python_that_takes_the_option_is_hardened() {
         let tree = Tree::new("python-names");
         for (name, hardened) in [
-            ("python", true),
-            ("python3", true),
+            ("python", false),
+            ("python3", false),
             ("python3.11", true),
             ("python3.12", true),
             ("python3.13t", true),
@@ -5177,13 +5175,13 @@ mod tests {
     #[test]
     fn a_python_line_that_already_isolates_its_path_is_not_changed() {
         let tree = Tree::new("python-already");
-        tree.executable("python3");
+        tree.executable("python3.12");
         for (line, args, hardened) in [
-            ("./python3 -P x.py", vec!["-P", "x.py"], false),
-            ("./python3 -I x.py", vec!["-I", "x.py"], false),
-            ("./python3 -B x.py", vec!["-P", "-B", "x.py"], true),
-            ("./python3 x.py -P", vec!["-P", "x.py", "-P"], true),
-            ("./python3", vec!["-P"], true),
+            ("./python3.12 -P x.py", vec!["-P", "x.py"], false),
+            ("./python3.12 -I x.py", vec!["-I", "x.py"], false),
+            ("./python3.12 -B x.py", vec!["-P", "-B", "x.py"], true),
+            ("./python3.12 x.py -P", vec!["-P", "x.py", "-P"], true),
+            ("./python3.12", vec!["-P"], true),
         ] {
             let plan = compiled(line, &tree.root);
             let step = plan.steps.steps()[0];
@@ -5223,8 +5221,8 @@ mod tests {
     #[test]
     fn the_marks_of_a_hardened_step_stay_with_their_arguments() {
         let tree = Tree::new("python-marks");
-        tree.executable("python3").file("a.py");
-        let plan = compiled("./python3 *.py x", &tree.root);
+        tree.executable("python3.12").file("a.py");
+        let plan = compiled("./python3.12 *.py x", &tree.root);
         let step = plan.steps.steps()[0];
         assert_eq!(step.args, ["-P", "a.py", "x"]);
         assert_eq!(step.matched, [false, true, false]);
@@ -5239,14 +5237,22 @@ mod tests {
     #[test]
     fn the_rules_are_asked_about_the_words_the_line_wrote() {
         let tree = Tree::new("python-rules");
-        tree.executable("python3");
+        tree.executable("python3.12");
         let mut asked = Vec::new();
-        let compiled = compile("./python3 x.py", &tree.root, None, &mut |program, args| {
-            asked.push((program.to_string(), args.to_vec()));
-            Ok(())
-        });
+        let compiled = compile(
+            "./python3.12 x.py",
+            &tree.root,
+            None,
+            &mut |program, args| {
+                asked.push((program.to_string(), args.to_vec()));
+                Ok(())
+            },
+        );
         assert!(compiled.is_ok(), "the line did not compile");
-        assert_eq!(asked, [("./python3".to_string(), vec!["x.py".to_string()])]);
+        assert_eq!(
+            asked,
+            [("./python3.12".to_string(), vec!["x.py".to_string()])]
+        );
     }
 
     /// CMDLINE-18, RUN-2: the argument vector that is shown, told and run is the hardened one, so a
@@ -5255,8 +5261,8 @@ mod tests {
     #[test]
     fn the_vector_that_is_shown_and_told_is_the_hardened_one() {
         let tree = Tree::new("python-shown");
-        tree.executable("python3");
-        let plan = compiled("./python3 -c pass", &tree.root);
+        tree.executable("python3.12");
+        let plan = compiled("./python3.12 -c pass", &tree.root);
         let binary = plan.steps.steps()[0].binary();
         assert_eq!(plan.display(), format!("{binary} -P -c pass"));
         assert_eq!(
