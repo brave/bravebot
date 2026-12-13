@@ -679,8 +679,8 @@ one written before the file-wait figure existed reads that figure as zero.
 `file_wait_ms` is further split by tool, into the four a reader needs apart to tell a session
 stuck behind a slow `run` line from one re-reading a large tree with `search`: `read_file`,
 `search`, `run` and `write_file`. A capture made during a turn's own call to one of the four is
-named for it, for exactly the span that call's own figure already counts; this breakdown does not
-change `file_wait_ms` itself and is never derived from it. `search` names a read taken ahead of
+named for it, for exactly the span that call's own figure already counts; `file_wait_ms` is never
+derived from or capped by this breakdown. `search` names a read taken ahead of
 the round it answers the same way it would be named inside its own call, and `list_files`, which
 shares a read-ahead batch with `search`, is named too though it is not one of the four, so a
 batch that mixes the two still tells them apart rather than crediting a listing's wait to a
