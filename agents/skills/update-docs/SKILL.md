@@ -113,7 +113,7 @@ A run that changed files ends by opening a pull request, without being asked. Do
 2. Copy the changed files into the worktree, including `docs/docs-updated-to-sha` and `docs/docs-deferred`. Leave out files the run did not write, such as `docs/maintenance-reviewed`.
 3. Commit in the worktree with the person's own git configuration, following [commits.md](../../../docs/development/commits.md). The commit title is `docs: bring the site up to the specs through #<number>`.
 4. Push the branch to `origin` with `git push -u origin <branch>`. Never push to `upstream`.
-5. Open the pull request with `gh pr create --repo brave/bravebot --base main --title <title> --body-file <file>` from the worktree, so `gh` takes the head from the branch's remote. The body lists the pages changed, the commits deferred with their reasons, and that `make -C docs/website check` passed. It does not describe how the run went.
+5. Open the pull request with `gh pr create --repo brave/bravebot --base main --title <title> --body-file <file>` from the worktree, so `gh` takes the head from the branch's remote. The body lists the pages changed, the commits deferred with their reasons, and that `make -C docs/website check` passed. It does not describe how the run went. Then run `gh pr view <number> --repo brave/bravebot` with the number `gh` printed, so the session takes the pull request as its link ([commits.md](../../../docs/development/commits.md#opening-the-pull-request)).
 
 A change to this skill is a separate pull request from its own worktree, never part of a documentation pull request.
 
@@ -142,4 +142,4 @@ Stop and report what is left when:
 - 120 minutes have passed since the last push and the verdict is still pending, whether no account has reviewed the head or only some reviewers have answered it, in which case report that the review is still pending at that head and name each reviewer that has not answered;
 - the pull request was merged or closed.
 
-A failing check that does not touch the diff and also fails on the base is not this pull request's to fix: report it and leave it.
+A failing check that is not related to the diff is a defect of the base, not this pull request's to fix: follow pr-fix step 3 for it (cite an open issue or pull request, or file an issue and fix it in a new pull request from `upstream/main`, and re-run its job once on this pull request).

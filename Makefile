@@ -64,6 +64,7 @@ help:
 	@echo "  make check-refused-locations Whether each judge of a path that refuses credential locations also refuses persistence locations"
 	@echo "  make check-lint-increase   Whether this branch adds sites of the clippy lints held to the base"
 	@echo "  make check-narration       Whether this branch's commits and lines narrate their writer's process [BASE=ref]"
+	@echo "  make check-stale-issue-marks  Whether a spec names a closed issue as the reason a case is missing; needs the network and a gh token, or TRACKER=<file> of the JSON gh issue list --json number,title,state prints"
 	@echo "  make check-docs            Build the documentation website under docs/website"
 	@echo "  make docs-changes          What has landed in the specs since the site was updated"
 	@echo "  make docs-updated-to-sha   The commit the documentation site is current as of"
@@ -568,13 +569,14 @@ check-fuzz: fuzz-prerequisites check-fuzz-lints
 # on a change Verus still verifies that verify/survivors.txt does not list.
 # verify/history.rs holds the fixes from the history that are not yet contracts in their crates,
 # each refused under the `before_<commit>` cfg that restores the code before the fix. Verus brings
-# its own toolchain, so `check` does not run this; the Verus job in ci.yml does.
+# its own toolchain, so `check` does not run this; the Verus job in ci.yml runs it on a version tag
+# and verus-nightly.yml runs it every day.
 VERUS_VERSION = 0.2026.11.02.8bf68ee
 # The Rust toolchain this release of Verus runs on, which `verus --version` reports and rustup has to
 # hold. Bumped with VERUS_VERSION, never on its own.
 VERUS_TOOLCHAIN = 1.99.1
 # The x86_64 Linux release CI installs, checked against this digest before it is unpacked, since the
-# job runs what it downloads on every pull request that reaches it.
+# job runs what it downloads on every tag and every night.
 VERUS_SHA256 = f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c
 VERUS_HOME = $(HOME)/.cache/bravebot-verus/$(VERUS_VERSION)
 VERUS ?= verus
@@ -600,8 +602,8 @@ check-verus: check-verus-contracts
 		echo "verus: verify/history.rs --cfg $$cfg refused, as it must be"; \
 	done
 
-# The release and the toolchain it runs on, for the Verus job in ci.yml to read without writing
-# either twice.
+# The release and the toolchain it runs on, for the Verus job in ci.yml and verus-nightly.yml to read
+# without writing either twice.
 .PHONY: verus-version verus-toolchain
 verus-version:
 	@echo $(VERUS_VERSION)
@@ -987,6 +989,19 @@ locales:
 check-narration:
 	python3 contrib/check-narration.py --selftest
 	python3 contrib/check-narration.py $(if $(BASE),--base '$(BASE)')
+
+# Whether a spec under docs/specs/ names a closed issue as the reason a case is missing, such as a
+# PROMPT-11 cell or a Not built paragraph. Reading an issue's state needs the network and a token
+# `gh` already holds, which check-spec and check-security cannot use and so leave out
+# (docs/development/checks.md), so this is not part of either and not part of check-all: it runs
+# on its own schedule, in .github/workflows/stale-issue-marks.yml, which calls the script by path
+# rather than this target, so .github/CODEOWNERS owns it directly, the way it owns
+# contrib/measure-flakes.py and contrib/measure-mutants.py for their own scheduled workflows.
+# TRACKER=<file> reads that file's JSON instead of calling gh, for a run with no network.
+.PHONY: check-stale-issue-marks
+check-stale-issue-marks:
+	python3 contrib/check-stale-issue-marks.py --selftest
+	python3 contrib/check-stale-issue-marks.py $(if $(TRACKER),--tracker '$(TRACKER)')
 
 # Whether every catalog matches contrib/untranslated-messages.txt, which records the messages each
 # translation is knowingly missing. A gap is allowed and silence about one is not: falling back to

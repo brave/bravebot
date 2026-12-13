@@ -508,6 +508,103 @@ mod tests {
         assert_eq!(waits.charged, Duration::from_millis(70));
     }
 
+    /// The first join after a wait covers the whole wait, so its window must start where the wait
+    /// began. The next join with no wait of its own starts at itself, or it would charge the same
+    /// stretch again.
+    #[test]
+    fn a_join_takes_the_start_of_the_wait_once_and_the_next_join_starts_at_itself() {
+        let mut waits = DelegateWait::default();
+        let before = Instant::now();
+        waits.begin_wait();
+        let after = Instant::now();
+        assert!(waits.wake_announced());
+        let first = waits.join_window_start();
+        assert!(
+            before <= first && first <= after,
+            "the first join starts at the wait"
+        );
+        assert!(!waits.wake_announced(), "the join took the start");
+
+        // A second wait's start is taken by the join that follows it, and the join after that
+        // starts at itself, which is no earlier than a reading taken before it.
+        let stale = Instant::now();
+        waits.window_from = Some(stale);
+        let marker = Instant::now();
+        assert_eq!(waits.join_window_start(), stale);
+        let second = waits.join_window_start();
+        assert!(
+            second >= marker,
+            "a join with no wait of its own starts at itself, not at the earlier wait"
+        );
+    }
+
+    /// Ending a wait after a join took its start must not save the same window a second time: a
+    /// request that ran in that window and is returned by a later join would be charged for it.
+    #[test]
+    fn ending_a_wait_after_a_join_took_it_saves_no_second_window() {
+        let base = Instant::now();
+        let stale = base - Duration::from_secs(10);
+        let mut waits = DelegateWait {
+            window_from: Some(stale),
+            ..DelegateWait::default()
+        };
+        assert_eq!(waits.join_window_start(), stale);
+        waits.end_wait();
+        assert!(!waits.wake_announced());
+        assert!(waits.waits.is_empty(), "the join's window is not saved");
+
+        // A request across the first ten seconds is outside the only window collected, which is
+        // the later one, so it adds nothing.
+        let added = waits.collected(
+            interval(base, 200, 210),
+            vec![Interval {
+                start: stale,
+                end: base,
+            }],
+            vec![],
+        );
+        assert_eq!(added.inference, Duration::ZERO);
+        assert_eq!(added.file_wait, Duration::ZERO);
+    }
+
+    /// A wait that ended with no delegate joined is kept as a window and its start is cleared, so
+    /// a request a later, disjoint join returns is charged for the part inside it, and is not
+    /// charged again when it is returned a second time.
+    #[test]
+    fn a_wait_closed_without_a_join_keeps_its_window_for_a_later_collection() {
+        let base = Instant::now();
+        let stale = base - Duration::from_secs(10);
+        let mut waits = DelegateWait {
+            window_from: Some(stale),
+            ..DelegateWait::default()
+        };
+        waits.end_wait();
+        assert!(
+            !waits.wake_announced(),
+            "closing the wait cleared its start"
+        );
+        assert_eq!(waits.waits.len(), 1);
+        assert_eq!(waits.waits[0].start, stale);
+
+        // The request ran 2 s to 5 s into the closed wait, which ended when `end_wait` read the
+        // clock, after `base`. The later join's own request runs 20 ms inside its own window.
+        let during_the_wait = Interval {
+            start: stale + Duration::from_secs(2),
+            end: stale + Duration::from_secs(5),
+        };
+        let later = waits.collected(
+            interval(base, 1_000, 1_050),
+            vec![during_the_wait, interval(base, 1_010, 1_030)],
+            vec![],
+        );
+        assert_eq!(later.inference, Duration::from_millis(3_020));
+        assert_eq!(later.file_wait, Duration::ZERO);
+
+        let again = waits.collected(interval(base, 2_000, 2_010), vec![during_the_wait], vec![]);
+        assert_eq!(again.inference, Duration::ZERO);
+        assert_eq!(waits.charged, Duration::from_millis(3_020));
+    }
+
     /// A file-authority wait is charged where no request covers it, and once however many delegates
     /// were blocked at the same time: 30 delegates blocked for the same 40 ms are 40 ms, not 1200.
     #[test]
@@ -731,6 +828,7 @@ mod tests {
             tokens: 9_000,
             output_tokens: 40,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 300,
                 written_tokens: 20,
                 stated: true,

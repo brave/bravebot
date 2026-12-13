@@ -56,6 +56,18 @@ static GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// `spawn` that waits on another thread which itself needs the gate would still hang, so `spawn`
 /// starts the program and nothing else. Start latency under it has not been measured.
 ///
+/// **The fork itself.** On macOS `fork` runs libSystem's atfork handlers in the child, and the
+/// notification library's handler (`_notify_fork_child`) reads state that is made once, on the
+/// first use of any of its functions. A child forked while another thread of this process is inside
+/// that first use finds the once-initialiser half done and aborts with "os_once_t is corrupt", so
+/// the program ends with signal 9 before it reaches `exec`. The standard library forks here, not
+/// `posix_spawn`s, because every stage sets `pre_exec` ([`leading_a_session`]). The gate keeps
+/// starts apart from each other and not from that other thread, so a start first completes the
+/// initialiser itself, under the gate and just before the fork: a call into the library waits for an
+/// initialisation another thread has under way, and once it has returned the state is made for
+/// every later fork. Only the notification library's once-state is settled. Another libSystem
+/// handler with a once-initialiser of its own is not.
+///
 /// **When to reduce it.** If measured latency shows contention, take it only on macOS, create
 /// channels before any worker thread exists, or start programs through a helper that holds none of
 /// the host's descriptors, in that order. Letting starts overlap each other is not on the list:
@@ -64,7 +76,48 @@ static GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub fn starting_a_program<T>(spawn: impl FnOnce() -> T) -> T {
     let _inside = Inside::enter();
     let _held = waiting(|| GATE.lock().unwrap_or_else(|p| p.into_inner()));
+    settle_libsystem();
     spawn()
+}
+
+/// Completes the first-use initialisation of libSystem's notification state, which a forked child
+/// reads in its atfork handler. Called under the gate, immediately before `spawn`; see the fork
+/// paragraph of [`starting_a_program`].
+///
+/// `notify_is_valid_token` is the call that does the least: it makes no request of the notification
+/// daemon and only looks a number up in a table, after the once-initialiser every entry point of
+/// the library goes through. A token that was never registered is a lookup that finds nothing.
+fn settle_libsystem() {
+    #[cfg(test)]
+    SETTLEMENTS.with(|made| {
+        let gate_held = matches!(GATE.try_lock(), Err(std::sync::TryLockError::WouldBlock));
+        made.borrow_mut().push(gate_held);
+    });
+
+    #[cfg(target_os = "macos")]
+    notify_once_state();
+}
+
+/// Calls `notify_is_valid_token` with a token that was never registered.
+#[cfg(target_os = "macos")]
+#[allow(
+    unsafe_code,
+    reason = "declares and calls a libSystem function that takes and returns plain values and touches no memory of this process"
+)]
+fn notify_once_state() {
+    // `bool notify_is_valid_token(int)` as libSystem declares it. It reads no memory of the caller's
+    // and has no precondition, so any integer is sound to pass.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe extern "C" {
+        safe fn notify_is_valid_token(token: i32) -> bool;
+    }
+    let _ = notify_is_valid_token(-1);
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// One entry for each [`settle_libsystem`] this thread has made: whether the gate was held.
+    static SETTLEMENTS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Runs `create`, which makes a descriptor pair a process could inherit, under the same gate as a
@@ -647,6 +700,35 @@ mod tests {
         let mut text = String::new();
         pipe.read_to_string(&mut text).expect("a readable pipe");
         text
+    }
+
+    /// A start completes libSystem's first-use initialisation once, with the gate held and before
+    /// the program is forked. On macOS a fork taken while another thread is inside that
+    /// initialisation ends the program with signal 9. The initialisation is macOS's, so what is
+    /// observable on every host is when `settle_libsystem` runs, not whether the macOS call inside
+    /// it is made. The regressions this rejects are a start that skips `settle_libsystem`, one that
+    /// runs it after the fork, one that runs it before taking the gate, which leaves a window for
+    /// another start to begin, and one that runs it twice. It does not reject removing the
+    /// `notify_is_valid_token` call from `settle_libsystem`.
+    #[test]
+    fn a_start_settles_libsystem_once_with_the_gate_held_before_the_fork() {
+        SETTLEMENTS.with(|made| made.borrow_mut().clear());
+        let before_the_fork = starting_a_program(|| SETTLEMENTS.with(|made| made.borrow().clone()));
+        assert_eq!(
+            before_the_fork,
+            vec![true],
+            "one settlement, made with the gate held, by the time the fork runs"
+        );
+    }
+
+    /// Each start settles libsystem for itself. A settlement remembered in a once-only flag would
+    /// let a second start skip it while another thread is inside the initialisation.
+    #[test]
+    fn each_start_settles_libsystem_for_itself() {
+        SETTLEMENTS.with(|made| made.borrow_mut().clear());
+        let first = starting_a_program(|| SETTLEMENTS.with(|made| made.borrow().len()));
+        let second = starting_a_program(|| SETTLEMENTS.with(|made| made.borrow().len()));
+        assert_eq!((first, second), (1, 2));
     }
 
     /// A confined start waits while a control channel is being created, so the program cannot hold

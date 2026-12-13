@@ -208,6 +208,7 @@ fn record_of(project: &Path, found: &Found) -> Record {
             retrieval_cut: 0,
             left_out: 0,
             pinned: Vec::new(),
+            board: Vec::new(),
         },
         // Where one turn ended and the next began is not something these files say (SESSION-25).
         history: None,
@@ -315,9 +316,17 @@ fn parse(reader: impl BufRead, project: &Path, stem: &str) -> Option<Found> {
 }
 
 /// Whether a session's recorded directory is the workspace asked about.
+///
+/// The recorded directory is text another program wrote. On Windows `canonicalize` of a network
+/// path connects to its host, so one is not resolved: it matches only where it is the workspace's
+/// own text.
 fn same_place(cwd: &str, project: &Path) -> bool {
-    let cwd = Path::new(cwd);
-    cwd == project || cwd.canonicalize().is_ok_and(|resolved| resolved == project)
+    let recorded = Path::new(cwd);
+    recorded == project
+        || (!bravebot_sandbox::rules::is_network_path(cwd)
+            && recorded
+                .canonicalize()
+                .is_ok_and(|resolved| resolved == project))
 }
 
 /// What the person typed, where an entry is that.
@@ -599,6 +608,29 @@ mod tests {
             parsed(&without, project).is_none(),
             "a session with no cwd was imported"
         );
+    }
+
+    /// Rejects a `same_place` that canonicalizes a recorded network path, which on Windows
+    /// connects to its host. Linux resolves `//dir/../name` to the workspace when it is
+    /// canonicalized, and `Path` equality does not see it as the workspace, so a transcript that
+    /// records it is imported only by an implementation that resolves the text.
+    #[test]
+    fn a_session_recorded_in_a_network_path_is_skipped_without_resolving_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let project = dir.path().canonicalize()?;
+        let name = project.file_name().ok_or("no name")?.to_string_lossy();
+        let doubled = format!("/{}/../{name}", project.display());
+        assert!(doubled.starts_with("//"), "{doubled}");
+        assert_ne!(Path::new(&doubled), project);
+        assert_eq!(
+            Path::new(&doubled).canonicalize().ok(),
+            Some(project.clone())
+        );
+
+        assert!(parsed(&transcript(&doubled), &project).is_none());
+        assert!(parsed(&transcript(&project.display().to_string()), &project).is_some());
+        Ok(())
     }
 
     #[test]

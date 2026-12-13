@@ -1349,6 +1349,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 400,
                 written_tokens: 0,
                 stated: true,
@@ -1358,6 +1359,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 0,
                 stated: true,
@@ -1397,6 +1399,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 400,
                 written_tokens: 0,
                 stated: true,
@@ -1406,6 +1409,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 0,
                 stated: true,
@@ -1433,6 +1437,7 @@ mod tests {
             prompt_tokens: 10,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 4,
                 written_tokens: 0,
                 stated: true,
@@ -1442,6 +1447,7 @@ mod tests {
             prompt_tokens: 10,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 0,
                 stated: true,

@@ -38,6 +38,7 @@ impl Unsendable {
             WorkspaceError::NotUtf8 { .. } => Some(Self::NotUtf8),
             WorkspaceError::Escapes { .. }
             | WorkspaceError::Invalid { .. }
+            | WorkspaceError::NetworkPath { .. }
             | WorkspaceError::Io { .. } => Some(Self::NotAFile),
             WorkspaceError::Unreadable { .. } => Some(Self::Unreadable),
             _ => None,

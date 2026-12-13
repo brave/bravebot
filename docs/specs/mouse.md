@@ -894,7 +894,8 @@ the lines back into the box ([INPUT-18](terminal-input.md#INPUT-18)), and cleari
 
 A click on the panel's model, sandbox, effort, context, MCP server or language server row or on its Files
 section ([MOUSE-11](#MOUSE-11), [MOUSE-12](#MOUSE-12), [MOUSE-13](#MOUSE-13), [MOUSE-22](#MOUSE-22),
-[MOUSE-20](#MOUSE-20)) is carried out as Enter on the command it stands for would be, and leaves the
+[MOUSE-20](#MOUSE-20)), or on the row above the box that says the session is still active
+([WATCH-25](watching.md#WATCH-25)), which stands for `/status`, is carried out as Enter on the command it stands for would be, and leaves the
 box as it was. At the plain prompt that is what Enter does there. While a
 turn runs it is carried out at once where the table says the command runs mid-turn and no line
 waiting ahead of it could change what it acts on ([CMD-8](commands.md#CMD-8)): `/model`, `/sandbox` and
@@ -910,12 +911,21 @@ the line it queues is not remembered as one that was typed. While a
 picker is open the click is on the picker and asks for nothing, as it does over the scroller and a
 history search. The command stays the way to do it without a mouse.
 
+The still-active row is drawn only while no turn and no command is running, and it stands only while
+something is still going on ([WATCH-25](watching.md#WATCH-25)). Where a turn began after the frame
+that drew it, the click is carried out at once, since `/status` runs mid-turn ([CMD-8](commands.md#CMD-8)).
+Where a command the person typed began after that frame, the row is no target, so the click does
+nothing and queues nothing ([MOUSE-50](#MOUSE-50)).
+
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_a_panel_row_does_what_the_command_typed_does_at_rest`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_a_panel_row_does_what_the_command_typed_does_while_a_turn_runs`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_a_panel_row_queues_the_command_where_no_turn_is_running`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_a_panel_row_waits_for_the_command_that_is_running`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_a_panel_row_leaves_a_line_being_typed_in_the_box`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_a_panel_row_under_an_open_picker_asks_for_nothing`
+`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_still_active_row_does_what_status_typed_does_while_a_turn_runs`
+`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_still_active_row_while_a_command_runs_is_no_click_on_it`
+`verified-by: bravebot_tui::app::tests::hints::a_click_on_the_still_active_row_asks_for_the_status_list`
 
 <a id="MOUSE-30"></a>
 ### MOUSE-30: a click on the session's name puts the command that renames it in the box
@@ -1880,7 +1890,7 @@ back out of a delegate's view ([MOUSE-24](#MOUSE-24)), the marker that leads a r
 ([MOUSE-26](#MOUSE-26)), the word that copies a fenced block ([MOUSE-27](#MOUSE-27)), a prompt
 waiting behind a turn and the words that remove it ([MOUSE-28](#MOUSE-28)), the prompt drawn above the view
 ([MOUSE-54](#MOUSE-54)), the button at the bottom of the view ([MOUSE-55](#MOUSE-55)), the face on the opening screen ([MOUSE-56](#MOUSE-56)) and each hint on the row under the box, with the
-permission mode ([MOUSE-14](#MOUSE-14), [MOUSE-48](#MOUSE-48)), are in the record. The marker and the word are not
+permission mode ([MOUSE-14](#MOUSE-14), [MOUSE-48](#MOUSE-48)), are in the record. The row above the box that says the session is still active ([MOUSE-29](#MOUSE-29), [WATCH-25](watching.md#WATCH-25)) is in the record while it is drawn, and stands only while something is still going on. The marker and the word are not
 targets in a delegate's view, whose entries are the delegate's and not the session's, or in the files
 state.
 
@@ -1893,7 +1903,7 @@ last column is the state it is in whichever of those it was opened over.
 |---|---|---|---|---|---|---|---|
 | a row of the info panel, the mark of a finished task, the hide row | yes | yes | yes | no | no | no | no |
 | a file's row, the close control, a control of the edit bar and a pane the wheel scrolls, in the files state | yes | yes | yes | no | no | yes | no |
-| a hint under the box, the permission mode included | yes | yes | no | no | no | no | no |
+| a hint under the box, the permission mode included, the row that says the session is still active | yes | yes | no | no | no | no | no |
 | a place in the box's text, a prompt waiting behind a turn and the words that remove it | yes | yes | yes | no | no | no | no |
 | the track of the scrollbar, the button at the bottom of the view, a row of the list under the box | yes | yes | yes | no | no | yes | no |
 | a reply's marker, the word that copies a block, a call, a delegate's block, the prompt drawn above the view | yes | yes | yes | yes | no | no | no |

@@ -285,6 +285,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "model" => t!(doctor_settings_model_ignored, path = path),
         "advisorModel" => t!(doctor_settings_advisor_ignored, path = path),
         "imageModel" => t!(doctor_settings_image_model_ignored, path = path),
+        "imageGif" => t!(doctor_settings_image_gif_ignored, path = path),
         "fallbackModel" => t!(doctor_settings_fallback_ignored, path = path),
         "summaryModel" => t!(doctor_settings_summary_ignored, path = path),
         "planModel" => t!(doctor_settings_plan_ignored, path = path),
@@ -301,6 +302,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "retrieval" => t!(doctor_settings_retrieval_ignored, path = path),
         "language" => t!(doctor_settings_language_ignored, path = path),
         "retentionDays" => t!(doctor_settings_retention_ignored, path = path),
+        "tipOfTheDay" => t!(doctor_settings_tip_of_the_day_ignored, path = path),
         "privateValues" => t!(doctor_settings_private_values_ignored, path = path),
         "references" => t!(doctor_settings_references_ignored, path = path),
         "attribution" => t!(doctor_settings_attribution_ignored, path = path),
@@ -319,6 +321,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "tui.contextMenu" => t!(doctor_settings_tui_context_menu_ignored, path = path),
         "deferMcpToolsAbove" => t!(doctor_settings_defer_mcp_tools_ignored, path = path),
         "promptCacheTtl" => t!(doctor_settings_prompt_cache_ttl_ignored, path = path),
+        "swarm" => t!(doctor_settings_swarm_ignored, path = path),
         other if bravebot_config::Settings::narrow_only_keys().any(|key| key == other) => {
             t!(doctor_settings_narrowed_ignored, key = other, path = path)
         }

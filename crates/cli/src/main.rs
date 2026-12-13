@@ -22,6 +22,7 @@ mod invocation;
 mod json;
 mod lines;
 mod mcp;
+mod mcp_auth;
 mod model;
 mod one_shot;
 mod permissions_check;
@@ -107,6 +108,18 @@ struct Settled {
     carried: Option<String>,
     agent: Option<String>,
     links: bravebot_tui::app::Links,
+    prompts: SystemPrompts,
+}
+
+/// The settings a session that opens in the terminal is started with, passed together from `main`
+/// to `interactive`, which hands them to the interface. The session to open, the prompt to open it
+/// on and where it starts are separate arguments, since each belongs to one way of starting. A new
+/// setting is added here, where it is built, and where `interactive` unpacks it.
+struct Launch {
+    agent: Option<String>,
+    links: bravebot_tui::app::Links,
+    skip_permissions: bool,
+    asked_for_auto: bool,
     prompts: SystemPrompts,
 }
 
@@ -336,7 +349,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // The same for `--add-dir`, which is read here without taking it out of `args`, since the
     // invocation parses it again. Counted before the load below because the host list, the git
     // identities and the proxy are settled from it once and keep that answer.
-    crate::workspace::count_written_roots(&crate::workspace::add_dir_values(args), false);
+    crate::workspace::count_added_directories(&crate::workspace::add_dir_values(args));
     bravebot_config::settle_sandbox_filesystem(&sandbox_lists);
 
     // The host list a stage is held to and the key each owner's repositories are pushed with,
@@ -619,6 +632,14 @@ fn main() -> ExitCode {
     // Whether `--auto` was typed, for the sessions that open in the terminal. A one-shot run reads
     // `starts_in` itself, and the setting that opens a session in auto is read by the interface.
     let asked_for_auto = starts_in == Some(bravebot_agent::PermissionMode::Auto);
+    // The one-shot paths below take `agent` and `prompts` out of this one by one.
+    let launch = Launch {
+        agent,
+        links,
+        skip_permissions,
+        asked_for_auto,
+        prompts,
+    };
 
     match args.first().map(String::as_str) {
         Some("--version" | "-V") => {
@@ -632,43 +653,31 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         // With no arguments the interactive session is the natural default.
-        None => interactive(
-            bravebot_tui::app::Start::Fresh,
-            agent,
-            links,
-            skip_permissions,
-            asked_for_auto,
-            prompts,
-        ),
+        None => interactive(bravebot_tui::app::Start::Fresh, launch),
         // The same session, with a prompt from the command line sent as its first turn (CLI-31). A
         // flag of its own because `bravebot "<task>"` is the one-shot run scripts already call.
-        Some("-i" | "--interactive") => open_on(
-            &args[1..],
-            as_json,
-            agent,
-            links,
-            skip_permissions,
-            asked_for_auto,
-            prompts,
-        ),
+        Some("-i" | "--interactive") => open_on(&args[1..], as_json, launch),
         // What a `bravebot://open` link starts (LINK-1). Takes the link and nothing else, and none of
         // the flags that compose with other ways of starting: the line is written by the operating
         // system's registration, and a flag on it would be a way for a link to ask for more.
-        Some("--handle-uri") => open_link(&args[1..], as_json, agent, skip_permissions, prompts),
+        Some("--handle-uri") => open_link(
+            &args[1..],
+            as_json,
+            launch.agent,
+            skip_permissions,
+            launch.prompts,
+        ),
         // Picking up where a session left off, chosen from a list or named outright.
-        Some("--resume" | "-r" | "--continue" | "-c") if continues_with_a_task(&args) => {
-            run_task(&args, skip_permissions, starts_in, agent, prompts)
-        }
+        Some("--resume" | "-r" | "--continue" | "-c") if continues_with_a_task(&args) => run_task(
+            &args,
+            skip_permissions,
+            starts_in,
+            launch.agent,
+            launch.prompts,
+        ),
         Some("--resume" | "-r") => match args.get(1) {
-            Some(id) => resume_named(id, agent, links, skip_permissions, asked_for_auto, prompts),
-            None => interactive(
-                bravebot_tui::app::Start::Choose,
-                agent,
-                links,
-                skip_permissions,
-                asked_for_auto,
-                prompts,
-            ),
+            Some(id) => resume_named(id, launch),
+            None => interactive(bravebot_tui::app::Start::Choose, launch),
         },
         // The same list, opened for the sessions linked to one pull request. A missing value is
         // refused rather than read as a plain `--resume`, since a script whose variable expanded to
@@ -676,22 +685,16 @@ fn main() -> ExitCode {
         Some("--from-pr") => match args.get(1).map(|wanted| wanted.trim()) {
             Some(wanted) if !wanted.is_empty() && !wanted.starts_with('-') => interactive(
                 bravebot_tui::app::Start::ChooseFromPr(wanted.to_string()),
-                agent,
-                links,
-                skip_permissions,
-                asked_for_auto,
-                prompts,
+                launch,
             ),
             _ => fail(Ending::Argument, t!(cli_from_pr_needs_a_value)),
         },
         // The same, for the session somebody was in a moment ago, which is the one they mean
         // often enough that asking them to find its id is asking for nothing.
-        Some("--continue" | "-c") if !continues_with_a_task(&args) => {
-            continue_here(agent, links, skip_permissions, asked_for_auto, prompts)
-        }
+        Some("--continue" | "-c") if !continues_with_a_task(&args) => continue_here(launch),
         // Fork a session, creating a new session record that starts with the same transcript.
         Some("--fork" | "-f") => match args.get(1) {
-            Some(id) => fork_named(id, agent, links, skip_permissions, asked_for_auto, prompts),
+            Some(id) => fork_named(id, launch),
             // No result object here, and none is owed: reaching this arm means the arguments held
             // `--fork` and nothing after it, so the command line cannot also have carried `--json`.
             // `bravebot --fork --json` reads the flag as the session id and is refused by name in
@@ -703,14 +706,18 @@ fn main() -> ExitCode {
         // starting are the ones taken out above, and everything else on this list is another way of
         // starting.
         Some("--plain") => match args.len() {
-            1 => plain::session(skip_permissions, agent, prompts),
+            1 => plain::session(skip_permissions, launch.agent, launch.prompts),
             _ => refused_with_the_usage(as_json, t!(cli_plain_takes_nothing_else)),
         },
         // The task flags may lead: `bravebot -p "task"` and `bravebot --mode manifest "task"`
         // would otherwise be caught below as unknown options.
-        Some(flag) if TASK_FLAGS.contains(&flag) => {
-            run_task(&args, skip_permissions, starts_in, agent, prompts)
-        }
+        Some(flag) if TASK_FLAGS.contains(&flag) => run_task(
+            &args,
+            skip_permissions,
+            starts_in,
+            launch.agent,
+            launch.prompts,
+        ),
         Some("doctor") if args.get(1).map(String::as_str) == Some("--sandbox-check") => {
             match args.len() {
                 2 => sandbox_check::run(),
@@ -744,7 +751,7 @@ fn main() -> ExitCode {
                 Ending::Argument,
                 t!(bg_takes_nothing_else, flag = flag.as_str()),
             ),
-            None => background_start(&args[1..], skip_permissions, agent, &prompts),
+            None => background_start(&args[1..], skip_permissions, launch.agent, &launch.prompts),
         },
         Some("attach") => background::attach(&args[1..]),
         Some("reply") => background::reply(&args[1..]),
@@ -786,7 +793,13 @@ fn main() -> ExitCode {
             refused_with_the_usage(as_json, t!(cli_unknown_option, flag = flag))
         }
         // Anything else is treated as the task prompt.
-        Some(_) => run_task(&args, skip_permissions, starts_in, agent, prompts),
+        Some(_) => run_task(
+            &args,
+            skip_permissions,
+            starts_in,
+            launch.agent,
+            launch.prompts,
+        ),
     }
 }
 
@@ -795,15 +808,7 @@ fn main() -> ExitCode {
 /// Refused where stdin or stdout is not a terminal rather than run as a one-shot. Whoever wrote the
 /// line asked for a person to watch the task and be able to stop it, and a run with nobody watching
 /// is a different thing to do in their name, with `--dangerously-skip-permissions` most of all.
-fn open_on(
-    words: &[String],
-    as_json: bool,
-    agent: Option<String>,
-    links: bravebot_tui::app::Links,
-    skip_permissions: bool,
-    asked_for_auto: bool,
-    prompts: SystemPrompts,
-) -> ExitCode {
+fn open_on(words: &[String], as_json: bool, launch: Launch) -> ExitCode {
     let (prompt, named) = match prompt_to_open_on(words) {
         Ok(opening) => opening,
         Err(refused) => return stopped_before_the_turn(as_json, Ending::Argument, refused),
@@ -811,14 +816,7 @@ fn open_on(
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return fail(Ending::Argument, t!(cli_interactive_needs_a_terminal));
     }
-    interactive(
-        bravebot_tui::app::Start::Sending(prompt, named),
-        agent,
-        links,
-        skip_permissions,
-        asked_for_auto,
-        prompts,
-    )
+    interactive(bravebot_tui::app::Start::Sending(prompt, named), launch)
 }
 
 /// `--handle-uri <link>`: open a session on what a `bravebot://open` link asks, with its prompt put
@@ -872,11 +870,13 @@ fn open_link(
     keep_out_where_this_ran();
     interactive(
         bravebot_tui::app::Start::Prefilling(link.prompt.unwrap_or_default(), placement.note),
-        None,
-        bravebot_tui::app::Links::default(),
-        false,
-        false,
-        prompts,
+        Launch {
+            agent: None,
+            links: bravebot_tui::app::Links::default(),
+            skip_permissions: false,
+            asked_for_auto: false,
+            prompts,
+        },
     )
 }
 
@@ -1221,7 +1221,7 @@ fn prepare_the_run(
     // matched, because the model it asks for is the definition's where the definition names one.
     // A continued session may be recorded as having worked under one, which is not known until its
     // record is read.
-    crate::workspace::count_written_roots(&directories, false);
+    crate::workspace::count_added_directories(&directories);
     let settings = bravebot_config::Settings::load();
     // The `agent` setting stands in for `--agent` where there is none, except in a manifest run,
     // which no definition addresses (ADDRESS-13).
@@ -1791,12 +1791,18 @@ fn run_and_report(
         }
     }
     // A run `schedule run-now` or `trigger serve` started for a stored entry has nobody to ask, and
-    // stops at the first question (SCHEDULE-2).
+    // stops at the first question (SCHEDULE-2). Only a `--quiet` scheduled firing enables the
+    // driver's `[SILENT]` trusted-read check (SCHEDULE-9).
     let scheduled = schedule::firing();
     let triggered = trigger::firing();
     if scheduled.is_some() || triggered.is_some() {
         one_shot = one_shot.stopping_at_a_question(cancel.clone());
     }
+    let mut task = task.clone();
+    if schedule::quiet_firing(scheduled.as_deref()) {
+        task.check_quiet_marker = true;
+    }
+    let task = &task;
     // Screening off the task, so the answer the tools fill a verdict in under and the answer that
     // decides whether a verdict which objects can refuse are the one value resolved above.
     // The sandbox mode off the task as well, since bypassing answers the start of a language server
@@ -1981,6 +1987,7 @@ fn run_and_report(
                     )
                     .as_deref(),
                     reply: outcome.reply_for_display(),
+                    silent: ending == Ending::Done && outcome.silent,
                     model: &outcome.model,
                     agent: outcome.addressed.as_ref().map(|addressed| addressed.name()),
                     session: session.as_deref(),
@@ -2546,14 +2553,7 @@ fn piped_input(source: impl Read, is_tty: bool) -> Result<Option<String>, String
     Ok(Some(String::from_utf8_lossy(&buffer).into_owned()))
 }
 
-fn resume_named(
-    id: &str,
-    agent: Option<String>,
-    links: bravebot_tui::app::Links,
-    skip_permissions: bool,
-    asked_for_auto: bool,
-    prompts: SystemPrompts,
-) -> ExitCode {
+fn resume_named(id: &str, launch: Launch) -> ExitCode {
     let Ok(directory) = std::env::current_dir() else {
         return fail(Ending::Failed, t!(cli_directory_unknown));
     };
@@ -2585,26 +2585,12 @@ fn resume_named(
                 ),
             )
         }
-        Some(record) => interactive(
-            bravebot_tui::app::Start::Resuming(Box::new(record)),
-            agent,
-            links,
-            skip_permissions,
-            asked_for_auto,
-            prompts,
-        ),
+        Some(record) => interactive(bravebot_tui::app::Start::Resuming(Box::new(record)), launch),
         None => fail(Ending::Argument, t!(cli_no_such_session, id = id)),
     }
 }
 
-fn fork_named(
-    id: &str,
-    agent: Option<String>,
-    links: bravebot_tui::app::Links,
-    skip_permissions: bool,
-    asked_for_auto: bool,
-    prompts: SystemPrompts,
-) -> ExitCode {
+fn fork_named(id: &str, launch: Launch) -> ExitCode {
     let Ok(directory) = std::env::current_dir() else {
         return fail(Ending::Failed, t!(cli_directory_unknown));
     };
@@ -2617,14 +2603,9 @@ fn fork_named(
             refused
         }
         Some(_) => match bravebot_session::sessions::fork(&directory, id) {
-            Some(record) => interactive(
-                bravebot_tui::app::Start::Resuming(Box::new(record)),
-                agent,
-                links,
-                skip_permissions,
-                asked_for_auto,
-                prompts,
-            ),
+            Some(record) => {
+                interactive(bravebot_tui::app::Start::Resuming(Box::new(record)), launch)
+            }
             None => fail(Ending::Argument, t!(cli_no_such_session, id = id)),
         },
         None => fail(Ending::Argument, t!(cli_no_such_session, id = id)),
@@ -2636,39 +2617,26 @@ fn fork_named(
 /// Where there is none, this says so and fails. Starting a fresh session instead would answer a
 /// different question than the one asked, and it would answer it by throwing away the request:
 /// somebody who meant to carry on and got an empty transcript has lost the thing they asked for.
-fn continue_here(
-    agent: Option<String>,
-    links: bravebot_tui::app::Links,
-    skip_permissions: bool,
-    asked_for_auto: bool,
-    prompts: SystemPrompts,
-) -> ExitCode {
+fn continue_here(launch: Launch) -> ExitCode {
     let Ok(directory) = std::env::current_dir() else {
         return fail(Ending::Failed, t!(cli_directory_unknown));
     };
     match bravebot_session::sessions::most_recent(&directory) {
         // By the id, so this arrives at the interface the way a named resume does, down to a
         // record that went away between the list and the read.
-        Some(session) => resume_named(
-            &session.id,
-            agent,
-            links,
-            skip_permissions,
-            asked_for_auto,
-            prompts,
-        ),
+        Some(session) => resume_named(&session.id, launch),
         None => fail(Ending::Failed, t!(cli_nothing_to_continue)),
     }
 }
 
-fn interactive(
-    start: bravebot_tui::app::Start,
-    agent: Option<String>,
-    links: bravebot_tui::app::Links,
-    skip_permissions: bool,
-    asked_for_auto: bool,
-    prompts: SystemPrompts,
-) -> ExitCode {
+fn interactive(start: bravebot_tui::app::Start, launch: Launch) -> ExitCode {
+    let Launch {
+        agent,
+        links,
+        skip_permissions,
+        asked_for_auto,
+        prompts,
+    } = launch;
     if agent.is_some() {
         bravebot_tui::app::background_cannot_carry("--agent");
     }
@@ -6367,6 +6335,27 @@ mod tests {
             notices[0].contains("no delegate is given a checkout while it is open"),
             "{notices:?}"
         );
+    }
+
+    /// CLI-11, TRUST-18: `--add-dir` names a network path and the run stops with the name's kind
+    /// said, before the file system is asked about it. `//<path>` is an existing directory on a Unix
+    /// host, so a door that resolved the name first would open it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_network_path_named_by_add_dir_stops_the_run_before_it_is_resolved() {
+        let scratch = Scratch::new("add-dir-network");
+        let mut workspace = Workspace::new(scratch.directory("project")).expect("a workspace");
+        let beside = scratch
+            .directory("beside")
+            .canonicalize()
+            .expect("canonical");
+        let doubled = format!("/{}", beside.display());
+
+        for name in [doubled.as_str(), "//attacker-host/share/x"] {
+            let err = open_directories(&mut workspace, &[name.to_string()]).expect_err(name);
+            assert!(err.contains("network or device path"), "{name}: {err}");
+        }
+        assert!(workspace.added_directories().is_empty());
     }
 
     /// A script that asked to reach a directory and did not would otherwise fail somewhere further

@@ -3733,6 +3733,60 @@ mod tests {
         let _ = std::fs::remove_dir_all(&safe);
     }
 
+    /// SANDBOX-30, on the disk. The regression it rejects: a name of the opener's list that is
+    /// judged as a file, a program or the account's directory instead of as a directory, so a
+    /// directory that holds one a stage may write is kept and the program reads what the stage wrote
+    /// below it. The directory beside the row, which holds none, is the control for each name.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_name_is_removed_when_its_directory_holds_a_directory_a_stage_may_write() {
+        let root = crate::testutil::scratch_dir("opener-holds-row");
+        std::fs::remove_dir_all(&root).unwrap_or_default();
+        let row = root.join("holder").join("stage");
+        let beside = root.join("beside");
+        std::fs::create_dir_all(&row).unwrap();
+        std::fs::create_dir_all(&beside).unwrap();
+        let holder = root.join("holder").canonicalize().unwrap();
+        let beside = beside.canonicalize().unwrap();
+        let writable = vec![row.canonicalize().unwrap()];
+        let removed = |name: &str, value: &OsStr| {
+            opening_against(
+                &Resolved::found_earlier("/usr/bin/open").expect("an absolute path"),
+                &[],
+                [(OsString::from(name), value.to_os_string())],
+                &bravebot_sandbox::programs::Judge::given(&writable, &[]),
+            )
+            .get_envs()
+            .any(|(set, now)| set == OsStr::new(name) && now.is_none())
+        };
+
+        for name in [
+            "XDG_DATA_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "GVFS_MOUNTABLE_DIR",
+            "QT_QPA_PLATFORM_PLUGIN_PATH",
+            "SystemRoot",
+            "windir",
+            "ProgramFiles",
+            "ProgramW6432",
+            "ProgramFiles(x86)",
+        ] {
+            assert!(removed(name, holder.as_os_str()), "{name} holding a row");
+            assert!(!removed(name, beside.as_os_str()), "{name} beside the row");
+        }
+        let holding = std::env::join_paths([&beside, &holder]).unwrap();
+        for name in ["XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "PSModulePath"] {
+            assert!(removed(name, &holding), "{name}: an entry holding a row");
+            assert!(
+                !removed(name, beside.as_os_str()),
+                "{name}: a list beside the row"
+            );
+        }
+        std::fs::remove_dir_all(&root).unwrap_or_default();
+    }
+
     /// SANDBOX-30, on the disk. The regression it rejects: the paths the opener reads under `HOME`
     /// judged only by whether they lie inside a stage directory, so a session opened on
     /// `~/.config/mimeapps` or on `~/.local/share/applications/stage` leaves `HOME` set and `gio

@@ -442,6 +442,7 @@ fn the_cost_answer_carries_the_cache_miss_sentence_or_null() {
         prompt_tokens: 1000,
         completion_tokens: 0,
         cached: Cached {
+            written_1h_tokens: 0,
             read_tokens: read,
             written_tokens: 0,
             stated: true,

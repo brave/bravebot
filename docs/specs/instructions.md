@@ -252,7 +252,8 @@ all: they are a notice and no text. A pointer naming a file a `deny` rule covers
 the file it names is not read, and the person is told why ([PERM-7](permissions.md#PERM-7)).
 
 A token that spells a network path (`\\host\share\x.md`, `//host/share/x.md`, `\\?\UNC\host\share\x.md`,
-`\\.\pipe\x.md`, `\??\UNC\host\share\x.md`) is not a pointer target, on every host. The file system is
+`\\.\pipe\x.md`, `\??\UNC\host\share\x.md`) is not a pointer target, on every host, as
+[`is_network_path`](../../crates/filetype/src/network_path.rs) judges it. The file system is
 asked whether a target is a file before `workspace.read` runs, and Windows connects to the host of a
 network path to answer, so a repository's author could make opening it connect to a host of their
 choosing. The verbatim form of a drive (`\\?\C:\work\x.md`) names no host and is not refused here.

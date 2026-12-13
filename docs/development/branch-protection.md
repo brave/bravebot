@@ -23,6 +23,12 @@ context whose workflow does not start at all never reports and holds every merge
 that holds a required check has no `paths:` filter on its `on:` triggers. A context matches the
 job's display name exactly, and one saved with a leading space matches nothing.
 
+The `Verus` job in `ci.yml` runs only on a `v*` tag and on a manual run of CI, so on every pull
+request and every merge queue run it reports as skipped and the required `Verus` context passes
+without Verus having run. The context holds a merge only if the job reports, which it does. The
+daily `Verus nightly` workflow names its job `Verus` as well and does not run on a pull request or
+the merge queue.
+
 ## The merge queue
 
 The ruleset has a merge queue with the squash method. The queue builds a branch holding the pull

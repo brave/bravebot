@@ -2021,6 +2021,41 @@ fn a_relative_directory_is_refused_even_from_inside_a_workspace() {
     client.leave();
 }
 
+/// The Tip of the Day preference is the person's at the window: a client of the host is refused
+/// both methods through the host's request gate, the setter with the value that turns tips off
+/// too, and is answered with no result. The host is a child process whose `HOME` is the scratch
+/// directory, so a gate that let the setter through would write the scratch settings file, which
+/// the test then finds, and never the developer's own. The faults this rejects are a method moved
+/// to the offered list and one dropped from the denied list, which `host_allowlist.rs` reads as a
+/// table and does not send.
+#[test]
+fn the_tip_of_the_day_methods_are_refused_to_a_client_of_the_host() {
+    let scratch = Scratch::new();
+    let endpoint = a_model_service(ends_the_turn, || {});
+    let host = Host::start(&scratch, &endpoint);
+    let mut client = host.client();
+    for (method, params) in [
+        ("tip_of_the_day.get", json!({})),
+        ("tip_of_the_day.set", json!({"enabled": false})),
+        ("tip_of_the_day.set", json!({"enabled": true})),
+    ] {
+        let answered = client.answered(method, params.clone());
+        assert_eq!(
+            answered["error"]["code"], "not_allowed",
+            "{method} {params}: {answered}"
+        );
+        assert!(
+            answered.get("ok").is_none(),
+            "{method} {params} was served: {answered}"
+        );
+    }
+    assert!(
+        !scratch.home().join(".bravebot/settings.json").exists(),
+        "a refused setter wrote the settings file"
+    );
+    client.leave();
+}
+
 /// A line on the host's input that is not text is reported and skipped, not taken for the end of
 /// the input, which would stop the host.
 #[test]

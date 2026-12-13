@@ -158,6 +158,13 @@ const SLASH_COMMANDS_KEY: &str = "acp.slashCommands";
 /// The name of [`SLASH_COMMANDS_KEY`] inside the `acp` block.
 const SLASH_COMMANDS_NAME: &str = "slashCommands";
 
+/// The key that turns swarm mode on: a team of delegates that share a task board and may message
+/// each other (DELEGATE-36).
+///
+/// Named as a constant because the table of keys a checkout may not name, the list of keys this
+/// build reads and the report of the file that carried it all spell it here.
+const SWARM_KEY: &str = "swarm";
+
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
 ///
@@ -173,6 +180,15 @@ pub(crate) const CRASH_REPORTS_KEY: &str = "crashReports";
 
 /// The top-level key naming the model used by `image_generate`.
 pub(crate) const IMAGE_MODEL_KEY: &str = "imageModel";
+
+/// The top-level key that lets `image_generate` ask for an animated GIF (IMAGEGEN-11).
+///
+/// Named as a constant because the table of keys a checkout may not name, the list of keys this
+/// build reads and the parse of the merged root all spell it here.
+pub(crate) const IMAGE_GIF_KEY: &str = "imageGif";
+
+/// The key that turns Tip of the Day on or off (default on).
+pub(crate) const TIP_OF_THE_DAY_KEY: &str = "tipOfTheDay";
 
 /// The key that turns the daily usage ping off, which only the person's own settings file is asked.
 ///
@@ -228,6 +244,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // The model it names is sent image generation prompts, which makes it a destination, and a
     // checkout cannot choose one.
     (IMAGE_MODEL_KEY, Entitled::OwnOrNamed),
+    // Turning it on changes the request an image prompt is sent in and the bytes the person's own
+    // file is replaced by, and it states that the endpoint they chose answers with a GIF, so a
+    // checkout cannot say it for them (IMAGEGEN-11).
+    (IMAGE_GIF_KEY, Entitled::OwnOrNamed),
     // The model it names is sent the whole conversation once the primary fails, which makes it a
     // destination, and a checkout cannot choose one.
     ("fallbackModel", Entitled::OwnOrNamed),
@@ -262,6 +282,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // A checkout's file choosing when the person's own records are deleted is the case this key is
     // read from the home layer alone to prevent.
     (RETENTION_KEY, Entitled::Own),
+    // Tip of the Day is a personal preference shared between the terminal and the desktop window,
+    // so only the person's own home settings file decides it and a checkout's file cannot override
+    // it.
+    (TIP_OF_THE_DAY_KEY, Entitled::Own),
     // An entry makes a directory reachable and puts its description in front of the planner, so a
     // checkout's file cannot write one (REFER-2).
     (REFERENCES_BLOCK, Entitled::OwnOrNamed),
@@ -278,6 +302,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // Turning it on lets an editor run commands the person's prompt names, and a checkout's file
     // arrives with a clone, so it cannot choose which front ends accept a command (ACP-13).
     (SLASH_COMMANDS_KEY, Entitled::OwnOrNamed),
+    // Turning it on lets delegates start from a board and send each other text with no question put
+    // to the person for each message, and a checkout's file arrives with a clone, so it cannot
+    // choose whether a session runs a team (DELEGATE-36).
+    (SWARM_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -621,6 +649,7 @@ const READ_KEYS: &[&str] = &[
     "env",
     "fallbackModel",
     crate::git_identities::BLOCK,
+    IMAGE_GIF_KEY,
     IMAGE_MODEL_KEY,
     "keybindings",
     "language",
@@ -648,7 +677,9 @@ const READ_KEYS: &[&str] = &[
     "suggestions",
     "style",
     "summaryModel",
+    SWARM_KEY,
     "terminalTitle",
+    TIP_OF_THE_DAY_KEY,
     "tui",
     "updateCheck",
     USAGE_PING_KEY,
@@ -788,6 +819,11 @@ pub struct Settings {
     /// The name as the file spelled it, resolved against configured providers when `image_generate`
     /// is called.
     image_model: Option<String>,
+    /// What the top-level `imageGif` key said, if it said a boolean.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is an
+    /// `image_generate` that refuses `output_format: "gif"` (IMAGEGEN-11).
+    image_gif: Option<bool>,
     /// What the top-level `fallbackModel` key named, if it named anything.
     ///
     /// The name as the file spelled it. Resolving a tier word is the configuration's to do.
@@ -847,6 +883,8 @@ pub struct Settings {
     defer_mcp_tools_above: Option<u64>,
     /// What the top-level `terminalTitle` key said, if it said a boolean.
     terminal_title: Option<bool>,
+    /// What the top-level `tipOfTheDay` key said, if it said a boolean.
+    tip_of_the_day: Option<bool>,
     /// What the top-level `suggestions` key said, if it said a boolean.
     suggestions: Option<bool>,
     /// What the top-level `updateCheck` key said, if it said a boolean.
@@ -881,6 +919,11 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is an editor that
     /// is offered no commands (ACP-13).
     slash_commands: Option<bool>,
+    /// What the top-level `swarm` key said, if it said a boolean.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session with
+    /// swarm mode off (DELEGATE-36).
+    swarm: Option<bool>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
@@ -2038,6 +2081,24 @@ impl Settings {
         flag(&document.root, USAGE_PING_KEY)
     }
 
+    /// What the person's own settings file says about Tip of the Day, and nothing else the files
+    /// say.
+    ///
+    /// A boolean and nothing else: a quoted `"false"` is absence and Tip of the Day stays on.
+    pub fn written_tip_of_the_day() -> Option<bool> {
+        Self::tip_of_the_day_in(home())
+    }
+
+    /// As [`Settings::written_tip_of_the_day`], for a named home, so a test needs no ambient one.
+    pub fn written_tip_of_the_day_in(home: Option<PathBuf>) -> Option<bool> {
+        Self::tip_of_the_day_in(home)
+    }
+
+    fn tip_of_the_day_in(home: Option<PathBuf>) -> Option<bool> {
+        let document = read(&user_settings_file(&home?))?;
+        flag(&document.root, TIP_OF_THE_DAY_KEY)
+    }
+
     /// As [`Settings::load`], for a named home, working directory and command line, so a test needs
     /// no ambient ones.
     ///
@@ -2258,6 +2319,7 @@ impl Settings {
         settings.model = word(root, "model");
         settings.advisor_model = word(root, "advisorModel");
         settings.image_model = word(root, IMAGE_MODEL_KEY);
+        settings.image_gif = flag(root, IMAGE_GIF_KEY);
         settings.fallback_model = word(root, "fallbackModel");
         settings.summary_model = word(root, "summaryModel");
         settings.plan_model = word(root, "planModel");
@@ -2277,6 +2339,7 @@ impl Settings {
         settings.limit = limit_stated(root.get("limit"));
         settings.defer_mcp_tools_above = root.get("deferMcpToolsAbove").and_then(count_stated);
         settings.terminal_title = flag(root, "terminalTitle");
+        settings.tip_of_the_day = flag(root, TIP_OF_THE_DAY_KEY);
         settings.suggestions = flag(root, "suggestions");
         settings.update_check = flag(root, "updateCheck");
         settings.retrieval = retrieval_stated(root);
@@ -2289,6 +2352,7 @@ impl Settings {
             object(root, PERMISSIONS_BLOCK).and_then(|block| flag(block, START_IN_AUTO_NAME));
         settings.slash_commands =
             object(root, ACP_BLOCK).and_then(|block| flag(block, SLASH_COMMANDS_NAME));
+        settings.swarm = flag(root, SWARM_KEY);
         // A count past what a `u32` holds is more delegates than a turn could start, which is
         // no bound at all, so it is read as the largest the kernel counts rather than dropped.
         settings.max_running_delegates = positive(root.get("maxRunningDelegates"))
@@ -2426,6 +2490,16 @@ impl Settings {
         self.image_model.as_deref()
     }
 
+    /// Whether the settings in force let `image_generate` ask the configured image endpoint for an
+    /// animated GIF (IMAGEGEN-11).
+    ///
+    /// `false` where nothing is stated, where the value is not a boolean, and where it is `false`.
+    /// Read from the person's own file and the file `--settings` names only, for the reason
+    /// [`Settings::model`] is.
+    pub fn image_gif(&self) -> bool {
+        self.image_gif == Some(true)
+    }
+
     /// The model the settings in force name for a turn to move to when its own keeps failing.
     ///
     /// Read from the person's own file and the file `--settings` names only, for the reason
@@ -2541,6 +2615,14 @@ impl Settings {
     /// somebody who wrote something else.
     pub fn terminal_title(&self) -> Option<bool> {
         self.terminal_title
+    }
+
+    /// Whether the settings in force turn Tip of the Day on or off, if they said.
+    ///
+    /// A boolean and nothing else; callers default `None` to on via
+    /// [`crate::tip_of_the_day::enabled`].
+    pub fn tip_of_the_day(&self) -> Option<bool> {
+        self.tip_of_the_day
     }
 
     /// Whether the settings in force turn follow-up suggestions on, if they said (INPUT-43).
@@ -3058,6 +3140,7 @@ impl Settings {
             && self.limit.is_none()
             && self.defer_mcp_tools_above.is_none()
             && self.terminal_title.is_none()
+            && self.tip_of_the_day.is_none()
             && self.suggestions.is_none()
             && self.update_check.is_none()
             && self.retrieval.is_none()
@@ -3137,6 +3220,7 @@ impl Settings {
             && self.ask_idle_seconds.is_none()
             && self.start_in_auto.is_none()
             && self.slash_commands.is_none()
+            && self.swarm.is_none()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
             && self.references.is_empty()
@@ -3144,6 +3228,7 @@ impl Settings {
             && self.network_ignored.is_empty()
             && self.advisor_model.is_none()
             && self.image_model.is_none()
+            && self.image_gif.is_none()
             && self.fallback_model.is_none()
             && self.summary_model.is_none()
             && self.plan_model.is_none()
@@ -3292,6 +3377,16 @@ impl Settings {
         self.slash_commands == Some(true)
     }
 
+    /// Whether the settings in force turn swarm mode on, which only the person's own file and the
+    /// file `--settings` names can say (DELEGATE-36).
+    ///
+    /// `false` where nothing is stated, where the value is not a boolean, and where it is `false`:
+    /// delegation is then what it was without the setting. A checkout's file and the managed file
+    /// are never obeyed: see [`Settings::not_obeyed_all`].
+    pub fn swarm(&self) -> bool {
+        self.swarm == Some(true)
+    }
+
     /// The directories the `references` block names, by alias (REFER-1).
     pub fn references(&self) -> &[Reference] {
         &self.references
@@ -3418,6 +3513,7 @@ impl Settings {
             .into_iter()
             .chain(self.advisor_model.is_some().then_some("advisorModel"))
             .chain(self.image_model.is_some().then_some(IMAGE_MODEL_KEY))
+            .chain(self.image_gif.is_some().then_some(IMAGE_GIF_KEY))
             .chain(self.fallback_model.is_some().then_some("fallbackModel"))
             .chain(self.summary_model.is_some().then_some("summaryModel"))
             .chain(self.plan_model.is_some().then_some("planModel"))
@@ -3433,6 +3529,7 @@ impl Settings {
             .chain(self.ask_idle_seconds.is_some().then_some("askIdleSeconds"))
             .chain(self.start_in_auto.is_some().then_some(START_IN_AUTO_KEY))
             .chain(self.slash_commands.is_some().then_some(SLASH_COMMANDS_KEY))
+            .chain(self.swarm.is_some().then_some(SWARM_KEY))
             .chain(self.language.is_some().then_some("language"))
             .chain(self.prompt_cache_ttl.is_some().then_some("promptCacheTtl"))
             .chain(self.editor_mode.is_some().then_some("editorMode"))
@@ -3443,6 +3540,7 @@ impl Settings {
                     .then_some("deferMcpToolsAbove"),
             )
             .chain(self.terminal_title.is_some().then_some("terminalTitle"))
+            .chain(self.tip_of_the_day.is_some().then_some(TIP_OF_THE_DAY_KEY))
             .chain(self.suggestions.is_some().then_some("suggestions"))
             .chain(self.update_check.is_some().then_some("updateCheck"))
             .chain(self.retrieval.is_some().then_some("retrieval.enabled"))
@@ -11759,6 +11857,7 @@ mod tests {
         ("provider", false, false),
         ("advisorModel", false, false),
         ("imageModel", false, false),
+        ("imageGif", false, false),
         ("fallbackModel", false, false),
         ("summaryModel", false, false),
         ("planModel", false, false),
@@ -11770,16 +11869,31 @@ mod tests {
         ("retrieval", false, false),
         ("language", true, true),
         ("retentionDays", true, true),
+        (TIP_OF_THE_DAY_KEY, true, true),
         ("references", false, false),
         ("attribution", false, false),
         ("askIdleSeconds", false, false),
         ("permissions.startInAuto", false, false),
         ("acp.slashCommands", false, false),
+        ("swarm", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
         ("privateValues", false, false),
     ];
+
+    /// A checkout's `tipOfTheDay` setting cannot override the person's own home layer, so the
+    /// terminal and desktop window always agree on whether tips are on.
+    #[test]
+    fn tip_of_the_day_home_layer_cannot_be_overridden_by_a_checkout() {
+        let settings = Layers::new("tip-of-the-day-conflict")
+            .global(r#"{"tipOfTheDay": false}"#)
+            .project(r#"{"tipOfTheDay": true}"#)
+            .local(r#"{"tipOfTheDay": true}"#)
+            .read();
+        assert_eq!(settings.tip_of_the_day(), Some(false));
+        assert_eq!(settings.not_obeyed(TIP_OF_THE_DAY_KEY).count(), 2);
+    }
 
     /// The text of a layer naming only `key`, inside its block where the key is written
     /// `block.name`.
@@ -13189,6 +13303,60 @@ mod tests {
         assert!(managed.is_empty(), "the key must pin nothing");
     }
 
+    /// DELEGATE-36: only a boolean `true` at the top level turns swarm mode on. Absent, `false`, a
+    /// quoted word, a number, `null`, a list and the name inside another block leave it off.
+    /// Rejects: a default of `true`, and a value read as a word or a truthy value.
+    #[test]
+    fn only_a_boolean_true_turns_swarm_on() {
+        let settings = Settings::parse(r#"{"swarm": true}"#);
+        assert!(settings.swarm());
+        assert!(!settings.is_empty());
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["swarm"]);
+        assert_eq!(settings.unread_keys().count(), 0);
+        for text in [
+            r#"{"swarm": false}"#,
+            r#"{"swarm": "true"}"#,
+            r#"{"swarm": 1}"#,
+            r#"{"swarm": null}"#,
+            r#"{"swarm": [true]}"#,
+            r#"{"agents": {"swarm": true}}"#,
+            r#"{"tui": {"swarm": true}}"#,
+            "{}",
+        ] {
+            assert!(!Settings::parse(text).swarm(), "{text:?} turned swarm on");
+        }
+        assert!(!Settings::default().swarm());
+    }
+
+    /// DELEGATE-36: swarm is the person's to say, so a checkout's layers cannot turn it on and each
+    /// is reported, and the managed file is not read for it. Rejects: a project or local layer read
+    /// for the key, and a checkout's `true` beating the person's `false`.
+    #[test]
+    fn a_checkout_layer_or_the_managed_file_cannot_turn_swarm_on() {
+        let on = r#"{"swarm": true}"#;
+        let off = r#"{"swarm": false}"#;
+        let home = Layers::new("swarm-home").global(on).read();
+        assert!(home.swarm());
+        assert_eq!(home.not_obeyed("swarm").count(), 0);
+        let checkout = Layers::new("swarm-checkout").project(on).local(on).read();
+        assert!(!checkout.swarm());
+        assert_eq!(checkout.not_obeyed("swarm").count(), 2);
+        let beside_a_refusal = Layers::new("swarm-checkout-true")
+            .global(off)
+            .project(on)
+            .read();
+        assert!(!beside_a_refusal.swarm());
+        let named = Layers::new("swarm-named").named(on).read();
+        assert!(named.swarm());
+        let managed = pinned("swarm", on);
+        assert!(
+            !Layers::new("swarm-managed-only")
+                .read()
+                .under(&managed)
+                .swarm()
+        );
+    }
+
     /// ACP-13: only a boolean `true` under `acp` lets an editor use the slash commands. Absent,
     /// `false`, a quoted word, a number, `null`, a list, the name outside the block and inside
     /// another block all leave it off. Rejects: a default of `true`, a key read as a word or a truthy
@@ -14148,6 +14316,43 @@ mod tests {
             .read();
         assert_eq!(named.advisor_model(), Some("named-advisor"));
         assert_eq!(named.not_obeyed("advisorModel").count(), 0);
+    }
+
+    /// IMAGEGEN-11: only a boolean `true` in the person's own file or the named file lets
+    /// `image_generate` ask for a GIF. A checkout's layers are ignored and reported, and a quoted
+    /// word, a number, `null` and `false` leave GIF output off. Rejects: a checkout enabling it, and
+    /// a truthy non-boolean value being read as on.
+    #[test]
+    fn only_a_boolean_true_in_the_persons_own_layers_lets_an_image_be_a_gif() {
+        let settings = Layers::new("image-gif-checkout")
+            .global(r#"{"imageGif": true}"#)
+            .project(r#"{"imageGif": false}"#)
+            .local(r#"{"imageGif": false}"#)
+            .read();
+        assert!(settings.image_gif());
+        assert_eq!(settings.not_obeyed("imageGif").count(), 2);
+
+        let only_project = Layers::new("image-gif-project-only")
+            .project(r#"{"imageGif": true}"#)
+            .read();
+        assert!(!only_project.image_gif());
+        assert_eq!(only_project.not_obeyed("imageGif").count(), 1);
+
+        let named = Layers::new("image-gif-named")
+            .named(r#"{"imageGif": true}"#)
+            .read();
+        assert!(named.image_gif());
+        assert_eq!(named.not_obeyed("imageGif").count(), 0);
+
+        for text in [
+            r#"{"imageGif": "true"}"#,
+            r#"{"imageGif": 1}"#,
+            r#"{"imageGif": null}"#,
+            r#"{"imageGif": false}"#,
+            r#"{"tui": {"imageGif": true}}"#,
+        ] {
+            assert!(!Settings::parse(text).image_gif(), "{text}");
+        }
     }
 
     #[test]

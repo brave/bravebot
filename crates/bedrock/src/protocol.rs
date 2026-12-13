@@ -555,6 +555,25 @@ impl ConverseRequest {
         self
     }
 
+    /// Whether this request carries a cache breakpoint anywhere, which is what a refusal of the
+    /// breakpoints could be about.
+    pub fn carries_breakpoints(&self) -> bool {
+        self.tool_config
+            .iter()
+            .flat_map(|c| &c.tools)
+            .any(|entry| matches!(entry, ToolEntry::CachePoint(_)))
+            || self
+                .system
+                .iter()
+                .flatten()
+                .any(|block| matches!(block, SystemBlock::CachePoint(_)))
+            || self
+                .messages
+                .iter()
+                .flat_map(|message| &message.content)
+                .any(|block| matches!(block, Block::CachePoint(_)))
+    }
+
     /// Whether any breakpoint this request carries states a lifetime, which is what a refusal of a
     /// lifetime could be about.
     pub fn states_a_lifetime(&self) -> bool {
@@ -781,6 +800,7 @@ impl From<BedrockUsage> for bravebot_aichat::protocol::Usage {
             // about what it cost, and those differ by roughly ten times: a session where every
             // breakpoint missed reports the same figures as one where every one of them hit.
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: read,
                 written_tokens: written,
                 stated: usage.cache_read_input_tokens.is_some()

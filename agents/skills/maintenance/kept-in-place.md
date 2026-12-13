@@ -21,6 +21,13 @@ to another file moves that file's count.
 
 ## crates/agent/src/workspace.rs
 
+Issue #5157. `Workspace::keep_backup` stays and owns the scratch check, the checkout gap, the call
+to `kept` and the test hook, between the two journal calls. `kept`, `read_regular` and `left_at`,
+the shared walk helpers, the protected-restore checks in `put_back`, the confinement checks and every
+trust, label and release decision stay. Only the journal operations moved to `workspace/backups.rs`.
+
+## crates/agent/src/workspace.rs
+
 Issue #2097. The read, write, search and git methods stay, with `make_checkout`, `checkout_for`,
 `checkout_in`, `checkout_status` and `read_checkout_file`. `Workspace::grep_shaped` stays: it
 compares each line of the files a search walks with the pattern, which `labels.md` lists as a place
@@ -47,3 +54,9 @@ Issue #3249. `showSession`, `create`, `forkFrom`, `closeSession` and the sidebar
 Issue #3241. The checks that enforce the labelling rule stay in `security-audit.py`: the label,
 gate and key-site checks and the registers. Only the workflow and supply-chain checks moved, to
 `workflow_checks.py`. The issue gives no reason beyond naming them.
+
+Issue #5160. The check list (`mechanical_findings`), the checks, the registers, `surface`,
+`changed_lanes`, `build_lane`, `tracker_entries`, `write_tracker` and the kept-answer decision
+(`touches_kept_answers`, `kept_answer_findings`) stay in `security-audit.py`. Only the option parser, the
+Stop hook, `--before-pr` and the writing of the surface, lane prompts, tracker and manifest moved, to
+`audit_run.py`. The issue gives no reason beyond naming them.

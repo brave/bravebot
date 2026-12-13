@@ -39,7 +39,8 @@ A delegate's first request starts with the same bytes as its parent's: the paren
 and system message as at spawn time, without the kept-facts block, since a delegate gets no kept
 facts ([RECALL-9](recall.md#RECALL-9)). A delegate's tool list is therefore not narrower than its
 parent's. The list includes tools the delegate may not call. That is a tool its kind lacks the
-capability for, a tool in `NEVER_DELEGATED`, `advisor`, `message_session` and `propose_plan`,
+capability for, a tool in `NEVER_DELEGATED`, `advisor`, `message_session` (except for a delegate of a swarm,
+[DELEGATE-42](../delegation.md#DELEGATE-42)) and `propose_plan`,
 `spawn_agent` past the depth limit, `lsp` in a checkout, and a tool outside its definition's tools
 line. A call to one is refused by the driver at dispatch, before anyone is asked, with an error that
 names the tool and says the kind may not call it. The delegate's kind, its definition's body, its

@@ -609,9 +609,13 @@ fn a_number_linked_to_an_issue_is_not_an_address_to_open() {
 }
 
 /// The reply still arriving is drawn through the same lines, so its addresses open too.
+///
+/// Tip of the Day is turned off so that the first address on the screen is the reply's and not the
+/// tip's documentation link.
 #[test]
 fn an_address_in_a_reply_still_arriving_opens() {
     let mut session = Session::new("kernel-enforced");
+    session.set_tip_of_the_day(false);
     session.streaming(&format!("looking at {GUIDE} for you"));
     let buffer = draw(&mut session, 100, 12);
     let (row, column) = find(&buffer, "https://");

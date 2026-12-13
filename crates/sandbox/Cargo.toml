@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+bravebot-filetype = { path = "../filetype" }
 bravebot-sandbox-rules = { path = "../sandbox-rules" }
 
 # The core dump limit, which is a Unix call rather than a Linux one. Already a dependency of

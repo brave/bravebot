@@ -107,6 +107,7 @@ pub fn filesystem_reason(reason: bravebot_sandbox::rules::Reason) -> &'static st
         Reason::HoldsCredentials => t!(sandbox_rule_holds_credentials),
         Reason::TooBroad => t!(sandbox_rule_too_broad),
         Reason::NamesAVariable => t!(sandbox_rule_names_a_variable),
+        Reason::NamesANetworkPath => t!(sandbox_rule_names_a_network_path),
         Reason::Overridden => t!(sandbox_rule_overridden),
     }
 }
@@ -594,6 +595,7 @@ mod tests {
             Reason::HoldsCredentials,
             Reason::TooBroad,
             Reason::NamesAVariable,
+            Reason::NamesANetworkPath,
             Reason::Overridden,
         ];
         for reason in all {
@@ -607,6 +609,7 @@ mod tests {
                 | Reason::HoldsCredentials
                 | Reason::TooBroad
                 | Reason::NamesAVariable
+                | Reason::NamesANetworkPath
                 | Reason::Overridden => {}
             }
         }

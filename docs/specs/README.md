@@ -20,7 +20,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [processors.md](processors.md) | `PROC` | 17 | the one component that reads untrusted content, and what it may do with it |
 | [vetting.md](vetting.md) | `CHECK` | 16 | checking quarantined content for an injection attempt before every prompt that would promote it, so a person deciding has a second opinion |
 | [grounding.md](grounding.md) | `GROUND` | 6 | counting what a delegate or a goal's turns actually ran and wrote, and telling the planner and the goal judge (proposed: not built) |
-| [delegation.md](delegation.md) | `DELEGATE` | 35 | a second planner, narrower than the first, and what crosses back from one |
+| [delegation.md](delegation.md) | `DELEGATE` | 48 | a second planner, narrower than the first, and what crosses back from one |
 | [addressing-a-definition.md](addressing-a-definition.md) | `ADDRESS` | 13 | running one of those definitions yourself, in place of describing the work and hoping the planner picks it |
 | [definition-memory.md](definition-memory.md) | `MEMORY` | 14 | what a definition keeps between conversations, which checkout it works in, and the desktop's bots as definitions (the desktop's bots proposed, not built) |
 | [bots.md](bots.md) | `BOT` | 18 | how the terminal gets the bots the GUI has: one set of rows both read and write, one module that holds the code, the writes a window cannot reach, where a turn runs, the memory view, and a second layout for bots (proposed, not built) |
@@ -42,9 +42,9 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [skill-evals.md](skill-evals.md) | `SKILLEVAL` | 9 | `bravebot skill eval <name>`: a skill's saved cases run with the skill and without it, graded from the driver's own record of each run, and the two scores set side by side |
 | [instructions.md](instructions.md) | `INSTR` | 17 | which instruction files are looked for, where, in what order, and where what they say ends up |
 | [cli.md](cli.md) | `CLI` | 43 | running without the interactive interface: one-shot tasks, piped input, `doctor` and `auth`, and opening it on a task |
-| [schedule.md](schedule.md) | `SCHEDULE` | 8 | what a stored `bravebot schedule` entry does with nobody there: pausing it, stopping at a question, skipping an overlapping firing, which expressions and flags it may hold, where a run's result goes, and `/schedule` in a session |
+| [schedule.md](schedule.md) | `SCHEDULE` | 12 | what a stored `bravebot schedule` entry does with nobody there: pausing it, stopping at a question, skipping an overlapping firing, which expressions and flags it may hold, where a run's result goes, `/schedule` in a session, opt-in quiet runs, bounded outcome history, 3-strikes escalation, and the desktop Schedules view |
 | [manifest.md](manifest.md) | `MANIFEST` | 17 | plan the whole run first, then execute it with no model in the control path |
-| [terminal-input.md](terminal-input.md) | `INPUT` | 54 | what the user types into: the box, the keys, and where a terminal's own limits show through |
+| [terminal-input.md](terminal-input.md) | `INPUT` | 55 | what the user types into: the box, the keys, and where a terminal's own limits show through |
 | [commands.md](commands.md) | `CMD` | 35 | a line beginning with `/`: where one may come from, when a line is one, what it does to the line, which desktop menu items stand in for `/compact`, `/handoff`, `/bg`, `/clear`, `/branch` and `/resume`, what a slash word is offered, what `/copy` copies, what `/caffeinate` holds awake, what `/init` asks the planner to write, what `/review` asks the planner to review, what `/help` asks the planner to answer from the documentation, what `/changelog` shows, what `/todos` prints, what `/issues` and `/prs` list, what `/sidebar` opens, what `/redraw` repairs, how `/resume` leaves for another session, what `/request` opens, what `/context` divides, what `/lsp` says, what `/open` lists, what `/recap` asks for, when one is given unasked, what `/effort` shows and completes, what `/effort session` sets and records nothing, what `/sandbox`, `/limit`, `/review` and `/reach` show after the word, how a prompt file is expanded, how a line that starts with the word of an MCP server's prompt runs it, and what `/mode` keeps applied |
 | [terminal-transcript.md](terminal-transcript.md) | `VIEW` | 46 | what is drawn back: the transcript, a resumed session, a fenced block in a reply, the model and effort pickers' scopes, the prompt drawn above a view it has scrolled off, the button that returns a held view to its tail, and how content reaches the screen |
 | [session-view.md](session-view.md) | `RPCVIEW` | 14 | the opt-in shared Rust view for fresh local bridge sessions and its bounded snapshot, the message id every send carries and the record and lookup of each send, the stdio TypeScript client that applies it, joins a session another client opened, settles a send whose connection was lost, which host client acted last, and the anonymous channel they speak over |
@@ -64,7 +64,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [google-sign-in.md](google-sign-in.md) | `GOOGLE` | 16 | signing in to Google for Vertex AI with an OAuth client of the person's own, through a browser and with no Google Cloud CLI, the file the tokens and the client are kept in, replacing the access token before it expires, and what the commands, the credential record and the sandbox say of it (proposed; the command and the turn's request are built; whether Google's terms allow a person's own client is unconfirmed) |
 | [sandboxing.md](sandboxing.md) | `SANDBOX` | 35 | operating-system confinement for processes running code we did not write |
 | [mcp.md](mcp.md) | `MCP` | 17 | tools that come from outside this repository, the prompts such a server offers a person, the events a listed server may leave, and what they are allowed to do |
-| [mcp-servers.md](mcp-servers.md) | `SERVERS` | 29 | how a person declares one of those servers, what that declaration is trusted for, what is asked before a tool from one runs, and how a server an installed plugin carries is read and asked about |
+| [mcp-servers.md](mcp-servers.md) | `SERVERS` | 30 | how a person declares one of those servers, what that declaration is trusted for, what is asked before a tool from one runs, and how a server an installed plugin carries is read and asked about |
 | [connectors.md](connectors.md) | `CONNECTOR` | 21 | the installed definitions a connector call is made against, and the client that hands a credential authority one request and reads its one reply |
 | [browser.md](browser.md) | `BROWSER` | 46 | reaching a Brave extension from a session: the relay between them, who starts each half, and how each trusts the other |
 | [hooks.md](hooks.md) | `HOOK` | 11 | a command a person asked to have run when something happens, and the question before a plugin's hook first fires |
@@ -125,10 +125,11 @@ the routing-versus-content split they share.
 | [tools/fetch-url.md](tools/fetch-url.md) | `FETCH` | 9 | `fetch_url` |
 | [tools/web-search.md](tools/web-search.md) | `WEBSEARCH` | 10 | `web_search` |
 | [tools/download-url.md](tools/download-url.md) | `DOWNLOAD` | 5 | `download_url` |
-| [tools/image-generate.md](tools/image-generate.md) | `IMAGEGEN` | 10 | `image_generate` |
+| [tools/image-generate.md](tools/image-generate.md) | `IMAGEGEN` | 11 | `image_generate` |
 | [tools/load-skill.md](tools/load-skill.md) | `LOAD` | 5 | `load_skill` |
 | [tools/search-skills.md](tools/search-skills.md) | `FINDSKILL` | 4 | `search_skills` |
 | [tools/todo-write.md](tools/todo-write.md) | `TODO` | 4 | `todo_write` |
+| [tools/team-board.md](tools/team-board.md) | `TEAMBOARD` | 5 | `team_board`, offered only with `swarm` on: a board of tasks the driver starts in dependency order |
 | [tools/schedule-next.md](tools/schedule-next.md) | `SCHED` | 5 | `schedule_next` |
 | [tools/watch-file.md](tools/watch-file.md) | `ARM` | 6 | `watch_file` |
 | [tools/ask-user.md](tools/ask-user.md) | `ASK` | 13 | `ask_user` |

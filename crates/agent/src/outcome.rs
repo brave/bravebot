@@ -603,6 +603,7 @@ mod tests {
             prompt_tokens: prompt,
             completion_tokens: completion,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: read,
                 written_tokens: written,
                 stated: true,
@@ -623,6 +624,7 @@ mod tests {
             output_tokens: 100,
             context_tokens: 700,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 10,
                 written_tokens: 20,
                 stated: true,
@@ -655,6 +657,7 @@ mod tests {
             output_tokens: 400,
             context_tokens: 9_999,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 100,
                 written_tokens: 200,
                 stated: true,
@@ -1000,6 +1003,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 0,
                 stated: true,
@@ -1013,6 +1017,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 1000,
                 written_tokens: 0,
                 stated: true,
@@ -1050,6 +1055,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 0,
                 stated: true,
@@ -1079,6 +1085,7 @@ mod tests {
             prompt_tokens: 0,
             completion_tokens: 0,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 0,
                 stated: true,
@@ -1100,6 +1107,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 0,
                 stated: true,
@@ -1109,6 +1117,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 1000,
                 written_tokens: 0,
                 stated: true,

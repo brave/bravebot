@@ -38,6 +38,7 @@
 //! ```
 
 use bravebot_sandbox::hosts::HostRule;
+use bravebot_sandbox::rules::is_network_path;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -255,6 +256,11 @@ pub fn is_variable_name(name: &str) -> bool {
         && characters.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Whether `word` is an OAuth scope: one printable word, no space, of a length a scope has.
+pub fn is_scope(word: &str) -> bool {
+    !word.is_empty() && word.len() <= 256 && word.bytes().all(|b| b.is_ascii_graphic())
+}
+
 /// Whether `name` is a valid HTTP header token (RFC 9110).
 pub fn is_header_name(name: &str) -> bool {
     !name.is_empty()
@@ -304,9 +310,9 @@ pub enum Problem {
     Value(String),
     /// This variable is given two answers: it is in `variables` and in `env`, or given two values.
     Twice(String),
-    /// `reads` is not a list of absolute paths.
+    /// `reads` is not a list of absolute local paths (a network path is not one).
     Reads,
-    /// `directory` is not an absolute path.
+    /// `directory` is not an absolute local path (a network path is not one).
     Directory,
     /// `url` is missing, is not a string, is not `http` or `https`, names no host, or writes a
     /// port that is not a number up to 65535.
@@ -329,6 +335,8 @@ pub enum Problem {
     Hosts(String),
     /// `ask_every_call` is not `true` or `false`.
     AskEveryCall,
+    /// `oauth_scopes` is not a list of scopes: each is one printable word, with no space.
+    Scope,
     /// `choice_arguments` is not an object of tool words, each with a non-empty list of argument
     /// words.
     Choice,
@@ -518,6 +526,9 @@ pub enum Declaration {
         exclude_tools: Vec<String>,
         /// Whether every call to it is put to the person and no answer to one lasts (SERVERS-21).
         ask_every_call: bool,
+        /// The scopes the server is signed in to with OAuth, each once. Empty where the server is
+        /// not signed in to, which is where it is reached with the headers above (SERVERS-30).
+        oauth_scopes: Vec<String>,
     },
 }
 
@@ -566,6 +577,7 @@ impl std::fmt::Debug for Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call,
+                oauth_scopes,
             } => f
                 .debug_struct("Http")
                 .field("url", url)
@@ -575,6 +587,7 @@ impl std::fmt::Debug for Declaration {
                 .field("tools", tools)
                 .field("exclude_tools", exclude_tools)
                 .field("ask_every_call", ask_every_call)
+                .field("oauth_scopes", oauth_scopes)
                 .finish(),
         }
     }
@@ -599,6 +612,8 @@ pub enum Field {
     ExcludeTools,
     AllowedHosts,
     AskEveryCall,
+    /// The scopes a remote server is signed in to with OAuth for.
+    OauthScopes,
     ChoiceArguments,
     /// The backend, or the image an OpenShell backend is made from.
     Backend,
@@ -624,6 +639,7 @@ impl Field {
             Self::ExcludeTools => "exclude_tools",
             Self::AllowedHosts => "allowed_hosts",
             Self::AskEveryCall => "ask_every_call",
+            Self::OauthScopes => "oauth_scopes",
             Self::ChoiceArguments => "choice_arguments",
             Self::Backend => "backend",
             Self::ApplyArguments => "apply_arguments",
@@ -751,7 +767,7 @@ impl Declaration {
         };
         let mut kept: Vec<String> = Vec::with_capacity(reads.len());
         for file in reads {
-            if file.contains('\0') || !Path::new(&file).is_absolute() {
+            if file.contains('\0') || !Path::new(&file).is_absolute() || is_network_path(&file) {
                 return Err(Problem::Reads);
             }
             if !kept.contains(&file) {
@@ -820,6 +836,7 @@ impl Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call,
+                oauth_scopes,
                 ..
             } => Self::Http {
                 url,
@@ -829,6 +846,7 @@ impl Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call,
+                oauth_scopes,
             },
         }
     }
@@ -948,6 +966,7 @@ impl Declaration {
                 bearer_env,
                 timeouts,
                 ask_every_call,
+                oauth_scopes,
                 ..
             } => Self::Http {
                 url,
@@ -957,6 +976,7 @@ impl Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call,
+                oauth_scopes,
             },
         })
     }
@@ -1132,6 +1152,7 @@ impl Declaration {
                 timeouts,
                 tools,
                 exclude_tools,
+                oauth_scopes,
                 ..
             } => Self::Http {
                 url,
@@ -1141,6 +1162,7 @@ impl Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call: ask,
+                oauth_scopes,
             },
         }
     }
@@ -1437,6 +1459,7 @@ impl Declaration {
             tools: Vec::new(),
             exclude_tools: Vec::new(),
             ask_every_call: false,
+            oauth_scopes: Vec::new(),
         })
     }
 
@@ -1454,6 +1477,7 @@ impl Declaration {
             tools,
             exclude_tools,
             ask_every_call,
+            oauth_scopes,
             ..
         } = self
         else {
@@ -1468,6 +1492,7 @@ impl Declaration {
             tools,
             exclude_tools,
             ask_every_call,
+            oauth_scopes,
         })
     }
 
@@ -1486,6 +1511,7 @@ impl Declaration {
             tools,
             exclude_tools,
             ask_every_call,
+            oauth_scopes,
             ..
         } = self
         else {
@@ -1514,6 +1540,11 @@ impl Declaration {
                 return Err(Problem::Twice("Authorization".to_string()));
             }
         }
+        // A server signed in to with OAuth is sent its access token as `Authorization`, so a
+        // header or a bearer variable that says the same is two answers to one header (SERVERS-30).
+        if !oauth_scopes.is_empty() && (bearer_env.is_some() || seen.contains("authorization")) {
+            return Err(Problem::Twice("Authorization".to_string()));
+        }
         Ok(Self::Http {
             url,
             env_http_headers,
@@ -1522,7 +1553,68 @@ impl Declaration {
             tools,
             exclude_tools,
             ask_every_call,
+            oauth_scopes,
         })
+    }
+
+    /// This remote declaration signed in to with OAuth for `scopes`, each a word of printable
+    /// characters and each kept once, or with none where `scopes` is empty (SERVERS-30).
+    ///
+    /// A local server is not signed in to here, and a declaration that names a header or a bearer
+    /// variable for `Authorization` is refused, since the access token is sent as that header.
+    pub fn signing_in(self, scopes: Vec<String>) -> Result<Self, Problem> {
+        let Self::Http {
+            url,
+            env_http_headers,
+            bearer_env,
+            timeouts,
+            tools,
+            exclude_tools,
+            ask_every_call,
+            ..
+        } = self
+        else {
+            return match scopes.is_empty() {
+                true => Ok(self),
+                false => Err(Problem::Remote("oauth_scopes")),
+            };
+        };
+        let mut kept: Vec<String> = Vec::with_capacity(scopes.len());
+        for scope in scopes {
+            if !is_scope(&scope) {
+                return Err(Problem::Scope);
+            }
+            if !kept.contains(&scope) {
+                kept.push(scope);
+            }
+        }
+        if !kept.is_empty()
+            && (bearer_env.is_some()
+                || env_http_headers
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case("authorization")))
+        {
+            return Err(Problem::Twice("Authorization".to_string()));
+        }
+        Ok(Self::Http {
+            url,
+            env_http_headers,
+            bearer_env,
+            timeouts,
+            tools,
+            exclude_tools,
+            ask_every_call,
+            oauth_scopes: kept,
+        })
+    }
+
+    /// The scopes a remote server is signed in to with OAuth for, or none where it is not signed in
+    /// to (SERVERS-30).
+    pub fn oauth_scopes(&self) -> &[String] {
+        match self {
+            Self::Http { oauth_scopes, .. } => oauth_scopes,
+            Self::Stdio { .. } => &[],
+        }
     }
 
     /// The headers this remote server receives, mapping each header name to an environment
@@ -1591,6 +1683,10 @@ impl Declaration {
     /// so leaves out. Not the alias: an alias is a label a person chose, and an approval keyed on
     /// it would let an edit to the argv inherit an answer given about a different program. Not the
     /// order the names were written in either, since the set is what the server receives.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match writes the form each kind of declaration is digested from, and splitting it would separate a field from the line that names it"
+    )]
     pub fn digest(&self) -> Digest {
         let form = match self {
             Self::Stdio {
@@ -1670,6 +1766,7 @@ impl Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call,
+                oauth_scopes,
                 ..
             } => {
                 let mut form = vec![DIGEST_FORM.into(), "http".into(), serde_json::json!(url)];
@@ -1695,6 +1792,13 @@ impl Declaration {
                 }
                 if *ask_every_call {
                     form.push(serde_json::json!({ "ask_every_call": true }));
+                }
+                // Only where the server is signed in to, so a declaration that is not digests as it
+                // did before there was a sign-in, and the approval given it still stands. A token
+                // is kept for this digest (SERVERS-30), so a changed scope list has none.
+                if !oauth_scopes.is_empty() {
+                    let scopes: BTreeSet<&String> = oauth_scopes.iter().collect();
+                    form.push(serde_json::json!({ "oauth_scopes": scopes }));
                 }
                 serde_json::Value::Array(form)
             }
@@ -1815,6 +1919,7 @@ impl Declaration {
                     tools,
                     exclude_tools,
                     ask_every_call,
+                    oauth_scopes,
                     ..
                 },
                 Self::Http {
@@ -1824,6 +1929,7 @@ impl Declaration {
                     tools: other_tools,
                     exclude_tools: other_exclude_tools,
                     ask_every_call: other_ask_every_call,
+                    oauth_scopes: other_oauth_scopes,
                     ..
                 },
             ) => {
@@ -1857,6 +1963,9 @@ impl Declaration {
                 }
                 if ask_every_call != other_ask_every_call {
                     changed.push(Field::AskEveryCall);
+                }
+                if set(oauth_scopes) != set(other_oauth_scopes) {
+                    changed.push(Field::OauthScopes);
                 }
                 changed
             }
@@ -1927,9 +2036,13 @@ impl Declaration {
                 url,
                 env_http_headers,
                 bearer_env,
+                oauth_scopes,
                 ..
             } => {
                 entry.insert("url".into(), url.clone().into());
+                if !oauth_scopes.is_empty() {
+                    entry.insert("oauth_scopes".into(), oauth_scopes.clone().into());
+                }
                 if !env_http_headers.is_empty() {
                     let headers = env_http_headers
                         .iter()
@@ -2000,6 +2113,7 @@ impl Declaration {
                 "url",
                 "env_http_headers",
                 "bearer_env",
+                "oauth_scopes",
                 "tools",
                 "exclude_tools",
                 "ask_every_call",
@@ -2058,8 +2172,18 @@ impl Declaration {
                 Some(serde_json::Value::String(name)) => Some(name.clone()),
                 Some(_) => return Err(Problem::Name),
             };
+            let oauth_scopes = match entry.get("oauth_scopes") {
+                None => Vec::new(),
+                Some(serde_json::Value::Array(scopes)) => scopes
+                    .iter()
+                    .map(|scope| scope.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or(Problem::Scope)?,
+                Some(_) => return Err(Problem::Scope),
+            };
             return Ok(Self::http(url.ok_or(Problem::Url)?.to_string())?
                 .heading(env_http_headers, bearer_env)?
+                .signing_in(oauth_scopes)?
                 .filtering(tools, exclude_tools)?
                 .asking_every_call(ask_every_call)
                 .timing(timeouts));
@@ -2275,8 +2399,12 @@ fn names(variables: Vec<String>) -> Result<Vec<String>, Problem> {
 ///
 /// Absolute because a relative one would be relative to wherever a session happened to start, and
 /// the digest would then bind to a spelling rather than to a place.
+///
+/// Not a network path (`\\host\share\x`), which is absolute on Windows: resolving it makes Windows
+/// connect to the host it names and offer the person's credentials, before anyone has been asked
+/// about the server. It is judged from the text, so it is refused on every host (SERVERS-10).
 fn absolute(directory: &str) -> Result<(), Problem> {
-    match Path::new(directory).is_absolute() {
+    match Path::new(directory).is_absolute() && !is_network_path(directory) {
         true => Ok(()),
         false => Err(Problem::Directory),
     }
@@ -3599,6 +3727,79 @@ mod tests {
         );
     }
 
+    /// SERVERS-10: a network path is refused as a directory on every host, though Windows takes it
+    /// for absolute. Rejects a check that is `is_absolute` alone: `//host/share/x` is absolute on
+    /// Unix and `\\host\share\x` is on Windows, and each would let a plugin's declaration make
+    /// resolving the directory connect to a host it chose. A drive path and a rooted path stay.
+    #[test]
+    fn a_directory_is_not_a_network_path() {
+        for network in [
+            "//host/share/x",
+            r"\\host\share\x",
+            r"\\?\UNC\host\share\x",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share",
+            "//",
+        ] {
+            assert_eq!(
+                Declaration::stdio(words(&["server"]), Vec::new(), Some(network.into())),
+                Err(Problem::Directory),
+                "{network}"
+            );
+            let text = format!(
+                r#"{{"servers": {{"weather": {{"transport": "stdio", "argv": ["server"], "directory": {}}}}}}}"#,
+                serde_json::Value::String(network.into())
+            );
+            assert_eq!(
+                Declarations::parse(&text)
+                    .unwrap()
+                    .get("weather")
+                    .unwrap()
+                    .declaration,
+                Err(Problem::Directory),
+                "{network} written in a file"
+            );
+        }
+        for local in ["/srv/weather", "/home//me/weather"] {
+            assert!(
+                Declaration::stdio(words(&["server"]), Vec::new(), Some(local.into())).is_ok(),
+                "{local}"
+            );
+        }
+    }
+
+    /// SERVERS-10: a file to read that is a network path is refused on every host, as a directory
+    /// is. Rejects a `reads` check that is `is_absolute` alone, which lets the confinement resolve
+    /// a path on a host the declaration's author chose.
+    #[test]
+    fn a_file_to_read_is_not_a_network_path() {
+        for network in [
+            "//host/share/key",
+            r"\\host\share\key",
+            r"\\?\UNC\host\share\key",
+        ] {
+            assert_eq!(
+                weather().reading(words(&["/srv/key", network])),
+                Err(Problem::Reads),
+                "{network}"
+            );
+            let text = format!(
+                r#"{{"servers": {{"weather": {{"transport": "stdio", "argv": ["server"], "reads": [{}]}}}}}}"#,
+                serde_json::Value::String(network.into())
+            );
+            assert_eq!(
+                Declarations::parse(&text)
+                    .unwrap()
+                    .get("weather")
+                    .unwrap()
+                    .declaration,
+                Err(Problem::Reads),
+                "{network} written in a file"
+            );
+        }
+        assert!(weather().reading(words(&["/srv/key"])).is_ok());
+    }
+
     #[test]
     fn a_remote_server_takes_no_variables_values_reads_or_directory() {
         let text = r#"{"servers": {
@@ -4000,6 +4201,112 @@ mod tests {
         declarations.insert("api", &configured);
         let parsed = Declarations::parse(&declarations.to_text()).unwrap();
         assert_eq!(parsed.get("api").unwrap().declaration, Ok(configured));
+    }
+
+    /// SERVERS-30: a remote declaration that is signed in to with OAuth keeps its scopes, writes
+    /// them only where there are some, and digests apart from the same address with none. The
+    /// regressions it rejects: a scope list left out of the digest, which would let an approval
+    /// and a stored token given for one list stand for another; a list written when empty, which
+    /// would change the digest of every declaration already approved; and a signed-in declaration
+    /// that also names the `Authorization` header it would send the access token in.
+    #[test]
+    fn oauth_scopes_are_checked_digested_only_where_present_and_roundtripped() {
+        let remote = Declaration::http("https://mail.example/mcp".into()).unwrap();
+        let read = "https://example/auth/mail.readonly";
+        let label = "https://example/auth/mail.labels";
+
+        let signed = remote.clone().signing_in(vec![read.into()]).unwrap();
+        assert_eq!(signed.oauth_scopes(), [read]);
+        assert_ne!(signed.digest(), remote.digest());
+        // None is as it was, so every approval given before there was a sign-in stands.
+        assert_eq!(
+            remote.clone().signing_in(vec![]).unwrap().digest(),
+            remote.digest()
+        );
+        let more = remote
+            .clone()
+            .signing_in(vec![read.into(), label.into()])
+            .unwrap();
+        assert_ne!(more.digest(), signed.digest());
+        // The order and a repeat are not a different list.
+        let again = remote
+            .clone()
+            .signing_in(vec![label.into(), read.into(), read.into()])
+            .unwrap();
+        assert_eq!(again.digest(), more.digest());
+        assert_eq!(again.oauth_scopes().len(), 2);
+        assert_eq!(signed.changes(&more), vec![Field::OauthScopes]);
+        assert_eq!(signed.changes(&remote), vec![Field::OauthScopes]);
+
+        // A scope is one printable word.
+        for refused in ["", "two words", "tab\there", "é", &"x".repeat(257)] {
+            assert_eq!(
+                remote.clone().signing_in(vec![refused.into()]),
+                Err(Problem::Scope),
+                "{refused:?}"
+            );
+        }
+        // A local server is not signed in to.
+        assert_eq!(
+            weather().signing_in(vec![read.into()]),
+            Err(Problem::Remote("oauth_scopes"))
+        );
+        // The access token is sent as `Authorization`, so a second answer to it is refused in
+        // either order.
+        let bearer = remote
+            .clone()
+            .heading(BTreeMap::new(), Some("TOKEN".into()))
+            .unwrap();
+        assert_eq!(
+            bearer.clone().signing_in(vec![read.into()]),
+            Err(Problem::Twice("Authorization".into()))
+        );
+        assert_eq!(
+            signed
+                .clone()
+                .heading(BTreeMap::new(), Some("TOKEN".into())),
+            Err(Problem::Twice("Authorization".into()))
+        );
+        assert_eq!(
+            signed.clone().heading(
+                BTreeMap::from([("authorization".into(), "VAR".into())]),
+                None
+            ),
+            Err(Problem::Twice("Authorization".into()))
+        );
+
+        // Written as a list, only where there is one, and read back the same.
+        let mut declarations = Declarations::default();
+        declarations.insert("mail", &more);
+        declarations.insert("plain", &remote);
+        let text = declarations.to_text();
+        let parsed = Declarations::parse(&text).unwrap();
+        assert_eq!(parsed.get("mail").unwrap().declaration, Ok(more));
+        assert_eq!(parsed.get("plain").unwrap().declaration, Ok(remote));
+        let written: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(written["servers"]["plain"].get("oauth_scopes").is_none());
+
+        // A list that is not one is a problem with the entry and not a missing one.
+        for bad in [
+            serde_json::json!("scope"),
+            serde_json::json!([1]),
+            serde_json::json!(["a b"]),
+        ] {
+            let entry = serde_json::json!({
+                "transport": "http",
+                "url": "https://mail.example/mcp",
+                "oauth_scopes": bad,
+            });
+            assert_eq!(Declaration::from_value(&entry), Err(Problem::Scope));
+        }
+        // A stdio entry that names one is the wrong key for its transport.
+        let local = serde_json::json!({
+            "transport": "stdio", "argv": ["/opt/srv"], "oauth_scopes": ["a"]
+        });
+        assert_eq!(
+            Declaration::from_value(&local),
+            Err(Problem::Key("oauth_scopes".into()))
+        );
     }
 
     #[test]

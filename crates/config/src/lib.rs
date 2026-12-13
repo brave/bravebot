@@ -59,6 +59,7 @@ mod settings;
 #[cfg(test)]
 mod testutil;
 pub mod time;
+pub mod tip_of_the_day;
 pub mod usage_ping;
 pub mod web_search_key;
 pub mod withheld;
@@ -1363,6 +1364,10 @@ fn gateway_route<'config>(
 
 /// Everything needed to talk to the backends this build can reach.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent settings, each resolved from its own key: one flag for each"
+)]
 pub struct Config {
     /// Bedrock configuration, when a settings file or the environment asked for it.
     ///
@@ -1422,6 +1427,9 @@ pub struct Config {
     ///
     /// `None` offers no `image_generate` tool.
     pub image_model: Option<String>,
+    /// Whether the settings in force let `image_generate` ask for an animated GIF, from the
+    /// `imageGif` setting (IMAGEGEN-11). `false` offers no GIF controls.
+    pub image_gif: bool,
     /// The `imageModel` the file named with `--settings` states, where the settings loader admitted
     /// that file as a layer, as the file spelled it.
     ///
@@ -1436,6 +1444,10 @@ pub struct Config {
     /// The most delegates one turn may have running at once, from the `maxRunningDelegates`
     /// setting. `None` leaves the kernel's own bound in force (`delegation.md` DELEGATE-7).
     pub max_running_delegates: Option<u32>,
+    /// Whether swarm mode is on, from the `swarm` setting, which only the person's own file and the
+    /// file `--settings` names can state. `false` leaves delegation as it was without the setting
+    /// (`delegation.md` DELEGATE-36).
+    pub swarm: bool,
     /// The model the settings in force name for a turn to move to when its own keeps failing, as
     /// the file spelled it.
     ///
@@ -1852,9 +1864,11 @@ impl Config {
         }
         config.advisor_model = settings.advisor_model().map(str::to_string);
         config.image_model = settings.image_model().map(str::to_string);
+        config.image_gif = settings.image_gif();
         config.named_image_model = settings.named_image_model().map(str::to_string);
         config.defer_mcp_tools_above = settings.defer_mcp_tools_above();
         config.max_running_delegates = settings.max_running_delegates();
+        config.swarm = settings.swarm();
         config.fallback_model = settings.fallback_model().map(str::to_string);
         config.summary_model = settings.summary_model().map(str::to_string);
         config.plan_model = settings.plan_model().map(str::to_string);
@@ -2006,9 +2020,11 @@ impl Config {
             default_model,
             advisor_model: None,
             image_model: None,
+            image_gif: false,
             named_image_model: None,
             defer_mcp_tools_above: None,
             max_running_delegates: None,
+            swarm: false,
             fallback_model: None,
             summary_model: None,
             plan_model: None,
@@ -2745,7 +2761,7 @@ impl Config {
                 .or_else(|| {
                     route
                         .provider
-                        .retrieves(route.sent.as_ref())
+                        .retrieves(route.key.as_ref(), route.sent.as_ref())
                         .then_some((None, managed::ModelRefusal::Retrieves))
                 })
             }
@@ -5367,6 +5383,19 @@ mod tests {
         }
     }
 
+    /// DELEGATE-36: the `swarm` setting reaches the configuration only from the person's own file;
+    /// absent, it is off.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn swarm_reaches_the_configuration_off_unless_the_persons_file_says_on() {
+        let on = Settings::parse(r#"{"swarm": true}"#);
+        let config = resolved(&on, |_| None, complete_env).expect("configured");
+        assert!(config.swarm);
+        let none = Settings::default();
+        let config = resolved(&none, |_| None, complete_env).expect("configured");
+        assert!(!config.swarm);
+    }
+
     /// DELEGATE-7: the bound a settings file names on the delegates a turn may have running is what
     /// the configuration carries to the turn, and a file that names none leaves the kernel's own.
     #[test]
@@ -5948,6 +5977,39 @@ mod tests {
         );
         let config = resolved(&responses, |_| None, complete_env).expect("configured");
         assert_eq!(config.model_refused("openai/gpt-5-search-api"), None);
+    }
+
+    /// BACKEND-48, LABEL-8, BACKEND-61, BACKEND-76: `model_refused` reads the effective protocol
+    /// `gateway_client` dispatches a request by, the model's own where its `npm` names one, not
+    /// the entry's. An `openai` entry defaults to the Responses protocol, where search is a tool a
+    /// request asks for and is never refused for; a model there overridden to chat completions
+    /// still searches, and the sibling that keeps Responses under the same sent id is not refused.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_model_overridden_to_chat_completions_is_refused_for_searching_though_its_entry_speaks_responses()
+     {
+        let settings = Settings::parse(
+            r#"{"provider": {"openai": {"options": {"apiKey": "test-token"},
+                "models": {
+                    "overridden": {
+                        "modelID": "gpt-5-search-api",
+                        "npm": "@ai-sdk/openai-compatible"
+                    },
+                    "not-overridden": {"modelID": "gpt-5-search-api"}
+                }}}}"#,
+        );
+        let config = resolved(&settings, |_| None, complete_env).expect("configured");
+        assert_eq!(
+            config.model_refused("openai/overridden"),
+            Some((None, ModelRefusal::Retrieves)),
+            "a model its own npm moved to chat completions was not refused for searching there"
+        );
+        assert_eq!(
+            config.model_refused("openai/not-overridden"),
+            None,
+            "a sibling naming the same sent id but keeping the entry's Responses protocol was \
+             refused as though it searched too"
+        );
     }
 
     /// The only way to say there are to be no gateways at all, which is half of what pinning a

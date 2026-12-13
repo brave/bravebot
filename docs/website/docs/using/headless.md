@@ -237,21 +237,29 @@ ends with it. `add` has to be typed at a terminal, so a command a session runs c
 
 A run has nobody to ask, so it reads and reports, and writes only if you typed `--accept-edits` or
 `--dangerously-skip-permissions` when you ran `add`. A run that the planner asks a question stops at
-the first one, exits with status 4 and keeps the question for `schedule pending`, which `schedule
-clear <id>` deletes. `schedule pause <id>` keeps an entry and its line and stops it from running, and
-`schedule resume <id>` lets it run again. A firing that finds the previous firing of the same entry
-still running is skipped. `history` lists each run with its exit status, the session it recorded and
-the tokens it spent.
+the first one, exits with status 4 and keeps the question for `schedule pending`, which
+`schedule clear <id>` deletes. `schedule pause <id>` keeps an entry and its line and stops it from
+running, and `schedule resume <id>` lets it run again. A firing that finds the previous firing of
+the same entry still running is skipped. `history` lists each run newest first with its outcome
+(`reported`, `quiet`, `failed`, `refused` or `skipped`), exit status (`-` when skipped), duration,
+the session it recorded and the tokens it spent, keeping the newest 20 non-skipped runs per entry.
+After three consecutive non-skipped failures or refusals, `schedule list` marks an active entry as
+`failing (<n> consecutive failures)` until a `reported` or `quiet` run clears it.
 
 To be told what a run printed, give `add` `--deliver-to /path/to/program`. After each run that
 program is started with the run's output on its standard input, for at most 60 seconds, and
-`schedule list` shows where each entry delivers. If it fails, one line on standard error says so and
-nothing else about the run changes. The output goes only to that program, and nothing can answer a
-question the run stopped at. [The reference](../reference/cli.md#schedule) has the options.
+`schedule list` shows where each entry delivers. Pass `--quiet` beside `--deliver-to` to tell the
+run to reply with `[SILENT]` when there is nothing worth reporting; delivery is suppressed and
+recorded as `quiet` only when the run exits 0 with a trusted `[SILENT]` answer (untrusted answers
+always deliver so untrusted content cannot silence a check). If delivery fails, one line on standard
+error says so and nothing else about the run changes. The output goes only to that program, and
+nothing can answer a question the run stopped at. [The reference](../reference/cli.md#schedule) has
+the options.
 
 In a session, `/schedule list`, `/schedule add ...` and the other subcommands do the same through the
 same code ([`/schedule`](../reference/commands.md#schedule-subcommand)); an entry added there reads
-and reports only.
+and reports only. In the desktop app, Settings > Schedules shows your schedules, health standing,
+pending questions, recent outcomes, and Pause/Resume and Run now actions.
 
 ## Running on an event
 

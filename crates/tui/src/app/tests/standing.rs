@@ -241,7 +241,9 @@ const A_CONTROL_OF_THE_FILES_STATE: Stands = [
     true, true, true, false, false, false, false, true, false, false,
 ];
 
-/// A hint is read by no key while a command the person typed is running.
+/// A hint is read by no key while a command the person typed is running. The row that says the
+/// session is still active is answered as a hint is: `/status` is carried out mid-turn and queues
+/// behind a command, which no line typed is read for.
 const A_HINT: Stands = [
     true, true, false, false, false, false, false, false, false, false,
 ];
@@ -321,6 +323,7 @@ fn expected(name: &str) -> (Kind, Stands) {
         | "the hint that moves a command to the background"
         | "the hint that returns a held view to its end"
         | "the hint that pastes a picture"
+        | "the row that says the session is still active"
         | "the permission mode under the box" => (Kind::Footer, A_HINT),
         "the hint that leaves shell mode" => (Kind::Footer, THE_WAY_OUT_OF_SHELL),
         "a call in the scroller" | "a call at rest" => (Kind::Call, A_TARGET_OF_THE_TRANSCRIPT),

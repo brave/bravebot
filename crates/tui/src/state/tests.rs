@@ -8214,6 +8214,7 @@ fn clearing_forgets_what_the_last_turn_read_out_of_the_cache() {
     let mut s = session();
     s.served_from_cache(
         bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 900,
             written_tokens: 100,
             stated: true,
@@ -8238,6 +8239,7 @@ fn clearing_forgets_what_the_last_turn_read_out_of_the_cache() {
 fn the_cache_figure_follows_which_turn_is_the_last_one() {
     let mut s = session();
     let first = bravebot_aichat::protocol::Cached {
+        written_1h_tokens: 0,
         read_tokens: 400,
         written_tokens: 50,
         stated: true,
@@ -8245,6 +8247,7 @@ fn the_cache_figure_follows_which_turn_is_the_last_one() {
     s.served_from_cache(first, 500);
     s.served_from_cache(
         bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 900,
             written_tokens: 100,
             stated: true,
@@ -8625,6 +8628,7 @@ fn cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses() {
         prompt_tokens: 1000,
         completion_tokens: 0,
         cached: Cached {
+            written_1h_tokens: 0,
             read_tokens: read,
             written_tokens: 0,
             stated: true,
@@ -12011,6 +12015,7 @@ mod replay {
             prompt_tokens: 200,
             completion_tokens: 50,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 120,
                 written_tokens: 30,
                 stated: true,
@@ -12024,6 +12029,7 @@ mod replay {
                 read: 200,
                 written: 50,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 120,
                     written_tokens: 30,
                     stated: true,
@@ -12075,6 +12081,7 @@ mod replay {
             prompt_tokens: 200,
             completion_tokens: 50,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 120,
                 written_tokens: 30,
                 stated: true,
@@ -12093,6 +12100,7 @@ mod replay {
                 read: 200,
                 written: 50,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 120,
                     written_tokens: 30,
                     stated: true,
@@ -12128,6 +12136,7 @@ mod replay {
             prompt_tokens: 200,
             completion_tokens: 50,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 120,
                 written_tokens: 30,
                 stated: true,
@@ -12149,6 +12158,7 @@ mod replay {
         s.complete("reply", Vec::new(), 400);
         s.charged_split(bravebot_session::sessions::Split::of(400, 100).with_cache(
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 250,
                 written_tokens: 20,
                 stated: true,
@@ -12170,6 +12180,7 @@ mod replay {
             read: 700,
             written: 300,
             cache: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 500,
                 written_tokens: 40,
                 stated: true,
@@ -12182,6 +12193,7 @@ mod replay {
         s.complete("reply", Vec::new(), 100);
         s.charged_split(bravebot_session::sessions::Split::of(100, 40).with_cache(
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 30,
                 written_tokens: 5,
                 stated: true,
@@ -12194,6 +12206,7 @@ mod replay {
                 read: 760,
                 written: 340,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 530,
                     written_tokens: 45,
                     stated: true,
@@ -12239,6 +12252,7 @@ mod replay {
         assert_eq!(
             s.split().cache,
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 50,
                 written_tokens: 10,
                 stated: true,

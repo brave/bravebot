@@ -14,23 +14,12 @@
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
+#[path = "../../sandbox-rules/src/network_text.rs"]
+mod network_text;
+
 /// The most links followed by hand on the way to one path before it is taken to be a cycle, which is
 /// the limit Linux puts on resolving one path.
 const MOST_LINKS: usize = 40;
-
-fn is_separator(byte: u8) -> bool {
-    byte == b'\\' || byte == b'/'
-}
-
-/// Whether `bytes` begin with a drive letter and its colon, and then end or go on at a separator.
-fn starts_at_a_drive(bytes: &[u8]) -> bool {
-    match bytes {
-        [letter, b':', rest @ ..] => {
-            letter.is_ascii_alphabetic() && rest.first().is_none_or(|&byte| is_separator(byte))
-        }
-        _ => false,
-    }
-}
 
 /// Whether `path` names a share on another machine or a device, read from its encoded bytes alone,
 /// so the answer is the same on every host. Every byte the grammar names is ASCII, so the bytes are
@@ -47,22 +36,12 @@ fn starts_at_a_drive(bytes: &[u8]) -> bool {
 ///
 /// A host that separates with `/` alone reads `//x` as the ordinary path `/x`, and this answers
 /// `true` for it all the same, so that a name is refused alike wherever it is read.
+///
+/// The decision is one body, `network_text::is_network_bytes` in `bravebot-sandbox-rules`, which
+/// this crate includes by path and which Verus proves against its specification there, so an edit
+/// to the grammar reaches every caller and fails `make check-verus` where it changes the meaning.
 pub fn is_network_path(path: impl AsRef<OsStr>) -> bool {
-    match path.as_ref().as_encoded_bytes() {
-        [first, second, rest @ ..] if is_separator(*first) && is_separator(*second) => {
-            let verbatim_drive = match rest {
-                [b'?', separator, tail @ ..] if is_separator(*separator) => starts_at_a_drive(tail),
-                _ => false,
-            };
-            !verbatim_drive
-        }
-        [first, b'?', b'?', separator, tail @ ..]
-            if is_separator(*first) && is_separator(*separator) =>
-        {
-            !starts_at_a_drive(tail)
-        }
-        _ => false,
-    }
+    network_text::is_network_bytes(path.as_ref().as_encoded_bytes())
 }
 
 /// Whether `path` is a network path ([`is_network_path`]) or the way to it goes through a link whose
