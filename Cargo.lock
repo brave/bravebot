@@ -287,6 +287,7 @@ dependencies = [
  "bravebot-config",
  "bravebot-core",
  "bravebot-diag",
+ "bravebot-filetype",
  "bravebot-i18n",
  "bravebot-net",
  "bravebot-sandbox",

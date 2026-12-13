@@ -112306,7 +112306,7 @@ fn a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked() {
             );
             if named.starts_with("//") || named.starts_with(r"\\") {
                 assert!(
-                    said.contains("another machine"),
+                    said.contains("network or device path"),
                     "{named} (write {write}) was not refused as a network path: {said}"
                 );
             }

@@ -59,7 +59,8 @@ name whoever made the link chose, and the sentence is the driver's own words, as
 ### PATHREQ-3: a path an `allowWrite` row refuses is refused, and not asked about
 
 `~`, `/`, a drive root, the home directory and any directory above it, `~/.ssh`, `~/.bravebot` (or the directory `BRAVEBOT_HOME` puts elsewhere), a
-credential location and any path holding a wildcard are refused whatever the person would answer;
+credential location, any path holding a wildcard and any path that is a network or device path
+([TRUST-18](../trust-map.md#TRUST-18)) are refused whatever the person would answer;
 a request to read `~/.bravebot/sessions` or a path inside it is the one exception, and a request to
 write there is refused like the rest of `~/.bravebot`. The result says so without asking, says what is true of the path that made it refuse (it holds
 credentials, a write there could leave code that runs later, it is too broad, or the person's own
@@ -68,7 +69,11 @@ deny list covers it) and not which setting decided it, and for a request to writ
 where the session would accept it.
 
 **Why.** Asking about a path no answer can grant teaches the person to say no to a question the
-program should not have put.
+program should not have put. A network or device path is decided from its text before the sandbox
+judges the path, since judging a name resolves it and on Windows resolving `\\host\share` connects to
+the host it names. This machine's own share is refused with the rest, as it is for a name a settings
+file gave: the planner writes the drive letter. The sentence is fixed wording and holds no part of the
+name, whatever the catalog language is.
 
 `verified-by: bravebot_sandbox::rules::a_request_is_refused_where_an_allow_write_entry_is`
 `verified-by: bravebot_sandbox::rules::only_a_read_of_the_session_records_is_granted_in_the_state_directory`
@@ -76,6 +81,7 @@ program should not have put.
 `verified-by: bravebot_sandbox::rules::a_directory_added_inside_or_above_the_state_directory_that_is_moved_is_refused`
 `verified-by: bravebot_agent::turn::a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked`
 `verified-by: bravebot_agent::turn::a_refused_path_request_says_why_and_points_a_write_at_the_unconfined_line`
+`verified-by: bravebot_agent::tools::tests::confinement::request_path_refuses_a_network_path_before_the_sandbox_resolves_it`
 
 <a id="PATHREQ-4"></a>
 ### PATHREQ-4: a person's yes is reach and not trust, and it is recorded

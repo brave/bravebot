@@ -21,6 +21,7 @@ bravebot-backtrace = { path = "../backtrace" }
 bravebot-config = { path = "../config" }
 bravebot-core = { path = "../core" }
 bravebot-diag = { path = "../diag" }
+bravebot-filetype = { path = "../filetype" }
 bravebot-i18n = { path = "../i18n" }
 bravebot-net = { path = "../net" }
 bravebot-sandbox = { path = "../sandbox" }

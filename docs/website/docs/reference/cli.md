@@ -802,6 +802,9 @@ opening such a link in a browser starts a terminal with this command. You do not
 A link carries two optional parameters, percent-encoded: `dir`, an absolute path, and `prompt`.
 Anything else in a link, a mode, a tool, a model or `dangerously-skip-permissions` among them,
 refuses the whole link with the argument status, since a link has no say in how the session runs.
+A `dir` that is a network or device path (`\\host\share\x`, `//host/share/x`, `\\?\UNC\host\share`,
+`\\.\pipe\x`) refuses the link as well, before the path is looked at, so opening the link does not
+make the computer connect to the host the path names.
 
 - **Where it starts.** In `dir` only if you already answered yes to trusting that directory in an
   earlier session. Otherwise in your home directory, and the first line of the session says so. The
