@@ -710,7 +710,7 @@ mod tests {
                 start: stale,
                 end: base,
             }],
-            vec![],
+            &[],
         );
         assert_eq!(added.inference, Duration::ZERO);
         assert_eq!(added.file_wait, Duration::ZERO);
@@ -744,12 +744,12 @@ mod tests {
         let later = waits.collected(
             interval(base, 1_000, 1_050),
             vec![during_the_wait, interval(base, 1_010, 1_030)],
-            vec![],
+            &[],
         );
         assert_eq!(later.inference, Duration::from_millis(3_020));
         assert_eq!(later.file_wait, Duration::ZERO);
 
-        let again = waits.collected(interval(base, 2_000, 2_010), vec![during_the_wait], vec![]);
+        let again = waits.collected(interval(base, 2_000, 2_010), vec![during_the_wait], &[]);
         assert_eq!(again.inference, Duration::ZERO);
         assert_eq!(waits.charged, Duration::from_millis(3_020));
     }

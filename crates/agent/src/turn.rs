@@ -7314,7 +7314,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         let status_after = |rounds_made: usize, bound: usize, budget: Option<u64>, tokens: u64| {
             let mut sink = bravebot_core::event::RecordingSink::new();
@@ -7450,7 +7450,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         let status_after = |reported: bool, honoured: bool| {
             let mut sink = bravebot_core::event::RecordingSink::new();
