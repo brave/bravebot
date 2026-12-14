@@ -1488,9 +1488,10 @@ for is not a default. Write both and the ceiling you wrote is the bound.
 A command is never given less than one second, and that figure is not configurable: below it a command
 would end at the moment it began.
 
-**Reaching the deadline is not a failure.** The command is stopped and whatever it printed comes back,
-which is why a server or a watcher is better started with `background: true` instead: see
-[the tools reference](../reference/run-tool.md#a-line-has-a-deadline).
+**Reaching the deadline is not a failure.** A command a job can hold is handed to the background at its
+deadline and goes on running, and any other command is stopped and whatever it printed comes back. A
+server or a watcher is better started with `background: true` from the first, so nothing waits on it at
+all: see [the tools reference](../reference/run-tool.md#a-line-has-a-deadline).
 
 A figure of `0` leaves the built-in one in force rather than meaning "no limit": so does anything that
 is not a whole number of seconds. The agent is told both figures, so a ceiling you raise is one it

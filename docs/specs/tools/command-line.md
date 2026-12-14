@@ -1323,22 +1323,26 @@ Neither figure is fixed at what was compiled in. A settings file may name both, 
 ones in force, since a ceiling it was not told about is one it never asks for. The floor is not among
 them.
 
-Reaching the deadline ends the run rather than failing it, exactly as the fixed limit does today:
-the stages are stopped as [RUN-11](run.md#RUN-11) says, what they printed is collected and returned
-under whatever label it had earned, and the stop is reported as structure so a caller can tell the
-two apart without reading a byte. Collection after a stop stays abandonable, because a stage can
-leave a child holding the write end of the pipe.
+Reaching the deadline ends the run rather than failing it, as [RUN-11](run.md#RUN-11) says.
+A line a job can hold is handed to the background unless it is run by a delegate or supplied with
+`stdin_ref`. The same processes go on, the call returns at once, and the result says the line reached
+its deadline. Every other line is stopped. What it printed is returned under the label it had earned,
+and the stop is reported as structure so a caller can tell the outcomes apart without reading the
+output. Collection after a stop stays abandonable because a stage can leave a child holding the write
+end of the pipe.
 
 Not a safety property. A program that finishes in time is no safer than one that does not.
 
 A run stopped at a deadline equal to the ceiling in force is reported separately from one stopped
-below it. A longer deadline cannot be asked for there, so the sentence says so and says to start the
-line again with `background: true`, which a deadline does not stop. The choice compares the
+below it. The sentence says a longer deadline cannot be asked for. It suggests `background: true`
+if the work can run as one pipeline without redirections or supplied input. The choice compares the
 deadline the run was given with the ceiling in force, two figures a person set, and reads nothing the
 program printed. The description of `run` also says that a build or test gate that may outlast the
 ceiling starts in the background.
 
 `verified-by: bravebot_agent::turn::a_run_is_stopped_at_the_deadline_its_call_named`
+`verified-by: bravebot_agent::turn::a_run_handed_on_at_its_deadline_is_read_by_a_look`
+`verified-by: bravebot_agent::turn::a_deadline_created_job_is_stopped_by_a_look_in_the_same_turn`
 `verified-by: bravebot_agent::turn::a_run_stopped_at_the_ceiling_in_force_is_told_so_and_one_below_it_is_not`
 `verified-by: bravebot_agent::report::a_run_stopped_at_the_ceiling_is_sent_to_the_background_and_one_below_it_is_not`
 `verified-by: bravebot_agent::tools::tests::run_arguments::the_run_tool_says_a_gate_that_may_outlast_the_ceiling_starts_in_the_background`

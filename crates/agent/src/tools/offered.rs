@@ -1760,9 +1760,10 @@ fn table(
                     "deadline_seconds": {
                         "type": "integer",
                         "description": format!(
-                            "Default {deadline_default}, from {} to {deadline_ceiling}. One past \
-                             the prompt cache lifetime rewrites the cache; prefer background: \
-                             true, watched with job_output in shorter waits.",
+                            "Default {deadline_default}, from {} to {deadline_ceiling}. One unrouted \
+                             pipeline becomes a job unless delegated or fed stdin_ref. Past prompt \
+                             cache lifetime: rewrites the cache; use background: true, watched \
+                             with job_output in shorter waits.",
                             crate::exec::FLOOR.as_secs()
                         )
                     },
