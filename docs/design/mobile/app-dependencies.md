@@ -49,3 +49,32 @@ Every crate comes from crates.io, and each lockfile pins each crate to a version
 ### Why not write the bindings by hand
 
 Without UniFFI, each platform's calls would be written by hand: JNI functions for Kotlin, a C interface and Swift wrappers for iOS, and the Rust on the other side of each, every one of them `unsafe`, with the conversions of every type and the polling of every future written twice and kept in step with the client by hand. UniFFI generates both sides from the Rust types. Its own `unsafe` is in `uniffi_core` and in the code its macros write into the crate that uses them. It is what the phone's client was planned around ([decision 21](decisions-and-tradeoffs.md#21-the-phones-core-reads-bytes-from-the-platforms-connection-and-sends-each-screen-its-changes)).
+
+## The Android app's Gradle build
+
+The app under `apps/android/` is built with Gradle, which brings its own set of dependencies. They are reviewed here as [decision 9](decisions-and-tradeoffs.md#9-mobile-dependencies-and-builds) asks, and checked by `make check-android` and `make check-android-deps`.
+
+### What ships in the release app
+
+The release app's runtime classpath is six libraries, all of them under Apache-2.0 (`net.java.dev.jna:jna` is also under LGPL-2.1-or-later, and this project takes the Apache-2.0 offer). The licence of each is listed in `apps/android/licences.txt`, and `contrib/check-android-deps.py` fails when a shipped library is missing from it, listed but not shipped, or under a licence outside its allowed list.
+
+| Library | Why |
+|---|---|
+| `net.java.dev.jna:jna` 5.19.1 (an AAR with its own native `libjnidispatch.so`) | the code UniFFI generates calls the Rust library through it |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-core` 1.11.0, its `-jvm` artifact and its BOM | the code UniFFI generates runs its futures on it |
+| `org.jetbrains.kotlin:kotlin-stdlib` 2.2.20 and `org.jetbrains:annotations` 23.0.0 | the Kotlin standard library, which the two above need |
+
+The app has no navigation library, UI kit or state framework. It draws with the framework's own `Activity` and `TextView` for now.
+
+### What the build downloads and verifies
+
+Gradle, the Android Gradle plugin, Android's lint and test tools, and the Kotlin compiler are downloaded by the build. The Gradle distribution is pinned by version and by the SHA-256 of its zip in `gradle-wrapper.properties`, and the wrapper's jar is the one Gradle publishes for that release, with the SHA-256 `621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8`. Every other artifact is pinned by `gradle/verification-metadata.xml`, which holds a SHA-256 for each, and the dependencies of each configuration are locked in `app/gradle.lockfile`. A build that resolves a library the lock does not list fails, and a version a build file declares gives way to the locked one until the lock is written again with `./gradlew :app:dependencies --write-locks`. The Android SDK platform, build tools and NDK 27.1 come from the SDK manager, which asks for the licences to be accepted; nothing pins their contents beyond the version.
+
+The Rust half is `contrib/android-rust.py`, which runs `cargo` with `--locked`, so it downloads the crates `Cargo.lock` and `uniffi-bindgen/Cargo.lock` name from crates.io, each checked against the checksum there, and runs UniFFI's generator with Cargo offline. No other Gradle build step downloads anything of its own.
+
+### What is checked, and what is not
+
+- `make check-android-deps` runs OSV-Scanner, a release pinned in the script and checked against its published checksum, over the libraries the release app ships, and fails on any advisory. It also scans the whole lockfile, which holds the Android Gradle plugin's own tools, and prints what it finds without failing: `guava`, `commons-lang3`, `httpclient` and `bcprov`/`bcpkix` have appeared there at versions with advisories, because the plugin pins them, and none of them is in the app.
+- No check reads the licences of the build tools, which are not shipped.
+- The debug build is signed with the key the release build uses, which is committed (`apps/android/app/shared.keystore`) and protects nothing. It signs every build until the app is distributed, and a host must refuse an app signed with it before then ([item 8](implementation-plan.md#8-give-the-phone-its-keys-at-pairing-and-check-the-phone-is-genuine)).
+

@@ -79,3 +79,5 @@ Escaping and the reading of approval payloads are the Rust core's ([work out eac
 ## Dependencies
 
 Each shell's dependencies are reviewed under [decision 9](decisions-and-tradeoffs.md#9-mobile-dependencies-and-builds) when it lands, and recorded in [app-dependencies.md](app-dependencies.md). The shells use the platform's own UI libraries, with no navigation library, UI kit or state framework beyond them.
+
+The Android app is a Gradle project in `apps/android` with a debug and a release build type. The debug build carries the replay transport and leaves its window open to screenshots and recordings, so a developer or an agent can see it run; the release build has neither, and its window is secure. Gradle builds the Rust client and writes the Kotlin bindings and the phone's string resources through `contrib/android-rust.py`, so none of them is committed, and `make check-android` builds, lints and tests both build types without a device.
