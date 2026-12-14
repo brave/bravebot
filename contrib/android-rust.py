@@ -14,6 +14,7 @@ logic of its own and each step can be run and tested without Gradle:
     library --abi ABI --build-type T --out DIR
                                         the client's shared library for one Android ABI
     resources --out DIR                 the phone's words as Android string resources
+    messages --out DIR                  the Kotlin that names the resource of each phone message
 
 The library is built with the linker of NDK NDK_VERSION, found in the SDK at ANDROID_HOME or
 ANDROID_SDK_ROOT, or at ANDROID_NDK_ROOT or ANDROID_NDK_HOME when that is the same version, and no
@@ -160,11 +161,12 @@ def library(abi, profile, out):
     shutil.copy2(built, destination / built.name)
 
 
-def resources(out):
-    """Writes the phone's messages as Android string resources under OUT."""
+def resources(what, out):
+    """Writes the phone's messages under OUT: as Android string resources, or as the Kotlin that
+    names the resource of each."""
     out.mkdir(parents=True, exist_ok=True)
     run(["cargo", "run", "--quiet", "--locked", "-p", "bravebot-i18n", "--bin",
-         "write_phone_resources", "--", str(out)])
+         "write_phone_resources", "--", "res" if what == "resources" else "kotlin", str(out)])
 
 
 def selftest():
@@ -234,6 +236,7 @@ def main():
     built.add_argument("--build-type", dest="profile", choices=("debug", "release"), required=True)
     built.add_argument("--out", type=Path, required=True)
     commands.add_parser("resources").add_argument("--out", type=Path, required=True)
+    commands.add_parser("messages").add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.selftest:
         return selftest()
@@ -241,8 +244,8 @@ def main():
         bindings(args.profile, args.out)
     elif args.command == "library":
         library(args.abi, args.profile, args.out)
-    elif args.command == "resources":
-        resources(args.out)
+    elif args.command in ("resources", "messages"):
+        resources(args.command, args.out)
     else:
         parser.print_help()
         return 2

@@ -406,3 +406,59 @@ fn a_plural_in_a_language_with_no_rule_is_refused() {
         "{problem}"
     );
 }
+
+/// The app looks each message up by the id the presenter names, and the build fails where a string
+/// is missing, because the generated Kotlin names each message's resource itself. A message that
+/// counts is chosen by the first value the presenter gives for it.
+#[test]
+fn the_kotlin_maps_each_message_to_its_resource_and_a_plural_to_the_value_it_counts() {
+    let catalogs = [catalog(
+        "en-US",
+        "phone-send = Send\n\
+         phone-watch = Watch { $number } on { $path }\n\
+         phone-write-counts = { $added ->\n    [one] { $added } line added, { $kept } kept\n   *[other] { $added } lines added, { $kept } kept\n    }\n\
+         ui-theme = Theme\n",
+    )];
+    let kotlin = kotlin(&catalogs[0]);
+    assert!(
+        kotlin.contains(r#""phone-send" -> PhoneResource.Text(R.string.phone_send)"#),
+        "{kotlin}"
+    );
+    assert!(
+        kotlin.contains(r#""phone-watch" -> PhoneResource.Text(R.string.phone_watch)"#),
+        "{kotlin}"
+    );
+    assert!(
+        kotlin.contains(
+            r#""phone-write-counts" -> PhoneResource.Plural(R.plurals.phone_write_counts)"#
+        ),
+        "{kotlin}"
+    );
+    assert!(!kotlin.contains("ui-theme"), "{kotlin}");
+}
+
+/// The Kotlin is written the same on every run, for every message the phone has, and the file the
+/// build adds is replaced, not added to.
+#[test]
+fn the_kotlin_names_every_phone_message_the_same_on_every_run() -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let catalogs = load(&root.join("locales"), "en-US");
+    let first = kotlin(&catalogs[0]);
+    assert_eq!(first, kotlin(&catalogs[0]));
+    let phone_messages = catalogs[0]
+        .messages
+        .keys()
+        .filter(|id| id.starts_with(PREFIX))
+        .count();
+    assert!(phone_messages > 150, "{phone_messages}");
+    assert_eq!(first.matches("PhoneResource.").count(), phone_messages);
+    let directory =
+        std::env::temp_dir().join(format!("bravebot-phone-kotlin-{}", std::process::id()));
+    std::fs::remove_dir_all(&directory).ok();
+    write_kotlin(&first, &directory)?;
+    write_kotlin(&first, &directory)?;
+    let written = std::fs::read_to_string(directory.join(KOTLIN_FILE)).unwrap_or_default();
+    std::fs::remove_dir_all(&directory).ok();
+    assert_eq!(written, first);
+    Ok(())
+}
