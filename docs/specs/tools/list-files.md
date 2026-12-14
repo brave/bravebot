@@ -460,9 +460,11 @@ same way. An unreadable pattern must not come back looking like a fact about the
 
 `list_files` respells a typed `directory` the same way `read_file` respells a `path`
 ([READ-11](read-file.md#READ-11)): the same three kinds of space, the same strategy for choosing
-the candidates, and the same fixed sentence, naming neither spelling, added once a directory is
-listed under another spelling. Listing is read-only, so a directory never has `write_file`'s reason
-not to respell. The directory opened is gated as itself: a deny rule and confinement apply to it,
+the candidates, and the same fixed sentence, naming neither spelling. Once a directory is listed
+under another spelling, every result the call comes back with after that carries the sentence,
+including a refusal for a reason unrelated to the respelling itself, the same way `edit_file`'s
+does ([EDIT-9](edit-file.md#EDIT-9)). Listing is read-only, so a directory never has `write_file`'s
+reason not to respell. The directory opened is gated as itself: a deny rule and confinement apply to it,
 exactly as they do for the directory as typed. Where no candidate is a directory either, and the
 last component of the typed name holds a space, the not-found error gets the hint `read_file` gives,
 worded for a directory in place of a file. The sentence a quarantined listing's references are

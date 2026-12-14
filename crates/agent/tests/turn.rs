@@ -123657,6 +123657,56 @@ fn a_search_finds_the_directory_whose_space_is_another_kind() {
     );
 }
 
+/// SEARCH-15. A search refused for a reason unrelated to the respelling, an `output` value off the
+/// closed list, still says the directory was opened under another spelling.
+#[test]
+fn a_search_refused_after_a_respelling_keeps_the_respelling_note() {
+    let scratch = Scratch::new("respell-search-bad-output");
+    std::fs::create_dir_all(scratch.path.join("with\u{202f}space")).unwrap();
+    std::fs::write(
+        scratch.path.join("with\u{202f}space/kept.txt"),
+        "needle here",
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let arguments = json!({
+        "pattern": "needle",
+        "directory": "with space",
+        "output": "bogus",
+    })
+    .to_string();
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("search", &arguments),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("search it"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+    let last = received
+        .try_iter()
+        .last()
+        .expect("the planner was sent a result");
+    let told = newest_tool_result_text(&last);
+    assert!(
+        told.contains("must be one of lines, files or count"),
+        "not refused: {told}"
+    );
+    assert!(
+        told.contains("differs only in the kind of space"),
+        "the planner was not told another spelling was opened: {told}"
+    );
+}
+
 /// SEARCH-15. A search of a respelled directory nobody vouched for comes back as one reference,
 /// quarantined the way any untrusted search result is, and the reference is described by the
 /// name the planner typed, never the disk's own spelling (LIST-2).

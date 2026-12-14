@@ -601,8 +601,10 @@ result that found matches says the answer may be partial. `repo_map` does not re
 `search` respells a typed `directory` the same way `list_files` respells one
 ([LIST-8](list-files.md#LIST-8)), which is the same way `read_file` respells a `path`
 ([READ-11](read-file.md#READ-11)): the same three kinds of space, the same strategy for choosing
-the candidates, and the same fixed sentence, naming neither spelling, added once a directory is
-searched under another spelling. Searching is read-only, so a directory never has `write_file`'s
+the candidates, and the same fixed sentence, naming neither spelling. Once a directory is searched
+under another spelling, every result the call comes back with after that carries the sentence,
+including a refusal for a reason unrelated to the respelling itself, the same way `edit_file`'s does
+([EDIT-9](edit-file.md#EDIT-9)). Searching is read-only, so a directory never has `write_file`'s
 reason not to respell. The directory opened is gated as itself: a deny rule and confinement apply
 to it, exactly as they do for the directory as typed. Where no candidate is a directory either, and
 the last component of the typed name holds a space, the not-found error gets the hint `read_file`
@@ -615,4 +617,5 @@ for the same reason [read-file.md](read-file.md) gives.
 `verified-by: bravebot_agent::turn::a_search_finds_the_directory_whose_space_is_another_kind`
 `verified-by: bravebot_agent::turn::a_search_of_a_directory_that_is_there_or_matches_nothing_is_not_respelled`
 `verified-by: bravebot_agent::turn::a_quarantined_search_of_a_respelled_directory_does_not_name_the_disk_spelling`
+`verified-by: bravebot_agent::turn::a_search_refused_after_a_respelling_keeps_the_respelling_note`
 `verified-by: bravebot_agent::turn::a_deny_rule_on_the_spelling_opened_refuses_the_search`
