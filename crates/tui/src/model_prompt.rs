@@ -27,6 +27,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::sync::mpsc;
 
 use crate::list_picker::{self, Placed};
@@ -36,9 +37,28 @@ use crate::wrap::display_width;
 use bravebot_i18n::t;
 use unicode_width::UnicodeWidthChar;
 
-/// What a listing that was asked for in the background answers: the rows, and one sentence for each
-/// service whose rows could not be read, or why there is no list at all.
-pub type Listed = Result<(Vec<Model>, Vec<String>), String>;
+/// What a listing asked for in the background sends as the services behind it answer
+/// ([BACKEND-64](../../../docs/specs/backends.md#BACKEND-64)).
+///
+/// One message per service rather than one for the whole roster, so a picker draws a service's rows
+/// the moment they arrive and does not hold them behind the slowest service still being asked.
+#[derive(Debug)]
+pub enum Listed {
+    /// One service answered: its rows, at the position [BACKEND-4] gives it among every other
+    /// service's, and the sentence to say instead where it could not be read
+    /// ([BACKEND-19](../../../docs/specs/backends.md#BACKEND-19)).
+    ///
+    /// [BACKEND-4]: ../../../docs/specs/backends.md#BACKEND-4
+    Settled {
+        slot: usize,
+        rows: Vec<Model>,
+        problem: Option<String>,
+    },
+    /// Every service has answered. No more rows are coming.
+    Done,
+    /// Nothing could be offered at all, and why.
+    Failed(String),
+}
 
 /// What [`Picker::settle`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -89,8 +109,14 @@ impl Scope {
 /// What the picker is showing and where the cursor is.
 #[derive(Debug)]
 pub struct Picker {
-    /// Everything on offer, in the order the roster was composed in.
+    /// Everything on offer so far, in the order the roster was composed in: flattened from `chunks`
+    /// every time one more of them arrives.
     models: Vec<Model>,
+    /// Each service's rows that have arrived, keyed by the slot [BACKEND-4] gives it, so a service
+    /// that answers out of turn still lands in that order once `models` is next flattened from this.
+    ///
+    /// [BACKEND-4]: ../../../docs/specs/backends.md#BACKEND-4
+    chunks: BTreeMap<usize, Vec<Model>>,
     /// What has been typed to narrow it.
     search: String,
     /// Which of the matching models is under the cursor.
@@ -125,6 +151,7 @@ impl Picker {
     pub fn new(models: Vec<Model>, current: Option<&str>) -> Self {
         let mut picker = Self {
             models,
+            chunks: BTreeMap::new(),
             search: String::new(),
             selected: 0,
             current: current.map(str::to_string),
@@ -180,21 +207,52 @@ impl Picker {
         self.listing.is_some()
     }
 
-    /// Take the rows if they have arrived, without waiting for them.
+    /// Take whatever rows have arrived since the last call, without waiting for more.
     ///
-    /// What has been typed while waiting narrows the rows when they come, and the cursor goes to
-    /// the model in use among the ones that match.
+    /// Drains every message waiting on the channel, so a pass of the loop that is slow to ask again
+    /// still sees each service that answered meanwhile rather than only the last of them. What has
+    /// been typed while waiting narrows the rows when they come, and the cursor goes to the model in
+    /// use among the ones that match, the first time any arrive; an arrival after that keeps the
+    /// cursor on the model it was already on ([`Picker::grow`]).
     pub fn settle(&mut self) -> Arrival {
-        let Some(listing) = &self.listing else {
+        if self.listing.is_none() {
             return Arrival::Nothing;
+        }
+        let mut problems = Vec::new();
+        let mut grew = false;
+        let done = loop {
+            let Some(listing) = &self.listing else {
+                break None;
+            };
+            match listing.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => break None,
+                Ok(Listed::Settled {
+                    slot,
+                    rows,
+                    problem,
+                }) => {
+                    if !rows.is_empty() {
+                        self.chunks.insert(slot, rows);
+                        grew = true;
+                    }
+                    problems.extend(problem);
+                }
+                Ok(Listed::Done) => break Some(Ok(())),
+                Ok(Listed::Failed(problem)) => break Some(Err(problem)),
+                // The thread that was asking ended without finishing.
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    break Some(Err(t!(model_picker_listing_lost).to_string()));
+                }
+            }
         };
-        match listing.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => Arrival::Nothing,
-            Ok(Ok((models, problems))) => {
+        match done {
+            Some(Err(problem)) => {
                 self.listing = None;
-                self.models = models;
-                self.select_current();
-                let mut problems = problems;
+                Arrival::Failed(problem)
+            }
+            Some(Ok(())) => {
+                self.listing = None;
+                self.grow();
                 if let Some(wanted) = &self.wanted
                     && !self.holds(wanted)
                 {
@@ -202,16 +260,41 @@ impl Picker {
                 }
                 Arrival::Rows(problems)
             }
-            Ok(Err(problem)) => {
-                self.listing = None;
-                Arrival::Failed(problem)
+            None if grew => {
+                self.grow();
+                Arrival::Rows(problems)
             }
-            // The thread that was asking ended without answering.
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.listing = None;
-                Arrival::Failed(t!(model_picker_listing_lost).to_string())
-            }
+            None if !problems.is_empty() => Arrival::Rows(problems),
+            None => Arrival::Nothing,
         }
+    }
+
+    /// Fold what [`Picker::chunks`] now holds into [`Picker::models`], keeping the cursor on the
+    /// model it was on, or putting it on the model a prompt file named or the one in use where
+    /// this is the first service to answer ([`Picker::select_current`]).
+    ///
+    /// A model found by its key survives an index shift the way a typed search already has to
+    /// ([`Picker::searching`]): a later service's rows can land above an already-drawn row, since
+    /// [BACKEND-4] orders the roster by configuration and not by which service answered first, and
+    /// holding the cursor by index would walk it onto whatever now sits there instead.
+    ///
+    /// [BACKEND-4]: ../../../docs/specs/backends.md#BACKEND-4
+    fn grow(&mut self) {
+        let had_rows_before = !self.models.is_empty();
+        let was = self.under_cursor().map(|model| model.key.clone());
+        self.models = self.chunks.values().flatten().cloned().collect();
+        if had_rows_before {
+            if let Some(was) = was {
+                self.selected = self
+                    .matching()
+                    .iter()
+                    .position(|model| model.key == was)
+                    .unwrap_or(0);
+            }
+        } else {
+            self.select_current();
+        }
+        self.held_from = None;
     }
 
     /// Put the cursor on the model a prompt file named, or the model in use, or the first row where
@@ -1262,6 +1345,19 @@ mod tests {
         model.key == bravebot_config::DEFAULT_MODEL
     }
 
+    /// Answer a loading picker's channel with `rows`, all at one slot, and say the roster is
+    /// done: what a test wants where the arrival itself is not what it is testing.
+    fn settle_all(answer: &mpsc::Sender<Listed>, rows: Vec<Model>) {
+        answer
+            .send(Listed::Settled {
+                slot: 0,
+                rows,
+                problem: None,
+            })
+            .unwrap();
+        answer.send(Listed::Done).unwrap();
+    }
+
     fn offered() -> Vec<Model> {
         vec![
             the_default(),
@@ -1736,7 +1832,7 @@ mod tests {
             let (answer, listing) = mpsc::channel();
             let mut picker =
                 Picker::loading(Some("claude-3-sonnet"), listing).wanting(Some(wanted.to_string()));
-            answer.send(Ok((offered(), Vec::new()))).unwrap();
+            settle_all(&answer, offered());
 
             assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
 
@@ -1758,7 +1854,7 @@ mod tests {
         let (answer, listing) = mpsc::channel();
         let mut picker =
             Picker::loading(Some("claude-3-sonnet"), listing).wanting(Some("no-such".to_string()));
-        answer.send(Ok((offered(), Vec::new()))).unwrap();
+        settle_all(&answer, offered());
 
         let Arrival::Rows(said) = picker.settle() else {
             panic!("the rows did not arrive");
@@ -1778,7 +1874,7 @@ mod tests {
             let mut picker =
                 Picker::loading(Some("claude-3-sonnet"), listing).wanting(Some(wanted.to_string()));
             typing(&mut picker, "claude");
-            answer.send(Ok((offered(), Vec::new()))).unwrap();
+            settle_all(&answer, offered());
 
             assert_eq!(picker.settle(), Arrival::Rows(Vec::new()), "{wanted}");
 
@@ -1805,14 +1901,142 @@ mod tests {
             "{waiting}"
         );
 
-        answer
-            .send(Ok((offered(), Vec::new())))
-            .expect("the picker dropped its listing");
+        settle_all(&answer, offered());
         assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
 
         let arrived = rendered(&picker);
         assert!(!arrived.contains(t!(model_picker_loading)), "{arrived}");
         assert!(arrived.contains("Llama 3 8B"), "{arrived}");
+    }
+
+    /// BACKEND-64: a service's rows are drawn as soon as they arrive, while a slower service is
+    /// still being asked, rather than once every service has answered.
+    ///
+    /// The regression this rejects is a picker that holds every arrival back until the channel
+    /// carries [`Listed::Done`], which would leave `matching()` empty here even though one service
+    /// has already answered.
+    #[test]
+    fn a_fast_services_rows_are_drawn_while_a_slower_one_is_still_awaited() {
+        let (answer, listing) = mpsc::channel();
+        let mut picker = Picker::loading(None, listing);
+        assert!(picker.matching().is_empty(), "rows before anything arrived");
+
+        answer
+            .send(Listed::Settled {
+                slot: 0,
+                rows: vec![served_by("OpenRouter", "openrouter/fast", "fast")],
+                problem: None,
+            })
+            .unwrap();
+
+        assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
+        assert!(
+            picker.is_loading(),
+            "the picker stopped loading before every service answered"
+        );
+        let names: Vec<&str> = picker
+            .matching()
+            .iter()
+            .map(|model| model.display_name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            ["fast"],
+            "the fast service's rows were not drawn while the slow one was still awaited"
+        );
+    }
+
+    /// BACKEND-4, BACKEND-64: a service earlier in the configuration whose rows arrive after a
+    /// later service's still lands above it once both are in, since each service's rows are kept
+    /// at the position the configuration gives them and not at their arrival order.
+    ///
+    /// The regression this rejects is rows simply appended as they arrive, which would draw the
+    /// service answered first above the one the configuration lists first.
+    #[test]
+    fn a_services_rows_land_above_an_earlier_arrival_that_a_later_slot_answered() {
+        let (answer, listing) = mpsc::channel();
+        let mut picker = Picker::loading(None, listing);
+
+        // Slot 1 answers first, even though it is later in the configuration's order.
+        answer
+            .send(Listed::Settled {
+                slot: 1,
+                rows: vec![served_by("Later", "later/one", "later-one")],
+                problem: None,
+            })
+            .unwrap();
+        assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
+        assert_eq!(
+            picker
+                .matching()
+                .iter()
+                .map(|model| model.key.as_str())
+                .collect::<Vec<_>>(),
+            ["later/one"]
+        );
+
+        // Slot 0 answers after it, and its row lands above slot 1's despite arriving second.
+        answer
+            .send(Listed::Settled {
+                slot: 0,
+                rows: vec![served_by("Earlier", "earlier/one", "earlier-one")],
+                problem: None,
+            })
+            .unwrap();
+        answer.send(Listed::Done).unwrap();
+        assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
+
+        assert_eq!(
+            picker
+                .matching()
+                .iter()
+                .map(|model| model.key.as_str())
+                .collect::<Vec<_>>(),
+            ["earlier/one", "later/one"],
+            "the service earlier in the configuration did not land above the one answered first"
+        );
+    }
+
+    /// BACKEND-64: the cursor stays on the model it was on when a later arrival inserts rows above
+    /// it, the same property [`Picker::searching`] already keeps while a typed search narrows or
+    /// widens the list.
+    ///
+    /// The regression this rejects is a cursor kept by index, which an insertion above it would
+    /// walk onto whatever model now sits at that index rather than the one a person was looking at.
+    #[test]
+    fn the_cursor_stays_on_the_model_it_was_on_when_a_later_services_rows_insert_above_it() {
+        let (answer, listing) = mpsc::channel();
+        let mut picker = Picker::loading(None, listing);
+
+        answer
+            .send(Listed::Settled {
+                slot: 1,
+                rows: vec![
+                    served_by("Later", "later/one", "later-one"),
+                    served_by("Later", "later/two", "later-two"),
+                ],
+                problem: None,
+            })
+            .unwrap();
+        assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
+        handle_key(&mut picker, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(picker.chosen().unwrap().key, "later/two");
+
+        answer
+            .send(Listed::Settled {
+                slot: 0,
+                rows: vec![served_by("Earlier", "earlier/one", "earlier-one")],
+                problem: None,
+            })
+            .unwrap();
+        answer.send(Listed::Done).unwrap();
+        assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
+
+        assert_eq!(
+            picker.chosen().unwrap().key,
+            "later/two",
+            "the cursor followed the index instead of the model when a row inserted above it"
+        );
     }
 
     /// A search that matches nothing in a list that has arrived says so, and does not say the list is
