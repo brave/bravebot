@@ -526,8 +526,8 @@ mod platform {
     /// PNG and JPEG are sent as they are. A TIFF, a GIF or a WebP is read the same way, decoded
     /// and sent as the PNG [`bravebot_agent::picture::recoded_as_png`] makes of it, which is what
     /// AppKit does for a TIFF on macOS ([PASTE-7](../../../docs/specs/pasting.md#PASTE-7)):
-    /// nothing here has a reason to prefer one of the three over another, so they are tried in the
-    /// order the issue that added them named.
+    /// nothing here has a reason to prefer one of the three over another, so the order among them
+    /// is arbitrary.
     pub const FLAVOURS: &[Flavour] = &[
         Flavour {
             offered: PNG,
@@ -1928,24 +1928,32 @@ esac"#,
 
     /// With a PNG, a JPEG, a TIFF, a GIF and a WebP all on offer, the PNG is still asked for
     /// first, so a build that widened the Linux flavour list has not moved PNG and JPEG behind
-    /// the three it added (PASTE-7's order).
+    /// the three it added (PASTE-7's order). The TIFF, GIF and WebP are real pictures a build
+    /// decodes, not placeholder text: text under one of those names would fail to decode, read as
+    /// the flavour not being held, and move on to PNG regardless of where PNG sat in the list, so
+    /// a regression that moved PNG behind a flavour that does decode would pass unnoticed.
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_png_is_still_asked_for_before_the_newly_added_flavours() {
-        let (directory, find) = fake_tools(
-            "clipboard-linux-png-first-of-five",
-            Some(
-                r#"
-case "$*" in
-  *"--type image/png"*) printf 'png bytes' ;;
-  *"--type image/tiff"*) printf 'tiff bytes' ;;
-  *"--type image/gif"*) printf 'gif bytes' ;;
-  *"--type image/webp"*) printf 'webp bytes' ;;
-  *) exit 1 ;;
-esac"#,
-            ),
-            None,
+        let label = "clipboard-linux-png-first-of-five";
+        let tiff_path = crate::testutil::scratch_dir(label).join("picture.tiff");
+        let gif_path = crate::testutil::scratch_dir(label).join("picture.gif");
+        let webp_path = crate::testutil::scratch_dir(label).join("picture.webp");
+        let body = format!(
+            "case \"$*\" in\n  \
+             *\"--type image/png\"*) printf 'png bytes' ;;\n  \
+             *\"--type image/tiff\"*) cat '{}' ;;\n  \
+             *\"--type image/gif\"*) cat '{}' ;;\n  \
+             *\"--type image/webp\"*) cat '{}' ;;\n  \
+             *) exit 1 ;;\nesac",
+            tiff_path.display(),
+            gif_path.display(),
+            webp_path.display(),
         );
+        let (directory, find) = fake_tools(label, Some(&body), None);
+        std::fs::write(&tiff_path, red_pixel_tiff()).unwrap();
+        std::fs::write(&gif_path, picture_as(image::ImageFormat::Gif)).unwrap();
+        std::fs::write(&webp_path, picture_as(image::ImageFormat::WebP)).unwrap();
 
         let found = platform::image_found_by(find);
 

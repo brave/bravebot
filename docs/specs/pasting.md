@@ -677,8 +677,9 @@ opened. It sends nothing to a model and adds nothing to the transcript.
   stops at the first answer. On macOS a clipboard holding only text starts five, `osascript` for the
   files, the PNG, the JPEG and the TIFF and then `pbpaste`, at about 70 ms each. On Linux each
   flavour and each file type is asked of up to two tools, `wl-paste` then `xclip`, so a clipboard
-  holding only text starts up to seventeen now that TIFF, GIF and WebP are tried as well as PNG and
-  JPEG, up from eleven. On Windows each read is a PowerShell that loads the clipboard assembly.
+  holding only text starts up to seventeen: the two file types and the five picture flavours, each
+  asked of up to two tools, and `wl-paste`, `xclip` and `xsel` tried for the text. On Windows each
+  read is a PowerShell that loads the clipboard assembly.
 
 - **A TIFF can paste a picture where the text beside it was meant.** On macOS the system offers a
   TIFF for any picture it holds, and the TIFF is the last picture flavour tried, so an application
