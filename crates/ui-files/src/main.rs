@@ -15,7 +15,8 @@
 )]
 
 #[cfg(any(windows, test))]
-mod names;
+#[path = "names.rs"]
+pub(crate) mod names;
 #[cfg(unix)]
 mod posix;
 #[cfg(windows)]

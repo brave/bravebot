@@ -2752,6 +2752,27 @@ mod phases {
             carried(&root),
         );
         assert!(matches!(failed, Phase::Over(Err(_))));
+
+        let refused = Phase::after_a_session_chose_a_layout(
+            Ok(Ended::Refused("the definition was refused".into())),
+            carried(&root),
+        );
+        assert!(
+            matches!(refused, Phase::Over(Ok(Ended::Refused(_)))),
+            "a refused ending changed the layout"
+        );
+        let mut change = carried(&root);
+        change.layout = Layout::Default;
+        let fresh =
+            Phase::after_a_session_chose_a_layout(Ok(Ended::Left(Some(resumable("5-6")))), change);
+        let Phase::Session {
+            start: Start::Fresh,
+            layout: Layout::Default,
+            carrying: Some(_),
+        } = fresh
+        else {
+            panic!("leaving for the default layout did not begin a fresh session");
+        };
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2781,6 +2802,24 @@ mod phases {
         assert!(matches!(
             Phase::after_the_bots_screen(bots_screen::Exit::Failed(io::Error::other("x")), None),
             Phase::Over(Err(_))
+        ));
+        assert!(matches!(
+            Phase::after_the_bots_screen(
+                bots_screen::Exit::Bot {
+                    slug: "keeper".into(),
+                    conversation: None,
+                },
+                None
+            ),
+            Phase::Session {
+                start: Start::Bot { .. },
+                layout: Layout::Bots,
+                carrying: None
+            }
+        ));
+        assert!(matches!(
+            Phase::after_the_bots_screen(bots_screen::Exit::Layout(Layout::Bots), None),
+            Phase::NoSession(_)
         ));
     }
 }

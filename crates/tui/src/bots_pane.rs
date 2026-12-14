@@ -87,8 +87,15 @@ pub struct State {
     list: WhichList,
     conversation_at: usize,
     turn_running_for: Option<String>,
-    /// The map the open session holds, when the panes are drawn over one.
-    session_trust: Option<bravebot_core::trust::TrustStore>,
+    /// The map the open session holds, with the folder and bot it belongs to.
+    session_trust: Option<SessionTrust>,
+}
+
+#[derive(Clone, Debug)]
+struct SessionTrust {
+    folder: String,
+    slug: String,
+    map: bravebot_core::trust::TrustStore,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -352,11 +359,18 @@ impl State {
             .filter(|folder| !folder.is_empty())
     }
 
-    /// The live map when a session is open in this folder. Otherwise the conversation's saved
-    /// map, and a map that trusts nothing when there is none.
+    /// The live map when the open session is this bot in this folder. Otherwise the
+    /// conversation's saved map, and a map that trusts nothing when there is none.
     fn map_for(&self, folder: &str) -> bravebot_core::trust::TrustStore {
-        if let Some(trust) = &self.session_trust {
-            return trust.clone();
+        if let Some(trust) = &self.session_trust
+            && trust.folder == folder
+            && self
+                .listing
+                .rows
+                .get(self.selected)
+                .is_some_and(|row| row.slug == trust.slug)
+        {
+            return trust.map.clone();
         }
         self.saved_map(folder)
             .unwrap_or_else(|| bravebot_core::trust::TrustStore::new(folder))
@@ -584,7 +598,14 @@ impl State {
                 }
                 self.conversation_at = Self::index_after(self.conversation_at, step, count);
             }
-            WhichList::Memory => {}
+            WhichList::Memory => {
+                let count = self.row_count();
+                if count == 0 {
+                    return;
+                }
+                self.selected = Self::index_after(self.selected, step, count);
+                self.back_to_the_first_conversation();
+            }
         }
     }
 
@@ -603,9 +624,17 @@ impl State {
         self.turn_running_for = slug;
     }
 
-    /// The map a session open in the terminal holds, for the memory's standing.
-    pub fn set_session_trust(&mut self, trust: Option<bravebot_core::trust::TrustStore>) {
-        self.session_trust = trust;
+    /// The map a session open in the terminal holds, for the memory of `slug` in `folder`.
+    pub fn set_session_trust(
+        &mut self,
+        folder: Option<String>,
+        slug: Option<String>,
+        map: Option<bravebot_core::trust::TrustStore>,
+    ) {
+        self.session_trust = match (folder, slug, map) {
+            (Some(folder), Some(slug), Some(map)) => Some(SessionTrust { folder, slug, map }),
+            _ => None,
+        };
     }
 
     pub fn list_is_conversations(&self) -> bool {
@@ -744,7 +773,7 @@ impl State {
             ));
         }
         if let Some(message) = &self.message {
-            lines.push((message.clone(), theme::note()));
+            lines.push((crate::render::printable(message), theme::note()));
         }
         wrapped(lines, width)
     }
@@ -783,7 +812,7 @@ impl State {
     fn without_the_list(&self, width: usize) -> Vec<(String, Color)> {
         let mut lines = vec![(line_about_width(), theme::note())];
         if let Some(message) = &self.message {
-            lines.push((message.clone(), theme::note()));
+            lines.push((crate::render::printable(message), theme::note()));
         }
         wrapped(lines, width)
     }
@@ -974,12 +1003,25 @@ fn draw_memory(buffer: &mut Buffer, area: Rect, state: &State) {
             )));
         }
         Some(shown) => {
-            let room = height.saturating_sub(1).max(1);
-            lines.extend(
-                crate::memory_view::lines(&shown, width)
-                    .into_iter()
-                    .take(room),
-            );
+            let notice = state
+                .message
+                .as_ref()
+                .map(|message| {
+                    wrapped(
+                        vec![(crate::render::printable(message), theme::note())],
+                        width,
+                    )
+                    .len()
+                })
+                .unwrap_or(0);
+            let room = height.saturating_sub(1 + notice);
+            if room > 0 {
+                lines.extend(
+                    crate::memory_view::lines(&shown, width)
+                        .into_iter()
+                        .take(room),
+                );
+            }
         }
         None => {
             lines.push(Line::from(Span::styled(
@@ -989,10 +1031,12 @@ fn draw_memory(buffer: &mut Buffer, area: Rect, state: &State) {
         }
     }
     if let Some(message) = &state.message {
-        lines.push(Line::from(Span::styled(
-            message.clone(),
-            Style::default().fg(theme::note()),
-        )));
+        let text = crate::render::printable(message);
+        lines.extend(
+            wrapped(vec![(text, theme::note())], width)
+                .into_iter()
+                .map(|(text, colour)| Line::from(Span::styled(text, Style::default().fg(colour)))),
+        );
     }
     lines.truncate(height);
     Paragraph::new(lines).render(area, buffer);
@@ -1618,8 +1662,10 @@ pub fn claim(session: &mut Session, key: KeyEvent) -> Option<Action> {
         .filter(|_| session.a_turn_is_running())
         .map(str::to_string);
     session.bots_mut().set_turn_running_for(running);
-    let trust = session.bot_slug().and_then(|_| session.memory_map());
-    session.bots_mut().set_session_trust(trust);
+    let slug = session.bot_slug().map(str::to_string);
+    let folder = session.project();
+    let trust = slug.as_ref().and_then(|_| session.memory_map());
+    session.bots_mut().set_session_trust(folder, slug, trust);
     match session.bots_mut().press(key) {
         Pressed::ReturnToPrompt => session.bots_mut().set_focus(Focus::Prompt),
         Pressed::Begin { slug, conversation } => session.request_bot(slug, conversation),

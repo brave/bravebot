@@ -123,8 +123,8 @@ fn move_to(workspace: &mut Workspace, folder: &str) -> Result<bool, String> {
         Ok(_) => Ok(true),
         Err(error) => Err(t!(
             bots_folder_unusable,
-            directory = folder,
-            problem = error.to_string()
+            directory = crate::render::printable(folder),
+            problem = crate::render::printable(&error.to_string())
         )),
     }
 }
@@ -480,10 +480,11 @@ mod tests {
             return;
         }
         let home = bravebot_agent::home::directory().expect("a state directory");
-        let data = bravebot_agent::bots::data_folder(bravebot_agent::bots::System::current(), |name| {
-            std::env::var_os(name)
-        })
-        .expect("the data folder");
+        let data =
+            bravebot_agent::bots::data_folder(bravebot_agent::bots::System::current(), |name| {
+                std::env::var_os(name)
+            })
+            .expect("the data folder");
         std::fs::create_dir_all(&home).expect("the state directory");
         std::fs::create_dir_all(&data).expect("the data folder");
         let row = serde_json::json!({

@@ -3420,7 +3420,7 @@ impl Session {
     /// `None` for a session built without one, which is every session in a test: a prompt recorded
     /// against the process's working directory would file the suite's prompts under whatever
     /// directory cargo happened to run in.
-    fn project(&self) -> Option<String> {
+    pub(crate) fn project(&self) -> Option<String> {
         match self.workspace.as_os_str().is_empty() {
             true => None,
             false => Some(self.workspace.display().to_string()),
