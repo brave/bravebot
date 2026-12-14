@@ -15,8 +15,10 @@ holds, and this checks those and no others:
 - OSV-Scanner, at the release named here and checked against the checksum named here, finds no
   advisory against any of them.
 
-The rest of the lockfile is the Android Gradle plugin's own tools, which this project does not
-choose the versions of. Their advisories are printed after the result and do not fail it.
+The rest of the lockfile is the Android Gradle plugin's own tools, whose versions the plugin
+chooses and which never reach the app. They are scanned too and fail the check the same way, since
+a scanner of the whole lockfile reports them whether or not they ship. Where the plugin's choice has
+an advisory, `app/build.gradle.kts` names the fixed version for that tool.
 
     check-android-deps.py [--osv-scanner PATH]
     check-android-deps.py --selftest
@@ -201,14 +203,14 @@ def main():
     if status != 0:
         found.append("the scanner found an advisory against a library the app ships, or failed")
         print(output, file=sys.stderr)
-    _, tools = scan(scanner, LOCKFILE.read_text(encoding="utf-8"), "apps/android/app/gradle.lockfile")
-    if "known vulnerabilit" in tools:
-        print("check-android-deps: the Android Gradle plugin's own tools have advisories, which do "
-              "not fail this check and are not shipped:\n" + tools, file=sys.stderr)
+    status, output = scan(scanner, LOCKFILE.read_text(encoding="utf-8"), "apps/android/app/gradle.lockfile")
+    if status != 0:
+        found.append("the scanner found an advisory against a library the build resolves, or failed")
+        print(output, file=sys.stderr)
     if found:
         return 1
     print(f"check-android-deps: the {len(ships)} libraries the release app ships are listed, "
-          "allowed and clear of advisories")
+          "allowed, and nothing the build resolves has an advisory")
     return 0
 
 

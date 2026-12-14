@@ -74,7 +74,7 @@ The Rust half is `contrib/android-rust.py`, which runs `cargo` with `--locked`, 
 
 ### What is checked, and what is not
 
-- `make check-android-deps` runs OSV-Scanner, a release pinned in the script and checked against its published checksum, over the libraries the release app ships, and fails on any advisory. It also scans the whole lockfile, which holds the Android Gradle plugin's own tools, and prints what it finds without failing: `guava`, `commons-lang3`, `httpclient` and `bcprov`/`bcpkix` have appeared there at versions with advisories, because the plugin pins them, and none of them is in the app.
+- `make check-android-deps` runs OSV-Scanner, a release pinned in the script and checked against its published checksum, over the libraries the release app ships and then over the whole lockfile, and fails on any advisory in either. The whole lockfile holds the Android Gradle plugin's own tools, whose versions the plugin chooses. Where its choice has an advisory (Bouncy Castle, Guava, commons-lang3 and httpclient have), `app/build.gradle.kts` pins the first fixed version for lint's tool configuration, and the line is removed when the plugin's own choice is past it.
 - No check reads the licences of the build tools, which are not shipped.
 - The debug build is signed with the key the release build uses, which is committed (`apps/android/app/shared.keystore`) and protects nothing. It signs every build until the app is distributed, and a host must refuse an app signed with it before then ([item 8](implementation-plan.md#8-give-the-phone-its-keys-at-pairing-and-check-the-phone-is-genuine)).
 
