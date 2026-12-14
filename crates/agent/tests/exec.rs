@@ -2445,6 +2445,18 @@ fn movable(
     cancel: &Cancel,
     handoff: &Handoff,
 ) -> Result<exec::Waited, ExecError> {
+    movable_within(text, at, cancel, handoff, exec::LIMIT)
+}
+
+/// The same, under a deadline of `limit` rather than the built-in one, so a test does not wait out
+/// five minutes of wall clock to reach one.
+fn movable_within(
+    text: &str,
+    at: &std::path::Path,
+    cancel: &Cancel,
+    handoff: &Handoff,
+    limit: Duration,
+) -> Result<exec::Waited, ExecError> {
     let plan = bravebot_agent::cmdline::compile(text, at, None, &mut |_, _| Ok(()))
         .unwrap_or_else(|e| panic!("`{text}` should compile: {e}"));
     past_text_file_busy(|| {
@@ -2452,7 +2464,7 @@ fn movable(
             &plan,
             cancel,
             handoff,
-            exec::LIMIT,
+            limit,
             None,
             None,
             &bravebot_config::scrub::withheld(),
@@ -2513,6 +2525,114 @@ fn a_line_moved_part_way_keeps_running_and_keeps_all_it_printed() {
         "the job lost part of what it printed: {printed:?}"
     );
     assert_eq!(moved.running.codes(), [Some(3)]);
+}
+
+/// RUN-11: a line a job can hold is handed to the background when it reaches the deadline it was
+/// given, rather than stopped by it, and the same process goes on to print the rest and exit with
+/// its own code.
+///
+/// The regression it rejects is a deadline that kills a build which was half done. It is the same
+/// process either way, so a driver that let the deadline end the line and then started it again
+/// would print "before" twice, and the count is what catches that.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed() {
+    let scratch = Scratch::new("deadline-moved");
+    script(
+        &scratch.path,
+        "build",
+        "#!/bin/sh\necho before\nsleep 3\necho after\nexit 3\n",
+    );
+
+    let waited = movable_within(
+        "./build",
+        &scratch.path,
+        &Cancel::new(),
+        &Handoff::new(),
+        Duration::from_secs(1),
+    )
+    .expect("it runs");
+
+    let exec::Waited::Moved(mut moved) = waited else {
+        panic!("a line of a shape a job can hold was stopped by its deadline: {waited:?}");
+    };
+    assert_eq!(
+        moved.cause,
+        exec::MoveCause::AtTheDeadline,
+        "the deadline handoff was not told apart from a person moving the line"
+    );
+    assert!(
+        moved.after >= Duration::from_secs(1) && moved.after < Duration::from_secs(3),
+        "the handoff waited {:?} rather than the deadline the line was given",
+        moved.after
+    );
+    assert!(
+        !moved.running.ended(),
+        "a program three seconds from its end was reported ended at the deadline"
+    );
+    until_ended(&mut moved.running);
+    let printed = moved.running.printed();
+    assert_eq!(
+        printed.matches("before").count(),
+        1,
+        "the line was started again at the deadline: {printed:?}"
+    );
+    assert!(
+        printed.contains("after"),
+        "the job lost what it printed after the deadline: {printed:?}"
+    );
+    assert_eq!(moved.running.codes(), [Some(3)]);
+}
+
+/// RUN-11: a line no job can hold is stopped by its deadline as before. A redirection sends a
+/// stream where no background reader is, so the deadline stops this one rather than handing it on.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_line_with_a_route_is_stopped_by_its_deadline_rather_than_handed_on() {
+    let scratch = Scratch::new("deadline-route");
+    script(&scratch.path, "slow", "#!/bin/sh\nsleep 30\n");
+
+    let waited = movable_within(
+        "./slow 2>&1",
+        &scratch.path,
+        &Cancel::new(),
+        &Handoff::new(),
+        Duration::from_secs(1),
+    )
+    .expect("it runs");
+
+    let exec::Waited::Ran(ran) = waited else {
+        panic!("a line with a route was handed to the background: {waited:?}");
+    };
+    assert!(
+        ran.stopped.is_some(),
+        "the deadline did not stop a line that cannot be a job: {ran:?}"
+    );
+}
+
+/// RUN-11: a stop asked for in the same moment as the deadline ended the line rather than handing
+/// it on, since a person who asked the turn to stop asked for everything in it to stop.
+#[test]
+fn a_cancellation_wins_over_a_deadline_handoff() {
+    let scratch = Scratch::new("deadline-cancelled");
+    script(&scratch.path, "slow", "#!/bin/sh\nsleep 30\n");
+    let cancel = Cancel::new();
+    cancel.cancel();
+
+    let waited = movable_within(
+        "./slow",
+        &scratch.path,
+        &cancel,
+        &Handoff::new(),
+        Duration::from_secs(1),
+    );
+
+    assert!(
+        matches!(waited, Err(ExecError::Cancelled)),
+        "a cancelled line was handed to the background: {waited:?}"
+    );
 }
 
 /// A person who asked the turn to stop asked for everything in it to stop, including a command

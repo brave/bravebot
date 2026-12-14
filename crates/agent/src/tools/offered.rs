@@ -1690,19 +1690,19 @@ fn table(
             // not use, `${...}` and `{a,b}` among it, and a format string would have to escape
             // every brace in it to say so.
             "Run one command line. Pipes, &&, ||, ;, ( ), quotes, redirection, globs and {a,b} \
-             work, but there is no shell: $(...), backticks, $VAR, ${...}, $?, $$, $@, $*, $#, \
+             work; there is no shell: $(...), backticks, $VAR, ${...}, $?, $$, $@, $*, $#, \
              $-, $! and $'...' are refused, so write values out (`NAME=$VAR cmd` and \
              `NAME=\"$(cmd)\" cmd` pass only where everything runs unasked). Single quotes \
              are literal, double quotes are not; a `$` before no name, \
              brace, parenthesis or quote is literal. Quote a pattern meant for the program: an \
-             unquoted one is replaced by the files it matches (`find . -name '*.md'`), but one \
+             unquoted one is replaced by the files it matches (`find . -name '*.md'`); one \
              after an option's `=` is passed as written (`--include=*.md`). A \
              `cd` step is refused since it moves nothing for later steps; the `directory` \
              argument runs a line elsewhere. A `ulimit`, `umask`, `unset`, `alias`, `unalias`, \
              `hash` or `wait` step is refused since it changes nothing for later steps; for a \
              limit or mask, write the whole line as `sh -c '... ulimit ...'`, approved as one \
              line. Narrowing inside the line is cheapest: `head -n`, `grep -l`, `grep -c`, `sed \
-             -n 40,80p`; use whichever tool returns less. \
+             -n 40,80p`; whichever returns less. \
              Output is text where the user vouched for every command in the line, else a \
              reference"
                 .to_string()
@@ -1714,7 +1714,7 @@ fn table(
                    relaunching a browser only after that probe is refused. Use background: true \
                    for servers and builds that may outlast the deadline ("
                 + &format!(
-                    "{deadline_default} seconds by default; set deadline_seconds to allow up to \
+                    "{deadline_default} seconds by default; deadline_seconds allows up to \
                      {deadline_ceiling}"
                 )
                 + "). "
@@ -1729,8 +1729,8 @@ fn table(
                     },
                     "stdin_ref": {
                         "type": "string",
-                        "description": "A reference fed to standard input without passing \
-                                        through you; a program sending a processor's answer \
+                        "description": "A reference fed to standard input not through \
+                                        you; a program sending a processor's answer \
                                         as its body takes it here. Not with '<' or background."
                     },
                     "scopes": {
@@ -1760,9 +1760,11 @@ fn table(
                     "deadline_seconds": {
                         "type": "integer",
                         "description": format!(
-                            "Default {deadline_default}, from {} to {deadline_ceiling}. One past \
-                             the prompt cache lifetime rewrites the cache; prefer background: \
-                             true, watched with job_output in shorter waits.",
+                            "Default {deadline_default}, from {} to {deadline_ceiling}. Reaching \
+                             it hands a line of one pipeline without a route to the background \
+                             rather than stopping it. One past the prompt cache lifetime rewrites \
+                             it; prefer background: true, watched with job_output in shorter \
+                             waits.",
                             crate::exec::FLOOR.as_secs()
                         )
                     },

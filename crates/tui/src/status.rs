@@ -1008,6 +1008,8 @@ fn running_lines(facts: &Facts<'_>) -> Vec<Line> {
             None => t!(status_job, name = job.name.clone()),
         };
         let origin = match job.moved_after {
+            // True of both a line a person moved and one the deadline handed on: either way it was
+            // waited for in the foreground first.
             Some(after) => t!(status_job_moved, after = crate::loops::spell(after)),
             None => t!(status_job_started).to_string(),
         };

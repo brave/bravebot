@@ -2336,25 +2336,43 @@ impl Produced {
         self
     }
 
-    /// Say a person stopped waiting for a line, and the job it went on running as.
+    /// Say a line stopped being waited for and became a job, and the job it went on running as.
     ///
     /// Whose choice it was comes first, because a planner that reads this as its own line coming
-    /// back early will run it again. Driver-made text, like [`Produced::started_in_the_background`]:
-    /// a name minted here and a count of seconds read off a clock.
+    /// back early will run it again. A planner told the person moved a line the clock handed on
+    /// would be told something untrue, and would read the turn as one the person had steered.
+    /// Driver-made text either way, like [`Produced::started_in_the_background`]: a name minted
+    /// here and a count of seconds read off a clock.
     fn moved_to_the_background(
         mut self,
         job: String,
         after: std::time::Duration,
+        cause: crate::exec::MoveCause,
         kept: bool,
         beside: Beside,
     ) -> Self {
+        let (subject, since) = match cause {
+            crate::exec::MoveCause::ByThePerson => (
+                format!(
+                    "the user moved this command to the background after {:.1}s",
+                    after.as_secs_f64()
+                ),
+                "including what it printed before the move",
+            ),
+            crate::exec::MoveCause::AtTheDeadline => (
+                format!(
+                    "this command reached the deadline it was given and went on in the \
+                     background after {:.1}s",
+                    after.as_secs_f64()
+                ),
+                "including what it printed before the deadline",
+            ),
+        };
         self.text = Labelled::trusted(format!(
-            "the user moved this command to the background after {:.1}s, and it is still running \
-             as {job}. Do not run it again. Nothing has been read from it yet, including what it \
-             printed before the move. If it ends while this turn is still going you are told so, \
+            "{subject}, and it is still running as {job}. Do not run it again. Nothing has been \
+             read from it yet, {since}. If it ends while this turn is still going you are told so, \
              with how it ended and what it printed, without having to ask{} It no longer has a \
              deadline. {}",
-            after.as_secs_f64(),
             how_to_look_at_a_job(&job, beside),
             what_becomes_of_a_job(kept)
         ));
@@ -12367,6 +12385,8 @@ struct JobStart<'a> {
     confinement: Option<&'a crate::confine::Confinement>,
     /// How long the line was waited for first, for a line that was moved to the background.
     moved_after: Option<std::time::Duration>,
+    /// Why it stopped being waited for, where it did: a person's press or the deadline.
+    move_cause: Option<crate::exec::MoveCause>,
 }
 
 /// Everything `run` does at the point a line becomes a job, whether it was started in the
@@ -12406,7 +12426,12 @@ fn start_the_job<S: Sink, R: Reporter>(
     );
     tools.jobs.tree_found(&name, tree);
     if let Some(after) = job.moved_after {
-        policy.record_handoff(&name, after);
+        match job.move_cause {
+            Some(crate::exec::MoveCause::AtTheDeadline) => {
+                policy.record_deadline_handoff(&name, after)
+            }
+            _ => policy.record_handoff(&name, after),
+        }
     }
     reporter.job(crate::report::JobEvent::Started {
         name: name.clone(),
@@ -13580,6 +13605,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         covered_by_record,
         confinement: confinement.as_ref(),
         moved_after: None,
+        move_cause: None,
     };
 
     // Recorded per line, before anything starts, so a line a stage of which was refused still says
@@ -13723,9 +13749,11 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             Ok(crate::exec::Waited::Moved(moved)) => {
                 // Everything the background branch above does once its line has started, at the
                 // moment this one stopped being waited for. The label goes with it unchanged: a
-                // person pressing a key says nothing about what the line printed.
+                // person pressing a key, or the clock reaching the deadline, says nothing about
+                // what the line printed.
                 let started = JobStart {
                     moved_after: Some(moved.after),
+                    move_cause: Some(moved.cause),
                     ..started
                 };
                 let (name, _stop) = start_the_job(
@@ -13738,13 +13766,32 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 );
                 return Produced::new(
                     Labelled::new(String::new(), label),
-                    format!("`{said}` moved to the background"),
-                    format!(
-                        "moved to the background after {:.1}s, as {name}",
-                        moved.after.as_secs_f64()
-                    ),
+                    match moved.cause {
+                        crate::exec::MoveCause::ByThePerson => {
+                            format!("`{said}` moved to the background")
+                        }
+                        crate::exec::MoveCause::AtTheDeadline => {
+                            format!("`{said}` reached its deadline and went on in the background")
+                        }
+                    },
+                    match moved.cause {
+                        crate::exec::MoveCause::ByThePerson => format!(
+                            "moved to the background after {:.1}s, as {name}",
+                            moved.after.as_secs_f64()
+                        ),
+                        crate::exec::MoveCause::AtTheDeadline => format!(
+                            "handed to the background at the deadline after {:.1}s, as {name}",
+                            moved.after.as_secs_f64()
+                        ),
+                    },
                 )
-                .moved_to_the_background(name, moved.after, tools.jobs.is_kept(), tools.beside)
+                .moved_to_the_background(
+                    name,
+                    moved.after,
+                    moved.cause,
+                    tools.jobs.is_kept(),
+                    tools.beside,
+                )
                 .having_run_a_program();
             }
             Ok(crate::exec::Waited::Ran(ran)) => Ok(ran),

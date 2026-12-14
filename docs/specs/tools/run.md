@@ -831,17 +831,25 @@ table establishes is what an output may be labelled rather than what may run.
 <a id="RUN-11"></a>
 ### RUN-11: a run has a wall-clock limit, and reaching it ends the run rather than failing it
 
-A pipeline is given 300 seconds unless the call named its own deadline, which it may do up to a
-ceiling it cannot exceed; [CMDLINE-13](command-line.md#CMDLINE-13) is that bound. Both figures are
-the built-in ones rather than the only ones: a settings file may name its own, and
-[RUN-23](#RUN-23) is what it names. When the deadline
-runs out the stages are stopped, and what they printed
-before that is collected and returned exactly as it is for a pipeline that ended by itself, under
-the label RUN-4 gives it. The stop is reported as structure, a duration on the result, so a
-caller says which of the two happened without reading a byte of what was printed. Collecting after
+**Reaching the limit.** A line a job can hold is handed to the background when the limit is
+reached rather than stopped by it, which is RUN-15's shape and the handoff [RUN-25](#RUN-25)
+describes: the processes are the same ones, so a build that was half done is still half done, the
+call returns at once, and the planner is told the line reached its deadline rather than that a
+person moved it. A line of any other shape is stopped: its stages are ended at the deadline, and
+what they printed before that is collected and returned exactly as it is for a pipeline that ended
+by itself, under the label RUN-4 gives it. The stop is reported as structure, a duration on the
+result, so a caller says which of the two happened without reading a byte of what was printed.
+Collecting after
 a stop must be abandonable: a stage can leave a child holding the write end of the pipe, whether the
 child left the stage's process group or the stage ended by itself with the child still running, so
 the run may not wait on that pipe reaching its end, and keeps whatever had been read by then.
+
+`verified-by: bravebot_agent::exec::a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed`
+`verified-by: bravebot_agent::exec::a_line_with_a_route_is_stopped_by_its_deadline_rather_than_handed_on`
+`verified-by: bravebot_agent::exec::a_cancellation_wins_over_a_deadline_handoff`
+`verified-by: bravebot_agent::turn::a_run_handed_on_at_its_deadline_is_not_told_as_one_the_person_moved`
+`verified-by: bravebot_agent::turn::a_run_handed_on_at_its_deadline_is_read_by_a_look`
+`verified-by: bravebot_agent::turn::a_deadline_created_job_is_stopped_by_a_look_in_the_same_turn`
 
 **How a stage is stopped.** On Linux and macOS every stage leads a session of its own, and so a
 process group of its own, whether it is confined or not. A stop
@@ -2672,6 +2680,17 @@ label.
 
 **The deadline goes with the wait.** A moved line has no deadline, as no job has: [RUN-11](#RUN-11)'s
 limit bounds how long the turn waits on one command, and the turn no longer waits on this one.
+
+**The deadline hands a line on too.** A line the key is offered for is handed to the background when
+it reaches the limit [RUN-11](#RUN-11) gives it, rather than being stopped by it, so a build nobody
+pressed the key for still finishes. The two are told apart in what the planner is told and in the
+trail: a person's move is a `handoff` entry saying the user moved the line, and the deadline's says
+it was handed to the background at the deadline. Both are the driver's own words, and neither is
+chosen from anything the line printed.
+
+`verified-by: bravebot_agent::exec::a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed`
+`verified-by: bravebot_agent::turn::a_run_handed_on_at_its_deadline_is_not_told_as_one_the_person_moved`
+`verified-by: bravebot_agent::turn::a_configured_deadline_is_what_a_run_that_names_none_is_stopped_at`
 
 **It is a job like any other.** A moved line is ended when the turn ends where [RUN-15](#RUN-15)
 gives the turn the job, and goes on past it where the session does. Moving it is a way to get on
