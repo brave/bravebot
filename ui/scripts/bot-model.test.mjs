@@ -233,16 +233,21 @@ test('a bot made before definitions is migrated through the bridge, and a failur
     const again = await storage.definitionForTurn(old.slug)
     assert.equal(again.definition, 'web-dev-2', 'a bot that already has a definition is not migrated again')
 
-    const prompt = storage.consolidationPrompt(migrated, 'why')
+    file.calls.length = 0
+    const prompt = await storage.consolidationTurn('compaction', migrated)
     assert.ok(prompt.includes('.bravebot/memory/web-dev-2.md'), prompt)
     assert.ok(!prompt.includes('.bravebot-ui'), prompt)
+    assert.deepEqual(
+      file.calls.filter(([method]) => method === 'bot.consolidation_turn').map(([, params]) => params),
+      [{ dataFolder: profile, definition: 'web-dev-2', kind: 'compaction' }],
+    )
   } finally { rmSync(profile, { recursive: true, force: true }) }
 })
 
 test('whether a carry-over is owed is the bridge’s answer, and the prompt names both files', async () => {
   const profile = mkdtempSync(join(tmpdir(), 'bravebot-carry-over-'))
   const file = fakeBots()
-  const { carryStillOwed, carryOverPrompt } = load(profile, file)
+  const { carryStillOwed, consolidationTurn } = load(profile, file)
   try {
     file.owesAnswer = true
     assert.equal(await carryStillOwed('web-dev', '/work/site'), true)
@@ -258,10 +263,14 @@ test('whether a carry-over is owed is the bridge’s answer, and the prompt name
     file.owesAnswer = null
     await assert.rejects(carryStillOwed('web-dev', '/work/site'), /carry-over/)
 
-    const prompt = carryOverPrompt({ slug: 'web-dev', definition: 'web-dev-2' })
+    const prompt = await consolidationTurn('carry-over', { slug: 'web-dev', definition: 'web-dev-2' })
     assert.ok(prompt.includes('`.bravebot-ui/bots/web-dev.md`'), prompt)
     assert.ok(prompt.includes('`.bravebot/memory/web-dev-2.md`'), prompt)
     assert.ok(!prompt.includes('—'), 'no em-dash')
+    assert.deepEqual(
+      file.calls.filter(([method]) => method === 'bot.consolidation_turn').map(([, params]) => params),
+      [{ dataFolder: profile, slug: 'web-dev', definition: 'web-dev-2', kind: 'carry-over' }],
+    )
   } finally { rmSync(profile, { recursive: true, force: true }) }
 })
 

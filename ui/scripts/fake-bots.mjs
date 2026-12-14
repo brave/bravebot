@@ -239,6 +239,21 @@ export function fakeBots(initial = []) {
         if (held.session === null) return { bot: structuredClone(held), wrote: false }
         return { bot: stampRow({ ...held, session: null, archived: 0 }), wrote: true }
       }
+      if (method === 'bot.consolidation_turn') {
+        const definition = params.definition
+        const slugName = typeof definition === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(definition)
+        if (!slugName) throw coded('bad_request', 'the definition is not a slug')
+        const memory = `.bravebot/memory/${definition}.md`
+        if (params.kind === 'compaction') {
+          return { prompt: `Your conversation has just been summarised, and the detail behind that summary is now the only thing your memory can still be written from.\n\nLook back over this conversation and bring \`${memory}\` up to date.\n` }
+        }
+        if (params.kind === 'carry-over') {
+          const slug = params.slug
+          if (typeof slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw coded('bad_request', 'the slug is not a slug')
+          return { prompt: `This bot was made before bots had definitions, and its earlier notes are still in\n\`.bravebot-ui/bots/${slug}.md\` in this folder.\n\nRead that file, then bring \`${memory}\` up to date.\n` }
+        }
+        throw coded('bad_request', '`kind` must be compaction or carry-over')
+      }
       if (method === 'bot.migrate' || method === 'bot.owes_carry_over' || method === 'bot.works_in') {
         const slug = typeof params.slug === 'string' ? params.slug : ''
         const held = state.rows.find((each) => each.slug === slug)

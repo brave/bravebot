@@ -10,11 +10,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod operations;
 
 pub use operations::{
-    Changes, NewBot, Noted, Saved, archive, archive_in, delete, delete_in, edit, edit_in,
-    ensure_home, ensure_home_in, forget_conversation, forget_conversation_in, make, make_in,
-    migrate, owes_carry_over, record_archived, record_archived_in, record_conversation,
-    record_conversation_in, release_session, release_session_in, restore, restore_in, set_model,
-    set_model_in, works_in,
+    AFTER_COMPACTION, Changes, NewBot, Noted, Saved, archive, archive_in, carry_over_turn,
+    consolidation_turn, delete, delete_in, edit, edit_in, ensure_home, ensure_home_in,
+    forget_conversation, forget_conversation_in, make, make_in, migrate, owes_carry_over,
+    record_archived, record_archived_in, record_conversation, record_conversation_in,
+    release_session, release_session_in, restore, restore_in, set_model, set_model_in, works_in,
 };
 
 pub const CEILING: usize = 100;

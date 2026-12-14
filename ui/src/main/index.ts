@@ -43,9 +43,7 @@ import {
   saveForm,
   carryStillOwed,
   definitionForTurn,
-  carryOverPrompt,
-  consolidationPrompt,
-  AFTER_COMPACTION,
+  consolidationTurn,
 } from './bots'
 import { sendBotTurn as deliverBotTurn } from './bot-send'
 import { forwardPreparedSession } from './session-home'
@@ -348,15 +346,20 @@ function ended(session: string, slug: string | null): void {
 async function consolidate(
   session: string,
   slug: string,
-  compose: (held: Bot) => string = (held) => consolidationPrompt(held, AFTER_COMPACTION),
+  kind: 'compaction' | 'carry-over' = 'compaction',
 ): Promise<void> {
   const held = await bot(slug)
   if (!held) return
+  const prompt = await consolidationTurn(kind, held).catch(() => null)
+  if (prompt === null) {
+    ended(session, slug)
+    return
+  }
   // Set before the send rather than after it, because the answer can arrive before an `await`
   // resumes and a flag set late is a flag that was never set.
   consolidating.add(session)
   tell('bravebot:bots:consolidating', { session, slug })
-  const answer = await sendBotTurn(session, held, compose(held), {
+  const answer = await sendBotTurn(session, held, prompt, {
     // Nobody typed this, so it is not something anybody should find by pressing up — in this
     // window or in the terminal front-end, which shares the same history file. It does not name
     // the session either. See `recall` in `bridge.rs`.
@@ -426,7 +429,7 @@ async function record(message: BridgeEvent): Promise<(() => void) | void> {
       // is owed first, and so sent after whichever turn next ends without one.
       else if (owedCarryOver.delete(handle)) {
         message.data.consolidating = true
-        after = () => void consolidate(handle, slug, carryOverPrompt)
+        after = () => void consolidate(handle, slug, 'carry-over')
       }
     }
   }

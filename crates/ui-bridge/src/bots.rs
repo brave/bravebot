@@ -195,6 +195,26 @@ pub fn migrate(request: &Request) -> Result<Value, Failure> {
     }
 }
 
+pub fn consolidation_turn(request: &Request) -> Result<Value, Failure> {
+    let definition = request.string("definition")?;
+    let text = match request.params.get("kind").and_then(Value::as_str) {
+        Some("compaction") => bots::consolidation_turn(&definition, bots::AFTER_COMPACTION),
+        Some("carry-over") => {
+            let slug = request.string("slug")?;
+            bots::carry_over_turn(&slug, &definition)
+        }
+        _ => {
+            return Err(Failure::bad_request(
+                "`kind` must be compaction or carry-over",
+            ));
+        }
+    };
+    match text {
+        Ok(prompt) => Ok(json!({ "prompt": prompt })),
+        Err(refused) => Err(failure(&refused)),
+    }
+}
+
 pub fn owes_carry_over(request: &Request) -> Result<Value, Failure> {
     let data_folder = data_folder(request)?;
     let slug = request.string("slug")?;
@@ -482,6 +502,19 @@ mod tests {
             ("bot.migrate", json!({"slug": "a"})),
             ("bot.migrate", json!({"dataFolder": folder, "slug": 1})),
             (
+                "bot.consolidation_turn",
+                json!({"definition": "web-dev", "kind": "other"}),
+            ),
+            ("bot.consolidation_turn", json!({"kind": "compaction"})),
+            (
+                "bot.consolidation_turn",
+                json!({"definition": 1, "kind": "compaction"}),
+            ),
+            (
+                "bot.consolidation_turn",
+                json!({"definition": "web-dev", "kind": "carry-over"}),
+            ),
+            (
                 "bot.owes_carry_over",
                 json!({"dataFolder": folder, "slug": "a"}),
             ),
@@ -534,6 +567,7 @@ mod tests {
                 "bot.release_session" => release_session(&call),
                 "bot.forget_conversation" => forget_conversation(&call),
                 "bot.migrate" => migrate(&call),
+                "bot.consolidation_turn" => consolidation_turn(&call),
                 "bot.owes_carry_over" => owes_carry_over(&call),
                 "bot.works_in" => works_in(&call),
                 _ => panic!("untested method {method}"),
