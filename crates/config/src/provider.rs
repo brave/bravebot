@@ -634,8 +634,9 @@ impl RequestsPerMinute {
     /// How many requests a minute this statement holds a request to, where it holds it to one.
     ///
     /// Zero stated no ceiling, which is a model saying the figure above it does not apply to it, so
-    /// this answers `None` for it. The gateway path and the AWS path both read a statement this way,
-    /// so the reading is decided once rather than at each site.
+    /// this answers `None` for it. [`Provider::requests_per_minute_for`] and
+    /// [`crate::bedrock::Bedrock::requests_per_minute_for`] both resolve their figure through it, so
+    /// zero means the same thing to a gateway entry and to an AWS account.
     pub fn at_most(self) -> Option<u64> {
         match self {
             Self::AtMost(per_minute) => Some(per_minute),
@@ -651,9 +652,9 @@ impl RequestsPerMinute {
 /// `true`, `null`, an array or an object) states nothing, so whatever the layer above said stays in
 /// force, as `contextWindow` and the figures of [`Patience`] are read.
 ///
-/// Public, and read in one more place than the two key spellings suggest: the AWS path reads it for
-/// the same key under the same rule in [`crate::bedrock`], so the handling of a value that states
-/// nothing is decided once rather than twice.
+/// Public, and read for a gateway entry's `options`, for each of its models, for an AWS entry's
+/// `options` and for each model an AWS entry lists, so a value that states nothing is handled the
+/// same way at all four.
 pub fn per_minute(value: Option<&serde_json::Value>) -> Option<RequestsPerMinute> {
     match value.and_then(serde_json::Value::as_u64) {
         Some(0) => Some(RequestsPerMinute::Unlimited),

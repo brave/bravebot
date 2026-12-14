@@ -1128,6 +1128,8 @@ mod tests {
         wire_model: "configured-wire-model",
     };
 
+    /// Rejects a driver that reserves a slot only for the retries it counts: a concession and a
+    /// repair send a request too, so each must spend capacity or the provider's cap is exceeded.
     #[test]
     fn a_retry_a_concession_and_a_repair_each_reserve_capacity() {
         let limit = NonZeroU64::new(4).unwrap();
@@ -1158,6 +1160,8 @@ mod tests {
         );
     }
 
+    /// Rejects a driver that takes the clock before a slow preparation, so the slot it reserves
+    /// starts at the wrong instant and expires early, admitting the next caller inside its minute.
     #[test]
     fn slow_preparation_does_not_age_the_slot_before_a_send() {
         use std::cell::Cell;
@@ -1204,6 +1208,8 @@ mod tests {
         assert_eq!(seen.retries.len(), 1);
     }
 
+    /// Rejects a driver that reserves capacity before preparing an attempt: preparation that fails
+    /// or is stopped sends nothing, so it must not spend a slot nor drop the last attempt's usage.
     #[test]
     fn an_unsent_retry_preserves_usage_and_reserves_no_slot_when_preparation_ends_it() {
         use std::cell::Cell;
@@ -1263,6 +1269,8 @@ mod tests {
         }
     }
 
+    /// Rejects a driver that sends a retry after a stop landed while it waited for quota, and one
+    /// that gives up the last attempt's usage while it waits: nothing was sent to bill.
     #[test]
     fn a_stop_during_exhausted_capacity_does_not_start_the_retry() {
         let table = RequestRate::default();
@@ -1304,6 +1312,8 @@ mod tests {
         assert_eq!(seen.sent_with.len(), 1);
     }
 
+    /// Rejects a driver that waits out a reservation it can already see falls past the retry
+    /// window, and one that ends such a call with anything but the error it was retrying.
     #[test]
     fn a_window_only_retry_that_cannot_get_capacity_in_time_returns_its_error() {
         let table = RequestRate::default();
@@ -1330,6 +1340,8 @@ mod tests {
         assert_eq!(client.call.attempts(), 1);
     }
 
+    /// Rejects a driver that records the reservation before the stop and the cutoff are checked, so
+    /// an attempt that is never sent still spends a slot. A stop outranks a cutoff.
     #[test]
     fn a_stop_or_cutoff_during_reservation_leaves_the_slot_free() {
         use std::cell::Cell;
@@ -1368,6 +1380,8 @@ mod tests {
         }
     }
 
+    /// Rejects a driver that treats a denial as final: a slot another caller holds reopens when
+    /// that caller's minute ends, and only contending again finds it.
     #[test]
     fn waiting_for_quota_recontends_until_a_slot_is_free() {
         use std::cell::Cell;
@@ -1404,6 +1418,9 @@ mod tests {
         assert_eq!(reserve(), Ok(Some(now.get() + minute)));
     }
 
+    /// Rejects a driver that sends the retry once the clock has reached the window's cutoff, or
+    /// that answers with anything but the error the window was retrying, and one that drops the
+    /// last attempt's usage when the window runs out.
     #[test]
     fn an_unlimited_window_only_retry_at_its_cutoff_keeps_the_last_attempt() {
         for (stop, expected) in [(false, Ended::Dropped), (true, Ended::Stopped)] {

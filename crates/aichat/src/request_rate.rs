@@ -129,6 +129,8 @@ mod tests {
         NonZeroU64::new(requests).unwrap()
     }
 
+    /// Rejects a table keyed on the provider or the wire model alone: two models of one provider,
+    /// or one model reached through two providers, would spend each other's window.
     #[test]
     fn capacity_is_shared_by_the_provider_and_wire_model_pair() {
         let table = RequestRate::default();
@@ -160,6 +162,8 @@ mod tests {
         );
     }
 
+    /// Rejects a window measured from the first reservation of a call, or one that expires a tick
+    /// early: each admission holds its own slot for exactly a minute from the send it allows.
     #[test]
     fn each_reservation_expires_exactly_sixty_seconds_after_admission() {
         let table = RequestRate::default();
@@ -178,6 +182,8 @@ mod tests {
         assert_eq!(reserve(later + sixty), Ok(()));
     }
 
+    /// Rejects a table that waits for only the oldest reservation to expire after a rate decrease:
+    /// more than one slot may need to expire before the new limit allows another request.
     #[test]
     fn a_lower_rate_waits_for_enough_reservations_to_expire() {
         let table = RequestRate::default();
@@ -190,6 +196,8 @@ mod tests {
         assert_eq!(reserve(later + WINDOW, 1), Ok(()));
     }
 
+    /// Rejects a table that keeps every key it has ever seen, or one whose sweep drops a key that
+    /// still holds a live reservation.
     #[test]
     fn activity_on_another_key_removes_idle_providers() {
         let table = RequestRate::default();

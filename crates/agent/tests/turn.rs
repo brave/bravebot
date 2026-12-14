@@ -64826,6 +64826,8 @@ fn serve_parallel_model_request_budget(
     (config, requests, order_kept)
 }
 
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn check_parallel_model_request_budget(model_cap: Option<usize>) {
     use std::time::Duration;
     use {RPM_FIRST as FIRST, RPM_NESTED as NESTED, RPM_PARENT as PARENT, RPM_SECOND as SECOND};
@@ -64883,9 +64885,15 @@ fn check_parallel_model_request_budget(model_cap: Option<usize>) {
     let unlimited = model_cap == Some(0);
     let extra = received.recv_timeout(Duration::from_secs(if unlimited { 5 } else { 2 }));
     cancel.cancel();
-    let ended = outcome.recv_timeout(Duration::from_secs(5)).unwrap();
-    let requests = capture.unwrap();
-    let mut started: Vec<_> = started.unwrap().iter().map(ToString::to_string).collect();
+    let ended = outcome
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the stopped turn ended before the request window expired");
+    let requests = capture.expect("the turn and first delegate filled the budget");
+    let mut started: Vec<_> = started
+        .expect("both siblings and the nested delegate started before the stop")
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     started.sort();
     assert_eq!(started, ["d1", "d1.1", "d2"]);
     let origin = |body: &str| {
@@ -64914,7 +64922,7 @@ fn check_parallel_model_request_budget(model_cap: Option<usize>) {
         "the first delegate did not use the remaining slot"
     );
     if unlimited {
-        let fourth = extra.unwrap();
+        let fourth = extra.expect("the zero override held back the fourth model request");
         assert!(
             matches!(origin(&fourth), Some(FIRST | SECOND | NESTED)),
             "the fourth model request did not come from a delegate"
