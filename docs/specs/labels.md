@@ -1882,6 +1882,12 @@ arrives at all.
   verdict apart from one with no verdict because the request was denied or failed. It reads the
   text of neither.
 
+- **Notebook output quarantine is specific to notebook-aware reads.** [READ-9](tools/read-file.md#READ-9)
+  omits saved outputs from the cells view, and [READ-10](tools/read-file.md#READ-10) returns them by
+  reference. Other routes can carry saved outputs under their ordinary release rules; passage edits
+  of trusted notebooks can also report match information from saved outputs. See the Known costs in
+  [read-file.md](tools/read-file.md#known-costs) and [edit-file.md](tools/edit-file.md#known-costs).
+
 - **A scheduled `--quiet` run reads one driver-computed boolean (`silent`) from its one-shot `--json`
   output to decide whether to skip delivery, and is not one of the twelve.** Only when the one-shot
   driver runs a `--quiet` scheduled entry (`BRAVEBOT_SCHEDULE_ENTRY` naming a stored entry beside
