@@ -24,10 +24,19 @@ use serde_json::{Value, json};
 
 use crate::bridge::QueueTimer;
 use crate::ffi::{
-    Backoff, BindingError, CardBody, ChatScreen, ClientSettings, ComposerControl, ComposerNote,
-    KeptSend, LinkState, ListStatus, NotAccepted, Outcome, PairingDetails, PairingRecord, PinCheck,
-    PlatformError, Problem, PromptAnswer, RowChange, RowKind, SessionState, SessionsScreen, Status,
-    ViewState, chat_fixtures,
+    ApprovalState, AskedKind, Backoff, BindingError, CallState, CardBody, ChatScreen,
+    ClientSettings, ComposerControl, ComposerNote, EndReason, Fill, Intent, KeptSend, Label,
+    LinkState, ListStatus, Message, NotAccepted, NotHereReason, Outcome, PairingDetails,
+    PairingRecord, PinCheck, PlatformError, Problem, PromptAnswer, Reach, RowChange, RowKind,
+    Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, added_line_message,
+    ambient_entry_message, approval_state_message, asked_kind_announcement, asked_kind_message,
+    attached_message, call_state_message, chat_fixtures, composer_control_message,
+    composer_note_message, counts_message, effect_message, elided_message, end_reason_message,
+    failure_message, hidden_message, intent_message, kept_line_message, label_message,
+    link_message, list_status_message, not_here_message, omitted_message, own_answer_message,
+    preview_message, problem_message, programs_message, project_message, questions_message,
+    reach_message, ready_in_message, remark_message, removed_line_message, session_state_message,
+    suggested_prompt_messages, unreadable_message, vetted_message, watch_message, way_out_message,
 };
 use crate::objects::{
     Attempt, ChatListener, ChatPresenter, Connection, Connector, Link, LinkEvent, LinkListener,
@@ -2536,19 +2545,415 @@ fn starting_an_answer_makes_the_cards_check_itself() {
     assert_eq!(replies(&wire, "ask.reply"), 0);
 }
 
-/// A debug build of the app plays a recording with no host, and the library it calls must carry
-/// the recording for it to. Without this export nothing refers to the recording, a linker drops
-/// it, and a release build's check that it holds none could not tell a library that has it from
-/// one that does not.
+/// A debug build of the app shows a recorded session with no host: its own link, over the
+/// recording, connects once the app is in the foreground, a presenter of the session it serves
+/// tells the screen, and the recording's unasked lines play when the app says. The library holds
+/// the recording only through this, so a release build's check that it holds none can tell.
 #[cfg(feature = "replay")]
 #[test]
 fn the_replay_build_carries_the_recorded_session() {
-    let recording: Value =
-        serde_json::from_str(&crate::objects::replay_recording()).expect("the recording is JSON");
-    assert!(
-        recording["steps"]
-            .as_array()
-            .is_some_and(|steps| !steps.is_empty()),
-        "the recording holds no steps"
+    let queue = Arc::new(Queue::default());
+    let told = Arc::new(Told::default());
+    let host = crate::objects::ReplayHost::new(queue, told, settings(), backoff())
+        .expect("the recording is a list of steps");
+    let link = host.link();
+    link.foreground();
+    assert_eq!(link.state(), LinkState::Connected);
+    let connection = link.connection().expect("a connection is open");
+    let session = now(connection.attach("s1".into()))
+        .expect("answered")
+        .expect("joined");
+    let screens = Arc::new(Screens::default());
+    let presenter = ChatPresenter::new(
+        link,
+        session,
+        vec!["confirm".to_owned()],
+        Some("storefront".into()),
+        None,
+        true,
+        screens.clone(),
     );
+    let first = screens.last().expect("the chat screen is told at once");
+    assert!(first.card.is_none(), "{:?}", first.card);
+    assert_eq!(presenter.rows().len(), 2);
+    assert!(host.advance());
+    // The recording's question is not a whole payload of its own kind yet, so the card is one the
+    // phone cannot answer; the approval card's change gives the recording a payload it can read.
+    let asked = screens.last().expect("the screen after the question");
+    assert!(
+        matches!(&asked.card, Some(card) if card.request == Some(1)),
+        "{:?}",
+        asked.card
+    );
+    assert!(!host.advance(), "the next step waits for the answer");
+}
+
+fn words(text: &str) -> Vec<Segment> {
+    vec![
+        Segment {
+            text: text.to_owned(),
+            escaped: false,
+        },
+        Segment {
+            text: "\u{202e}".to_owned(),
+            escaped: true,
+        },
+    ]
+}
+
+/// Every message the exported functions give, for every state of every kind and a value for every
+/// hole, with the function and the state that gave it.
+fn every_state_given() -> Vec<(String, Message)> {
+    let mut all: Vec<(String, Message)> = Vec::new();
+    let mut add = |what: String, message: Message| all.push((what, message));
+    for reason in [
+        EndReason::Detached,
+        EndReason::ConnectionLost,
+        EndReason::SequenceGap,
+        EndReason::ProtocolError,
+    ] {
+        add(format!("{reason:?}"), end_reason_message(reason));
+    }
+    let notes = [
+        ComposerNote::Ended {
+            reason: EndReason::Detached,
+        },
+        ComposerNote::AnswerTrust,
+        ComposerNote::TrustOnTheComputer,
+        ComposerNote::WatchOnly,
+        ComposerNote::Problem {
+            problem: Problem::NotWaiting,
+        },
+        ComposerNote::Problem {
+            problem: Problem::TurnRunning,
+        },
+        ComposerNote::Problem {
+            problem: Problem::Refused {
+                code: words("forbidden"),
+            },
+        },
+        ComposerNote::Problem {
+            problem: Problem::NotSent {
+                detail: words("a kind"),
+            },
+        },
+        ComposerNote::Problem {
+            problem: Problem::NothingStopped,
+        },
+        ComposerNote::Problem {
+            problem: Problem::Failed,
+        },
+    ];
+    for note in notes {
+        add(format!("{note:?}"), composer_note_message(note.clone()));
+    }
+    for control in [
+        ComposerControl::Send,
+        ComposerControl::Cancel,
+        ComposerControl::NotOffered,
+    ] {
+        if let Some(message) = composer_control_message(control) {
+            add(format!("{control:?}"), message);
+        }
+    }
+    for kind in [
+        AskedKind::Write,
+        AskedKind::Run,
+        AskedKind::Fetch,
+        AskedKind::Ask,
+        AskedKind::Other,
+    ] {
+        add(format!("{kind:?}"), asked_kind_message(kind));
+        add(format!("{kind:?} announced"), asked_kind_announcement(kind));
+    }
+    all
+}
+
+/// The messages of a row's, a call's and a session's states, and of the link.
+fn every_row_and_session_state_given() -> Vec<(String, Message)> {
+    let mut all: Vec<(String, Message)> = Vec::new();
+    let mut add = |what: String, message: Message| all.push((what, message));
+    for state in [
+        ApprovalState::Waiting,
+        ApprovalState::Approved,
+        ApprovalState::Rejected,
+        ApprovalState::Answered,
+        ApprovalState::Resolved,
+    ] {
+        add(format!("{state:?}"), approval_state_message(state));
+    }
+    for state in [
+        CallState::Running,
+        CallState::Unfinished,
+        CallState::Done,
+        CallState::Failed,
+    ] {
+        add(format!("{state:?}"), call_state_message(state));
+    }
+    for reach in [Reach::NotThePlanner, Reach::NoModel] {
+        add(format!("{reach:?}"), reach_message(reach));
+    }
+    for kind in [
+        RowKind::Prompt,
+        RowKind::Narration,
+        RowKind::Quarantined,
+        RowKind::Approval,
+        RowKind::Reply,
+        RowKind::Error,
+        RowKind::Activity,
+    ] {
+        add(format!("{kind:?} unreadable"), unreadable_message(kind));
+    }
+    for cancelled in [false, true] {
+        add(format!("failure {cancelled}"), failure_message(cancelled));
+    }
+    for state in [
+        SessionState::NeedsSetup,
+        SessionState::Ready,
+        SessionState::Working,
+        SessionState::NeedsYourAnswer,
+        SessionState::Done,
+        SessionState::Failed,
+        SessionState::Cancelled,
+        SessionState::Closed,
+    ] {
+        add(format!("{state:?}"), session_state_message(state));
+    }
+    for status in [
+        ListStatus::Asking,
+        ListStatus::NotKept,
+        ListStatus::Empty,
+        ListStatus::Listed,
+        ListStatus::Failed,
+        ListStatus::Stale,
+    ] {
+        if let Some(message) = list_status_message(status) {
+            add(format!("{status:?}"), message);
+        }
+    }
+    for state in [
+        LinkState::NotPaired,
+        LinkState::Background,
+        LinkState::Connecting,
+        LinkState::Connected,
+        LinkState::Waiting {
+            after_ms: 1,
+            past_bound: false,
+        },
+        LinkState::Waiting {
+            after_ms: 1,
+            past_bound: true,
+        },
+        LinkState::NotAccepted {
+            reason: NotAccepted::NotThePairedHost,
+        },
+        LinkState::NotAccepted {
+            reason: NotAccepted::NoLongerAccepted,
+        },
+    ] {
+        add(format!("{state:?}"), link_message(state));
+    }
+    all
+}
+
+/// The messages of the rest: the cards' states, the labels and the messages that count.
+fn every_other_message_given() -> Vec<(String, Message)> {
+    let mut all: Vec<(String, Message)> = Vec::new();
+    let mut add = |what: String, message: Message| all.push((what, message));
+    for reason in [
+        NotHereReason::Unreadable,
+        NotHereReason::TrustUnreadable,
+        NotHereReason::NotThisDevice,
+        NotHereReason::OnTheComputer,
+    ] {
+        add(format!("{reason:?}"), not_here_message(reason));
+    }
+    for way in [
+        WayOut::CancelTheTurn,
+        WayOut::NewSession,
+        WayOut::AnotherDevice,
+    ] {
+        add(format!("{way:?}"), way_out_message(way));
+    }
+    for intent in [Intent::Create, Intent::Overwrite, Intent::Edit] {
+        add(format!("{intent:?}"), intent_message(intent));
+    }
+    for label in Label::ALL {
+        add(format!("{label:?}"), label_message(*label));
+    }
+    add("omitted".into(), omitted_message(3));
+    add("ready in".into(), ready_in_message(words("shop")));
+    add("project".into(), project_message(words("shop")));
+    add("preview".into(), preview_message(2, 9));
+    add("watch".into(), watch_message(4, words("a.txt")));
+    add("attached".into(), attached_message(words("a.txt")));
+    add("vetted".into(), vetted_message(words("ref")));
+    for existing in [false, true] {
+        add(format!("effect {existing}"), effect_message(existing));
+    }
+    for exact in [false, true] {
+        add(format!("counts {exact}"), counts_message(5, 2, exact));
+    }
+    add("remark".into(), remark_message(6));
+    add("hidden".into(), hidden_message(7));
+    add("added line".into(), added_line_message(words("x")));
+    add("removed line".into(), removed_line_message(words("x")));
+    add("kept line".into(), kept_line_message(words("x")));
+    add(
+        "ambient entry".into(),
+        ambient_entry_message(words("authority"), words("named")),
+    );
+    add("elided".into(), elided_message(8));
+    add("programs".into(), programs_message(2));
+    add("questions".into(), questions_message(3));
+    add("own answer".into(), own_answer_message(words("header")));
+    all
+}
+
+/// Every message the exported functions give, with the function and the state that gave it.
+fn every_message_given() -> Vec<(String, Message)> {
+    let mut all = every_state_given();
+    all.extend(every_row_and_session_state_given());
+    all.extend(every_other_message_given());
+    all
+}
+
+/// Each message an app is given is one of the phone's catalog and carries the values for exactly
+/// the holes the catalog reads, a number for a count and segments for words, so the app can look up
+/// its resource by the id and fill it with nothing else to decide.
+#[test]
+fn every_message_given_is_one_of_the_catalog_with_the_values_for_its_holes() {
+    let given = every_message_given();
+    assert!(given.len() > 150, "{} messages", given.len());
+    for (what, message) in &given {
+        let Some(spec) = bravebot_session_presenter::messages::ALL
+            .iter()
+            .find(|spec| spec.id == message.id)
+        else {
+            unreachable!(
+                "{what} gave {}, which the presenter does not name",
+                message.id
+            )
+        };
+        let holes: Vec<bool> = spec
+            .holes
+            .iter()
+            .map(|(_, hole)| matches!(hole, bravebot_session_presenter::messages::Hole::Count))
+            .collect();
+        let fills: Vec<bool> = message
+            .fills
+            .iter()
+            .map(|fill| matches!(fill, Fill::Count { .. }))
+            .collect();
+        assert_eq!(fills, holes, "{what} ({}) fills other holes", message.id);
+    }
+}
+
+/// The values cross as the presenter gave them: a count as its number, in the order the message
+/// reads its holes, and words as the segments the presenter marked, with each mark still a mark.
+#[test]
+fn the_values_of_a_message_cross_as_the_presenter_gave_them() {
+    let message = counts_message(5, 2, true);
+    assert_eq!(
+        message.fills,
+        [Fill::Count { value: 5 }, Fill::Count { value: 2 }]
+    );
+    let marked = vec![
+        Segment {
+            text: "a".to_owned(),
+            escaped: false,
+        },
+        Segment {
+            text: "\u{202e}".to_owned(),
+            escaped: true,
+        },
+    ];
+    assert_eq!(
+        watch_message(4, marked.clone()).fills,
+        [
+            Fill::Count { value: 4 },
+            Fill::Runs {
+                segments: marked.clone()
+            }
+        ]
+    );
+    let refused = composer_note_message(ComposerNote::Problem {
+        problem: Problem::Refused {
+            code: marked.clone(),
+        },
+    });
+    assert_eq!(refused.fills, [Fill::Runs { segments: marked }]);
+}
+
+/// The announcement of a kind of question is not its name, a cancelled call is not a failed one, the
+/// round control names itself and a control not offered has no name.
+#[test]
+fn each_exported_function_gives_the_message_of_its_own_state() {
+    assert_ne!(
+        asked_kind_announcement(AskedKind::Write).id,
+        asked_kind_message(AskedKind::Write).id
+    );
+    assert_eq!(failure_message(true).id, "phone-failure-cancelled");
+    assert_eq!(failure_message(false).id, "phone-failure-failed");
+    assert_eq!(
+        composer_control_message(ComposerControl::Send).map(|message| message.id),
+        Some("phone-control-send".to_owned())
+    );
+    assert_eq!(
+        composer_control_message(ComposerControl::Cancel).map(|message| message.id),
+        Some("phone-control-cancel".to_owned())
+    );
+    assert_eq!(composer_control_message(ComposerControl::NotOffered), None);
+    assert_eq!(
+        approval_state_message(ApprovalState::Approved).id,
+        "phone-approval-approved"
+    );
+    assert_ne!(
+        approval_state_message(ApprovalState::Approved).id,
+        approval_state_message(ApprovalState::Rejected).id
+    );
+    assert_eq!(
+        end_reason_message(EndReason::ConnectionLost).id,
+        "phone-note-connection-lost"
+    );
+    // The drawer's problem is said as the composer says the same problem.
+    let refused = Problem::Refused {
+        code: vec![Segment {
+            text: "forbidden".to_owned(),
+            escaped: false,
+        }],
+    };
+    assert_eq!(
+        problem_message(refused.clone()),
+        composer_note_message(ComposerNote::Problem { problem: refused })
+    );
+}
+
+/// Every message of the presenter's is given by some function, and the prompts an empty session
+/// offers are given in the order they are shown, so a message added to the presenter's list and
+/// left unexported is found here.
+#[test]
+fn every_message_of_the_presenter_is_given_by_some_function() {
+    let mut given: Vec<String> = every_message_given()
+        .into_iter()
+        .map(|(_, message)| message.id)
+        .collect();
+    let prompts: Vec<String> = suggested_prompt_messages()
+        .into_iter()
+        .map(|message| message.id)
+        .collect();
+    assert_eq!(
+        prompts,
+        [
+            "phone-chat-suggest-summarise",
+            "phone-chat-suggest-find-a-bug"
+        ]
+    );
+    given.extend(prompts);
+    let missing: Vec<&str> = bravebot_session_presenter::messages::ALL
+        .iter()
+        .map(|spec| spec.id)
+        .filter(|id| !given.iter().any(|given| given == id))
+        .collect();
+    assert!(missing.is_empty(), "no function gives {missing:?}");
 }
