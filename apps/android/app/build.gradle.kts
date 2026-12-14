@@ -44,7 +44,7 @@ abstract class RustLibraries : DefaultTask() {
         for (abi in abis.get()) {
             exec.exec {
                 commandLine(
-                    "python3", script.get(), "library", "--abi", abi, "--profile", profile.get(),
+                    "python3", script.get(), "library", "--abi", abi, "--build-type", profile.get(),
                     "--out", output.get().asFile.path
                 )
             }
@@ -185,7 +185,7 @@ androidComponents {
         val kotlinBindings = tasks.register<RustStep>("generate${variantName}Bindings") {
             description = "Generates the Kotlin the session client is called through."
             script = rustScript.path
-            arguments = listOf("bindings", "--profile", rustProfile)
+            arguments = listOf("bindings", "--build-type", rustProfile)
             output = layout.buildDirectory.dir("generated/rust/bindings/${variant.name}")
         }
         variant.sources.kotlin?.addGeneratedSourceDirectory(kotlinBindings, RustStep::output)

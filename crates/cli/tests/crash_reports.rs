@@ -21,10 +21,14 @@ const REPORTING: [(&str, &str); 4] = [
 
 /// The executables that do not, each with the reason. Neither starts a session or holds anything a
 /// panic report would say more about than the program it relays or the file it opens.
-const NOT_REPORTING: [(&str, &str); 2] = [
+const NOT_REPORTING: [(&str, &str); 3] = [
     (
         "crates/browser/src/main.rs",
         "relays messages between a browser extension and a server and links no workspace crate",
+    ),
+    (
+        "crates/i18n/src/bin/write_phone_resources.rs",
+        "writes the phone's string resources from the catalogs when the Android app is built, and links no workspace crate",
     ),
     (
         "crates/ui-files/src/main.rs",

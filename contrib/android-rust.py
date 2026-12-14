@@ -9,10 +9,11 @@
 Gradle runs one subcommand for each thing it needs from the workspace, so the build holds no Rust
 logic of its own and each step can be run and tested without Gradle:
 
-    bindings --profile P --out DIR     the Kotlin the session client is called through, written
-                                       from a host build with that profile's features
-    library --abi ABI --profile P --out DIR   the client's shared library for one Android ABI
-    resources --out DIR                the phone's words as Android string resources
+    bindings --build-type T --out DIR   the Kotlin the session client is called through, written
+                                        from a host build with that build type's features
+    library --abi ABI --build-type T --out DIR
+                                        the client's shared library for one Android ABI
+    resources --out DIR                 the phone's words as Android string resources
 
 The library is built with the linker of NDK NDK_VERSION, found in the SDK at ANDROID_HOME or
 ANDROID_SDK_ROOT, or at ANDROID_NDK_ROOT or ANDROID_NDK_HOME when that is the same version, and no
@@ -226,11 +227,11 @@ def main():
     parser.add_argument("--selftest", action="store_true", help="check the pure functions")
     commands = parser.add_subparsers(dest="command")
     generated = commands.add_parser("bindings")
-    generated.add_argument("--profile", choices=("debug", "release"), required=True)
+    generated.add_argument("--build-type", dest="profile", choices=("debug", "release"), required=True)
     generated.add_argument("--out", type=Path, required=True)
     built = commands.add_parser("library")
     built.add_argument("--abi", choices=sorted(TARGETS), required=True)
-    built.add_argument("--profile", choices=("debug", "release"), required=True)
+    built.add_argument("--build-type", dest="profile", choices=("debug", "release"), required=True)
     built.add_argument("--out", type=Path, required=True)
     commands.add_parser("resources").add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
