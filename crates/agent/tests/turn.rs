@@ -122901,10 +122901,11 @@ fn a_respelled_file_nobody_vouched_for_is_a_reference_and_is_offered_for_a_vouch
 
 /// One `edit_file` call against `scratch`, run the same way [`read_respelled`] runs `read_file`
 /// (EDIT-9). Returns the text the planner was sent and the trail.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn edit_respelled<C: bravebot_agent::Confirmer + Send>(
     scratch: &Scratch,
     arguments: &str,
-    task: Task,
+    task: &Task,
     trust: Option<bravebot_core::trust::TrustStore>,
     confirmer: &mut C,
 ) -> (String, RecordingSink) {
@@ -122918,13 +122919,11 @@ fn edit_respelled<C: bravebot_agent::Confirmer + Send>(
     let mut sink = RecordingSink::new();
     match trust {
         Some(trust) => {
-            turns::run_with_trust(
-                &config, &egress, &workspace, &task, confirmer, &mut sink, trust,
-            )
-            .expect("turn runs");
+            turns::run_with_trust(&config, &egress, &workspace, task, confirmer, &mut sink, trust)
+                .expect("turn runs");
         }
         None => {
-            turns::run(&config, &egress, &workspace, &task, confirmer, &mut sink)
+            turns::run(&config, &egress, &workspace, task, confirmer, &mut sink)
                 .expect("turn runs");
         }
     }
@@ -122953,7 +122952,7 @@ fn an_edit_finds_the_file_whose_space_is_another_kind() {
     let (told, _) = edit_respelled(
         &scratch,
         &arguments,
-        Task::new("fix the typo"),
+        &Task::new("fix the typo"),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -122991,7 +122990,7 @@ fn an_edit_of_a_name_that_is_there_or_matches_nothing_is_not_respelled() {
     let (told, _) = edit_respelled(
         &scratch,
         &arguments,
-        Task::new("edit it"),
+        &Task::new("edit it"),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123015,7 +123014,7 @@ fn an_edit_of_a_name_that_is_there_or_matches_nothing_is_not_respelled() {
     let (told, _) = edit_respelled(
         &scratch,
         &arguments,
-        Task::new("edit it"),
+        &Task::new("edit it"),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123049,7 +123048,7 @@ fn a_deny_rule_on_the_spelling_opened_refuses_the_edit() {
     let (told, _) = edit_respelled(
         &scratch,
         &arguments,
-        Task::new("edit it").with_permissions(rules(&["Edit(./secret\u{202f}file.txt)"], &[], &[])),
+        &Task::new("edit it").with_permissions(rules(&["Edit(./secret\u{202f}file.txt)"], &[], &[])),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123081,7 +123080,7 @@ fn no_trust_store_refuses_the_edit_of_the_spelling_opened_as_closed_to_editing()
     let (told, _) = edit_respelled(
         &scratch,
         &arguments,
-        Task::new("edit it"),
+        &Task::new("edit it"),
         None,
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123113,7 +123112,7 @@ fn an_edit_refused_after_a_respelling_keeps_the_respelling_note() {
     let (told, _) = edit_respelled(
         &scratch,
         &arguments,
-        Task::new("fix the typo"),
+        &Task::new("fix the typo"),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123127,10 +123126,11 @@ fn an_edit_refused_after_a_respelling_keeps_the_respelling_note() {
 
 /// One `list_files` call against `scratch`, run the same way [`read_respelled`] runs `read_file`
 /// (LIST-8). Returns the text the planner was sent and the trail.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn list_respelled<C: bravebot_agent::Confirmer + Send>(
     scratch: &Scratch,
     directory: &str,
-    task: Task,
+    task: &Task,
     trust: Option<bravebot_core::trust::TrustStore>,
     confirmer: &mut C,
 ) -> (String, RecordingSink) {
@@ -123145,13 +123145,11 @@ fn list_respelled<C: bravebot_agent::Confirmer + Send>(
     let mut sink = RecordingSink::new();
     match trust {
         Some(trust) => {
-            turns::run_with_trust(
-                &config, &egress, &workspace, &task, confirmer, &mut sink, trust,
-            )
-            .expect("turn runs");
+            turns::run_with_trust(&config, &egress, &workspace, task, confirmer, &mut sink, trust)
+                .expect("turn runs");
         }
         None => {
-            turns::run(&config, &egress, &workspace, &task, confirmer, &mut sink)
+            turns::run(&config, &egress, &workspace, task, confirmer, &mut sink)
                 .expect("turn runs");
         }
     }
@@ -123173,7 +123171,7 @@ fn a_listing_finds_the_directory_whose_space_is_another_kind() {
     let (told, _) = list_respelled(
         &scratch,
         "with space",
-        Task::new("list it"),
+        &Task::new("list it"),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123196,7 +123194,7 @@ fn a_quarantined_listing_of_a_respelled_directory_does_not_name_the_disk_spellin
     let (told, _) = list_respelled(
         &scratch,
         "with space",
-        Task::new("list it"),
+        &Task::new("list it"),
         None,
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123224,7 +123222,7 @@ fn a_listing_of_a_directory_that_is_there_or_matches_nothing_is_not_respelled() 
     let (told, _) = list_respelled(
         &scratch,
         "a b",
-        Task::new("list it"),
+        &Task::new("list it"),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123240,7 +123238,7 @@ fn a_listing_of_a_directory_that_is_there_or_matches_nothing_is_not_respelled() 
     let (told, _) = list_respelled(
         &scratch,
         "no such directory",
-        Task::new("list it"),
+        &Task::new("list it"),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123270,7 +123268,7 @@ fn a_deny_rule_on_the_spelling_opened_refuses_the_listing() {
     let (told, _) = list_respelled(
         &scratch,
         "secret dir",
-        Task::new("list it").with_permissions(rules(&["Read(./secret\u{202f}dir/**)"], &[], &[])),
+        &Task::new("list it").with_permissions(rules(&["Read(./secret\u{202f}dir/**)"], &[], &[])),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123288,10 +123286,11 @@ fn a_deny_rule_on_the_spelling_opened_refuses_the_listing() {
 /// One `search` call against `scratch` for the pattern `needle`, run the same way
 /// [`read_respelled`] runs `read_file` (SEARCH-15). Returns the text the planner was sent and
 /// the trail.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn search_respelled<C: bravebot_agent::Confirmer + Send>(
     scratch: &Scratch,
     directory: &str,
-    task: Task,
+    task: &Task,
     trust: Option<bravebot_core::trust::TrustStore>,
     confirmer: &mut C,
 ) -> (String, RecordingSink) {
@@ -123306,13 +123305,11 @@ fn search_respelled<C: bravebot_agent::Confirmer + Send>(
     let mut sink = RecordingSink::new();
     match trust {
         Some(trust) => {
-            turns::run_with_trust(
-                &config, &egress, &workspace, &task, confirmer, &mut sink, trust,
-            )
-            .expect("turn runs");
+            turns::run_with_trust(&config, &egress, &workspace, task, confirmer, &mut sink, trust)
+                .expect("turn runs");
         }
         None => {
-            turns::run(&config, &egress, &workspace, &task, confirmer, &mut sink)
+            turns::run(&config, &egress, &workspace, task, confirmer, &mut sink)
                 .expect("turn runs");
         }
     }
@@ -123338,7 +123335,7 @@ fn a_search_finds_the_directory_whose_space_is_another_kind() {
     let (told, _) = search_respelled(
         &scratch,
         "with space",
-        Task::new("search it"),
+        &Task::new("search it"),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123365,7 +123362,7 @@ fn a_quarantined_search_of_a_respelled_directory_does_not_name_the_disk_spelling
     let (told, _) = search_respelled(
         &scratch,
         "with space",
-        Task::new("search it"),
+        &Task::new("search it"),
         None,
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123390,7 +123387,7 @@ fn a_search_of_a_directory_that_is_there_or_matches_nothing_is_not_respelled() {
     let (told, _) = search_respelled(
         &scratch,
         "a b",
-        Task::new("search it"),
+        &Task::new("search it"),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123406,7 +123403,7 @@ fn a_search_of_a_directory_that_is_there_or_matches_nothing_is_not_respelled() {
     let (told, _) = search_respelled(
         &scratch,
         "no such directory",
-        Task::new("search it"),
+        &Task::new("search it"),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123432,7 +123429,7 @@ fn a_deny_rule_on_the_spelling_opened_refuses_the_search() {
     let (told, _) = search_respelled(
         &scratch,
         "secret dir",
-        Task::new("search it").with_permissions(rules(&["Read(./secret\u{202f}dir/**)"], &[], &[])),
+        &Task::new("search it").with_permissions(rules(&["Read(./secret\u{202f}dir/**)"], &[], &[])),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );

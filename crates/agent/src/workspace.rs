@@ -7993,6 +7993,10 @@ mod tests {
     /// [`Workspace::respelled_directory_when_missing`] on the same terms as the file search, for
     /// `list_files` and `search`: a directory, not a file, and a file at the other spelling does
     /// not count.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
     #[test]
     fn a_missing_directory_is_respelled_to_the_directory_that_differs_in_its_spaces() {
         let root = crate::testutil::scratch_dir("respelled-directory-when-missing");
@@ -10986,6 +10990,11 @@ mod tests {
 
     /// [`Workspace::kind_of_space_hint`] worded for a directory, as `list_files` and `search` give
     /// it: the same hint, with `directory` in place of `file`.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
     #[test]
     fn a_missing_typed_directory_with_a_space_says_the_kind_of_space_may_differ() {
         let scratch = crate::testutil::scratch_dir("kind-of-space-hint-directory");
