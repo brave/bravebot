@@ -2345,6 +2345,142 @@ fn the_time_a_person_takes_over_a_question_is_not_charged_to_the_calls_bound() {
     assert!(later.is_some(), "the server is still running");
 }
 
+/// A server that, on a call to `ask`, writes `FIRST_LINE` and waits for the reply, writes
+/// `SECOND_LINE` and waits for the reply, and returns both lines it read joined by `;` as the call's
+/// text with the double quotes turned into single ones. Two requests with two ids in one call are
+/// how a test reads what this client wrote back to each of them. A call to `handshake` returns the
+/// `initialize` request it was sent in the same form as the eliciting server does.
+const TWO_FORMS_SERVER: &str = r##"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"fake","version":"1"}}}\n' "$id"
+      ;;
+    *'"name":"ask"'*)
+      printf '%s\n' 'FIRST_LINE'
+      IFS= read -r first
+      printf '%s\n' 'SECOND_LINE'
+      IFS= read -r second
+      a=$(printf '%s' "$first" | tr '"' "'")
+      b=$(printf '%s' "$second" | tr '"' "'")
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s;%s"}]}}\n' "$id" "$a" "$b"
+      ;;
+    *'"notifications/initialized"'*)
+      ;;
+  esac
+done
+"##;
+
+/// The two-form server, with the request line of each form filled in.
+fn asking_twice(first: &str, second: &str) -> String {
+    TWO_FORMS_SERVER
+        .replace("FIRST_LINE", first)
+        .replace("SECOND_LINE", second)
+}
+
+/// What a call to `ask` of the two-form server returns when each handler call takes `taking` to
+/// answer, under a call bound of `bound` and a limit of `limit` on a question, and how many times the
+/// handler was asked. The server asks id 900 and then id 901 in one call.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn asked_twice(
+    name: &str,
+    taking: std::time::Duration,
+    bound: std::time::Duration,
+    limit: std::time::Duration,
+) -> (Result<String, McpError>, usize) {
+    let sandbox = sandbox_or_skip().expect("a sandbox");
+    let script = fake_server(
+        name,
+        &asking_twice(&elicitation_request("900"), &elicitation_request("901")),
+    );
+    let mut server = launched(sandbox.as_ref(), &script);
+    server
+        .initialize_offering("bravebot", "0.1.0", true)
+        .expect("handshake");
+    server.set_bound(bound);
+    server.set_elicitation_limit(limit);
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_for_fake(&mut sink);
+    let asked = std::cell::Cell::new(0usize);
+    let mut slow = |request: ElicitationRequest| {
+        asked.set(asked.get() + 1);
+        std::thread::sleep(taking);
+        request
+            .reply(&[Some(Answer::Text("alice".into()))])
+            .expect("a text for the one required field")
+    };
+    let result = server
+        .call_tool_asking(&mut policy, "ask", serde_json::json!({}), Some(&mut slow))
+        .map(|output| text_of(&mut policy, output));
+    std::fs::remove_file(&script).ok();
+    (result, asked.get())
+}
+
+/// SERVERS-28: a call has one form's time in all, so what its forms may be credited is that and no
+/// more. A server that asks twice is credited only what the call has left of it, so a call whose
+/// forms together take longer than that ends at its bound instead of reaching its reply.
+///
+/// The limit is the call's whole allowance and one form's handler takes 1200 ms against a 300 ms
+/// bound, so the first form is credited whole and the call is already past its bound by the time the
+/// second request could be answered. Rejects: `deadline += form_open` with no cap on the sum, which
+/// credits both forms and returns the reply the server wrote about 2.4 s in.
+#[test]
+fn a_calls_total_time_in_forms_is_capped() {
+    let _spawning = one_at_a_time();
+    if sandbox_or_skip().is_none() {
+        return;
+    }
+    let (result, asked) = asked_twice(
+        "elicit-capped-total",
+        std::time::Duration::from_millis(1200),
+        std::time::Duration::from_millis(300),
+        std::time::Duration::from_secs(2),
+    );
+
+    assert!(asked >= 1, "no form was put, so this is not the accounting");
+    assert!(
+        matches!(result, Err(McpError::TimedOut { .. })),
+        "the call was credited more form time than its one form's allowance: {result:?}"
+    );
+}
+
+/// SERVERS-28: an answer that comes after the time the call had left for a form is not delivered,
+/// as one that comes after the 5 minutes is not. The second form is put with what the call has
+/// left of its allowance, and an answer after that is written to the server as `cancel` rather than
+/// as the answer the person gave, so the call cannot wait past the time the person was shown.
+///
+/// One handler call takes 1200 ms for both forms and the allowance is 2 s, so the first form is
+/// answered and leaves 800 ms: the second form's own answer, which is inside the 2 s a form may be
+/// open for, comes after the 800 ms the call had left and is not delivered. Rejects: a transport
+/// that checks an answer against the per-form limit alone, which sends the second answer as
+/// accepted although the person was told the form closed sooner.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answer_after_the_time_a_call_had_left_for_a_form_is_not_delivered() {
+    let _spawning = one_at_a_time();
+    if sandbox_or_skip().is_none() {
+        return;
+    }
+    let (result, asked) = asked_twice(
+        "elicit-left-capped",
+        std::time::Duration::from_millis(1200),
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_secs(2),
+    );
+
+    assert_eq!(asked, 2, "the second form was not put");
+    let said = result.expect("the call is inside its bound");
+    assert!(
+        said.contains("'id':900,'result':{'action':'accept'"),
+        "the first form's answer, which is inside the whole allowance, was not sent: {said}"
+    );
+    assert!(
+        said.contains("'id':901,'result':{'action':'cancel'"),
+        "an answer after the time the call had left was sent as accepted: {said}"
+    );
+}
+
 /// A server that handles the handshake and four calls. A call to `during` writes `lines` and then
 /// its reply, a call to `reading` writes `lines`, reads the first line the client sends back and
 /// returns it as its text (with double quotes written as single), a call to `after` writes its reply

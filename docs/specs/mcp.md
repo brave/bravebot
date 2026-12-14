@@ -99,6 +99,13 @@ request the server made between calls, because the server has stopped reading, m
 failed: the next call is not handed to the writer even where it has room, and ends with the
 transport's failure and not at its bound. A line taken after the call's own clock has reached its
 bound is not acted on, so no request in it reaches the handler and no reply in it is the result.
+What the call may credit for forms in all is one form's allowance
+([SERVERS-28](mcp-servers.md#SERVERS-28)): no more than what the call has left of it is added to the
+call's deadline, so a form open past that time is charged to the call and the call ends no later than
+its bound plus that allowance however many forms the server asks. A request that arrives once none of
+it is left is handed over like any other, and the handler answers `cancel` without putting a form. An
+answer that came after the form's own time, or after the time the call had left, is not delivered:
+the transport writes `cancel` in place of what the handler answered.
 A `ping` is answered with an empty result, and every other method
 (sampling, roots, one this client does not know) with the error for a method not found (-32601),
 without its parameters being read, so a server does not wait on a client that skipped its request. A
@@ -140,6 +147,8 @@ rounded by the parse, so none is offered for it and the person types the value.
 
 `verified-by: bravebot_mcp::protocol::initialize_advertises_no_capabilities`
 `verified-by: bravebot_mcp::protocol::initialize_advertises_elicitation_only_when_the_caller_opts_in`
+`verified-by: bravebot_mcp::stdio::a_calls_total_time_in_forms_is_capped`
+`verified-by: bravebot_mcp::stdio::an_answer_after_the_time_a_call_had_left_for_a_form_is_not_delivered`
 `verified-by: bravebot_mcp::protocol::a_line_is_classified_by_its_method_and_its_id`
 `verified-by: bravebot_mcp::protocol::call_params_carry_the_name_and_arguments`
 `verified-by: bravebot_mcp::stdio::the_handshake_a_server_receives_names_elicitation_only_when_the_caller_opted_in`

@@ -448,8 +448,10 @@ impl StdioServer {
                     // A reply the writer refuses is a server that does not read what it is sent. It
                     // is lost, so the connection is marked failed and the next call reports it,
                     // where a call that went on would wait for a server that was never answered.
+                    // No call is outstanding, so no form is put and nothing is credited: a
+                    // request in an idle look is answered `cancel` whatever it is (MCP-4).
                     if self
-                        .answer_request::<NullSink>(id, &method, &line, None)
+                        .answer_request::<NullSink>(id, &method, &line, None, Duration::ZERO)
                         .is_err()
                     {
                         self.writer.mark_failed();
@@ -516,12 +518,18 @@ impl StdioServer {
     /// Returns how long a form was open for the person, which is the time the handler took and
     /// nothing else: the caller does not charge it to the call's bound (SERVERS-28). A request
     /// that asked nobody returns zero.
+    ///
+    /// `left_for_forms` is what the call this request arrived under has left of its allowance for
+    /// forms, which is one form's time in all. An answer that came after it is not delivered, as
+    /// one that came after the per-form limit is not, so a handler that keeps a form open past the
+    /// time the person was shown cannot have that answer sent as accepted (SERVERS-28).
     fn answer_request<S: Sink>(
         &mut self,
         id: RpcId,
         method: &str,
         line: &str,
         asking: Option<(&mut Policy<'_, S>, &mut dyn ElicitationHandler<S>)>,
+        left_for_forms: Duration,
     ) -> McpResult<Duration> {
         let mut form_open = Duration::ZERO;
         let reply = match method {
@@ -535,10 +543,13 @@ impl StdioServer {
                         // request the handler answers `cancel` without asking anybody costs the
                         // call nothing and extends no deadline (SERVERS-28).
                         form_open = handler.open_for(handled);
-                        // An answer that came after the limit is not delivered: the person was
-                        // told the question had closed, and the server is told `cancel`. The
-                        // server is not stopped for it.
-                        if handled > self.elicitation_limit {
+                        // An answer that came after the limit, or after what the call has left of
+                        // its allowance for forms, is not delivered: the person was told when the
+                        // form closes when it was put, and the server is told `cancel`. The server
+                        // is not stopped for it. The call's allowance is the handler's too, and
+                        // the second half of this holds a handler that reports more time than the
+                        // call had left to the time the person was shown (SERVERS-28).
+                        if handled > self.elicitation_limit.min(left_for_forms) {
                             ElicitationReply::Cancel
                         } else {
                             answered
@@ -598,6 +609,10 @@ impl StdioServer {
         // time a form was open for a person, and none other, is added to it later, since a call that
         // waits for a person is not slow (SERVERS-28).
         let mut deadline = (self.now)() + self.bound;
+        // What this call may credit for forms in all: one form's allowance, spent by the forms it
+        // puts, so the call never lasts past its own bound plus that allowance however many forms
+        // the server asks and however long one is open for (SERVERS-28).
+        let mut left_for_forms = self.elicitation_limit;
         // What the server wrote before this request is idle output, whichever call is made next: a
         // request in it is answered as one that arrived with nothing outstanding, so a form is
         // never put to a person under a call that did not exist when the server asked (MCP-4). A
@@ -699,7 +714,14 @@ impl StdioServer {
                             &mut **handler as &mut dyn ElicitationHandler<S>,
                         )
                     });
-                    deadline += self.answer_request(asked, &asked_method, &line, lent)?;
+                    let credited =
+                        self.answer_request(asked, &asked_method, &line, lent, left_for_forms)?;
+                    // No more of the allowance than is left is credited to this call's deadline, so
+                    // a form open past it is charged to the call's own bound and no part of the
+                    // call is given time the person was not shown (SERVERS-28).
+                    let credit = credited.min(left_for_forms);
+                    left_for_forms -= credit;
+                    deadline += credit;
                     continue;
                 }
                 Incoming::Reply { id } => id,

@@ -924,7 +924,9 @@ and ends, which is one of the modes this mode does not take: reading the queue a
 needs the terminal put in a state a session in lines does not put it in.
 
 **A server's form has a time.** A request for input an MCP server makes while a call waits is put as
-lines like any other question, and it closes 5 minutes after it is put ([SERVERS-28](mcp-servers.md#SERVERS-28)).
+lines like any other question, and it closes 5 minutes after it is put, or sooner where the call has
+less than that left of its one form's time, which every form one call puts shares
+([SERVERS-28](mcp-servers.md#SERVERS-28)).
 When the time passes the end of the input is read at the question, every question of the form is
 answered as timed out, the server is sent `cancel` and the person is told in a notice. A line that is
 already in the read buffer is read however late it is.
