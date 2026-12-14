@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { readProjectText } from './project-files'
 /**
- * The desktop's bots: the bridge calls that read and write a row, where a memory file sits, and
- * the prompts this process composes.
+ * The desktop's bots: the bridge calls that read and write a row, and where a memory file sits.
+ * The consolidation and carry-over turns are the agent's text, asked for by kind.
  *
  * The session id and the compaction watermark are written from what the agent answered, never from
  * anything a window asked for. The form says a name, a purpose, a model and an avatar.
@@ -252,49 +252,23 @@ export function definitionMemoryPath(definition: string): string {
  * `why` is the sentence that differs between the occasions this is sent, and is the only part a
  * caller supplies. Nothing here interpolates anything a model said.
  */
-export function consolidationPrompt(bot: Bot, why: string): string {
-  return [
-    why,
-    '',
-    `Look back over this conversation and bring \`${memoryPath(bot)}\` up to date: add what`,
-    'has turned out to be durable — a decision and why, a constraint, how something here is',
-    'arranged — and prune whatever has stopped being true. If nothing in it needs changing, say so',
-    'in one line and change nothing; an honest "no" is a better answer than an invented entry.',
-    '',
-    'Do not do any other work in this turn, and do not answer whatever was being discussed.',
-    '',
-  ].join('\n')
-}
-
 /**
- * What this app says to a migrated bot once its first turn has ended (MEMORY-11).
+ * The turn the agent module writes, asked for by the session and the kind (BOT-15).
  *
- * The old notes are named in the words of the turn and never handed over as a file, since a file
- * handed to a turn is one a person is recorded as vouching for. The agent records them as
- * untrusted, so the run's read of them is quarantined and a person is asked before they reach it.
- * Only the slug and the definition's name go into it, both judged slugs when they were stored.
+ * `compaction` needs the definition's name. `carry-over` also needs the old slug. The window sends
+ * neither the words nor these parameters.
  */
-export function carryOverPrompt(bot: Pick<Bot, 'slug' | 'definition'>): string {
-  return [
-    'This bot was made before bots had definitions, and its earlier notes are still in',
-    `\`${HOME}/bots/${bot.slug}.md\` in this folder. Nobody has read them since they were recorded as`,
-    'untrusted, so reading them asks the person first. If the read is refused or the file is',
-    'withheld, say so and change nothing.',
-    '',
-    `Read that file, then bring \`${memoryPath(bot)}\` up to date with whatever in it still holds: a`,
-    'decision and why, a constraint, how something here is arranged. Leave out anything that has',
-    'stopped being true. If the file is absent or none of it still holds, say so in one line and',
-    'change nothing.',
-    '',
-    'Do not do any other work in this turn, and do not answer whatever was being discussed.',
-    '',
-  ].join('\n')
+export async function consolidationTurn(
+  kind: 'compaction' | 'carry-over',
+  bot: Pick<Bot, 'slug' | 'definition'>,
+): Promise<string> {
+  if (bot.definition === null) throw new Error('That bot has no definition.')
+  const params: { definition: string, kind: string, slug?: string } = { definition: bot.definition, kind }
+  if (kind === 'carry-over') params.slug = bot.slug
+  const answer = await bridgeRequest('bot.consolidation_turn', params)
+  if (typeof answer?.prompt !== 'string' || answer.prompt === '') throw new Error('the agent did not write the turn')
+  return answer.prompt
 }
-
-/** Why a consolidation was sent after a compaction, in the one sentence that turn opens with. */
-export const AFTER_COMPACTION =
-  'Your conversation has just been summarised, and the detail behind that summary is now the only' +
-  ' thing your memory can still be written from.'
 
 /** What every memory file says about itself, at the top. */
 const MEMORY_NOTE =

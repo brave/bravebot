@@ -7,9 +7,9 @@ evidence, and this file is updated when a change materially moves the status bel
 
 ### Status
 
-The design is merged. Slice 1 is merged. Slices 2a through 8 are on `bots/slices-2a-to-5`, in
+The design is merged. Slice 1 is merged. Slices 2a through 9 are on `bots/slices-2a-to-5`, in
 https://github.com/brave/bravebot/pull/4410. The stacked pull requests for slices 2a through 5 are
-closed. Slices 9 and 10 are not built. Slice 8 is in the worktree and not yet committed.
+closed. Slice 10 is not built. Slice 9 is in the worktree and not yet committed.
 The design is
 [design/bots-layer.md](design/bots-layer.md) and the clauses are [specs/bots.md](specs/bots.md),
 which is `proposed`. The clauses and the slices below agree with the design.
@@ -820,9 +820,10 @@ for bots, so each terminal function is in the bots layout.
    a state directory can record them the bytes go back and the record names the memory.
 9. **The consolidation turns are built in Rust, and the GUI uses them.** Add the constant and the
    bridge method that builds the consolidation and carry-over turns
-   ([BOT-15](specs/bots.md#BOT-15)), and remove the GUI's TypeScript text and its copy of the
-   test of the archive's length. Done when a window's request that carries the tag is handled as
-   before, the GUI's consolidation after a compaction is unchanged, and a test pins the constant.
+   ([BOT-15](specs/bots.md#BOT-15)), and remove the GUI's TypeScript text. The method returns the
+   text and the GUI sends it with the tag it already sends. Done when a window's request that
+   carries the tag is handled as before, the GUI's consolidation after a compaction is unchanged,
+   and a test pins the constant. Done. The terminal does not send the turn yet.
 10. **The terminal consolidates after a compaction.** Add the terminal's hook
     ([BOT-16](specs/bots.md#BOT-16)): compare the archive's length across each turn and after
     `/compact`, record it in the row, run the turn before queued lines, draw it as the GUI's line

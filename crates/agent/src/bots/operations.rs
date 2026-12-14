@@ -545,6 +545,47 @@ fn migrate_with(
     )
 }
 
+/// The sentence a consolidation after a compaction opens with (BOT-15).
+pub const AFTER_COMPACTION: &str = "Your conversation has just been summarised, and the detail \
+behind that summary is now the only thing your memory can still be written from.";
+
+/// The turn that asks a bot to bring its memory up to date. `why` is the only sentence a caller
+/// supplies, and it is the caller's own words. The memory is named by the definition's path, and
+/// the turn holds nothing from the conversation or the file.
+pub fn consolidation_turn(definition: &str, why: &str) -> Result<String, Refused> {
+    if !super::is_slug(definition) {
+        return Err(Refused::Definition("not a slug".to_string()));
+    }
+    Ok(format!(
+        "{why}\n\n\
+Look back over this conversation and bring `.bravebot/memory/{definition}.md` up to date: add what\n\
+has turned out to be durable — a decision and why, a constraint, how something here is\n\
+arranged — and prune whatever has stopped being true. If nothing in it needs changing, say so\n\
+in one line and change nothing; an honest \"no\" is a better answer than an invented entry.\n\n\
+Do not do any other work in this turn, and do not answer whatever was being discussed.\n"
+    ))
+}
+
+/// The turn that asks a migrated bot to carry its old notes into its memory (BOT-15, MEMORY-11).
+/// Both names are slugs already judged when they were stored. The old file is named in the words
+/// and is not handed to the turn.
+pub fn carry_over_turn(slug: &str, definition: &str) -> Result<String, Refused> {
+    if !super::is_slug(slug) || !super::is_slug(definition) {
+        return Err(Refused::Definition("not a slug".to_string()));
+    }
+    Ok(format!(
+        "This bot was made before bots had definitions, and its earlier notes are still in\n\
+`.bravebot-ui/bots/{slug}.md` in this folder. Nobody has read them since they were recorded as\n\
+untrusted, so reading them asks the person first. If the read is refused or the file is\n\
+withheld, say so and change nothing.\n\n\
+Read that file, then bring `.bravebot/memory/{definition}.md` up to date with whatever in it still holds: a\n\
+decision and why, a constraint, how something here is arranged. Leave out anything that has\n\
+stopped being true. If the file is absent or none of it still holds, say so in one line and\n\
+change nothing.\n\n\
+Do not do any other work in this turn, and do not answer whatever was being discussed.\n"
+    ))
+}
+
 pub fn owes_carry_over(data_folder: &Path, slug: &str, folder: &str) -> Result<bool, Refused> {
     let home = crate::home::directory().ok_or(Refused::NoFolder)?;
     owes_carry_over_in(&home, data_folder, slug, folder)
@@ -3182,6 +3223,21 @@ mod tests {
         assert!(matches!(refused, Refused::Definition(_)), "{refused}");
         assert_eq!(scratch.bots_text(), before);
         assert_eq!(scratch.row("dev").definition, None);
+    }
+
+    #[test]
+    fn the_consolidation_and_carry_over_turns_name_the_definition_memory_and_nothing_a_run_wrote() {
+        let consolidation = consolidation_turn("web-dev-2", AFTER_COMPACTION).unwrap();
+        assert!(consolidation.starts_with(AFTER_COMPACTION));
+        assert!(consolidation.contains("`.bravebot/memory/web-dev-2.md`"));
+        assert!(!consolidation.contains(".bravebot-ui"));
+        assert!(carry_over_turn("not a slug", "web-dev-2").is_err());
+        assert!(consolidation_turn("../x", AFTER_COMPACTION).is_err());
+
+        let carry = carry_over_turn("web-dev", "web-dev-2").unwrap();
+        assert!(carry.contains("`.bravebot-ui/bots/web-dev.md`"));
+        assert!(carry.contains("`.bravebot/memory/web-dev-2.md`"));
+        assert!(!carry.contains('—'));
     }
 
     #[cfg(unix)]

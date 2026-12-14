@@ -331,6 +331,7 @@ pub const DENIED: &[&str] = &[
     "bot.list",
     "bot.migrate",
     "bot.owes_carry_over",
+    "bot.consolidation_turn",
     "bot.works_in",
     "bot.redefine",
     "bot.servers.read",

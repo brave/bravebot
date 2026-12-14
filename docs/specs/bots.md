@@ -909,7 +909,8 @@ of the conversation ([BOT-10](#BOT-10)).
 **Why the text is in Rust.** The terminal needs it, and a second copy in TypeScript would be a second
 implementation of one behavior ([SHARE-001](../best-practices/shared-implementation.md#SHARE-001)).
 
-`verified-by: none`
+`verified-by: bravebot_agent::bots::operations::the_consolidation_and_carry_over_turns_name_the_definition_memory_and_nothing_a_run_wrote`
+`verified-by: by-construction (the desktop's main process is not a crate this workspace compiles, so ui/scripts/bot-model.test.mjs pins its half: a compaction turn and a carry-over turn are asked for through bot.consolidation_turn, the compaction answer names the definition's memory and not the old path, and the carry-over answer names both. make check-ui runs it. The check resolves Rust tests only, so that script cannot be named here)`
 
 <a id="BOT-16"></a>
 ### BOT-16: the terminal sends the consolidation turn after each compaction and after the migrating turn

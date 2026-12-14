@@ -793,6 +793,7 @@ impl Bridge {
             "bot.forget_conversation" => crate::bots::forget_conversation(request),
             "bot.migrate" => crate::bots::migrate(request),
             "bot.owes_carry_over" => crate::bots::owes_carry_over(request),
+            "bot.consolidation_turn" => crate::bots::consolidation_turn(request),
             "bot.works_in" => crate::bots::works_in(request),
             "bot.redefine" => crate::definitions::remake(request),
             "bot.servers.read" => crate::definitions::servers_read(request),
