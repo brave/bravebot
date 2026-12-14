@@ -178,6 +178,16 @@ export interface NotedSession {
   notes: SessionNote[]
 }
 
+/**
+ * `session.rename`'s answer: `now` when the record has the new name, `afterTurn` when a turn is
+ * running and the name is written when that turn saves. `title` is the name as the record keeps it,
+ * trimmed and cut to a title's length.
+ */
+export interface RenamedSession {
+  renamed: 'now' | 'afterTurn'
+  title: string
+}
+
 /** An `allow` rule a project's settings file wrote, which answers no question here. */
 export interface ProposedRule {
   rule: string
@@ -462,9 +472,15 @@ export interface RecapParams { session: string; model: string | null }
 export interface AsideCancelParams { session: string }
 /**
  * `session.goal`: a typed `/goal` line's argument (CMD-1, GOAL-1). Answered with `GoalAnswer`.
- * `files` are text files dropped on the line, each put back into the argument as its name (DROP-4).
+ * `files` are text files dropped on the line, each put back into the argument as its name (DROP-4),
+ * and `pictures` the markers of pictures dropped or pasted on it.
  */
-export interface GoalParams { session: string; argument: string; files?: { marker: string; name: string }[] }
+export interface GoalParams {
+  session: string
+  argument: string
+  files?: { marker: string; name: string }[]
+  pictures?: string[]
+}
 /**
  * `session.goal.continue`: the goal's next step, asked once a turn has ended and the queued prompts
  * have gone, or once a check sent the work back. Answered with `GoalContinued`.
@@ -555,12 +571,13 @@ export interface SessionLimit {
 
 /**
  * `session.variant`'s params (BACKEND-66). `model` is the composer's pick, which can differ from
- * the session's model until the next `turn.send`. Without `variant` the call only reads. `null` or
- * `"off"` drops the pick, and a name picks one the model offers.
+ * the session's model until the next `turn.send`; `null` is a composer with no pick, as it is for
+ * `session.btw`. Without `variant` the call only reads. `null` or `"off"` drops the pick, and a
+ * name picks one the model offers.
  */
 export interface SessionVariantParams {
   session: string
-  model?: string
+  model?: string | null
   variant?: string | null
 }
 
@@ -593,6 +610,22 @@ export interface SessionAgent {
   source: AgentSource | null
   offered: string[]
   fixed: boolean
+}
+
+/**
+ * The session methods whose parameters the renderer builds, each with the parameters it takes and
+ * the answer it gets. `callSession` in `renderer/rpc.ts` checks a request against this.
+ * `session.aside.cancel` is listed so its parameters are written down; the renderer has no call for it.
+ */
+export interface SessionRequests {
+  'session.btw': { params: BtwParams; answer: import('./aside').AsideStarted }
+  'session.recap': { params: RecapParams; answer: import('./aside').AsideStarted }
+  'session.aside.cancel': { params: AsideCancelParams; answer: Record<string, never> }
+  'session.goal': { params: GoalParams; answer: import('./goal').GoalAnswer }
+  'session.goal.continue': { params: GoalContinueParams; answer: import('./goal').GoalContinued }
+  'session.limit': { params: SessionLimitParams; answer: SessionLimit }
+  'session.variant': { params: SessionVariantParams; answer: SessionVariant }
+  'session.agent': { params: SessionAgentParams; answer: SessionAgent }
 }
 
 export function nextPermissionMode(mode: PermissionMode): PermissionMode {
@@ -651,15 +684,38 @@ export interface ModelCatalogue {
   warningCommands?: (string | null)[]
 }
 
+/**
+ * `models.startOn`: whether to ask which of the stored accounts' models a conversation uses
+ * (BACKEND-39). `model` is the model the window picked for the conversation, sent only where one
+ * was picked. Answered with `StartOnAnswer`.
+ */
+export interface StartOnParams { session: string; model?: string }
+
+/**
+ * The answer to `models.startOn`. `asks` is false where the conversation's model is served, a model
+ * was named, no sign-in is stored, or no account offered a model; `warnings` then says why an
+ * account that was asked offered none. Where `asks` is true, `rows` are the models the accounts'
+ * listings offered, the ChatGPT account's first, and `heading` names the accounts.
+ */
+export type StartOnAnswer =
+  | { asks: false; warnings?: string[]; warningCommands?: (string | null)[] }
+  | { asks: true; heading: string; rows: ModelOption[]; warnings: string[]; warningCommands?: (string | null)[] }
+
 /** An effort level `/effort` and the model picker record, cheapest first. */
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type EffortLevel = typeof EFFORT_LEVELS[number]
 
-/** `effort.get`: the level recorded, the level a turn here asks for, and whether a checkout's settings outrank a pick. */
+/**
+ * `effort.get`: the level recorded for the machine, the level a turn here asks for, whether a
+ * checkout's settings outrank a pick, and whether the folder's own level decides over the record.
+ */
 export interface EffortReport {
+  /** The machine's record, the one `effort.set` writes, whatever the folder has of its own. */
   recorded: EffortLevel | null
   inForce: EffortLevel | null
   outranked: boolean
+  /** The folder has a level of its own (possibly none) that decides `inForce` over `recorded`. */
+  overriddenByProject: boolean
   /**
    * The level the open session began with, which a model of the ChatGPT account is sent for the
    * whole session (CHATGPT-10); absent where the window named no open session.
@@ -707,6 +763,25 @@ export interface CrashReportsReport {
   enabled: boolean
   changeable: boolean
   reason: CrashReportsReason | null
+}
+
+/** One curated Tip of the Day entry returned by `tip_of_the_day.get`. */
+export interface TipOfTheDayEntry {
+  id: string
+  title: string
+  body: string
+  docUrl: string | null
+}
+
+/** `tip_of_the_day.get`: whether tips are enabled, today's tip, its index, and the full catalog. */
+export interface TipOfTheDayReport {
+  enabled: boolean
+  changeable: boolean
+  reason: null
+  index: number
+  count: number
+  tip: TipOfTheDayEntry
+  tips: TipOfTheDayEntry[]
 }
 
 /** A diagnostic log level, as `bravebot-rpc --log-level` and `diagnostic_log.set` take it. */
@@ -793,6 +868,14 @@ export interface VetRequest {
 
 export interface ConfirmRequest {
   remark?: { preview: string[]; lines: number; label: string; labelAxes: LabelAxes } | null
+  /**
+   * What approving also sends to an external service: where it goes and the text sent. Drawn above
+   * the diff, since the answer is about the request that leaves the machine as much as the file.
+   * `heading` and `attribution` are the sentences around the text in the catalog's words, and
+   * `text` is a display copy with the characters that draw as nothing written out, so the window
+   * composes none of them and the request itself is unchanged.
+   */
+  outgoing?: { to: string; heading: string; text: string; attribution: string } | null
   /**
    * What the credential scan inferred about this body, where it inferred anything: the reason a
    * write the path's own rule would have let through unasked is being asked about. Each entry is
@@ -1514,6 +1597,8 @@ export interface EventMap {
   'watch.ended': { number: number; reason: string; message?: string }
   /** The result of a `/schedule run-now` the window started (SCHEDULE-8). Shown, never sent to the model. */
   'schedule.ran': import('./schedule').ScheduleAnswer
+  /** The completion of a `schedule.run` started from the Schedules settings page (SCHEDULE-12). */
+  'schedule.finished': import('./schedule').ScheduleFinished
   /** A loop's line is being sent again as a turn (LOOP-13). The turn's own events follow. */
   'loop.tick': import('./loop').LoopTick
   /** A loop ended, or a stop ended several (LOOP-11). Shown, never sent to the model. */

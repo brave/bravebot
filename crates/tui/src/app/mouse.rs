@@ -595,6 +595,8 @@ fn click_footer(session: &mut Session, target: crate::state::Footer) -> Action {
         Footer::Held => session.return_to_the_tail(),
         Footer::CancelShell => session.clear_input(),
         Footer::Paste => return Action::Paste,
+        // What the pointer on the row says: the same list `/status` gives.
+        Footer::Standing => return click_command(session, crate::command_table::STATUS_COMMAND),
     }
     Action::Redraw
 }

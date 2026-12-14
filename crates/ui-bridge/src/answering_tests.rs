@@ -976,9 +976,9 @@ fn an_approved_unconfined_run_tells_the_scope_watch_and_a_confined_one_does_not(
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it() {
-    use bravebot_agent::confirm::{Intent, Remark, WriteRequest};
+    use bravebot_agent::confirm::{Intent, Outgoing, Remark, WriteRequest};
     use bravebot_agent::diff::Diff;
-    let a_write = |untrusted: bool, remarked: bool| WriteRequest {
+    let a_write = |untrusted: bool, remarked: bool, sending: bool| WriteRequest {
         written_since_checkout: false,
         path: "notes.md".to_string(),
         contents: "new\n".to_string(),
@@ -996,12 +996,20 @@ fn an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: sending.then(|| Outgoing {
+            to: "gpt-image-1 @ api.example".into(),
+            text: "a prompt".into(),
+        }),
     };
-    for (untrusted, remarked, local, asked) in [
-        (true, false, false, false),
-        (false, true, false, false),
-        (true, false, true, true),
-        (false, false, false, true),
+    // A write that sends a request out is refused to a device on its own: the third and fourth
+    // rows are trusted and unremarked, so only `outgoing` tells them from an ordinary write.
+    for (untrusted, remarked, sending, local, asked) in [
+        (true, false, false, false, false),
+        (false, true, false, false, false),
+        (false, false, true, false, false),
+        (false, false, true, true, true),
+        (true, false, false, true, true),
+        (false, false, false, false, true),
     ] {
         let answerers = Answerers::default();
         let mut turn = a_turn(&answerers);
@@ -1016,7 +1024,7 @@ fn an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it() {
             .answered_locally_by(Some(locally));
         let (done, decided) = mpsc::channel();
         std::thread::spawn(move || {
-            done.send(confirmer.confirm_write(&a_write(untrusted, remarked)))
+            done.send(confirmer.confirm_write(&a_write(untrusted, remarked, sending)))
                 .ok();
         });
         if asked {
@@ -1035,7 +1043,7 @@ fn an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it() {
                 .expect("the write was left waiting");
             assert!(
                 !decision.approved(),
-                "untrusted {untrusted}, remarked {remarked}, local {local}"
+                "untrusted {untrusted}, remarked {remarked}, sending {sending}, local {local}"
             );
             assert!(turn.nothing_was_published(), "the question was shown");
             assert_eq!(turn.ids.load(Ordering::SeqCst), 0);
@@ -1065,6 +1073,7 @@ fn a_question_only_a_local_connection_may_answer_is_refused_when_the_last_one_go
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     for untrusted in [true, false] {
         let answerers = Answerers::default();
@@ -1252,6 +1261,7 @@ fn a_noted_write_answer_reaches_the_agent_with_its_note() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     for sent in [
         WriteDecision::reject().with_note("use config.toml"),
@@ -1337,4 +1347,61 @@ fn a_noted_call_answer_reaches_the_agent_with_its_note() {
         c.confirm_mcp_call(&a_call())
     });
     assert_eq!(decision.note(), None);
+}
+
+/// SERVERS-28, E29: a server's form that reaches the bridge anyway is answered with no answers and
+/// nothing is shown, asked or remembered. Rejects: a bridge that puts it to the window and keeps what
+/// came back in the session's memory, where a secret typed for one server would be read again.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_servers_form_that_reaches_the_bridge_is_answered_nothing_and_shown_to_nobody() {
+    let mut turn = a_turn(&Answerers::default());
+    let mut form = series_of(&["Which account?"]);
+    form.server = Some(bravebot_core::ask::ServerForm {
+        alias: "weather".into(),
+        closes_after: Duration::from_secs(300),
+        defaults: vec![None],
+        required: vec![false],
+        numbers: vec![false],
+        opening: None,
+    });
+    let waiting = turn.ask_user(form.clone());
+    let (confirmer, got) = waiting
+        .recv_timeout(PATIENCE)
+        .expect("the form was left waiting");
+    turn.confirmer = Some(confirmer);
+    assert_eq!(got, Vec::<Answer>::new());
+    assert!(turn.nothing_was_published(), "the form was shown");
+    assert!(turn.waiting().is_none(), "the form was left waiting");
+}
+
+/// SERVERS-28, E29: the desktop and the editor are never offered a server's form, whatever they can
+/// answer: a server started there is not told it may ask, and a request it sends anyway is answered
+/// cancel with nobody asked. Rejects: a bridge that inherits a yes from the hook check, which a
+/// client that draws plugin hooks passes, and a bridge whose `can_put_a_form` is true, which offers
+/// elicitation at the handshake while every form is cancelled.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_desktop_and_the_editor_answer_a_servers_form_cancel_unasked() {
+    for (asks, answerers) in [
+        (true, Answerers::default()),
+        (false, Answerers::default()),
+        (true, Answerers::none()),
+    ] {
+        let mut turn = a_turn(&answerers);
+        let confirmer = turn
+            .confirmer
+            .take()
+            .expect("the confirmer is free")
+            .asking_about_hooks(asks);
+        assert_eq!(
+            confirmer.can_put_a_server_question(),
+            Err(bravebot_core::policy::NobodyToAsk::Headless)
+        );
+        assert!(
+            !bravebot_agent::servers::Asker::can_put_a_form(&confirmer),
+            "a server started here was told it may ask"
+        );
+        assert!(turn.nothing_was_published());
+    }
 }

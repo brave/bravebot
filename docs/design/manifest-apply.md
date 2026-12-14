@@ -92,7 +92,7 @@ where, without reading the bookmarks, and it must never read them
 |---|---|
 | A manifest of literal calls | It needs the folder names and URLs before the run |
 | [`choose`](manifest-choose.md) | It needs one branch per possible arrangement |
-| A turn's processor choice | It fills only `element_number` of three `input` tools ([ROUTE-9](../specs/routing.md#ROUTE-9), [ROUTE-10](../specs/routing.md#ROUTE-10)); any other choice is not built ([BROWSER-29](../specs/browser.md#BROWSER-29)) |
+| A turn's processor choice | It fills only `chosen_number` of three `input` tools ([ROUTE-9](../specs/routing.md#ROUTE-9), [ROUTE-10](../specs/routing.md#ROUTE-10)); any other choice is not built ([BROWSER-29](../specs/browser.md#BROWSER-29)) |
 | A turn's planner | It does the task by reading the list: once a check finds nothing in it, every title enters the planner's context, and the planner writes each move as a literal call |
 
 ### 2.3 How a naive design fails

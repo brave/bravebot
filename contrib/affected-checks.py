@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 AREAS = (
-    "rust", "ui", "build", "installers", "docs", "help", "npm", "deps", "fuzz", "verus",
+    "rust", "ui", "sdk", "build", "installers", "docs", "help", "npm", "deps", "fuzz", "verus",
 )
 EVERYTHING = frozenset(AREAS)
 NOTHING = frozenset()
@@ -76,6 +76,7 @@ READ_BY_THE_SEAM_GUARD = frozenset({
 # Rust checks to what their own area needs.
 ALSO_READ_BY_RUST = frozenset({
     "contrib/linux-install-check.sh",
+    "docs/website/docs/customize/mcp/gmail.md",
     "docs/website/docs/install.md",
     "docs/website/docs/using/sessions.md",
 })
@@ -84,7 +85,9 @@ ALSO_READ_BY_RUST = frozenset({
 READ_BY_RUST = ("CHANGELOG.md", "README.md")
 
 # Read by a test, and by the build of the agent crate, which carries each spec's clause headings.
-READ_BY_RUST_UNDER = ("docs/specs/",)
+# The Android app's string resources are written from the catalogs, and a test of the i18n crate
+# compares each with what the catalogs say.
+READ_BY_RUST_UNDER = ("docs/specs/", "apps/android/app/src/main/res/")
 
 # The two Brave extensions, whose tests the job for the desktop UI runs and whose files a Rust test of
 # the relay reads.
@@ -178,6 +181,7 @@ ALWAYS = (
 HOST = {
     "rust": ("check", "check-mobile"),
     "ui": ("check-ui", "check-agent-client"),
+    "sdk": ("check-sdk",),
     "docs": ("check-docs",),
     "help": ("check-help",),
     "npm": ("check-npm",),
@@ -206,9 +210,9 @@ def classify_by_area(path, desktop, fuzz):
     if path == "Cargo.toml":
         # Every crate the fuzz package builds takes its version and dependencies from here, so
         # its lockfile goes stale with this one. Cargo.lock below is not read by that build.
-        return frozenset({"rust", "ui", "build", "deps", "fuzz"})
+        return frozenset({"rust", "ui", "build", "deps", "fuzz", "sdk"})
     if path == "Cargo.lock":
-        return frozenset({"rust", "ui", "build", "deps"})
+        return frozenset({"rust", "ui", "build", "deps", "sdk"})
     if path in (".config/deny.toml", "contrib/check-patched-crates.py"):
         return frozenset({"deps", "rust"})
     if path == "contrib/check-deny-reasons.py":
@@ -228,11 +232,13 @@ def classify_by_area(path, desktop, fuzz):
         return frozenset({"build"})
     parts = path.split("/")
     if parts[0] == "crates" and len(parts) > 2:
-        found = {"rust"}
+        found = {"rust", "sdk"}
         if parts[1] in desktop:
             found.add("ui")
         if parts[1] in fuzz:
             found.add("fuzz")
+        # The SDK's tests run the bravebot binary built from the workspace, so any crate can
+        # change what they find.
         if parts[2:] == ["Cargo.toml"]:
             found |= {"build", "deps"}
         elif parts[2:] == ["build.rs"]:
@@ -267,6 +273,13 @@ def classify_by_area(path, desktop, fuzz):
         if name == "test-fixtures/wire-contract.json":
             found.add("rust")
         if name in PACKAGE_FILES:
+            found.add("npm")
+        return frozenset(found)
+    if path.startswith("packages/sdk/"):
+        # The SDK's tests run the built bravebot binary in a job of their own and read nothing else
+        # in this tree.
+        found = {"sdk"}
+        if path[len("packages/sdk/"):] in PACKAGE_FILES:
             found.add("npm")
         return frozenset(found)
     for under, area in (("docs/website/", "docs"), ("ui/", "ui")):
@@ -466,8 +479,8 @@ CASES = (
     (".github/actions/setup/action.yml", EVERYTHING),
     ("crates/README.md", EVERYTHING),
     ("somewhere-new/file.txt", EVERYTHING),
-    ("Cargo.lock", {"rust", "ui", "build", "deps"}),
-    ("Cargo.toml", {"rust", "ui", "build", "deps", "fuzz"}),
+    ("Cargo.lock", {"rust", "ui", "build", "deps", "sdk"}),
+    ("Cargo.toml", {"rust", "ui", "build", "deps", "fuzz", "sdk"}),
     (".config/deny.toml", {"deps", "rust"}),
     ("contrib/check-deny-reasons.py", {"deps"}),
     ("contrib/check-patched-crates.py", {"deps", "rust"}),
@@ -477,12 +490,12 @@ CASES = (
     ("third_party/published-differences.toml", EVERYTHING),
     ("third_party/README.md", EVERYTHING),
     ("contrib/Dockerfile.cross", {"build", "rust"}),
-    ("crates/tui/src/render.rs", {"rust"}),
-    ("crates/core/src/policy.rs", {"rust", "ui", "fuzz", "verus"}),
-    ("crates/core/src/spec.rs", {"rust", "ui", "fuzz", "verus"}),
-    ("crates/ui-files/src/short_name.rs", {"rust", "verus"}),
+    ("crates/tui/src/render.rs", {"rust", "sdk"}),
+    ("crates/core/src/policy.rs", {"rust", "ui", "fuzz", "sdk", "verus"}),
+    ("crates/core/src/spec.rs", {"rust", "ui", "fuzz", "sdk", "verus"}),
+    ("crates/ui-files/src/short_name.rs", {"rust", "sdk", "verus"}),
     ("verify/mutations.txt", {"verus"}),
-    ("crates/sandbox-rules/src/quote.rs", {"rust", "verus"}),
+    ("crates/sandbox-rules/src/quote.rs", {"rust", "sdk", "verus"}),
     ("verify/contracts.txt", {"verus"}),
     ("verify/history.rs", {"verus"}),
     ("contrib/check-verus.py", {"verus"}),
@@ -490,9 +503,9 @@ CASES = (
     ("contrib/check-verus-sweep.py", {"verus"}),
     ("contrib/check-verus-weakened.py", {"verus"}),
     ("verify/survivors.txt", {"verus"}),
-    ("crates/agent/src/regex.rs", {"rust", "fuzz"}),
-    ("crates/agent/Cargo.toml", {"rust", "build", "deps", "fuzz"}),
-    ("crates/tui/Cargo.toml", {"rust", "build", "deps"}),
+    ("crates/agent/src/regex.rs", {"rust", "fuzz", "sdk"}),
+    ("crates/agent/Cargo.toml", {"rust", "build", "deps", "fuzz", "sdk"}),
+    ("crates/tui/Cargo.toml", {"rust", "build", "deps", "sdk"}),
     ("uniffi-bindgen/src/main.rs", {"rust"}),
     ("contrib/check-bindings.py", {"rust"}),
     ("uniffi-bindgen/Cargo.toml", {"rust", "deps"}),
@@ -504,7 +517,7 @@ CASES = (
     ("fuzz/Cargo.toml", {"fuzz", "deps", "rust"}),
     ("fuzz/Cargo.lock", {"fuzz", "deps", "rust"}),
     ("docs/development/fuzzing.md", {"rust"}),
-    ("crates/config/build.rs", {"rust", "build"}),
+    ("crates/config/build.rs", {"rust", "build", "sdk"}),
     ("docs/specs/layering.md", {"rust"}),
     ("docs/specs/credential-protection.md", {"rust"}),
     ("docs/specs/sandboxing.md", {"rust"}),
@@ -512,6 +525,7 @@ CASES = (
     ("docs/specs/routing.md", {"rust"}),
     ("docs/specs/tools/read-file.md", {"rust"}),
     ("docs/website/docs/install.md", {"docs", "help", "rust"}),
+    ("docs/website/docs/customize/mcp/gmail.md", {"docs", "help", "rust"}),
     ("contrib/linux-install-check.sh", {"rust"}),
     ("docs/website/docs/using/sessions.md", {"docs", "help", "rust"}),
     ("docs/website/docs/intro.md", {"docs", "help"}),
@@ -536,6 +550,15 @@ CASES = (
     ("packages/agent-client/package-lock.json", {"ui", "npm"}),
     ("packages/agent-client/pnpm-lock.yaml", {"ui", "npm"}),
     ("packages/agent-client/pnpm-workspace.yaml", {"ui", "npm"}),
+    ("packages/sdk/src/run.ts", {"sdk"}),
+    ("packages/sdk/package.json", {"sdk", "npm"}),
+    ("packages/sdk/pnpm-lock.yaml", {"sdk", "npm"}),
+    ("packages/sdk/pnpm-workspace.yaml", {"sdk", "npm"}),
+    ("crates/cli/src/main.rs", {"rust", "sdk"}),
+    ("crates/cli/Cargo.toml", {"rust", "sdk", "build", "deps"}),
+    ("docs/specs/sdk.md", {"rust"}),
+    ("apps/android/app/src/main/res/values/phone_messages.xml", {"rust"}),
+    ("apps/android/app/src/main/res/values-fr/phone_messages.xml", {"rust"}),
     ("contrib/check-pnpm-lockfiles.py", {"npm"}),
     ("contrib/check-lint-increase.py", {"rust"}),
     ("contrib/check-mobile.py", {"rust"}),
@@ -549,9 +572,9 @@ CASES = (
     ("extension-trusted/tests/cdp.test.mjs", {"rust", "ui"}),
     ("docs/design/browser-extension.md", {"rust", "ui"}),
     ("docs/design/another-design.md", NOTHING),
-    ("crates/browser/src/uploads.rs", {"rust", "ui"}),
-    ("crates/browser/tests/file-names.json", {"rust", "ui"}),
-    ("crates/browser/src/lib.rs", {"rust"}),
+    ("crates/browser/src/uploads.rs", {"rust", "ui", "sdk"}),
+    ("crates/browser/tests/file-names.json", {"rust", "ui", "sdk"}),
+    ("crates/browser/src/lib.rs", {"rust", "sdk"}),
     ("npm/scripts/stage-platform-package.js", {"npm", "rust"}),
     ("install.sh", {"rust"}),
     ("install.ps1", {"rust"}),
@@ -560,8 +583,8 @@ CASES = (
     ("pnpm-workspace.yaml", {"npm"}),
     ("agents/skills/rebase/SKILL.md", NOTHING),
     ("agents/skills/security-audit/security-audit.py", NOTHING),
-    ("crates/agent/src/answers.rs", {"rust", "fuzz"}),
-    ("crates/agent/src/kept_answers.rs", {"rust", "fuzz"}),
+    ("crates/agent/src/answers.rs", {"rust", "fuzz", "sdk"}),
+    ("crates/agent/src/kept_answers.rs", {"rust", "fuzz", "sdk"}),
     ("docs/specs/prompting.md", {"rust"}),
     ("contrib/check-locales.py", NOTHING),
     ("README.md", {"rust"}),
@@ -758,7 +781,7 @@ def selftest():
             ("docs-add", {"docs", "help"}),
             ("docs-edit", {"docs", "help"}),
             ("docs-remove", {"docs", "help"}),
-            ("move", {"rust"}),
+            ("move", {"rust", "sdk"}),
         ):
             run("checkout", "-q", "--detach", "main")
             run("merge", "-q", "--no-ff", "-m", "merge", branch)
@@ -774,7 +797,7 @@ def selftest():
             return out.read_text(encoding="utf-8").splitlines()
 
         got = written("pull_request")
-        wanted = [f"{area}={'true' if area == 'rust' else 'false'}" for area in AREAS]
+        wanted = [f"{area}={'true' if area in ('rust', 'sdk') else 'false'}" for area in AREAS]
         checks.append(("the job writes each area once, false where the pull request does not "
                        "need it", got == wanted, got))
         got = written("push")

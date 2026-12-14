@@ -34,7 +34,7 @@ RPM_IMAGE = fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e51
 # ui/ are the desktop application's: it is packaged from its own manifest, so a version left
 # behind there is an app bundle naming a release that does not exist. The lock under fuzz/ records
 # the version of every bravebot crate the fuzz targets build, so `check-fuzz` fails on a stale one.
-VERSION_FILES = Cargo.toml Cargo.lock fuzz/Cargo.lock package.json ui/package.json
+VERSION_FILES = Cargo.toml Cargo.lock fuzz/Cargo.lock package.json ui/package.json packages/sdk/package.json
 
 # Forwarded into the cross-build container, which does not inherit the host environment.
 BUILD_ENV = SERVICES_KEY_AICHAT BRAVE_SERVICES_KEY_ID BRAVE_AI_CHAT_ENDPOINT \
@@ -64,6 +64,7 @@ help:
 	@echo "  make check-refused-locations Whether each judge of a path that refuses credential locations also refuses persistence locations"
 	@echo "  make check-lint-increase   Whether this branch adds sites of the clippy lints held to the base"
 	@echo "  make check-narration       Whether this branch's commits and lines narrate their writer's process [BASE=ref]"
+	@echo "  make check-stale-issue-marks  Whether a spec names a closed issue as the reason a case is missing; needs the network and a gh token, or TRACKER=<file> of the JSON gh issue list --json number,title,state prints"
 	@echo "  make check-docs            Build the documentation website under docs/website"
 	@echo "  make docs-changes          What has landed in the specs since the site was updated"
 	@echo "  make docs-updated-to-sha   The commit the documentation site is current as of"
@@ -82,6 +83,7 @@ help:
 	@echo "  make check-ui              Build the desktop UI, run the tests pinning what it marks, drive it"
 	@echo "  make check-extension       Test the two Brave extensions against a fake browser and a fake debugger"
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
+	@echo "  make check-sdk             Build and test the TypeScript SDK against a real bravebot"
 	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
 	@echo "  make check-all             All local checks, including Linux, UI and the security scan"
 	@echo "  make locales               What each translation has, and what it is missing"
@@ -367,8 +369,8 @@ check-reviewdog-full: check-reviewdog-selftest
 
 # The npm-lockfile job. The published package is a thin wrapper that downloads the
 # release binary, and it has no dependencies, so that download is the whole supply chain surface
-# it has. The three projects with dependencies are ui/ (Electron's tree), docs/website and
-# packages/agent-client. Each has a pnpm lockfile of its own and none is a workspace
+# it has. The four projects with dependencies are ui/ (Electron's tree), docs/website,
+# packages/agent-client and packages/sdk. Each has a pnpm lockfile of its own and none is a workspace
 # of another deliberately, so nothing else reaches them.
 #
 # `install --frozen-lockfile --lockfile-only` fails when a lockfile does not satisfy its
@@ -389,6 +391,7 @@ check-npm:
 	pnpm --dir ui install --frozen-lockfile --lockfile-only
 	pnpm --dir docs/website install --frozen-lockfile --lockfile-only
 	pnpm --dir packages/agent-client install --frozen-lockfile --lockfile-only
+	pnpm --dir packages/sdk install --frozen-lockfile --lockfile-only
 	python3 contrib/check-pnpm-lockfiles.py
 
 # The dependency policy in .config/deny.toml. CI runs this target rather than cargo-deny's action,
@@ -566,13 +569,14 @@ check-fuzz: fuzz-prerequisites check-fuzz-lints
 # on a change Verus still verifies that verify/survivors.txt does not list.
 # verify/history.rs holds the fixes from the history that are not yet contracts in their crates,
 # each refused under the `before_<commit>` cfg that restores the code before the fix. Verus brings
-# its own toolchain, so `check` does not run this; the Verus job in ci.yml does.
+# its own toolchain, so `check` does not run this; the Verus job in ci.yml runs it on a version tag
+# and verus-nightly.yml runs it every day.
 VERUS_VERSION = 0.2026.11.02.8bf68ee
 # The Rust toolchain this release of Verus runs on, which `verus --version` reports and rustup has to
 # hold. Bumped with VERUS_VERSION, never on its own.
 VERUS_TOOLCHAIN = 1.99.1
 # The x86_64 Linux release CI installs, checked against this digest before it is unpacked, since the
-# job runs what it downloads on every pull request that reaches it.
+# job runs what it downloads on every tag and every night.
 VERUS_SHA256 = f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c
 VERUS_HOME = $(HOME)/.cache/bravebot-verus/$(VERUS_VERSION)
 VERUS ?= verus
@@ -598,8 +602,8 @@ check-verus: check-verus-contracts
 		echo "verus: verify/history.rs --cfg $$cfg refused, as it must be"; \
 	done
 
-# The release and the toolchain it runs on, for the Verus job in ci.yml to read without writing
-# either twice.
+# The release and the toolchain it runs on, for the Verus job in ci.yml and verus-nightly.yml to read
+# without writing either twice.
 .PHONY: verus-version verus-toolchain
 verus-version:
 	@echo $(VERUS_VERSION)
@@ -774,7 +778,7 @@ clean-worktrees:
 # All local checks before pushing, including the UI and Linux code paths.
 # Requires Docker and the desktop runtime dependencies described in checks.md.
 .PHONY: check-all-local check-all
-check-all-local: check-scripts check check-spec check-security check-locales check-versions check-narration check-docs check-npm check-deps check-ui check-agent-client check-mobile check-reviewdog
+check-all-local: check-scripts check check-spec check-security check-locales check-versions check-narration check-docs check-npm check-deps check-ui check-agent-client check-sdk check-mobile check-reviewdog
 check-all: check-all-local check-msrv check-windows check-linux
 
 # The gates this branch's changes need, against its merge base with BASE, which check-reviewdog
@@ -899,6 +903,18 @@ check-agent-client:
 	pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts
 	pnpm --dir packages/agent-client run check
 
+# The TypeScript SDK under packages/sdk: its types, its build, and its tests, which run the real
+# bravebot binary against a model service of their own. The binary is built here because the tests
+# never build it themselves, and the path Cargo wrote it to is passed on as BRAVEBOT_BIN, so a target
+# directory configured elsewhere cannot make the tests run a different or older binary. The package
+# has its own lockfile and is not a pnpm workspace.
+.PHONY: check-sdk
+check-sdk:
+	ls packages/sdk/tests/*.test.ts >/dev/null
+	BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1 cargo build -p bravebot-cli --bin bravebot
+	pnpm --dir packages/sdk install --frozen-lockfile --ignore-scripts
+	bin="$$(node packages/sdk/scripts/built-binary.mjs)" && BRAVEBOT_BIN="$$bin" pnpm --dir packages/sdk run check
+
 # The crates the phone apps link, checked for the phone targets: the Android device and emulator
 # ABIs and the iPhone and its simulator, failing on a warning, so a crate the phone links stays clean
 # for those targets as well as the host's. A pure Rust crate needs only each target's standard
@@ -973,6 +989,19 @@ locales:
 check-narration:
 	python3 contrib/check-narration.py --selftest
 	python3 contrib/check-narration.py $(if $(BASE),--base '$(BASE)')
+
+# Whether a spec under docs/specs/ names a closed issue as the reason a case is missing, such as a
+# PROMPT-11 cell or a Not built paragraph. Reading an issue's state needs the network and a token
+# `gh` already holds, which check-spec and check-security cannot use and so leave out
+# (docs/development/checks.md), so this is not part of either and not part of check-all: it runs
+# on its own schedule, in .github/workflows/stale-issue-marks.yml, which calls the script by path
+# rather than this target, so .github/CODEOWNERS owns it directly, the way it owns
+# contrib/measure-flakes.py and contrib/measure-mutants.py for their own scheduled workflows.
+# TRACKER=<file> reads that file's JSON instead of calling gh, for a run with no network.
+.PHONY: check-stale-issue-marks
+check-stale-issue-marks:
+	python3 contrib/check-stale-issue-marks.py --selftest
+	python3 contrib/check-stale-issue-marks.py $(if $(TRACKER),--tracker '$(TRACKER)')
 
 # Whether every catalog matches contrib/untranslated-messages.txt, which records the messages each
 # translation is knowingly missing. A gap is allowed and silence about one is not: falling back to
@@ -1515,11 +1544,11 @@ checksums:
 	done
 	@echo "wrote dist/SHA256SUMS"
 
-# Edits the four files that state the version and commits exactly those, so no lockfile is
+# Edits the files that state the version and commits exactly those, so no lockfile is
 # left behind still naming the old one. It stops there: nothing is pushed and nothing is
 # tagged, and the commit is still reviewed before `github-release` will tag it.
 #
-# The four JSON files are written by contrib/check-versions.py, which is also what reads them, so
+# The JSON files are written by contrib/check-versions.py, which is also what reads them, so
 # the bump and the check cannot disagree about where a version is stated. It replaced a node
 # program embedded in this recipe that could not run at all: a recipe's line continuations are
 # literal backslashes inside the single quotes holding the program, so node was handed a source

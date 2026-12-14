@@ -247,6 +247,20 @@ escaped or `file://` path counts, several at once count, and a percent sign in a
 word of prose, a path naming nothing, an unterminated quote, an empty paste, or more than one line
 makes it a paste instead.
 
+A word that spells a network path is not a path that exists, whatever is at the other end. A word
+that starts with two separators, each `\` or `/`, after the terminal's quoting and a `file://` URI
+are undone, is one on Windows (`\\host\share\x.png`, `//host/share/x.png`, `file:////host/share/x.png`,
+`\\?\UNC\host\share\x.png`, `\\.\pipe\x`), and asking the file system about it connects to the host the
+word names. The paste's text is whatever its author wrote, so the word is refused from its text, on
+every host and before `is_file` or `canonicalize` is called, and the line is a paste. A path whose
+way goes through a link whose target is one is refused the same way, the links read one at a time
+and none followed. The agent's read of a dropped file ([DROP-3](#DROP-3)) refuses such an absolute
+name before `canonicalize` as well, so a name that reaches it by another road is not asked about
+either, and the check of a `deny` rule against a dropped name does not canonicalize one. The names a
+Ctrl-V takes from the clipboard ([PASTE-12](pasting.md#PASTE-12)) are held to the same refusal before
+the file system is asked whether each is a file. The verbatim form of a drive (`\\?\C:\work`) is a
+drive path and is not refused for that.
+
 **Why.** Guessing wrong in the permissive direction would attach a file because somebody mentioned
 its name, which is a path nobody's gesture put there.
 
@@ -263,6 +277,15 @@ its name, which is a path nobody's gesture put there.
 `verified-by: bravebot_tui::dropped::an_unterminated_quote_is_not_a_drop`
 `verified-by: bravebot_tui::dropped::an_empty_paste_is_not_a_drop`
 `verified-by: bravebot_tui::drop::pasting_prose_about_a_real_file_is_still_prose`
+`verified-by: bravebot_tui::dropped::a_paste_naming_a_network_path_is_not_a_drop_and_the_file_system_is_not_asked`
+`verified-by: bravebot_tui::dropped::a_local_name_is_asked_about_by_the_same_recorder`
+`verified-by: bravebot_tui::dropped::a_network_word_beside_a_local_one_is_never_asked_about`
+`verified-by: bravebot_tui::dropped::a_name_with_two_leading_separators_is_refused_where_the_host_would_read_it_as_local`
+`verified-by: bravebot_tui::dropped::a_path_through_a_link_to_a_network_path_is_not_followed`
+`verified-by: bravebot_tui::drop::a_pasted_network_path_is_text_even_where_the_host_would_find_a_file_under_it`
+`verified-by: bravebot_agent::workspace::a_dropped_name_that_spells_a_network_path_is_refused_before_the_file_system_is_asked`
+`verified-by: bravebot_agent::workspace::a_dropped_name_that_spells_a_network_path_is_not_landed_when_a_deny_rule_is_in_force`
+`verified-by: bravebot_tui::clipboard::a_network_path_on_the_clipboard_is_not_asked_about`
 
 <a id="DROP-8"></a>
 ### DROP-8: a file dropped onto a line queued mid-turn is named, not carried
@@ -335,12 +358,29 @@ larger than the agent will carry, so the send fails rather than the turn. That r
 the note a front end shows for the file, the one `drops.classify` gives ([DROP-12](#DROP-12)). `attachments` that is not
 a list of strings is refused too.
 
+A path that starts with two separators, each `\` or `/`, is a network path on Windows (`\\host\share`,
+`//host/share`, `\\?\UNC\host\share`, `\\.\pipe\x`, `\??\UNC\host\share`), and asking the file
+system about it connects to the host the path names. It is refused from its text, on every host and
+before `is_dir`, `is_file` or `metadata` is called, in `dropped` and in `attachments`, by the one
+function every refusal of a network path shares
+([`is_network_path`](../../crates/filetype/src/network_path.rs), [TRUST-18](trust-map.md#TRUST-18)). The verbatim
+form of a drive (`\\?\C:\work`) is a drive path like `C:\work` and is not refused for that; the text
+does not say whether the letter is a local disk or a mapped share. An ACP `resource_link` whose
+decoded path is one (`file:////host/share/x`, `file:///%2F%2Fhost/share/x`)
+names no path, as a link to another host does, so the prompt is refused before it reaches either list.
+
 **Why a refusal rather than an entry left out.** A turn that lost the file it was sent with is not
 a smaller turn: it answers without what it was asked about, and reports success. The caller knows
 what the path was for and can say so; the turn cannot.
 
 `verified-by: bravebot_ui_bridge::dispatch::a_dropped_path_that_names_no_file_is_refused`
 `verified-by: bravebot_ui_bridge::dispatch::a_relative_dropped_path_is_refused`
+`verified-by: bravebot_ui_bridge::bridge::a_dropped_network_path_is_refused_without_asking_the_file_system`
+`verified-by: bravebot_ui_bridge::attached::a_dropped_picture_on_a_network_path_is_refused_without_asking_the_file_system`
+`verified-by: bravebot_filetype::network_path::a_name_starting_with_two_separators_is_a_network_path`
+`verified-by: bravebot_filetype::network_path::a_name_on_this_machine_is_not_a_network_path`
+`verified-by: bravebot_sandbox::rules::a_request_naming_a_network_path_is_refused_before_the_file_system_is_asked`
+`verified-by: bravebot_ui_bridge::acp::a_file_link_spelling_a_network_path_names_no_path`
 `verified-by: bravebot_ui_bridge::dispatch::a_turn_may_name_files_or_none_and_none_is_the_default`
 `verified-by: bravebot_ui_bridge::attaching::a_dropped_picture_and_pdf_reach_the_model_before_a_pasted_picture`
 `verified-by: bravebot_ui_bridge::attaching::a_picture_the_bridge_cannot_carry_refuses_the_send`

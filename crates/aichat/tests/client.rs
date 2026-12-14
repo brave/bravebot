@@ -6561,6 +6561,76 @@ fn both_requests_of_an_anthropic_turn_send_the_same_tools_and_prompt_with_the_sa
     );
 }
 
+/// DELEGATE-35 on the `anthropic` wire: the tool definitions and the system prompt of a delegate's
+/// first request are the bytes of its parent's first request, with the same breakpoints on them, and
+/// the messages after them differ. The delegate holds the parent's tool list and system message with
+/// a brief and a task after the system message, so the portions a service's cache matches first are
+/// the parent's. Each portion is compared as the bytes it was sent as, since the prefix runs tools,
+/// system, messages whatever order the JSON keys are written in.
+///
+/// This pins that the wire writes equal tools and an equal system message the same way whatever the
+/// conversation after them holds. It does not show that the agent hands a delegate the parent's
+/// tools and system message, which the turn tests of DELEGATE-35 pin, or what a service's cache
+/// does with them.
+///
+/// Rejects a wire that writes something of the conversation into the tool list or the system prompt
+/// (a message count, a timestamp) or that moves a tool or prompt breakpoint when the conversation
+/// after them is longer, which ends the shared prefix at the first byte that differs.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_first_anthropic_request_starts_with_its_parents_tools_and_system_bytes() {
+    let (endpoint, received) = serve_attempts(vec![
+        Attempt::Json(MESSAGES_REPLY.into()),
+        Attempt::Json(MESSAGES_REPLY.into()),
+    ]);
+    let config = config_for(&endpoint);
+    let provider = anthropic_at(&endpoint);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = open_policy(&mut sink);
+    let (parent, _) = the_two_requests_of_a_turn("anthropic/claude-prefix");
+    let tools = parent.tools.clone().expect("the parent offers tools");
+    let delegate = ChatRequest::new(
+        "anthropic/claude-prefix",
+        vec![
+            Message::system("be brief, the project is bravebot"),
+            Message::user("You are a delegated agent"),
+            Message::user("look at the task words"),
+        ],
+    )
+    .with_tools(tools);
+
+    for request in [&parent, &delegate] {
+        AnthropicClient::new(&config, &egress, &provider, "claude-prefix", None)
+            .complete(&mut policy, request)
+            .expect("the reply was read");
+    }
+
+    let sent: Vec<Captured> = received.try_iter().collect();
+    assert_eq!(sent.len(), 2);
+    let (a, b) = (json_of(&sent[0]), json_of(&sent[1]));
+    for portion in ["tools", "system"] {
+        let bytes = a[portion].to_string();
+        assert_eq!(b[portion].to_string(), bytes, "the {portion} changed");
+        for request in &sent {
+            assert!(
+                request.body.contains(&bytes),
+                "the {portion} are not on the wire as one run of bytes: {}",
+                request.body
+            );
+        }
+    }
+    assert!(
+        a["tools"].to_string().contains("cache_control")
+            && a["system"].to_string().contains("cache_control"),
+        "the portions carry no breakpoint, so the comparison does not cover one: {a}"
+    );
+    assert_ne!(
+        a["messages"], b["messages"],
+        "the two requests hold the same conversation, so the portions were not compared across a difference"
+    );
+}
+
 /// BACKEND-32 on a gateway wire: the tool definitions and the messages the first request sent are
 /// the bytes the second request starts with, the breakpoints and the default hour on the tools and
 /// the system prompt among them, and the second adds only the call and its result. The breakpoint

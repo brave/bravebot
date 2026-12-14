@@ -180,34 +180,40 @@ of its commits unsigned than it has now.
    failing job's log. Fix what the log shows, in the worktree. To reproduce a failure, run the
    failing command with `direnv exec <worktree>` in front, since the build reads the worktree's
    `.envrc`. With `fast`, do not reproduce it; fix from the log. Checks that are pending are not
-   failures; wait for them in step 7. Each failure is one of three kinds:
+   failures; wait for them in step 7. Each failure is one of two kinds:
    - Related to the pull request: the diff causes it, or it fails in code or tests the diff
      touches. Fix it in the worktree and push it to the pull request with steps 5 to 7.
-   - Unrelated to the diff and also failing on `upstream/main`: not this pull request's to fix, and
-     the pull request gets no commit for it. Check that the same check fails on `upstream/main`, in
-     its latest CI run or, without `fast`, by running the failing command in a worktree of
-     `upstream/main`. Then look for an open issue or pull request for it, and cite that where one
-     exists. Otherwise file an issue with the [issue-poster](../../agents/issue-poster.md) definition and
-     fix it in a new pull request from `upstream/main` with the steps in "An issue with no pull
-     request" below, using that issue. Report the new pull request with this one's result.
-   - Unrelated to the diff and passes on `upstream/main`, or passes when run alone (a timing test
-     under load): report it and leave the code alone.
+   - Not related to the diff: it is a defect of `upstream/main`, and the pull request gets no commit
+     for it. A failure that passes when run alone, or that passes in one run of `upstream/main`
+     (a timing test under load), is still a defect of `upstream/main`, so a pass does not show
+     otherwise and a reproduction on `upstream/main` is not required first. Look for an open issue
+     or pull request for it, and cite that where one exists. Otherwise file an issue with the
+     [issue-poster](../../agents/issue-poster.md) definition and fix it in a new pull request from
+     `upstream/main` with the steps in "An issue with no pull request" below, using that issue. A
+     flaky test is fixed by making it deterministic, not by skipping it, retrying it or adding a
+     sleep. Report the new pull request with this one's result.
 
-   For either unrelated kind, also re-run that job on this pull request, once, with
+   For a failure not related to the diff, also re-run that job on this pull request, once, with
    `... rerun <pr> --job <job-id>`, where `<job-id>` ends the failing check's link in the `ci`
    output (`.../runs/<run>/job/<job-id>`). It refuses an id that is not a failing job of the pull
    request, and re-runs only that job, so the passing checks stay. A refusal (the account may not
    re-run CI there) is reported as the state of that check, and is not retried with another account
    unless the person asks. Step 7 waits on the re-run.
 4. `... comments <pr>` prints each unresolved review thread with its id, path and line, and the
-   latest review of each reviewer who is asking for changes. Every thread and every review ends in a
-   pushed fix or a reply, so none is left waiting. Make the change each one asks for. Where a comment
+   latest review of each reviewer who is asking for changes. Every thread still awaiting an answer gets
+   a reply, whether or not it also gets a fix. A thread awaits an answer when its last comment was not
+   written by `git config user.name`; one whose last comment is the author's own is already answered and
+   needs a reply only after the reviewer writes again, even though `comments` still prints it. A thread
+   that is fixed is answered with what changed and the commit, and one that is not is answered with the
+   reason. A pushed fix with no reply on its thread leaves the reviewer without an answer, so it is not
+   finished. The reply goes in the same thread, as an answer to it
+   (`reply --thread <id>`), never as a new pull request comment. A review with no thread is the only
+   one answered with a comment on the pull request. Make the change each one asks for. Where a comment
    is mistaken, offers a choice that is the author's to make, or asks for a change outside the pull
    request's code and tests, such as one to its description, change nothing for it. Write a reply for
    each to a file in the temporary directory, not the worktree: for a fix, what changed and the
    commit that holds it; for the others, the reason nothing changed, and for a description change the
-   text to add. Step 7 posts them. A thread whose last comment was written by `git config user.name` is already answered and
-   needs a reply only after the reviewer writes again. Never resolve a thread; the reviewer or the
+   text to add. Step 7 posts them. Never resolve a thread; the reviewer or the
    author does.
 5. Commit the fixes in the worktree as new commits on the branch, following
    [commits.md](../../../docs/development/commits.md): one change per commit with its tests, and
@@ -227,7 +233,8 @@ of its commits unsigned than it has now.
 7. `... push <pr>`. When GitHub refuses the push because ssh offered a key without access, it
    retries once with each other key `ssh-add -L` lists and reports the one that worked. With no
    usable key it prints GitHub's refusal. Once it has pushed, or printed `nothing to push`, post
-   each reply written in step 4, so that a reply naming a commit names one the pull request holds:
+   each reply written in step 4, one per thread awaiting an answer, so that a reply naming a commit
+   names one the pull request holds:
    `... reply <pr> --thread <id> --body-file <file>` answers under that thread, and
    `... reply <pr> --body-file <file>` comments on the pull request, for a review that has no thread.
    Then `... review <pr>` asks each account whose latest review asks for changes, except the pull
@@ -245,17 +252,33 @@ of its commits unsigned than it has now.
    asks for a change that was not there when the wait began, and every wait ends nine minutes
    after the script started, so the call takes nine minutes at most however many pull requests it
    was given. It exits 0 when all pass, 1 when one failed, 2 when checks are still running and 3
-   when review feedback arrived and no check failed. On 3, run `... comments <pr>` and answer what
-   it prints (step 4) before waiting again, whether or not the checks have finished.
+   when review feedback arrived and no check failed. The wait prints `review feedback arrived while
+   waiting` when it ends for that reason, and `check` prints `review feedback arrived while checking`.
+   On 3, or whenever either line appears, run `... comments <pr>`, fix what it prints, and commit the
+   fixes (steps 4 and 5). Push them and wait for the push to succeed (or print `nothing to push`)
+   before posting any reply, since a reply that names a commit has to name one the pull request
+   holds. Then post every drafted reply by step 7's routing, `reply --thread <id>` for a thread awaiting
+   an answer and a pull request comment for a review with no thread. Answer a review with no thread
+   once: `comments` prints the latest review of each reviewer until that reviewer writes another, and
+   does not read pull request comments, so note which reviews were answered in this run by the id
+   `comments` prints after `review`, and draft nothing for an id already answered in a later round. A new
+   review from the same reviewer has a new id and gets its own answer, even with the same words. Then run
+   `... review <pr>`, since the push and the replies
+   leave the reviewer's earlier review on the old head, and wait again, whether or not the checks have
+   finished. A wait that ends with exit 0, 1 or 2 may have ended before a reviewer wrote, so run
+   `... comments <pr>` once more after the last wait and reply, by the same rule, to each thread whose
+   last comment was not written by `git config user.name`, including a thread the author answered
+   earlier and the reviewer then wrote in again.
    Where the `run` tool's ceiling is lower than 600, pass the ceiling as `deadline_seconds` and
    `--wait-seconds` 60 under it, so the wait ends first and prints what is still pending. A run
    stopped anyway returns the pull requests printed so far. On 1, go back to step 3 with the new
    logs; new review comments appear in step 4. Stop after three rounds and report what is left.
 
 Report the old and new head, one line per resolved conflict on how both sides were kept, each CI
-failure and what fixed it, the pull request opened for it, whether its job was re-run, or why it was
-left, each review comment with what changed or why nothing did and the reply posted on it, which
-checks ran (with `fast`, that none ran locally), and the final CI state.
+failure related to the diff and what fixed it, for each one not related to the diff the issue or
+pull request cited or opened for it and whether its job was re-run, each review comment with what
+changed or why nothing did and the reply posted on it, which checks ran (with `fast`, that none ran
+locally), and the final CI state.
 
 ## An issue with no pull request
 

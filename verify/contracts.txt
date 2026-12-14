@@ -73,6 +73,7 @@ crates/core/src/excerpt.rs::window: r => ensures r.0 <= r.1 <= len, r.1 - r.0 <=
 crates/core/src/excerpt.rs::byte_at: r => ensures r is Some ==> r->Some_0 <= len, r is Some <==> line_start + (if column == 0 { 0 } else { column - 1 }) <= len, r is Some ==> r->Some_0 == line_start + (if column == 0 { 0 } else { column - 1 }),
 crates/core/src/excerpt.rs::ends_by: r => ensures r == (at + width <= byte),
 crates/core/src/file_authority.rs::still_holds: r => ensures r ==> spec_revision_of(&self) == spec_revision_of(&now), (r && person_asked) ==> spec_programs_of(&self) == spec_programs_of(&now), (spec_revision_of(&self) == spec_revision_of(&now) && !person_asked) ==> r, (spec_revision_of(&self) == spec_revision_of(&now) && spec_programs_of(&self) == spec_programs_of(&now)) ==> r,
+crates/core/src/file_authority.rs::vouch_still_holds: r => ensures r == (spec_revision_of(&self) == spec_revision_of(&now) && (!person_asked || (spec_programs_of(&self) == spec_programs_of(&now) && preview_matches))),
 crates/core/src/label.rs::meet: r => ensures r == crate::spec::meet(self, other),
 crates/core/src/label.rs::join: r => ensures r == crate::spec::join(self, other),
 crates/core/src/label.rs::new: r => ensures r.integrity == integrity, r.confidentiality == confidentiality,
@@ -113,6 +114,7 @@ crates/core/src/policy.rs::label: r => ensures r.integrity == self.integrity, r.
 crates/core/src/policy.rs::absorb: lowered => ensures final(self).integrity == crate::spec::meet(old(self).integrity, observed), final(self).confidentiality == old(self).confidentiality, lowered == (final(self).integrity != old(self).integrity),
 crates/core/src/policy.rs::hold: raised => ensures final(self).confidentiality == crate::spec::join(old(self).confidentiality, shown), final(self).integrity == old(self).integrity, raised == (final(self).confidentiality != old(self).confidentiality),
 crates/core/src/policy.rs::shown_to_the_planner: r => ensures r == crate::spec::shown_to_the_planner(label, picture),
+crates/core/src/policy.rs::image_prompt_may_be_sent: r => ensures r == crate::spec::image_prompt_may_be_sent(prompt, context),
 crates/core/src/policy.rs::asks: r => ensures r == crate::spec::fetch_reason_asks(self),
 crates/core/src/policy.rs::fetch_reason: r => ensures crate::spec::fetch_reason_is_sound(rule, kept, public_context, private_value, r),
 crates/core/src/policy.rs::asks: r => ensures r == crate::spec::mcp_reason_asks(self),
@@ -140,6 +142,7 @@ crates/core/src/policy.rs::before_search: r => ensures r is Ok ==> crate::spec::
 crates/core/src/policy.rs::promote_a_server_move: r => ensures r is Ok <==> spec_granted(*old(self), "mcp_move"@, "alias"@, alias@), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::before_mcp_call_rules: r => ensures r is Err <==> spec_rules_for_mcp(*old(self), alias@, tool@) == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny),
 crates/core/src/policy.rs::rules_for_mcp: r => ensures r == spec_rules_for_mcp(*self, alias@, tool@),
+crates/core/src/policy.rs::rules_for_event: r => ensures r == spec_rules_for_event(*self, alias@, question),
 crates/core/src/policy.rs::promote_a_tool_list: r => ensures r is Ok <==> spec_granted(*old(self), "mcp_tools"@, "alias"@, alias@), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::observe: r => ensures r is Ok ==> crate::spec::output_label_is_untrusted(capability, Some(r->Ok_0)), r is Err ==> crate::spec::output_label_is_untrusted(capability, None),
 crates/core/src/policy.rs::environment_admits: r => ensures r == crate::spec::environment_admits( spec_environment_of(program@), spec_inherited(*self), ),
@@ -159,6 +162,8 @@ crates/core/src/policy.rs::label_kept_fact: r => ensures crate::value::spec_labe
 crates/core/src/policy.rs::refuse_untrusted: r => ensures r is Ok <==> label.integrity == Integrity::Trusted,
 crates/core/src/policy.rs::read_trusted_content: r => ensures r is Ok <==> crate::value::spec_label_of(value).integrity == Integrity::Trusted,
 crates/core/src/policy.rs::promote_reference_for_read: r => ensures r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
+crates/core/src/policy.rs::release_reference_image: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, path@),
+crates/core/src/policy.rs::may_read_an_event: r => ensures r is Err <==> (spec_rules_for_event(*old(self), alias@, question) == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny) || (by_rule && spec_rules_for_event(*old(self), alias@, question) != crate::permissions::Decision::Ruled(crate::permissions::Ruling::Allow))),
 crates/core/src/policy.rs::declassify_into_workspace: r => ensures crate::value::spec_label_of(&r) == crate::spec::released( crate::value::spec_label_of(&value), ),
 crates/core/src/policy.rs::endorsed_for_reading: r => ensures r is Ok <==> (right_kind && spec_granted( *old(self), tool@, "ref"@, spec_slot_name(*slot), )),
 crates/core/src/policy.rs::declassify_into_place: r => ensures r is Ok <==> spec_precommitted_into(*old(self), *slot, destination@),
@@ -171,6 +176,7 @@ crates/core/src/policy.rs::declassify: r => ensures r is Ok <==> spec_precommitt
 crates/core/src/policy.rs::read_planner_argument: r => ensures r is Ok <==> crate::spec::the_planner_may_decide( crate::value::spec_label_of(value), spec_context(*old(self)), ),
 crates/core/src/policy.rs::promote_confined_read: r => ensures r is Ok <==> crate::spec::the_planner_may_decide( crate::value::spec_label_of(proposed), spec_context(*old(self)), ), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::consume_grant: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, concrete@), r is Ok ==> exists|i: int| 0 <= i < spec_grants(*old(self)).len() && grant_is_for( #[trigger] spec_grants(*old(self))[i], tool@, field@, concrete@, ) && spec_grants(*final(self)) == spec_grants(*old(self)).remove(i), r is Err ==> spec_grants(*final(self)) == spec_grants(*old(self)),
+crates/core/src/policy.rs::a_team_may_act: r => ensures r ==> swarm, r ==> integrity == Integrity::Trusted, (swarm && integrity == Integrity::Trusted) ==> r,
 crates/core/src/policy.rs::audited_name: r => ensures r is Some <==> crate::spec::audited_name(*resolved, cfg!(windows)) is Some, r is Some ==> r->Some_0@ == crate::spec::audited_name(*resolved, cfg!(windows))->Some_0,
 crates/core/src/policy.rs::path_as_text: r => ensures r is Some <==> crate::spec::path_text(*path) is Some, r is Some ==> r->Some_0@ == crate::spec::path_text(*path)->Some_0,
 crates/core/src/policy.rs::file_name_as_text: r => ensures r is Some <==> crate::spec::file_name_text(*path) is Some, r is Some ==> r->Some_0@ == crate::spec::file_name_text(*path)->Some_0,
@@ -301,6 +307,10 @@ crates/sandbox-rules/src/mode.rs::looser_than: r => ensures self == other ==> r 
 crates/sandbox-rules/src/mode.rs::looser_than_on: r => ensures self == other ==> r is None, (self == SandboxMode::Off && other != SandboxMode::Off) ==> r is Some, other == SandboxMode::Off ==> r is None, (!windows && self == SandboxMode::Strict && other == SandboxMode::ReadOnly) ==> r == Some(Looser::Writes), (!windows && self == SandboxMode::ReadOnly && other == SandboxMode::Strict) ==> r == Some(Looser::Reads), (windows && self == SandboxMode::ReadOnly && other == SandboxMode::Strict) ==> r is None, (self == SandboxMode::ReadOnly && other != SandboxMode::ReadOnly) ==> !(r == Some(Looser::Writes) || r == Some(Looser::Both)),
 crates/sandbox-rules/src/mode.rs::reads: r => ensures r == crate::spec::reach_of_reads(self, windows),
 crates/sandbox-rules/src/mode.rs::writes: r => ensures r == crate::spec::reach_of_writes(self),
+crates/sandbox-rules/src/network_text.rs::is_separator_byte: r => ensures r == is_separator(byte),
+crates/sandbox-rules/src/network_text.rs::is_drive_letter_byte: r => ensures r == is_drive_letter(byte),
+crates/sandbox-rules/src/network_text.rs::names_a_drive_from: r => ensures r == names_a_drive_at(bytes@, at as int),
+crates/sandbox-rules/src/network_text.rs::is_network_bytes: r => ensures r == is_network_path(bytes@),
 crates/sandbox-rules/src/quote.rs::chars_of: r => ensures r@ == s@,
 crates/sandbox-rules/src/quote.rs::string_of: r => ensures r@ == chars@,
 crates/sandbox-rules/src/quote.rs::push_backslashes: ensures final(out)@ == old(out)@ + backslashes(n as nat),
@@ -376,6 +386,7 @@ crates/core/src/policy.rs::allow_into: assumes external
 crates/core/src/policy.rs::no_observation: assumes external_body
 crates/core/src/policy.rs::no_label: assumes external_body
 crates/core/src/policy.rs::server_call: assumes external_body
+crates/core/src/policy.rs::event_read: assumes external_body
 crates/core/src/policy.rs::describe_the_answers: assumes external_body
 crates/core/src/policy.rs::Policy: assumes external_body
 crates/core/src/policy.rs::release_plan: assumes external_body
@@ -391,6 +402,7 @@ crates/core/src/policy.rs::rules_for_search: assumes external_body
 crates/core/src/policy.rs::hold_search_to_the_host_of: assumes external_body
 crates/core/src/policy.rs::allow_search_results: assumes external_body
 crates/core/src/policy.rs::rules_for_mcp: assumes external_body
+crates/core/src/policy.rs::rules_for_event: assumes external_body
 crates/core/src/policy.rs::record_observed: assumes external_body
 crates/core/src/policy.rs::inherited_names: assumes external_body
 crates/core/src/policy.rs::refuse_a_deny_rule: assumes external_body
@@ -400,6 +412,9 @@ crates/core/src/policy.rs::context_integrity: assumes external_body
 crates/core/src/policy.rs::absorb: assumes external_body
 crates/core/src/policy.rs::allow_promoted_reference: assumes external_body
 crates/core/src/policy.rs::path_of_reference: assumes external_body
+crates/core/src/policy.rs::allow_a_reference_image: assumes external_body
+crates/core/src/policy.rs::refuse_an_event_no_rule_allows: assumes external_body
+crates/core/src/policy.rs::allow_an_event_read: assumes external_body
 crates/core/src/policy.rs::refuse_wrong_kind: assumes external_body
 crates/core/src/policy.rs::allow_a_tool_list: assumes external_body
 crates/core/src/policy.rs::refuse_unplanned_release: assumes external_body

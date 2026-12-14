@@ -10,6 +10,7 @@ of their own, so they wait for nothing.
 import importlib.util
 import json
 import os
+import plistlib
 import shutil
 import sys
 import tempfile
@@ -585,6 +586,59 @@ class ReviewReady(unittest.TestCase):
                                   "ELIGIBLE_FILE=/tmp/list", "ENQUEUE=1"], tree)
         self.assertIn("--eligible-file '/tmp/list'", asked.out)
         self.assertIn("--enqueue", asked.out)
+
+
+MENU_SOURCE = HERE / "review-ready-menubar" / "ReviewReadyMenu.swift"
+
+
+@unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "builds the app's Settings with swiftc on macOS")
+class MenuSettings(unittest.TestCase):
+    """The make arguments the menu bar app reads from the Info.plist install.sh wrote, built from the
+    `Settings` enum in ReviewReadyMenu.swift itself."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, cls.root, True)
+        source = MENU_SOURCE.read_text()
+        start = source.index("enum Settings {")
+        end = source.index("\n}\n", start) + 3
+        main = cls.root / "main.swift"
+        main.write_text("import Foundation\n" + source[start:end]
+                        + 'print(Settings.makeArguments.joined(separator: "\\n"))\n')
+        cls.macos = cls.root / "App.app" / "Contents" / "MacOS"
+        cls.macos.mkdir(parents=True)
+        done = subprocess.run(["swiftc", "-o", str(cls.macos / "App"), str(main)],
+                              capture_output=True, text=True, timeout=300)
+        if done.returncode != 0:
+            raise AssertionError(done.stderr)
+
+    def make_arguments(self, plist, **environment):
+        """The arguments the built binary prints for an Info.plist holding `plist`, with the settings'
+        environment overrides unset except those given."""
+        info = {"CFBundleIdentifier": "test.review-ready-menu", "CFBundleName": "App",
+                "CFBundleExecutable": "App", "CFBundlePackageType": "APPL", **plist}
+        (self.macos.parent / "Info.plist").write_bytes(plistlib.dumps(info))
+        env = {k: v for k, v in os.environ.items() if not k.startswith("REVIEW_READY_")}
+        env.update(environment)
+        done = subprocess.run([str(self.macos / "App")], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.splitlines()
+
+    def test_a_plist_without_reviewers_gives_the_make_arguments_it_held(self):
+        """A person who installed before ReviewReadyReviewers existed has only ReviewReadyMakeArguments, and
+        the app keeps passing exactly those arguments after an upgrade."""
+        self.assertEqual(self.make_arguments({"ReviewReadyMakeArguments": "WAIT=0 LIMIT=7"}),
+                         ["WAIT=0", "LIMIT=7"])
+        self.assertEqual(self.make_arguments({"ReviewReadyMakeArguments": "WAIT=0", "ReviewReadyReviewers": ""}),
+                         ["WAIT=0"])
+
+    def test_the_reviewers_reach_make_as_one_argument_after_the_other_arguments(self):
+        """Logins that are separated by a space are one REVIEWER argument, which follows an earlier REVIEWER
+        so that it decides the list."""
+        plist = {"ReviewReadyMakeArguments": "WAIT=0 REVIEWER=old", "ReviewReadyReviewers": "a b"}
+        self.assertEqual(self.make_arguments(plist), ["WAIT=0", "REVIEWER=old", "REVIEWER=a b"])
+        self.assertEqual(self.make_arguments({}, REVIEW_READY_REVIEWERS="c  d"), ["REVIEWER=c d"])
 
 
 if __name__ == "__main__":

@@ -512,9 +512,11 @@ fn cannot_call(names: &[String]) -> String {
 /// The first message of a delegate that shares its parent's system prompt and tool list.
 ///
 /// What [`prompt_for`] put in the system prompt, in the order a delegate reads it: its kind, whether
-/// it may delegate, its budget, who it is, the definition's body, where its memory is and then what
-/// it holds, with the tools it cannot call after that. The limits come after the body so a body
-/// cannot displace them. The task follows in a message of its own.
+/// it may delegate, its budget where it has one, that it cannot fetch a URL, that it is not the
+/// agent of any definition, skill or role the parent's system text describes, the definition's
+/// body, where its memory is and then what it holds, with the tools it cannot call after that. The
+/// limits come after the body so a body cannot displace them. The task follows in a message of its
+/// own.
 ///
 /// **The planner still writes no word of this.** Every input is the driver's: the held
 /// capabilities, the definition's body and memory, where the delegate sits and the built-in tool
@@ -654,6 +656,14 @@ pub struct Seeded {
     /// sets them so the delegate's request begins with the bytes its parent's did (DELEGATE-35).
     /// Copied from the parent's own lists, never from anything read.
     pub inherited: Option<crate::turn::Inherited>,
+    /// The reports of the tasks the board says this delegate's task depends on, each with its
+    /// task's id and the label its delegate's own context gave it. Empty for a delegate that is
+    /// not a task of a board. Told to the delegate with the label, so a report that read untrusted
+    /// content reaches it as a reference and not as words (DELEGATE-40). Never read by the driver.
+    pub reports: Vec<(String, bravebot_core::value::Labelled<String>)>,
+    /// What it sends and receives messages with where it is a task of a team (DELEGATE-42). Set by
+    /// the driver as it starts the task, and `None` for every other delegate.
+    pub team: Option<crate::messages::Team>,
 }
 
 /// How long a delegate waits for the first delegate of its call to have its first request
@@ -698,6 +708,20 @@ impl FirstAnswered {
             .lock()
             .map(|answered| *answered)
             .unwrap_or(true)
+    }
+}
+
+/// Marks a team task ended when it is dropped, so the task takes no message from the moment its
+/// delegate's run returns, fails or panics, and not only from the moment the planner collects it
+/// (DELEGATE-44). A message sent in between is answered as ended and is not held for a request the
+/// delegate will not make.
+struct EndsItsTask(Option<crate::messages::Team>);
+
+impl Drop for EndsItsTask {
+    fn drop(&mut self) {
+        if let Some(team) = &self.0 {
+            team.mail.ended(team.id);
+        }
     }
 }
 
@@ -854,6 +878,8 @@ pub fn seed<S: Sink>(
         first_request: None,
         every_tool_in_full: false,
         inherited: None,
+        reports: Vec::new(),
+        team: None,
     }
 }
 
@@ -935,6 +961,8 @@ pub fn run(
     mut servers: Option<crate::lsp::LanguageServers>,
 ) -> Ended {
     let began = std::time::Instant::now();
+    // Dropped when this function returns by any path, and when the thread unwinds.
+    let _ends_its_task = EndsItsTask(seeded.team.clone());
     let definition_model = seeded
         .spec
         .model()
@@ -1055,6 +1083,8 @@ pub fn run(
     task.file_authority = Some(seeded.file_authority.clone());
     task.every_tool_in_full = seeded.every_tool_in_full;
     task.inherited = seeded.inherited.clone();
+    task.dependency_reports = seeded.reports.clone();
+    task.team = seeded.team.clone();
 
     // Its own, and it dies here. A reference minted inside a delegate names nothing once it has
     // gone, which is what makes "nothing but the report crosses back" a fact about the data rather

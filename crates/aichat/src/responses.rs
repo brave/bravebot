@@ -90,6 +90,8 @@ pub struct ResponsesClient<'a> {
     /// the provider's own id to say which service is meant, and that qualified form is one the
     /// service has never heard of.
     model: String,
+    /// The key the block lists the model under. The ceiling and the options are read from it.
+    key: String,
     token: Option<Secret>,
     /// Set where the service is a ChatGPT account, whose token is asked for before each request.
     account: Option<AccountRequests<'a>>,
@@ -171,15 +173,23 @@ impl<'a> ResponsesClient<'a> {
         model: impl Into<String>,
         token: Option<Secret>,
     ) -> Self {
+        let model = model.into();
         Self {
             call: CallState::new(BACKOFF),
             egress,
             provider,
-            model: model.into(),
+            key: model.clone(),
+            model,
             token,
             account: None,
             headers: Vec::new(),
         }
+    }
+
+    /// Read the ceiling and the options from `key`, the key the block lists the model under.
+    pub fn with_model_key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
     }
 
     /// A client for a ChatGPT account, whose `provider` is the one
@@ -289,12 +299,12 @@ impl<'a> ResponsesClient<'a> {
 
     /// What a refusal is remembered against: the service, and the name the model goes out under.
     fn refusal_key(&self) -> String {
-        learned_key(&self.provider.completion_url(), &self.model)
+        learned_key(&self.provider.responses_url(), &self.model)
     }
 
     /// The ceiling somebody stated for this model, exported or in its block.
     fn stated_ceiling(&self) -> Option<u64> {
-        self.provider.stated_output_limit(&self.model)
+        self.provider.stated_output_limit(&self.key)
     }
 
     /// The body one request carries, before it is encoded.
@@ -330,7 +340,7 @@ impl<'a> ResponsesClient<'a> {
             .map_err(|error| ChatError::Encode(error.to_string()))?;
         if let Some(options) = self
             .provider
-            .model(&self.model)
+            .model(&self.key)
             .and_then(|model| model.request_options(request.variant.as_deref()))
         {
             let merged: serde_json::Map<String, Value> = options
@@ -358,17 +368,20 @@ impl<'a> ResponsesClient<'a> {
 
     /// The request for one attempt, addressed and authenticated.
     fn build(&self, body: Vec<u8>, token: Option<&Secret>) -> Request {
-        let mut http = Request::post(self.provider.completion_url(), body)
+        // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
+        // gives the entry's protocol: this client is built only where `self.model`'s own is the
+        // Responses one, which a model's `npm` may state though the entry's does not.
+        let mut http = Request::post(self.provider.responses_url(), body)
             .with_client_certificate()
             .header("content-type", "application/json")
             .header("accept", "text/event-stream");
-        for (name, value) in self.provider.fixed_headers() {
+        for (name, value) in Provider::fixed_headers_for(self.provider.protocol_for(&self.key)) {
             http = http.header(*name, *value);
         }
         if let Some(token) = token.map(Secret::expose) {
             // Kept on the socket the request was addressed to, so a redirect to another host does
             // not carry the key along, which is the footing a bearer token has everywhere here.
-            let (name, value) = self.provider.credential_header(token);
+            let (name, value) = self.provider.credential_header_for(&self.key, token);
             http = http.socket_header(name, value);
         }
         if let Some(account) = &self.account {
@@ -557,7 +570,7 @@ impl<'a> ResponsesClient<'a> {
         loop {
             let piece = match arriving.next(&self.call.pace) {
                 Arrived::Piece(piece) => piece,
-                Arrived::Ended => break,
+                Arrived::Ended { .. } => break,
                 Arrived::StoppedPartWay(cause) => return Err(crate::stopped_part_way(cause)),
                 Arrived::Failed(error) => return Err(error.into()),
                 Arrived::Cancelled => return Err(ChatError::Cancelled),
@@ -966,5 +979,48 @@ mod tests {
             Some(&serde_json::json!([{"id": "file-parser"}]))
         );
         Ok(())
+    }
+
+    /// BACKEND-76: a Responses request names the sent id and takes its options from the map key.
+    ///
+    /// Two keys share one sent id and carry different `top_k`. Looking the options up by the sent
+    /// id would give both the first entry's value. Leaving the key equal to the sent id would find
+    /// no entry, and the body would carry neither.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_responses_request_sends_the_sent_id_and_the_keys_options() {
+        let egress = Egress::new();
+        let provider = aliased(
+            r#"{
+                "coding-default": {"modelID": "gpt-4o", "options": {"top_k": 3}},
+                "review-default": {"id": "gpt-4o", "options": {"top_k": 9}}
+            }"#,
+        );
+        let request = ChatRequest::new("openai/coding-default", vec![Message::user("hello")]);
+        let body = |key: &str| {
+            let bytes = ResponsesClient::new(&egress, &provider, "gpt-4o", None)
+                .with_model_key(key)
+                .encode(&request)
+                .expect("encoded");
+            serde_json::from_slice::<Value>(&bytes).expect("json")
+        };
+        let coding = body("coding-default");
+        let review = body("review-default");
+        assert_eq!(coding["model"], "gpt-4o");
+        assert_eq!(review["model"], "gpt-4o");
+        assert_eq!(coding["top_k"], 3);
+        assert_eq!(review["top_k"], 9);
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn aliased(models: &str) -> Provider {
+        let text = format!(
+            r#"{{"provider": {{"openai": {{"npm": "@ai-sdk/openai", "options": {{"baseURL": "https://proxy.example.invalid/v1"}}, "models": {models}}}}}}}"#
+        );
+        let serde_json::Value::Object(root) = serde_json::from_str(&text).expect("json") else {
+            panic!("not an object");
+        };
+        Provider::all(&root).pop().expect("one provider")
     }
 }

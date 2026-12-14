@@ -352,6 +352,20 @@ mod tests {
     }
 
     #[test]
+    fn a_project_files_image_model_is_reported_as_ignored() {
+        let (directory, settings) = vetting_layers(
+            Some(r#"{"imageModel":"openai/gpt-image-1"}"#),
+            Some(r#"{"imageModel":"project/image"}"#),
+        );
+        let project = directory.path().join("project/.bravebot/settings.json");
+        assert_eq!(
+            ignored(&settings),
+            vec![json!({ "name": "imageModel", "path": project })]
+        );
+        assert_eq!(settings.image_model(), Some("openai/gpt-image-1"));
+    }
+
+    #[test]
     fn a_project_files_style_is_reported_as_ignored() {
         let (directory, settings) = vetting_layers(
             Some(r#"{"style":"concise"}"#),

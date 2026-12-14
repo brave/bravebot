@@ -93,12 +93,22 @@ pub mod figures;
 pub mod plural;
 /// The notes that say a size was too large to attach, which the terminal and the desktop share.
 pub mod sizes;
+pub mod tips;
 
 /// The code the build script writes from those catalogs, compiled here so the rules it applies
 /// have tests. Build-script code that nothing can call is build-script code nothing can pin, and
 /// which catalog's plural rules form a message is exactly such a rule.
 #[cfg(test)]
 mod generate;
+
+/// The phone's messages held to the states of the session presenter that name them.
+#[cfg(test)]
+mod phone;
+
+/// The phone's messages as Android string resources, written by a test so the app ships finished
+/// text and links no parser either.
+#[cfg(test)]
+mod android;
 
 /// The desktop window's messages as TypeScript, written by a test so the window ships finished
 /// text and links no parser either.

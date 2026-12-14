@@ -119,6 +119,7 @@ pub(super) fn offered_tools<S: Sink>(
     workspace: &Workspace,
     delegates: &Definitions,
     advisor: Option<&str>,
+    image_model: Option<&str>,
     scheduling: tools::Scheduling,
     arming: crate::watch::Arming,
     policy: &mut Policy<'_, S>,
@@ -136,11 +137,13 @@ pub(super) fn offered_tools<S: Sink>(
         let mut offered = planner_table(
             task,
             advisor.is_some(),
+            image_model.is_some(),
             offers_web_search,
             scheduling,
             arming,
             &reached_before,
             running,
+            policy.swarm(),
         );
         let names: Vec<&str> = offered
             .iter()
@@ -167,11 +170,13 @@ pub(super) fn offered_tools<S: Sink>(
                 offered = planner_table(
                     task,
                     advisor.is_some(),
+                    image_model.is_some(),
                     offers_web_search,
                     scheduling,
                     arming,
                     &reached,
                     running,
+                    policy.swarm(),
                 );
             }
             offered.retain(|tool| addressed.tools().contains(&tool.function.name));
@@ -196,18 +201,31 @@ pub(super) fn offered_tools<S: Sink>(
 /// The planner's list: what `for_planner` offers, then each tool the turn adds, then what the
 /// command line took away. Written once so the table `offered_tools` builds first and the one it
 /// builds again for a narrowed definition cannot differ in what they offer.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a boolean or resolved turn input for building the planner tool table"
+)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "each boolean is one of the turn's own settings, read once as the table is built"
+)]
 fn planner_table(
     task: &Task,
     advisor: bool,
+    offers_image_generate: bool,
     offers_web_search: bool,
     scheduling: tools::Scheduling,
     arming: crate::watch::Arming,
     reached: &Definitions,
     running: tools::Running,
+    swarm: bool,
 ) -> Vec<Tool> {
     let mut offered = tools::for_planner(scheduling, arming, reached, task.deadlines, running);
     if advisor {
         tools::offer_advisor(&mut offered);
+    }
+    if offers_image_generate {
+        tools::offer_image_generate(&mut offered);
     }
     tools::offer_remember(&mut offered);
     tools::offer_propose_rule(&mut offered);
@@ -220,6 +238,13 @@ fn planner_table(
     }
     if task.courier.is_some() {
         tools::offer_message_session(&mut offered);
+    }
+    // Only with `swarm` on and a kind to start. With it off the list holds no `team_board`, so a
+    // planner that cannot use it is not offered it (DELEGATE-36, TEAMBOARD-4). From the person's
+    // settings and the definitions, never content.
+    if swarm && !reached.is_empty() {
+        let kinds: Vec<String> = reached.names().into_iter().map(str::to_string).collect();
+        tools::offer_team_board(&mut offered, &kinds);
     }
     if task.permission_mode.get() == crate::PermissionMode::Plan {
         tools::offer_propose_plan(&mut offered);
@@ -583,6 +608,11 @@ pub(super) fn settle_servers<S: Sink, C: Confirmer, R: Reporter>(
                 session.without_plugins_that_may_not_run(session.in_a_turn(holding), answers);
             for plugin in answers.take_stopped_servers() {
                 let said = t!(servers_plugin_stopped_changed, plugin = plugin);
+                reporter.notice(said.clone());
+                notices.push(crate::skills::Notice::from_message(said));
+            }
+            for plugin in answers.take_updated_servers() {
+                let said = t!(servers_plugin_stopped_updated, plugin = plugin);
                 reporter.notice(said.clone());
                 notices.push(crate::skills::Notice::from_message(said));
             }

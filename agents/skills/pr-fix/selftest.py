@@ -547,10 +547,10 @@ def test_only_a_review_comment_still_waiting_on_a_change_is_shown():
             thread(300, False, True, "src/b.rs", 3, ("ann", "x" * 2000)),
         ]},
         "reviews": {"nodes": [
-            {"author": {"login": "ann"}, "authorAssociation": "MEMBER", "state": "CHANGES_REQUESTED", "body": "split this"},
-            {"author": {"login": "bob"}, "authorAssociation": "MEMBER", "state": "COMMENTED", "body": "first thoughts"},
-            {"author": {"login": "bob"}, "authorAssociation": "MEMBER", "state": "APPROVED", "body": "looks good"},
-            {"author": None, "authorAssociation": "NONE", "state": "COMMENTED", "body": ""},
+            {"databaseId": 900, "author": {"login": "ann"}, "authorAssociation": "MEMBER", "state": "CHANGES_REQUESTED", "body": "split this"},
+            {"databaseId": 901, "author": {"login": "bob"}, "authorAssociation": "MEMBER", "state": "COMMENTED", "body": "first thoughts"},
+            {"databaseId": 902, "author": {"login": "bob"}, "authorAssociation": "MEMBER", "state": "APPROVED", "body": "looks good"},
+            {"databaseId": 903, "author": None, "authorAssociation": "NONE", "state": "COMMENTED", "body": ""},
         ]},
     }}}}
     text = "\n".join(pr_fix.open_comments(data))
@@ -559,6 +559,7 @@ def test_only_a_review_comment_still_waiting_on_a_change_is_shown():
     assert "thread 300 on src/b.rs:3 (outdated" in text and "[cut]" in text, text
     assert "201" not in text, "a thread is answered through the comment that started it, not a later one"
     assert "split this" in text, "the latest review of a reviewer who has not approved since"
+    assert "review 900 (changes requested)" in text, "a review is named by its id, which the same words from a later review do not share"
     assert "first thoughts" not in text and "looks good" not in text, "an approval is not a request"
 
 
@@ -2221,6 +2222,19 @@ def test_the_skill_gives_check_the_remote_and_loopback_scopes_on_macos_and_not_a
         assert "`check`" not in one.split(":")[0], one
     for one in scoped:
         assert '`scopes: ["remote", "loopback"]`' in one.split(". ")[0] and "`unconfined: true`" not in one, one
+
+
+def test_step_3_of_the_skill_has_two_kinds_and_leaves_no_failure_unowned():
+    text = (HERE / "SKILL.md").read_text()
+    step_3 = " ".join(text[text.index("\n3. `... ci <pr>`") : text.index("\n4. `... comments <pr>`")].split())
+    report = " ".join(text[text.index("\nReport the old and new head") :].split("\n\n")[0].split())
+    assert "one of two kinds" in step_3, step_3
+    assert "three kinds" not in text and "either unrelated kind" not in text
+    for exemption in ("leave the code alone", "report it and leave", "Check that the same check fails"):
+        assert exemption not in text and exemption not in step_3, exemption
+    for owner in ("issue-poster", "new pull request from `upstream/main`", "rerun <pr> --job", "deterministic", "a pass does not show"):
+        assert owner in step_3, (owner, step_3)
+    assert "why it was left" not in report and "not related to the diff" in report, report
 
 
 def main():

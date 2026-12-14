@@ -42,6 +42,7 @@ governs:
   - crates/config/src/managed.rs
   - crates/bedrock/src/lib.rs
   - crates/agent/src/bedrock_refusals.rs
+  - crates/agent/src/model_windows.rs
   - crates/aichat/src/lib.rs
   - crates/aichat/src/protocol.rs
   - crates/aichat/src/call.rs
@@ -171,6 +172,7 @@ list they read, and a model's own output never reaches it.
 
 **A name qualified with a service that has no block is served by none.** A name written
 `<id>/<name>` where `<id>` is one of the ids bravebot recognises (`openrouter`, `openai`, `anthropic`,
+`deepseek`, `fireworks-ai`, `moonshotai`, `huggingface`, `zai`, `nebius`, `baseten`,
 `ollama`, `lmstudio`, `llama-server`, `google-vertex`, the two Cloudflare ids and `amazon-bedrock`)
 and no `provider` entry has that id is not left to the aichat endpoint, because no configured service
 serves it. Every route that picks a model by name refuses it before a request is sent: the session's
@@ -428,16 +430,27 @@ on the `model` key marks that model, and one with nothing chosen marks the defau
 level is read, and the one the sign-in a session makes and the refusal of a level a turn learned are asked
 about, so none of them is read for the pick alone.
 
-A choice recorded with `/model` is read back by every later session. A pick made with `/model session`
-is not recorded. It ranks as a pick made in the running session does, above every file and above the
+A choice recorded with `/model` is read back by every later session. A choice recorded with
+`/model project` is stored per project under `~/.bravebot/project-model/<key>` rather than inside
+the checkout, outranks a global `/model` pick in that project, yields when settings outrank a pick
+(such as `--settings`), and is cleared with `/model project clear`. The key is the readable name of
+the directory followed by a digest of its path, so two directories whose names reduce to one
+readable name have two records. The path is the directory as the file system resolves it, so a
+directory reached through a symbolic link has the record its target has, and the terminal and the
+desktop window read and write one record. A pick made with `/model session`
+is not recorded. It ranks above both `/model project` and `/model`, above every file and above the
 build, for the session that made it and for no other, so the next session opens on the model it
-would have had without it. It is outranked, as a recorded pick is, by the model a skill names for
+would have had without it, and is cleared with `/model session clear`. Attempting to set a lower
+scope while a higher-precedence override is active (global `/model` while a project or session model
+is set, or `/model project` while a session model is set) is refused with an error naming the clear
+command to run first. It is outranked, as a recorded pick is, by the model a skill names for
 plan mode and by the model a definition names. Under a definition that names a model, `/model
-session` opens no picker, as `/model` does not. `--model` does not change this: it applies to the
+session`, `/model project`, `/model project clear`, and `/model session clear` are refused as
+`/model` is. `--model` does not change this: it applies to the
 session it starts and a pick made in that session replaces it. The model a session record names is
-the one the service answered with, so a resumed session opens on the recorded pick and not on a
-session-only one, and `/clear`, `/handoff` and `/branch` keep a session-only pick for the session
-that made it.
+the one the service answered with, so a resumed session opens on the project or global recorded pick
+and not on a session-only one, and `/clear`, `/handoff` and `/branch` keep a session-only pick for
+the session that made it.
 
 **Why.** A build made with a default model bakes it in, so this value ranked like the rest of the file would
 lose on every binary made that way: the key would parse, `doctor` would report it, and nothing
@@ -471,6 +484,12 @@ and the pick is the later of the two.
 `verified-by: bravebot_session::store::a_checkouts_model_cannot_displace_the_saved_pick_and_the_home_file_does_not`
 `verified-by: bravebot_tui::persist::a_recorded_model_answers_over_a_checkouts_file_and_the_persons_own`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_recorded_model_ignoring_a_checkouts`
+`verified-by: bravebot_cli::running::a_run_asks_for_the_model_picked_for_its_project_and_other_projects_for_the_global_one`
+`verified-by: bravebot_cli::running::doctor_names_the_model_picked_for_the_project`
+`verified-by: bravebot_session::store::a_project_reached_through_a_link_has_the_record_of_its_target`
+`verified-by: bravebot_tui::app::tests::commands_other::a_standing_definitions_model_over_a_project_pick_is_not_labelled_as_the_projects`
+`verified-by: bravebot_session::store::project_pick_outranks_global_pick_and_yields_to_outranking_settings`
+`verified-by: bravebot_tui::app::tests::commands_other::a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_settings_model_over_an_exported_default`
 `verified-by: bravebot_tui::app::tests::backends_models::a_session_only_pick_is_asked_for_over_every_other_source_and_the_next_session_ignores_it`
 `verified-by: bravebot_tui::app::tests::backends_models::a_session_only_pick_is_outranked_by_the_plan_model_and_a_definitions_as_a_recorded_one_is`
@@ -795,7 +814,8 @@ layer's gateways ([BACKEND-38](#BACKEND-38)) take one as a person's own do.
 ([BACKEND-17](#BACKEND-17)) before any block names it, and then adds an entry that holds no field to
 the person's own settings file ([cli.md](cli.md)). The entry names the name and nothing else, so the
 key is sent to the host compiled in for it, as [BACKEND-17](#BACKEND-17) says that name is reached:
-as `authorization: Bearer` for `openrouter` and `openai`, and as `x-api-key` for `anthropic`. It
+as `authorization: Bearer` for every known name except `anthropic`, and as `x-api-key` for
+`anthropic`. It
 names no variable, so the variable that name's own service reads, such as `OPENAI_API_KEY` for
 `openai`, is not read: a variable is read only where a block names it. The sign-in offers no known
 name where the machine-level layer names the gateways, since a block recorded in the person's file
@@ -878,10 +898,18 @@ constant of the account ([CHATGPT-2](chatgpt-sign-in.md#CHATGPT-2)), and an entr
 an endpoint is a gateway like any other and keeps the name. No other entry takes it by listing a model
 whose name begins `chatgpt/` ([BACKEND-18](#BACKEND-18)).
 
-The set of known names is compiled in: `openrouter`, reached at `https://openrouter.ai/api/v1`,
-`openai`, reached at `https://api.openai.com/v1`, and `anthropic`, reached at
-`https://api.anthropic.com/v1` in the protocol [BACKEND-57](#BACKEND-57) states. Nothing is fetched to
-resolve one, and no service is asked what its own endpoint is.
+The set of known names is compiled in, in this order: `openrouter`, reached at
+`https://openrouter.ai/api/v1`; `openai`, reached at `https://api.openai.com/v1`; `anthropic`,
+reached at `https://api.anthropic.com/v1` in the protocol [BACKEND-57](#BACKEND-57) states;
+`deepseek`, reached at `https://api.deepseek.com`; `fireworks-ai`, reached at
+`https://api.fireworks.ai/inference/v1`; `moonshotai`, reached at `https://api.moonshot.ai/v1`;
+`huggingface`, reached at `https://router.huggingface.co/v1`; `zai`, reached at
+`https://api.z.ai/api/paas/v4`; `nebius`, reached at `https://api.tokenfactory.nebius.com/v1`;
+and `baseten`, reached at `https://inference.baseten.co/v1`. `openai` at its own host is reached in
+the Responses protocol, as this clause says below. `anthropic` is reached in the Messages
+protocol ([BACKEND-57](#BACKEND-57)). Every other known name speaks chat completions. Every known
+name but `anthropic` sends its key as `authorization: Bearer`, and `anthropic` sends it as
+`x-api-key`. Nothing is fetched to resolve one, and no service is asked what its own endpoint is.
 
 An entry that states no endpoint and is no known name configures no service, and so does not count as
 a block for [BACKEND-3](#BACKEND-3): a model written for its id (`ollama: {}` with `ollama/x`) is refused
@@ -919,6 +947,12 @@ endpoint of its own, since the address compiled in is the one the other protocol
 An entry naming `@ai-sdk/openai` in `npm` is reached in the Responses protocol whatever its id,
 except `google-vertex`, whose id fixes its protocols ([BACKEND-61](#BACKEND-61)). Under the id `anthropic` it states an endpoint of its own, as one naming
 `@ai-sdk/openai-compatible` does, since the address compiled in is the one the Messages API is spoken at.
+A model's own `npm` outranks its entry's and reaches only that model, so one entry may list a model
+reached in the Responses protocol beside one reached in chat completions. Under `openai`, whose own
+host already speaks both, a model naming it needs no endpoint either; under any other known id or a
+Cloudflare one, naming it on a model needs a stated `baseURL`, since that id's own compiled or
+generated address does not speak the Responses protocol, and a model naming it with none keeps the
+entry's protocol instead.
 
 One thing differs for `openai` and `anthropic`: the name a reply reports is not compared with the name
 asked for, as [BACKEND-18](#BACKEND-18) compares a gateway's. A name such as `gpt-4o` or
@@ -941,6 +975,7 @@ what keeps a known name usable against a proxy or a private deployment.
 `verified-by: bravebot_config::provider::the_known_ids_are_the_ids_an_endpoint_is_compiled_in_for_and_no_other`
 `verified-by: bravebot_config::provider::a_known_id_asked_for_alone_is_read_as_an_entry_that_names_nothing`
 `verified-by: bravebot_config::provider::an_id_with_no_row_in_the_table_is_not_a_known_provider`
+`verified-by: bravebot_config::provider::each_known_id_resolves_to_its_endpoint_and_variable_and_a_stated_base_url_wins`
 `verified-by: bravebot_config::provider::a_stated_endpoint_beats_the_one_compiled_in`
 `verified-by: bravebot_config::provider::an_openai_entry_is_reached_at_openais_host_like_any_other_gateway`
 `verified-by: bravebot_config::provider::an_openai_entry_is_reached_in_the_responses_protocol_at_openais_own_api_only`
@@ -955,17 +990,24 @@ what keeps a known name usable against a proxy or a private deployment.
 `verified-by: bravebot_config::provider::what_decides_the_protocol_of_an_entry_is_its_id_and_the_sdk_it_names`
 `verified-by: bravebot_config::provider::a_provider_without_a_base_url_is_not_offered`
 `verified-by: bravebot_config::provider::an_entry_naming_the_openai_sdk_is_reached_through_the_responses_api`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_under_an_entry_that_names_none_sends_to_responses`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_overrides_an_entrys_ai_sdk_openai_to_chat_completions`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_under_an_entry_naming_ai_sdk_openai_sends_to_chat_completions`
 `verified-by: bravebot_config::provider::only_a_chatgpt_entry_that_states_no_endpoint_names_the_accounts_models`
 `verified-by: bravebot_config::lib::a_provider_entry_named_chatgpt_keeps_the_name_and_no_model_is_the_accounts`
 `verified-by: bravebot_config::lib::a_name_qualified_with_a_known_service_that_has_no_block_is_flagged`
 `verified-by: bravebot_config::lib::a_name_for_amazon_bedrock_is_flagged_where_only_the_tier_variables_configure_the_account`
+`verified-by: bravebot_config::provider::a_models_own_npm_moving_it_off_messages_with_no_stated_endpoint_keeps_the_entrys_protocol`
+`verified-by: bravebot_config::provider::a_models_own_npm_moving_it_to_a_protocol_the_ids_compiled_address_does_not_speak_keeps_the_entrys_protocol`
 
 <a id="BACKEND-18"></a>
 ### BACKEND-18: a model name may say which gateway is meant, and only the rest of it is sent
 
 A name selecting a gateway model may carry the gateway's own identifier ahead of the name that
 gateway knows the model by, separated once. The identifier selects the service; only the remainder is
-sent to it, and it is also what a reply's name is compared against. A name no configured gateway
+sent to it, and it is also what a reply's name is compared against. Where the entry listed under that
+remainder names a sent id, [BACKEND-76](#BACKEND-76) sends that id and compares a reply against it.
+A name no configured gateway
 claims reaches the service that does recognise it, as before, except a name written for a service
 bravebot recognises that has no `provider` entry, which is refused ([BACKEND-3](#BACKEND-3)).
 
@@ -1014,6 +1056,58 @@ qualified name at all, which is what keeps the other rosters' spellings out of t
 `verified-by: bravebot_config::lib::an_entry_named_xai_that_states_no_endpoint_holds_nothing_and_its_models_are_not_read`
 `verified-by: bravebot_config::lib::a_gateway_listing_a_name_that_begins_with_xai_is_reached_by_its_qualified_name_alone`
 `verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
+
+<a id="BACKEND-76"></a>
+### BACKEND-76: a gateway model may name the id a request sends and the label a picker shows
+
+A gateway model's entry may set `modelID`, `id`, and `name`. The id a request sends is `modelID`
+when that value is a non-empty string, otherwise `id` when that value is a non-empty string,
+otherwise the key the entry is listed under. Surrounding space is removed before a value is read,
+and a value that is empty after that is absent. The picker row's label is `name` on the same
+reading, otherwise the key. The row's key is the gateway id, a slash, and the map key.
+
+The options, the variants, and the stated context window are that entry's, read by the map key. The
+stated output limit is that entry's, read by the map key, where [BACKEND-41](#BACKEND-41) gives the
+request a ceiling. A Chat Completions request carries no ceiling, so the entry's limit does not
+reach it. Two keys may name one sent id and still send different option bodies. A name selects an
+entry only when the part after the gateway id, or the whole bare name, is that map key. A sent id
+that is not also a key does not select the entry. A qualified remainder that is not a key is sent
+as written.
+
+Whether a row reads an effort level is asked of the sent id, on the terms
+[BACKEND-22](#BACKEND-22) gives a refusal.
+
+`doctor` shows the key when it is the sent id, and `key (sent id)` when the two differ.
+
+An `amazon-bedrock` entry does not read `modelID` or `id` as a replacement for the model id. The id
+stays the key.
+
+An import of an opencode gateway model keeps `modelID`, `id`, and `name` when each is a non-empty
+string, and still drops every other model field it does not read, including `variants`. An
+`amazon-bedrock` model import keeps `name` and does not keep `modelID` or `id`.
+
+**Why.** The map key is the name a person writes after the gateway id, and the id the upstream model
+is called is often a different string. The label is a third string: the key is what a later session
+selects by, and the upstream id is what a request has to carry. Options stay on the key because two
+keys can share one sent id and still be different requests.
+
+`verified-by: bravebot_config::provider::model_id_is_the_sent_id_ahead_of_id_and_the_key_and_name_is_the_label`
+`verified-by: bravebot_config::provider::an_aws_model_id_stays_the_key_when_the_entry_sets_model_id_or_id`
+`verified-by: bravebot_config::lib::an_entry_naming_no_sent_id_and_no_label_sends_and_labels_the_key`
+`verified-by: bravebot_config::lib::a_qualified_name_that_is_not_a_configured_key_sends_the_remainder`
+`verified-by: bravebot_aichat::lib::two_keys_sharing_one_sent_id_send_it_and_each_keys_options`
+`verified-by: bravebot_config::lib::variants_are_the_map_keys_and_a_sent_id_that_is_not_a_key_offers_none`
+`verified-by: bravebot_aichat::anthropic::a_messages_request_sends_the_sent_id_and_the_keys_options`
+`verified-by: bravebot_aichat::generate_content::a_generate_content_request_sends_the_sent_id_and_the_keys_options`
+`verified-by: bravebot_aichat::responses::a_responses_request_sends_the_sent_id_and_the_keys_options`
+`verified-by: bravebot_aichat::ollama_chat::an_ollama_request_sends_the_sent_id_and_the_keys_options`
+`verified-by: bravebot_agent::backend::selecting_an_alias_keeps_the_sent_id_and_the_map_key_apart`
+`verified-by: bravebot_agent::backend::the_backend_sends_an_alias_id_and_the_keys_options`
+`verified-by: bravebot_tui::app::tests::backends_models::a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key`
+`verified-by: bravebot_ui_bridge::models::a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key`
+`verified-by: bravebot_aichat::models::a_named_gateway_row_reads_a_level_for_the_sent_id`
+`verified-by: bravebot_cli::doctor::doctor_shows_a_sent_id_beside_the_key_only_when_they_differ`
+`verified-by: bravebot_config::import::only_the_fields_bravebot_reads_are_written`
 
 <a id="BACKEND-19"></a>
 ### BACKEND-19: a gateway that was told no models is asked what it serves
@@ -1425,11 +1519,18 @@ that carried no level is reported as it was refused.
 **On Bedrock, four fields are given up in order.** A Bedrock request carries cache breakpoints too, a
 streamed one asks for the model's thinking as it happens ([BACKEND-46](#BACKEND-46)), and a streamed
 one offering a tool asks for its arguments as they are written ([BACKEND-44](#BACKEND-44)). There
-the breakpoints are refused with a status of their own, the one an expired credential also gets, so
-they are given up on that status and never for a refusal of any field. The ask to show thinking,
-the level, the assumed ceiling of [BACKEND-41](#BACKEND-41) and the ask for arguments share one
-status, so they are given up in that order, each only where the request is refused again without the
-one before. Each is given up only by a request that carried it, so a request that carried no level
+the breakpoints are refused with a status of their own, the one an expired credential also gets, and
+they are given up on that status. The ask to show thinking, the level, the assumed ceiling of
+[BACKEND-41](#BACKEND-41) and the ask for arguments share the status of a rejected field, so they
+are given up in that order, each only where the request is refused again without the one before.
+The cache lifetime and then the breakpoints are given up after them for that status too, only by a
+request that carries them, because a model can refuse a cache field with the status of a rejected
+field. Measured on 2026-12-09: a Bedrock-hosted `openai.gpt-6.2-sol` answers 400 to a `ttl` on a
+cache point ("Extended TTL prompt caching is only supported for Anthropic models"), 400 to a cache
+point in the tool list ("This model doesn't support the cachePoint field"), and 400 to `thinking`,
+`anthropic_beta` and `output_config`. The cache fields go last because a model that reads them and
+refuses another field also answers 400, and giving them up first would cost that model its caching
+and leave the request refused. Each is given up only by a request that carried it, so a request that carried no level
 never records the model as refusing one, and a stated ceiling is never given up. The order keeps
 what a model does read, measured: Claude Sonnet 5 refuses a `thinking` field that carries only a
 display, 400 `thinking.type: Field required`, and reads the level, so the ask goes first, where the
@@ -1569,8 +1670,8 @@ read as the table says.
 | `run.scrubEnv` | home layer, and the file `--settings` names, whose entries are kept together; a project or local layer's list is ignored and reported by `doctor`, and the rest of that layer's `run` block is read as before |
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
-| `language`, `retentionDays` | home layer alone; any other layer naming one is ignored and reported the same way |
-| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `privateValues` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)), for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)) or for `privateValues` ([CRED-27](credential-protection.md#CRED-27)), and `doctor` says so where it names any of them |
+| `language`, `retentionDays`, `tipOfTheDay` | home layer alone; any other layer naming one is ignored and reported the same way |
+| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `privateValues`, `imageGif`, `swarm` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)), for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)) or for `privateValues` ([CRED-27](credential-protection.md#CRED-27)), and `doctor` says so where it names any of them. `swarm` ([DELEGATE-36](delegation.md#DELEGATE-36)) is read from the home layer and the `--settings` file only, and the managed file's is not read |
 | `webSearch.keyFile`, `webSearch.env` | home layer, and the file `--settings` names; a project or local layer naming either is ignored and reported, and the rest of that layer's `webSearch` block is read as before ([WEBSEARCH-6](tools/web-search.md#WEBSEARCH-6)) |
 | `limit` | home layer, and the file `--settings` names, decide it as they would any key; a project or local layer may only narrow what they settled on (below) |
 | `updateCheck` | the same as `limit`: a project or local layer may turn it off and may not turn it on over the person's `false` |
@@ -1835,6 +1936,7 @@ with it.
 `verified-by: bravebot_config::settings::a_name_more_than_one_layer_set_reports_the_file_that_won`
 `verified-by: bravebot_config::settings::an_override_reports_the_name_and_the_file_and_never_the_value`
 `verified-by: bravebot_config::lib::the_environment_outranks_the_settings_file`
+`verified-by: bravebot_config::settings::tip_of_the_day_home_layer_cannot_be_overridden_by_a_checkout`
 
 
 <a id="BACKEND-25"></a>
@@ -1925,8 +2027,12 @@ say whether this clause is working.
 
 **A model that refuses them is not sent them again, once it has refused twice.** Prompt caching is
 not something every model this backend can reach offers, and one that does not refuses the whole
-request rather than reading past the breakpoints. A request refused on its contents is therefore
-sent once more without them. The status that refuses them is the one an expired credential or a
+request rather than reading past the breakpoints. A request refused with the status of a model
+without caching is therefore sent once more without them. A request refused on its contents is sent
+once more without them too, after every other field it can do without has been given up
+([BACKEND-22](#BACKEND-22)), because a model can refuse a cache field with that status. Measured on
+2026-12-09, a Bedrock-hosted `openai.gpt-6.2-sol` answers 400 to a breakpoint in the tool list and to
+a lifetime on any breakpoint. The status that refuses them in the first case is the one an expired credential or a
 burst of requests also gets, so one refusal that the next request answers is not proof of anything:
 it is held as a doubt, and the request that answered is the only one that goes without them. The
 model is recorded as refusing them when a request that began after that doubt was held is refused
@@ -2036,6 +2142,7 @@ for one that does not.
 `verified-by: bravebot_bedrock::protocol::a_request_giving_up_its_conversation_keeps_the_prompts_breakpoint_alone`
 `verified-by: bravebot_bedrock::lib::a_request_giving_up_its_conversation_sends_no_breakpoint_on_the_end_of_it`
 `verified-by: bravebot_bedrock::lib::a_whole_reply_request_gives_up_a_refused_lifetime_before_the_breakpoints`
+`verified-by: bravebot_bedrock::lib::a_model_that_refuses_the_cache_fields_with_a_400_is_reached_without_them`
 `verified-by: bravebot_bedrock::lib::each_refusal_gives_up_only_its_own_part_of_the_request`
 `verified-by: bravebot_bedrock::protocol::a_reply_without_a_breakpoint_still_parses`
 `verified-by: bravebot_bedrock::protocol::cached_tokens_are_counted_as_the_prompt_they_were`
@@ -2201,7 +2308,17 @@ completions route, and what has been seen of them, is under "What OpenAI's own A
 Responses API states the read in `input_tokens_details.cached_tokens` and the write in
 `input_tokens_details.cache_write_tokens`, both counted inside `input_tokens`, and the ChatGPT account is
 read as the Responses API is ([CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10)). A service stating neither
-leaves both at zero, and a figure Anthropic states as `null` is one it did not state. The usage also
+leaves both at zero, and a figure Anthropic states as `null` is one it did not state. Anthropic also
+states the write split by lifetime in `cache_creation`, as `ephemeral_5m_input_tokens` and
+`ephemeral_1h_input_tokens`, and the one-hour figure is kept beside the write as the part of it written
+for the one-hour lifetime, which is charged at twice the base input price where a five-minute write is
+charged at 1.25 times. A reply that states no split, a split of `null`, a split with no one-hour figure
+and a one-hour figure of `null` all give 0, so a write that is not split is read as the shorter one. A
+one-hour figure above the write is cut to it, and a sum of two requests' figures never holds more of
+the write in the one-hour lifetime than the write holds. A record keeps the figure only where it is
+above zero. Bedrock states the split in `cacheDetails`, an entry for each `ttl` of `5m` or `1h` it wrote
+part of the write for, and its reader adds the entries naming the hour; the OpenAI-compatible and
+Responses readers leave the figure at 0, so a write on those routes is not shown as a one-hour write. The usage also
 says whether the reply stated either figure as a number, which each protocol's reader decides from
 whether the numeric field is present and from nothing else in the reply, so a round that stated a
 read of zero is told from a service that stated nothing; a session record keeps the figures for the
@@ -2364,7 +2481,15 @@ says which turn it speaks for, the counts beside it being the session's.
 
 `verified-by: bravebot_bedrock::protocol::a_cached_round_is_told_apart_from_one_that_read_the_whole_prompt`
 `verified-by: bravebot_bedrock::lib::both_halves_of_the_cost_survive_the_stream`
+`verified-by: bravebot_bedrock::lib::the_lifetime_split_of_a_streamed_write_reaches_the_completed_bill`
+`verified-by: bravebot_bedrock::protocol::the_one_hour_share_of_a_write_is_read_from_the_lifetime_split`
+`verified-by: bravebot_bedrock::protocol::a_split_the_reply_leaves_out_reads_as_the_shorter_write`
 `verified-by: bravebot_aichat::anthropic::protocol::cached_tokens_are_counted_as_the_prompt_they_were_and_carried_apart`
+`verified-by: bravebot_aichat::anthropic::protocol::the_one_hour_share_of_a_write_is_carried_apart_and_the_write_stays_whole`
+`verified-by: bravebot_aichat::anthropic::protocol::a_missing_or_impossible_one_hour_share_reads_as_none_or_the_whole_write`
+`verified-by: bravebot_aichat::anthropic::protocol::a_later_report_that_leaves_the_split_out_keeps_the_one_read`
+`verified-by: bravebot_aichat::protocol::the_one_hour_share_is_summed_and_stays_within_the_write`
+`verified-by: bravebot_aichat::protocol::a_zero_one_hour_share_is_left_out_of_a_record_and_a_stated_one_is_kept`
 `verified-by: bravebot_aichat::anthropic::protocol::a_null_cache_figure_reads_as_silence`
 `verified-by: bravebot_aichat::anthropic::protocol::a_prompt_too_large_to_add_saturates_and_never_wraps`
 `verified-by: bravebot_aichat::responses::protocol::a_stream_ends_in_one_of_three_events_and_reports_usage`
@@ -3429,7 +3554,7 @@ case, whatever the aichat fields hold. The model asked about is the one the run 
 request, which is a name given on the command line, then the one a session recorded unless
 [BACKEND-47](#BACKEND-47) sets it aside, then the configured default. A start by `bravebot`,
 `bravebot -i`, `bravebot --plain`, `bravebot --bg` or a one-shot run asks about that model, and the
-desktop window does not. `bravebot -i "<prompt>" --model chatgpt/<model>` therefore opens where a stored
+desktop window refuses no start. It asks a question of its own instead (below). `bravebot -i "<prompt>" --model chatgpt/<model>` therefore opens where a stored
 ChatGPT sign-in serves the model named, and is refused where nothing serves it, whichever model would be
 in force without the flag.
 
@@ -3502,7 +3627,9 @@ over the rows names the accounts that gave them, so a number is the one row it n
 it belongs to, and a pick of a row is recorded under its own identifier. The question goes to stderr and is read from
 stdin a line at a time, as the question about an import is ([import.md](import.md)). A number picks
 its row. The pick is recorded as a `/model` pick is, and the start goes on and opens on it, so the next
-start has it in force and asks nothing. The start says the pick is remembered only where what it reads
+start has it in force and asks nothing. Where the directory has a project model record that decides
+the start (BACKEND-11), the pick is recorded in that record, replacing the pick nothing serves, and
+it is recorded globally otherwise, so the pick lands where the start reads it back. The start says the pick is remembered only where what it reads
 back is that name. Where it is not, because the name is too long to keep or the write failed, it says
 it could not remember the name, does not say it is using it, and is refused as a decline is. An empty
 answer, the end of the input and an answer that is not the number of a row decline, and a decline
@@ -3520,6 +3647,27 @@ them and the rows are offered; where none did, nothing is asked and the refusal 
 line. The compiled names that stand in for a listing in a picker are not rows here, and no list is built in
 for the xAI account. The refusal is built from the sign-ins as they stand after the listings, so a sign-in a
 listing found ended is said to have ended, with the routes, and is not said to be stored.
+
+**The desktop window asks the same question per conversation.** Where a stored sign-in is all that is
+configured, nothing serves a conversation's model in force, and the conversation names no model (none picked
+in it, and none recorded by its session other than the configured default, which a session that ran on the
+default records without a model being named), the window lists the rows above, from the same test, in the same
+order and under the same heading, in a dialog with no row chosen. The dialog does not open by itself: the
+question is offered by a button beside the conversation's model picker, and the dialog opens when that is
+pressed, so an answer that comes while the person types takes no focus from the composer. An account that offered none is said in the
+window's own sentence for that listing, which names the window's way to sign in again, and a listing that fell
+back to the compiled names is said as one that could not be read. Where no account offered a row, nothing
+is asked: the window says those sentences once after the accounts change, in a notice that needs no
+answer, and its model picker goes on saying them, with its way to sign in again, until the accounts
+change, beside what its own listing says and without repeating a sentence that says. It asks when such a
+conversation opens and again after a sign-in is stored or the accounts change in Settings. It does not ask in
+a bot's conversation, whose model the bot names, or while a turn runs; a turn sent while the dialog is open
+closes it, and the question is offered again, unanswered, once the turn ends. Use applies the chosen row to that
+conversation, as a pick in its model picker does, and the window says the conversation will use it. The pick
+is the conversation's and is not recorded as the CLI's `/model` pick, so another conversation on the same
+default is asked again. Not now and Escape decline and record nothing, and that
+conversation is not asked again until the accounts change. A Bedrock or gateway block is not asked about in
+the window. The window lists an account's models only at those times, never while it polls a session.
 
 **A start with a Bedrock or gateway block asks the same question about that service's models.** Where
 the start would be refused for the model in force being Brave's own, a Bedrock or gateway block is
@@ -3646,6 +3794,7 @@ refusal exists because one does not.
 `verified-by: bravebot_cli::chatgpt_start::nothing_is_asked_where_a_model_is_served_or_a_gateway_is_configured`
 `verified-by: bravebot_cli::chatgpt_start::a_model_named_on_the_command_line_is_not_asked_about`
 `verified-by: bravebot_cli::chatgpt_start::a_pick_the_start_cannot_read_back_is_not_said_to_be_remembered_and_ends_the_start`
+`verified-by: bravebot_session::store::a_choice_made_at_start_is_recorded_where_the_start_reads_it`
 `verified-by: bravebot_cli::chatgpt_start::every_command_the_refusal_names_works_as_typed`
 `verified-by: bravebot_cli::chatgpt_start::the_refusal_says_which_start_asks_and_the_starts_that_show_it_without_asking_say_so`
 `verified-by: bravebot_cli::model::the_rows_are_numbered_from_one_in_the_order_given_and_the_number_typed_picks_its_row`
@@ -3676,6 +3825,18 @@ refusal exists because one does not.
 `verified-by: bravebot_tui::app::tests::backends_models::a_start_is_offered_what_the_account_listed_in_the_pickers_order_and_nothing_else`
 `verified-by: bravebot_tui::app::tests::backends_models::a_start_is_not_offered_a_model_the_machine_level_layer_refuses`
 `verified-by: bravebot_tui::app::tests::backends_models::a_start_is_not_offered_an_xai_model_the_machine_level_layer_refuses`
+`verified-by: bravebot_agent::backend::accounts_to_ask_names_the_stored_accounts_only_where_nothing_serves_and_nothing_was_named`
+`verified-by: bravebot_ui_bridge::models::a_start_offers_the_accounts_listed_models_without_a_refused_one`
+`verified-by: bravebot_ui_bridge::models::a_start_offers_no_compiled_row_and_says_the_listing_failed`
+`verified-by: bravebot_ui_bridge::models::a_refused_or_ended_account_offers_nothing_and_says_why`
+`verified-by: bravebot_ui_bridge::models::a_start_asks_only_the_stored_accounts`
+`verified-by: bravebot_ui_bridge::models::the_chatgpt_rows_come_before_the_xai_rows`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_served_model_is_not_asked_about_and_no_account_is_asked`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_named_model_is_never_asked_about`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_recorded_model_is_never_asked_about`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_stored_sign_in_on_an_unserved_default_asks_with_the_accounts_rows`
+`verified-by: by-construction (the renderer is not a crate this workspace compiles, so ui/scripts/pick-account-model.test.mjs holds the question to a conversation that is not a bot's, runs no turn and has no model picked, keeps a decline until the accounts change, holds a malformed bridge answer to being no question, and holds a pick to being stored for that conversation alone; make check-ui runs the test)`
+`verified-by: by-construction (ui/scripts/allow-list.test.mjs holds models.startOn to being allowed and to forwarding only the session and the model to the bridge; make check-ui runs the test)`
 
 <a id="BACKEND-40"></a>
 ### BACKEND-40: completed replies keep reported usage even when their content is unusable
@@ -3863,7 +4024,13 @@ level picked with `/effort` in the session that is running. Whatever answers is 
 asks for: the interface, a session in lines, a one-shot run, and every turn and plan run of the desktop
 window. The window's model picker records a level in the record `/effort` keeps, or removes it for
 Default, and reads it back with whether a checkout's file outranks it in the folder of the session it
-is open for, so it can say a pick changes nothing there. A checkout's file naming a word that is no
+is open for, so it can say a pick changes nothing there. A folder's own record, made with
+`/effort project`, decides the level over that record unless a checkout's file outranks both: the
+report then gives the global record as the one recorded and says the folder's record overrides it, a
+pick in the picker still edits the global record, and the picker keeps showing the level in force and
+says the folder's level applies instead, except for a model that takes no level, where it says only
+that. The ChatGPT notice that a conversation keeps the level it began with compares that level with
+the level in force that the bridge reports, and not with the global record. A checkout's file naming a word that is no
 level still outranks the pick, so the picker is told it is outranked while no level is in force. A
 record the window could not write is an error to the picker, which then shows the level it had.
 The ChatGPT account is sent one level for a whole session, so a window's session begins with the
@@ -3884,17 +4051,29 @@ and writing one down would make reading a file once enough to outlive the file.
 Nothing else names a level: no release bakes one in, no variable is read for one, and the
 machine-level layer of [BACKEND-38](#BACKEND-38) does not pin it.
 
-A level chosen with `/effort session` ranks as a level chosen in the running session does: above
-`--effort`, above the recorded level and above every settings file, for the session that chose it
-and for no other. It is written to no file of the effort setting, so the next session opens on the
-level it would have had without it. A level recorded with `/effort` afterwards replaces it. The
+A level chosen with `/effort project` or `/effort project <level>` is stored per project under
+`~/.bravebot/project-effort/<key>`, keyed as the project's model record is (the readable name of the
+directory followed by a digest of its path), outranks a global `/effort` pick in that project,
+yields when a
+checkout's settings or `--settings` outrank a pick, and is cleared with `/effort project clear`. The
+`default` row of the picker in the project scope, which asks for no level, records the word `none`
+in that file: the project then asks for no level, whatever the global level is, and the word is a
+choice of its own, so a file that is absent leaves the question to the global level. A file holding
+a word that is neither a level nor `none` is no choice. A level
+chosen with `/effort session` ranks as a level chosen in the running session does: above
+`/effort project`, above `--effort`, above the global recorded level and above every settings file,
+for the session that chose it and for no other. It is written to no file of the effort setting, so
+the next session opens on the level it would have had without it, and is cleared with
+`/effort session clear`. Attempting to set a lower scope while a higher-precedence override is active
+(global `/effort` while a project or session effort is set, or `/effort project` while a session
+effort is set) is refused with an error naming the clear command to run first. The
 session record, which the Sessions screen reads for its Reasoning line, holds the level in force when
 a turn finished. A turn that finished while a session-only level was in force leaves that level in the
 record, as it does for a recorded level, and a level chosen after the last turn finished is not in it.
-A resumed session opens on the recorded level or the settings file's and not on a session-only one,
-because nothing reads a level back out of a record into a running session. `/clear`, `/handoff` and
-`/branch` keep a session-only level for the session that chose it. An incognito session takes it and
-writes nothing.
+A resumed session opens on the project or global recorded level or the settings file's and not on a
+session-only one, because nothing reads a level back out of a record into a running session. `/clear`,
+`/handoff` and `/branch` keep a session-only level for the session that chose it. An incognito session
+takes it and writes nothing.
 
 **Why.** A pick is stored once per person and read back by every run. Ranked above every file, it
 would be the one thing a checkout cannot override: two checkouts in one account cannot want
@@ -3928,6 +4107,12 @@ what drifting costs is a word no service defines in a request field.
 `verified-by: bravebot_tui::persist::a_recorded_level_answers_between_a_checkouts_file_and_the_persons_own`
 `verified-by: bravebot_tui::persist::a_level_chosen_for_this_session_is_recorded_nowhere_and_the_next_session_ignores_it`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_is_asked_for_over_the_record_and_the_files_and_the_next_session_ignores_it`
+`verified-by: bravebot_session::store::a_project_choice_of_no_level_is_kept_and_outranks_the_global_level`
+`verified-by: bravebot_session::store::project_pick_outranks_global_pick_and_yields_to_outranking_settings`
+`verified-by: bravebot_tui::app::tests::commands_other::a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies`
+`verified-by: bravebot_ui_bridge::effort::the_picker_reads_the_level_recorded_for_the_folder`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/effort-report.test.mjs holds the picker's report after a pick to changing the recorded level and the level in force where no project level exists, to changing only the recorded level where the project level decides, including a project that chose no level, to saying that a model takes no level before saying a project level applies, and to keeping the level the session began with; make check-ui runs it)`
+`verified-by: bravebot_session::store::the_project_effort_record_decides_unless_settings_outrank_a_pick`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_resume_after_a_session_only_level_opens_on_the_recorded_level`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_turn_begun_after_effort_session_is_asked_for_that_level`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_survives_a_clear_and_a_handoff`
@@ -3946,6 +4131,8 @@ what drifting costs is a word no service defines in a request field.
 `verified-by: bravebot_ui_bridge::effort::a_level_that_could_not_be_saved_is_reported_and_not_claimed`
 `verified-by: bravebot_ui_bridge::account_session_tests::a_desktop_turn_and_plan_run_started_through_the_bridge_ask_for_the_recorded_level`
 `verified-by: bravebot_ui_bridge::account_session_tests::a_session_opens_with_the_level_its_project_settles_on`
+`verified-by: bravebot_ui_bridge::account_session_tests::a_session_opens_with_the_level_recorded_for_its_project`
+`verified-by: bravebot_cli::running::a_run_asks_for_the_level_picked_for_its_project`
 `verified-by: bravebot_ui_bridge::account_session_tests::a_desktop_turn_and_plan_run_ask_for_the_level_they_were_given`
 `verified-by: bravebot_config::managed::a_name_outside_the_pinnable_set_pins_nothing`
 
@@ -4160,9 +4347,26 @@ model under their pick is one the layer allows.
 **How it is built.** The keys are `"models": { "allow": [...], "deny": [...] }` in `managed.json`,
 the file [BACKEND-38](#BACKEND-38) reads. An entry is the model's name as a request carries it,
 compared exactly once trimmed: an inference-profile ARN, or a roster slug such as `z-ai/glm-4.6`.
-A gateway model has two spellings, `openrouter/z-ai/glm-4.6` and the `z-ai/glm-4.6` the gateway is
-sent, and an entry naming either one answers for the model however it was asked for: a deny entry
-refuses it and an allow entry permits it. A ChatGPT or xAI account model has two spellings in the
+A gateway model is refused by a deny entry that names the name the person asked for, the map key,
+the id the gateway is sent, or the gateway id joined with a slash to either of those. An allow
+entry permits it only when the entry names the id the gateway is sent, or the gateway id joined to
+that id. The map key is written in the person's own settings, so an allow entry that names only the
+key does not permit a request that sends a different id. Where the map key is the sent id, the
+spellings are `openrouter/z-ai/glm-4.6` and `z-ai/glm-4.6`, and an entry naming either one answers
+for the model. Where they differ, an entry `mine` that sends `gpt-4o` is refused by a deny of
+`mine`, `openrouter/mine`, `gpt-4o` or `openrouter/gpt-4o`, and permitted by an allow of `gpt-4o`
+or `openrouter/gpt-4o` only. A deny of `mine` does not refuse a request that asks for `gpt-4o`
+and does not select `mine`. A deny of the map key refuses the alias even where the allow list
+names the sent id. A name that is not a configured key is not that entry
+([BACKEND-76](#BACKEND-76)). The spellings are those of the service that answers the name
+([BACKEND-3](#BACKEND-3)). Bedrock is asked before a gateway, so a bare name Bedrock offers is
+matched by that name alone, including where a gateway lists the same key and sends a different id.
+An allow entry that names only that sent id does not permit the Bedrock request, and a deny of the
+sent id does not refuse it. The gateway's qualified spelling is still matched as the gateway route.
+The same holds where the gateway entry names no separate sent id, so that qualified spelling is the
+gateway id joined to the Bedrock id. A deny or an allow written only as that spelling answers for
+the gateway route and does not answer for the bare name.
+A ChatGPT or xAI account model has two spellings in the
 same way, `chatgpt/gpt-5` and the `gpt-5` the account is sent, or `xai/grok-4.5` and `grok-4.5`, and
 an entry naming either one answers for it likewise.
 
@@ -4177,7 +4381,11 @@ A model that searches the web before it replies and is reached over chat complet
 ([LABEL-8](labels.md#LABEL-8)) is refused as a model the layer excludes is, by the same check in
 `Config::model_refused`, but no file is named: nothing a person wrote refused it, so the reason is
 that the model searches the web before it replies. A model the layer also denies keeps its file. The
-same id reached in the Responses protocol is not refused. Every route above asks the one check: the
+same id reached in the Responses protocol is not refused. The check reads the model's own effective
+protocol ([BACKEND-61](#BACKEND-61)), not only the entry's: a model moved to chat completions by
+its own `npm` is refused for searching there though its entry answers in the Responses protocol,
+and a sibling under the same entry and the same sent id that keeps the entry's protocol is not
+refused for it. Every route above asks the one check: the
 start, a recorded pick, the picker, a definition's `model`, the summary, advisor, plan and processor
 models, and the goal judge.
 
@@ -4190,6 +4398,9 @@ models, and the goal judge.
 `verified-by: bravebot_config::lib::a_tier_word_is_checked_as_the_model_it_names`
 `verified-by: bravebot_config::lib::a_managed_layer_silent_on_models_refuses_none`
 `verified-by: bravebot_config::lib::a_gateway_model_is_matched_by_either_of_its_spellings`
+`verified-by: bravebot_config::lib::a_deny_may_name_the_key_or_the_sent_id_and_an_allow_only_the_sent_id`
+`verified-by: bravebot_config::lib::a_bedrock_name_a_gateway_alias_shares_is_matched_as_the_name_bedrock_is_sent`
+`verified-by: bravebot_config::lib::a_qualified_gateway_entry_does_not_decide_the_bedrock_name_it_overlaps`
 `verified-by: bravebot_config::lib::an_account_model_is_matched_by_either_of_its_spellings`
 `verified-by: bravebot_agent::backend::a_model_the_managed_layer_refuses_is_served_by_nothing`
 `verified-by: bravebot_agent::backend::a_pick_the_managed_layer_refuses_is_set_aside_with_the_file_that_refused_it`
@@ -4211,6 +4422,7 @@ models, and the goal judge.
 `verified-by: bravebot_agent::compact::a_summary_model_that_searches_the_web_is_refused_over_chat_completions_only`
 `verified-by: bravebot_cli::plain::a_start_on_a_model_that_searches_the_web_is_ended_without_a_file`
 `verified-by: bravebot_config::lib::a_model_that_searches_the_web_is_refused_over_chat_completions_only`
+`verified-by: bravebot_config::lib::a_model_overridden_to_chat_completions_is_refused_for_searching_though_its_entry_speaks_responses`
 `verified-by: bravebot_agent::compact::a_summary_model_the_machine_refuses_is_not_the_one_a_side_request_runs_on`
 `verified-by: bravebot_agent::turn::a_summary_model_the_machine_excludes_refuses_the_compaction_and_leaves_the_conversation_whole`
 `verified-by: bravebot_agent::turn::a_summary_model_the_machine_excludes_sends_no_check`
@@ -4724,6 +4936,21 @@ where the entry names it. An endpoint the entry states is where requests go rega
 to in the same protocol, unless the entry names the OpenAI-compatible SDK ([BACKEND-17](#BACKEND-17)).
 The key is in no trace, no error text a refused request produces, and no session record.
 
+A model the block lists may name its own `npm` too, which outranks the entry's for that model
+alone ([BACKEND-61](#BACKEND-61)). Naming the Anthropic SDK there moves only that model to
+Messages, under the same rule as the entry's own naming it above: a known id, or a Cloudflare one,
+moves only where that model's entry states a `baseURL`, since the compiled address is not
+Messages's and the model names no address of its own there. An id of someone's choosing has no
+entry without a `baseURL` to begin with, so it moves there the same way, always. An `anthropic`
+entry's model naming another SDK moves off Messages only where the entry states a `baseURL`, for
+the reason the entry's own doing so needs one ([BACKEND-17](#BACKEND-17)): the compiled address
+speaks Messages alone. Where a model's own `npm` would move it to a protocol its entry has no
+address for, that model is reached in the entry's protocol instead. The request such a model
+carries is signed and headed by its own protocol, not the entry's: `x-api-key` and
+`anthropic-version` go on a model's request there whether or not the entry's own protocol is
+Messages, and a block naming either as a header of its own is refused the same way once one of its
+listed models reaches Messages ([BACKEND-60](#BACKEND-60)).
+
 The conversation is restated as turns of blocks by the function a Bedrock request uses as well: the
 system prompt is a top-level list, a tool result is a block on a user turn, turns of one role are
 merged, arguments cross as an object, and a request that offers no tool carries its calls and results
@@ -4866,6 +5093,10 @@ turning prompt caching off for the rest of the session.
 `verified-by: bravebot_config::import::an_ai_sdk_anthropic_entry_under_a_chosen_id_is_offered`
 `verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
 `verified-by: bravebot_config::import::the_anthropic_sdk_does_not_move_a_cloudflare_ids_generated_endpoint_to_messages`
+`verified-by: bravebot_config::provider::a_models_own_npm_naming_the_anthropic_sdk_moves_only_that_model_to_messages`
+`verified-by: bravebot_config::provider::a_models_own_npm_naming_the_openai_compatible_sdk_moves_only_that_model_off_messages`
+`verified-by: bravebot_config::provider::a_header_a_listed_models_own_protocol_fixes_is_refused_though_the_entry_speaks_another`
+`verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
 
 <a id="BACKEND-58"></a>
 ### BACKEND-58: a `google-vertex` entry naming no project is reached through the native `generateContent` API, with its key in `x-goog-api-key` and nowhere else
@@ -4998,6 +5229,7 @@ value, while which models read a budget at all is learned from a refusal as BACK
 `verified-by: bravebot_aichat::conversation::a_user_message_after_user_text_starts_a_new_paragraph`
 `verified-by: bravebot_config::provider::google_vertex_naming_the_anthropic_sdk_keeps_its_own_routing`
 `verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
+`verified-by: bravebot_config::provider::a_models_own_npm_under_google_vertex_never_outranks_the_entrys_own_protocol`
 
 <a id="BACKEND-59"></a>
 ### BACKEND-59: a streamed chat-completions reply hands the thinking it sends in `reasoning_content` to the screen and to nothing else
@@ -5053,6 +5285,17 @@ else is setting it. A block naming an `options.keyFile` names a credential, whet
 gives a key. `anthropic-version` is refused on an `anthropic` entry the same way, since this
 program sets it on every Messages request before a configured header is. An entry naming AWS sends
 no configured header at all, Bedrock signing over the headers it sends.
+
+A model the block lists may reach another protocol than the entry's own ([BACKEND-61](#BACKEND-61)),
+and its request is signed and headed by that protocol, not the entry's
+([BACKEND-57](#BACKEND-57)). The credential header and the fixed headers a protocol takes are
+refused the same way for a block whose entry does not answer in that protocol but lists a model
+that does: an entry reached in chat completions that lists a model moved to Messages refuses
+`x-api-key` and `anthropic-version` as an `anthropic` entry does, and an `anthropic` entry whose
+model moved off Messages still refuses them, since another model it lists may still reach Messages.
+Every name a protocol any of the block's models reaches fixes is refused, not only the one the
+entry's own protocol fixes.
+
 A name that is not a field name, a value holding a line ending or another character a header
 cannot carry, and a value holding `{env:` or `{file:` as part of something longer, are refused the
 same way. A name with nothing under it, and a `headers` that is not a map, configure no header and
@@ -5085,6 +5328,7 @@ credential into wherever the output goes.
 `verified-by: bravebot_config::provider::the_header_a_credential_goes_in_is_refused_only_where_one_is_named`
 `verified-by: bravebot_config::provider::a_vertex_block_refuses_the_header_its_key_goes_in`
 `verified-by: bravebot_config::provider::an_anthropic_block_refuses_the_header_its_key_goes_in`
+`verified-by: bravebot_config::provider::an_anthropic_block_also_refuses_a_header_a_listed_models_own_protocol_fixes`
 `verified-by: bravebot_config::provider::an_anthropic_block_refuses_the_version_header_the_api_requires`
 `verified-by: bravebot_config::provider::a_header_value_naming_a_variable_is_resolved_at_the_point_of_use`
 `verified-by: bravebot_config::provider::a_reference_inside_a_longer_header_value_is_refused`
@@ -5103,6 +5347,7 @@ credential into wherever the output goes.
 `verified-by: bravebot_config::lib::a_stored_key_reaches_through_from_sources_refuses_the_authorization_it_names`
 `verified-by: bravebot_cli::doctor::a_refused_header_is_reported_with_its_name_and_reason_and_never_its_value`
 `verified-by: bravebot_cli::running::doctor_names_a_refused_header_without_its_value`
+`verified-by: bravebot_config::provider::a_header_a_listed_models_own_protocol_fixes_is_refused_though_the_entry_speaks_another`
 
 <a id="BACKEND-61"></a>
 ### BACKEND-61: a service that takes the Responses protocol is sent a request in it and read in it, and nothing is asked to be kept
@@ -5235,15 +5480,16 @@ stopped at its ceiling or a turn of several rounds. No service has been seen to 
 `response.refusal.delta`, `response.refusal.done`, a content part event with a part of type `refusal` or a message
 item with a part of type `refusal`; those names are read from the protocol's published description.
 
-**Built:** the protocol for an entry that names `@ai-sdk/openai`, in `bravebot-aichat` beside the Anthropic
-and Gemini clients: the request, the events, calls and their results, usage, the level, the three endings
-of a stream, and the refusals, including a refusal content part, reached at the entry's `/responses` route
+**Built:** the protocol for an entry that names `@ai-sdk/openai`, or a model under one that names it
+where the entry names none or another SDK, in `bravebot-aichat` beside the Anthropic and Gemini
+clients: the request, the events, calls and their results, usage, the level, the three endings of a
+stream, and the refusals, including a refusal content part, reached at the entry's `/responses` route
 with its key as a bearer token.
 
-**Not built:** an `npm` on a model, so the SDK an entry names decides for every model it lists; a run's
-`--output-schema`, which the request does not carry; a document attachment, which is dropped
-([#3121](https://github.com/brave/bravebot/issues/3121)); and [IMPORT-3](import.md#IMPORT-3) still leaves
-an `openai` entry that names `@ai-sdk/openai`.
+**Not built:** a run's `--output-schema`, which the request does not carry; a document attachment,
+which is dropped ([#3121](https://github.com/brave/bravebot/issues/3121)); and
+[IMPORT-3](import.md#IMPORT-3) still leaves an `openai` entry that names `@ai-sdk/openai`, and does
+not read `npm` on a model.
 
 **Why.** The service decides the protocol, so the same JSON serves the ChatGPT account and a gateway that
 takes it, and the account's frame is that JSON encoded at the last step, so there is no second body to drift. `store` is `false` because a
@@ -5258,6 +5504,10 @@ and the ChatGPT host refuses `temperature`, so a field added for every service w
 clause was written for.
 
 `verified-by: bravebot_config::provider::an_entry_naming_the_openai_sdk_is_reached_through_the_responses_api`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_under_an_entry_that_names_none_sends_to_responses`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_overrides_an_entrys_ai_sdk_openai_to_chat_completions`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_under_an_entry_naming_ai_sdk_openai_sends_to_chat_completions`
+`verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
 `verified-by: bravebot_config::provider::an_openai_entry_is_reached_in_the_responses_protocol_at_openais_own_api_only`
 `verified-by: bravebot_aichat::responses::protocol::a_request_is_the_body_this_api_states`
 `verified-by: bravebot_aichat::responses::protocol::a_listed_code_reported_on_the_stream_is_a_refusal_and_no_other_failure`
@@ -5435,6 +5685,26 @@ turn does not wait for it again. A lookup about a model that is no longer the on
 before anything waits for it, because the pick that replaced that model brought a window of its own
 ([BACKEND-7](#BACKEND-7)). A one-shot run has no frame and takes its one lookup before it begins.
 
+**The window a listing last reported for a model is kept, and read before the listing above is
+asked again.** Once a listing names the window of the model a session opens on, the figure is kept
+with the time it was found in `model-windows.json` in the state directory, under the model's own
+name. The file holds that figure, that time and nothing else: no byte of what a service sent beyond
+the window itself. A later start on that model reads the kept figure before the listing is asked
+again and compacts against it from the first frame, rather than the default, for as long as it is
+less than thirty days old in either direction, the period [BACKEND-63](#BACKEND-63) already keeps a
+Bedrock refusal for and the same reasoning: a figure unconfirmed for a month is more likely to be
+stale than one confirmed yesterday. Past that the entry is treated as absent and the default stands
+in until the listing answers. A window set by hand (`BRAVEBOT_CONTEXT_BUDGET`) outranks a kept
+one exactly as it already outranks the listing's own figure ([BACKEND-14](#BACKEND-14)): the kept
+figure and the listing's answer are both adopted through the one function that is a no-op where a
+budget was set by hand, so the kept window is a fallback for neither a settings figure nor a fresh
+listing being available yet and never one that overrides either. The listing's own answer, once it
+arrives, replaces what was kept and is written in its place, whether or not the figure changed; a
+listing that answers with no window leaves what was kept as it was, to expire on its own rather than
+a single quiet listing erasing a figure other requests still confirm. An incognito session reads the
+kept window exactly as it reads everything but the one answer [INCOG-5](incognito.md#INCOG-5)
+names, and writes none, the same as the kept refusal of BACKEND-63.
+
 **Built:** `bravebot_config::Config::{serves, roster_scope_for_a_turn}` and `RosterScope`;
 `bravebot_aichat::roster::ask`, which decides which gateways and whether Brave are asked, makes each
 request through `bravebot_aichat::models::{concurrently, listing_egress}` and gives the entries back in
@@ -5442,11 +5712,14 @@ the configuration's order, and which the roster of the terminal (`bravebot_tui::
 of the window (`bravebot_ui_bridge::models::roster`) both take their answers from; the listings of the
 two accounts (`bravebot_agent::chatgpt::account_models` and `bravebot_agent::xai::account_models`), which
 ask through the same egress; `ask_for_the_budget_of_the_model_in_force` and `adopt_the_awaited_budget`
-in the terminal.
+in the terminal; `bravebot_agent::model_windows::Store`, read by `kept_window_of` and written by
+`keep_window`, both in the terminal around those two functions.
 
 **Not built:** rows of a picker appearing as each service answers, and a roster kept from one opening of
 the picker to the next, so the picker still waits for its slowest service each time it opens. The
-window of the model a session opened on is still looked up on every start.
+window of the model a session opened on is still looked up on every start, and a first start on a
+model, or one whose kept window has expired, still opens on the default for as long as the lookup
+takes.
 
 **Why.** Each service that says what is offered is a network request, and a person waits on all of
 them. Measured on 2026-10-28 against stand-in gateways on this machine, with six gateways that name no
@@ -5456,7 +5729,11 @@ to draw and 2.3 s for `/model`, the sum of their latencies. Asking them at once 
 because it asks only that one. A gateway that takes the connection and never answers holds a request
 for as long as a reply is allowed, 600 seconds unless the request states a bound. The model names the
 service ([BACKEND-3](#BACKEND-3)), so a lookup about one model has no use for the rosters of the
-others.
+others. A session that already knows the window from an earlier one does not need to guess at the
+default for however long the lookup above takes, which is the same gain BACKEND-63 banks for a
+Bedrock refusal and for the same reason: a figure a service stated before is a better fallback than
+one that was never true of any service, and is wrong in the direction that costs a summary sooner
+rather than the direction that removes compaction altogether.
 
 `verified-by: bravebot_config::lib::a_roster_for_a_model_asks_the_service_that_answers_it_and_no_other`
 `verified-by: bravebot_tui::app::tests::backends_models::a_lookup_for_one_models_row_asks_only_the_gateway_that_serves_it`
@@ -5478,6 +5755,19 @@ others.
 `verified-by: bravebot_tui::app::tests::backends_models::a_lookup_about_a_model_that_is_no_longer_in_force_is_dropped_and_not_waited_for`
 `verified-by: bravebot_tui::app::tests::backends_models::a_turn_waits_for_a_lookup_once_and_the_loop_still_takes_its_late_answer`
 `verified-by: bravebot_tui::app::tests::backends_models::a_turn_waits_for_the_window_it_is_sized_against_for_a_bounded_time`
+`verified-by: bravebot_agent::model_windows::a_window_kept_by_one_session_is_read_by_the_next_for_that_model_only`
+`verified-by: bravebot_agent::model_windows::a_window_is_believed_for_thirty_days_and_not_after`
+`verified-by: bravebot_agent::model_windows::a_stamp_in_the_future_is_believed_for_the_period_and_no_longer`
+`verified-by: bravebot_agent::model_windows::a_window_of_zero_is_not_kept`
+`verified-by: bravebot_agent::model_windows::a_file_that_is_not_this_record_holds_nothing_and_is_replaced_by_the_next_finding`
+`verified-by: bravebot_agent::model_windows::the_file_keeps_the_newest_sixty_four_models_and_none_that_expired`
+`verified-by: bravebot_agent::model_windows::the_file_holds_only_the_documented_fields`
+`verified-by: bravebot_cli::window_lookup::a_fresh_kept_window_is_used_while_the_listing_is_asked_again`
+`verified-by: bravebot_cli::window_lookup::a_kept_window_older_than_thirty_days_is_not_used`
+`verified-by: bravebot_cli::window_lookup::a_listing_with_no_window_leaves_the_kept_entry_as_it_was`
+`verified-by: bravebot_cli::window_lookup::a_budget_set_by_hand_outranks_a_fresher_kept_window`
+`verified-by: bravebot_cli::window_lookup::an_incognito_session_reads_a_window_an_earlier_session_kept`
+`verified-by: bravebot_cli::window_lookup::an_incognito_session_writes_no_kept_window`
 
 <a id="BACKEND-65"></a>
 ### BACKEND-65: a Vertex AI project with no key is signed in by a Google sign-in held by bravebot, or by the Google Cloud CLI
@@ -5682,7 +5972,7 @@ what `decode` in `crates/agent/src/gcloud.rs` checks, and that one bit chooses b
 login, and a fixed failure sentence. The bytes are cleared, never shown, never sent to a model and never
 used to choose anything else, and the exit status is the other input. This is a branch on bytes a program
 wrote, in `bravebot-agent`, that [reviewing-for-the-rule.md](../development/reviewing-for-the-rule.md) does
-not list among its eleven exceptions, and it has the shape of the check [BACKEND-65](#BACKEND-65) already
+not list among its twelve exceptions, and it has the shape of the check [BACKEND-65](#BACKEND-65) already
 makes on the same output before a request.
 
 `verified-by: bravebot_cli::auth::the_google_way_is_listed_by_number_and_word_and_names_gemini_and_the_cli`
@@ -5869,6 +6159,16 @@ Ollama's own protocol, whatever its id: a turn is `POST {baseURL}/chat`, the lis
 `{baseURL}/tags`, no credential is needed and none of another protocol's headers is sent. An entry
 without one of those SDKs, the bare `ollama` entry at `/v1` among them, keeps the protocol it had.
 
+A model the block lists whose own `npm` names one of those SDKs is reached there too, at the same
+route, where its entry states a `baseURL` of its own: a known id's or a Cloudflare one's own
+compiled or generated address does not speak this protocol, so a model there naming one of those
+SDKs with no endpoint of its own keeps the entry's protocol instead, under the same
+stated-endpoint rule [BACKEND-17](#BACKEND-17) states for naming `@ai-sdk/openai` on a model. One
+under an entry already in Ollama's own protocol that names another SDK moves off it the same way,
+under the rule a model's own `npm` moves it in or out of Messages by
+([BACKEND-57](#BACKEND-57)). `google-vertex` is excepted outright whatever a model there names, as
+it is from every other protocol ([BACKEND-58](#BACKEND-58)).
+
 The request carries the conversation as `messages`, the system prompt first; images as bare base64
 on the message; a call as `tool_calls` with its arguments as an object; and each result as a message
 of its own under the role `tool`, naming the function it answers. A result whose call was not sent
@@ -5913,6 +6213,8 @@ short rather than refused.
 `verified-by: bravebot_aichat::ollama_chat::protocol::the_last_line_states_the_cost_and_whether_the_ceiling_stopped_it`
 `verified-by: bravebot_aichat::ollama_chat::protocol::a_call_in_a_reply_is_given_an_id_and_its_arguments_as_a_string`
 `verified-by: bravebot_aichat::ollama_chat::protocol::an_error_line_is_a_failure_and_not_a_reply`
+`verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
+`verified-by: bravebot_config::provider::a_models_own_npm_moving_it_to_a_protocol_the_ids_compiled_address_does_not_speak_keeps_the_entrys_protocol`
 
 <a id="BACKEND-71"></a>
 ### BACKEND-71: the desktop window keeps which models each service shows in its picker, and in what order
@@ -6311,13 +6613,17 @@ cancel kills it rather than asking it to stop.
   suggests, and a miss looks identical to a service that reports nothing: the reply carries a zero
   read either way.
   Neither figure says when the last request was, so nothing can distinguish a prefix that expired
-  from one that was never established. A request does not record the time since the previous one,
-  and nothing a request does depends on it. A request's own cache read and write figures are in the
-  `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)).
+  from one that was never established. A request records the time since the previous request of
+  its turn, a delegate's included, and nothing a request does depends on it. The first request of a
+  turn has none, so the gap between two turns is not recorded. A failed request, and a request with
+  no clock reading, records no value and does not move the latest request end. A request's own cache read and write
+  figures and that time are in the `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)).
 
   The tools entry can miss inside its lifetime for a reason that is not found. The usage event
-  holds each request's own read and write, so the request that missed is found, and no field
-  records the time since the previous request.
+  holds each request's own read and write and the time since the previous request, so the request
+  that missed is found. That time is the gap between two requests, not the age of the entry that
+  missed, so it does not say whether the entry had expired. The reason for the miss is still not
+  found.
 
 - **The aichat endpoint Brave runs reports nothing about a cache, so BACKEND-31 measures nothing
   there.** That server does not answer `include_usage` with an OpenAI `usage` block at all: it sends

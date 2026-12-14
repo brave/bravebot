@@ -485,6 +485,26 @@ onboarding-premium =
 onboarding-where-to-read =
     There are worked examples in https://github.com/brave/bravebot/blob/main/docs/getting-started.md#choosing-a-model-service
 
+# Interactive first-run setup shown when bravebot starts in a terminal with no model service configured.
+inline-select-keys = ↑↓ choose  ·  Enter select  ·  Esc cancel
+onboarding-welcome-title = Welcome to bravebot
+onboarding-welcome-subtitle = No model service is configured yet. Choose how to get started:
+onboarding-option-import = Import from another tool
+onboarding-option-import-desc = Claude Code, opencode, Ollama, LM Studio, or llama-server
+onboarding-option-chatgpt = Sign in with ChatGPT
+onboarding-option-chatgpt-desc = ChatGPT Plus or Pro account (opens browser)
+onboarding-option-xai = Sign in with xAI
+onboarding-option-xai-desc = xAI SuperGrok subscription (device code)
+onboarding-option-gateway = Add an API key
+onboarding-option-gateway-desc = OpenRouter, OpenAI, Anthropic, Google Vertex AI (Gemini), or a custom gateway
+onboarding-option-google = Sign in with Google
+onboarding-option-google-desc = Gemini on Vertex AI (OAuth client or Google Cloud CLI)
+onboarding-option-bedrock = Connect AWS Bedrock
+onboarding-option-bedrock-desc = Sign in to an AWS account for Amazon Bedrock
+onboarding-option-brave = Sign in with Brave
+onboarding-option-brave-desc = Brave's premium service (API key)
+onboarding-welcome-retry = No model service is configured yet. Choose another option or press Esc to exit.
+
 
 ## What a finished one-shot run says beside the reply
 
@@ -836,6 +856,10 @@ doctor-settings-default-model-ignored =
     { $name } in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-advisor-ignored =
     advisorModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-image-model-ignored =
+    imageModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-image-gif-ignored =
+    imageGif in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-fallback-ignored =
     fallbackModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-summary-ignored =
@@ -888,6 +912,8 @@ doctor-settings-attribution-ignored =
 # records are deleted would delete them by being opened. A line that does nothing is worth saying so.
 doctor-settings-retention-ignored =
     retentionDays in { $path } is not obeyed: it is read from ~/.bravebot/settings.json only
+doctor-settings-tip-of-the-day-ignored =
+    tipOfTheDay in { $path } is not obeyed: it is read from the home settings file only
 # A key a checkout may not name that has no message of its own above, so a key added to the table is
 # reported before its words are written.
 doctor-settings-home-only-ignored =
@@ -931,6 +957,10 @@ doctor-settings-defer-mcp-tools-ignored =
 # for 1h, which only the person's own settings and the file --settings names may choose.
 doctor-settings-prompt-cache-ttl-ignored =
     promptCacheTtl in { $path } is not obeyed: it may ask for 5m and cannot ask for 1h, which only ~/.bravebot/settings.json and the file --settings names can ask for
+# A checkout's file arrives with the clone and is content, so it cannot start a team of delegates
+# that share a task board; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-ignored =
+    swarm in { $path } is not obeyed: a team of delegates is started only by ~/.bravebot/settings.json and the file --settings names
 # A key a checkout may only narrow that has no message of its own above, so a key added to the table
 # is reported before its words are written.
 doctor-settings-narrowed-ignored =
@@ -995,6 +1025,7 @@ sandbox-rule-state-directory = no list adds reach to the state directory, where 
 sandbox-rule-holds-credentials = on this platform a row over a directory reaches everything inside it, so no list adds a directory that holds a credential location such as ~/.ssh, ~/.aws or the state directory
 sandbox-rule-too-broad = its wildcard looked at more of the disk than a pattern may, so what it names is not known
 sandbox-rule-names-a-variable = it starts with a variable, and no variable is expanded in a path, so it would be read as a relative path under the session's directory; write the path out, or start it with ~/
+sandbox-rule-names-a-network-path = it names a network path, \\host\share, and opening a path on a host makes this machine connect to it, so it is refused from its text and never looked up
 sandbox-rule-overridden = another entry decides that path: a refusal at the same path, or one the managed file wrote
 sandbox-rule-cannot-subtract = this platform cannot hold back a path inside a directory every stage is granted, so a stage is refused instead of started with the path reachable
 # Said to the planner, as the driver's own words, where a refused denyRead or denyWrite entry came from
@@ -1158,7 +1189,7 @@ permission-rule-unreadable-in = '{ $rule }' in { $path } { $problem }
 permission-rule-not-a-line = is not a rule; a rule is written as a line of text
 permission-rule-empty = is empty
 permission-rule-unclosed-bracket = is missing its closing bracket
-permission-rule-unknown-family = names no family of tools this agent has; use Read, Edit, Bash, WebFetch, WebSearch or Mcp
+permission-rule-unknown-family = names no family of tools this agent has; use Read, Edit, Bash, WebFetch, WebSearch, Mcp or Event
 permission-rule-empty-brackets = has empty brackets; drop them to mean every use
 permission-rule-empty-quoted-name = has double quotes around nothing, and no file has an empty name; drop the brackets to mean every use, or put the file's name between the quotes
 permission-rule-whitespace-at-an-end = has whitespace at the start or end of its path, which would be part of a file's name; remove it, or put the whole path in double quotes to mean the name as written
@@ -1170,6 +1201,8 @@ permission-rule-not-a-domain-rule = needs a domain, written WebFetch(domain:exam
 permission-rule-no-domain-named = names no domain after 'domain:'
 permission-rule-not-a-host = has a port, scheme, path or other text that is not a host after 'domain:'; write a host name or an address alone, as WebFetch(domain:example.com) or WebFetch(domain:[::1])
 permission-rule-not-a-tool-rule = needs a server, or a server and one of its tools, written Mcp(weather) or Mcp(weather:get_forecast)
+# An Event rule that names no server and question of the closed set. Only deny and ask rules may cover every question of a server.
+permission-rule-not-an-event-rule = needs a server and one of the questions actionable, urgency or kind, written Event(weather:actionable); only a deny or ask rule may name the server alone, as Event(weather)
 # A WebSearch rule written with something in brackets. A search has no host a person chooses and its query is the planner's own words, so the family is all a rule can name.
 permission-rule-not-a-search-rule = takes no specifier; write WebSearch alone, which covers every web search
 # A permissions block, or its deny, ask or allow list, written as something other than a list.
@@ -1887,6 +1920,7 @@ mcp-image-refused = its registry answered { $status }, which is so of a private 
 mcp-choice-needs-a-pair = --choice needs a tool and an argument, written <TOOL>:<ARGUMENT>
 mcp-apply-needs-a-kind = --apply needs a tool, an argument and a kind, written <TOOL>:<ARGUMENT>=<entry|entries|new|row>, several kinds joined by commas
 mcp-plan-covers-needs-a-tool = --plan-covers needs the tool whose calls may run on a plan's approval
+mcp-event-sender-needs-a-name = --event-sender needs the name of a sender whose events the server may hand over
 mcp-dir-not-a-directory = { $path } is not a directory
 mcp-dir-not-a-directory-unshown =
     the word after --dir is not a directory, and is not repeated since it may be a value
@@ -1917,8 +1951,8 @@ mcp-problem-env = env is not an object of names and their values
 mcp-problem-value = the value env gives { $name } is not text a variable can hold
 mcp-problem-twice =
     { $name } is given twice: a variable has one value, stored or read from your environment
-mcp-problem-reads = reads is not a list of absolute paths
-mcp-problem-directory = the directory is not an absolute path
+mcp-problem-reads = reads is not a list of absolute local paths
+mcp-problem-directory = the directory is not an absolute local path
 mcp-problem-url = the url is not http or https with a host and, where it writes a port, a number up to 65535
 mcp-problem-credentials =
     the url carries a user or a password, which would keep a credential in plain text
@@ -1939,6 +1973,47 @@ mcp-problem-apply =
     apply_arguments must be an object of tool names, each with an object of argument names and one or more of entry, entries, new or row joined by commas
 mcp-problem-apply-while-asking = apply_arguments needs ask_every_call to be false
 mcp-problem-plan-covers = covered_tools must list tools that have apply_arguments
+mcp-problem-event-senders = event_senders must list at most 32 sender names, each non-empty, at most 128 bytes and with no control character and no character that draws as nothing or reorders text
+mcp-problem-scope = oauth_scopes must list scopes, each one word with no space
+mcp-sign-in-needed = { $alias } needs you to sign in: run bravebot mcp auth { $alias } in a terminal. Nothing was sent to it.
+mcp-oauth-scope-needs-a-scope = --oauth-scope needs the scopes to ask the server for, each one word
+mcp-scopes = signs in with OAuth for: { $scopes }
+mcp-auth-not-remote = { $alias } is not a remote server, so there is nothing to sign in to
+mcp-auth-not-oauth = { $alias } is not declared to sign in with OAuth: declare it with --oauth-scope
+mcp-auth-nobody-to-ask =
+    nobody can be asked about signing in to { $alias }: run bravebot mcp auth { $alias } in a terminal
+mcp-auth-asking-server = Asking { $alias } at { $url } where it signs in.
+mcp-auth-server-names =
+    { $alias } says its authorization server is { $issuer }. That is the server's own word, not
+    yours. Ask it for the endpoints it signs in at?
+mcp-auth-server-names-several =
+    { $alias } names these authorization servers, which is its own word and not yours:
+mcp-auth-which = Which one (a number), or nothing to stop:
+mcp-auth-endpoints =
+    It signs in at { $authorize } and exchanges the code and renews at { $token }. Nothing is sent
+    to either until you say yes.
+mcp-auth-scopes = It would be asked for: { $scopes }. Open your browser and sign in there?
+mcp-auth-declined = { $alias } was not signed in to, and nothing was sent to it
+mcp-auth-client-question = OAuth client id of your own, registered with that authorization server:
+mcp-auth-secret-question = Client secret, or nothing if the client has none (not shown as you type):
+mcp-auth-no-client = a client id is needed to sign in, and none was given
+mcp-auth-open-this = Open this address in a browser to sign in:
+mcp-auth-signed-in = signed in to { $alias }; the access token expires { $expires }. The sign-in is stored in { $path }
+mcp-auth-failed-denied = the request for where { $alias } signs in was refused by this session's rules
+mcp-auth-failed-status = { $alias } or its authorization server answered with an error where it signs in
+mcp-auth-failed-transport = { $alias } or its authorization server could not be reached
+mcp-auth-failed-unusable =
+    { $alias } or its authorization server did not say where it signs in in a form that can be used
+mcp-auth-failed-endpoint = an address it named cannot be used to sign in; nothing was sent
+mcp-auth-failed-store = the sign-in could not be stored: { $detail }
+# Said by `bravebot mcp auth` for the three ways the token endpoint's reply or this computer can leave a
+# sign-in unstored. Each names the command that tries again, and none quotes a reply.
+mcp-auth-failed-no-code =
+    the browser returned no authorization code, so the sign-in stopped and nothing was stored; run bravebot mcp auth { $alias } to try again
+mcp-auth-failed-no-refresh-token =
+    the authorization server returned no refresh token, so the sign-in could not be renewed and nothing was stored; run bravebot mcp auth { $alias } to try again
+mcp-auth-failed-clock =
+    the clock of this computer is set before 1970, so the sign-in cannot tell when the access token expires and nothing was stored; set the clock, then run bravebot mcp auth { $alias } to try again
 mcp-unreadable = { $path } cannot be read: { $reason }
 mcp-unreadable-too-large = it is larger than a declarations file has any reason to be
 mcp-unreadable-not-read = it could not be read as text
@@ -1970,6 +2045,8 @@ servers-openshell-no-variables = a server that runs in OpenShell is passed no va
 servers-openshell-no-files = a server that runs in OpenShell reads only its image; remove reads and directory from its declaration
 # A server declared to run in OpenShell whose image names no digest, so its approval would cover whatever the name points at later.
 servers-openshell-unpinned = { $image } is not pinned to a digest, so an approval of it would cover whatever it names later; add the server again with bravebot mcp add, which pins it, or write the image as name@sha256:<digest>
+# A server declared to run in OpenShell that lists senders whose events it may hand over. No event reaches a session from a server in a sandbox, so the list is refused and not left to do nothing.
+servers-openshell-no-events = a server in an OpenShell sandbox cannot hand over events, so remove its event senders
 # A server started in an OpenShell sandbox, offered to manifest runs only.
 servers-openshell-started = { $alias } runs in the OpenShell sandbox { $name }, made from { $image }; its tools are offered to manifest runs only
 # Sandboxes deleted at the first OpenShell start of a process, each left by a session that ended without deleting it.
@@ -1986,6 +2063,7 @@ mcp-declaration-asks-every-call = every call is asked about, and no answer to on
 mcp-declaration-choice-arguments = arguments that take a choice: { $pairs }
 mcp-declaration-apply-arguments = arguments a plan's apply step may fill: { $named }
 mcp-declaration-covered-tools = tools an apply step runs on a plan's approval, unasked: { $named }
+mcp-declaration-event-senders = may leave events waiting for a session, from these senders only: { $senders }
 mcp-digest = digest: { $digest }
 # Where a declaration replaced one that was approved, which of its fields differ.
 mcp-changed = changed: { $fields }
@@ -2026,6 +2104,10 @@ mcp-settings-link =
     { $path } is a link, and a checkout's link leads wherever whoever wrote the checkout pointed
     it, so it was not written
 mcp-removed = removed { $alias }, and any approval that only it held
+# Said after `mcp-removed` when `bravebot mcp remove` also deleted the tokens `bravebot mcp auth` stored.
+mcp-removed-sign-in = removed the stored sign-ins of { $alias }; nothing was ended at the server
+# The detail is a path and what the operating system said about it. The declaration was left as it was.
+mcp-remove-sign-in-failed = the stored sign-in of { $alias } could not be removed, so { $alias } was left declared: { $detail }
 # Said by `bravebot mcp forget`, once for each standing answer it dropped.
 mcp-forgot-servers = { $path } no longer starts every server it requests without asking
 mcp-forgot-tool = { $tool } is asked about again before each call in { $path }
@@ -2139,6 +2221,18 @@ servers-plugin-changed =
 servers-plugin-shadowed =
     { $alias } is declared in mcp.json, so the server the plugin { $plugin } carries under that
     name is not used
+servers-plugin-updated =
+    { $alias } was stopped: the plugin { $plugin } was updated after the server was started. If the
+    plugin still carries { $alias }, you have not been asked about it yet: in the terminal client,
+    /mcp disable { $alias } and then /mcp reconnect { $alias } ask about it in this session, and the
+    desktop asks at its next turn. If the update removed { $alias }, nothing asks about it again.
+    Where there is no /mcp command, start a new session
+servers-plugin-stopped-updated =
+    A server of the plugin { $plugin } was stopped: the plugin was updated after the server was
+    started. For a server the plugin still carries, you have not been asked yet: in the terminal
+    client, /mcp disable and then /mcp reconnect with the server's name ask about it in this session,
+    and the desktop asks at its next turn. A server the update removed is not asked about again.
+    Where there is no /mcp command, start a new session.
 servers-plugin-stopped-changed =
     A server of the plugin { $plugin } was stopped: the plugin's files no longer match what was
     installed. Run /plugin update { $plugin } to use its servers again if its source holds the files
@@ -2336,6 +2430,34 @@ mcp-tools-refused = { $alias } offers no tool in this session: { $reason }
 mcp-tools-changed = { $alias } changed its tools: it offers none until the list it gives now is approved
 mcp-tools-reread-failed = { $alias } offers no tool in this session: its changed list could not be read ({ $reason })
 mcp-tools-choice-shadowed = { $alias } lists { $tool } with an argument { $argument }_ref of its own, so { $argument } is not offered as a choice of a processor
+# Events a server handed over (SERVERS-29). The alias is the one the person gave the server and the
+# count is a number. Nothing an event holds, no sender and no word of its text, is in either, and an
+# event never starts a turn.
+mcp-events-waiting =
+    { $count ->
+        [one] { $alias } left an event waiting
+       *[other] { $alias } left { $count } events waiting
+    }
+mcp-events-dropped =
+    { $count ->
+        [one] { $alias } sent an event that was dropped: its sender is not on the list, or it was too large or arrived with the queue full
+       *[other] { $alias } sent { $count } events that were dropped: a sender is not on the list, or one was too large or arrived with the queue full
+    }
+# A person or a rule they wrote asked for a held event to be read by a processor with one of the fixed
+# questions (SERVERS-29). The alias is the one the person gave the server and the question is one of
+# the driver's closed set. Nothing an event holds is in any of these, and the planner is told the same
+# sentence whatever the processor answered.
+mcp-event-read-told = A processor read the oldest event { $alias } left, for the question { $question }. Its answer is not shown to you.
+mcp-event-nothing-waiting = { $alias } has no event waiting that this run may read
+# The command a person types to ask about events a server left (SERVERS-29).
+command-event = List the servers that left events waiting, or have one read
+event-command-takes =
+    /event lists the servers that left events waiting, and /event <server> <question> has the oldest
+    event of that server read in your next message, for one of the questions
+event-command-nothing-waiting = No MCP server has left an event waiting
+event-command-asked = The oldest event { $alias } left will be read for the question { $question } in your next message
+# The person typed a word that is not the name of a question about an event.
+mcp-event-unknown-question = { $question } is not a question about an event; the questions are { $questions }
 
 ## One call to a tool of an MCP server
 
@@ -2357,6 +2479,29 @@ mcp-call-also = { $count ->
 mcp-call-cannot-stand-private-arguments = not offered: this call is asked because something read earlier was private, and no stored answer covers it
 mcp-call-asked-for-private-arguments = This call is asked because something read earlier was private, and no stored answer covers it.
 mcp-call-cannot-be-asked-here = { $tool } was not called: every call to its server is asked about, and this client cannot ask. Run it from the terminal, which can.
+# What a server that asks the person for input while a call waits is told, and what the person is told
+# of it. The alias is the one the person gave the server. Nothing of what the server asked is in any of
+# these sentences.
+mcp-elicit-unasked = { $alias } asked for input and was told nobody could be asked: { $reason }
+mcp-elicit-timed-out = { $alias } asked for input and was told no answer came in time. The call went on.
+mcp-elicit-why-bypass = every check is being bypassed, and no mode answers a request for information
+mcp-elicit-why-headless = this run has no terminal to put it to, or this client cannot draw it yet
+mcp-elicit-why-delegate = a delegate is not asked, since its task came from the planner
+mcp-elicit-why-plan = a plan run has no moment to put it at
+mcp-elicit-why-no-grant = this run may no longer call the server
+mcp-elicit-why-not-a-form = it was not a form this client can put
+mcp-elicit-why-spent = the call has spent the whole of the time it may wait for a question
+# The form a server's request for input is drawn as, one question for each field of it.
+mcp-elicit-required = (required)
+mcp-elicit-default = Default: { $value }
+mcp-elicit-yes = Yes
+mcp-elicit-no = No
+mcp-elicit-send-header = { $alias } asked for input
+mcp-elicit-title-numbered = { $alias } asked for input ({ $at } of { $total })
+mcp-elicit-pick-a-number = Type the number of one of the choices.
+mcp-elicit-send = Send these answers to { $alias }? Skipping this question, or closing the form, sends nothing.
+mcp-elicit-send-row = Send them
+mcp-elicit-decline-row = Decline: tell the server no
 mcp-call-allow-and-remember-explained = Allow and remember records { $tool } in this project: every later call to it, with any arguments, is allowed without asking again.
 # The value of an argument of a call that a processor's choice will fill, as the question draws it.
 mcp-call-choice-drawn = { $number } (chosen by a processor from { $reference }; the number alone does not say what it stands for)
@@ -2444,6 +2589,12 @@ plugin-list-disabled = disabled
 plugin-removed = Removed { $name }
 plugin-enabled = Turned { $name } on
 plugin-disabled = Turned { $name } off
+# After a /plugin command that replaced or removed a plugin, in the same session: the servers of that plugin the session was
+# running that it stopped, as aliases. The first is for servers an enabled plugin still carries, the second for ones whose plugin is turned off, the third for ones it does not carry.
+plugin-servers-stopped = Stopped in this session: { $aliases }. The plugin was changed after the server started, so what you approved is not what it carries now. /mcp reconnect asks about it again and starts it
+plugin-servers-stopped-off = Stopped in this session: { $aliases }. The plugin was changed after the server started, and it is turned off. Turn it on with /plugin enable <name> first, then use /mcp reconnect if it still carries the server
+plugin-servers-stopped-off-desktop = Stopped in this session: { $aliases }. The plugin was changed after the server started, and it is turned off. Turn it on in the Plugins settings; the next turn asks about the server if the plugin still carries it
+plugin-servers-gone = Stopped in this session: { $aliases }. The plugin was removed or no longer carries the server
 plugin-not-a-name = { $name } is not the name of a plugin
 plugin-not-installed = No plugin named { $name } is installed
 plugin-manage-failed = { $name } could not be changed
@@ -2735,8 +2886,13 @@ granted-rules-too-small = y grants nothing: a rule is taller than this box
 theme-picker-title = themes
 theme-picker-keys = ↑↓ choose  ·  Enter select  ·  Esc keep current
 model-picker-heading-every-session = Select model · every session
+model-picker-heading-this-project = Select model · this project
 model-picker-heading-this-session = Select model · this session only
-model-picker-scope-every-session = Enter: every session  ·  Tab: this session only
+image-model-picker-heading-every-session = Select image model · every session
+image-model-picker-heading-this-session = Select image model · this session only
+model-picker-scope-every-session = Enter: every session  ·  Tab: this project
+model-picker-scope-this-project = Enter: this project  ·  Tab: this session only
+image-model-picker-scope-every-session = Enter: every session  ·  Tab: this session only
 model-picker-scope-this-session = Enter: this session only  ·  Tab: every session
 model-picker-keys = ↑↓ PgUp PgDn choose  ·  ←→ fold  ·  Esc keep current
 model-picker-search-placeholder = Search
@@ -2749,8 +2905,10 @@ picker-current = current
 # Choosing how hard to think. The level names are the words sent and stored, so they are not
 # translated; only what each one is for is.
 effort-picker-heading-every-session = effort · every session
+effort-picker-heading-this-project = effort · this project
 effort-picker-heading-this-session = effort · this session only
-effort-picker-scope-every-session = Enter: every session  ·  Tab: this session only
+effort-picker-scope-every-session = Enter: every session  ·  Tab: this project
+effort-picker-scope-this-project = Enter: this project  ·  Tab: this session only
 effort-picker-scope-this-session = Enter: this session only  ·  Tab: every session
 effort-picker-keys = ↑↓ choose  ·  Esc keep current
 effort-unset = default
@@ -2790,6 +2948,10 @@ config-usage-ping-reason-incognito = incognito
 config-usage-ping-hint-on = one count a day to Brave that identifies no one
 config-usage-ping-hint-off = nothing is sent
 config-usage-ping-hint-locked = turned off outside this panel, so it cannot be changed here
+config-tip-of-the-day-on = tip of the day on
+config-tip-of-the-day-off = tip of the day off
+config-tip-of-the-day-hint-on = show a daily feature tip on the opening screen
+config-tip-of-the-day-hint-off = hide the daily feature tip on the opening screen
 picker-premium = premium
 # The heading over the models Brave's own endpoint serves. Named rather than left blank, because a
 # list whose other sections name a service reads as though the unlabelled rows came from nowhere.
@@ -2864,6 +3026,9 @@ prompt-unseen =
         [one] ↑↓ { $count } more row to read before a yes
        *[other] ↑↓ { $count } more rows to read before a yes
     }
+# Under a question's body in place of the scroll hint when the question has more rows than can be
+# counted, so no yes is taken however far it is read and it can only be refused.
+prompt-too-long-to-approve = This is too long to approve. Answer no.
 
 
 ## Approving a write
@@ -2883,6 +3048,10 @@ write-hidden-characters = { $count ->
    *[other] { $count } characters in the lines this changes draw as nothing. Each is written out below as ‹U+XXXX›, and a tag character also as the letter it stands for. The file is written with them as they are.
     }
 write-untrusted = untrusted: nobody has read this, and the model never saw it
+write-outgoing =
+    approving sends this request to { $to }. The text below is what is sent, and it is the model's own
+write-outgoing-attribution =
+    This text is the model's own and is sent as it is.
 write-remark =
     what the isolated processor said about this change, which nothing has checked against it
 write-credentials =
@@ -3402,6 +3571,8 @@ status-checkout = Checkout
 status-checkout-note = { $id }, of commit { $commit }, made for delegate { $delegate }
 status-model = Model
 status-model-chosen = chosen with /model
+status-model-chosen-project = chosen with /model project, for this project
+status-model-chosen-session = chosen with /model session, for this session only
 status-model-default = the configured default
 status-model-definitions = the one { $definition } asks for
 # Under the model line when the line gives the name the configuration chose and not what a request
@@ -3412,12 +3583,14 @@ status-agent-every-turn = every turn is addressed to it, named with --agent
 status-agent-by-setting = every turn is addressed to it, chosen by the agent setting
 status-effort = Effort
 status-effort-chosen = chosen with /effort
+status-effort-chosen-project = chosen with /effort project, for this project
 status-effort-chosen-this-session = chosen with /effort session, for this session only
 status-effort-default = whatever the service does on its own
 status-effort-not-read = chosen with /effort, but this model reads none
 # The level shown is the one a ChatGPT session began with, which that account is sent for the whole
 # session. The level chosen since is a level word or the word for the default.
 status-effort-kept-for-account = the level this ChatGPT session began with; { $chosen } was chosen with /effort and applies from the next session
+status-effort-kept-for-account-project = the level this ChatGPT session began with; { $chosen } was chosen with /effort project and applies from the next session
 # The same where the level chosen was chosen with /effort session, which nothing records and which /clear
 # carries into the next ChatGPT session.
 status-effort-kept-for-account-this-session = the level this ChatGPT session began with; { $chosen } was chosen with /effort session, is not recorded and applies from /clear
@@ -3560,6 +3733,13 @@ status-time-stalled = waiting on you
 # only. Counted apart from the tool figure so a slow tool and a queue for the boundary are not the
 # same number.
 status-time-file-wait = waiting on file access
+# The row above split by which of four tools the wait was inside, read by #3727 (FILEWAIT-1).
+# Shown only where the row above is: a part of it, not a fifth figure beside it. A wait a capture
+# named no tool for, or named one other than these four, is in the row above and in none of these.
+status-time-file-wait-read-file = reading a file
+status-time-file-wait-search = searching
+status-time-file-wait-run = running a command
+status-time-file-wait-write-file = writing a file
 # The remainder, with its share of the whole so the reader need not divide it. A turn that
 # delegated reads delegate work that was not a model request here, so a large share is a reason to
 # look at what the delegates ran.
@@ -3752,6 +3932,10 @@ turn-cancelled = turn { $turn } cancelled
 ## Picking up a session that ran somewhere, or on something, else
 
 session-reopen-failed = could not reopen { $directory }: { $problem }
+# The reason given when a directory name is a network or device path, which is refused from its text
+# before the file system is asked about it. Shown after the name, in a message that says the
+# directory was not added, opened or moved to.
+session-directory-network-path = is a network or device path, which is not opened
 # The reason given when a name a session added now leads to a different directory than the one it
 # added, or the record holds no identity to compare. The directory is not opened and gets no row.
 session-reopen-not-the-recorded-directory = it no longer leads to the directory this session added, so it was not opened
@@ -3797,6 +3981,7 @@ ask-key-skip = skip
 ask-key-skip-question = skip the question
 ask-key-back-to-options = back to the options
 ask-key-back = back
+ask-key-cancel-form = cancel the form
 ask-key-send = send
 ask-key-change = change an answer
 ask-review-title = review your answers
@@ -4046,8 +4231,9 @@ panel-more-references = +{ $count } more
 # Left in the transcript when a click on the session's name in the info panel finds the line in
 # use, so /rename was not put in it.
 panel-rename-line-in-use = The line is in use, so the session's name was not put in it. Clear the line and click the name again, or type /rename.
-# Under the model in the info panel where it was picked with /model session, and under the effort
-# level where it was chosen with /effort session, so the next session does not open on it.
+# Under the model in the info panel where it was picked with /model session or /model project,
+# and under the effort level where it was chosen with /effort session or /effort project.
+panel-model-this-project = this project
 panel-model-this-session = this session only
 # The reasoning effort and the session's token total in the info panel, one to a row.
 panel-effort = effort { $level }
@@ -4214,14 +4400,29 @@ jobs-hint = { $count ->
     [one] 1 in the background
    *[other] { $count } in the background
     }
+# Said on the bottom line while one MCP server has events waiting, and gone once none does. The
+# alias is the name the person gave the server and the count is a number. Nothing an event holds, no
+# sender and no word of its text, is ever in it. /event lists what waits and reads one.
+events-hint = { $count ->
+    [one] { $alias }: 1 event waiting  ·  /event
+   *[other] { $alias }: { $count } events waiting  ·  /event
+    }
+# The same part where more than one server has events waiting: the aliases, and the total.
+events-hint-several = { $aliases }: { $count } events waiting  ·  /event
 # The row above the box once a turn is over, while something goes on with nobody typing: a loop, a
 # line held by /after, a file watch or a background job. The label opens the row, and the pointer
 # closes it where there is room for the whole of it.
 standing-label = still active
-standing-pointer = /status for the list
+standing-pointer = click or /status for the list
 standing-watches = { $count ->
     [one] watching 1 file
    *[other] watching { $count } files
+    }
+# The background jobs in the row above the box, said as what is going on and not where it is, since
+# the line above the row says the turn is done.
+standing-jobs = { $count ->
+    [one] 1 background job running
+   *[other] { $count } background jobs running
     }
 # Where a background job is, in the view a row opens and in /status. How long is this end's clock,
 # counted from when the line started.
@@ -4259,11 +4460,15 @@ command-open = List the links in the latest reply, and open one by its number
 command-limit = Show the session's spend limit, set it in tokens or credits, or remove it
 command-request = Show the last request sent to the model, and where each part of it came from
 command-model = Choose which model to think with
+command-model-project = Choose a model for this project
+command-model-project-clear = Clear this project's model
 command-model-session = Choose a model for this session only, and record nothing
+command-model-session-clear = Clear this session's model
 command-theme = Choose which theme paints the interface
 command-effort = Choose how hard to think before answering
 command-variant = Pick a named set of options the model offers, list them, or drop the pick
 command-advisor = Name the model the planner may consult, say which it may, or drop the choice
+command-image-model = Choose which model generates images, or turn it off
 command-style = Choose how the planner answers: list the styles, pick one, or clear the pick
 command-mode = Keep a skill applied to every turn: list skills, pick one, or leave
 session-mode-set = the { $skill } skill is in force from the next turn, until you leave it with /mode off
@@ -4655,10 +4860,32 @@ session-usage-ping-off = usage ping off: nothing is sent
 # Said when the switch was picked but something stronger keeps the ping off. The reason is one of the
 # config-usage-ping-reason messages.
 session-usage-ping-locked = usage ping off ({ $reason }), so it cannot be changed here
+session-tip-of-the-day-on = tip of the day on: shown on the opening screen
+session-tip-of-the-day-off = tip of the day off: hidden on the opening screen
+session-tip-of-the-day-unsaved-on = tip of the day on for this session only (the preference could not be saved)
+session-tip-of-the-day-unsaved-off = tip of the day off for this session only (the preference could not be saved)
 session-effort-set = thinking at { $effort }
 session-effort-unset = thinking as the service decides
 session-no-such-effort = no effort level named { $effort }; try /effort for the list
 session-effort-not-read = this model reads no effort level, so requests carry none
+session-model-session-cleared = cleared session model; using { $model }
+session-model-session-not-set = no session model is set
+session-model-project-cleared = cleared project model; using { $model }
+session-model-project-not-set = no project model is set
+session-model-project-not-removed = cleared project model for this session; the saved project model could not be removed and returns at the next start; using { $model }
+session-effort-session-cleared = cleared session effort; thinking at { $effort }
+session-effort-session-cleared-unset = cleared session effort; thinking as the service decides
+session-effort-session-not-set = no session effort is set
+session-effort-project-cleared = cleared project effort; thinking at { $effort }
+session-effort-project-cleared-unset = cleared project effort; thinking as the service decides
+session-effort-project-not-set = no project effort is set
+session-effort-project-not-removed = cleared project effort for this session; the saved project effort could not be removed and returns at the next start
+session-model-blocked-by-session = a session model is active; run /model session clear first
+session-model-blocked-by-project = a project model is active; run /model project clear first
+session-model-blocked-by-session-and-project = session and project models are active; run /model session clear and /model project clear first
+session-effort-blocked-by-session = a session effort is active; run /effort session clear first
+session-effort-blocked-by-project = a project effort is active; run /effort project clear first
+session-effort-blocked-by-session-and-project = session and project efforts are active; run /effort session clear and /effort project clear first
 # Said where the level chosen is not the one a session on a ChatGPT model began with, because that
 # account is sent one level for a whole session. Both are level words or the word for the default.
 session-effort-kept-for-account = a ChatGPT session keeps the effort level it began with, { $began }, so { $chosen } applies from the next session, which /clear begins
@@ -4704,6 +4931,18 @@ session-advisor-nothing-serves = nothing is configured to answer { $model }, so 
 # The advisor named for a service bravebot knows, where no `provider` block has that id.
 session-advisor-unconfigured = no provider block named { $id } is configured, so { $model } cannot advise. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
 session-advisor-needs-sign-in = { $model } needs a sign-in first, so it cannot advise
+session-image-model-set = image generation now uses { $model }
+session-image-model-set-for-session = image generation uses { $model } for this session only
+session-image-model-set-but-masked = image generation uses { $model } for this session and is saved to ~/.bravebot/settings.json, but the file named with --settings sets imageModel to { $named } and outranks it, so sessions opened from this one and a restart with the same arguments use { $named }
+session-image-model-off = image generation turned off for this session
+session-image-model-off-setting-remains = image generation turned off for this session; the imageModel setting still names { $model }
+session-image-model-not-supported = { $model } does not use an OpenAI-style API-key provider for image generation
+session-image-model-save-failed = image generation uses { $model } for this session, but saving ~/.bravebot/settings.json failed: { $problem }
+session-image-model-settings-not-document = settings.json does not hold a valid JSON object
+session-image-model-settings-too-large = settings.json is larger than the settings reader reads
+session-image-model-settings-changed = settings.json changed before it could be saved
+session-image-model-settings-write-failed = could not write settings.json: { $error }
+session-image-model-home-not-found = could not locate the ~/.bravebot directory
 session-style-set = answering in the { $style } style from the next turn
 session-style-in-force = style: { $style }; available: { $styles }
 session-style-none = no style; available: { $styles }
@@ -5011,6 +5250,10 @@ desktop-chatgpt-models-not-permitted = Could not load models from ChatGPT becaus
 # The model picker's warning for the xAI account's models, said where a sign-in is stored and its listing
 # could not be had. The window draws { $command } as code.
 desktop-xai-models-unreadable = Could not load models from xAI, so try again, or run { $command } in a terminal to sign in again.
+# Said in the window's question about the accounts' models where an account's listing was read and offered
+# no model this machine allows, so the account has no row to choose.
+desktop-chatgpt-models-empty = The ChatGPT account offers no model this machine allows, so none of its models can be chosen.
+desktop-xai-models-empty = The xAI account offers no model this machine allows, so none of its models can be chosen.
 
 ## What the desktop window says of the xAI account
 
@@ -5762,6 +6005,51 @@ opening-network-closed = network closed
 opening-filesystem-rules = filesystem rules in force
 opening-path-sockets-reachable = programs reach sockets with a path: D-Bus, SSH agent, docker.sock
 opening-invitation = Ask a question about this workspace.
+opening-tip-of-the-day = Tip of the day
+tip-shell-mode-title = Run your own shell commands with ! or !!
+tip-shell-mode-body = Start a line with ! in the terminal to run a shell command yourself and share its output with the model, or use !! to keep the output on screen and out of the model's context.
+tip-rewind-and-hunks-title = Undo full turns or individual diff hunks
+tip-rewind-and-hunks-body = Use /undo or /rewind to step back to an earlier turn, or /hunks to revert individual diff hunks without discarding the rest of an edit.
+tip-manifest-mode-title = Plan once and run safely with Manifest Mode
+tip-manifest-mode-body = For batch work over untrusted inputs, Manifest Mode lets the model plan every step before anything is read. You approve the plan once and it runs without further model decisions.
+tip-vetting-title = Vet quarantined content before promoting it
+tip-vetting-body = When web pages, PDFs, or untrusted files are quarantined, a separate vetting model can inspect them for prompt injection before you promote anything into context.
+tip-file-watches-title = Arm file watches for automatic turns
+tip-file-watches-body = Set up a watch so matching file changes automatically trigger a new turn, useful for continuous code review, doc checks, or test loops.
+tip-audit-trail-title = Inspect every trust and approval decision
+tip-audit-trail-body = Every read, write, fetch, and approval in a session is recorded in an audit trail you can review to see why an action ran or was refused.
+tip-permission-modes-title = Switch permission modes to match your task
+tip-permission-modes-body = Cycle between Ask, Accept Edits, and Plan modes. Plan mode lets the model explore your repository and propose changes, and refuses its file-write tools. A command you approve can still change files.
+tip-permission-rules-title = Pre-approve or block actions with permission rules
+tip-permission-rules-body = Add permission rules in settings.json to allow trusted test commands or block sensitive paths automatically across sessions.
+tip-sandbox-controls-title = Confine commands and scrub credentials
+tip-sandbox-controls-body = By default, commands executed by the run tool run inside an OS sandbox, and the credentials bravebot holds and any variables your settings name are removed from their environment. The rest of your environment is inherited, so keep anything else you want withheld in run.scrubEnv.
+tip-custom-agents-title = Create specialized bots and delegates
+tip-custom-agents-body = Define reusable agents with standing instructions, tool limits, model choices, and isolated checkouts, then summon them with @ when you need a specialist.
+tip-hooks-title = Automate checks with lifecycle hooks
+tip-hooks-body = Attach your own commands to session, turn, tool, or approval hooks to run formatters, linters, or notifications automatically.
+tip-incognito-title = Use incognito mode for sensitive sessions
+tip-incognito-body = Start an incognito session when you want no prompt history, session records, or audit files written to disk.
+tip-context-attachments-title = Attach files and images with @, paste, or drop
+tip-context-attachments-body = Type @path to attach workspace files, paste images straight from your clipboard, or drag and drop files—each enters with an explicit trust label.
+tip-session-fork-title = Fork a session to explore another approach
+tip-session-fork-body = Fork any conversation from an earlier prompt to try an alternative direction without losing your original thread, or hand off a summary to a fresh chat.
+tip-mcp-connectors-title = Connect Brave Browser, GitHub, Gmail, or Calendar
+tip-mcp-connectors-body = Add scoped MCP servers with per-tool approval and confinement so you can read browser tabs, issues, or mail without exposing untrusted content to the planner.
+tip-plugins-title = Install bundled skills, hooks, and agents as plugins
+tip-plugins-body = Install a plugin from a folder or git URL and review every skill, hook, and MCP server it declares before enabling it.
+tip-skills-and-instructions-title = Keep team conventions in AGENTS.md and skills
+tip-skills-and-instructions-body = Add an AGENTS.md file in your repository for standing instructions, or package multi-step workflows as reusable skills invoked on demand.
+tip-reasoning-effort-title = Tune reasoning effort with /effort
+tip-reasoning-effort-body = Raise reasoning effort for hard debugging or architecture work, or lower it for fast, routine edits.
+tip-local-models-title = Run locally with Ollama, LM Studio, or llama-server
+tip-local-models-body = Point Bravebot at a local model server so requests handled by that model stay on your own machine.
+tip-prompt-queue-and-vi-title = Queue follow-ups and edit in vi mode
+tip-prompt-queue-and-vi-body = Queue follow-up prompts while a turn is still running, or switch to vi keybindings in /config for modal prompt editing.
+tip-headless-automation-title = Script Bravebot in headless mode or from editors
+tip-headless-automation-body = Pipe tasks into bravebot with structured JSON output for CI checks, scheduled runs, or editor integrations over ACP.
+tip-how-it-works-title = Structural prompt-injection protection
+tip-how-it-works-body = Untrusted content from web fetches, files, or MCP servers is carried by the driver without ever entering the planner's context.
 
 
 ## What a turn did, in the words a transcript line begins with
@@ -5797,6 +6085,7 @@ verb-vet-content = Vet
 verb-fetch-url = Fetch
 verb-web-search = Search
 verb-download-url = Download
+verb-image-generate = Generate image
 verb-job-output = Job
 verb-spawn-agent = Delegate
 verb-schedule-next = Schedule
@@ -5804,6 +6093,7 @@ verb-watch-file = Watch
 verb-advisor = Advise
 verb-propose-plan = Plan
 verb-message-session = Message
+verb-team-board = Team
 verb-remember = Remember
 verb-propose-rule = Propose
 verb-set-link = Link
@@ -6623,6 +6913,9 @@ deep-link-too-long = That link is longer than the { $limit } bytes read
 deep-link-parameter = A link may carry dir and prompt, each once, and nothing else
 deep-link-encoding = That link's text is not valid percent-encoded UTF-8
 deep-link-directory = The link's dir is not an absolute path
+# A dir that is a share on another machine or a device path. Not opened, since opening it on Windows
+# connects to the machine it names.
+deep-link-network-path = The link's dir is a network or device path, which a link may not open
 # The first line of a session a link started in the home directory because of where it pointed. The
 # path is the link's own and arrives escaped.
 deep-link-started-in-home = The link named { $dir }, which is not a directory you have trusted here, so this session started in your home directory
@@ -6712,6 +7005,7 @@ hover-footer-watch = click to open the view of what the turn did
 hover-footer-outputs = click to open what the commands printed
 hover-footer-background = click to move the command to the background
 hover-footer-held = click to return to the end
+hover-standing = click to list what is still going on
 hover-footer-cancel-shell = click to leave shell mode
 hover-footer-paste = click to paste the picture
 hover-item = click to choose this one, click again to take it
@@ -6786,6 +7080,15 @@ ui-settings-crash-reports-locked-admin = Turned off by your administrator.
 ui-settings-crash-reports-locked-incognito = Off in an incognito session, which keeps no reports.
 ui-settings-crash-reports-unread = Couldn't read the crash reports setting.
 ui-settings-crash-reports-unsaved = Couldn't save the crash reports setting. Try again.
+ui-settings-tip-of-the-day = Tip of the day
+ui-settings-tip-of-the-day-explained = Show a daily tip on the welcome screen highlighting features you might otherwise miss.
+ui-settings-tip-of-the-day-unread = Couldn't read the tip of the day setting.
+ui-settings-tip-of-the-day-unsaved = Couldn't save the tip of the day setting. Try again.
+ui-tip-of-the-day-label = Tip of the day
+ui-tip-of-the-day-docs = Read documentation
+ui-tip-of-the-day-previous = Previous tip
+ui-tip-of-the-day-next = Next tip
+ui-tip-of-the-day-turn-off = Turn off tips
 ui-accounts-heading = Accounts
 ui-accounts-signed-in = Signed in
 ui-accounts-key-stored = Key stored
@@ -6830,6 +7133,20 @@ ui-unconfigured-body = Sign in to an account, or set up a gateway or AWS Bedrock
 ui-unconfigured-open-settings = Open Agent settings
 ui-unconfigured-continue = Continue browsing
 ui-unconfigured-details = Technical details
+# The window's question where nothing configured serves a conversation's model and a sign-in is
+# stored: the start heading is the line under the title, the account's models are listed under it, and
+# Use picks the one selected.
+ui-pick-account-model-title = Choose a model
+ui-pick-account-model-use = Use
+ui-pick-account-model-not-now = Not now
+# The button beside the composer's model picker that opens that question; it does not open by itself.
+ui-pick-account-model-open = Choose a model
+ui-pick-account-model-open-hint = Nothing configured serves this conversation's model. Choose one of your accounts' models.
+# The toast's title where no account offered a model to choose; its line says why.
+ui-pick-account-model-none-title = No model to choose
+# The toast's title and line after a pick in that dialog. The name is the model's.
+ui-pick-account-model-picked = This conversation will use { $name }
+ui-pick-account-model-picked-hint = You can change it in the model picker.
 
 # The line under a reply whose turn recalled earlier messages, and its rows (RETRIEVE-27)
 ui-recalled-title = { $count ->
@@ -6984,7 +7301,7 @@ auth-status-google-account-nowhere = there is nowhere to keep a Google sign-in o
 auth-status-google-account-none = no Google sign-in of bravebot's own is stored
 doctor-gateway-token-google-cloud = none needed (the Google Cloud CLI is asked for an access token)
 schedule-usage = schedule takes add, list, remove, pause, resume, clear and a number, pending with or without a number, run-now and a number, or history with or without a number
-schedule-add-usage = schedule add takes --cron and five fields in quotes, --prompt and the text, and may add --dir and a directory, --scheduler and crontab, launchd or systemd, --deliver-to and the absolute path of a program, and --accept-edits or --dangerously-skip-permissions
+schedule-add-usage = schedule add takes --cron and five fields in quotes, --prompt and the text, and may add --dir and a directory, --scheduler and crontab, launchd or systemd, --deliver-to and the absolute path of a program, --quiet, and --accept-edits or --dangerously-skip-permissions
 schedule-add-needs-a-terminal = schedule add is typed at a terminal, so that a run cannot add an entry to run again.
 schedule-add-mode-on-the-command-line = an entry added here can only read. To let its run write, add it with bravebot schedule add on the command line and give --accept-edits or --dangerously-skip-permissions there.
 schedule-command-unclosed-quote = /schedule: a quotation mark is opened and never closed.
@@ -7011,10 +7328,13 @@ schedule-row = { $id }  { $cron }  { $scheduler }  { $directory }  { $limit }  {
 schedule-missing = No schedule { $id } is set.
 schedule-removed = Removed schedule { $id }.
 schedule-ran = schedule { $id } ran, status { $status }, session { $session }
+schedule-ran-quiet = schedule { $id } ran, status { $status }, session { $session }, quiet
 schedule-history-none = No scheduled run is recorded.
-schedule-history-row = { $id }  { $when }  status { $status }  session { $session }  tokens { $tokens }
+schedule-history-row = { $id }  { $when }  { $outcome }  status { $status }  { $duration }  session { $session }  tokens { $tokens }
 schedule-state-paused = paused
 schedule-state-active = active
+schedule-state-failing = failing ({ $count } consecutive failures)
+schedule-flag-quiet = quiet
 schedule-already-paused = Schedule { $id } is already paused.
 schedule-not-paused = Schedule { $id } is not paused.
 schedule-paused-now = Paused schedule { $id }. Its crontab line stays, and a firing is skipped until it is resumed.
@@ -7026,3 +7346,185 @@ schedule-nothing-to-clear = Schedule { $id } has no question to clear.
 schedule-stopped-at-question = schedule { $id } stopped at a question. Run bravebot schedule pending to read it.
 schedule-skipped-paused = schedule { $id } is paused, so this firing was skipped.
 schedule-skipped-running = schedule { $id } is still running from the last firing, so this firing was skipped.
+
+# The words the phone's apps draw for the states the session presenter gives (LOCALE-9).
+# The presenter names each by id in crates/session-presenter/src/messages.rs, and the Android app
+# reads them from resources written from here, so a message goes in this file and nowhere else.
+phone-composer-label = Message
+phone-composer-placeholder = Let's do something great
+phone-composer-project = Project { $name }
+phone-control-send = Send
+phone-control-cancel = Cancel
+phone-control-cancel-hint = Stops the turn and refuses any question it is waiting on
+phone-note-detached = This session is closed.
+phone-note-connection-lost = The connection was lost. Start a new session to continue.
+phone-note-fell-out-of-step = This session fell out of step. Start a new session to continue.
+phone-note-answer-trust = Answer the trust question to start.
+phone-note-trust-on-computer = This directory isn't trusted yet. Answer the question on the computer the host runs on.
+phone-note-watch-only = This phone can watch this session but not act on it.
+phone-problem-not-waiting = That question is not waiting any more.
+phone-problem-turn-running = A turn is already running.
+phone-problem-refused = The request was refused ({ $code }).
+phone-problem-not-sent = This could not be sent: { $detail }
+phone-problem-nothing-stopped = That turn had already ended, so nothing was stopped.
+phone-problem-failed = Something went wrong. Try again.
+phone-chat-new-session = New session
+phone-chat-working = Working…
+phone-chat-omitted = { $count ->
+    [one] { $count } earlier item is no longer kept, so it is not shown.
+   *[other] { $count } earlier items are no longer kept, so they are not shown.
+    }
+phone-chat-ready-in = Ready in { $name }
+phone-chat-ready-lede = Ask for a change, a review or an explanation. Nothing is written without your approval.
+phone-chat-suggestions-heading = Try one of these
+phone-chat-close = Close session
+phone-announce-write = A file write is waiting for your answer.
+phone-announce-run = A command is waiting for your answer.
+phone-announce-fetch = A page fetch is waiting for your answer.
+phone-announce-ask = A question is waiting for your answer.
+phone-announce-trust = This project needs your trust answer before it can start.
+phone-kind-write = Write a file
+phone-kind-run = Run a command
+phone-kind-fetch = Fetch a page
+phone-kind-ask = A question
+phone-approval-waiting = Waiting for your answer
+phone-approval-approved = Approved
+phone-approval-rejected = Rejected
+phone-approval-answered = Answered
+phone-approval-resolved = Resolved
+phone-quarantine-heading = Untrusted content from outside
+phone-quarantine-label = Label
+phone-quarantine-origin = Origin
+phone-quarantine-preview = Preview, lines shown: { $shown } of { $lines }
+phone-reach-no-model = No model has read this.
+phone-reach-not-planner = The planner has not read this.
+phone-row-withheld = Content from outside is shown on the computer, not on this phone.
+phone-unreadable-prompt = A message could not be shown.
+phone-unreadable-narration = A note could not be shown.
+phone-unreadable-quarantined = Content from outside could not be shown.
+phone-unreadable-approval = A question could not be shown.
+phone-unreadable-reply = The reply could not be shown.
+phone-unreadable-error = A failure could not be shown.
+phone-unreadable-activity = An action could not be shown.
+phone-failure-cancelled = Cancelled
+phone-failure-failed = The turn failed
+phone-prompt-attached = Read { $path }
+phone-prompt-watch = Watch { $number } on { $path }
+phone-prompt-automatic = Automatic turn · file contents still follow normal read permissions
+phone-prompt-consolidation = Asked to bring its memory up to date
+phone-prompt-vetted = Read the vetted file { $reference }
+phone-call-running = Running
+phone-call-unfinished = Did not finish
+phone-call-done = Done
+phone-call-failed = Failed
+phone-call-from-outside = From outside
+phone-session-needs-setup = Needs setup
+phone-session-ready = Ready
+phone-session-working = Working
+phone-session-needs-answer = Needs your answer
+phone-session-done = Done
+phone-session-failed = Failed
+phone-session-cancelled = Cancelled
+phone-session-closed = Closed
+phone-session-answer = Answer
+phone-list-asking = Listing sessions…
+phone-list-not-kept = This host does not keep a list of sessions.
+phone-list-empty = No sessions yet.
+phone-list-failed = Sessions could not be listed.
+phone-list-stale = Sessions could not be refreshed. These were listed last.
+phone-link-not-paired = Not paired with a host.
+phone-link-background = Not connected while the app is in the background.
+phone-link-connecting = Connecting…
+phone-link-connected = Connected
+phone-link-waiting = Could not reach the host. Trying again…
+phone-link-waiting-long = The host has not answered for some time. Check that it is running, then try again.
+phone-link-not-the-paired-host = This is not the host this phone paired with.
+phone-link-no-longer-accepted = The host no longer accepts this phone.
+phone-not-here-title = Cannot be answered here
+phone-not-here-kind = Kind of question
+phone-not-here-unreadable = The request could not be read completely, so it is not offered for an answer.
+phone-not-here-trust-unreadable = The trust question could not be read completely, so it is not offered for an answer.
+phone-not-here-not-this-device = This device cannot answer that kind of question.
+phone-not-here-on-the-computer = This question is answered on the computer, so it is not offered here.
+phone-way-cancel = Cancel the turn to refuse this question.
+phone-way-new-session = No turn has started, so there is none to cancel. Open the menu and start a new session.
+phone-way-another-device = This question is answered on another device.
+phone-card-reject = Reject
+phone-card-scroll = Scroll to read the rest before you approve
+phone-card-private-value = This carries a value you registered as private, so you are asked about it.
+phone-card-ambient = Reaches access nothing here holds
+phone-card-ambient-entry = { $authority }: { $named }
+phone-card-lent = Asks to be lent
+phone-intent-create = Create a file
+phone-intent-overwrite = Replace a file
+phone-intent-edit = Edit a file
+phone-write-path = Path
+phone-write-effect = Effect
+phone-write-effect-existing = Changes a file that exists
+phone-write-effect-new = Creates a new file
+phone-write-counts = Lines added: { $added }, removed: { $removed }
+phone-write-counts-approximate = Lines added: { $added }, removed: { $removed } (approximate)
+phone-write-line-endings = Line endings
+phone-write-since-checkout = This path was written after the checkout this change was made from.
+phone-write-credentials = Credentials found in the text
+phone-write-remark = { $lines ->
+    [one] Note, { $lines } line
+   *[other] Note, { $lines } lines
+    }
+phone-write-hidden = { $count ->
+    [one] { $count } hidden character in the changed lines is written out
+   *[other] { $count } hidden characters in the changed lines are written out
+    }
+phone-change-added = Added: { $text }
+phone-change-removed = Removed: { $text }
+phone-change-kept = Kept: { $text }
+phone-change-elided = { $count ->
+    [one] { $count } unchanged line not shown
+   *[other] { $count } unchanged lines not shown
+    }
+phone-untrusted-heading = Untrusted content
+phone-untrusted-detail = This text came from outside and nobody has vouched for it. Reviewing it is not the same as reviewing the model's own work.
+phone-approve-write = Approve write
+phone-run-as-written = As written
+phone-run-plan = Plan
+phone-run-programs = { $count ->
+    [one] { $count } program
+   *[other] { $count } programs
+    }
+phone-run-name = Name
+phone-run-resolves-to = Resolves to
+phone-run-not-resolved = Did not resolve to a file
+phone-run-runs = Runs
+phone-run-directory = Directory
+phone-run-writes = Writes to
+phone-run-input = Input
+phone-run-private-data = This hands your private data to a program.
+phone-run-protected = A destination is a protected path.
+phone-run-not-confined = Not confined
+phone-run-covers-once = Approving covers this run only. It is never remembered from this device.
+phone-approve-once = Approve once
+phone-fetch-connects-to = Connects to
+phone-fetch-address = Address as sent
+phone-fetch-redirected = Redirected from
+phone-fetch-caption = What comes back is kept apart from the model whatever you answer. Approving covers this address only.
+phone-approve-fetch = Approve fetch
+phone-ask-title = { $count ->
+    [one] { $count } question
+   *[other] { $count } questions
+    }
+phone-ask-hint = Choose or type an answer to send it, or decline.
+phone-ask-type = Type your answer
+phone-ask-type-own = Or type your own answer
+phone-ask-own-label = Your own answer to: { $header }
+phone-ask-decline = Decline
+phone-ask-send = Send answers
+phone-trust-title = Project trust
+phone-trust-question = Do you trust this directory?
+phone-trust-directory = Directory
+phone-trust-not-kept = This answer is not kept. It applies to this session only.
+phone-trust-kept-in = A yes is kept in
+phone-trust-kept-explained = A yes is written to that file and applies to later sessions in this directory.
+phone-trust-yes-explained = Trust it and files here are read normally, so ordinary work proceeds without a prompt for every edit.
+phone-trust-no-explained = Decline and nothing here is trusted. The agent still works on these files, but never reads them: they go to an isolated processor, and you see every change before it is applied.
+phone-trust-no = Don't trust
+phone-trust-yes = Trust this directory

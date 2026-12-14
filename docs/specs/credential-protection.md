@@ -142,7 +142,8 @@ the only answer that costs no one a decision, and the only one that works before
 Everything outside the working tree has it already: `read_file`, `write_file`, `edit_file` and
 `search` resolve a path and refuse one that lands outside, symlinks included. Its strict form
 covers what the agent authenticates with, `~/.bravebot/gateway-keys.json`,
-`~/.bravebot/brave-key.json`, `~/.bravebot/chatgpt-account.json`, `~/.bravebot/xai-account.json`, `~/.bravebot/google-account.json`, a
+`~/.bravebot/brave-key.json`, `~/.bravebot/chatgpt-account.json`, `~/.bravebot/xai-account.json`, `~/.bravebot/google-account.json`, the directory `~/.bravebot/mcp-oauth` that holds the
+sign-ins to remote MCP servers, with the claim taken while one is written ([SERVERS-30](mcp-servers.md#SERVERS-30)), a
 `~/.bravebot/leo-premium.json` that an earlier version left, and the credentials that sign or authorise a model request, which CRED-14 puts
 out of reach of every program, prompt and record with no legitimate exception. A program a turn runs under the confined default is refused `~/.bravebot` (or the directory `BRAVEBOT_HOME` puts elsewhere) as
 it is refused `~/.ssh` ([SANDBOX-12](sandboxing.md#SANDBOX-12)), except `~/.bravebot/sessions`,
@@ -689,6 +690,18 @@ the secret type, so a print of one is a redaction, and the file is one of the lo
 is refused ([SANDBOX-12](sandboxing.md#SANDBOX-12)). The access token goes to the Vertex host the project and
 location build and the refresh token and the secret to Google's token host alone. `auth logout google` removes
 the file and ends nothing at Google.
+
+**The stored MCP sign-ins.** `~/.bravebot/mcp-oauth/<alias>.<digest>.json` holds an access token, a refresh
+token, the token endpoint the person was shown and the OAuth client the person gave, with its secret where
+the client has one, for a remote MCP server declared with `--oauth-scope`
+([SERVERS-30](mcp-servers.md#SERVERS-30)). The tokens are held at the Held tier
+([CRED-2](#CRED-2)) until the broker of [credential-brokering.md](../design/credential-brokering.md)
+exists. They are in the secret type from the read of the file on, so a print of one is a redaction, and
+the directory and its claim are among the locations a program a turn runs is refused
+([SANDBOX-12](sandboxing.md#SANDBOX-12)). The access token goes to the declared server's own socket, and
+the refresh token and the secret to the token endpoint the person agreed to and to no other host. The
+name carries the declaration's digest, so a changed declaration has no sign-in until the person signs in
+again. No planner, prompt, trail entry or result holds a token.
 
 **The stored premium key.** `~/.bravebot/brave-key.json` holds the key
 ([PREM-14](premium-credentials.md#PREM-14)), and this clause holds it as it holds the gateway keys. It

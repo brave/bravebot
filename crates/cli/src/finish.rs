@@ -340,6 +340,7 @@ pub(crate) fn what_ran(
         ending,
         message: Some(message),
         reply: "",
+        silent: false,
         model: "",
         agent: None,
         session: None,

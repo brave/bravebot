@@ -45,6 +45,7 @@ jobs:
     outputs:
       rust: ${{ steps.affected.outputs.rust }}
       ui: ${{ steps.affected.outputs.ui }}
+      sdk: ${{ steps.affected.outputs.sdk }}
       build: ${{ steps.affected.outputs.build }}
       installers: ${{ steps.affected.outputs.installers }}
       docs: ${{ steps.affected.outputs.docs }}
@@ -363,6 +364,13 @@ jobs:
         with:
           tool: cargo-nextest@0.9.146
 
+      # The download-url redirect tests need a second loopback address to stand in for the host a
+      # redirect leads to; 127.0.0.1 is already the origin. Without this alias those tests skip,
+      # which `skipped` in crates/agent/tests/turn.rs turns into a failure on a CI machine rather
+      # than a silent pass.
+      - name: Alias a second loopback address
+        run: sudo ifconfig lo0 alias 127.0.0.2 up
+
       # As in the `check` job, the usability suite is in this run.
       - name: Test
         run: cargo nextest run --workspace --locked --no-fail-fast
@@ -508,7 +516,7 @@ jobs:
       # their advisory audit here. `pnpm audit` reads pnpm-lock.yaml and needs no install.
       - name: Audit the lockfiles for known advisories
         run: |
-          for dir in ui docs/website packages/agent-client; do
+          for dir in ui docs/website packages/agent-client packages/sdk; do
             (cd "$dir" && pnpm audit --audit-level=high)
           done
 
@@ -757,12 +765,19 @@ jobs:
   # one-token change the sweep makes that verify/survivors.txt does not list, and checks
   # verify/history.rs the same way. Verus runs on a toolchain of its own through rustup, newer than
   # the one the workspace builds on, and the release is checked against its digest before it runs.
-  # On a pull request, only where crates/core, verify/ or the scripts that run them changed.
+  #
+  # It takes over an hour, which is longer than every other job here, so it runs on a version tag
+  # and on a manual run of this workflow, and not on a pull request, the merge queue or a push to
+  # main. verus-nightly.yml runs the same check on main every day and files an issue when it fails.
+  # A job its condition skips reports success, which the required `Verus` context counts as passing,
+  # so the job stays here under its name. On a tag or a manual run it still reads the classifier's
+  # answer, and a run where the classifier failed runs it.
   verus:
     name: Verus
     runs-on: ubuntu-latest
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.verus != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.verus != 'false' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1043,6 +1058,50 @@ jobs:
           MOBILE_REQUIRED: aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
         run: make check-mobile
 
+  # The TypeScript SDK against the bravebot binary this job builds. It needs no display and none of
+  # the desktop app's dependencies, so it is a job of its own that runs when a crate or the package
+  # changes.
+  sdk:
+    name: SDK
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.sdk != 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust
+        # Pinned to a full commit SHA; see the note in the `check` job above.
+        # nosemgrep: brave-third-party-action-not-pinned-to-commit-sha
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+
+      - name: Cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        # Saved from main only; see the note in the `check` job above.
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+
+      - name: Enable pnpm
+        id: pnpm
+        run: |
+          corepack enable
+          echo "store=$(cd packages/sdk && pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: pnpm-store-sdk-${{ runner.os }}-${{ hashFiles('packages/sdk/pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-sdk-${{ runner.os }}-
+
+      - name: Build and test the SDK
+        run: make check-sdk
+
   # The desktop app where it runs rather than cross-compiled for it. The helper's walk refuses
   # junctions, streams and device names on NTFS, which no other host has, and the walkthrough
   # drives the pair end to end. -gnu for the reason the windows job gives, which on this runner
@@ -1251,6 +1310,10 @@ jobs:
             programs::tests::start_removes_the_names_it_is_given_and_no_others
             programs::tests::withhold_takes_a_name_set_after_start_off_again
             programs::tests::start_gives_a_reduced_path_only_where_it_is_asked_for
+            programs::tests::the_current_directory_is_left_out_of_the_program_search_only_for_a_reduced_path_on_windows
+            programs::tests::only_a_checked_start_on_windows_runs_in_the_root_of_the_drive
+            programs::tests::a_reduced_start_on_windows_has_the_exe_lookup_variable_and_a_checked_one_runs_in_the_drive_root
+            programs::tests::a_bare_helper_in_the_current_directory_is_not_run_by_a_reduced_start_on_windows
             programs::tests::a_windows_executable_extension_is_not_part_of_a_programs_name
             programs::tests::a_program_in_a_directory_a_stage_may_write_is_not_found
             programs::tests::the_program_behind_a_writable_directory_is_the_one_found
@@ -1275,6 +1338,18 @@ jobs:
           cargo test -p bravebot-sandbox --locked --lib -- --exact "${tests[@]}" \
             | tee "$RUNNER_TEMP/programs.log"
           grep -q "test result: ok. ${#tests[@]} passed" "$RUNNER_TEMP/programs.log"
+
+      # SANDBOX-30 on Windows: the start of the AWS CLI is a reduced-`PATH` checked start, so it
+      # sets `NoDefaultCurrentDirectoryInExePath=1` and runs in the root of the drive. The test
+      # builds the command and reads its environment and working directory. It does not run the
+      # AWS CLI. The test is Windows only. `1 passed` fails the step if the filter matched nothing
+      # after a rename.
+      - name: Test that the AWS CLI start leaves the current directory out of the program search
+        run: |
+          cargo test -p bravebot-bedrock --locked --lib -- --exact \
+            credentials::tests::the_aws_cli_start_on_windows_leaves_the_current_directory_out_of_the_search \
+            | tee "$RUNNER_TEMP/aws-start.log"
+          grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/aws-start.log"
 
       - name: Test a confined program run for a person
         # The session is granted its temporary directory, so it is a directory of its own and not
@@ -1370,6 +1445,11 @@ jobs:
   # characters it opens as an ASCII letter and whether a deny rule covers the program word spelled
   # with each (PERM-5). The last step asks the volume which characters it opens as one file and
   # holds the trust map's folds against that (TRUST-2).
+  #
+  # One step, not counted in that order, runs the tests of a `bravebot://open` link's `dir` (LINK-3).
+  # A call on a share from a Windows host connects to the host the share names and blocks while it
+  # tries. The placement test counts the calls `place` makes to the trust lookup and the directory
+  # probe, so a share makes none on any host; this step runs it where `Path` reads the share prefix.
   names-windows:
     name: Awkward names on Windows
     runs-on: windows-latest
@@ -1449,6 +1529,32 @@ jobs:
             workspace::tests::a_name_on_this_machines_own_share_is_asked_of_the_map_as_the_drive_path_it_names \
             | tee "$RUNNER_TEMP/own-share-key.log"
           grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/own-share-key.log"
+
+      - name: Test that a link's directory on a share is refused before any call reaches the share
+        # `Path` reads `\\host\share` as a prefix only on Windows, and `is_dir` on one connects to
+        # the host. The first test reads the directory as text. The second counts the calls `place`
+        # makes to the trust lookup and to the directory probe, through the probes it takes, so a
+        # name that is a share must make none of either on any host, and an ordinary directory makes
+        # one of each (LINK-3).
+        # `2 passed` fails the step if a filter matched nothing after a rename.
+        run: |
+          cargo test -p bravebot-cli --locked --bin bravebot -- --exact \
+            deep_link::tests::a_network_path_as_the_directory_is_refused_from_its_text \
+            deep_link::tests::a_network_path_is_not_looked_at_or_listed_by_place \
+            | tee "$RUNNER_TEMP/link-share.log"
+          grep -q 'test result: ok. 2 passed' "$RUNNER_TEMP/link-share.log"
+
+      - name: Test that a name on this machine's own share is counted as a written root under the drive path it names
+        # `--add-dir \\localhost\C$\work` is opened as `C:\work`, so the count made before the
+        # settings load has to record that path. Only a Windows host resolves the share spelling, so
+        # no other host shows a count that skips every network path (CLI-11, TRUST-18).
+        # `2 passed` fails the step if a filter matched nothing after a rename.
+        run: |
+          cargo test -p bravebot-cli --locked --bin bravebot -- --exact \
+            workspace::tests::an_own_share_name_is_counted_as_the_drive_path_it_names \
+            workspace::tests::the_startup_count_looks_at_this_machines_own_share_and_not_another_host \
+            | tee "$RUNNER_TEMP/own-share-count.log"
+          grep -q 'test result: ok. 2 passed' "$RUNNER_TEMP/own-share-count.log"
 
       - name: Test a resumed record's rules on the host where a backslash separates
         # A record's rules replay under the host's own answer about what separates, which only this

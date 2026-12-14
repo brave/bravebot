@@ -48,6 +48,7 @@ fn write(remark: Option<Remark>) -> WriteRequest {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     }
 }
 
@@ -103,6 +104,7 @@ fn the_writes_commands_fetches_and_questions_read_on_the_phone() {
                 started_as: "/bin/sh".into(),
                 args: vec!["deploy.sh".into()],
                 matched: Vec::new(),
+                hardened: false,
                 environment: vec![],
                 expansions: vec![],
                 routes: vec![],

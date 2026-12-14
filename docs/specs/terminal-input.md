@@ -3546,3 +3546,32 @@ byte, which the 4096 byte bound keeps small.
 
 `verified-by: bravebot_tui::input::a_late_reply_to_the_graphics_query_makes_no_keys`
 `verified-by: bravebot_tui::input::keys_typed_after_a_late_reply_to_the_graphics_query_are_read_in_order`
+
+<a id="INPUT-55"></a>
+### INPUT-55: Tip of the Day is shown by default on startup and controlled by `tipOfTheDay`
+
+When `tipOfTheDay` is absent or `true` in `~/.bravebot/settings.json`, the terminal opening screen
+and the desktop welcome screen show one curated feature tip per UTC day (with an optional
+documentation URL). Only the person's own home settings file decides `tipOfTheDay`; a checkout's
+settings file cannot override it ([backends.md](backends.md)). Tip titles and bodies are resolved
+from the active message catalog ([localization.md](localization.md)). A person may turn tips on or
+off from `/config` in the terminal or from General Settings and the welcome card in the desktop
+window through `tip_of_the_day.get` and `tip_of_the_day.set`, which are local-window bridge methods
+denied to remote host clients. When the settings file cannot be written, the terminal notes that
+the change applies only to the current session and the desktop bridge reports `saved: false`.
+
+`verified-by: bravebot_config::tip_of_the_day::default_is_enabled_and_explicit_false_disables`
+`verified-by: bravebot_config::tip_of_the_day::daily_rotation_advances_once_per_utc_day_and_wraps`
+`verified-by: bravebot_config::settings::tip_of_the_day_home_layer_cannot_be_overridden_by_a_checkout`
+`verified-by: bravebot_i18n::tips::every_tip_has_non_empty_localized_title_and_body`
+`verified-by: bravebot_tui::logo::tip_of_the_day_renders_title_body_and_optional_doc_url`
+`verified-by: bravebot_tui::render::transcript::the_opening_screen_shows_tip_of_the_day_when_on_and_omits_it_when_off`
+`verified-by: bravebot_tui::app::tests::pickers::picking_tip_of_the_day_in_config_updates_session_and_opening_screen`
+`verified-by: bravebot_tui::incognito::picking_tip_of_the_day_when_save_fails_notes_session_only_and_hides_tip`
+`verified-by: bravebot_tui::persist::picking_tip_of_the_day_in_config_writes_the_settings_file`
+`verified-by: bravebot_tui::persist::picking_tip_of_the_day_when_the_settings_file_cannot_be_written_applies_to_this_session_only`
+`verified-by: bravebot_ui_bridge::tip_of_the_day::defaults_to_enabled_with_catalog_and_persists_toggle`
+`verified-by: bravebot_ui_bridge::tip_of_the_day::pre_upgrade_settings_default_to_enabled_and_preserve_existing_keys`
+`verified-by: bravebot_ui_bridge::tip_of_the_day::unwritable_settings_file_reports_unsaved`
+`verified-by: bravebot_ui_bridge::host_process::the_tip_of_the_day_methods_are_refused_to_a_client_of_the_host`
+`verified-by: by-construction (the renderer is not a crate this workspace compiles, so ui/scripts/tip-of-the-day.test.mjs asserts that Turn off tips on the welcome card hides it once the bridge kept the choice, restores it with the save error on saved: false or a rejected request, and sends one save per press; that General Settings off and on hide and restore the card without a relaunch; and that the main process allows both methods)`

@@ -788,6 +788,30 @@ CASES = [
         "by-construction-unexplained",
     ),
     (
+        # A body may quote the token while the clause carries a real pin. The quote pins nothing,
+        # so the clause is covered by the test it names and reports no finding.
+        "a clause quoting the token in prose and carrying a pin",
+        lambda root: edit_spec(
+            root,
+            "`verified-by: bravebot_demo::lib::the_gate_opens_only_once`\n",
+            "`verified-by: bravebot_demo::lib::the_gate_opens_only_once`\n\n"
+            "A clause nothing pins reads `verified-by: none` and is listed.\n",
+        ),
+        None,
+    ),
+    (
+        # A table row is a position a pin may take. A reader of the row sees the pin, so a rule
+        # that reads only a line of its own would leave this clause covered by nothing.
+        "a clause pinned only in a table row",
+        lambda root: edit_spec(
+            root,
+            "`verified-by: bravebot_demo::lib::the_gate_opens_only_once`\n",
+            "| what | the test |\n|---|---|\n"
+            "| the gate | `verified-by: bravebot_demo::lib::the_gate_opens_only_once` |\n",
+        ),
+        None,
+    ),
+    (
         "a verified-by naming a test that does not exist",
         lambda root: edit_spec(root, "the_gate_opens_only_once`", "the_gate_never_opens`"),
         "verified-by-missing",
@@ -1239,6 +1263,18 @@ UNVERIFIED_CASES = [
         ["docs/specs/demo.md:DEMO-1: the gate opens only once"],
     ),
     ("a withdrawn clause is not listed", withdraw_the_second_clause, []),
+    (
+        # The list is the coverage check's own set, so a mention of the token in prose must not
+        # put a clause there while a test pins it.
+        "a prose mention does not list a clause a test pins",
+        lambda root: edit_spec(
+            root,
+            "`verified-by: bravebot_demo::lib::the_gate_opens_only_once`\n",
+            "`verified-by: bravebot_demo::lib::the_gate_opens_only_once`\n\n"
+            "A clause nothing pins reads `verified-by: none` and is listed.\n",
+        ),
+        [],
+    ),
 ]
 
 VIOLATION = {
@@ -1610,6 +1646,7 @@ def build_incremental(root):
         if source.name != "selftest.py":
             copy_into(root, source, f"agents/skills/check-spec/{source.name}")
     copy_into(root, SKILL.parents[1] / "work_dir.py", "agents/work_dir.py")
+    copy_into(root, SKILL.parents[1] / "areas.py", "agents/areas.py")
     copy_into(
         root,
         SKILL.parent / "peer-advisories" / "peer-advisories.py",

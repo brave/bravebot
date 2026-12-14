@@ -448,16 +448,18 @@ that answers; every word typed has to match something. The cursor stays on the m
 where that model still matches, and falls to the first match where it does not. A search matching
 nothing says so, and there is nothing to select while it does.
 
-The picker is opened in one of two scopes, and says which in its title and footer. `/model` opens it
-in the scope that records the pick for every session, titled `Select model · every session`.
-`/model session` opens it in the scope that records nothing, titled `Select model · this session
-only`. The footer has two rows: the scope line, `Enter: every session  ·  Tab: this session only` or
+The picker is opened in one of three scopes, and says which in its title and footer. `/model` opens
+it in the scope that records the pick for every session, titled `Select model · every session`.
+`/model project` opens it in the scope that records the pick for this project, titled
+`Select model · this project`. `/model session` opens it in the scope that records nothing, titled
+`Select model · this session only`. The footer has two rows: the scope line,
+`Enter: every session  ·  Tab: this project`, `Enter: this project  ·  Tab: this session only`, or
 `Enter: this session only  ·  Tab: every session`, and under it the keys, `↑↓ PgUp PgDn choose  ·  ←→
-fold  ·  Esc keep current`. Tab switches the scope in both directions, in the picker at rest and
-while a turn runs, and changes the title and the scope line with it. Tab moves nothing else: the
-search text, the cursor and the folded sections stay as they are. A scope line wider than the panel
-is drawn on a second row, never cut, and the panel is made one row taller for it, so no model is
-hidden behind the footer. A list that fits takes no row from the extra footer row.
+fold  ·  Esc keep current`. Tab and Shift-Tab cycle the scope in forward and reverse order, in the
+picker at rest and while a turn runs, and change the title and the scope line with it. Tab moves
+nothing else: the search text, the cursor and the folded sections stay as they are. A scope line
+wider than the panel is drawn on a second row, never cut, and the panel is made one row taller for
+it, so no model is hidden behind the footer. A list that fits takes no row from the extra footer row.
 
 **Why.** A gateway's roster runs to hundreds of models, and the picker offers it alongside Brave's
 own and whatever a settings file configured. No arrangement of a list that long makes arrowing to
@@ -1139,7 +1141,12 @@ session opens and again where it moves to another directory. The address is that
 in the `config` file of the git directory the checkout names, or of the repository a linked worktree
 was made from, read as the file is written and with no program started. A value written with a quote,
 a backslash, `#` or `;` is not read, and neither is a configuration with an `include` or `includeIf`
-section, since the file it names can set another remote, or one larger than a megabyte. The address is used to choose
+section, since the file it names can set another remote, or one larger than a megabyte. A `gitdir:` or
+`commondir` value that is a network path (`\\host\share`, `//host/share`, `\\?\UNC\host\share`, a
+`\\.\` device path, in any case, with `\` or `/`) is not followed: it is refused from its text before it
+is joined or any file-system call is made on it, because on Windows such a call connects to the host
+the checkout named, and the checkout then has no remote. An absolute path on a local drive or root is
+followed, since `git worktree add` writes one. The address is used to choose
 what is shown and decides nothing: nothing in the driver reads it or a number, and a number is carried
 to the screen as styling only. The host has to be `github.com`, compared as a whole, in the
 `https://`, `http://`, `ssh://`, `git://` and `user@github.com:{owner}/{repository}` spellings.
@@ -1188,6 +1195,9 @@ from naming a program to start, as [GIT-1](tools/read-git.md#GIT-1) does for the
 `verified-by: bravebot_session::sessions::an_origin_not_written_plainly_is_not_read`
 `verified-by: bravebot_session::sessions::a_checkout_with_no_configuration_has_no_origin`
 `verified-by: bravebot_session::sessions::a_configuration_past_the_limit_is_not_read`
+`verified-by: bravebot_session::sessions::a_gitdir_that_is_a_network_path_is_not_followed`
+`verified-by: bravebot_session::sessions::a_refused_gitdir_does_not_leave_the_checkout_above_to_answer`
+`verified-by: bravebot_session::sessions::a_commondir_that_is_a_network_path_is_not_followed`
 
 
 <a id="VIEW-33"></a>
@@ -1692,16 +1702,18 @@ what the rows contain and the rule is kept ([SCROLL-5](scroller.md#SCROLL-5)).
 ### VIEW-46: the effort picker names its scope in the title and the footer, and Tab switches it
 
 `/effort` draws a bordered panel in the middle of the screen, over the session it was opened from,
-with a row for each level and a row for no level, and opens in one of two scopes. The scope is named
+with a row for each level and a row for no level, and opens in one of three scopes. The scope is named
 and switched as the model picker's is ([VIEW-14](#VIEW-14)). `/effort` opens it in the scope that
-records the pick for every session, titled `effort · every session`. `/effort session` opens it in
-the scope that records nothing, titled `effort · this session only`. A picker opened with no scope
-named is in the every-session scope. The footer has two rows: the scope line, `Enter: every session
-·  Tab: this session only` or `Enter: this session only  ·  Tab: every session`, and under it the
+records the pick for every session, titled `effort · every session`. `/effort project` opens it in
+the scope that records the pick for this project, titled `effort · this project`. `/effort session`
+opens it in the scope that records nothing, titled `effort · this session only`. A picker opened with
+no scope named is in the every-session scope. The footer has two rows: the scope line,
+`Enter: every session  ·  Tab: this project`, `Enter: this project  ·  Tab: this session only`, or
+`Enter: this session only  ·  Tab: every session`, and under it the
 keys, `↑↓ choose  ·  Esc keep current`. The keys do not say that Enter selects, because the scope
 line says what Enter does.
 
-Tab and Shift-Tab each switch the scope in both directions, in the picker at rest and while a turn
+Tab and Shift-Tab cycle the scope in forward and reverse order, in the picker at rest and while a turn
 runs, and the title and the scope line change with it. They move nothing else: the cursor, the row
 marked `current` and the rows stay as they are, and nothing is typed into the box. Enter takes the row
 under the cursor in the scope the picker is in when it is pressed, and so does a second press on a

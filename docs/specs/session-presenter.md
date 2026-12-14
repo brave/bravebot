@@ -9,6 +9,7 @@ governs:
   - crates/session-presenter/src/fixtures.rs
   - crates/session-presenter/src/lib.rs
   - crates/session-presenter/src/local.rs
+  - crates/session-presenter/src/messages.rs
   - crates/session-presenter/src/questions.rs
   - crates/session-presenter/src/rows.rs
   - crates/session-presenter/src/screens.rs
@@ -205,8 +206,29 @@ Each request for the list of sessions, and each pick of a session to open or a n
 `verified-by: bravebot_session_presenter::screen_tests::an_ended_session_is_not_listed_as_waiting_for_an_answer`
 `verified-by: bravebot_session_bindings::tests::the_drawer_lists_opens_and_says_what_failed`
 
+<a id="PRESENT-16"></a>
+### PRESENT-16: each state names the message that says it
+
+Every state a screen gives, and every word the chat screen and its cards draw beside one (a card's labels and buttons, a row's summary, the line above the composer, what a session or the link to the host is doing; the words listed in Known costs are the exception), is named by the id of a message in the catalogs and the values for that message's holes, and is never a word of the presenter's. A hole for words that come from the agent or from outside takes segments, so the app draws their marks; a hole for a number takes the digits, and where the message counts, the language's plural rules form the words around it. The functions that name a message choose by a match over the state with no catch-all arm, so a state added without a message does not compile. Each message the presenter names is in the reference with exactly those holes, each catalog the phone ships in says every message and reads those holes and no others, and the reference holds no message for the phone that nothing names. A state is said by the message of its own name, so two states share a message only where they say the same thing to a person.
+
+**Why.** An app that chose its own words would write the same rules twice, and the two would drift apart in the one place a person reads them. An id is a name and not a word, so the presenter stays free of language, and a state with no message is found by a build and not on a phone.
+
+`verified-by: bravebot_session_presenter::messages::every_message_a_state_gives_is_one_the_catalogs_are_held_to`
+`verified-by: bravebot_session_presenter::messages::every_message_in_the_list_is_said_by_something`
+`verified-by: bravebot_session_presenter::messages::each_line_above_the_composer_is_said_by_its_own_message`
+`verified-by: bravebot_session_presenter::messages::each_reason_a_card_offers_no_answer_and_each_kind_is_said_by_its_own_message`
+`verified-by: bravebot_session_presenter::messages::each_state_of_a_row_is_said_by_its_own_message`
+`verified-by: bravebot_session_presenter::messages::each_state_of_the_sessions_list_and_the_link_is_said_by_its_own_message`
+`verified-by: bravebot_session_presenter::messages::each_label_is_said_by_its_own_message`
+`verified-by: bravebot_session_presenter::messages::the_functions_fill_the_holes_in_the_order_the_message_reads_them`
+`verified-by: bravebot_i18n::phone::every_message_the_presenter_names_is_in_the_reference_with_its_holes`
+`verified-by: bravebot_i18n::phone::the_reference_holds_no_phone_message_nothing_names`
+`verified-by: bravebot_i18n::phone::every_catalog_the_phone_ships_in_says_every_message`
+`verified-by: bravebot_i18n::phone::every_catalog_the_phone_ships_in_reads_the_holes_the_presenter_fills`
+
 ## Known costs
 
+- **Some words are still the apps' own.** The suggested prompts an empty session offers, the words that say a prompt was addressed to a definition, what a message between sessions keeps, the name of the client that acted last, and the connection screen's offers (try again, pair, discard) have no message yet. The presenter gives a flag or a name for each, so an app writes the words and writes them again for each language. A later change names them, and the implementation plan lists them as not done.
 - **The shapes are stated twice.** The bridge writes each payload with its own functions and the presenter reads it with structs of its own, so the phone links no part of the bridge. A test reads every payload the bridge's functions write. The startup trust question, the end of a turn and a narration are written inside the bridge's dispatch and its turn rather than by those functions, so the test does not build them, and the presenter's own tests read them from payloads written by hand. A field renamed in one of those is found by the presenter's tests only once their payloads are changed to match.
 - **A newer host can leave a card unanswerable.** A field a newer bridge adds makes its payload unreadable to an older phone until the phone reads it, so the card is offered no answer there. That is the rule above: a card is never offered without something the person decides on.
 - **The bidirectional isolates are the apps'.** A run of right-to-left letters can reorder the text drawn around it, such as a card's own words or the mark beside it, so each app draws each run of content between a first-strong isolate and its pop where it draws it. The presenter leaves that to the apps because an isolate is part of how a platform lays out its text, and no bidirectional control is left inside a run for it to meet, because the presenter marks them.

@@ -3,7 +3,7 @@ import type { SessionAgent } from '../../shared/protocol'
 import { Button, ButtonMenu, Icon } from '../nala'
 import { useFocusReturn, useMenuItemRoles } from '../hooks'
 import { RequestFailed } from '../rewind'
-import { call } from '../rpc'
+import { callSession } from '../rpc'
 
 /** What a chat with no pick runs under: a name and its source, or `null` for no agent. */
 export type DefaultAgent = { definition: string; source: SessionAgent['source'] } | null
@@ -57,7 +57,7 @@ export function AgentPicker({ session, askingTrust, running, onRefused }: {
   useEffect(() => {
     let current = true
     const ask = () => {
-      call<SessionAgent>('session.agent', { session })
+      callSession('session.agent', { session })
         .then((answer) => { if (current) took(answer) })
         // A session the bridge does not hold has no agent to pick.
         .catch(() => { if (current) setRead(null) })
@@ -71,10 +71,10 @@ export function AgentPicker({ session, askingTrust, running, onRefused }: {
 
   const pick = async (name: string | null) => {
     try {
-      took(await call<SessionAgent>('session.agent', { session, name }))
+      took(await callSession('session.agent', { session, name }))
     } catch (error) {
       onRefused(error instanceof RequestFailed ? error.reason : String(error))
-      await call<SessionAgent>('session.agent', { session }).then(took, () => setRead(null))
+      await callSession('session.agent', { session }).then(took, () => setRead(null))
     }
   }
 

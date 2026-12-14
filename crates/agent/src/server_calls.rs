@@ -432,6 +432,8 @@ impl Servers {
             egress,
             confirmer,
             reporter,
+            // A plan run has no moment to put a server's question at (SERVERS-28).
+            crate::mcp::Caller::Plan,
             alias,
             word,
             &Value::Object(arguments),

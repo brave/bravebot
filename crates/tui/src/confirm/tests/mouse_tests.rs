@@ -666,6 +666,7 @@ const READERS: &[(&str, usize, &str)] = &[
         "the three questions asked before a session",
     ),
     ("hidden.rs", 1, "the credential read"),
+    ("inline_select.rs", 1, "a list to pick from, not a question"),
     ("list_picker.rs", 1, "a list to pick from, not a question"),
     ("theme_prompt.rs", 1, "a list to pick from, not a question"),
     ("sessions_view.rs", 2, "a list to read, not a question"),

@@ -10,6 +10,7 @@ use base64::Engine;
 use bravebot_agent::turn::{MAX_PASTED_IMAGE_BYTES, PASTED_IMAGE_MEDIA, PastedImage};
 use bravebot_agent::workspace::{MAX_SCALABLE_PICTURE_BYTES, dropped_size_limit};
 use bravebot_filetype::by_name::{Kind, kind_of, media_for};
+use bravebot_filetype::network_path::is_network_path;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -237,21 +238,82 @@ pub fn dropped(request: &Request) -> Result<Vec<(String, &'static str)>, Failure
         .collect()
 }
 
+/// The questions a dropped name is asked of the file system. Every one can make Windows connect to
+/// the host of a network path, so the sinks ask them through this trait, which a test replaces
+/// with one that records the questions.
+pub(crate) trait FileSystem {
+    fn is_dir(&self, path: &Path) -> bool;
+    fn is_file(&self, path: &Path) -> bool;
+    fn metadata(&self, path: &Path) -> Option<std::fs::Metadata>;
+}
+
+/// The file system of this host.
+pub(crate) struct Disk;
+
+impl FileSystem for Disk {
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+    fn is_file(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+    fn metadata(&self, path: &Path) -> Option<std::fs::Metadata> {
+        path.metadata().ok()
+    }
+}
+
+/// A file system that records each question it is asked and finds nothing, for a test of the
+/// order a sink asks them in.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Asked(pub(crate) std::cell::RefCell<Vec<String>>);
+
+#[cfg(test)]
+impl FileSystem for Asked {
+    fn is_dir(&self, path: &Path) -> bool {
+        self.0
+            .borrow_mut()
+            .push(format!("is_dir {}", path.display()));
+        false
+    }
+    fn is_file(&self, path: &Path) -> bool {
+        self.0
+            .borrow_mut()
+            .push(format!("is_file {}", path.display()));
+        false
+    }
+    fn metadata(&self, path: &Path) -> Option<std::fs::Metadata> {
+        self.0
+            .borrow_mut()
+            .push(format!("metadata {}", path.display()));
+        None
+    }
+}
+
 fn dropped_attachment(named: &str) -> Result<&'static str, Failure> {
+    dropped_attachment_on(&Disk, named)
+}
+
+fn dropped_attachment_on(disk: &impl FileSystem, named: &str) -> Result<&'static str, Failure> {
+    // Before the file system is asked anything: on Windows `is_dir` on a share connects to its host.
+    if is_network_path(named) {
+        return Err(Failure::bad_request(format!(
+            "{named} is a network path, and dropping one is refused"
+        )));
+    }
     let path = Path::new(named);
     if !path.is_absolute() {
         return Err(Failure::bad_request(format!(
             "a dropped file is named by an absolute path, and {named} is not one"
         )));
     }
-    if path.is_dir() {
+    if disk.is_dir(path) {
         return Err(Failure::bad_request(format!(
             "{named} is a directory, and dropping one attaches nothing"
         )));
     }
-    let metadata = path
-        .metadata()
-        .ok()
+    let metadata = disk
+        .metadata(path)
         .filter(std::fs::Metadata::is_file)
         .ok_or_else(|| Failure::bad_request(format!("{named} names no file to drop")))?;
     let Some(media) = media_for(named) else {
@@ -433,6 +495,41 @@ mod tests {
                 "{params}"
             );
         }
+    }
+
+    /// Rejects a `dropped_attachment` that asks the file system anything about a network path
+    /// before refusing it: the file system is not asked, and the answer is the refusal for a
+    /// share, not the one for a file that is not there. A name on this machine is asked about, so
+    /// the recording file system is the one the function used.
+    #[test]
+    fn a_dropped_picture_on_a_network_path_is_refused_without_asking_the_file_system() {
+        for named in [
+            "//host/share/a.png",
+            r"\\host\share\a.png",
+            r"\\?\UNC\host\share\a.png",
+            r"\??\UNC\host\share\a.png",
+        ] {
+            let disk = Asked::default();
+            let failure = dropped_attachment_on(&disk, named).unwrap_err();
+            assert_eq!(failure.code, crate::protocol::ErrorCode::BadRequest);
+            assert!(
+                failure.message.contains("network path"),
+                "{named}: {failure:?}"
+            );
+            assert_eq!(disk.0.borrow().as_slice(), &[] as &[String], "{named}");
+        }
+        let here = if cfg!(windows) {
+            r"C:\work\a.png"
+        } else {
+            "/work/a.png"
+        };
+        let disk = Asked::default();
+        let failure = dropped_attachment_on(&disk, here).unwrap_err();
+        assert!(failure.message.contains("names no file"), "{failure:?}");
+        assert_eq!(
+            disk.0.borrow().as_slice(),
+            [format!("is_dir {here}"), format!("metadata {here}")]
+        );
     }
 
     /// Rejects a command line carried out with `files` or `pictures` of the wrong shape.

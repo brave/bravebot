@@ -30,6 +30,7 @@ use vstd::prelude::*;
 pub mod ambient;
 pub mod apply;
 pub mod ask;
+pub mod board;
 pub mod cancel;
 mod canonical;
 pub mod capability;
@@ -94,7 +95,7 @@ pub use policy::{
     Declassification, Denial, PathObserved, PathsObserved, PlanLabelled, Policy, ReleasePlan,
     Routing,
 };
-pub use processor::ProcessorSpec;
+pub use processor::{EventQuestion, ProcessorSpec};
 pub use programs::TrustedPrograms;
 pub use pure::Filter;
 pub use reference::{Presentation, Reference};

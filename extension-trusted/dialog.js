@@ -8,10 +8,13 @@
 // page that no web page can open or reach, every word of the page's put in as
 // text and made visible first (shown.js), Dismiss focused when it opens, Accept
 // not available until a second after the panel is in front and only for a click
-// a person made, and a denial of everything else. Both buttons are answers: the
-// worker is told which one and, for a prompt, the text typed, in the message
-// that gives it its token. A panel that is closed, a worker that stops and no
-// answer in time give no answer, and the dialog is left open.
+// a person made, and a denial of everything else. When the box that holds what
+// the dialog says holds more than it shows, Accept is not available until the
+// box has been scrolled to its end, as Allow once waits in the confirmation
+// window (BROWSER-38). Both buttons are answers: the worker is told which one
+// and, for a prompt, the text typed, in the message that gives it its token. A
+// panel that is closed, a worker that stops and no answer in time give no
+// answer, and the dialog is left open.
 
 import { ALLOW_DELAY_MS, CONFIRMATION_PORT, HEARTBEAT_MS } from "./approval.js";
 import { shownParts } from "./shown.js";
@@ -31,6 +34,7 @@ const dismiss = element("dismiss");
 const status = element("status");
 const wait = element("wait");
 const typed = element("answer");
+const messageBox = element("message-box");
 
 // The title and the heading name the extension that asks, as its manifest does.
 const asker = chrome.runtime.getManifest().name;
@@ -42,6 +46,11 @@ let finished = false;
 let kind = null;
 let arming = null;
 let ticking = null;
+// Whether the second after the panel was shown or came to the front has passed,
+// and whether the box that holds what the dialog says has been scrolled to its
+// end. A box that has been is read until the window is made another size.
+let armed = false;
+let boxRead = false;
 
 // Why a dialog cannot be shown, or null. A dialog the panel cannot show it
 // cannot be answered.
@@ -103,10 +112,33 @@ function finish(words) {
   say(words);
 }
 
+// Whether the box has been scrolled to its end, or holds no more than it shows.
+// A box that is not laid out has no end to have reached.
+function readBox() {
+  const atEnd = messageBox.scrollTop + messageBox.clientHeight >= messageBox.scrollHeight - 1;
+  if (messageBox.clientHeight > 0 && atEnd) {
+    boxRead = true;
+  }
+  return boxRead;
+}
+
+const BOX_UNREAD = "Accept is not available until the box above has been scrolled to its end.";
+
+// Sets Accept to what the panel now allows, and says why it is not available
+// while the box has not been read.
+function refresh() {
+  const read = readBox();
+  if (!finished) {
+    say(read ? "" : BOX_UNREAD);
+  }
+  accept.disabled = finished || !armed || !document.hasFocus() || !read;
+}
+
 // Accept is unavailable, and becomes available a second after the panel is in
-// front, if it still is.
+// front, if it still is and the box has been read.
 function disarm() {
   clearTimeout(arming);
+  armed = false;
   accept.disabled = true;
 }
 
@@ -116,7 +148,8 @@ function arm() {
     return;
   }
   arming = setTimeout(() => {
-    accept.disabled = finished || !document.hasFocus();
+    armed = true;
+    refresh();
   }, ALLOW_DELAY_MS);
 }
 
@@ -170,6 +203,7 @@ function show({ description, deadline }) {
     put(element("suggested"), description.defaultPrompt, TARGET_LIMIT);
   }
   described = true;
+  refresh();
   let count = 0;
   tick(deadline, count);
   ticking = setInterval(() => tick(deadline, (count += 1)), 1000);
@@ -209,6 +243,18 @@ accept.addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     answer(false);
+  }
+});
+messageBox.addEventListener("scroll", () => {
+  if (described && !finished) {
+    refresh();
+  }
+});
+// A box of another size scrolls where it did not, or no longer does.
+window.addEventListener("resize", () => {
+  boxRead = false;
+  if (described && !finished) {
+    refresh();
   }
 });
 window.addEventListener("focus", arm);

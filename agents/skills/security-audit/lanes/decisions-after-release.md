@@ -20,7 +20,7 @@ For each site, read the function it is in, from the release to the end, and deci
 
 Two things that look like decisions and are not, so do not report them without more:
 
-- The five exceptions recorded under `## Known costs` in `{labels_spec}`. Splitting a processor's
+- The exceptions recorded under `## Known costs` in `{labels_spec}`. Splitting a processor's
   answer at the mark, the trailing-newline check, reading a one-word verdict out of a check, the
   search comparing its pattern against files nobody vouched for, and `read_git` comparing blobs
   committed from paths the map distrusts are admitted, with the attacker's

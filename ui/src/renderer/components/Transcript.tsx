@@ -136,6 +136,8 @@ interface Props {
   onSetup: () => void
   /** A one-time note for this window, under the welcome's actions or docked on the composer. */
   notice?: React.ReactNode
+  /** Optional Tip of the Day card shown on the welcome screen. */
+  tipOfTheDay?: React.ReactNode
   /** Show or stop showing the model's thinking in this session (VIEW-34). */
   onThinking: (shown: boolean) => void
   storageKey: string
@@ -346,6 +348,7 @@ export function Transcript({
   onDiagnostics,
   onSetup,
   notice,
+  tipOfTheDay,
   onThinking,
   storageKey,
   onNew,
@@ -424,6 +427,7 @@ export function Transcript({
   const [match, setMatch] = useState(0)
   const [recents, setRecents] = useState<string[]>([])
   const [dismissed, setDismissed] = useState<string | null>(null)
+  useEffect(() => { if (problem === null) setDismissed(null) }, [problem])
   const closeFind = (): void => {
     setSearching(false)
     document.querySelector<HTMLElement>('.transcript-head .find-open')?.focus()
@@ -839,7 +843,7 @@ export function Transcript({
       <Icon name="warning-circle-filled" slot="icon" />
       <span slot="title">Something went wrong</span>
       <span className="problem-text">{problem}</span>
-      <Button slot="content-after" kind="plain-faint" fab aria-label="Dismiss" onClick={() => setDismissed(problem)}>
+      <Button slot="content-after" kind="plain-faint" fab aria-label="Dismiss" data-test="problem-dismiss" onClick={() => setDismissed(problem)}>
         <Icon name="close" />
       </Button>
     </Alert>
@@ -891,6 +895,7 @@ export function Transcript({
             </div>
             {notice}
             {backendReady === false && <BackendTray onSetup={setup} onCheckBackend={checkBackend} onDiagnostics={diagnostics} />}
+            {tipOfTheDay}
             {!!recents.length && (
               <section className="welcome-recents" aria-labelledby="welcome-recents-title">
                 <h2 id="welcome-recents-title" className="bot-view-title">Recent projects</h2>
@@ -2639,6 +2644,11 @@ function Card({
             </NotedApprove>
           </>}
         >
+          {/* The request the answer sends out, above everything about the file: the person answers for it. */}
+          {request.outgoing && <div className="processor-remark" data-test="outgoing-request" data-deciding="all"><strong>{request.outgoing.heading}</strong>
+            <pre>{request.outgoing.text}</pre>
+            <small>{request.outgoing.attribution}</small>
+          </div>}
           {request.untrusted && (
             <p className="warn" data-deciding="all">
               <Icon name="warning-triangle-filled" />
@@ -3335,16 +3345,7 @@ function Card({
           {/* What the model wrote, argument by argument, as JSON. The call sends exactly this. */}
           {request.arguments.length > 0 ? (
             <dl className="mcp-arguments" data-deciding="all">
-              {request.arguments.map((argument) => (
-                <div key={argument.name}>
-                  <dt>
-                    <code>{argument.name}</code>
-                  </dt>
-                  <dd>
-                    <pre className="mcp-argument">{argument.value}</pre>
-                  </dd>
-                </div>
-              ))}
+              <ArgumentRows list={request.arguments} />
             </dl>
           ) : (
             <p className="permission-scope" data-deciding="all">No arguments.</p>
@@ -3366,16 +3367,7 @@ function Card({
               </p>
               {request.also.map((later, at) => (
                 <dl className="mcp-arguments" key={at}>
-                  {later.map((argument) => (
-                    <div key={argument.name}>
-                      <dt>
-                        <code>{argument.name}</code>
-                      </dt>
-                      <dd>
-                        <pre className="mcp-argument">{argument.value}</pre>
-                      </dd>
-                    </div>
-                  ))}
+                  <ArgumentRows list={later} />
                 </dl>
               ))}
             </div>
@@ -3621,6 +3613,25 @@ const INTENT_WORD: Record<import('../../shared/protocol').Intent, string> = { cr
 /** How much of a tool's target a line shows before it cuts from the middle. */
 const TARGET_WIDTH = 72
 const WHY_WIDTH = 80
+
+/**
+ * The name and value rows of an MCP call's arguments, in the order supplied, each as text. The
+ * caller draws the `<dl>` around them and marks it, so every call is drawn the same way.
+ */
+function ArgumentRows({ list }: { list: ReadonlyArray<{ name: string; value: string }> }): React.JSX.Element {
+  return <>
+    {list.map((argument) => (
+      <div key={argument.name}>
+        <dt>
+          <code>{argument.name}</code>
+        </dt>
+        <dd>
+          <pre className="mcp-argument">{argument.value}</pre>
+        </dd>
+      </div>
+    ))}
+  </>
+}
 
 /**
  * The head every decision card shares: what kind of question it is, what it is about, how big it

@@ -2,6 +2,7 @@
 //! it reads effort or structured output.
 
 use super::*;
+use crate::state::ProjectClear;
 use bravebot_config::{Gateways, RosterAccounts, RosterScope};
 
 /// The model a request names now: the pick where there is one, and otherwise the configured default,
@@ -60,6 +61,28 @@ pub(super) fn list_models_for_picker(
     chosen: Option<&str>,
 ) -> Result<PickerRoster, String> {
     roster(config, chosen, RosterScope::for_a_picker())
+}
+
+/// [`list_models_for_picker`] for the image picker, which lists only what an API-key provider
+/// serves. The ChatGPT and xAI accounts and Brave's own listing are not asked, so a stored sign-in's
+/// token is not sent to their hosts and the picker does not wait on them for rows
+/// [`bravebot_config::Config::image_provider_for`] refuses.
+pub(super) fn list_models_for_image_picker(
+    config: &Config,
+    chosen: Option<&str>,
+) -> Result<PickerRoster, String> {
+    roster(
+        config,
+        chosen,
+        RosterScope {
+            accounts: RosterAccounts {
+                chatgpt: false,
+                xai: false,
+            },
+            gateways: Gateways::All,
+            brave: false,
+        },
+    )
 }
 
 /// The rosters of the services `scope` names, asked at once
@@ -316,17 +339,7 @@ pub(super) fn xai_problem_said(account: &bravebot_agent::xai::AccountModels) -> 
 pub fn account_models_to_start_on(
     config: &Config,
 ) -> Result<Vec<bravebot_aichat::models::Model>, bravebot_agent::chatgpt::AccountModels> {
-    match ask_the_account(config) {
-        listed @ bravebot_agent::chatgpt::AccountModels::Offered(_) => {
-            match requestable(config, account_rows(listed, &config.default_model)) {
-                rows if rows.is_empty() => {
-                    Err(bravebot_agent::chatgpt::AccountModels::Offered(Vec::new()))
-                }
-                rows => Ok(rows),
-            }
-        }
-        none => Err(none),
-    }
+    bravebot_agent::backend::chatgpt_rows_to_start_on(config, ask_the_account(config))
 }
 
 /// The rows of the Bedrock account and the gateways a start nothing serves offers to choose a model
@@ -352,17 +365,7 @@ pub fn configured_models_to_start_on(config: &Config) -> Vec<bravebot_aichat::mo
 pub fn xai_models_to_start_on(
     config: &Config,
 ) -> Result<Vec<bravebot_aichat::models::Model>, bravebot_agent::xai::AccountModels> {
-    match ask_the_xai_account(config) {
-        listed @ bravebot_agent::xai::AccountModels::Offered(_) => {
-            match requestable(config, xai_rows(listed, &config.default_model)) {
-                rows if rows.is_empty() => {
-                    Err(bravebot_agent::xai::AccountModels::Offered(Vec::new()))
-                }
-                rows => Ok(rows),
-            }
-        }
-        none => Err(none),
-    }
+    bravebot_agent::backend::xai_rows_to_start_on(config, ask_the_xai_account(config))
 }
 
 /// The roster without the models the machine-level layer refuses (BACKEND-48).
@@ -414,16 +417,10 @@ pub(super) fn combined(
 /// where they would look for it. Sorted rather than capped, because a picker filters as it is typed
 /// and dropping rows would decide somebody may not choose a model their gateway serves.
 pub(super) fn in_reading_order(
-    mut models: Vec<bravebot_aichat::models::Model>,
+    models: Vec<bravebot_aichat::models::Model>,
     chosen: &str,
 ) -> Vec<bravebot_aichat::models::Model> {
-    models.sort_by(|left, right| {
-        let ranked = |model: &bravebot_aichat::models::Model| model.key != chosen;
-        ranked(left)
-            .cmp(&ranked(right))
-            .then_with(|| left.key.cmp(&right.key))
-    });
-    models
+    bravebot_agent::backend::in_reading_order(models, chosen)
 }
 
 /// The models a Bedrock configuration offers, strongest tier first.
@@ -489,30 +486,7 @@ pub(super) fn bedrock_models(
 pub(super) fn provider_models(
     provider: &bravebot_config::provider::Provider,
 ) -> Vec<bravebot_aichat::models::Model> {
-    provider
-        .models
-        .iter()
-        .map(|model| bravebot_aichat::models::Model {
-            // Qualified by the provider's own id, because the key is what a choice is remembered as
-            // and what later selects a backend. The same slug may be reachable through more than one
-            // service, and the bare name says nothing about which was picked.
-            key: format!("{}/{}", provider.id, model.id),
-            // The slug whole, since it is what a request names, and unqualified, since the gateway
-            // is said over the section rather than on every row under it.
-            display_name: model.id.clone(),
-            premium: false,
-            provider: Some(provider.display_name().to_string()),
-            // Stated or assumed, never absent: a window is what the budget is taken from, and
-            // reporting nothing would leave the session on a default chosen for a different service.
-            conversation_tokens: Some(provider.budget_of(model)),
-            // A block names models and never their parameters, so the level goes out to be judged
-            // at the far end and the judgment is the only description there is: read one where
-            // this service has already refused the field for this model.
-            reads_effort: bravebot_aichat::reads_effort(&provider.completion_url(), &model.id),
-            // A block names models and describes none of them, so there is nothing to carry.
-            advertised: bravebot_aichat::models::Advertised::default(),
-        })
-        .collect()
+    bravebot_aichat::models::rows_for_named_models(provider)
 }
 
 /// Ask for the budget of the model already in force, without asking anyone to choose it again, on
@@ -529,8 +503,25 @@ pub(super) fn provider_models(
 /// A listing that cannot be fetched is not worth a word. The budget falls back to the default, which
 /// is what it was before this existed, and a session that is merely offline should not open with a
 /// complaint about a request nobody asked for.
-pub(super) fn ask_for_the_budget_of_the_model_in_force(session: &mut Session, config: &Config) {
+pub(super) fn ask_for_the_budget_of_the_model_in_force(session: &mut Session, config: &mut Config) {
     note_whether_the_model_in_force_is_the_accounts(session, config);
+    let in_force = model_in_force(session.model(), config).to_string();
+    // The window a listing last reported for this model, kept in the state directory from an
+    // earlier session (BACKEND-64). Settings-stated outranks it as it outranks everything
+    // (`Config::adopt_window` drops it where `budget_was_chosen`), and the listing asked for
+    // below replaces it with a fresh figure once it answers. Read, and not written, by an
+    // incognito session like the rest of what this reads (INCOG-5): `kept_window_of` goes
+    // through `home::directory`, which an incognito session still has.
+    //
+    // Not run under `#[cfg(test)]`: a unit test builds its session and config in memory, with
+    // no state directory of its own, and this would otherwise read whatever the person running
+    // the tests has kept in their own `~/.bravebot`. The behaviour is exercised through the
+    // built binary instead, in `bravebot_cli::window_lookup`, which runs with a state directory
+    // of its own.
+    #[cfg(not(test))]
+    if config.adopt_window(kept_window_of(&in_force)) {
+        session.update_budget(config.context_budget, config.budget_is_guessed());
+    }
     let (send, arrival) = mpsc::channel();
     let asked = config.clone();
     let chosen = session.model().map(str::to_string);
@@ -543,7 +534,42 @@ pub(super) fn ask_for_the_budget_of_the_model_in_force(session: &mut Session, co
     ask();
     #[cfg(not(test))]
     drop(thread::spawn(ask));
-    session.await_listing(model_in_force(session.model(), config).to_string(), arrival);
+    session.await_listing(in_force, arrival);
+}
+
+/// The window a listing last reported for `model`, where it is still believed, so a start on a
+/// slow service compacts against it rather than the default while the listing above is asked
+/// again ([BACKEND-64](../../../../docs/specs/backends.md#BACKEND-64)).
+///
+/// `None` with no state directory, with nothing kept for `model`, or where what was kept has
+/// expired: each leaves [`Config::adopt_window`] to fall back to the default.
+///
+/// `#[cfg(not(test))]`, for the reason its one caller is.
+#[cfg(not(test))]
+fn kept_window_of(model: &str) -> Option<u64> {
+    let home = bravebot_agent::home::directory()?;
+    bravebot_agent::model_windows::Store::new(&home).window(model, std::time::SystemTime::now())
+}
+
+/// Keep `advertised` as the window a listing just reported for `model`
+/// ([BACKEND-64](../../../../docs/specs/backends.md#BACKEND-64)).
+///
+/// Writes nothing where `advertised` states no window ([`bravebot_config::budget_for_window`]),
+/// with no state directory, or in an incognito session, which `home::writable` already answers
+/// `None` for (INCOG-5). A write that fails is not reported: the figure just stays unkept.
+///
+/// `#[cfg(not(test))]`, for the reason its one caller is.
+#[cfg(not(test))]
+fn keep_window(model: &str, advertised: Option<u64>) {
+    let Some(window) = bravebot_config::budget_for_window(advertised) else {
+        return;
+    };
+    let Some(home) = bravebot_agent::home::writable() else {
+        return;
+    };
+    bravebot_agent::model_windows::Store::new(&home)
+        .keep(model, window, std::time::SystemTime::now())
+        .ok();
 }
 
 /// Adopt the budget asked for by [`ask_for_the_budget_of_the_model_in_force`], if its answer has
@@ -585,6 +611,30 @@ pub(super) fn adopt_budget_for_current_model(session: &mut Session, config: &mut
 /// roster is allowed to take, and no longer.
 pub(super) const BUDGET_WAIT: std::time::Duration = bravebot_aichat::models::LISTING_TIMEOUTS.reply;
 
+/// Put what the session knows about the model in force back to what a session starts with, and ask
+/// the roster again, for a change of the model in force that no roster row came with: clearing a
+/// project or session pick, and a directory change that reads another project's pick.
+///
+/// What the configuration alone answers is settled at once, so a roster that cannot be fetched
+/// leaves nothing of the replaced model: which service answers it, and whether it refuses the cache
+/// breakpoints. The level flag is true until a listing says otherwise, so the model restored does
+/// not inherit the flag learned from the one it replaces. The window goes back to the configured
+/// default, which a budget set by hand survives, so a listing that cannot be fetched does not leave
+/// the replaced model's window in force over a smaller one. The listing taken from the loop's next
+/// pass settles the level flag and the window.
+///
+/// A caller asks only where the model that answers a request changed, which is a comparison of
+/// [`model_in_force`] before and after, since a pick that names the configured default and the
+/// absence of a pick are the same model.
+pub(super) fn ask_again_about_the_model_in_force(session: &mut Session, config: &mut Config) {
+    note_whether_the_model_in_force_is_the_accounts(session, config);
+    note_breakpoints_given_up(session, config);
+    session.note_model_reads_effort(true);
+    config.adopt_window(None);
+    session.update_budget(config.context_budget, config.budget_is_guessed());
+    ask_for_the_budget_of_the_model_in_force(session, config);
+}
+
 /// Take what a roster says about the model in force: its window, what it takes, and whether it
 /// reads an effort level.
 pub(super) fn adopt_listing(
@@ -598,10 +648,21 @@ pub(super) fn adopt_listing(
     // model nobody chose in this session, and a start that opens with it reads as a report about
     // something the person did not do. The hint line carries the context used against it. A pick
     // says it ([`model_picked`]).
-    config.adopt_window_of_model_in_force(session.model(), |in_force| {
-        advertised_window(models, Some(in_force))
-    });
     let in_force = model_in_force(session.model(), config).to_string();
+    let advertised = advertised_window(models, Some(&in_force));
+    config.adopt_window(advertised);
+    // Kept for the session that next opens on this model, so a start on a slow service compacts
+    // against this figure rather than the default while the listing is asked again
+    // (BACKEND-64). Written only where this listing advertised a window: one that answered with
+    // nothing leaves what was kept before as it was, to expire on its own after thirty days,
+    // rather than a single quiet listing erasing a figure other requests still confirm.
+    //
+    // Not run under `#[cfg(test)]`, for the reason `ask_for_the_budget_of_the_model_in_force`
+    // does not read the state directory under it either: a unit test's roster is invented in
+    // memory under a model name chosen for that test, and writing it to the person running the
+    // tests' own `~/.bravebot` is not a thing a test run should do.
+    #[cfg(not(test))]
+    keep_window(&in_force, advertised);
     config.adopt_inputs(&in_force, advertised_inputs(models, Some(&in_force)));
     // On every listing, whether or not the window moved, because a budget that did not move can
     // still have stopped being one the endpoint advertised: nothing changed for compaction, and
@@ -914,6 +975,10 @@ pub(super) fn model_picked(
     chosen: bravebot_aichat::models::Model,
     scope: crate::model_prompt::Scope,
 ) {
+    if let Some(refused) = super::model_scope_blocked(session, scope) {
+        session.note(refused);
+        return;
+    }
     // The listing is the only place a window is ever reported, so the budget is taken
     // here, while the entry that named it is in hand. Said once when it changes, since
     // a budget belongs to the model rather than to a turn.
@@ -944,10 +1009,309 @@ pub(super) fn model_picked(
     say_if_kept_for_account(session);
     match scope {
         crate::model_prompt::Scope::EverySession => session.choose_model(chosen.key, config),
+        crate::model_prompt::Scope::ThisProject => {
+            session.choose_model_for_this_project(chosen.key, config)
+        }
         crate::model_prompt::Scope::ThisSession => {
             session.choose_model_for_this_session(chosen.key)
         }
     }
+}
+
+/// Filter a picker roster to models that can serve OpenAI-style `/images/generations` requests:
+/// not refused by machine settings, served by a configured OpenAI-style API-key provider (excluding
+/// ChatGPT sign-in, xAI sign-in, Bedrock, and Anthropic-only routes), and whose wire model, the id
+/// the request names, is in a family the request gets a base64 image from.
+///
+/// The family is read from the wire model `image_provider_for` resolves, which is what
+/// `image_generate` classifies when it builds the request. The row's key is the name a person
+/// selects by and may be an alias, so a gateway entry `artist` that sends `gpt-image-1` is offered
+/// and an alias for a chat model that is spelled like an image model is not.
+pub(super) fn filter_image_models(
+    config: &Config,
+    models: Vec<bravebot_aichat::models::Model>,
+) -> Vec<bravebot_aichat::models::Model> {
+    models
+        .into_iter()
+        .filter(|model| {
+            config
+                .image_provider_for(&model.key)
+                .is_ok_and(|(_, wire)| bravebot_aichat::images::returns_base64_image(&wire))
+        })
+        .collect()
+}
+
+/// Open the `/image-model` picker filtered to image-capable API-key models.
+pub(super) fn open_image_model_picker(
+    session: &mut Session,
+    config: &Config,
+    scope: crate::model_prompt::Scope,
+) {
+    let listing =
+        listed_image_models_in_the_background(config, session.image_model_in_force(config));
+    open_image_model_picker_awaiting(session, config, listing, scope);
+}
+
+/// [`open_image_model_picker`] with an explicit listing channel for tests.
+pub(super) fn open_image_model_picker_awaiting(
+    session: &mut Session,
+    config: &Config,
+    listing: mpsc::Receiver<crate::model_prompt::Listed>,
+    scope: crate::model_prompt::Scope,
+) {
+    session.open_picking(crate::picking::Picking::ImageModel(
+        crate::model_prompt::Picker::loading(session.image_model_in_force(config), listing)
+            .for_image_models()
+            .starting_in(scope),
+    ));
+}
+
+/// Ask the configured endpoints for models and filter them to image-capable API-key models.
+fn listed_image_models_in_the_background(
+    config: &Config,
+    chosen: Option<&str>,
+) -> mpsc::Receiver<crate::model_prompt::Listed> {
+    let (send, receive) = mpsc::channel();
+    let config = config.clone();
+    let chosen = chosen.map(str::to_string);
+    let ask = move || {
+        let listed = list_models_for_image_picker(&config, chosen.as_deref()).map(
+            |PickerRoster { models, problems }| (filter_image_models(&config, models), problems),
+        );
+        send.send(listed).ok();
+    };
+    #[cfg(test)]
+    ask();
+    #[cfg(not(test))]
+    drop(thread::spawn(ask));
+    receive
+}
+
+/// Describe why [`bravebot_config::import::Destination`] could not be opened or written.
+fn image_model_settings_unwritable(why: bravebot_config::import::Unwritable) -> String {
+    match why {
+        bravebot_config::import::Unwritable::NotADocument => {
+            t!(session_image_model_settings_not_document).to_string()
+        }
+        bravebot_config::import::Unwritable::TooLarge => {
+            t!(session_image_model_settings_too_large).to_string()
+        }
+        bravebot_config::import::Unwritable::Changed => {
+            t!(session_image_model_settings_changed).to_string()
+        }
+    }
+}
+
+/// Write or remove `"imageModel"` in `path` (`~/.bravebot/settings.json`), preserving every other
+/// top-level key and writing atomically through `bravebot_agent::accounts::write_settings`.
+pub(super) fn persist_image_model_to_file(
+    path: &std::path::Path,
+    model: Option<&str>,
+) -> Result<(), String> {
+    let mut destination = bravebot_config::import::Destination::open(path)
+        .map_err(image_model_settings_unwritable)?;
+    destination.set_image_model(model);
+    bravebot_agent::accounts::write_settings(&destination).map_err(|err| match err {
+        bravebot_agent::accounts::SettingsNotWritten::Unwritable(why) => {
+            image_model_settings_unwritable(why)
+        }
+        bravebot_agent::accounts::SettingsNotWritten::Refused(error) => {
+            t!(session_image_model_settings_write_failed, error = error)
+        }
+    })
+}
+
+/// Persist `"imageModel"` to `~/.bravebot/settings.json`.
+pub(super) fn persist_image_model_in_settings(model: Option<&str>) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(path) = scripted_image_settings::path() {
+        return persist_image_model_to_file(&path, model);
+    }
+    // An incognito session records no choice (INCOG-2): the model applies to this session only.
+    if bravebot_core::incognito::engaged() {
+        return Ok(());
+    }
+    let home = bravebot_agent::home::writable()
+        .ok_or_else(|| t!(session_image_model_home_not_found).to_string())?;
+    let path = bravebot_config::user_settings_file(&home);
+    persist_image_model_to_file(&path, model)
+}
+
+/// What [`apply_image_model`] left in force beyond the session's own choice.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Applied {
+    /// The choice is the one a restart with the same arguments reads too, or is this session's only.
+    Plain,
+    /// A file named with `--settings` names another image model and outranks the home file, so
+    /// the choice is saved but a restart reads `named` again, and the sessions opened from this
+    /// process keep reading it.
+    Masked { named: String },
+}
+
+/// The image model the file named with `--settings` sets, where it sets one other than `model`.
+///
+/// The settings loader's own answer (`Config::named_image_model`), so the answer is the one a restart
+/// with the same arguments gets: a file the loader does not admit as a layer names none here.
+fn image_model_named_over(config: &Config, model: &str) -> Option<String> {
+    config
+        .named_image_model
+        .as_deref()
+        .filter(|named| *named != model)
+        .map(str::to_string)
+}
+
+/// Put `model` in force as the image model and, for [`Scope::EverySession`], make it the inherited
+/// setting too, saving it first where the session persists.
+///
+/// The one place that decides when the choice is saved, what stays in force when saving fails and
+/// when `config.image_model` follows. The typed command and the picker both call it, and each says
+/// the outcome in its own words. A failed save leaves the session's own choice in force and
+/// `config.image_model` as it was. Where a `--settings` file names a different image model, the
+/// session's choice applies and `config.image_model` stays the named file's, which is what a
+/// restart reads, and the result says so.
+pub(super) fn apply_image_model(
+    session: &mut Session,
+    config: &mut Config,
+    model: &str,
+    scope: crate::model_prompt::Scope,
+) -> Result<Applied, String> {
+    session.choose_image_model(Some(model.to_string()));
+    match scope {
+        crate::model_prompt::Scope::EverySession => {
+            if session.persists() {
+                persist_image_model_in_settings(Some(model))?;
+            }
+            // An incognito pick is for this session only: a session opened afterwards from the
+            // same config inherits the recorded default, not the private choice (INCOG-2).
+            if bravebot_core::incognito::engaged() {
+                return Ok(Applied::Plain);
+            }
+            // A named settings file outranks the home file the pick was saved in, so the
+            // inherited default stays what it names.
+            if let Some(named) = image_model_named_over(config, model) {
+                return Ok(Applied::Masked { named });
+            }
+            config.image_model = Some(model.to_string());
+        }
+        // `/image-model` has no project scope, so a project pick is kept for this session only.
+        crate::model_prompt::Scope::ThisProject | crate::model_prompt::Scope::ThisSession => {}
+    }
+    Ok(Applied::Plain)
+}
+
+/// Thread-local override for the settings file path used by [`persist_image_model_in_settings`]
+/// in unit tests so persistence tests exercise the real `EverySession` caller path without
+/// touching `$HOME`.
+#[cfg(test)]
+pub(super) mod scripted_image_settings {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local! {
+        static PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn with_path<T>(path: PathBuf, body: impl FnOnce() -> T) -> T {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                PATH.with(|cell| *cell.borrow_mut() = None);
+            }
+        }
+        PATH.with(|cell| *cell.borrow_mut() = Some(path));
+        let _reset = Reset;
+        body()
+    }
+
+    pub(super) fn path() -> Option<PathBuf> {
+        PATH.with(|cell| cell.borrow().clone())
+    }
+}
+
+/// Put the picked image model in force, persisting `"imageModel"` to `~/.bravebot/settings.json`
+/// when `scope` is [`Scope::EverySession`] and the session persists.
+pub(super) fn image_model_picked(
+    session: &mut Session,
+    config: &mut Config,
+    chosen: &bravebot_aichat::models::Model,
+    scope: crate::model_prompt::Scope,
+) {
+    match apply_image_model(session, config, &chosen.key, scope) {
+        Err(problem) => session.note(t!(
+            session_image_model_save_failed,
+            model = chosen.key.as_str(),
+            problem = problem
+        )),
+        Ok(Applied::Masked { named }) => session.note(t!(
+            session_image_model_set_but_masked,
+            model = chosen.key.as_str(),
+            named = named.as_str()
+        )),
+        Ok(Applied::Plain) => match scope {
+            crate::model_prompt::Scope::EverySession => {
+                session.note(t!(session_image_model_set, model = chosen.key.as_str()));
+            }
+            crate::model_prompt::Scope::ThisProject | crate::model_prompt::Scope::ThisSession => {
+                session.note(t!(
+                    session_image_model_set_for_session,
+                    model = chosen.key.as_str()
+                ));
+            }
+        },
+    }
+}
+
+/// Clear the model override for `scope` (`ThisProject` or `ThisSession`) and report the result.
+pub(super) fn clear_model(
+    session: &mut Session,
+    config: &mut Config,
+    scope: crate::model_prompt::Scope,
+) {
+    let model_before = model_in_force(session.model(), config).to_string();
+    let cleared = match scope {
+        crate::model_prompt::Scope::ThisSession => {
+            if session.clear_model_for_this_session() {
+                ProjectClear::Cleared
+            } else {
+                ProjectClear::NotSet
+            }
+        }
+        crate::model_prompt::Scope::ThisProject => session.clear_model_for_this_project(),
+        crate::model_prompt::Scope::EverySession => return,
+    };
+    if cleared == ProjectClear::NotSet {
+        session.note(match scope {
+            crate::model_prompt::Scope::ThisSession => t!(session_model_session_not_set),
+            crate::model_prompt::Scope::ThisProject => t!(session_model_project_not_set),
+            crate::model_prompt::Scope::EverySession => return,
+        });
+        return;
+    }
+    let active = session.model().unwrap_or(&config.default_model).to_string();
+    session.note_model_is_account(config.chatgpt_model(&active).is_some());
+    session.note_breakpoints_given_up(breakpoints_given_up_for(config, &active));
+    // Only a change of the model that answers a request is a transition: clearing a pick beneath a
+    // session pick, or a pick that names the configured default, leaves the model, and what is
+    // known about it, as it was.
+    if model_in_force(session.model(), config) != model_before {
+        ask_again_about_the_model_in_force(session, config);
+    }
+    let shown = session
+        .model_label()
+        .unwrap_or(&config.default_model)
+        .to_string();
+    session.note(match scope {
+        crate::model_prompt::Scope::ThisSession => {
+            t!(session_model_session_cleared, model = shown.as_str())
+        }
+        crate::model_prompt::Scope::ThisProject if cleared == ProjectClear::SavedRecordKept => {
+            t!(session_model_project_not_removed, model = shown.as_str())
+        }
+        crate::model_prompt::Scope::ThisProject => {
+            t!(session_model_project_cleared, model = shown.as_str())
+        }
+        crate::model_prompt::Scope::EverySession => return,
+    });
 }
 
 /// The models a unit test says the backend crate's record holds as refusing the cache breakpoints,

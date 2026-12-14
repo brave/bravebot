@@ -277,14 +277,16 @@ fn quoted(word: &OsStr) -> OsString {
     quoted
 }
 
-/// The arguments of a group's tools that take the number of an element, which `install` declares as
-/// taking a choice so that a processor can be asked to nominate the element (SERVERS-22). The
-/// relay links no workspace crate, so the pairs are written out here, and a test holds them to the
-/// tools whose schema has `element_number`.
+/// The arguments of a group's tools that take the number of an element a processor chose, which
+/// `install` declares as taking a choice so that a processor can be asked to nominate the element
+/// (SERVERS-22). Each is `chosen_number`, the schema's own argument for a number a processor chose,
+/// and not `element_number`, which stays the argument for a number the person gave (BROWSER-29,
+/// ROUTE-10). The relay links no workspace crate, so the pairs are written out here, and a test
+/// holds them to the tools whose schema has `chosen_number`.
 const CHOICES: &[(&str, &str, &str)] = &[
-    ("input", "click_element", "element_number"),
-    ("input", "type_text", "element_number"),
-    ("input", "select_option", "element_number"),
+    ("input", "click_element", "chosen_number"),
+    ("input", "type_text", "chosen_number"),
+    ("input", "select_option", "chosen_number"),
 ];
 
 /// The arguments of a group's tools a row of a plan's `apply` step may fill, with their kind, which
@@ -731,13 +733,13 @@ mod tests {
     }
 
     /// The `input` group is the one whose tools take the number of an element, so its declaration
-    /// names that argument of each of the three as taking a choice (SERVERS-22), after the flags
-    /// that say every call is asked about and before the `--`. Every other declaration names none,
-    /// `input-trusted` included, since its tools take a role and a name and no number. The
+    /// names the `chosen_number` of each of the three as taking a choice (SERVERS-22), after the
+    /// flags that say every call is asked about and before the `--`. Every other declaration names
+    /// none, `input-trusted` included, since its tools take a role and a name and no number. The
     /// regressions it rejects are a declaration with no pairs, one with a pair missing, and one
     /// that gives the pairs to a group that has no such argument.
     #[test]
-    fn the_declaration_of_the_input_group_declares_the_element_number_of_its_three_tools_as_taking_a_choice()
+    fn the_declaration_of_the_input_group_declares_the_chosen_number_of_its_three_tools_as_taking_a_choice()
      {
         let installed = Installed {
             manifest: PathBuf::from("/m/com.brave.bravebot.json"),
@@ -747,8 +749,8 @@ mod tests {
         assert_eq!(
             installed.declaration(Some("input")),
             "bravebot mcp add brave-input -s user --ask-every-call --tool-timeout 120 \
-             --choice click_element:element_number --choice type_text:element_number \
-             --choice select_option:element_number --dir /d -- /p/bravebot-browser mcp --group input"
+             --choice click_element:chosen_number --choice type_text:chosen_number \
+             --choice select_option:chosen_number --dir /d -- /p/bravebot-browser mcp --group input"
         );
         for other in tools::ids().filter(|id| *id != "input") {
             assert!(
@@ -870,20 +872,20 @@ mod tests {
         }
     }
 
-    /// The pairs `install` declares are the arguments the relay's schemas call `element_number`,
+    /// The pairs `install` declares are the arguments the relay's schemas call `chosen_number`,
     /// in the group that holds the tool, and a group that declares a choice is asked about every
-    /// call. The regressions it rejects are a tool that takes an element number and is left out
+    /// call. The regressions it rejects are a tool that takes a chosen number and is left out
     /// of the declaration, and a pair that names a tool or a group the table does not have.
     #[test]
-    fn the_declared_choices_are_the_tools_whose_schema_takes_an_element_number() {
+    fn the_declared_choices_are_the_tools_whose_schema_takes_a_chosen_number() {
         let mut taking: Vec<(&str, &str, &str)> = tools::TOOLS
             .iter()
             .filter(|tool| {
                 tool.listed()["inputSchema"]["properties"]
-                    .get("element_number")
+                    .get("chosen_number")
                     .is_some()
             })
-            .map(|tool| (tool.group, tool.name, "element_number"))
+            .map(|tool| (tool.group, tool.name, "chosen_number"))
             .collect();
         let mut declared = CHOICES.to_vec();
         taking.sort();
@@ -896,7 +898,7 @@ mod tests {
 
     /// ROUTE-11: no declaration names an argument of `run_script` as taking a choice, so the one
     /// number a processor's answer can supply never reaches the code or the address of a script.
-    /// Every pair in the table is the `element_number` of a tool of a group that is not `scripts`,
+    /// Every pair in the table is the `chosen_number` of a tool of a group that is not `scripts`,
     /// and the declaration of `scripts` has no `--choice`. The regression it rejects is a row such
     /// as `("scripts", "run_script", "code")` or `("scripts", "run_script", "url")`, which
     /// would let a page steer a processor's number into the text the person approves as a whole.
@@ -906,7 +908,7 @@ mod tests {
         for (group, tool, argument) in CHOICES {
             assert_ne!(*group, "scripts", "{tool}");
             assert_ne!(*tool, "run_script", "{group}");
-            assert_eq!(*argument, "element_number", "{group}:{tool}");
+            assert_eq!(*argument, "chosen_number", "{group}:{tool}");
         }
         let installed = Installed {
             manifest: PathBuf::from("/m/com.brave.bravebot.json"),

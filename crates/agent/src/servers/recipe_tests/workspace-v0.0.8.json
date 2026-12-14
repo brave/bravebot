@@ -1,0 +1,289 @@
+{
+ "source": [
+  "release v0.0.8 of github.com/gemini-cli-extensions/workspace, darwin archive, sha256 ca53101fd8b355d7710ffc28d55b4f558df621861ff8cdb9e5e426987f290e80",
+  "groups: the table of feature groups in dist/index.js of that archive; a scope is the part after https://www.googleapis.com/auth/",
+  "listed_*: the names tools/list answered over stdio with no token, run with WORKSPACE_FEATURE_OVERRIDES set to the string on the Gmail page, and unset"
+ ],
+ "groups": [
+  {
+   "group": "docs.read",
+   "scopes": [
+    "documents"
+   ],
+   "tools": [
+    "docs.getSuggestions",
+    "docs.getText"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "docs.write",
+   "scopes": [
+    "documents"
+   ],
+   "tools": [
+    "docs.create",
+    "docs.writeText",
+    "docs.replaceText",
+    "docs.formatText"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "drive.read",
+   "scopes": [
+    "drive.readonly"
+   ],
+   "tools": [
+    "drive.getComments",
+    "drive.findFolder",
+    "drive.search",
+    "drive.downloadFile"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "drive.write",
+   "scopes": [
+    "drive"
+   ],
+   "tools": [
+    "drive.createFolder",
+    "drive.moveFile",
+    "drive.trashFile",
+    "drive.renameFile"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "calendar.read",
+   "scopes": [
+    "calendar.readonly"
+   ],
+   "tools": [
+    "calendar.list",
+    "calendar.listEvents",
+    "calendar.getEvent",
+    "calendar.findFreeTime"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "calendar.write",
+   "scopes": [
+    "calendar"
+   ],
+   "tools": [
+    "calendar.createEvent",
+    "calendar.updateEvent",
+    "calendar.respondToEvent",
+    "calendar.deleteEvent"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "chat.read",
+   "scopes": [
+    "chat.spaces.readonly",
+    "chat.messages.readonly",
+    "chat.memberships.readonly"
+   ],
+   "tools": [
+    "chat.listSpaces",
+    "chat.findSpaceByName",
+    "chat.getMessages",
+    "chat.findDmByEmail",
+    "chat.listThreads"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "chat.write",
+   "scopes": [
+    "chat.spaces",
+    "chat.messages",
+    "chat.memberships"
+   ],
+   "tools": [
+    "chat.sendMessage",
+    "chat.sendDm",
+    "chat.setUpSpace"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "gmail.read",
+   "scopes": [
+    "gmail.readonly"
+   ],
+   "tools": [
+    "gmail.search",
+    "gmail.get",
+    "gmail.downloadAttachment",
+    "gmail.listLabels"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "gmail.write",
+   "scopes": [
+    "gmail.modify"
+   ],
+   "tools": [
+    "gmail.modify",
+    "gmail.batchModify",
+    "gmail.modifyThread",
+    "gmail.send",
+    "gmail.createDraft",
+    "gmail.sendDraft",
+    "gmail.createLabel"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "people.read",
+   "scopes": [
+    "userinfo.profile",
+    "directory.readonly"
+   ],
+   "tools": [
+    "people.getUserProfile",
+    "people.getMe",
+    "people.getUserRelations"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "slides.read",
+   "scopes": [
+    "presentations.readonly"
+   ],
+   "tools": [
+    "slides.getText",
+    "slides.getMetadata",
+    "slides.getImages",
+    "slides.getSlideThumbnail"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "slides.write",
+   "scopes": [
+    "presentations"
+   ],
+   "tools": [],
+   "default_enabled": false
+  },
+  {
+   "group": "sheets.read",
+   "scopes": [
+    "spreadsheets.readonly"
+   ],
+   "tools": [
+    "sheets.getText",
+    "sheets.getRange",
+    "sheets.getMetadata"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "sheets.write",
+   "scopes": [
+    "spreadsheets"
+   ],
+   "tools": [],
+   "default_enabled": false
+  },
+  {
+   "group": "time.read",
+   "scopes": [],
+   "tools": [
+    "time.getCurrentDate",
+    "time.getCurrentTime",
+    "time.getTimeZone"
+   ],
+   "default_enabled": true
+  },
+  {
+   "group": "tasks.read",
+   "scopes": [
+    "tasks.readonly"
+   ],
+   "tools": [],
+   "default_enabled": false
+  },
+  {
+   "group": "tasks.write",
+   "scopes": [
+    "tasks"
+   ],
+   "tools": [],
+   "default_enabled": false
+  }
+ ],
+ "listed_with_the_pages_override": [
+  "auth_clear",
+  "auth_refreshToken",
+  "gmail_get",
+  "gmail_listLabels",
+  "gmail_search"
+ ],
+ "listed_without_an_override": [
+  "auth_clear",
+  "auth_refreshToken",
+  "calendar_createEvent",
+  "calendar_deleteEvent",
+  "calendar_findFreeTime",
+  "calendar_getEvent",
+  "calendar_list",
+  "calendar_listEvents",
+  "calendar_respondToEvent",
+  "calendar_updateEvent",
+  "chat_findDmByEmail",
+  "chat_findSpaceByName",
+  "chat_getMessages",
+  "chat_listSpaces",
+  "chat_listThreads",
+  "chat_sendDm",
+  "chat_sendMessage",
+  "chat_setUpSpace",
+  "docs_create",
+  "docs_formatText",
+  "docs_getSuggestions",
+  "docs_getText",
+  "docs_replaceText",
+  "docs_writeText",
+  "drive_createFolder",
+  "drive_downloadFile",
+  "drive_findFolder",
+  "drive_getComments",
+  "drive_moveFile",
+  "drive_renameFile",
+  "drive_search",
+  "drive_trashFile",
+  "gmail_batchModify",
+  "gmail_createDraft",
+  "gmail_createLabel",
+  "gmail_downloadAttachment",
+  "gmail_get",
+  "gmail_listLabels",
+  "gmail_modify",
+  "gmail_modifyThread",
+  "gmail_search",
+  "gmail_send",
+  "gmail_sendDraft",
+  "people_getMe",
+  "people_getUserProfile",
+  "people_getUserRelations",
+  "sheets_getMetadata",
+  "sheets_getRange",
+  "sheets_getText",
+  "slides_getImages",
+  "slides_getMetadata",
+  "slides_getSlideThumbnail",
+  "slides_getText",
+  "time_getCurrentDate",
+  "time_getCurrentTime",
+  "time_getTimeZone"
+ ]
+}

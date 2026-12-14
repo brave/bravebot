@@ -357,9 +357,16 @@ impl Acp {
     }
 
     fn new_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
-        let cwd = params
-            .get("cwd")
-            .and_then(Value::as_str)
+        let named = params.get("cwd").and_then(Value::as_str);
+        // On Windows a share is an absolute path, and asking the file system about one connects
+        // to its host, so it is refused from its text before anything is asked.
+        if named.is_some_and(bravebot_filetype::network_path::is_network_path) {
+            return Err((
+                INVALID_PARAMS,
+                "`cwd` must not be a network path".to_string(),
+            ));
+        }
+        let cwd = named
             .filter(|cwd| Path::new(cwd).is_absolute())
             .ok_or((INVALID_PARAMS, "`cwd` must be an absolute path".to_string()))?;
         let mut session_params = json!({ "directory": cwd });
@@ -376,15 +383,33 @@ impl Acp {
                 ))?
                 .iter()
                 .map(|entry| {
-                    entry
-                        .as_str()
-                        .filter(|path| Path::new(path).is_absolute())
-                        .map(str::to_string)
-                        .ok_or((
+                    let not_absolute = || {
+                        (
                             INVALID_PARAMS,
                             "every entry of `additionalDirectories` must be an absolute path"
                                 .to_string(),
-                        ))
+                        )
+                    };
+                    let path = entry.as_str().ok_or_else(not_absolute)?;
+                    // From the text, before the file system is asked, by the policy a settings
+                    // file's names are held to: this machine's own share is refused with the rest,
+                    // since what an editor sends is not a name a person typed here (ACP-9,
+                    // TRUST-18). The workspace decides, and this only words it as invalid params.
+                    if let Err(refused) =
+                        bravebot_agent::workspace::refuse_network_path_from_settings(path)
+                    {
+                        return Err((
+                            INVALID_PARAMS,
+                            format!(
+                                "an entry of `additionalDirectories` was refused: {}",
+                                refused.describe(path)
+                            ),
+                        ));
+                    }
+                    if !Path::new(path).is_absolute() {
+                        return Err(not_absolute());
+                    }
+                    Ok(path.to_string())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             session_params["directories"] = json!(directories);
@@ -986,9 +1011,12 @@ fn path_of(uri: &str) -> Option<String> {
             bytes.push(byte);
         }
     }
+    // A network path is judged on the decoded text: `file:////host/share/x` and
+    // `file:///%2F%2Fhost/share/x` both spell `//host/share/x`, a share Windows connects to.
     String::from_utf8(bytes)
         .ok()
         .filter(|path| !path.contains('\0'))
+        .filter(|path| !bravebot_filetype::network_path::is_network_path(path))
 }
 
 // ---------------------------------------------------------------- events
@@ -1337,6 +1365,9 @@ fn write_text(data: &Value) -> String {
         added: count("added"),
         removed: count("removed"),
         changes: &changes,
+        outgoing: data["outgoing"]["text"]
+            .as_str()
+            .map(|text| (data["outgoing"]["to"].as_str().unwrap_or_default(), text)),
     })
     .join("\n")
 }
@@ -1665,6 +1696,32 @@ mod tests {
     }
 
     #[test]
+    fn a_file_link_spelling_a_network_path_names_no_path() {
+        // Each decodes to a path that starts with two separators, which Windows reads as a share.
+        for uri in [
+            "file:////host/share/x",
+            "file://///host/share/x",
+            "file:///%2F%2Fhost/share/x",
+            "file:///%2f/host/share/x",
+            "file:///%5C%5Chost/share/x",
+            "file://localhost//host/share/x",
+            "file:///\\\\host/share/x",
+            "file:///%2F%2F%3F%2FUNC%2Fhost%2Fshare",
+        ] {
+            assert_eq!(path_of(uri), None, "{uri}");
+        }
+        // One leading separator and a separator after the first segment are an ordinary path.
+        assert_eq!(
+            path_of("file:///home//me/a.txt").as_deref(),
+            Some("/home//me/a.txt")
+        );
+        assert_eq!(
+            path_of("file://localhost/home/me/a.png").as_deref(),
+            Some("/home/me/a.png")
+        );
+    }
+
+    #[test]
     fn a_file_link_that_is_not_utf8_names_no_path_and_its_lossy_lookalike_names_its_own() {
         assert_eq!(path_of("file:///x/tool-%ff"), None);
         assert_eq!(
@@ -1720,6 +1777,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let changes = request.diff.condensed(2);
         assert!(
@@ -1738,6 +1796,7 @@ mod tests {
             added: request.diff.added(),
             removed: request.diff.removed(),
             changes: &changes,
+            outgoing: None,
         })
         .join("\n");
 
@@ -1769,6 +1828,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let text = write_text(&crate::wire::write_request(3, &request));
         let rows: Vec<&str> = text.lines().collect();
@@ -1778,6 +1838,54 @@ mod tests {
             !text.contains(&bravebot_i18n::t!(transcript_more_lines, count = 7).to_string()),
             "{text}"
         );
+    }
+
+    /// IMAGEGEN-6: the editor's text for a write that sends a request out holds where it goes and
+    /// every line of the prompt, past the forty-line preview, with a character that draws as nothing
+    /// written out. An implementation that drops the pass-through shows no prompt, one that caps it
+    /// at the preview approves the tail unseen, and one that does not spell it hides the character.
+    #[test]
+    fn a_write_that_sends_a_request_reaches_the_editor_with_every_line_of_the_prompt() {
+        use bravebot_agent::confirm::{Intent, Outgoing, WriteRequest};
+        use bravebot_agent::diff::Diff;
+
+        let mut prompt: String = (1..=47).map(|n| format!("prompt {n}\n")).collect();
+        prompt.push_str("last\u{202e}line");
+        let request = WriteRequest {
+            written_since_checkout: false,
+            path: "out.png".to_string(),
+            contents: String::new(),
+            existing: None,
+            diff: Diff::compute("", ""),
+            intent: Intent::Create,
+            untrusted: true,
+            remark: None,
+            protected: false,
+            credentials: Vec::new(),
+            may_always: false,
+            record: None,
+            may_edit: false,
+            outgoing: Some(Outgoing {
+                to: "gpt-image-1 @ api.example".to_string(),
+                text: prompt,
+            }),
+        };
+        let text = write_text(&crate::wire::write_request(3, &request));
+        assert!(
+            text.contains(&bravebot_approval::outgoing_heading(
+                "gpt-image-1 @ api.example"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains("prompt 47"),
+            "the tail of the prompt was cut: {text}"
+        );
+        assert!(
+            !text.contains(&bravebot_i18n::t!(transcript_more_lines, count = 8).to_string()),
+            "{text}"
+        );
+        assert!(text.contains("last\u{2039}U+202E\u{203a}line"), "{text}");
     }
 
     /// PROMPT-1: the editor reads a file the line writes and a directory it is confined to as the
@@ -2622,6 +2730,7 @@ mod tests {
                     may_always: false,
                     record: None,
                     may_edit: false,
+                    outgoing: None,
                 },
             )
         };
@@ -3601,5 +3710,29 @@ mod tests {
             !not_permitted.contains("HTTP") && !not_permitted.contains("429"),
             "{not_permitted}"
         );
+    }
+
+    /// SERVERS-29, F6e: the editor and the desktop have no event surface. The editor's closed list
+    /// holds no `event`, so `/event` and `/event weather any` read as text for the model, the
+    /// ordinary answer to a word that is no command (CMD-2), and the methods a window may call
+    /// include none about events, so nothing there reads a held event.
+    ///
+    /// Rejects: an `event` command added to the table, which would let a person's line in an
+    /// editor start the read of an event, and a method offered to the window or the host for it.
+    #[test]
+    fn the_editor_and_the_desktop_have_no_event_command() {
+        for line in ["/event", "/event weather any", "/event weather"] {
+            let blocks = json!([{"type": "text", "text": line}]);
+            assert!(slash_command(Some(&blocks)).is_none(), "{line}");
+        }
+        let names: Vec<&str> = SLASH_COMMANDS.iter().map(|command| command.name).collect();
+        assert_eq!(names, ["compact", "status"]);
+        for method in crate::allowlist::OFFERED
+            .iter()
+            .map(|operation| operation.method)
+            .chain(crate::allowlist::DENIED.iter().copied())
+        {
+            assert!(!method.contains("event"), "{method}");
+        }
     }
 }

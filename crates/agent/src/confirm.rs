@@ -144,6 +144,26 @@ pub struct WriteRequest {
     ///
     /// [WRITE-7]: ../../../docs/specs/tools/write-file.md
     pub may_edit: bool,
+    /// What approving this write also sends to an external service, where it sends anything.
+    ///
+    /// `Some` for a call that spends the person's account at a model: the text of the request that
+    /// leaves the machine once the person says yes. It is the matter being approved, so a front end
+    /// draws it with the destination ([PROMPT-1]) and a front end that cannot draw it does not put
+    /// the question to a device. It does not change what the approval is bound to, which is the
+    /// path. Its presence keeps the question off a connected device, which cannot draw it
+    /// (`local_only` in the UI bridge).
+    ///
+    /// [PROMPT-1]: ../../../docs/specs/prompting.md
+    pub outgoing: Option<Outgoing>,
+}
+
+/// The request an approved write sends to an external service, as the person is shown it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    /// The service the request goes to, as the model and host the person chose.
+    pub to: String,
+    /// The text sent, released for the screen the approval is read on.
+    pub text: String,
 }
 
 /// What a processor said about the document it produced, released for the screen an approval is
@@ -725,6 +745,7 @@ impl RunRequest {
                 started_as: std::path::PathBuf::from(path),
                 args: stage.args.clone(),
                 matched: Vec::new(),
+                hardened: false,
                 environment: Vec::new(),
                 expansions: Vec::new(),
                 routes: Vec::new(),
@@ -1377,6 +1398,26 @@ pub fn printable_spelled_with_tab_pictured(text: &str) -> String {
     bravebot_core::invisible::spelled(printable_with_tab_pictured(text)).text
 }
 
+/// What closes the last line of a sent text that ends in a line feed, pictured as `␊`.
+pub const FINAL_LINE_FEED: char = '\u{240a}';
+
+/// The lines of a text a write's approval sends, split at line feeds only and not otherwise
+/// changed, so a front end spells and draws each as it draws the rest.
+///
+/// A carriage return before a line feed stays in its line, so `a\r\nb` does not read as `a\nb`. A
+/// final line feed ends the last line and adds no empty one, and is pictured as [`FINAL_LINE_FEED`]
+/// at the end of that line, so `a\nb\n` and `a\nb` are drawn differently as they are sent
+/// differently. A display copy: the request carries the text as it is.
+pub fn sent_lines(text: &str) -> Vec<String> {
+    let mut lines: Vec<String> = text.split_terminator('\n').map(str::to_string).collect();
+    if text.ends_with('\n')
+        && let Some(last) = lines.last_mut()
+    {
+        last.push(FINAL_LINE_FEED);
+    }
+    lines
+}
+
 /// How many characters in `words` [`bravebot_core::invisible::draws_as_nothing`] holds, which are
 /// the characters [`bravebot_core::invisible::spelled`] writes out in [`printable_spelled`] and
 /// [`printable_spelled_with_tab_pictured`].
@@ -1550,6 +1591,7 @@ pub fn shown_binary(step: &bravebot_core::command::Step) -> String {
         started_as,
         args: _,
         matched: _,
+        hardened: _,
         environment: _,
         expansions: _,
         routes: _,
@@ -2506,16 +2548,25 @@ pub enum Decision {
 /// A trait so the kernel and the agent never depend on a terminal: the interactive session
 /// prompts, a one-shot run refuses, and tests decide without either.
 ///
-/// No method has a default body. Failing closed is the behaviour that matters most here, so it is
-/// written out at every implementation rather than inherited from a trait an implementor never
-/// read.
+/// An implementer provides `confirm_write` and every other method declared without a body: the
+/// questions (`confirm_run`, `confirm_fetch`, `confirm_path` and the rest), `ask_user` and
+/// `interjection`. An implementation that cannot ask refuses, and says so itself. Failing closed is
+/// the behaviour that matters most here, so the refusal is written out at every implementation
+/// rather than inherited from a trait an implementor never read.
+///
+/// A method with a default body is optional. It reports a fact about the confirmer
+/// (`asks_a_person`, `can_ask_about_a_hook`, `can_put_apply_lists`, `can_put_a_server_question`,
+/// `answering_unasked`, `arrival`), does nothing (`alert_when_asking`), forwards to a required
+/// question (`confirm_fetch_for_the_session`, and the `_noting_the_mode` methods, which also report
+/// no mode), or refuses (`confirm_hook`, `confirm_apply`). Each method's own documentation says
+/// what its default does.
 pub trait Confirmer {
     /// Hand this confirmer what to call each time it is about to put a question to a person.
     ///
-    /// The one method here with a body, and not a question: it decides nothing and carries nothing
-    /// from the request, so the no-default rule above, which is about failing closed, does not
-    /// reach it. Doing nothing is right for a confirmer that never asks (it is how an unattended
-    /// run fires nothing, PROMPT-9) and for one that only forwards. A confirmer that answers some
+    /// A hook that does nothing by default, and not a question: it decides nothing and carries
+    /// nothing from the request, so the failing-closed rule for questions does not reach it. Doing
+    /// nothing is right for a confirmer that never asks (it is how an unattended run fires nothing,
+    /// PROMPT-9) and for one that only forwards. A confirmer that answers some
     /// questions in advance has to call it for the others alone, since a question answered unasked
     /// is nobody being waited on.
     fn alert_when_asking(&mut self, _alert: Option<PromptAlert>) {}
@@ -2559,6 +2610,17 @@ pub trait Confirmer {
     /// after a person was. A confirmer that is not a mode, and a wrapper that does not forward
     /// this, answers `None`, and the caller falls back on the mode it read before asking.
     fn confirm_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<WhoAnswered>) {
+        (self.confirm_write(request), None)
+    }
+
+    /// Ask a person about a write that edit/auto/run mode shortcuts do not answer (`IMAGEGEN-6`).
+    ///
+    /// `Plan` still refuses unasked and `Bypass` still answers unasked (`MODE-4`); `Ask`,
+    /// `AcceptEdits`, `Auto`, and `AcceptRuns` all forward the question to the person.
+    fn confirm_personal_write_noting_the_mode(
         &mut self,
         request: &WriteRequest,
     ) -> (WriteDecision, Option<WhoAnswered>) {
@@ -2753,6 +2815,20 @@ pub trait Confirmer {
         false
     }
 
+    /// Whether a request for input an MCP server made while a call waits is put to a person through
+    /// [`Confirmer::ask_user`] (SERVERS-28), and where it is not, why not.
+    ///
+    /// Not a question, and no method here asks one for the server: the form is put through
+    /// `ask_user`, which every front end that can ask already draws, so this adds no moment to
+    /// implement. The default is `Err(Headless)`, so a confirmer written without a thought for
+    /// servers that ask answers `cancel` for them and nobody is asked: a front end opts in by
+    /// returning `Ok`, and only one that draws the form and reads the answer may. A mode that answers
+    /// no question about information answers `Err(Bypass)` here, whatever the confirmer behind it
+    /// says (MODE-7). Read each time a server asks, and never from anything a server wrote.
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        Err(bravebot_core::policy::NobodyToAsk::Headless)
+    }
+
     /// Ask whether a hook a plugin carries may fire, naming the plugin, the moment and the argv
     /// (PLUGIN-7). Implementations must refuse when they cannot ask.
     ///
@@ -2941,12 +3017,22 @@ impl Confirmer for Unattended {
 ///
 /// It can be asked, so a turn puts the question to it, and it refuses every other question as
 /// [`Unattended`] does.
-#[derive(Debug)]
 pub struct AnswersHooks {
     /// What every hook question is answered.
     pub answer: Decision,
     /// The questions put, in order.
     pub asked: Vec<HookRequest>,
+    /// Run each time a question is put, before it is answered: what happens while a person reads it.
+    during: Option<Box<dyn FnMut() + Send>>,
+}
+
+impl std::fmt::Debug for AnswersHooks {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("AnswersHooks")
+            .field("answer", &self.answer)
+            .field("asked", &self.asked)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AnswersHooks {
@@ -2954,7 +3040,15 @@ impl AnswersHooks {
         Self {
             answer,
             asked: Vec::new(),
+            during: None,
         }
+    }
+
+    /// Runs `action` each time a question is put, before the answer is returned, as when something
+    /// else changes while the person reads the question.
+    pub fn before_answering(mut self, action: impl FnMut() + Send + 'static) -> Self {
+        self.during = Some(Box::new(action));
+        self
     }
 }
 
@@ -2965,6 +3059,9 @@ impl Confirmer for AnswersHooks {
 
     fn confirm_hook(&mut self, request: &HookRequest) -> Decision {
         self.asked.push(request.clone());
+        if let Some(action) = self.during.as_mut() {
+            action();
+        }
         self.answer
     }
 
@@ -3837,6 +3934,13 @@ impl<C: Confirmer + ?Sized> Confirmer for Timed<'_, C> {
         self.timing(|inner| inner.confirm_write_noting_the_mode(request))
     }
 
+    fn confirm_personal_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<WhoAnswered>) {
+        self.timing(|inner| inner.confirm_personal_write_noting_the_mode(request))
+    }
+
     fn confirm_run(&mut self, request: &RunRequest) -> RunDecision {
         self.timing(|inner| inner.confirm_run(request))
     }
@@ -3922,6 +4026,10 @@ impl<C: Confirmer + ?Sized> Confirmer for Timed<'_, C> {
         self.inner.can_ask_about_a_hook()
     }
 
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        self.inner.can_put_a_server_question()
+    }
+
     fn confirm_hook(&mut self, request: &HookRequest) -> Decision {
         self.timing(|inner| inner.confirm_hook(request))
     }
@@ -3973,6 +4081,17 @@ mod tests {
     /// The JSON text of a string value, as a call carries an argument.
     fn json_text(text: &str) -> String {
         serde_json::Value::String(text.to_string()).to_string()
+    }
+
+    /// SERVERS-28: a confirmer written without servers in mind has nobody to put a server's form
+    /// to, so the default answers that nobody is there. `Unattended` does not override it.
+    /// Rejects: a default of `Ok(())`, which would let a form be put where nobody can answer it.
+    #[test]
+    fn a_confirmer_that_says_nothing_about_servers_forms_has_nobody_to_ask() {
+        assert!(matches!(
+            Unattended.can_put_a_server_question(),
+            Err(bravebot_core::policy::NobodyToAsk::Headless)
+        ));
     }
 
     /// SERVERS-7, PROMPT-13: a string argument that holds a line feed is drawn one numbered row to
@@ -4605,6 +4724,7 @@ mod tests {
                 started_as: std::path::PathBuf::from("/usr/bin/gh"),
                 args: args.iter().map(|arg| (*arg).to_string()).collect(),
                 matched: Vec::new(),
+                hardened: false,
                 environment: Vec::new(),
                 expansions: Vec::new(),
                 routes: Vec::new(),
@@ -4806,6 +4926,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         }
     }
 
@@ -5552,6 +5673,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         }
     }
 

@@ -7,13 +7,12 @@ type TrustReplied = ProjectQuestionsReport & { trusted: boolean; kept: boolean |
 import { askingFirst, canSend } from './can-send'
 import { type Answering, replyFolder, replyRules, reported } from './project-questions'
 import { declined, markersOf, mayGo, route, sentInto } from './interjecting'
-import { type Interjection, type Live, NEW_CHAT, liveKey } from './live'
+import { type Interjection, type Live, liveKey, titledBy } from './live'
 import { conversationPreferences, setConversation } from './experience'
-import { Unconfigurable, METHOD, call, callAddress, callBot, callSummon } from './rpc'
+import { Unconfigurable, METHOD, call, callAddress, callBot, callSession, callSummon } from './rpc'
 import { RequestFailed } from './rewind'
 import type { ScheduleAnswer } from '../shared/schedule'
 import { LOOPS_CHANGED, type LoopAnswer, type LoopKind } from '../shared/loop'
-import type { AsideStarted } from '../shared/aside'
 import { manifestTask } from '../shared/manifest'
 import { planRun as startPlanRun } from './plan-run'
 import { planTask } from '../shared/plan'
@@ -181,7 +180,7 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
       old
         ? {
             ...old,
-            summary: old.summary.title === NEW_CHAT ? { ...old.summary, title: task.slice(0, 70) } : old.summary,
+            summary: titledBy(old, task),
             attachments: selectedFiles ? old.attachments : [],
             sendRefused: null,
             staging: queued ? old.staging : sent(old.staging),
@@ -351,8 +350,8 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
     }
     try {
       const started = kind === 'btw'
-        ? await call<AsideStarted>('session.btw', { session: handle, question, model, ...carried })
-        : await call<AsideStarted>('session.recap', { session: handle, model })
+        ? await callSession('session.btw', { session: handle, question, model, ...carried })
+        : await callSession('session.recap', { session: handle, model })
       if (staged.length > 0) updateSession(handle, (old) => old ? { ...old, staging: sent(old.staging) } : old)
       if (started.besideTurn) updateSession(handle, (old) => old ? { ...old, entries: [...old.entries, t.asideOut(question)] } : old)
     } catch (error) {

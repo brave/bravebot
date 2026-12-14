@@ -242,6 +242,18 @@ export interface Live {
   /** The points the session can be put back to, newest first, as the agent last listed them. */
   rewind?: RewindPoint[]
   /**
+   * The person gave the chat its name, so the first prompt does not name it, whatever the name
+   * says ("New Chat" included).
+   */
+  named?: boolean
+  /**
+   * A rename was answered while the chat was drawn as running. The bridge gives up every rewind
+   * point when it writes the name (SESSION-19), which can be after a turn listed its points, so
+   * that turn's end offers none. Cleared by whatever ends or begins next, so a plan run or a
+   * compaction leaves nothing for a later turn.
+   */
+  renamedInTurn?: boolean
+  /**
    * The folders open beside the project, as the agent's last `session.folders.list`, `.add` or
    * `.close` answer listed them (TRUST-9). Absent until the first answer.
    */
@@ -330,6 +342,15 @@ export function thinking(live: Live): boolean {
 }
 
 export const NEW_CHAT = 'New Chat'
+
+/**
+ * The summary once `task` is sent: a chat with no record that nobody has named yet is called by
+ * its first prompt. One the person named keeps the name, "New Chat" included, and so does one with
+ * a record, whose title is the record's.
+ */
+export function titledBy(live: Live, task: string): Live['summary'] {
+  return live.summary.title === NEW_CHAT && live.summary.id === null && !live.named ? { ...live.summary, title: task.slice(0, 70) } : live.summary
+}
 
 /** The fields every new `Live` starts with, whichever answer it is built from. */
 type Starting = 'turns' | 'quarantine' | 'phase' | 'checking' | 'hook' | 'agents' | 'agentCounts' | 'composing' | 'thinking' | 'tokens' | 'running'

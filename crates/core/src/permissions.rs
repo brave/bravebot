@@ -62,6 +62,10 @@ pub enum Subject {
     WebSearch,
     /// Calling a tool of an MCP server a person declared, named `alias:tool`.
     Mcp,
+    /// Having a processor read an event an MCP server handed over, asked one of the fixed
+    /// questions of [`crate::processor::EventQuestion`]: named `alias:question`. A rule matches the
+    /// server's alias and the question's name and nothing an event holds.
+    Event,
 }
 
 impl Subject {
@@ -74,6 +78,7 @@ impl Subject {
             Self::WebFetch => "WebFetch",
             Self::WebSearch => "WebSearch",
             Self::Mcp => "Mcp",
+            Self::Event => "Event",
         }
     }
 
@@ -86,6 +91,7 @@ impl Subject {
             "WebFetch" => Some(Self::WebFetch),
             "WebSearch" => Some(Self::WebSearch),
             "Mcp" => Some(Self::Mcp),
+            "Event" => Some(Self::Event),
             _ => None,
         }
     }
@@ -421,8 +427,14 @@ impl Rule {
         };
         let mut typed_unreadable = None;
         let pattern = match specifier {
-            // A bare family name, and `(*)`, are the same rule and cover every use of it.
-            None | Some("*") => Pattern::Everything,
+            // A bare family name, and `(*)`, are the same rule and cover every use of it. Not for
+            // an `Event` rule that grants: it has to name the server and the question (PERM-1).
+            None | Some("*") if subject != Subject::Event || ruling != Ruling::Allow => {
+                Pattern::Everything
+            }
+            None | Some("*") => {
+                return Err(Rejected::new(text, Unreadable::NotAnEventRule));
+            }
             Some("") => {
                 return Err(Rejected::new(text, Unreadable::EmptyBrackets));
             }
@@ -462,6 +474,8 @@ impl Rule {
             }
             Some(specifier) if subject == Subject::Mcp => tool_pattern(specifier)
                 .ok_or_else(|| Rejected::new(text, Unreadable::NotAToolRule))?,
+            Some(specifier) if subject == Subject::Event => event_pattern(specifier, ruling)
+                .ok_or_else(|| Rejected::new(text, Unreadable::NotAnEventRule))?,
             // Nothing in a search call is routing a rule could name: the host is fixed in source
             // and the query is the planner's own words. A rule that matched them would be the
             // driver deciding from content, so only the bare family is a rule.
@@ -839,6 +853,10 @@ pub enum Unreadable {
     NotAHost,
     /// An `Mcp` rule whose specifier is not `alias` or `alias:tool`.
     NotAToolRule,
+    /// An `Event` rule whose specifier is not `alias:question` with a question of the closed set,
+    /// or an `Event` rule that grants and names no question, as the bare family, `alias` or
+    /// `alias:*`. Only a rule that restricts may cover every question of a server.
+    NotAnEventRule,
     /// A `WebSearch` rule with a specifier, as `WebSearch(domain:example.com)` or
     /// `WebSearch(weather)`. A search has no host a person chooses and its query is content, so
     /// there is nothing a specifier could match.
@@ -1337,6 +1355,21 @@ impl Permissions {
         self.deciding(|rule, _| rule.subject == Subject::Mcp && rule.covers_tool(alias, tool))
     }
 
+    /// What the rules say about having a processor read an event held for the server declared as
+    /// `alias`, asked the question named `question`.
+    ///
+    /// The two names and nothing an event holds: a server's alias is what a person typed, and the
+    /// question's name is one of a closed set the driver wrote. A rule naming another server, or
+    /// another question, decides nothing here (PERM-1).
+    pub fn for_event(&self, alias: &str, question: &str) -> Decision {
+        decision_of(self.rule_for_event(alias, question))
+    }
+
+    /// The rule that decides [`Permissions::for_event`].
+    pub fn rule_for_event(&self, alias: &str, question: &str) -> Option<(Ruling, &Rule)> {
+        self.deciding(|rule, _| rule.subject == Subject::Event && rule.covers_tool(alias, question))
+    }
+
     /// What the rules say about running a whole pipeline.
     ///
     /// Each stage is judged on its own and the strictest answer wins, which is the same rule
@@ -1599,6 +1632,19 @@ fn tool_pattern(specifier: &str) -> Option<Pattern> {
         Some((server, "*")) => alias(server).then(|| Pattern::Server(server.to_string())),
         Some((server, tool)) => (alias(server) && word(tool))
             .then(|| Pattern::Tool(server.to_string(), tool.to_string())),
+    }
+}
+
+/// Read an `Event` specifier: `alias:question`, with `question` one of the closed set of
+/// [`crate::processor::EventQuestion`], and for a rule that restricts also `alias` and `alias:*`,
+/// which cover every question of the server. A rule that grants has to name the question, so no
+/// allow rule reads an event of a server for any question the driver may add later.
+fn event_pattern(specifier: &str, ruling: Ruling) -> Option<Pattern> {
+    match tool_pattern(specifier)? {
+        Pattern::Tool(server, question) => crate::processor::EventQuestion::parse(&question)
+            .map(|_| Pattern::Tool(server, question)),
+        Pattern::Server(server) => (ruling != Ruling::Allow).then_some(Pattern::Server(server)),
+        _ => None,
     }
 }
 
@@ -6147,6 +6193,126 @@ mod tests {
                 "{alias}:{tool} was matched"
             );
         }
+    }
+
+    /// A rule names a server and a question and matches both whole: another server, another
+    /// question and a server whose name starts the same decide nothing. Deny wins over ask and
+    /// allow for the same pair, whichever order the lists are read in (PERM-2).
+    ///
+    /// The wrong implementations it rejects: matching the server alone, so an allow for one question
+    /// reads an event for every question; matching by prefix, so `weather` covers `weather2`; and
+    /// letting an allow rule beat a deny.
+    #[test]
+    fn an_event_rule_covers_the_server_and_the_question_it_names_and_deny_comes_first() {
+        let permissions = rules(
+            &["Event(news)"],
+            &["Event(weather:urgency)"],
+            &["Event(weather:actionable)", "Event(news:kind)"],
+        );
+        assert_eq!(
+            permissions.for_event("weather", "actionable"),
+            Decision::Ruled(Ruling::Allow)
+        );
+        assert_eq!(
+            permissions.for_event("weather", "urgency"),
+            Decision::Ruled(Ruling::Ask)
+        );
+        assert_eq!(
+            permissions.for_event("news", "kind"),
+            Decision::Ruled(Ruling::Deny),
+            "an allow rule beat a deny rule for the same pair"
+        );
+        for (alias, question) in [
+            ("weather", "kind"),
+            ("weather2", "actionable"),
+            ("weathe", "actionable"),
+            ("other", "actionable"),
+            ("", ""),
+        ] {
+            assert_eq!(
+                permissions.for_event(alias, question),
+                Decision::Unmatched,
+                "{alias}:{question} was matched"
+            );
+        }
+    }
+
+    /// An allow rule has to name the question: the bare family, the server alone and `alias:*` are
+    /// unreadable as grants, so no rule reads an event for a question it does not name, and one the
+    /// driver adds later is covered by no grant already written. The same texts are readable as
+    /// `deny` and `ask` rules, which cover every question of the server. A word that is not one of
+    /// the closed set is unreadable in every list.
+    ///
+    /// The wrong implementation it rejects: reading an allow rule for the server alone as a grant
+    /// for every question.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn only_a_rule_that_restricts_may_cover_every_question_of_a_server() {
+        for text in ["Event", "Event(*)", "Event(weather)", "Event(weather:*)"] {
+            let allow = Rule::parse_in(text, &anchors(), Ruling::Allow)
+                .expect_err("an allow rule read for every question");
+            assert_eq!(allow.reason, Unreadable::NotAnEventRule, "{text}");
+            for list in [Ruling::Deny, Ruling::Ask] {
+                assert!(
+                    Rule::parse_in(text, &anchors(), list).is_ok(),
+                    "{text} in {list} was not read"
+                );
+            }
+        }
+        for text in [
+            "Event(weather:summarise)",
+            "Event(weather:Actionable)",
+            "Event(:actionable)",
+            "Event(weather:actionable:kind)",
+            "Event(weather:act*)",
+            "Event(wéather:kind)",
+        ] {
+            for list in [Ruling::Deny, Ruling::Ask, Ruling::Allow] {
+                let rejected = Rule::parse_in(text, &anchors(), list)
+                    .expect_err("a word outside the closed set was read");
+                assert_eq!(rejected.reason, Unreadable::NotAnEventRule, "{text} {list}");
+            }
+        }
+    }
+
+    /// The two families are separate: a rule about a server's tool never answers whether an event
+    /// is read, and a rule about reading an event never answers a call to a tool. The reply to an
+    /// event is an ordinary call, put as any call is (SERVERS-7), so an `Event` allow rule grants
+    /// no call and an `Mcp` allow rule grants no read.
+    ///
+    /// The wrong implementation it rejects: one shared pattern list for `Mcp` and `Event`, where an
+    /// allow rule for `weather:*` reads every event of the server, or an allow rule for
+    /// `weather:actionable` calls a tool of that name.
+    #[test]
+    fn an_event_rule_answers_no_call_and_an_mcp_rule_answers_no_read() {
+        let permissions = rules(
+            &[],
+            &[],
+            &[
+                "Event(weather:actionable)",
+                "Mcp(weather:*)",
+                "Mcp(news:kind)",
+            ],
+        );
+        assert_eq!(
+            permissions.for_event("weather", "actionable"),
+            Decision::Ruled(Ruling::Allow)
+        );
+        assert_eq!(
+            permissions.for_event("weather", "kind"),
+            Decision::Unmatched
+        );
+        assert_eq!(permissions.for_event("news", "kind"), Decision::Unmatched);
+        assert_eq!(
+            permissions.for_mcp("weather", "reply"),
+            Decision::Ruled(Ruling::Allow)
+        );
+        let only_the_event = rules(&[], &[], &["Event(weather:actionable)"]);
+        assert_eq!(
+            only_the_event.for_mcp("weather", "actionable"),
+            Decision::Unmatched,
+            "an Event rule granted a call"
+        );
     }
 
     /// A plan's call is decided by the rules about a server's tool, and a plan's other steps by none

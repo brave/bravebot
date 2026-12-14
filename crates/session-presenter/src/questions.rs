@@ -282,6 +282,10 @@ pub struct Write {
     pub hidden: u64,
     #[serde(deserialize_with = "crate::questions::sent")]
     pub hidden_note: Option<String>,
+    /// Left out: a write that sends a request to an external service is never put to a device
+    /// (IMAGEGEN-6), so no card draws it. Read so that the payload the bridge writes still reads.
+    #[serde(deserialize_with = "crate::questions::sent")]
+    outgoing: LeftOut,
     pub existing: bool,
     pub added: u64,
     pub removed: u64,

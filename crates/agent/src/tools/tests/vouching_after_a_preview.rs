@@ -9,18 +9,26 @@ use bravebot_core::file_authority::FileAuthority;
 use bravebot_core::policy::{ReleasePlan, Routing};
 
 /// Answers a vouch question yes, after starting a `run` line on the first question when it
-/// holds an authority to start one on, and after distrusting `note.txt` on the first question
-/// when it holds an authority to do that on. Says the answer was `mode`'s, where that is set,
-/// as a permission mode answering for the user does. Counts the questions it was asked. Every
-/// other question is Unattended's.
+/// holds an authority to start one on, after distrusting `note.txt` on the first question
+/// when it holds an authority to do that on, and after rewriting `note.txt` on disk on the
+/// first question when it holds a text to write there. Says the answer was `mode`'s, where
+/// that is set, as a permission mode answering for the user does. Counts the questions it was
+/// asked. Every other question is Unattended's.
 struct SaysYes {
     starts_a_program_on: Option<FileAuthority>,
     distrusts_the_note_on: Option<FileAuthority>,
+    /// A file to rewrite and the text to put in it, written straight to the disk rather than
+    /// through the file authority, so it moves none of the counters this process keeps.
+    rewrites_the_note: Option<(std::path::PathBuf, &'static str)>,
     mode: Option<&'static str>,
     asked: usize,
 }
 
 impl Confirmer for SaysYes {
+    #[expect(
+        clippy::expect_used,
+        reason = "a test fixture fails if it cannot rewrite the note"
+    )]
     fn confirm_vouch(&mut self, _request: &VouchRequest) -> Decision {
         self.asked += 1;
         if let Some(authority) = self.starts_a_program_on.take() {
@@ -28,6 +36,21 @@ impl Confirmer for SaysYes {
         }
         if let Some(authority) = self.distrusts_the_note_on.take() {
             authority.publish("note.txt", bravebot_core::label::Integrity::Untrusted);
+        }
+        if let Some((path, text)) = self.rewrites_the_note.take() {
+            // Straight to the disk, as an editor or a second session writes, so the revision and
+            // the count of `run` lines move not at all: only the READ-7 token taken beside the
+            // preview can see this. The modification time is set to a fixed past instant so the
+            // token moves whatever the size does.
+            std::fs::write(&path, text).expect("rewrite the note");
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .expect("open the note to stamp it");
+            file.set_modified(
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000),
+            )
+            .expect("stamp the note");
         }
         Decision::Approve
     }
@@ -99,6 +122,11 @@ enum Meanwhile {
     Nothing,
     AProgramStarts,
     TheNoteIsDistrusted,
+    /// A write by something other than this process, which changes the file's size and moves no
+    /// counter the driver keeps.
+    TheNoteIsRewritten,
+    /// The same, with the size left alone so only the modification time moves the token.
+    TheNoteIsRewrittenTheSameSize,
 }
 
 /// Reads `note.txt`, which nobody vouched for, `reads` times in one turn with a person who
@@ -133,11 +161,22 @@ fn read_note_answered_by(
         &mut sink,
     )
     .expect("policy");
+    let rewrites_the_note = match meanwhile {
+        Meanwhile::TheNoteIsRewritten => Some((
+            scratch.path.join("note.txt"),
+            "a line rewritten by another process\n",
+        )),
+        Meanwhile::TheNoteIsRewrittenTheSameSize => {
+            Some((scratch.path.join("note.txt"), "b line\n"))
+        }
+        Meanwhile::Nothing | Meanwhile::AProgramStarts | Meanwhile::TheNoteIsDistrusted => None,
+    };
     let mut person = SaysYes {
         starts_a_program_on: matches!(meanwhile, Meanwhile::AProgramStarts)
             .then(|| policy.file_authority()),
         distrusts_the_note_on: matches!(meanwhile, Meanwhile::TheNoteIsDistrusted)
             .then(|| policy.file_authority()),
+        rewrites_the_note,
         mode,
         asked: 0,
     };
@@ -293,6 +332,105 @@ fn a_yes_is_not_spent_when_a_program_started_while_the_person_was_asked() {
 #[test]
 fn a_read_after_a_thrown_away_answer_asks_the_person_again() {
     let (said, still_quarantined, asked, trail) = read_note(true, 2);
+    assert!(
+        said[0].contains("changed while the user was being asked about it"),
+        "the first answer was not thrown away: {}",
+        said[0]
+    );
+    assert_eq!(
+        asked, 2,
+        "the second read did not put the question again: {}",
+        said[1]
+    );
+    assert!(
+        !still_quarantined,
+        "a yes given to the second question was not spent: {}",
+        said[1]
+    );
+    assert!(
+        !said[1].contains("changed while the user was being asked about it"),
+        "the second answer was thrown away too: {}",
+        said[1]
+    );
+    assert_eq!(
+        trail
+            .matches("note.txt: quarantined, so the user is offered the chance to vouch for it")
+            .count(),
+        2,
+        "the trail does not show the second offer: {trail}"
+    );
+}
+
+/// The regression it rejects: a vouch checked only against the counters this process keeps. A
+/// write by something other than this process moves the path's revision not at all and starts no
+/// `run` line, so a check on those two alone spends the yes on bytes the person and the check
+/// never saw. The READ-7 change token taken beside the preview catches it, and the answer is
+/// thrown away as the stale one it is. The control is the same run with nothing rewritten, where
+/// the same yes is spent: a read that never compared the token, or that threw every yes away,
+/// would not pass both halves.
+#[test]
+fn a_yes_a_person_gave_is_not_spent_on_a_file_another_process_rewrote_while_the_question_was_open()
+{
+    let (spent, trusted, _, _) = read_note_answered_by(None, Meanwhile::Nothing, 1);
+    assert!(
+        !trusted,
+        "a yes with nothing rewritten was not spent: {}",
+        spent[0]
+    );
+
+    let (said, still_quarantined, asked, trail) =
+        read_note_answered_by(None, Meanwhile::TheNoteIsRewritten, 1);
+    let said = &said[0];
+    assert_eq!(asked, 1, "{said}");
+    assert!(
+        still_quarantined,
+        "a yes was spent on a file another process rewrote while the question was open: {said}"
+    );
+    assert!(
+        said.contains("changed while the user was being asked about it"),
+        "the planner was not told the answer was thrown away: {said}"
+    );
+    assert!(
+        said.contains("nothing was trusted"),
+        "the planner was not told nothing was trusted: {said}"
+    );
+    assert!(
+        !said.contains("The permission mode answered"),
+        "a person's answer was reported as a mode's: {said}"
+    );
+    assert!(
+        trail.contains("not trusted: it changed while the question was being answered"),
+        "the trail does not record the answer as thrown away: {trail}"
+    );
+}
+
+/// The regression it rejects: a token check that reads the size alone. A rewrite of the same size
+/// leaves the size unmoved, so only the modification time can carry the change; an implementation
+/// that hashed the size and not the time would spend this yes.
+#[test]
+fn a_yes_a_person_gave_is_not_spent_on_a_same_size_rewrite_that_moved_the_modification_time() {
+    let (said, still_quarantined, asked, _) =
+        read_note_answered_by(None, Meanwhile::TheNoteIsRewrittenTheSameSize, 1);
+    let said = &said[0];
+    assert_eq!(asked, 1, "{said}");
+    assert!(
+        still_quarantined,
+        "a yes was spent on a same-size rewrite the clock says happened: {said}"
+    );
+    assert!(
+        said.contains("changed while the user was being asked about it"),
+        "the planner was not told the answer was thrown away: {said}"
+    );
+}
+
+/// The regression it rejects: a thrown-away answer that leaves the path marked as asked about, so
+/// the next read offers nothing and the read's own advice to read again is false. The first read's
+/// answer is thrown away because the file was rewritten; the second puts the question again, and
+/// with nothing rewritten in between a yes is spent and the file is trusted.
+#[test]
+fn a_read_after_a_rewritten_files_answer_was_thrown_away_asks_the_person_again() {
+    let (said, still_quarantined, asked, trail) =
+        read_note_answered_by(None, Meanwhile::TheNoteIsRewritten, 2);
     assert!(
         said[0].contains("changed while the user was being asked about it"),
         "the first answer was not thrown away: {}",

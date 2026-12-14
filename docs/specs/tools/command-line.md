@@ -293,6 +293,20 @@ counted from a directory nobody may have vouched for, so those refusals state th
 count taken from the directory's entries. Whether a line is refused for either is still one bit
 about the tree per call, which is listed under [Known costs](../labels.md#known-costs).
 
+An operand is text, so a name that is not valid UTF-8 cannot be one. The walk does not render such
+a name lossily, since the rendering is also the spelling of another file's name and the two would
+become one operand. A name that is not UTF-8 that a pattern would match, or a directory whose name
+is not UTF-8 that the walk would enter, refuses the line with a sentence that names no file and no
+count and tells the planner to write a pattern that does not match it. The name is never dropped,
+and no other file stands in for it. A name that is not UTF-8 that no part of the pattern reaches,
+including a name beginning with a dot that the pattern does not write the dot of and a directory
+that `**` does not enter, refuses nothing. Whether a line is refused for this is one more bit about
+the tree per call, of the same kind as the two above, and is listed under the same Known costs
+entry. This paragraph is about a name an operand would take from a directory. A `~` whose home is not
+valid UTF-8 is refused for the same reason, that an operand is text, although the home is a fact of
+the session's own environment rather than a name a directory holds, and the paragraph on a leading
+`~` below states it.
+
 **The names a pattern matched are for the person, not the planner.** What is said to the planner
 about a line is said in the words the planner wrote: the result of a run, the account of a job that
 started, moved or ended, an error that the line did not start or run, and a refusal by a deny rule,
@@ -389,7 +403,15 @@ person's own: resolved against the state directory, every one of them would inst
 the directory holding this program's settings, credentials and session records. A delegate resolves
 a `~` against the directory its parent did, and the interface expands a `~` somebody types against
 the same answer, so the two spellings cannot name different files. A machine naming no home
-directory refuses the `~` rather than inventing one.
+directory refuses the `~` rather than inventing one. A home directory whose path is not valid UTF-8
+refuses the `~` for the reason an operand is text: the path cannot be put in the plan, and its lossy
+rendering is the spelling of another directory, so `~` under it would name a directory that is not
+the home on disk. The refusal is one fixed sentence that spells no byte of the home and no count,
+and it is raised for a word whatever the word holds after the `~`, so neither a command rule nor a
+walk is asked about the home. A word with no `~` in it is not judged against the home and is
+unaffected. The home is a fact of the session read from the person's own environment rather than a
+name read out of a directory, so whether it can be an operand is not a Known cost of a directory
+nobody vouched for: it is one bit about the session, the same kind as having no home at all.
 
 **Why bounded.** An approval prompt long enough that nobody reads it is a prompt that grants
 everything and asks nothing.
@@ -407,6 +429,15 @@ everything and asks nothing.
 `verified-by: bravebot_agent::cmdline::names_past_the_bound_are_refused_without_a_count`
 `verified-by: bravebot_agent::cmdline::names_up_to_the_bound_still_expand`
 `verified-by: bravebot_agent::cmdline::a_walk_past_the_directory_ceiling_is_refused_with_the_cap_only`
+`verified-by: bravebot_agent::cmdline::a_pattern_matching_a_name_that_is_not_text_and_its_lookalike_is_refused`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_text_does_not_refuse_a_pattern_that_does_not_match_it`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_text_is_reached_by_a_star_and_not_by_a_literal`
+`verified-by: bravebot_agent::cmdline::a_directory_that_is_not_text_is_refused_where_the_walk_would_enter_it`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_utf8_is_not_held_as_its_lossy_lookalike`
+`verified-by: bravebot_agent::cmdline::a_walk_refuses_a_name_that_is_not_text_and_does_not_merge_it_with_its_lookalike`
+`verified-by: bravebot_agent::cmdline::a_hidden_directory_that_is_not_text_is_stepped_over_by_a_tree_pattern`
+`verified-by: bravebot_agent::cmdline::the_refusal_of_a_name_that_is_not_text_spells_no_name_and_no_count`
+`verified-by: bravebot_agent::turn::a_glob_matching_a_name_that_is_not_utf8_refuses_the_line_before_anyone_is_asked`
 `verified-by: bravebot_agent::turn::the_refusal_of_too_many_matched_names_does_not_state_how_many_matched`
 `verified-by: bravebot_agent::cmdline::a_tree_pattern_does_not_descend_into_an_ignored_directory`
 `verified-by: bravebot_agent::cmdline::a_dot_file_is_matched_only_by_a_pattern_that_writes_the_dot`
@@ -439,6 +470,9 @@ everything and asks nothing.
 `verified-by: bravebot_agent::cmdline::a_range_counts_and_keeps_the_padding_it_was_written_with`
 `verified-by: bravebot_agent::cmdline::a_leading_tilde_becomes_the_home_directory`
 `verified-by: bravebot_agent::cmdline::a_tilde_with_no_home_to_stand_for_is_refused`
+`verified-by: bravebot_agent::cmdline::a_tilde_under_a_home_that_is_not_text_is_refused_rather_than_rendered`
+`verified-by: bravebot_agent::cmdline::a_word_with_no_tilde_is_not_refused_for_a_home_that_is_not_text`
+`verified-by: bravebot_agent::cmdline::a_tilde_under_a_home_that_is_not_text_reaches_no_operand_of_the_rules`
 `verified-by: bravebot_agent::home::the_profile_directory_is_the_home_itself_rather_than_the_state_directory`
 `verified-by: bravebot_agent::home::an_absent_home_names_no_profile_directory_for_a_tilde`
 `verified-by: bravebot_agent::turn::a_tilde_in_a_command_line_stands_for_the_home_directory_and_not_the_state_directory`
@@ -568,6 +602,82 @@ names, settings and file-system identity, never the bytes of a file.
 file's bytes go into a program, so the plan reports it as private input and it takes the
 standard-input gate of [run.md](run.md#RUN-6) whichever file it names. `2>&1` renames a
 descriptor and touches no file.
+
+**A `<` source is judged as a read.** This process opens the source in place of the stage, so the
+profile that holds a stage out of the credential table ([SANDBOX-12](../sandboxing.md#SANDBOX-12))
+and out of the person's `denyRead` ([SANDBOX-25](../sandboxing.md#SANDBOX-25)) does not see it. The
+source is therefore judged by `bravebot_sandbox::rules::judged_request` as a read, where the file
+lands, when the line is compiled and again immediately before each open, so a link an earlier part
+of the line left is judged by the file it reaches. A source at or inside a credential location, a
+path [PATHREQ-3](request-path.md#PATHREQ-3) refuses, or a path `denyRead` covers is refused in every
+permission mode and with every sandbox mode, a line run with `unconfined` and a line under `off`
+included, and the refusal gives no remedy, since `/add-dir` and `request_path` do not lift these. A
+`<` inside a command substitution is opened by the same run and takes the same check. Where
+`permissions.readsStayInWorkspace` holds, a source outside the workspace and the directories opened
+beside it is refused ([PERM-16](../permissions.md#PERM-16)). Any other source outside the workspace is
+not refused for leaving it, in any mode: a stage reads such a file under the profile, so requiring
+`/add-dir` for `cat < /etc/hosts` would refuse a read the sandbox allows. A prompt, where there is
+one, shows the line and so the source; a mode that asks about nothing shows it to nobody, and the
+refusals here are what holds. A source is judged by `judged_request` as a read is for the file
+tools, so a source under `~/.ssh` is refused where a stage may read `~/.ssh/config`
+([SANDBOX-12](../sandboxing.md#SANDBOX-12)). A source that cannot be followed to where it lands (a
+link that loops, a directory that cannot be searched) is refused, as a destination is. A source
+that nothing is at yet, because an earlier part of the line makes it, is judged by its own name: a
+refusal of the place it names (a credential location, a `denyRead` entry that names it, a name
+holding a wildcard) applies to it, a refusal of a directory alone (the home directory, a directory
+above it) does not apply to a file made in that directory, and the check is made again when the
+source is opened. A name holds a wildcard where one of its own names holds `*` or `?`, and a Windows
+prefix such as `\\?\C:` is not a name. A session with no home directory has no credential table to
+judge a path against, and the table is not applied there; a name that holds a wildcard and the
+person's `denyRead` entries that are absolute paths are still refused.
+
+A link swapped in between the check made immediately before the open and the open itself is the
+window a destination has, and is not closed here.
+
+A hard link to a credential file, or to a file the person's `denyRead` covers, is judged under
+each other name the file has. The file system gives the link count of the file the source lands on,
+and the open directories are walked for the names with the same device and inode. Each name found
+is judged as the landing is. Where fewer names are found than the link count says, or the walk did
+not finish, the source is refused when the session has a home directory or the person denies
+something, since a rule may be about a name that was not found. A name of a file in a directory
+that is not open is such a name, so a file with a second link outside the open directories is
+refused in a session with a home directory.
+
+A second absolute path to the working directory or to an open directory (a macOS firmlink, a Linux
+bind mount) gives the file a name that no entry about the first path matches, and the landing of
+that name is itself. The directory identities (device and inode) of the working directory and of
+the open directories are compared with the directories the landing is beneath, and the file is
+judged under its spelling beneath each open directory that is the same directory. A spelling that
+is not UTF-8 is a name that cannot be found, as above.
+
+Only the path, the file system and the person's settings decide; no byte of a file is read. The
+credential table `judged_request` reads is the table the stage profile is built
+from (`CREDENTIAL_DIRECTORIES` and the platform tables of `bravebot_sandbox::base`). It holds every
+platform's rows, where a stage's profile holds the running platform's.
+
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_in_every_mode`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_path_the_person_denies_reading_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_an_allowed_path_still_runs`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_inside_a_substitution_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_place_no_request_is_granted_for_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_outside_the_workspace_is_refused_where_reads_stay_inside`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_however_the_line_is_run`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_source_that_cannot_be_placed_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_session_with_no_home_is_judged_by_the_deny_list_alone`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_a_file_the_line_makes_in_a_workspace_at_the_home_directory_runs`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_a_file_not_made_yet_is_refused_where_its_own_name_is`
+`verified-by: bravebot_sandbox::rules::a_name_holds_a_wildcard_only_in_a_name_of_the_path`
+`verified-by: bravebot_sandbox::rules::a_source_too_long_for_the_ordinary_spelling_is_refused_beneath_a_short_protected_place`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_path_alone_reaches`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_spelled_with_dotdot_is_refused_and_one_with_a_trailing_space_is_not`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_on_this_machines_own_share_of_a_drive_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_the_other_spelling_of_a_letter_whose_case_is_two_letters`
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_with_or_without_a_verbatim_prefix`
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_in_the_other_case_and_by_a_letter_whose_case_is_two_letters`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_hard_link_to_a_file_that_is_refused_by_its_path_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_a_denied_name_found_among_its_other_names`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_file_whose_every_name_is_found_and_allowed_still_runs`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_whose_other_names_cannot_all_be_found_is_refused_where_a_rule_could_apply`
 
 Neither does an output redirection to `/dev/null`, spelled exactly so. It discards the stream: the
 route stays in the plan and at the prompt, but the path joins no write set, takes none of the write
@@ -1500,6 +1610,73 @@ is `(U,priv)` under an expansion, and the planner reads it only where it may rea
 `verified-by: bravebot_agent::exec::a_program_that_prints_an_expanded_value_puts_it_in_its_own_output_only`
 `verified-by: bravebot_core::policy::output_of_a_vouched_line_carrying_an_expansion_is_untrusted`
 
+<a id="CMDLINE-18"></a>
+### CMDLINE-18: a step that runs Python starts with `-P`
+
+When the file a step's program resolved to is a Python interpreter, the compiler puts `-P` in front of
+the arguments the line wrote. Python then leaves the script's directory, or the working directory for
+`-c` and `-m`, off its module search path, so a file in that directory named like a module the
+program imports does not run in place of the module. The option is in the step's argument vector, so
+the prompt, the key of a vouched or remembered entry, the trail, the text the planner is told and the
+execution path all hold the vector that runs ([RUN-2](run.md#RUN-2), [RUN-8](run.md#RUN-8)).
+A vouched or remembered entry made for the argument vector without `-P` does not cover the line, and
+the person is asked again.
+
+The interpreter is identified from the name of the resolved file and the first argument the line
+wrote, and from no byte of any file ([LABEL-4](../labels.md#LABEL-4)):
+
+- The name is `python` followed by a version of 3.11 or later and an optional `t` or `d`
+  (`python3.12`, `python3.13t`, `python4`). `.exe` and `.com` are read as
+  [SANDBOX-30](../sandboxing.md#SANDBOX-30) reads them. `pypy3`, `pythonw3`, `python3-config` and a
+  name that merely contains `python` are not Python. A program started through a link is identified
+  by the file the link leads to, so a virtual environment's `python` is hardened when it leads to a
+  `python3.12`.
+- A name that spells a version before 3.11 is left as written, since those interpreters reject
+  `-P` and the line would fail where it ran before.
+- A name that spells no version, or Python 3 with no minor version (`python`, `python3`), is left as
+  written. A file with that
+  name is the interpreter itself, a stub or a shim (macOS's `/usr/bin/python3`, a pyenv or asdf
+  shim, a virtual environment made with `--copies`), and which version it runs is not in the name,
+  so `-P` could make a line that ran fail with `Unknown option: -P`. Such a line keeps Python's
+  default module search path, which is recorded under Known costs.
+- A line whose first argument is `-P` or `-I`, which implies it, is left as written.
+
+The rules a person wrote ([permissions.md](../permissions.md)) are matched against the words the line
+wrote, without the inserted option, in both places they are asked ([PERM-7](../permissions.md#PERM-7)),
+so a rule for `python3 build.py` still covers the line. The text the planner is told names the
+vector that runs. A step records that the first argument was inserted by the compiler
+(`Step::hardened`), set from the name and the line's own words only.
+
+A line that needs a sibling module of its script, or of the working directory, names it with an
+explicit module path (`PYTHONPATH=. python3 ...` is an assignment and is asked about as
+[RUN-8](run.md#RUN-8) says, `env PYTHONPATH=. python3 ...` shows the assignment in the argv) or
+packages it.
+
+**Why.** [RUN-2](run.md#RUN-2) has a person endorse the program, its arguments and its directory.
+Python also reads modules from the script's directory or the working directory without naming them, so
+a file an earlier step or a checkout wrote there runs under an endorsement that never showed it.
+Closing that at the compiler keeps the decision on the resolved file's name and the line's words, and
+the endorsement is for the vector that runs.
+
+**What it covers.** Only a step whose resolved file is a Python interpreter. A Python started by
+another program (`env python3`, `sh -c 'python3 ...'`, `uv run`, `make`) is not identified, as the
+other tables here identify a program by its own file only. `-P` does not remove a path named by
+`PYTHONPATH`, a `.pth` file or a `usercustomize` in the user site, which
+[SANDBOX-30](../sandboxing.md#SANDBOX-30) checks as variables that choose code. `-I` is not used,
+because it also ignores `PYTHON*` variables and the user site, which a person's virtual environment
+and installed packages may rely on.
+
+`verified-by: bravebot_agent::cmdline::a_python_step_starts_with_the_safe_path_option`
+`verified-by: bravebot_agent::cmdline::only_a_python_that_takes_the_option_is_hardened`
+`verified-by: bravebot_agent::cmdline::a_python_line_that_already_isolates_its_path_is_not_changed`
+`verified-by: bravebot_agent::cmdline::a_link_is_hardened_by_the_file_it_leads_to`
+`verified-by: bravebot_agent::cmdline::the_marks_of_a_hardened_step_stay_with_their_arguments`
+`verified-by: bravebot_agent::cmdline::the_rules_are_asked_about_the_words_the_line_wrote`
+`verified-by: bravebot_agent::cmdline::the_vector_that_is_shown_and_told_is_the_hardened_one`
+`verified-by: bravebot_core::command::a_hardened_step_hides_its_inserted_option_from_the_rules_and_not_from_its_key`
+`verified-by: bravebot_core::policy::a_rule_written_for_the_line_still_decides_a_plan_the_compiler_hardened`
+`verified-by: bravebot_agent::exec::a_python_line_does_not_import_a_module_planted_in_its_directory`
+
 ## Amendments to existing specs
 
 This spec cannot land without these. Each is a real change to a normative clause and none should be
@@ -1549,6 +1726,17 @@ nothing until you have opened that file.
 
 ## Known costs
 
+- **A Python started by another program, or by a file with no version in its name, keeps its module
+  search path ([CMDLINE-18](#CMDLINE-18)).**
+  The compiler identifies an interpreter by the file a step's program resolved to, so `env python3`,
+  `sh -c 'python3 ...'`, `uv run`, `make` and a script whose shebang names Python run with Python's
+  default path, and a file beside the script or in the working directory can still be imported. So
+  does a step whose resolved file is named `python` or `python3`, which is a stub, a shim or a copy
+  of an interpreter of any version; only a link to a `python3.N` file, which resolves to that name,
+  is hardened. Finding a Python inside another program's arguments or a script's first line, or
+  asking an interpreter for its version, would read an argument's meaning or a file's bytes or
+  start a program, which the compiler does not do. The pinned part is that an unversioned name is
+  left as written (`bravebot_agent::cmdline::only_a_python_that_takes_the_option_is_hardened`).
 - **A compiler is a thing that can be wrong.** It is smaller than a shell and it is the only reader
   of the line, so a bug is a wrong plan rather than a divergence between two interpreters, but a
   wrong plan is still shown to a person as if it were right. The mitigation is that the plan, not

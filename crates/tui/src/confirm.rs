@@ -18,6 +18,7 @@ use bravebot_core::ask::{Answer as UserAnswer, Asking};
 use ratatui::Terminal;
 use ratatui::backend::Backend;
 use ratatui::crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyModifiers};
+use std::io::IsTerminal;
 
 mod chrome;
 mod grants;
@@ -70,6 +71,8 @@ use write::{draw, write_answer_for};
 pub struct TerminalConfirmer<'t, B: Backend> {
     terminal: &'t mut Terminal<B>,
     wheel_rows: u16,
+    /// Whether stdin and stdout are a terminal, where a test says so. `None` asks the process.
+    terminals: Option<[bool; 2]>,
 }
 
 impl<'t, B: Backend> TerminalConfirmer<'t, B> {
@@ -77,7 +80,16 @@ impl<'t, B: Backend> TerminalConfirmer<'t, B> {
         Self {
             terminal,
             wheel_rows,
+            terminals: None,
         }
+    }
+
+    /// The same, where stdin and stdout are a terminal as `terminals` says, for a test that cannot
+    /// give the process a terminal.
+    #[cfg(test)]
+    fn on_terminals(mut self, terminals: [bool; 2]) -> Self {
+        self.terminals = Some(terminals);
+        self
     }
 }
 
@@ -168,12 +180,42 @@ impl<B: Backend> Confirmer for TerminalConfirmer<'_, B> {
         crate::ask::ask(self.terminal, asking)
     }
 
+    /// The terminal draws the form, but only where stdin and stdout are both a terminal (SERVERS-28).
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        a_terminal_is_there_on(self.terminals)
+    }
+
     /// Never anything. This confirmer runs the turn on the thread that owns the terminal, so while
     /// one is running there is no box to type into and nothing can have arrived. Interjecting
     /// belongs to [`crate::remote_confirm::RemoteConfirmer`], where the turn is off on its own
     /// thread and the interface is still taking keys.
     fn interjection(&mut self) -> Option<String> {
         None
+    }
+}
+
+/// Whether a form can be put, as [`a_terminal_is_there`] says for `terminals`, or for the streams
+/// of this process where there are none.
+pub(crate) fn a_terminal_is_there_on(
+    terminals: Option<[bool; 2]>,
+) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+    let [stdin, stdout] = terminals.unwrap_or_else(|| {
+        [
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        ]
+    });
+    a_terminal_is_there(stdin, stdout)
+}
+
+/// Whether a form can be put: a terminal on both streams, which the person reads and answers at.
+pub(crate) fn a_terminal_is_there(
+    stdin: bool,
+    stdout: bool,
+) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+    match stdin && stdout {
+        true => Ok(()),
+        false => Err(bravebot_core::policy::NobodyToAsk::Headless),
     }
 }
 
@@ -556,6 +598,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         }
     }
 
@@ -1758,6 +1801,7 @@ mod tests {
             backend: bravebot_config::mcp::Backend::Native,
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut deciding = vec!["/opt/tool/serve".to_string()];
         deciding.extend(reads);
@@ -2493,9 +2537,48 @@ mod tests {
     pub(super) fn an_editable_write() -> WriteRequest {
         WriteRequest {
             may_edit: true,
+            outgoing: None,
             ..request("new line\n", Some("old line\n"))
         }
     }
 
     mod mouse_tests;
+
+    /// SERVERS-28: the terminal puts a server's form only where stdin and stdout are both a
+    /// terminal, and says nobody is there for any other pair.
+    /// Rejects: `||` in place of `&&`, which puts a form where output is piped or input is.
+    #[test]
+    fn a_servers_form_is_put_only_where_both_streams_are_a_terminal() {
+        use bravebot_core::policy::NobodyToAsk;
+        assert_eq!(a_terminal_is_there(true, true), Ok(()));
+        for (stdin, stdout) in [(false, true), (true, false), (false, false)] {
+            assert_eq!(
+                a_terminal_is_there(stdin, stdout),
+                Err(NobodyToAsk::Headless),
+                "{stdin} {stdout}"
+            );
+        }
+    }
+
+    /// SERVERS-28: the terminal confirmer's own answer follows the two streams it is given.
+    /// Rejects: a confirmer that drops the override and always answers from the process, and one
+    /// that reads stdin for both flags, which each leave one of the mixed pairs answered wrongly.
+    #[test]
+    fn the_terminal_confirmer_puts_a_servers_form_where_both_of_its_streams_are_a_terminal() {
+        use bravebot_core::policy::NobodyToAsk;
+        let mut terminal = Terminal::new(TestBackend::new(30, 8)).expect("terminal");
+        for (stdin, stdout, expected) in [
+            (true, true, Ok(())),
+            (true, false, Err(NobodyToAsk::Headless)),
+            (false, true, Err(NobodyToAsk::Headless)),
+            (false, false, Err(NobodyToAsk::Headless)),
+        ] {
+            let confirmer = TerminalConfirmer::new(&mut terminal, 3).on_terminals([stdin, stdout]);
+            assert_eq!(
+                confirmer.can_put_a_server_question(),
+                expected,
+                "{stdin} {stdout}"
+            );
+        }
+    }
 }

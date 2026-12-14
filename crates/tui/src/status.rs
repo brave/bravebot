@@ -108,6 +108,10 @@ pub struct Facts<'a> {
     /// The checkouts the session made for its delegates and has not removed, oldest first.
     pub checkouts: &'a [bravebot_agent::workspace::SessionCheckout],
     pub model: Option<&'a str>,
+    /// Whether `model` was chosen with `/model project`, for this project.
+    pub model_for_this_project: bool,
+    /// Whether `model` was chosen with `/model session`, for this session only.
+    pub model_for_this_session: bool,
     /// The definition every turn is addressed to, where `--agent` named one (CLI-17).
     pub agent: Option<&'a bravebot_agent::standing_definition::Addressed>,
     /// Whether the `agent` setting chose it (ADDRESS-13).
@@ -115,6 +119,8 @@ pub struct Facts<'a> {
     /// How hard the model is asked to think, or `None` where nothing is asked and the service
     /// applies its own default.
     pub effort: Option<bravebot_aichat::protocol::Effort>,
+    /// Whether `effort` was chosen with `/effort project`, for this project.
+    pub effort_for_this_project: bool,
     /// Whether `effort` was chosen with `/effort session`, so it is for this session only and no
     /// later session opens on it.
     pub effort_for_this_session: bool,
@@ -667,7 +673,14 @@ fn model_and_agent_lines(facts: &Facts<'_>) -> Vec<Line> {
             t!(status_model_definitions, definition = &agent.name),
         ),
         (None, Some(model)) => {
-            model_lines(facts.config, model, t!(status_model_chosen).to_string())
+            let note = if facts.model_for_this_session {
+                t!(status_model_chosen_session)
+            } else if facts.model_for_this_project {
+                t!(status_model_chosen_project)
+            } else {
+                t!(status_model_chosen)
+            };
+            model_lines(facts.config, model, note.to_string())
         }
         (None, None) => model_lines(
             facts.config,
@@ -723,13 +736,20 @@ fn choice_lines(facts: &Facts<'_>) -> Vec<Line> {
         // applies instead.
         (chosen, true) if facts.account_effort.is_some_and(|began| began != chosen) => {
             let began = facts.account_effort.flatten();
-            let note = match facts.effort_for_this_session {
-                true => t!(
+            let note = if facts.effort_for_this_session {
+                t!(
                     status_effort_kept_for_account_this_session,
                     chosen = word(chosen)
                 )
-                .to_string(),
-                false => t!(status_effort_kept_for_account, chosen = word(chosen)).to_string(),
+                .to_string()
+            } else if facts.effort_for_this_project {
+                t!(
+                    status_effort_kept_for_account_project,
+                    chosen = word(chosen)
+                )
+                .to_string()
+            } else {
+                t!(status_effort_kept_for_account, chosen = word(chosen)).to_string()
             };
             Line::new(t!(status_effort), word(began)).with_note(note)
         }
@@ -740,9 +760,12 @@ fn choice_lines(facts: &Facts<'_>) -> Vec<Line> {
             Line::new(t!(status_effort), level.as_str()).with_note(t!(status_effort_not_read))
         }
         (Some(level), true) => {
-            let note = match facts.effort_for_this_session {
-                true => t!(status_effort_chosen_this_session).to_string(),
-                false => t!(status_effort_chosen).to_string(),
+            let note = if facts.effort_for_this_session {
+                t!(status_effort_chosen_this_session).to_string()
+            } else if facts.effort_for_this_project {
+                t!(status_effort_chosen_project).to_string()
+            } else {
+                t!(status_effort_chosen).to_string()
             };
             Line::new(t!(status_effort), level.as_str()).with_note(note)
         }
@@ -1060,6 +1083,12 @@ fn usage_lines(facts: &Facts<'_>) -> Vec<Line> {
                 );
             }
         }
+        // Under the file-wait row rather than beside it, the same way the cache figures sit under
+        // their heading: this is what the one row above divides between the four tools #3727
+        // asked about, not a fifth figure of its own. Shown only once there is a wait worth
+        // dividing, so a session with nothing to say about file access says nothing about any
+        // tool either.
+        push_file_wait_by_tool(&mut lines, facts);
     }
 
     // Beside the token count because it answers the question that count cannot. A prompt is the
@@ -1107,6 +1136,43 @@ fn usage_lines(facts: &Facts<'_>) -> Vec<Line> {
     }
 
     lines
+}
+
+/// The file-wait row's breakdown by tool (see [`bravebot_agent::timing::FileWaitByTool`]), pushed
+/// only where the combined figure is itself worth a second, and only for a tool whose own share
+/// reaches one.
+fn push_file_wait_by_tool(lines: &mut Vec<Line>, facts: &Facts<'_>) {
+    if facts.timing.file_wait_ms < 1_000 {
+        return;
+    }
+    for (millis, note) in [
+        (
+            facts.timing.file_wait_by_tool.read_file_ms,
+            t!(status_time_file_wait_read_file).to_string(),
+        ),
+        (
+            facts.timing.file_wait_by_tool.search_ms,
+            t!(status_time_file_wait_search).to_string(),
+        ),
+        (
+            facts.timing.file_wait_by_tool.run_ms,
+            t!(status_time_file_wait_run).to_string(),
+        ),
+        (
+            facts.timing.file_wait_by_tool.write_file_ms,
+            t!(status_time_file_wait_write_file).to_string(),
+        ),
+    ] {
+        if millis >= 1_000 {
+            lines.push(
+                Line::new(
+                    "",
+                    crate::indicator::format_elapsed(std::time::Duration::from_millis(millis)),
+                )
+                .with_note(note),
+            );
+        }
+    }
 }
 
 /// The other standing answer that stops a prompt appearing, and the one a person is least able
@@ -1583,9 +1649,12 @@ mod tests {
             // No checkouts, on the same footing.
             checkouts: &[],
             model: None,
+            model_for_this_project: false,
+            model_for_this_session: false,
             agent: None,
             agent_by_setting: false,
             effort: None,
+            effort_for_this_project: false,
             effort_for_this_session: false,
             model_reads_effort: true,
             breakpoints_given_up: false,
@@ -2079,6 +2148,45 @@ mod tests {
         assert_eq!(
             model_line(&recorded),
             ("the-recorded-pick".to_string(), note)
+        );
+    }
+
+    /// PANEL-9. `/status` says a model chosen with `/model project` is for this project, a model
+    /// chosen with `/model session` is for this session only, and a recorded model says neither.
+    /// Where both flags are set the session-only pick is the one in force, so it is the one named.
+    /// Rejects: a project pick that gets the recorded note, one that gets the session-only note,
+    /// a project note on a recorded pick, and a project note that outranks a session-only pick.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_status_line_says_a_project_model_is_for_this_project() {
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let model_note = |project: bool, session: bool| {
+            let mut facts = facts(&config, &trust);
+            facts.model = Some("the-project-pick");
+            facts.model_for_this_project = project;
+            facts.model_for_this_session = session;
+            let report = report(&facts);
+            let line = report
+                .lines
+                .iter()
+                .find(|line| line.label.trim() == t!(status_model))
+                .expect("a model line");
+            assert_eq!(line.value, "the-project-pick");
+            line.note.clone()
+        };
+
+        let note = model_note(true, false);
+        assert_eq!(note, t!(status_model_chosen_project));
+        assert_eq!(note, "chosen with /model project, for this project");
+        assert_ne!(note, t!(status_model_chosen_session));
+        assert!(!note.contains("this session only"), "{note}");
+
+        assert_eq!(model_note(false, false), t!(status_model_chosen));
+        assert_eq!(
+            model_note(true, true),
+            t!(status_model_chosen_session),
+            "a project note was given to a model picked for this session only"
         );
     }
 
@@ -2625,6 +2733,7 @@ mod tests {
                     .map(String::from)
                     .to_vec(),
                 matched: Vec::new(),
+                hardened: false,
                 environment: Vec::new(),
                 expansions: Vec::new(),
                 routes: Vec::new(),
@@ -3579,6 +3688,84 @@ mod tests {
         assert_eq!(effort_line(&unread).1, t!(status_effort_not_read));
     }
 
+    /// PANEL-9. The Effort line says a level chosen with `/effort project` is for this project, not
+    /// for this session only. A project choice of no level is the line for no level, a level the
+    /// model reads none of keeps its own note, and a level chosen for this session only wins over
+    /// a project level. On a model of the account the note says the project level applies from the
+    /// next session. Rejects: the recorded or session-only note for a project level, a scope note
+    /// on no level, a scope note replacing the one for a level the model does not read, and a
+    /// project note that outranks a session-only level.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_status_line_says_a_project_level_is_for_this_project() {
+        use bravebot_aichat::protocol::Effort;
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let effort_line = |facts: &Facts<'_>| {
+            let report = report(facts);
+            let line = report
+                .lines
+                .iter()
+                .find(|line| line.label.trim() == t!(status_effort))
+                .expect("an Effort line");
+            (line.value.clone(), line.note.clone())
+        };
+
+        let mut project = facts(&config, &trust);
+        project.effort = Some(Effort::High);
+        project.effort_for_this_project = true;
+        let (value, note) = effort_line(&project);
+        assert_eq!(value, "high");
+        assert_eq!(note, t!(status_effort_chosen_project));
+        assert_eq!(note, "chosen with /effort project, for this project");
+        assert_ne!(note, t!(status_effort_chosen_this_session));
+        assert!(!note.contains("this session only"), "{note}");
+
+        let mut recorded = facts(&config, &trust);
+        recorded.effort = Some(Effort::High);
+        assert_eq!(effort_line(&recorded).1, t!(status_effort_chosen));
+
+        let mut both = facts(&config, &trust);
+        both.effort = Some(Effort::High);
+        both.effort_for_this_project = true;
+        both.effort_for_this_session = true;
+        assert_eq!(
+            effort_line(&both).1,
+            t!(status_effort_chosen_this_session),
+            "a project note was given to a level chosen for this session only"
+        );
+
+        let mut none = facts(&config, &trust);
+        none.effort_for_this_project = true;
+        assert_eq!(
+            effort_line(&none),
+            (
+                t!(effort_unset).to_string(),
+                t!(status_effort_default).to_string()
+            ),
+            "a project choice of no level was given a scope note"
+        );
+
+        let mut unread = facts(&config, &trust);
+        unread.effort = Some(Effort::Max);
+        unread.effort_for_this_project = true;
+        unread.model_reads_effort = false;
+        assert_eq!(effort_line(&unread).1, t!(status_effort_not_read));
+
+        let mut account = facts(&config, &trust);
+        account.effort = Some(Effort::High);
+        account.account_effort = Some(Some(Effort::Low));
+        account.effort_for_this_project = true;
+        let (value, note) = effort_line(&account);
+        assert_eq!(value, "low", "the level sent was not named");
+        assert_eq!(
+            note,
+            t!(status_effort_kept_for_account_project, chosen = "high")
+        );
+        assert!(note.contains("/effort project"), "{note}");
+        assert!(note.contains("applies from the next session"), "{note}");
+    }
+
     /// CHATGPT-10, BACKEND-43. On a model of the account a level chosen with `/effort session`
     /// names the level sent and the level chosen, and says the chosen one applies from `/clear` and
     /// is not recorded. The sentence for a recorded level, that it applies from the next session, is
@@ -4448,6 +4635,62 @@ mod tests {
         );
     }
 
+    /// The file-wait row is split into the four tools #3727 asked about (FILEWAIT-1), each only
+    /// where it was worth a second. Rejects an implementation that reports only the combined
+    /// total, and one that reports a tool whose own figure never reached a second.
+    #[test]
+    fn the_panel_breaks_the_file_wait_down_by_tool() {
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let mut waited = facts(&config, &trust);
+        waited.timing = bravebot_agent::timing::Timing {
+            wall_ms: 100_000,
+            inference_ms: 10_000,
+            tools_ms: 10_000,
+            stalled_ms: 0,
+            file_wait_ms: 70_000,
+            file_wait_by_tool: bravebot_agent::timing::FileWaitByTool {
+                read_file_ms: 3_000,
+                search_ms: 40_000,
+                run_ms: 500,
+                write_file_ms: 26_500,
+            },
+            ..Default::default()
+        };
+
+        let shown = rendered(&report(&waited));
+        assert!(shown.contains("reading a file"), "{shown}");
+        assert!(shown.contains("searching"), "{shown}");
+        assert!(shown.contains("writing a file"), "{shown}");
+        assert!(
+            shown.contains("3s"),
+            "the read figure was not reported: {shown}"
+        );
+        assert!(
+            shown.contains("40s"),
+            "the search figure was not reported: {shown}"
+        );
+        assert!(
+            shown.contains("26s"),
+            "the write figure was not reported: {shown}"
+        );
+        // 500 ms floors to 0s, which reads as "none" beside a note, so a part this small says
+        // nothing at all rather than a row of 0s.
+        assert!(
+            !shown.contains("running a command"),
+            "a tool whose own figure never reached a second was still reported: {shown}"
+        );
+
+        // No breakdown at all where the combined figure itself is under a second: the row above
+        // this one is not drawn, and nothing beneath it should be either.
+        waited.timing.file_wait_ms = 400;
+        let shown = rendered(&report(&waited));
+        assert!(
+            !shown.contains("reading a file") && !shown.contains("searching"),
+            "a breakdown was drawn under a file-wait row that was not itself drawn: {shown}"
+        );
+    }
+
     /// The remainder says what share of the wall time it is, rounded down, so the reader sees a
     /// turn whose delegates ran for a long time as mostly unaccounted for without dividing.
     ///
@@ -4520,6 +4763,7 @@ mod tests {
         let trust = trusting();
         let mut hit = facts(&config, &trust);
         hit.cached = Some(bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 41_200,
             written_tokens: 1_800,
             stated: true,
@@ -4589,6 +4833,7 @@ mod tests {
             let trust = trusting();
             let mut turn = facts(&config, &trust);
             turn.cached = Some(bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 2_400,
                 stated: true,
@@ -4634,6 +4879,7 @@ mod tests {
         let trust = trusting();
         let mut first = facts(&config, &trust);
         first.cached = Some(bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 0,
             written_tokens: 2_400,
             stated: true,

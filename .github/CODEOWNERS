@@ -22,6 +22,7 @@
 /ui/pnpm-lock.yaml @bbondy
 /docs/website/pnpm-lock.yaml @bbondy
 /packages/agent-client/pnpm-lock.yaml @bbondy
+/packages/sdk/pnpm-lock.yaml @bbondy
 
 # pnpm-workspace.yaml lists the dependencies trusted to run a script on install.
 /ui/pnpm-workspace.yaml @bbondy
@@ -57,6 +58,7 @@
 /contrib/check-pnpm-lockfiles.py @bbondy
 /contrib/measure-flakes.py @bbondy
 /contrib/measure-mutants.py @bbondy
+/contrib/check-stale-issue-marks.py @bbondy
 /ui/scripts/check-windows-install.mjs @bbondy
 /ui/scripts/windows-installer.mjs @bbondy
 

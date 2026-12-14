@@ -192,6 +192,9 @@ pub enum Footer {
     CancelShell,
     /// The key that pastes the picture the clipboard holds.
     Paste,
+    /// The row above the box that says a session whose turn has ended is still active: a click
+    /// runs `/status`, which lists what is going on.
+    Standing,
 }
 
 /// Which panel a [`Popup`] is.
@@ -345,7 +348,13 @@ impl Session {
 
     /// Whether a model picker is open and its rows have yet to arrive.
     pub fn picking_is_loading(&self) -> bool {
-        matches!(&self.picking, Some(crate::picking::Picking::Model(picker)) if picker.is_loading())
+        matches!(
+            &self.picking,
+            Some(
+                crate::picking::Picking::Model(picker)
+                    | crate::picking::Picking::ImageModel(picker)
+            ) if picker.is_loading()
+        )
     }
 
     /// Take the rows of an open model picker if they have arrived, without waiting for them.
@@ -355,7 +364,10 @@ impl Session {
     /// the transcript as the rows arrive. A listing that failed closes the picker and says why, so
     /// the model stays as it was. Returns whether the screen changed.
     pub fn settle_picking(&mut self) -> bool {
-        let Some(crate::picking::Picking::Model(picker)) = &mut self.picking else {
+        let Some(
+            crate::picking::Picking::Model(picker) | crate::picking::Picking::ImageModel(picker),
+        ) = &mut self.picking
+        else {
             return false;
         };
         match picker.settle() {

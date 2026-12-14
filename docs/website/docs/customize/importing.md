@@ -36,8 +36,10 @@ its `auth.json` in `$XDG_DATA_HOME/opencode`. A checkout's `.claude/`, `opencode
 `.opencode/` are never opened: they hold whatever the repository's author wrote, and would otherwise
 decide where your key is sent.
 
-**An exported key.** `OPENROUTER_API_KEY`, `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are checked in your
-environment for whether each is set. The key is never read into anything, shown or written. A set
+**An exported key.** The variable the compiled endpoint table names for each known service is checked
+in your environment for whether it is set: `OPENROUTER_API_KEY`, `OPENAI_API_KEY`,
+`ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `FIREWORKS_API_KEY`, `MOONSHOT_API_KEY`, `HF_TOKEN`,
+`ZHIPU_API_KEY`, `NEBIUS_API_KEY` and `BASETEN_API_KEY`. The key is never read into anything, shown or written. A set
 variable is offered as an entry that names it, at the address bravebot has for that service:
 
 ```
@@ -47,8 +49,9 @@ Importing it adds these to /home/you/.bravebot/settings.json:
 Import this from your environment? [y/N]
 ```
 
-A key names no model, so the start that writes the entry ends asking you to set `model`, and so does every start after it until
-`model` is set: nothing yet asks which model to use ([#3440](https://github.com/brave/bravebot/issues/3440)). A key exported beside a host of its own, `ANTHROPIC_BASE_URL`,
+A key names no model, so the start that writes the entry asks which of the service's models to use, and
+records the pick the way `/model` does. Only a decline, or a service whose roster cannot be listed, ends
+the start asking you to set `model`. A key exported beside a host of its own, `ANTHROPIC_BASE_URL`,
 `OPENAI_BASE_URL` or `OPENAI_API_BASE`, was issued for that host and is not offered at the usual
 address: it is named as left, and a `provider` block that states the host and names the variable
 reaches it. `GOOGLE_API_KEY` needs no import, since exporting it alone configures Google Vertex AI.

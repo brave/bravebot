@@ -51,7 +51,7 @@ full from its next request.
 | [`propose_rule`](#propose_rule) | `scope` | `text`, `reason` | **yes, that is what it is for** |
 | [`set_link`](#set_link) | `kind`, `url` | none | no |
 
-Six more are offered only where they mean something.
+Seven more are offered only where they mean something.
 [`web_search`](#web_search) goes to a session whose settings name a Brave Search API key, as a variable
 in `webSearch.env` that holds text or a file in `webSearch.keyFile`, so not
 to one without it and not to a delegate.
@@ -70,6 +70,9 @@ run or a planned run. [`advisor`](#advisor) goes to a session that named a model
 setting or [`/advisor`](commands.md#advisor-model--off), so not to one that did not, and not to a delegate.
 [`message_session`](#message_session) goes to a background session, so not to a session in a terminal, a
 delegate or a one-shot run.
+[`image_generate`](#image_generate) goes to a session that configured an image model through
+`imageModel` in `~/.bravebot/settings.json` (or `--settings`) or `/image-model`, so not to one
+without it and not to a delegate.
 
 [`remember`](#remember), [`recall`](#recall), [`propose_rule`](#propose_rule) and [`set_link`](#set_link) are the planner's side of [memory](../customize/memory.md) and of the [session's links](../using/sessions.md#telling-sessions-apart). None of them
 is offered to a delegate, and a session that writes nothing under `~/.bravebot`, an
@@ -141,9 +144,10 @@ or an ordinary space, because macOS puts U+202F before `AM` and `PM` in a screen
 looks like a typed space. The first of those that is a file is read, under the same rules as a name
 typed exactly, and the result says another spelling was read without giving either name. If no
 spelling is a file, the error says the file may be named with another kind of space than the one
-given. Other Unicode spaces are not tried, and `path_ref` is not respelled. Only `read_file`
-respells: `edit_file` and `write_file` may name a file that does not exist yet, and the directory
-tools take directories.
+given. Other Unicode spaces are not tried, and `path_ref` is not respelled. `edit_file` respells a
+path too, because it always reads an existing file first, and `list_files` and `search` respell
+the directory they are given. `write_file` is not respelled, because a name that matches no file
+may be a new file rather than a miss, and neither is `repo_map`.
 
 Long files come back one page at a time, at most 2,000 lines and 100,000 characters, with each line
 shortened to 2,000 characters. A page of long lines ends at the last whole line that fits under the
@@ -1715,6 +1719,46 @@ The target is a name, so a name that no session has, that two sessions have, tha
 or that belongs to a session no process is running is refused, and so is a text over the limit. A
 refusal does not ask you. A turn may put at most ten messages to one session, counting the ones you
 declined. A session that has met content nobody vouched for sends nothing at all.
+
+---
+
+## `image_generate`
+
+Generates or edits an image through a configured OpenAI-style `/images/generations` (or, with
+reference images, `/images/edits`) endpoint and writes it
+directly into the workspace. Offered outside `CORE` under `load_tool` only when `imageModel` is set
+in `~/.bravebot/settings.json` (or `--settings`) or via `/image-model` in the TUI, and never to a
+delegate.
+
+| Parameter | |
+|---|---|
+| `path` | workspace-relative destination path |
+| `prompt` | text description of the image to generate |
+| `reference_paths` | one to four workspace paths of `.png`, `.jpg`, `.jpeg` or `.webp` files (each up to 8 MiB) to edit or restyle. The request then goes to `/images/edits` as `multipart/form-data` |
+| `output_format` | `gif` asks for an animated GIF; leave it out for a still image. Needs `imageGif` set to `true` in `~/.bravebot/settings.json` (or `--settings`), and a destination ending in `.gif` |
+| `frame_count` | frames in the GIF, 2 to 16. Required with `output_format` |
+| `frame_duration_ms` | milliseconds each frame lasts, 20 to 2000. Required with `output_format` |
+
+Each call checks the prompt and conversation context for private content before asking you or
+contacting the network. Before sending any request, bravebot validates the destination path against
+workspace reach. In Ask, Accept Edits, Auto, and Accept Runs modes, it asks for your approval on
+each call, showing the configured model, endpoint host, destination path, whether an existing
+file will be overwritten and, for a GIF, the format, frame count and frame duration; a decline sends no request. Plan mode refuses the call without asking, and
+Bypass mode may send the request unasked. bravebot does not check that the endpoint can make a GIF:
+`imageGif` is you saying it can.
+
+A call with `reference_paths` uploads those files to the image service, so the approval also lists
+every path. Your yes covers exactly the files listed: a file that is not on the list is never sent,
+and a decline opens none of them. Workspace files count as private, so no setting lets a file out
+without this approval. Bypass mode approves the upload unasked, as it does the prompt. A path outside the
+workspace, a file that is not a picture by its extension, and a file over 8 MiB are refused before
+you are asked. The whole request is capped at 32 MiB. `path_ref` is still refused.
+
+The decoded bytes are written through a staged file beside the destination bounded by
+`download.maxBytes` and atomically replace the destination only when complete. The written file is
+recorded as untrusted in the trust map so a subsequent `read_file` quarantines it. The planner
+receives only the destination path, byte count, and model name, never the image bytes or upstream
+error text.
 
 ---
 

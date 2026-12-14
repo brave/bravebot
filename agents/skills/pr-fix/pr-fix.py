@@ -627,7 +627,7 @@ def open_comments(data):
         latest[review["author"]["login"] if review["author"] else ""] = review
     for review in latest.values():
         if review["state"] in ("CHANGES_REQUESTED", "COMMENTED") and review["body"].strip():
-            lines.append(f"review ({review['state'].lower().replace('_', ' ')})")
+            lines.append(f"review {review['databaseId']} ({review['state'].lower().replace('_', ' ')})")
             lines.append(quoted(review))
     return lines
 

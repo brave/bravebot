@@ -97,6 +97,7 @@ Everything that should outlive a session lives here:
 | `~/.bravebot/trusted/<directory>.jsonl` | the yes to the startup question, one file per directory ([remembering the answer](../security/trust.md#remembering-the-answer)) |
 | `~/.bravebot/untrusted/<directory>.jsonl` | the [delegate definitions' memories](agents.md#memory) a write left untrusted, one per directory |
 | `~/.bravebot/bedrock-refusals.json` | the AWS Bedrock models that refused the request for their thinking to be shown as it happens, each kept for 30 days so the first request of a later session leaves it out; delete the file to ask again |
+| `~/.bravebot/model-windows.json` | the window last reported per model, each kept for 30 days; delete the file to start from the default again |
 | `~/.bravebot/stage-writes` | the directories a confined program may write, one per line, which later sessions leave out of the search for the programs Brave Bot starts itself; delete the file to clear it |
 | `~/.bravebot/history` | prompts you have sent |
 | `~/.bravebot/model` | the model chosen with `/model` |
@@ -331,7 +332,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.denyRead`, `sandbox.filesystem.denyWrite` | every file's entries are kept |
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `imageGif`, `swarm` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -402,6 +403,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `sharedSkillDirectories` | the directories of skills kept for other agents to read: `~/.agents/skills`, `~/.claude/skills`, or both. Neither is read until named. Read from your own file and the file `--settings` names only ([details](skills.md#trust)) |
 | `limit` | the most tokens or premium requests a session may spend before it asks ([below](#limit)) |
 | `maxRunningDelegates` | the most delegates one turn may have running at once ([below](#maxrunningdelegates)) |
+| `swarm` | `true` turns on swarm mode, off by default ([below](#swarm)) |
 | `env` | variables, in Claude Code's own shape |
 | `permissions` | which actions to refuse, and which to ask about ([below](#permissions)); `permissions.startInAuto` opens sessions in the auto mode ([below](#permissionsstartinauto)) |
 | `provider` | an OpenAI-compatible gateway, with any extra request headers it carries ([below](#reaching-an-openai-compatible-gateway)), or an AWS account ([below](providers/bedrock.md#naming-more-than-three-models)). A gateway's token can be named in `env`, stored with `bravebot auth login gateway`, held in a file `options.keyFile` names, or written as `options.apiKey` ([the credential](providers/openai-compatible.md#the-credential)) |
@@ -922,6 +924,30 @@ or a number in quotes leaves it at 64. The nearest settings file that names it w
 running holds a context of its own and may have a model request in flight, so a larger number raises
 the most a turn can spend at once, and a smaller one lowers how many requests reach your gateway at
 the same moment. The planner and the delegates cannot change it.
+
+### `swarm`
+
+```json
+{ "swarm": true }
+```
+
+Turns on swarm mode, a team of delegates that share a task board and may send each other text. It
+is off unless a settings file says `true`: a string, a number, `null` and a list leave it off, and
+with it off nothing about delegates changes. Only your own file (`~/.bravebot/settings.json`) and
+the file `--settings` names are read for it. A settings file in a repository, or the managed file,
+cannot turn it on, since a file that arrives with a clone is not yours. A project or local file
+that names it is ignored and reported, and `bravebot doctor` names it. A change takes effect at the
+start of the next turn, and the planner and the delegates cannot change it.
+
+With it on, the planner is offered `team_board`, which writes a board of tasks, each with the ids of
+the tasks it depends on. The driver starts each task's delegate when every task it depends on has
+finished, within the limit on running delegates ([`maxRunningDelegates`](#maxrunningdelegates)), and
+hands it the reports of those tasks. A task that cannot start for a reason that does not lift when a
+delegate ends, such as a checkout refused under the `read-only` sandbox mode, is marked failed and
+the planner is told why; the tasks that do not depend on it still start. The delegates of a board can
+send text to each other's tasks with `message_session`, nothing is asked for each message, and a
+delegate that has read content nobody vouched for cannot send. With it off, `team_board` is not
+offered and delegates cannot message each other.
 
 ### `deferMcpToolsAbove`
 
@@ -1629,7 +1655,11 @@ whichever tool got there.
 **`additionalDirectories` asks before it opens.** Each name is put to you as its own question when the
 session opens, and one you accept is opened by the route [`/add-dir`](../reference/commands.md) takes
 and trusted for the session on the same terms. One you decline is neither reachable nor trusted. A
-relative name means a path under the workspace. See
+relative name means a path under the workspace. A name that starts with two slashes or two
+backslashes, such as `//srv/shared`, is refused and reported rather than put to you, on every system:
+it is a network path on Windows, and a name from a project file is refused the same way wherever it is
+read. Releases up to 0.25.0 opened `//srv/shared` as `/srv/shared` on macOS and Linux, so after
+upgrading, write the entry with one leading slash. See
 [Trusted directories](../security/trust.md#every-way-a-rule-gets-written).
 
 `defaultMode` is parsed so that a file carrying it is not rejected, and **acted on by nothing**: if
