@@ -51,7 +51,7 @@ pub fn load(row: &Row, folder: &Path, trust: &TrustStore, home: Option<&Path>) -
     let (text, missing) = match read {
         Ok((text, _)) => (text, false),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (String::new(), true),
-        Err(_) => (String::new(), true),
+        Err(_) => return None,
     };
     Some(Shown {
         folder: root.to_string(),
@@ -116,14 +116,10 @@ pub fn save_from_editor(
         return Err(t!(bots_memory_while_running).to_string());
     }
     let saved = open(&shown.text).map_err(|failure| refusal(&shown.path, &failure.to_string()))?;
-    bravebot_ui_files::replace_memory(
-        &shown.folder,
-        &shown.path,
-        &saved,
-        Some(shown.text.as_str()),
-    )
-    .map(|_| ())
-    .map_err(|error| refusal(&shown.path, &error.to_string()))
+    let expected = (!shown.missing).then_some(shown.text.as_str());
+    bravebot_ui_files::replace_memory(&shown.folder, &shown.path, &saved, expected)
+        .map(|_| ())
+        .map_err(|error| refusal(&shown.path, &error.to_string()))
 }
 
 fn refusal(path: &str, reason: &str) -> String {

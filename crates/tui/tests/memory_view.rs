@@ -53,7 +53,8 @@ fn state_for(folder: &Path, definition: &str, text: &str, trust: TrustStore) -> 
     state.set_focus(Focus::Panes);
     state.press(key(KeyCode::Tab));
     state.press(key(KeyCode::Tab));
-    state.set_session_trust(Some(trust));
+    let folder_text = folder.to_str().unwrap().to_string();
+    state.set_session_trust(Some(folder_text), Some("keeper".into()), Some(trust));
     state
 }
 
@@ -93,24 +94,19 @@ fn trust_everything(folder: &Path) -> TrustStore {
     trust
 }
 
-/// BOT-13. A memory a run left untrusted is inside the margin, and one whose standing is Kept
-/// is not. The bytes are the same in both, so the margin is the standing's.
+/// BOT-13. A memory the map does not trust is inside the margin, and one the map trusts is not.
+/// The bytes are the same in both, so the margin is the map's.
 #[test]
 fn a_memory_left_untrusted_is_inside_the_margin_and_a_kept_one_is_not() {
     let scratch = tempfile::tempdir().unwrap();
     let folder = scratch.path().join("work");
     std::fs::create_dir_all(&folder).unwrap();
     let bytes = "notes the run wrote\nwith a bell \u{7}";
-    let home = scratch.path().join("state");
-    std::fs::create_dir_all(&home).unwrap();
-    let workspace = bravebot_agent::Workspace::new(&folder).unwrap();
+    let canonical = std::fs::canonicalize(&folder).unwrap();
     let key = format!(
         "{}/.bravebot/memory/keeper.md",
-        bravebot_agent::workspace::key_of(workspace.root())
+        bravebot_agent::workspace::key_of(&canonical)
     );
-    memory::Record::new(&home, &bravebot_agent::workspace::key_of(workspace.root()))
-        .keep(&key)
-        .unwrap();
 
     let mut trusting = trust_everything(&folder);
     let kept = state_for(&folder, "keeper", bytes, trusting.clone());
@@ -133,7 +129,6 @@ fn a_memory_left_untrusted_is_inside_the_margin_and_a_kept_one_is_not() {
         "an untrusted memory was drawn without the margin:\n{screen}"
     );
     assert!(screen.contains("notes the run wrote"), "{screen}");
-    let _ = home;
 }
 
 /// BOT-13. With no session the map trusts nothing, so every memory is inside the margin.
@@ -148,7 +143,7 @@ fn the_layout_with_no_session_draws_every_memory_inside_the_margin() {
         "kept looking notes",
         TrustStore::new(&folder),
     );
-    state.set_session_trust(None);
+    state.set_session_trust(None, None, None);
     let screen = drawn(&state);
     assert!(
         screen.contains(QUARANTINE_BAR),
@@ -234,6 +229,88 @@ fn a_save_that_breaks_a_check_is_refused_by_the_helper() {
         std::fs::read_to_string(format!("{root}/{path}")).unwrap(),
         "moved"
     );
+}
+
+/// BOT-13. A memory that is not there yet is created from the editor. A definition that is
+/// missing, or that is not a slug, has no memory path and is not read.
+#[test]
+fn a_missing_memory_is_created_and_a_definition_that_is_not_a_slug_is_not_read() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("work");
+    std::fs::create_dir_all(&folder).unwrap();
+    let home = folder.to_str().unwrap();
+    let shown = Shown {
+        folder: home.into(),
+        path: ".bravebot/memory/keeper.md".into(),
+        text: String::new(),
+        standing: Standing::Empty,
+        missing: true,
+    };
+    memory_view::save_from_editor(&shown, false, |_| Ok("first notes".into())).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(folder.join(".bravebot/memory/keeper.md")).unwrap(),
+        "first notes"
+    );
+
+    for definition in [None, Some("../x")] {
+        let row = row(definition, home, Vec::new());
+        assert!(memory_view::relative_path(&row).is_none(), "{definition:?}");
+        assert!(
+            memory_view::load(&row, &folder, &TrustStore::new(&folder), None).is_none(),
+            "{definition:?}"
+        );
+    }
+}
+
+/// BOT-13. A refused save stays on screen when the memory is taller than the pane.
+#[test]
+fn a_refused_save_stays_on_screen_when_the_memory_fills_the_pane() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("work");
+    let text = "line\n".repeat(40);
+    let mut state = state_for(&folder, "keeper", &text, TrustStore::new(&folder));
+    state.say("the save was refused".into());
+    let screen = drawn(&state);
+    assert!(
+        screen.contains("the save was refused"),
+        "the refusal was cut off:\n{screen}"
+    );
+}
+
+/// BOT-13. While a session is open for one bot, another bot's memory takes its standing from
+/// its own folder.
+#[test]
+fn another_bots_memory_does_not_take_the_open_sessions_map() {
+    let scratch = tempfile::tempdir().unwrap();
+    let open = scratch.path().join("open");
+    let other = scratch.path().join("other");
+    std::fs::create_dir_all(other.join(".bravebot/memory")).unwrap();
+    std::fs::write(other.join(".bravebot/memory/keeper.md"), "other notes").unwrap();
+    let mut state = State::listing(
+        Listing {
+            rows: vec![
+                row(Some("keeper"), open.to_str().unwrap(), Vec::new()),
+                row(Some("keeper"), other.to_str().unwrap(), Vec::new()),
+            ],
+            ..Listing::default()
+        },
+        None,
+    );
+    state.set_focus(Focus::Panes);
+    state.press(key(KeyCode::Tab));
+    state.press(key(KeyCode::Tab));
+    state.set_session_trust(
+        Some(open.to_str().unwrap().into()),
+        Some("keeper".into()),
+        Some(trust_everything(&open)),
+    );
+    state.press(key(KeyCode::Down));
+    let screen = drawn(&state);
+    assert!(
+        screen.contains(QUARANTINE_BAR),
+        "the other bot's memory used the open session's map:\n{screen}"
+    );
+    assert!(screen.contains("other notes"), "{screen}");
 }
 
 fn undo_memory(

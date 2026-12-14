@@ -9,7 +9,7 @@ evidence, and this file is updated when a change materially moves the status bel
 
 The design is merged. Slice 1 is merged. Slices 2a through 9 are on `bots/slices-2a-to-5`, in
 https://github.com/brave/bravebot/pull/4410. The stacked pull requests for slices 2a through 5 are
-closed. Slice 10 is not built. Slice 9 is in the worktree and not yet committed.
+closed. Slice 10 is not built.
 The design is
 [design/bots-layer.md](design/bots-layer.md) and the clauses are [specs/bots.md](specs/bots.md),
 which is `proposed`. The clauses and the slices below agree with the design.
