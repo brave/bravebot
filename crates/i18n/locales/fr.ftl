@@ -5453,3 +5453,185 @@ schedule-history-none = Aucune exécution planifiée n'est enregistrée.
 schedule-history-row = { $id }  { $when }  { $outcome }  statut { $status }  { $duration }  session { $session }  jetons { $tokens }
 schedule-state-failing = en échec ({ $count } échecs consécutifs)
 schedule-flag-quiet = silencieuse
+
+# The words the phone's apps draw for the states the session presenter gives (LOCALE-9).
+# The presenter names each by id in crates/session-presenter/src/messages.rs, and the Android app
+# reads them from resources written from here, so a message goes in this file and nowhere else.
+phone-composer-label = Message
+phone-composer-placeholder = Faisons quelque chose de génial
+phone-composer-project = Projet { $name }
+phone-control-send = Envoyer
+phone-control-cancel = Annuler
+phone-control-cancel-hint = Arrête le tour et refuse toute question en attente
+phone-note-detached = Cette session est fermée.
+phone-note-connection-lost = La connexion a été perdue. Démarrez une nouvelle session pour continuer.
+phone-note-fell-out-of-step = Cette session n'est plus synchronisée. Démarrez une nouvelle session pour continuer.
+phone-note-answer-trust = Répondez à la question de confiance pour commencer.
+phone-note-trust-on-computer = Ce répertoire n'est pas encore approuvé. Répondez à la question sur l'ordinateur où s'exécute l'hôte.
+phone-note-watch-only = Ce téléphone peut suivre cette session, mais pas agir dessus.
+phone-problem-not-waiting = Cette question n'est plus en attente.
+phone-problem-turn-running = Un tour est déjà en cours.
+phone-problem-refused = La requête a été refusée ({ $code }).
+phone-problem-not-sent = Impossible de l'envoyer : { $detail }
+phone-problem-nothing-stopped = Ce tour était déjà terminé : rien n'a donc été arrêté.
+phone-problem-failed = Un problème est survenu. Réessayez.
+phone-chat-new-session = Nouvelle session
+phone-chat-working = En cours…
+phone-chat-omitted = { $count ->
+    [one] { $count } élément précédent n'est plus conservé, il n'est donc pas affiché.
+   *[other] { $count } éléments précédents ne sont plus conservés, ils ne sont donc pas affichés.
+    }
+phone-chat-ready-in = Prêt dans { $name }
+phone-chat-ready-lede = Demandez une modification, une revue ou une explication. Rien n'est écrit sans votre accord.
+phone-chat-suggestions-heading = Essayez l'une de ces idées
+phone-chat-close = Fermer la session
+phone-announce-write = Une écriture de fichier attend votre réponse.
+phone-announce-run = Une commande attend votre réponse.
+phone-announce-fetch = Le chargement d'une page attend votre réponse.
+phone-announce-ask = Une question attend votre réponse.
+phone-announce-trust = Ce projet a besoin de votre réponse sur la confiance avant de démarrer.
+phone-kind-write = Écrire un fichier
+phone-kind-run = Exécuter une commande
+phone-kind-fetch = Charger une page
+phone-kind-ask = Une question
+phone-approval-waiting = En attente de votre réponse
+phone-approval-approved = Approuvé
+phone-approval-rejected = Refusé
+phone-approval-answered = Réponse donnée
+phone-approval-resolved = Résolu
+phone-quarantine-heading = Contenu extérieur non fiable
+phone-quarantine-label = Étiquette
+phone-quarantine-origin = Origine
+phone-quarantine-preview = Aperçu, lignes affichées : { $shown } sur { $lines }
+phone-reach-no-model = Aucun modèle ne l'a lu.
+phone-reach-not-planner = Le planificateur ne l'a pas lu.
+phone-row-withheld = Le contenu extérieur est affiché sur l'ordinateur, pas sur ce téléphone.
+phone-unreadable-prompt = Un message n'a pas pu être affiché.
+phone-unreadable-narration = Une note n'a pas pu être affichée.
+phone-unreadable-quarantined = Un contenu extérieur n'a pas pu être affiché.
+phone-unreadable-approval = Une question n'a pas pu être affichée.
+phone-unreadable-reply = La réponse n'a pas pu être affichée.
+phone-unreadable-error = Un échec n'a pas pu être affiché.
+phone-unreadable-activity = Une action n'a pas pu être affichée.
+phone-failure-cancelled = Annulé
+phone-failure-failed = Le tour a échoué
+phone-prompt-attached = Lecture de { $path }
+phone-prompt-watch = Veille { $number } sur { $path }
+phone-prompt-automatic = Tour automatique · le contenu des fichiers reste soumis aux permissions de lecture habituelles
+phone-prompt-consolidation = A reçu la demande de mettre sa mémoire à jour
+phone-prompt-vetted = Lecture du fichier vérifié { $reference }
+phone-call-running = En cours
+phone-call-unfinished = Non terminé
+phone-call-done = Terminé
+phone-call-failed = Échec
+phone-call-from-outside = De l'extérieur
+phone-session-needs-setup = À configurer
+phone-session-ready = Prête
+phone-session-working = En cours
+phone-session-needs-answer = Attend votre réponse
+phone-session-done = Terminée
+phone-session-failed = Échec
+phone-session-cancelled = Annulée
+phone-session-closed = Fermée
+phone-session-answer = À répondre
+phone-list-asking = Chargement des sessions…
+phone-list-not-kept = Cet hôte ne tient pas de liste de sessions.
+phone-list-empty = Aucune session pour l'instant.
+phone-list-failed = Impossible de lister les sessions.
+phone-list-stale = Impossible d'actualiser les sessions. Voici la dernière liste obtenue.
+phone-link-not-paired = Non appairé à un hôte.
+phone-link-background = Non connecté tant que l'application est en arrière-plan.
+phone-link-connecting = Connexion…
+phone-link-connected = Connecté
+phone-link-waiting = Hôte injoignable. Nouvelle tentative…
+phone-link-waiting-long = L'hôte ne répond plus depuis un moment. Vérifiez qu'il est lancé, puis réessayez.
+phone-link-not-the-paired-host = Ce n'est pas l'hôte auquel ce téléphone est appairé.
+phone-link-no-longer-accepted = L'hôte n'accepte plus ce téléphone.
+phone-not-here-title = Réponse impossible ici
+phone-not-here-kind = Type de question
+phone-not-here-unreadable = La requête n'a pas pu être lue en entier, elle n'est donc pas proposée à la réponse.
+phone-not-here-trust-unreadable = La question de confiance n'a pas pu être lue en entier, elle n'est donc pas proposée à la réponse.
+phone-not-here-not-this-device = Cet appareil ne peut pas répondre à ce type de question.
+phone-not-here-on-the-computer = Cette question est traitée sur l'ordinateur, elle n'est donc pas proposée ici.
+phone-way-cancel = Annulez le tour pour refuser cette question.
+phone-way-new-session = Aucun tour n'a démarré, il n'y a donc rien à annuler. Ouvrez le menu et démarrez une nouvelle session.
+phone-way-another-device = Cette question est traitée sur un autre appareil.
+phone-card-reject = Refuser
+phone-card-scroll = Faites défiler pour lire la suite avant d'approuver
+phone-card-private-value = Cela contient une valeur que vous avez enregistrée comme privée : la question vous est donc posée.
+phone-card-ambient = Atteint un accès que rien ici ne détient
+phone-card-ambient-entry = { $authority } : { $named }
+phone-card-lent = Demande qu'on lui prête
+phone-intent-create = Créer un fichier
+phone-intent-overwrite = Remplacer un fichier
+phone-intent-edit = Modifier un fichier
+phone-write-path = Chemin
+phone-write-effect = Effet
+phone-write-effect-existing = Modifie un fichier existant
+phone-write-effect-new = Crée un nouveau fichier
+phone-write-counts = Lignes ajoutées : { $added }, supprimées : { $removed }
+phone-write-counts-approximate = Lignes ajoutées : { $added }, supprimées : { $removed } (approximatif)
+phone-write-line-endings = Fins de ligne
+phone-write-since-checkout = Ce chemin a été écrit après l'extraction dont cette modification est issue.
+phone-write-credentials = Identifiants trouvés dans le texte
+phone-write-remark = { $lines ->
+    [one] Note, { $lines } ligne
+   *[other] Note, { $lines } lignes
+    }
+phone-write-hidden = { $count ->
+    [one] { $count } caractère caché des lignes modifiées est écrit en toutes lettres
+   *[other] { $count } caractères cachés des lignes modifiées sont écrits en toutes lettres
+    }
+phone-change-added = Ajoutée : { $text }
+phone-change-removed = Supprimée : { $text }
+phone-change-kept = Conservée : { $text }
+phone-change-elided = { $count ->
+    [one] { $count } ligne inchangée non affichée
+   *[other] { $count } lignes inchangées non affichées
+    }
+phone-untrusted-heading = Contenu non fiable
+phone-untrusted-detail = Ce texte vient de l'extérieur et personne ne l'a authentifié. Le relire n'est pas la même chose que relire le travail du modèle lui-même.
+phone-approve-write = Approuver l'écriture
+phone-run-as-written = Tel qu'écrit
+phone-run-plan = Plan
+phone-run-programs = { $count ->
+    [one] { $count } programme
+   *[other] { $count } programmes
+    }
+phone-run-name = Nom
+phone-run-resolves-to = Résolu en
+phone-run-not-resolved = N'a pas été résolu en fichier
+phone-run-runs = Exécute
+phone-run-directory = Répertoire
+phone-run-writes = Écrit dans
+phone-run-input = Entrée
+phone-run-private-data = Cela transmet vos données privées à un programme.
+phone-run-protected = Une destination est un chemin protégé.
+phone-run-not-confined = Non confiné
+phone-run-covers-once = L'approbation ne vaut que pour cette exécution. Elle n'est jamais mémorisée depuis cet appareil.
+phone-approve-once = Approuver une fois
+phone-fetch-connects-to = Se connecte à
+phone-fetch-address = Adresse telle qu'envoyée
+phone-fetch-redirected = Redirigé depuis
+phone-fetch-caption = Ce qui revient reste séparé du modèle, quelle que soit votre réponse. L'approbation ne vaut que pour cette adresse.
+phone-approve-fetch = Approuver le chargement
+phone-ask-title = { $count ->
+    [one] { $count } question
+   *[other] { $count } questions
+    }
+phone-ask-hint = Choisissez ou saisissez une réponse pour l'envoyer, ou refusez.
+phone-ask-type = Saisissez votre réponse
+phone-ask-type-own = Ou saisissez votre propre réponse
+phone-ask-own-label = Votre propre réponse à : { $header }
+phone-ask-decline = Refuser
+phone-ask-send = Envoyer les réponses
+phone-trust-title = Confiance dans le projet
+phone-trust-question = Faites-vous confiance à ce répertoire ?
+phone-trust-directory = Répertoire
+phone-trust-not-kept = Cette réponse n'est pas conservée. Elle ne vaut que pour cette session.
+phone-trust-kept-in = Un oui est conservé dans
+phone-trust-kept-explained = Un oui est écrit dans ce fichier et vaut pour les sessions suivantes dans ce répertoire.
+phone-trust-yes-explained = Faites-lui confiance et les fichiers ici sont lus normalement : le travail courant avance sans question à chaque modification.
+phone-trust-no-explained = Refusez et rien ici n'est approuvé. L'agent travaille toujours sur ces fichiers, mais ne les lit jamais : ils vont à un processeur isolé, et vous voyez chaque modification avant qu'elle soit appliquée.
+phone-trust-no = Ne pas faire confiance
+phone-trust-yes = Faire confiance à ce répertoire

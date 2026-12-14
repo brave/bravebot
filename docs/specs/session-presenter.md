@@ -221,6 +221,10 @@ Every state a screen gives, and every word the chat screen and its cards draw be
 `verified-by: bravebot_session_presenter::messages::each_state_of_the_sessions_list_and_the_link_is_said_by_its_own_message`
 `verified-by: bravebot_session_presenter::messages::each_label_is_said_by_its_own_message`
 `verified-by: bravebot_session_presenter::messages::the_functions_fill_the_holes_in_the_order_the_message_reads_them`
+`verified-by: bravebot_i18n::phone::every_message_the_presenter_names_is_in_the_reference_with_its_holes`
+`verified-by: bravebot_i18n::phone::the_reference_holds_no_phone_message_nothing_names`
+`verified-by: bravebot_i18n::phone::every_catalog_the_phone_ships_in_says_every_message`
+`verified-by: bravebot_i18n::phone::every_catalog_the_phone_ships_in_reads_the_holes_the_presenter_fills`
 
 ## Known costs
 
