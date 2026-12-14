@@ -123491,6 +123491,53 @@ fn a_listing_finds_the_directory_whose_space_is_another_kind() {
     );
 }
 
+/// LIST-8. A listing refused for a reason unrelated to the respelling, a directory `workspace.list`
+/// cannot read, still says the directory was opened under another spelling.
+///
+/// Unix only, and skipped where the mode does not stop the read (root, or a file system that
+/// ignores modes), which the test checks after the `chmod` and says so. The mode is restored by a
+/// guard that drops before the scratch directory is removed.
+#[cfg(unix)]
+#[test]
+fn a_listing_refused_after_a_respelling_keeps_the_respelling_note() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestoresMode(std::path::PathBuf);
+    impl Drop for RestoresMode {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let scratch = Scratch::new("respell-list-unreadable");
+    let narrow = scratch.path.join("with\u{202f}space");
+    std::fs::create_dir_all(&narrow).unwrap();
+    std::fs::write(narrow.join("kept.txt"), "x").unwrap();
+
+    let _restores = RestoresMode(narrow.clone());
+    std::fs::set_permissions(&narrow, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&narrow).is_ok() {
+        eprintln!("skipped: a directory with mode 000 can still be read here (root)");
+        return;
+    }
+
+    let (told, _) = list_respelled(
+        &scratch,
+        "with space",
+        &Task::new("list it"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(
+        !told.contains("kept.txt"),
+        "a denied listing was shown: {told}"
+    );
+    assert!(
+        told.contains("differs only in the kind of space"),
+        "the planner was not told another spelling was opened: {told}"
+    );
+}
+
 /// LIST-8. A respelled directory nobody vouched for is listed over references, one per entry,
 /// the same as any other quarantined listing, and the sentence naming where each came from is
 /// built from the name the planner typed, never the disk's own spelling (LIST-2).
