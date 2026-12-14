@@ -1438,7 +1438,7 @@ import-key-file =
     provider.{ $id }: its key is read from { $path }, which is written as options.keyFile and not read now
 # A relative path is not written as options.keyFile. The variable entry is what the import writes.
 import-key-file-relative =
-    provider.{ $id }: its key names a path that is not absolute, which is not followed: export { $variables }
+    provider.{ $id }: its key names { $path }, which is not absolute and is not followed: export { $variables }
 # The command is never named or shown, since it can hold a key itself, and nothing here runs it.
 import-key-command =
     provider.{ $id }: its key comes from a command, which is never run: export what it prints as { $variables }

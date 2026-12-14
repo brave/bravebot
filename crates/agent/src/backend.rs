@@ -3274,6 +3274,17 @@ mod tests {
             },
             "an unset model variable was not named"
         );
+        // The name is whatever was written inside the braces. A control character in it is drawn
+        // when the refusal is shown, and the refusal carries the name as written so the drawing
+        // has it.
+        assert_eq!(
+            serving(&premium, &egress, "{env:CHOSEN\u{1b}MODEL}"),
+            Serving::ModelVariableUnset {
+                name: "CHOSEN\u{1b}MODEL".to_string(),
+            }
+        );
+        let drawn = crate::confirm::printable("CHOSEN\u{1b}MODEL");
+        assert!(drawn.contains('␛') && !drawn.contains('\u{1b}'));
         let empty = serving(&premium, &egress, "");
         assert!(
             !matches!(empty, Serving::ModelVariableUnset { .. }),

@@ -666,6 +666,10 @@ fn refused_region(refused: &bravebot_config::bedrock::RefusedRegion) -> String {
 
 /// Every setting that was read and not obeyed, or not read at all, from the vetting key through the
 /// narrowing keys. The network and filesystem ones follow in their own sections.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one report walks every ignored setting in the order the person reads it"
+)]
 fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Managed) {
     let managed_file = progress::printable_path(&bravebot_config::managed_file());
     // A key that looks like configuration and does nothing, which is the one worth saying out
@@ -1326,7 +1330,13 @@ fn report_serving(config: &Config, ending: &mut Ending) {
         bravebot_agent::backend::Serving::ModelVariableUnset { name } => {
             *ending = ends_on(*ending, Ending::Configuration);
             println!();
-            println!("{}", t!(backend_model_variable_unset, name = name));
+            println!(
+                "{}",
+                t!(
+                    backend_model_variable_unset,
+                    name = progress::printable(&name)
+                )
+            );
         }
         bravebot_agent::backend::Serving::Configured => {}
     }
