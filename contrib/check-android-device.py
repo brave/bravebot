@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 The Brave Authors. All rights reserved.
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this file,
+# You can obtain one at https://mozilla.org/MPL/2.0/.
+
+"""Install the Android app's debug build on one device or emulator and check it runs.
+
+It installs the debug APK the app's Gradle build made, starts the app, and fails where the screen
+does not show the phone's words from the generated resources (read from the screen's own
+accessibility tree, in whichever language the device is set to) or where the part of a screenshot
+under those words is one colour, which is how a window kept out of screenshots looks. Only the
+window is drawn black: the status bar around it is still in the picture, so the check looks at
+the words' own area and not at the whole screenshot. The debug build is the one that can be
+screenshotted, so the check is also that it can be. A screen that is off or locked fails it too.
+
+It changes the device it runs on: it installs the app and starts it. It does nothing unless a
+device is named with --serial or exactly one is attached, and it asks for no other.
+
+    check-android-device.py [--serial SERIAL] [--apk APK]
+    check-android-device.py --selftest
+
+Standard library only, apart from the adb it runs.
+"""
+
+import argparse
+from pathlib import Path
+import re
+import subprocess  # nosemgrep: gitlab.bandit.B404
+import sys
+import time
+import zlib
+
+ROOT = Path(__file__).resolve().parent.parent
+APK = ROOT / "apps/android/app/build/outputs/apk/debug/app-debug.apk"
+RESOURCES = ROOT / "apps/android/app/build/generated/rust/res"
+ACTIVITY = "com.brave.bravebot.debug/com.brave.bravebot.MainActivity"
+# The message the app's one screen shows.
+MESSAGE = "phone_list_empty"
+
+
+def attached(adb_output):
+    """The serials of the devices `adb devices` lists as ready."""
+    return [line.split("\t")[0] for line in adb_output.splitlines()[1:]
+            if line.endswith("\tdevice")]
+
+
+def words(resource_texts):
+    """What `MESSAGE` says in each language the resources are written for."""
+    found = []
+    for text in resource_texts:
+        match = re.search(rf'<string name="{MESSAGE}">(.*?)</string>', text)
+        if match:
+            found.append(match.group(1).replace("\\'", "'"))
+    return found
+
+
+def shows(hierarchy, accepted):
+    """Whether the accessibility tree holds one of the accepted words as a text."""
+    return any(f'text="{word}"' in hierarchy for word in accepted)
+
+
+def bounds_of(hierarchy, accepted):
+    """Where the screen draws the first of the accepted words, as (left, top, right, bottom)."""
+    for word in accepted:
+        found = re.search(rf'text="{re.escape(word)}"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
+                          hierarchy)
+        if found:
+            return tuple(int(part) for part in found.groups())
+    return None
+
+
+def paeth(left, above, corner):
+    estimate = left + above - corner
+    nearest = min((abs(estimate - left), 0), (abs(estimate - above), 1), (abs(estimate - corner), 2))
+    return (left, above, corner)[nearest[1]]
+
+
+def pixels(data, upto):
+    """The first `upto` rows of an 8-bit RGB or RGBA PNG that is not interlaced, each as the bytes of
+    its pixels, with the number of bytes of a pixel, or None for any other kind of picture."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    header, chunks, position = None, [], 8
+    while position + 8 <= len(data):
+        length = int.from_bytes(data[position:position + 4], "big")
+        kind = data[position + 4:position + 8]
+        body = data[position + 8:position + 8 + length]
+        if kind == b"IHDR":
+            header = body
+        elif kind == b"IDAT":
+            chunks.append(body)
+        position += 12 + length
+    if header is None or len(header) < 13:
+        return None
+    width, height = int.from_bytes(header[0:4], "big"), int.from_bytes(header[4:8], "big")
+    depth, colour, interlace = header[8], header[9], header[12]
+    if depth != 8 or colour not in (2, 6) or interlace != 0:
+        return None
+    size = 3 if colour == 2 else 4
+    try:
+        raw = zlib.decompress(b"".join(chunks))
+    except zlib.error:
+        return None
+    stride = width * size
+    if len(raw) < height * (stride + 1):
+        return None
+    rows, previous = [], bytearray(stride)
+    for row in range(min(height, upto)):
+        start = row * (stride + 1)
+        kind, line = raw[start], bytearray(raw[start + 1:start + 1 + stride])
+        for index in range(stride):
+            left = line[index - size] if index >= size else 0
+            above = previous[index]
+            corner = previous[index - size] if index >= size else 0
+            if kind == 1:
+                line[index] = (line[index] + left) & 255
+            elif kind == 2:
+                line[index] = (line[index] + above) & 255
+            elif kind == 3:
+                line[index] = (line[index] + (left + above) // 2) & 255
+            elif kind == 4:
+                line[index] = (line[index] + paeth(left, above, corner)) & 255
+        rows.append(line)
+        previous = line
+    return rows, size
+
+
+def region_is_blank(data, bounds):
+    """Whether the area `bounds` of a PNG holds one colour or none: what a window kept out of
+    screenshots is drawn as, and what a screen that is off is. A picture this cannot read counts
+    as blank, since nothing is known about what it shows."""
+    if bounds is None:
+        return True
+    left, top, right, bottom = bounds
+    decoded = pixels(data, bottom)
+    if decoded is None:
+        return True
+    rows, size = decoded
+    colours = {bytes(row[column * size:(column + 1) * size])
+               for row in rows[top:bottom] for column in range(left, min(right, len(row) // size))}
+    return len(colours) <= 1
+
+
+def adb(serial, *arguments, binary=False):
+    done = subprocess.run(["adb", "-s", serial, *arguments], capture_output=True,  # nosemgrep: gitlab.bandit.B603
+                          check=False)
+    if done.returncode != 0:
+        raise SystemExit(f"check-android-device: adb {' '.join(arguments)}: "
+                         f"{done.stderr.decode(errors='replace').strip()}")
+    return done.stdout if binary else done.stdout.decode(errors="replace")
+
+
+def selftest():
+    failures = []
+    import struct
+
+    def png(rows, kinds=None):
+        """An RGBA PNG of `rows`, each a list of 4-byte pixels, each row filtered as `kinds` says
+        (None for each: no filter; 2: the row minus the one above)."""
+        raw, previous = b"", [bytes(4)] * len(rows[0])
+        for number, row in enumerate(rows):
+            line = b"".join(row)
+            if kinds and kinds[number] == 2:
+                above = b"".join(previous)
+                line = bytes((value - other) & 255 for value, other in zip(line, above))
+            raw += bytes([kinds[number] if kinds else 0]) + line
+            previous = row
+
+        def chunk(kind, body):
+            return struct.pack(">I", len(body)) + kind + body + b"\x00\x00\x00\x00"
+        return (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", len(rows[0]), len(rows), 8, 6, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    black, white, grey = bytes([0, 0, 0, 255]), bytes([255, 255, 255, 255]), bytes([90, 90, 90, 255])
+    # A status bar of varied pixels above a window that is black.
+    secure = png([[white, grey, white, grey], [black] * 4, [black] * 4, [black] * 4])
+    shown = png([[white, grey, white, grey], [white, grey, black, white], [white] * 4, [white] * 4])
+    filtered = png([[white, grey, white, grey], [white, grey, black, white], [white] * 4,
+                    [white] * 4], kinds=[0, 2, 2, 2])
+    tree = '<node text="No sessions yet." class="x" bounds="[0,1][4,3]" />'
+    cases = (
+        ("one device", attached("List of devices attached\nemulator-5554\tdevice\n"), ["emulator-5554"]),
+        ("an unauthorised device", attached("List of devices attached\nabc\tunauthorized\n"), []),
+        ("two devices", attached("List of devices attached\na\tdevice\nb\tdevice\n"), ["a", "b"]),
+        ("words in two languages", words(['<string name="phone_list_empty">No sessions yet.</string>',
+                                          '<string name="phone_list_empty">Aucune session.</string>']),
+         ["No sessions yet.", "Aucune session."]),
+        ("an apostrophe", words(['<string name="phone_list_empty">Don\\\'t</string>']), ["Don't"]),
+        ("the screen shows the words", shows(tree, ["No sessions yet."]), True),
+        ("the screen shows other words", shows('<node text="Other" />', ["No sessions yet."]), False),
+        ("where the words are", bounds_of(tree, ["Aucune", "No sessions yet."]), (0, 1, 4, 3)),
+        ("no words, no place", bounds_of(tree, ["Aucune"]), None),
+        ("a secure window under a busy status bar", region_is_blank(secure, (0, 1, 4, 4)), True),
+        ("a window that is shown", region_is_blank(shown, (0, 1, 4, 3)), False),
+        ("a window that is shown, in a filtered PNG", region_is_blank(filtered, (0, 1, 4, 3)), False),
+        ("a picture that cannot be read", region_is_blank(b"nope", (0, 0, 1, 1)), True),
+        ("words with no place", region_is_blank(shown, None), True),
+    )
+    for claim, got, expected in cases:
+        if got != expected:
+            failures.append(f"{claim}: expected {expected!r}, got {got!r}")
+    for failure in failures:
+        print(f"selftest: {failure}", file=sys.stderr)
+    if failures:
+        return 1
+    print(f"selftest: {len(cases)} checks passed")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--selftest", action="store_true")
+    parser.add_argument("--serial")
+    parser.add_argument("--apk", type=Path, default=APK)
+    args = parser.parse_args()
+    if args.selftest:
+        return selftest()
+    devices = subprocess.run(["adb", "devices"], capture_output=True, text=True,  # nosemgrep: gitlab.bandit.B603
+                             check=False).stdout
+    ready = attached(devices)
+    serial = args.serial or (ready[0] if len(ready) == 1 else None)
+    if serial is None or serial not in ready:
+        print(f"check-android-device: name one of the {len(ready)} ready devices with --serial: {ready}",
+              file=sys.stderr)
+        return 2
+    accepted = words([path.read_text(encoding="utf-8")
+                      for path in sorted(RESOURCES.glob("values*/phone_messages.xml"))])
+    if not accepted:
+        print("check-android-device: build the app first: the generated resources are missing",
+              file=sys.stderr)
+        return 2
+    adb(serial, "install", "-r", str(args.apk))
+    adb(serial, "shell", "am", "start", "-W", "-n", ACTIVITY)
+    time.sleep(2)
+    try:
+        adb(serial, "shell", "uiautomator", "dump", "/sdcard/bravebot-window.xml")
+        hierarchy = adb(serial, "shell", "cat", "/sdcard/bravebot-window.xml")
+    finally:
+        subprocess.run(["adb", "-s", serial, "shell", "rm", "-f", "/sdcard/bravebot-window.xml"],  # nosemgrep: gitlab.bandit.B603
+                       capture_output=True, check=False)
+    screenshot = adb(serial, "exec-out", "screencap", "-p", binary=True)
+    problems = []
+    if not shows(hierarchy, accepted):
+        problems.append(f"the screen does not show any of {accepted}, or the screen is off or locked")
+    elif region_is_blank(screenshot, bounds_of(hierarchy, accepted)):
+        problems.append("a screenshot of the window is one colour where the words are, so the debug "
+                        "build cannot be screenshotted")
+    for line in problems:
+        print(f"check-android-device: {line}", file=sys.stderr)
+    if problems:
+        return 1
+    print(f"check-android-device: {serial} shows the app, and a screenshot of it shows the words")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
