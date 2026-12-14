@@ -2122,6 +2122,7 @@ mod tests {
                 output_tokens: 42,
                 cache_read_input_tokens: Some(800),
                 cache_write_input_tokens: Some(100),
+                cache_details: None,
             }),
         });
 
@@ -2133,6 +2134,62 @@ mod tests {
         // survives the stream without it would leave the common case unable to say what it cost.
         assert_eq!(reply.usage.cached.read_tokens, 800);
         assert_eq!(reply.usage.cached.written_tokens, 100);
+    }
+
+    /// The wire states the write split by lifetime, and a reader that drops the split prices the
+    /// whole write at the five-minute rate on the one route that asks for an hour by default. The
+    /// share has to arrive with the totals: it is the part of the write, not a figure beside it.
+    #[test]
+    fn the_lifetime_split_of_a_streamed_write_reaches_the_completed_bill()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use bravebot_core::{
+            capability::{Capability, CapabilitySet},
+            event::RecordingSink,
+            policy::{ReleasePlan, Routing},
+        };
+        let mut body =
+            eventstream::tests::frame("contentBlockDelta", br#"{"delta":{"text":"reply"}}"#);
+        body.extend(eventstream::tests::frame(
+            "messageStop",
+            br#"{"stopReason":"end_turn"}"#,
+        ));
+        body.extend(eventstream::tests::frame(
+            "metadata",
+            br#"{"usage":{"inputTokens":100,"outputTokens":7,"cacheReadInputTokens":60,"cacheWriteInputTokens":100,"cacheDetails":[{"inputTokens":30,"ttl":"1h"},{"inputTokens":70,"ttl":"5m"}]}}"#,
+        ));
+        let mut response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        response.extend(body);
+        let (http, received) = scripted_responses(vec![response]);
+        let config = config();
+        let egress = Egress::new();
+        let mut client = BedrockClient::new(&config, &egress);
+        client.test_request = Some(http);
+        let mut sink = RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "test");
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            &mut sink,
+        )
+        .unwrap();
+        let request = ChatRequest::new("opus-arn", vec![]);
+        client.complete_streaming(&mut policy, &request, |_| {})?;
+
+        let usage = client.completed_usage().ok_or("a completed bill")?;
+        assert_eq!(usage.cached.written_tokens, 100);
+        assert_eq!(usage.cached.read_tokens, 60);
+        assert_eq!(
+            usage.cached.written_1h_tokens, 30,
+            "the one-hour share the reply stated did not reach the bill"
+        );
+        received.recv_timeout(Duration::from_secs(2)).unwrap();
+        Ok(())
     }
 
     /// Until the service reports a figure, a count of what arrived is shown so a reply in flight
@@ -2155,6 +2212,7 @@ mod tests {
                 output_tokens: 99,
                 cache_read_input_tokens: Some(0),
                 cache_write_input_tokens: Some(0),
+                cache_details: None,
             }),
         });
         assert_eq!(reply.usage.completion_tokens, 99);
@@ -2195,6 +2253,7 @@ mod tests {
                 output_tokens: 99,
                 cache_read_input_tokens: Some(0),
                 cache_write_input_tokens: Some(0),
+                cache_details: None,
             }),
         });
         reply.absorb(StreamEvent::ContentBlockDelta {

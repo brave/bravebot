@@ -1945,7 +1945,8 @@ its reply bound, in place of the general one, so a hop it follows
 ([SERVERS-11](#SERVERS-11)) is bounded as it is.
 
 The call's bound does not run while a form the server asked is open: the time the person takes over
-it is not charged to the call, and the form has a bound of its own ([SERVERS-28](#SERVERS-28)).
+it is not charged to the call, and the form has a bound of its own, while every form one call puts
+shares one form's time between them ([SERVERS-28](#SERVERS-28)).
 
 A bound is not part of what an approval binds to ([SERVERS-5](#SERVERS-5)). It is a deadline this
 process keeps, it grants nothing, and no byte a server sends sets it, so editing one leaves the
@@ -3225,6 +3226,7 @@ reasons are:
 | the desktop window and an editor over ACP | No card draws the form, so a server started there is not told it may ask ([`Asker::can_put_a_form`](prompting.md) is false) and gets no notice. A request it sends anyway is answered `cancel` unasked by the transport. See the known costs. |
 | a grant withdrawn during the call | The run no longer holds a grant naming the server ([SERVERS-9](#SERVERS-9)), so nothing is put on its behalf. |
 | a request that is not a form | See above. |
+| a call that has spent its form time | The call's allowance for forms is one form's, and the forms it already put took all of it, so a later request has no time left to be open for. |
 
 **The bound.** A form is open for 5 minutes, measured on the clock from when it is put. A key or
 anything the server sends does not restart it, and keys still queued when the 5 minutes pass are not
@@ -3232,7 +3234,14 @@ read: the full-screen client closes the form first. When it passes, the form is 
 `cancel` and is not stopped, the call goes on, and the person is told in a notice. An answer that
 arrives later is not delivered. The time a person spends on a form is not charged to the call's
 bound ([SERVERS-15](#SERVERS-15)), as the time spent on a list is not charged to the check
-([SERVERS-8](#SERVERS-8)). Only the time a form was open is credited to the call. A `ping`, a method
+([SERVERS-8](#SERVERS-8)). Only the time a form was open is credited to the call. **A call may wait
+for forms for one form's time in all.** The 5 minutes are the call's allowance and not each
+form's: the first request may have all of them, and a later request only what the forms the call
+already put left, which is the deadline the person is shown for it, so one call never waits five
+minutes per form. A call that has spent the 5 minutes is offered no later form, and that request is
+answered `cancel` unasked, for the reason in the table above. This allowance is not the call's
+deadline: a call whose form time has run out runs on to the deadline of [SERVERS-15](#SERVERS-15),
+which is why the first form is given the whole of it. A `ping`, a method
 this client does not have, a request answered `cancel` unasked and the writing of those replies are
 not, and the call's deadline is checked before each line the server wrote is taken, so a server that
 keeps lines queued cannot hold the call past it. Every line written to a server's input, a reply and
@@ -3276,6 +3285,7 @@ also puts a question no mode answers and is refused where nobody can ask.
   order a server meant is lost.
 
 `verified-by: bravebot_agent::mcp::a_delegate_a_bypassing_turn_and_a_plan_run_are_answered_cancel_without_a_form`
+`verified-by: bravebot_agent::mcp::a_second_form_is_offered_only_what_is_left_of_the_calls_one_form_allowance`
 `verified-by: bravebot_agent::mcp::a_confirmer_that_cannot_put_the_form_is_answered_cancel_without_one`
 `verified-by: bravebot_agent::mcp::a_timed_confirmer_says_what_the_one_behind_it_says_about_a_servers_form`
 `verified-by: bravebot_agent::mcp::an_answer_a_field_does_not_take_cancels_the_form_and_a_fitting_one_is_sent`
