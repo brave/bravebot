@@ -118451,6 +118451,7 @@ fn a_delegate_started_after_a_read_carries_the_rule_and_leaves_the_telling_to_th
 /// recorded by then, and its first request, so against a build without the guard it passes unless
 /// the race happens to land there.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_delegates_first_request_does_not_take_again_a_rule_its_parents_touch_brought_in() {
     let scratch = project_with_rules("rule-delegate-first-request");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
