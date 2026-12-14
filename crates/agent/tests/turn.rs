@@ -5246,7 +5246,9 @@ fn time_blocked_at_the_file_boundary_is_charged_to_file_wait_and_not_to_the_tool
 /// held from outside the turn as the single-call test above holds it, and both reads block on it
 /// together: the search's wait lands on `search_ms`, and the listing's does not land anywhere,
 /// since `list_files` shares the batch with `search` but is not one of the four tools a figure is
-/// kept for.
+/// kept for. Both block over the same span, so the two totals alone cannot tell a listing tagged
+/// `list_files` apart from one mistakenly tagged `search` (SESSION-12); the recorded `Wait`s are
+/// read directly for that.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_read_ahead_batch_credits_each_reads_wait_to_its_own_tool() {
@@ -5280,8 +5282,9 @@ fn a_read_ahead_batch_credits_each_reads_wait_to_its_own_tool() {
     };
     held_rx.recv().unwrap();
 
-    let task =
-        Task::new("search for the needle and list the directory").with_file_authority(authority);
+    let mark = authority.wait_mark();
+    let task = Task::new("search for the needle and list the directory")
+        .with_file_authority(authority.clone());
     let outcome = turns::run(
         &config,
         &egress,
@@ -5314,6 +5317,17 @@ fn a_read_ahead_batch_credits_each_reads_wait_to_its_own_tool() {
     assert_eq!(
         by_tool.write_file_ms, 0,
         "a tool that never ran was credited with a wait: {timing:?}"
+    );
+
+    let waits = authority.waits_after(mark);
+    assert!(
+        waits.iter().any(|wait| wait.tool == Some("search")),
+        "the search's own capture was not named for it: {waits:?}"
+    );
+    assert!(
+        waits.iter().any(|wait| wait.tool == Some("list_files")),
+        "the listing's capture was not named for it, so it cannot be told apart from the \
+         search beside it: {waits:?}"
     );
 }
 
