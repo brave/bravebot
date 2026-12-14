@@ -123252,6 +123252,7 @@ fn an_edit_finds_the_file_whose_space_is_another_kind() {
 /// EDIT-9, INSTR-16. The touched-file list holds the spelling that was opened, which names the
 /// file, and not the spelling typed, which names none.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_respelled_edit_records_the_spelling_opened_as_touched() {
     let scratch = Scratch::new("respell-edit-touched");
     let on_disk = format!("{NARROW}.txt");
@@ -123504,6 +123505,11 @@ fn a_listing_refused_after_a_respelling_keeps_the_respelling_note() {
 
     struct RestoresMode(std::path::PathBuf);
     impl Drop for RestoresMode {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the scratch directory is removed next and a restore that failed changes \
+                       nothing that matters after that"
+        )]
         fn drop(&mut self) {
             let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
         }
@@ -123707,6 +123713,7 @@ fn a_search_finds_the_directory_whose_space_is_another_kind() {
 /// SEARCH-15. A search refused for a reason unrelated to the respelling, an `output` value off the
 /// closed list, still says the directory was opened under another spelling.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_search_refused_after_a_respelling_keeps_the_respelling_note() {
     let scratch = Scratch::new("respell-search-bad-output");
     std::fs::create_dir_all(scratch.path.join("with\u{202f}space")).unwrap();
