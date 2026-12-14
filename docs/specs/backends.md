@@ -5372,6 +5372,9 @@ The body is built from the conversation as these fields:
 - `instructions` is the system prompt, and is absent where there is none.
 - `input` is the turns in order. A turn's words are a `message` item with its role and `input_text` parts,
   or `output_text` parts for the model's own, and a picture is an `input_image` part holding a data URI. A
+  document whose media type is one this API takes, `application/pdf`, is an `input_file` part holding the
+  same data URI as `file_data`, under a `filename` made up from the attachment's place in the turn since a
+  data URI names no file, and a document of another type is dropped the way a picture of another type is. A
   call the model made is a `function_call` item with the `call_id`, the `name` and the arguments as a
   string, and its result is a `function_call_output` item with the same `call_id` and the result as text.
   Calls and results are paired, ordered and cleaned of what the service would refuse by the walk of the
@@ -5475,19 +5478,21 @@ that word and exit status 0 for `gpt-6-sol`, `gpt-6.1-sol` and `gpt-4.1` at an `
 and ended with HTTP 400 for `gpt-6-sol` where the entry named `@ai-sdk/openai-compatible`. Each was run once.
 Sending the request again without the level, as a refusal of a level is answered
 ([BACKEND-22](#BACKEND-22)), does not get past the refusal for the tool, since no level was sent. Nothing has
-been observed at `api.openai.com` in this protocol of cached tokens, a reasoning summary, a picture, a reply
-stopped at its ceiling or a turn of several rounds. No service has been seen to send
+been observed at `api.openai.com` in this protocol of cached tokens, a reasoning summary, a picture, a
+document, a reply stopped at its ceiling or a turn of several rounds. No service has been seen to send
 `response.refusal.delta`, `response.refusal.done`, a content part event with a part of type `refusal` or a message
-item with a part of type `refusal`; those names are read from the protocol's published description.
+item with a part of type `refusal`; those names are read from the protocol's published description. The
+media types a document crosses for, `application/pdf`, are read the same way and not from a call this
+program made against a reachable credential.
 
 **Built:** the protocol for an entry that names `@ai-sdk/openai`, or a model under one that names it
 where the entry names none or another SDK, in `bravebot-aichat` beside the Anthropic and Gemini
 clients: the request, the events, calls and their results, usage, the level, the three endings of a
-stream, and the refusals, including a refusal content part, reached at the entry's `/responses` route
+stream, the refusals, including a refusal content part, and a document attachment
+([#3121](https://github.com/brave/bravebot/issues/3121)), reached at the entry's `/responses` route
 with its key as a bearer token.
 
-**Not built:** a run's `--output-schema`, which the request does not carry; a document attachment,
-which is dropped ([#3121](https://github.com/brave/bravebot/issues/3121)); and
+**Not built:** a run's `--output-schema`, which the request does not carry, and
 [IMPORT-3](import.md#IMPORT-3) still leaves an `openai` entry that names `@ai-sdk/openai`, and does
 not read `npm` on a model.
 
@@ -5514,7 +5519,8 @@ clause was written for.
 `verified-by: bravebot_aichat::responses::protocol::a_call_and_its_result_are_items_beside_the_messages`
 `verified-by: bravebot_aichat::responses::protocol::a_request_offering_no_tools_sends_no_tool_fields_and_its_calls_as_text`
 `verified-by: bravebot_aichat::responses::protocol::reasoning_is_the_level_and_a_summary_only_where_a_level_was_given`
-`verified-by: bravebot_aichat::responses::protocol::a_picture_crosses_as_a_data_uri_and_a_document_is_dropped`
+`verified-by: bravebot_aichat::responses::protocol::a_picture_crosses_as_a_data_uri_and_a_document_crosses_as_an_input_file`
+`verified-by: bravebot_aichat::responses::protocol::a_document_of_a_type_this_api_does_not_take_is_dropped`
 `verified-by: bravebot_aichat::responses::protocol::a_note_after_the_line_a_person_typed_is_a_part_on_a_new_paragraph`
 `verified-by: bravebot_aichat::responses::protocol::the_events_that_carry_a_reply_decode`
 `verified-by: bravebot_aichat::responses::protocol::a_stream_ends_in_one_of_three_events_and_reports_usage`

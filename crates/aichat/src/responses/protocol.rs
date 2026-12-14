@@ -5,8 +5,10 @@
 //! restates it as turns of blocks, and this module spells those blocks the way this API does:
 //!
 //! - The conversation is a flat list of `input` items. Words are a `message` item holding typed
-//!   parts, and a call and its result are items of their own beside the messages and not parts
-//!   inside them, so a turn is cut wherever one falls.
+//!   parts, a picture is an `input_image` part holding a data URI, and a document of a type this
+//!   API takes is an `input_file` part holding the same data URI under a made-up filename, since a
+//!   data URI names no file. A call and its result are items of their own beside the messages and
+//!   not parts inside them, so a turn is cut wherever one falls.
 //! - The system prompt is `instructions`, and each tool is one flat object.
 //! - A request is always streamed and never asks the service to keep anything: `stream` and
 //!   `store` are fixed here.
@@ -24,8 +26,14 @@ use crate::protocol::{Cached, Effort, Message, Tool, ToolCall, ToolCallFunction,
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The media types this API takes as a picture. A document of any type is dropped.
+/// The media types this API takes as a picture.
 const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+/// The media types this API takes as a document. Read from the Responses API's published
+/// description and not from an observed call: this program has not been run against a reachable
+/// OpenAI credential to see which types the service accepts. A picture is `input_image`, a
+/// document naming one of these is `input_file`, and any other type is dropped.
+const DOCUMENT_TYPES: [&str; 1] = ["application/pdf"];
 
 /// The fields of a request that belong to the request and not to a model's `options`, whether or not
 /// the turn set them: a person's configuration carries what a model is told, not which conversation
@@ -97,9 +105,21 @@ pub enum Item {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Part {
-    InputText { text: String },
-    OutputText { text: String },
-    InputImage { image_url: String },
+    InputText {
+        text: String,
+    },
+    OutputText {
+        text: String,
+    },
+    InputImage {
+        image_url: String,
+    },
+    /// A document, carried inline as the data URI it arrived as. `filename` is made up, since a
+    /// data URI names no file.
+    InputFile {
+        filename: String,
+        file_data: String,
+    },
 }
 
 /// A tool as this API takes it: one flat object, not nested under a `function` key.
@@ -127,6 +147,10 @@ pub struct Reasoning {
 pub enum Block {
     Text(String),
     Picture(String),
+    Document {
+        file_data: String,
+        filename: String,
+    },
     Call {
         id: String,
         name: String,
@@ -148,11 +172,20 @@ impl Spelling for Spell {
         Block::Text(text.to_string())
     }
 
-    /// A picture is a data URI, and a type this API does not take as one is dropped.
-    fn attachment(&self, media_type: &str, data: &str, _position: usize) -> Option<Block> {
-        PICTURE_TYPES
-            .contains(&media_type)
-            .then(|| Block::Picture(format!("data:{media_type};base64,{data}")))
+    /// A picture or a document is a data URI, held under the block its type belongs to. A type
+    /// neither list takes is dropped.
+    fn attachment(&self, media_type: &str, data: &str, position: usize) -> Option<Block> {
+        let data_uri = format!("data:{media_type};base64,{data}");
+        if PICTURE_TYPES.contains(&media_type) {
+            Some(Block::Picture(data_uri))
+        } else if DOCUMENT_TYPES.contains(&media_type) {
+            Some(Block::Document {
+                file_data: data_uri,
+                filename: document_name(media_type, position),
+            })
+        } else {
+            None
+        }
     }
 
     fn call(&self, id: &str, name: &str, input: Value) -> Block {
@@ -169,6 +202,13 @@ impl Spelling for Spell {
             text,
         }
     }
+}
+
+/// The filename a document is given, since a data URI names none. `position` is the attachment's
+/// place in the turn, which is the only name there is to give it.
+fn document_name(media_type: &str, position: usize) -> String {
+    let extension = media_type.rsplit('/').next().unwrap_or("bin");
+    format!("document-{position}.{extension}")
 }
 
 /// Cut a turn's blocks into items: the words and pictures before a call or a result are one
@@ -188,6 +228,13 @@ fn items_of(role: &'static str, blocks: Vec<Block>, items: &mut Vec<Item>) {
             Block::Text(text) if role == "assistant" => parts.push(Part::OutputText { text }),
             Block::Text(text) => parts.push(Part::InputText { text }),
             Block::Picture(image_url) => parts.push(Part::InputImage { image_url }),
+            Block::Document {
+                file_data,
+                filename,
+            } => parts.push(Part::InputFile {
+                filename,
+                file_data,
+            }),
             Block::Call {
                 id,
                 name,
@@ -894,10 +941,12 @@ mod tests {
         assert!(without.get("max_output_tokens").is_none(), "{without}");
     }
 
-    /// BACKEND-61: a picture is an `input_image` holding a data URI, and a document, which this API
-    /// does not take as one, is dropped.
+    /// BACKEND-61: a picture is an `input_image` holding a data URI, and a document of a type this
+    /// API takes is an `input_file` holding the same data URI under a filename made from its place
+    /// in the turn, since a data URI names no file. The regression this rejects is dropping the
+    /// document the way an earlier build dropped every one.
     #[test]
-    fn a_picture_crosses_as_a_data_uri_and_a_document_is_dropped() {
+    fn a_picture_crosses_as_a_data_uri_and_a_document_crosses_as_an_input_file() {
         let message = Message {
             content: Content::Parts(vec![
                 ChatPart::Text {
@@ -923,7 +972,37 @@ mod tests {
             json!([
                 {"type": "input_text", "text": "look"},
                 {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+                {
+                    "type": "input_file",
+                    "filename": "document-2.pdf",
+                    "file_data": "data:application/pdf;base64,BBBB",
+                },
             ])
+        );
+    }
+
+    /// BACKEND-61: a document of a type this API does not take as one is dropped, the way a
+    /// picture of a type it does not take is dropped.
+    #[test]
+    fn a_document_of_a_type_this_api_does_not_take_is_dropped() {
+        let message = Message {
+            content: Content::Parts(vec![
+                ChatPart::Text {
+                    text: "look".to_string(),
+                },
+                ChatPart::ImageUrl {
+                    image_url: crate::protocol::ImageUrl {
+                        url: "data:application/zip;base64,BBBB".to_string(),
+                    },
+                },
+            ]),
+            ..Message::user("")
+        };
+        let body =
+            serde_json::to_value(request_from("m", &[message], None, None, None)).expect("encodes");
+        assert_eq!(
+            body["input"][0]["content"],
+            json!([{"type": "input_text", "text": "look"}])
         );
     }
 
