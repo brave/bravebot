@@ -667,7 +667,7 @@ mod tests {
             (env_var::AWS_REGION, "us-west-2"),
             (env_var::BEDROCK_OPUS_MODEL, "opus-arn"),
         ])
-        .expect("configured");
+        .unwrap();
         assert!(!tiers.named_by_block());
         assert_eq!(tiers.requests_per_minute_for("opus-arn"), None);
     }

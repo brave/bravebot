@@ -4410,13 +4410,8 @@ mod tests {
         );
         let config =
             Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
-                .expect("configured");
-        let rate = |name: &str| {
-            config
-                .provider_for(name)
-                .unwrap_or_else(|| panic!("{name} is offered"))
-                .requests_per_minute
-        };
+                .unwrap();
+        let rate = |name: &str| config.provider_for(name).unwrap().requests_per_minute;
 
         assert_eq!(rate("gw/by-key"), Some(20));
         assert_eq!(
@@ -4440,19 +4435,16 @@ mod tests {
                 "models": {"m": {}}
             }}}"#,
         );
-        let config = Config::from_lookup_with_providers(complete_env, silent.providers().to_vec())
-            .expect("configured");
+        let config =
+            Config::from_lookup_with_providers(complete_env, silent.providers().to_vec()).unwrap();
         assert_eq!(
-            config
-                .provider_for("quiet/m")
-                .expect("offered")
-                .requests_per_minute,
+            config.provider_for("quiet/m").unwrap().requests_per_minute,
             None
         );
         assert_eq!(
             config
                 .provider_for("quiet/a-row-a-listing-returned")
-                .expect("the entry answers")
+                .unwrap()
                 .requests_per_minute,
             None,
             "a gateway stating no figure held a request back"
@@ -4485,7 +4477,7 @@ mod tests {
         );
         let config =
             Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
-                .expect("configured");
+                .unwrap();
         for (provider, key, sent, quota_id, rate) in [
             ("google-vertex", "bare", "gemini-m", "google/gemini-m", 7),
             (
@@ -4520,7 +4512,7 @@ mod tests {
             ("chat", "explicit", "google/gemini-m", "google/gemini-m", 2),
         ] {
             let requested = format!("{provider}/{key}");
-            let route = config.provider_for(&requested).expect("gateway");
+            let route = config.provider_for(&requested).unwrap();
             assert_eq!(route.key, key);
             assert_eq!(route.sent, sent, "{requested}");
             assert_eq!(route.quota_id, quota_id, "{requested}");
@@ -4546,25 +4538,20 @@ mod tests {
         );
         let config =
             Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
-                .expect("configured");
-        let route = config
-            .provider_for("gw/a-row-a-listing-returned")
-            .expect("the entry answers");
+                .unwrap();
+        let route = config.provider_for("gw/a-row-a-listing-returned").unwrap();
         assert_eq!(route.sent, "a-row-a-listing-returned");
         assert_eq!(route.requests_per_minute, Some(120));
         assert_eq!(
             config
                 .provider_for("gw/discovered-id")
-                .expect("offered")
+                .unwrap()
                 .requests_per_minute,
             None,
             "a model that stated zero was held to the entry's figure"
         );
         assert_eq!(
-            config
-                .provider_for("gw/held")
-                .expect("offered")
-                .requests_per_minute,
+            config.provider_for("gw/held").unwrap().requests_per_minute,
             Some(120)
         );
     }
@@ -4586,10 +4573,8 @@ mod tests {
         );
         let config =
             Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
-                .expect("configured");
-        let account = config
-            .bedrock_for("openai.gpt-5.6-sol")
-            .expect("the account that serves it");
+                .unwrap();
+        let account = config.bedrock_for("openai.gpt-5.6-sol").unwrap();
         assert_eq!(
             account.requests_per_minute_for("openai.gpt-5.6-sol"),
             Some(30)

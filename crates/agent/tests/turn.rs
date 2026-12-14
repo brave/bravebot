@@ -64769,15 +64769,18 @@ fn a_zero_model_request_budget_lets_parallel_delegates_exceed_the_provider_defau
     check_parallel_model_request_budget(Some(0));
 }
 
-fn check_parallel_model_request_budget(model_cap: Option<usize>) {
-    use std::time::Duration;
+const RPM_CAP: usize = 3;
+const RPM_PARENT: &str = "RPM-PARENT";
+const RPM_FIRST: &str = "RPM-FIRST";
+const RPM_SECOND: &str = "RPM-SECOND";
+const RPM_NESTED: &str = "RPM-NESTED";
 
-    const CAP: usize = 3;
-    const PARENT: &str = "RPM-PARENT";
-    const FIRST: &str = "RPM-FIRST";
-    const SECOND: &str = "RPM-SECOND";
-    const NESTED: &str = "RPM-NESTED";
-    let (endpoint, received, parent_used_both_slots) = serve_by_marker_in(
+fn serve_parallel_model_request_budget(
+    model_cap: Option<usize>,
+) -> (Config, MockRequests, Arc<AtomicBool>) {
+    use {RPM_FIRST as FIRST, RPM_NESTED as NESTED, RPM_PARENT as PARENT, RPM_SECOND as SECOND};
+
+    let (endpoint, requests, order_kept) = serve_by_marker_in(
         vec![
             (
                 PARENT,
@@ -64816,10 +64819,16 @@ fn check_parallel_model_request_budget(model_cap: Option<usize>) {
     };
     let root = json!({"provider": {"rpm-fixture": {
         "npm": "@ai-sdk/openai-compatible",
-        "options": {"baseURL": endpoint, "apiKey": "SYNTHETIC_TOKEN", "requestsPerMinute": CAP},
+        "options": {"baseURL": endpoint, "apiKey": "SYNTHETIC_TOKEN", "requestsPerMinute": RPM_CAP},
         "models": {"rpm-model": model}
     }}});
     config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
+    (config, requests, order_kept)
+}
+
+fn check_parallel_model_request_budget(model_cap: Option<usize>) {
+    use std::time::Duration;
+    use {RPM_FIRST as FIRST, RPM_NESTED as NESTED, RPM_PARENT as PARENT, RPM_SECOND as SECOND};
 
     struct Starts(mpsc::Sender<bravebot_agent::report::DelegateId>);
 
@@ -64827,9 +64836,11 @@ fn check_parallel_model_request_budget(model_cap: Option<usize>) {
         fn todos(&mut self, _: Vec<bravebot_core::todo::Row>) {}
 
         fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
-            let _ = self.0.send(delegation.id);
+            let _sent = self.0.send(delegation.id);
         }
     }
+
+    let (config, received, parent_used_both_slots) = serve_parallel_model_request_budget(model_cap);
 
     let cancel = bravebot_core::cancel::Cancel::new();
     let stop = cancel.clone();
@@ -64837,7 +64848,7 @@ fn check_parallel_model_request_budget(model_cap: Option<usize>) {
     let (finished, outcome) = mpsc::channel();
     thread::spawn(move || {
         let scratch = Scratch::new("model-request-budget");
-        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let workspace = Workspace::new(&scratch.path).unwrap();
         let task = Task::new(PARENT).with_model(Some("rpm-fixture/rpm-model".into()));
         let result = turns::run_cancellable(
             &config,
@@ -64850,12 +64861,12 @@ fn check_parallel_model_request_budget(model_cap: Option<usize>) {
             trusting_the_workspace(),
             &stop,
         );
-        let _ = finished.send(result);
+        let _sent = finished.send(result);
     });
 
     let capture = (|| {
         let mut requests = Vec::new();
-        for _ in 0..CAP {
+        for _ in 0..RPM_CAP {
             requests.push(received.recv_timeout(Duration::from_secs(5))?);
         }
         Ok::<_, mpsc::RecvTimeoutError>(requests)
@@ -64872,15 +64883,9 @@ fn check_parallel_model_request_budget(model_cap: Option<usize>) {
     let unlimited = model_cap == Some(0);
     let extra = received.recv_timeout(Duration::from_secs(if unlimited { 5 } else { 2 }));
     cancel.cancel();
-    let ended = outcome
-        .recv_timeout(Duration::from_secs(5))
-        .expect("the stopped turn ended before the request window expired");
-    let requests = capture.expect("the turn and first delegate filled the budget");
-    let mut started: Vec<_> = started
-        .expect("both siblings and the nested delegate started before the stop")
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+    let ended = outcome.recv_timeout(Duration::from_secs(5)).unwrap();
+    let requests = capture.unwrap();
+    let mut started: Vec<_> = started.unwrap().iter().map(ToString::to_string).collect();
     started.sort();
     assert_eq!(started, ["d1", "d1.1", "d2"]);
     let origin = |body: &str| {
@@ -64909,7 +64914,7 @@ fn check_parallel_model_request_budget(model_cap: Option<usize>) {
         "the first delegate did not use the remaining slot"
     );
     if unlimited {
-        let fourth = extra.expect("the zero override held back the fourth model request");
+        let fourth = extra.unwrap();
         assert!(
             matches!(origin(&fourth), Some(FIRST | SECOND | NESTED)),
             "the fourth model request did not come from a delegate"

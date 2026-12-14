@@ -478,7 +478,7 @@ pub fn drive_prepared<C, X, P>(
     plan: Plan<'_>,
     context: &mut X,
     prepare: impl FnMut(&C) -> Result<P, C::Error>,
-    mut send: impl FnMut(&mut C, &mut X, u32, P) -> Result<Completion, C::Error>,
+    send: impl FnMut(&mut C, &mut X, u32, P) -> Result<Completion, C::Error>,
     announce: impl FnMut(&mut X, Retry),
 ) -> Result<Completion, C::Error>
 where
@@ -489,17 +489,7 @@ where
         request,
         plan,
         context,
-        (
-            Some(prepare),
-            |client: &mut C, context: &mut X, attempt, prepared: Option<P>| {
-                send(
-                    client,
-                    context,
-                    attempt,
-                    prepared.expect("prepared attempt"),
-                )
-            },
-        ),
+        (true, prepare, send),
         announce,
         |state, cutoff| admit(state, RequestRate::process(), cutoff, Pace::wait),
     )
@@ -525,7 +515,8 @@ where
         plan,
         context,
         (
-            None::<fn(&C) -> Result<(), C::Error>>,
+            false,
+            |_: &C| Ok(()),
             |client: &mut C, context: &mut X, attempt, _| send(client, context, attempt),
         ),
         announce,
@@ -538,9 +529,10 @@ fn drive_prepared_with_rate<C, X, P>(
     request: &ChatRequest,
     plan: Plan<'_>,
     context: &mut X,
-    (mut prepare, mut send): (
-        Option<impl FnMut(&C) -> Result<P, C::Error>>,
-        impl FnMut(&mut C, &mut X, u32, Option<P>) -> Result<Completion, C::Error>,
+    (prepares, mut prepare, mut send): (
+        bool,
+        impl FnMut(&C) -> Result<P, C::Error>,
+        impl FnMut(&mut C, &mut X, u32, P) -> Result<Completion, C::Error>,
     ),
     mut announce: impl FnMut(&mut X, Retry),
     admit: impl Fn(&CallState, Option<Instant>) -> Admission,
@@ -557,7 +549,7 @@ where
     let failure = loop {
         let pending = window_retry.take();
         let cutoff = pending.as_ref().map(|&(cutoff, _)| cutoff);
-        let prepared = if let Some(prepare) = prepare.as_mut() {
+        let prepared = if prepares {
             let check = || {
                 if client.state().pace.cancelled() {
                     Err(Admission::Stopped)
@@ -574,14 +566,17 @@ where
                 Ok(prepared)
             });
             match prepared {
-                Ok(Ok(prepared)) => Some(prepared),
+                Ok(Ok(prepared)) => prepared,
                 Ok(Err(error)) => break error,
                 Err(Admission::Stopped) => break C::cancelled(),
-                Err(Admission::TooLate) => break pending.expect("window-only retry").1,
+                Err(Admission::TooLate) => break window_retry_error(pending),
                 Err(Admission::Ready) => unreachable!("a preparation check cannot admit"),
             }
         } else {
-            None
+            match prepare(client) {
+                Ok(prepared) => prepared,
+                Err(error) => break error,
+            }
         };
         let result = if cutoff.is_none() && client.state().request_rate.is_none() {
             // Keep the existing accounting and cancellation path without either bound.
@@ -594,7 +589,7 @@ where
         } else {
             match admit(client.state(), cutoff) {
                 Admission::Stopped => break C::cancelled(),
-                Admission::TooLate => break pending.expect("window-only retry").1,
+                Admission::TooLate => break window_retry_error(pending),
                 Admission::Ready => {
                     // Keep the last attempt's usage intact until we proceed to send.
                     client.state_mut().spent.begin_attempt();
@@ -641,6 +636,13 @@ where
         client.state_mut().refusals = recalled;
     }
     Err(failure)
+}
+
+fn window_retry_error<E>(pending: Option<(Instant, E)>) -> E {
+    let Some((_, error)) = pending else {
+        unreachable!("a retry cutoff requires a pending error");
+    };
+    error
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1117,6 +1119,10 @@ mod tests {
         )
     }
 
+    fn no_quota_wait(_: &Pace, _: Duration) -> bool {
+        unreachable!("this attempt must not wait for quota")
+    }
+
     const RATE_KEY: RateKey<'static> = RateKey {
         provider: "driver-rate-test",
         wire_model: "configured-wire-model",
@@ -1139,7 +1145,7 @@ mod tests {
             &[Concession::Effort],
             &mut seen,
         )
-        .expect("all four sends fit");
+        .unwrap();
         assert_eq!(client.call.attempts(), 4);
         assert_eq!(
             seen.announced.len(),
@@ -1173,13 +1179,14 @@ mod tests {
             },
             &mut seen,
             (
-                Some(|_: &Fake| {
+                true,
+                |_: &Fake| {
                     now.set(now.get() + minute);
                     preparations.set(preparations.get() + 1);
                     Ok(preparations.get())
-                }),
+                },
                 |client: &mut Fake, seen: &mut Seen, attempt, prepared| {
-                    assert_eq!(prepared, Some(attempt));
+                    assert_eq!(prepared, attempt);
                     assert_eq!(
                         table.reserve_if(RATE_KEY, limit, || now.get(), |_| Ok::<_, ()>(())),
                         Ok(Some(now.get() + minute)),
@@ -1189,17 +1196,9 @@ mod tests {
                 },
             ),
             |seen, retry| seen.retries.push(retry),
-            |state, cutoff| {
-                admit_with_clock(
-                    state,
-                    &table,
-                    cutoff,
-                    |_, _| panic!("the previous send's slot already expired"),
-                    || now.get(),
-                )
-            },
+            |state, cutoff| admit_with_clock(state, &table, cutoff, no_quota_wait, || now.get()),
         )
-        .expect("the retry answers");
+        .unwrap();
         assert_eq!(preparations.get(), 2);
         assert_eq!(client.call.attempts(), 2);
         assert_eq!(seen.retries.len(), 1);
@@ -1227,7 +1226,8 @@ mod tests {
                 },
                 &mut seen,
                 (
-                    Some(|client: &Fake| {
+                    true,
+                    |client: &Fake| {
                         if client.call.attempts() == 0 {
                             return Ok(());
                         }
@@ -1238,20 +1238,14 @@ mod tests {
                         } else {
                             Err(Ended::Failed)
                         }
-                    }),
+                    },
                     |client: &mut Fake, seen: &mut Seen, attempt, _| {
                         attempt_of(client, seen, attempt)
                     },
                 ),
                 |seen, retry| seen.retries.push(retry),
                 |state, cutoff| {
-                    admit_with_clock(
-                        state,
-                        &table,
-                        cutoff,
-                        |_, _| panic!("unexpected wait"),
-                        || now.get(),
-                    )
+                    admit_with_clock(state, &table, cutoff, no_quota_wait, || now.get())
                 },
             );
             assert_eq!(
@@ -1330,7 +1324,7 @@ mod tests {
             &mut seen,
             attempt_of,
             |_, _| {},
-            |state, cutoff| admit(state, &table, cutoff, |_, _| panic!("wait exceeds window")),
+            |state, cutoff| admit(state, &table, cutoff, no_quota_wait),
         );
         assert_eq!(result.unwrap_err(), Ended::Dropped);
         assert_eq!(client.call.attempts(), 1);
@@ -1350,12 +1344,10 @@ mod tests {
             let start = Instant::now();
             let cutoff = start + Duration::from_secs(1);
             let reads = Cell::new(0);
-            let admission = admit_with_clock(
-                &state,
-                &table,
-                Some(cutoff),
-                |_, _| panic!("free capacity must not wait"),
-                || match reads.replace(reads.get() + 1) {
+            let admission =
+                admit_with_clock(&state, &table, Some(cutoff), no_quota_wait, || match reads
+                    .replace(reads.get() + 1)
+                {
                     0 | 1 => start,
                     _ => {
                         if stop {
@@ -1363,8 +1355,7 @@ mod tests {
                         }
                         cutoff
                     }
-                },
-            );
+                });
             assert_eq!(
                 admission, expected,
                 "a cancelled retry takes precedence over cutoff"
@@ -1398,10 +1389,10 @@ mod tests {
                 |_, delay| {
                     assert_eq!(delay, minute);
                     now.set(now.get() + delay);
-                    match waits.replace(waits.get() + 1) {
-                        0 => assert_eq!(reserve(), Ok(None), "a contender must get the first slot"),
-                        1 => (),
-                        _ => panic!("capacity reopened without a contender"),
+                    let previous = waits.replace(waits.get() + 1);
+                    assert!(previous < 2, "capacity reopened without a contender");
+                    if previous == 0 {
+                        assert_eq!(reserve(), Ok(None), "a contender must get the first slot");
                     }
                     true
                 },
@@ -1437,17 +1428,11 @@ mod tests {
                 attempt_of,
                 |seen, retry| seen.retries.push(retry),
                 |state, cutoff| {
-                    let cutoff = cutoff.expect("only the window permits this retry");
+                    let cutoff = cutoff.unwrap();
                     if stop {
                         cancel.cancel();
                     }
-                    admit_with_clock(
-                        state,
-                        &table,
-                        Some(cutoff),
-                        |_, _| panic!("no quota wait"),
-                        || cutoff,
-                    )
+                    admit_with_clock(state, &table, Some(cutoff), no_quota_wait, || cutoff)
                 },
             );
             assert_eq!(result.unwrap_err(), expected);

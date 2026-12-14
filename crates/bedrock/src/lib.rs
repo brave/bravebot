@@ -677,7 +677,9 @@ impl<'a> BedrockClient<'a> {
             plan,
             policy,
             Self::credentials_for_attempt,
-            |client, policy, _, credentials| client.complete_once(policy, request, credentials),
+            |client, policy, _, credentials| {
+                client.complete_once(policy, request, credentials.as_ref())
+            },
             |_, _| {},
         );
         self.settle_doubt(&model, result.is_ok());
@@ -789,7 +791,7 @@ impl<'a> BedrockClient<'a> {
         &mut self,
         policy: &mut Policy<'_, S>,
         request: &ChatRequest,
-        credentials: Option<credentials::Credentials>,
+        credentials: Option<&credentials::Credentials>,
     ) -> Result<Completion, BedrockError> {
         let model = self.learned_for.clone();
         let http = self.build(request, &model, false, credentials)?;
@@ -958,7 +960,7 @@ impl<'a> BedrockClient<'a> {
             &mut progress,
             Self::credentials_for_attempt,
             |client, progress, attempt, credentials| {
-                client.stream_once(policy, request, attempt, progress, credentials)
+                client.stream_once(policy, request, attempt, progress, credentials.as_ref())
             },
             |progress, retry| {
                 // Announced before the wait rather than after it, so the pause is explained
@@ -976,7 +978,7 @@ impl<'a> BedrockClient<'a> {
         request: &ChatRequest,
         attempt: u32,
         progress: &mut impl FnMut(Progress),
-        credentials: Option<credentials::Credentials>,
+        credentials: Option<&credentials::Credentials>,
     ) -> Result<Completion, BedrockError> {
         let model = self.learned_for.clone();
         let http = self.build(request, &model, true, credentials)?;
@@ -1157,13 +1159,13 @@ impl<'a> BedrockClient<'a> {
         request: &ChatRequest,
         model: &str,
         streaming: bool,
-        credentials: Option<credentials::Credentials>,
+        credentials: Option<&credentials::Credentials>,
     ) -> Result<Request, BedrockError> {
         let converse = self.converse_for(request, model, streaming);
         let bound = reply_bound(converse.inference_config.max_tokens);
         let body =
             serde_json::to_vec(&converse).map_err(|e| BedrockError::Encode(e.to_string()))?;
-        let http = self.signed(model, streaming, body, credentials.as_ref());
+        let http = self.signed(model, streaming, body, credentials);
 
         // A stream's headers come at once and the model writes after them; a reply asked for whole
         // is written before any of it is sent.
@@ -1193,7 +1195,9 @@ impl<'a> BedrockClient<'a> {
             return http;
         }
 
-        let resolved = credentials.expect("credentials prepared before signing");
+        let Some(resolved) = credentials else {
+            unreachable!("credentials are prepared before signing");
+        };
 
         let url = self.config.converse_url(model, streaming);
         let host = self.config.host();
@@ -3138,7 +3142,7 @@ mod tests {
                 } else {
                     client.complete(&mut policy, &request)
                 };
-                assert_eq!(result.expect("a reply").model, "haiku-arn");
+                assert_eq!(result.unwrap().model, "haiku-arn");
                 let reserve = |wire_model| {
                     RequestRate::process().reserve(
                         RateKey {

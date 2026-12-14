@@ -63,10 +63,9 @@ impl RequestRate {
         now: impl Fn() -> Instant,
         check: impl FnOnce(Instant) -> Result<(), E>,
     ) -> Result<Option<Instant>, E> {
-        let mut state = self
-            .state
-            .lock()
-            .expect("request reservations lock poisoned");
+        let Ok(mut state) = self.state.lock() else {
+            unreachable!("request reservations lock poisoned");
+        };
         let sweep_time = now();
         state.sweep(sweep_time);
 
@@ -117,7 +116,7 @@ fn discard_expired(expires: &mut VecDeque<Instant>, now: Instant) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Duration, Instant, NonZeroU64, RateKey, RequestRate, WINDOW};
     use std::sync::Barrier;
     use std::thread;
 
@@ -127,7 +126,7 @@ mod tests {
     };
 
     fn rate(requests: u64) -> NonZeroU64 {
-        NonZeroU64::new(requests).expect("positive test rate")
+        NonZeroU64::new(requests).unwrap()
     }
 
     #[test]
@@ -204,7 +203,7 @@ mod tests {
         assert_eq!(reserve(KEY, start), Ok(()));
         assert_eq!(reserve(other, later), Ok(()));
         assert_eq!(reserve(other, start + WINDOW), Err(later + WINDOW));
-        let state = table.state.lock().expect("reservation table");
+        let state = table.state.lock().unwrap();
         assert!(!state.providers.contains_key(KEY.provider));
         assert!(state.providers.contains_key(other.provider));
     }
@@ -228,7 +227,7 @@ mod tests {
                 .collect();
             let mut admitted = 0;
             for contender in contenders {
-                match contender.join().expect("contender did not panic") {
+                match contender.join().unwrap() {
                     Ok(()) => admitted += 1,
                     Err(deadline) => assert_eq!(deadline, now + WINDOW),
                 }

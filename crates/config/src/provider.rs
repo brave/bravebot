@@ -3946,11 +3946,11 @@ mod tests {
                 "models": {"plain": {}, "pinned": {"options": {"requestsPerMinute": 20}}}
             }}}"#);
         assert_eq!(
-            provider.requests_per_minute_for(provider.model("plain").expect("offered")),
+            provider.requests_per_minute_for(provider.model("plain").unwrap()),
             Some(200)
         );
         assert_eq!(
-            provider.requests_per_minute_for(provider.model("pinned").expect("offered")),
+            provider.requests_per_minute_for(provider.model("pinned").unwrap()),
             Some(20),
             "a model's own figure is not the one that applied to it"
         );
@@ -3965,11 +3965,11 @@ mod tests {
                 "models": {"free": {"options": {"requestsPerMinute": 0}}, "held": {}}
             }}}"#);
         assert_eq!(
-            provider.requests_per_minute_for(provider.model("free").expect("offered")),
+            provider.requests_per_minute_for(provider.model("free").unwrap()),
             None
         );
         assert_eq!(
-            provider.requests_per_minute_for(provider.model("held").expect("offered")),
+            provider.requests_per_minute_for(provider.model("held").unwrap()),
             Some(200),
             "cancelling the figure for one model left no other model held to it"
         );
@@ -3985,7 +3985,7 @@ mod tests {
             }}}"#);
         assert_eq!(provider.requests_per_minute, None);
         assert_eq!(
-            provider.requests_per_minute_for(provider.model("m").expect("offered")),
+            provider.requests_per_minute_for(provider.model("m").unwrap()),
             None
         );
     }
@@ -4000,7 +4000,7 @@ mod tests {
                 "models": {"m": {"options": {"requestsPerMinute": SPELLING}}}}}}"#;
             let provider = one(&text.replace("SPELLING", spelling));
             assert_eq!(
-                provider.requests_per_minute_for(provider.model("m").expect("offered")),
+                provider.requests_per_minute_for(provider.model("m").unwrap()),
                 Some(200),
                 "{spelling} was read as a statement"
             );
@@ -4018,9 +4018,9 @@ mod tests {
                     "variants": {"cold": {"temperature": 0.1, "requestsPerMinute": 1}}
                 }}
             }}}"#);
-        let model = provider.model("m").expect("offered");
+        let model = provider.model("m").unwrap();
         for (variant, temperature) in [(None, 0.2), (Some("cold"), 0.1)] {
-            let options = model.request_options(variant).expect("some options");
+            let options = model.request_options(variant).unwrap();
             assert_eq!(
                 options,
                 serde_json::Map::from_iter([(
@@ -4048,7 +4048,7 @@ mod tests {
                 }
             }}}"#)
         .bedrock
-        .expect("an account");
+        .unwrap();
         assert_eq!(account.requests_per_minute_for("pinned-arn"), Some(5));
         assert_eq!(
             account.requests_per_minute_for("plain-arn"),
@@ -4067,7 +4067,7 @@ mod tests {
                 "models": {"plain-arn": {}}
             }}}"#)
         .bedrock
-        .expect("an account");
+        .unwrap();
         assert_eq!(silent.requests_per_minute_for("plain-arn"), None);
     }
 
@@ -4080,9 +4080,7 @@ mod tests {
             let text = r#"{"provider": {"amazon-bedrock": {
                 "options": {"region": "us-west-2", "requestsPerMinute": 60},
                 "models": {"an-arn": {"options": {"requestsPerMinute": SPELLING}}}}}}"#;
-            let account = one(&text.replace("SPELLING", spelling))
-                .bedrock
-                .expect("an account");
+            let account = one(&text.replace("SPELLING", spelling)).bedrock.unwrap();
             assert_eq!(
                 account.requests_per_minute_for("an-arn"),
                 Some(60),

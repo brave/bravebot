@@ -3904,7 +3904,7 @@ mod tests {
             bravebot_core::capability::CapabilitySet::from_iter([]),
             &mut sink,
         )
-        .expect("policy");
+        .unwrap();
         let request = ChatRequest::new(
             "not-the-selected-model",
             vec![bravebot_aichat::protocol::Message::user("hi")],
@@ -3917,9 +3917,7 @@ mod tests {
                 ..
             }
         ));
-        let failure = backend
-            .complete(&mut policy, &request)
-            .expect_err("test policy refuses egress");
+        let failure = backend.complete(&mut policy, &request).unwrap_err();
         assert_eq!(failure.diagnosis().category, Category::Blocked);
         let key = RateKey {
             provider: "rate-wiring-fixture",
@@ -3958,7 +3956,7 @@ mod tests {
             bravebot_core::capability::CapabilitySet::from_iter([]),
             &mut sink,
         )
-        .expect("policy");
+        .unwrap();
         let request = ChatRequest::new(
             "not-the-selected-model",
             vec![bravebot_aichat::protocol::Message::user("hi")],
@@ -3975,7 +3973,7 @@ mod tests {
         let whole = bare.complete(&mut policy, &request);
         let streamed = bare.complete_streaming(&mut policy, &request, |_| {});
         for result in [whole, streamed] {
-            let failure = result.expect_err("test policy refuses egress");
+            let failure = result.unwrap_err();
             assert_eq!(failure.diagnosis().category, Category::Blocked);
         }
         let reserve = |wire_model, limit| {
@@ -3987,7 +3985,7 @@ mod tests {
                 limit,
             )
         };
-        let cap = NonZeroU64::new(2).expect("positive test cap");
+        let cap = NonZeroU64::new(2).unwrap();
         assert!(reserve("google/gemini-quota", cap).is_err());
         assert!(reserve("gemini-quota", NonZeroU64::MIN).is_ok());
         assert!(reserve("other/gemini-quota", NonZeroU64::MIN).is_ok());
@@ -4015,7 +4013,7 @@ mod tests {
                 ..
             } = Backend::select(&config, &egress, model)
             else {
-                panic!("{model} must select Bedrock");
+                unreachable!("{model} must select Bedrock");
             };
             assert_eq!(provider_id, provider);
             assert_eq!(wire_model, model);

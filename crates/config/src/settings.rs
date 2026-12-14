@@ -8389,10 +8389,7 @@ mod tests {
                     "models": {"an-arn": {"options": {"requestsPerMinute": 600000}}}}}}"#,
             )
             .read();
-        let account = settings.providers()[0]
-            .bedrock
-            .as_ref()
-            .expect("an account");
+        let account = settings.providers()[0].bedrock.as_ref().unwrap();
         assert_eq!(account.requests_per_minute_for("an-arn"), Some(4));
         assert_eq!(account.requests_per_minute_for("another-arn"), Some(30));
         assert_eq!(settings.not_obeyed(PROVIDER_BLOCK).count(), 1);
