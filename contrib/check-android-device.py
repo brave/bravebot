@@ -136,20 +136,22 @@ def pixels(data, upto):
     return rows, size
 
 
-def region_is_blank(data, bounds):
-    """Whether the area `bounds` of a PNG holds one colour or none: what a window kept out of
-    screenshots is drawn as, and what a screen that is off is. A picture this cannot read counts
-    as blank, since nothing is known about what it shows."""
+def region_state(data, bounds):
+    """What the area `bounds` of a PNG shows: "blank" where it holds one colour, which is what a
+    window kept out of screenshots is drawn as, "shown" where it holds more, and "unreadable"
+    where there are no bounds or the picture is not one this can read, so nothing is known."""
     if bounds is None:
-        return True
+        return "unreadable"
     left, top, right, bottom = bounds
     decoded = pixels(data, bottom)
     if decoded is None:
-        return True
+        return "unreadable"
     rows, size = decoded
     colours = {bytes(row[column * size:(column + 1) * size])
                for row in rows[top:bottom] for column in range(left, min(right, len(row) // size))}
-    return len(colours) <= 1
+    if not colours:
+        return "unreadable"
+    return "blank" if len(colours) == 1 else "shown"
 
 
 def window_problems(build, accepted, hierarchy, screenshot):
@@ -158,11 +160,14 @@ def window_problems(build, accepted, hierarchy, screenshot):
     words in the accessibility tree, which a secure window does not hide."""
     if not shows(hierarchy, accepted):
         return [f"the screen does not show any of {accepted}, or the screen is off or locked"]
-    blank = region_is_blank(screenshot, bounds_of(hierarchy, accepted))
-    if build == "debug" and blank:
+    state = region_state(screenshot, bounds_of(hierarchy, accepted))
+    if state == "unreadable":
+        return ["the screenshot could not be read where the words are, so nothing is known about "
+                "the window"]
+    if build == "debug" and state == "blank":
         return ["a screenshot of the window is one colour where the words are, so the debug build "
                 "cannot be screenshotted"]
-    if build == "release" and not blank:
+    if build == "release" and state == "shown":
         return ["a screenshot of the window shows the words, so the release build can be "
                 "screenshotted"]
     return []
@@ -217,11 +222,11 @@ def selftest():
         ("the screen shows other words", shows('<node text="Other" />', ["No sessions yet."]), False),
         ("where the words are", bounds_of(tree, ["Aucune", "No sessions yet."]), (0, 1, 4, 3)),
         ("no words, no place", bounds_of(tree, ["Aucune"]), None),
-        ("a secure window under a busy status bar", region_is_blank(secure, (0, 1, 4, 4)), True),
-        ("a window that is shown", region_is_blank(shown, (0, 1, 4, 3)), False),
-        ("a window that is shown, in a filtered PNG", region_is_blank(filtered, (0, 1, 4, 3)), False),
-        ("a picture that cannot be read", region_is_blank(b"nope", (0, 0, 1, 1)), True),
-        ("words with no place", region_is_blank(shown, None), True),
+        ("a secure window under a busy status bar", region_state(secure, (0, 1, 4, 4)), "blank"),
+        ("a window that is shown", region_state(shown, (0, 1, 4, 3)), "shown"),
+        ("a window that is shown, in a filtered PNG", region_state(filtered, (0, 1, 4, 3)), "shown"),
+        ("a picture that cannot be read", region_state(b"nope", (0, 0, 1, 1)), "unreadable"),
+        ("words with no place", region_state(shown, None), "unreadable"),
         ("a debug window that is shown", window_problems("debug", ["No sessions yet."], tree, shown), []),
         ("a debug window that is blank", window_problems("debug", ["No sessions yet."], tree, secure),
          ["a screenshot of the window is one colour where the words are, so the debug build cannot be "
@@ -230,6 +235,18 @@ def selftest():
          []),
         ("a release window that is shown", window_problems("release", ["No sessions yet."], tree, shown),
          ["a screenshot of the window shows the words, so the release build can be screenshotted"]),
+        ("a release window with a picture that cannot be read",
+         window_problems("release", ["No sessions yet."], tree, b"nope"),
+         ["the screenshot could not be read where the words are, so nothing is known about the window"]),
+        ("a release window with an empty screenshot",
+         window_problems("release", ["No sessions yet."], tree, b""),
+         ["the screenshot could not be read where the words are, so nothing is known about the window"]),
+        ("a debug window with a picture that cannot be read",
+         window_problems("debug", ["No sessions yet."], tree, b"nope"),
+         ["the screenshot could not be read where the words are, so nothing is known about the window"]),
+        ("a release window whose words have no place",
+         window_problems("release", ["No sessions yet."], '<node text="No sessions yet." />', secure),
+         ["the screenshot could not be read where the words are, so nothing is known about the window"]),
         ("a release screen with no words", window_problems("release", ["Other"], tree, secure),
          ["the screen does not show any of ['Other'], or the screen is off or locked"]),
     )
