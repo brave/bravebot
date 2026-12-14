@@ -261,8 +261,7 @@ def test_exception_counts():
             str(found),
         )
 
-    # The count sentence is read first and the scan stops there, so a document whose entry names
-    # another number was compared against nothing. Each document is read entry by entry too.
+    # A checker that reads only the first count sentence misses a stale count inside an entry.
     stale_spec_entry = in_tree(
         {
             "docs/development/reviewing-for-the-rule.md": REVIEW_THREE,

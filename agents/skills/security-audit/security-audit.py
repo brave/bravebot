@@ -259,7 +259,7 @@ PLACES_SENTENCE = re.compile(r"\b(" + "|".join(NUMBERS) + r")\s+places\b", re.IG
 # A count written somewhere other than the sentence at the top of a document that counts them all:
 # an entry saying it is "not one of the twelve", "not counted among the twelve", or a paragraph
 # saying "All twelve are named under Known costs". The scan of count sentences stops at the first
-# line that matches, so a count here was compared against nothing and a stale one stayed.
+# line that matches. This pattern finds counts elsewhere so the checker compares them too.
 COUNT_REFERENCE = re.compile(
     r"\b(?:not\s+one\s+of\s+the|not\s+counted\s+among\s+the|neither\s+is\s+one\s+of\s+the)\s+("
     + "|".join(NUMBERS)
