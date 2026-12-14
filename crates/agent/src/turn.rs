@@ -1303,7 +1303,7 @@ struct Working<'scope> {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         ),
     >,
 }
@@ -4863,12 +4863,19 @@ where
                     {
                         ahead[index + place] = read;
                     }
-                    let blocked = crate::timing::blocked_since(
-                        policy.file_authority().waits_after(mark),
-                        started,
-                    )
-                    .min(started.elapsed());
+                    let waits = policy.file_authority().waits_after(mark);
+                    let blocked =
+                        crate::timing::blocked_since(waits.clone(), started).min(started.elapsed());
                     state.spent.file_wait += blocked;
+                    state
+                        .spent
+                        .file_wait_by_tool
+                        .add(crate::timing::share_by_tool(
+                            &waits,
+                            &[],
+                            crate::timing::Interval::since(started),
+                            blocked,
+                        ));
                     state.spent.tools += started.elapsed().saturating_sub(blocked);
                 }
             }
@@ -4881,6 +4888,11 @@ where
             let mut asking = crate::confirm::Timed::new(confirmer);
             let ran_at = Instant::now();
             let wait_mark = policy.file_authority().wait_mark();
+            // Named for this call's own tool, so a capture it blocks inside is read by that name
+            // (`crate::timing::share_by_tool`). Put back once the call returns, so a capture made
+            // outside a call's own dispatch is never read as one of the four.
+            let untagged = tools::file_wait_tag(&call.function.name)
+                .map(|tag| policy.exchange_file_authority(policy.file_authority().tagged(tag)));
             // A bounded wait on a job that is still running is a different call from the ones
             // around it and is never held (TURN-9). It is decided from the planner's own name and
             // arguments and from whether the job's process is running, never from what it printed.
@@ -4962,10 +4974,17 @@ where
                 offer.dispatching(None);
             }
             policy.call_ended(&call.function.name);
+            if let Some(untagged) = untagged {
+                policy.exchange_file_authority(untagged);
+            }
             let took = ran_at.elapsed();
-            let file_wait = crate::timing::blocked_since(
-                policy.file_authority().waits_after(wait_mark),
-                ran_at,
+            let waits = policy.file_authority().waits_after(wait_mark);
+            let file_wait = crate::timing::blocked_since(waits.clone(), ran_at);
+            let file_wait_by_tool = crate::timing::share_by_tool(
+                &waits,
+                &[],
+                crate::timing::Interval::since(ran_at),
+                file_wait,
             );
             let mut cancellation = output.cancelled;
             // The conversation holds it as it holds a write tool asked for, so a stopped turn's
@@ -4992,6 +5011,7 @@ where
                 took,
                 asking.waited(),
                 file_wait,
+                file_wait_by_tool,
                 &mut output,
             );
             // The board a `team_board` call declared is kept by the conversation, and the tasks
@@ -6624,7 +6644,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         let mut sink = bravebot_core::event::RecordingSink::new();
         let mut routing = Routing::new();
@@ -6756,7 +6776,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         let mut sink = bravebot_core::event::RecordingSink::new();
         let mut routing = Routing::new();
@@ -7189,7 +7209,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         let mut sink = bravebot_core::event::RecordingSink::new();
         let mut routing = Routing::new();
@@ -7294,7 +7314,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         let status_after = |rounds_made: usize, bound: usize, budget: Option<u64>, tokens: u64| {
             let mut sink = bravebot_core::event::RecordingSink::new();
@@ -7430,7 +7450,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         let status_after = |reported: bool, honoured: bool| {
             let mut sink = bravebot_core::event::RecordingSink::new();
@@ -7562,7 +7582,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         let mut sink = bravebot_core::event::RecordingSink::new();
         let mut routing = Routing::new();
@@ -7662,7 +7682,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         let mut sink = bravebot_core::event::RecordingSink::new();
         let mut routing = Routing::new();
@@ -7777,7 +7797,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         // Returns how many one wake collected and what the planner was told about each.
         let wake_once = |clean: Vec<bool>| -> (usize, Vec<String>) {
@@ -7923,7 +7943,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         const LIMIT: Duration = Duration::from_secs(5);
         let mut sink = bravebot_core::event::RecordingSink::new();
@@ -8101,7 +8121,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         let a_total = |tokens: u64| crate::outcome::Spent {
             tokens,
@@ -8279,7 +8299,7 @@ mod tests {
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
-            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
         );
         const LIMIT: Duration = Duration::from_secs(5);
         let mut sink = bravebot_core::event::RecordingSink::new();
