@@ -2609,7 +2609,7 @@ stop being theirs because the work moved ([DELEGATE-1](../delegation.md)).
 `verified-by: bravebot_agent::exec::a_ceiling_too_large_to_count_in_seconds_does_not_collapse_every_deadline`
 `verified-by: bravebot_agent::tools::tests::run_arguments::a_configured_deadline_is_what_a_call_runs_under`
 `verified-by: bravebot_agent::tools::tests::run_arguments::the_run_tool_quotes_the_deadlines_in_force`
-`verified-by: bravebot_agent::turn::a_configured_deadline_is_what_a_run_that_names_none_is_stopped_at`
+`verified-by: bravebot_agent::turn::a_run_without_a_named_deadline_is_handed_on_at_the_configured_default`
 `verified-by: bravebot_agent::turn::the_planner_is_told_the_deadlines_the_settings_named`
 `verified-by: bravebot_agent::turn::a_delegate_runs_under_the_deadlines_of_the_turn_that_spawned_it`
 
@@ -2690,7 +2690,7 @@ chosen from anything the line printed.
 
 `verified-by: bravebot_agent::exec::a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed`
 `verified-by: bravebot_agent::turn::a_run_handed_on_at_its_deadline_is_not_told_as_one_the_person_moved`
-`verified-by: bravebot_agent::turn::a_configured_deadline_is_what_a_run_that_names_none_is_stopped_at`
+`verified-by: bravebot_agent::turn::a_run_without_a_named_deadline_is_handed_on_at_the_configured_default`
 
 **It is a job like any other.** A moved line is ended when the turn ends where [RUN-15](#RUN-15)
 gives the turn the job, and goes on past it where the session does. Moving it is a way to get on
@@ -2736,8 +2736,9 @@ whenever it guessed wrong.
 ### RUN-26: the person is told when a job starts, how it ended, and when the turn stops it
 
 The driver tells the front end three things about each job, in its own words. That it **started**,
-with the name it minted, the line as the plan displays it, and, for a line the person moved, how
-long the line had run before the move ([RUN-25](#RUN-25)). That it **ended**, with the outcome
+with the name it minted, the line as the plan displays it, and, for a line that was moved, how long
+the line had run before the move, whether the person moved it or the deadline handed it on
+([RUN-25](#RUN-25)). That it **ended**, with the outcome
 [RUN-13](#RUN-13) gives the planner, when a look at it finds it ended or stops it, or when the turn
 finds between rounds that it has ended. And that the turn is **stopping** it, when the turn ends
 with the job still running.
@@ -2769,6 +2770,7 @@ with nothing going.
 
 `verified-by: bravebot_agent::turn::a_background_job_is_announced_when_it_starts_and_its_finish_carries_its_name`
 `verified-by: bravebot_agent::turn::a_moved_line_is_announced_as_a_job_with_how_long_it_had_run`
+`verified-by: bravebot_agent::turn::a_run_without_a_named_deadline_is_handed_on_at_the_configured_default`
 `verified-by: bravebot_agent::turn::a_look_that_stops_a_job_is_its_finish_under_its_name`
 `verified-by: bravebot_agent::turn::a_turn_ending_with_a_job_running_says_so_before_it_stops_it`
 `verified-by: bravebot_agent::turn::every_finish_found_between_rounds_is_reported_before_the_first_is_handed_over`

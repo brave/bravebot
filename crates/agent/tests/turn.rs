@@ -44758,6 +44758,10 @@ fn a_request_for_no_sandbox_before_a_confined_line_failed_is_refused_unasked() {
 /// short and did not fail for lack of access. A request after it is refused before anybody is asked
 /// and the line does not run. The regression it rejects is counting a line the clock stopped as a
 /// failure, which would let a planner earn the request by running anything slow.
+///
+/// The line carries a redirection, which is not a shape a job can hold, so the deadline stops it
+/// here rather than handing it on (RUN-11). Without it the line would go on in the background and
+/// the test would be reading a handoff while claiming to read a stop.
 #[test]
 fn a_line_stopped_at_its_deadline_earns_no_request_for_no_sandbox() {
     if cannot_confine_here() {
@@ -44769,7 +44773,7 @@ fn a_line_stopped_at_its_deadline_earns_no_request_for_no_sandbox() {
     let result = runs(
         name,
         vec![
-            serde_json::json!({ "command": "sleep 5", "deadline_seconds": 1 }),
+            serde_json::json!({ "command": "sleep 5 2>&1", "deadline_seconds": 1 }),
             serde_json::json!({ "command": writing_the_marker(name, "first"), "unconfined": true }),
         ],
         bravebot_sandbox::SandboxMode::WorkspaceWrite,
@@ -44780,10 +44784,13 @@ fn a_line_stopped_at_its_deadline_earns_no_request_for_no_sandbox() {
     );
     let wrote = result.first_wrote;
     clear_the_markers(name);
+    // The first line's own result and not the whole request: the refusal below carries the word
+    // `stopped` too, so an assertion over the request passes on a line that was handed to the
+    // background instead.
+    let stopped = message_from(&result.third, "Result of run");
     assert!(
-        result.third.contains("stopped"),
-        "the first line was not stopped at its deadline: {}",
-        result.third
+        stopped.contains("was stopped"),
+        "the first line was not stopped at its deadline: {stopped}"
     );
     assert!(
         !wrote,
@@ -88243,7 +88250,7 @@ fn a_non_integer_deadline_is_refused() {
 /// `bravebot_agent::tools::a_configured_deadline_is_what_a_call_runs_under` is the other half of it:
 /// that the configured figure is the one selected, and this, that the selected figure is what ran.
 #[test]
-fn a_configured_deadline_is_what_a_run_that_names_none_is_stopped_at() {
+fn a_run_without_a_named_deadline_is_handed_on_at_the_configured_default() {
     let scratch = Scratch::new("run-22-configured-default");
     let reporter = the_run_under(
         &scratch,
