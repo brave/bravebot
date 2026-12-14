@@ -123173,6 +123173,18 @@ fn edit_respelled<C: bravebot_agent::Confirmer + Send>(
     confirmer: &mut C,
 ) -> (String, RecordingSink) {
     let workspace = Workspace::new(&scratch.path).expect("workspace");
+    edit_respelled_in(&workspace, arguments, task, trust, confirmer)
+}
+
+/// [`edit_respelled`] against a workspace the caller has prepared.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn edit_respelled_in<C: bravebot_agent::Confirmer + Send>(
+    workspace: &Workspace,
+    arguments: &str,
+    task: &Task,
+    trust: Option<bravebot_core::trust::TrustStore>,
+    confirmer: &mut C,
+) -> (String, RecordingSink) {
     let (endpoint, received) = serve_sequence(vec![
         tool_request_2("edit_file", arguments),
         reply_with("done"),
@@ -123183,13 +123195,12 @@ fn edit_respelled<C: bravebot_agent::Confirmer + Send>(
     match trust {
         Some(trust) => {
             turns::run_with_trust(
-                &config, &egress, &workspace, task, confirmer, &mut sink, trust,
+                &config, &egress, workspace, task, confirmer, &mut sink, trust,
             )
             .expect("turn runs");
         }
         None => {
-            turns::run(&config, &egress, &workspace, task, confirmer, &mut sink)
-                .expect("turn runs");
+            turns::run(&config, &egress, workspace, task, confirmer, &mut sink).expect("turn runs");
         }
     }
     let last = received
@@ -123236,6 +123247,33 @@ fn an_edit_finds_the_file_whose_space_is_another_kind() {
     );
     let written = std::fs::read_to_string(scratch.path.join(format!("{NARROW}.txt"))).unwrap();
     assert_eq!(written, "the new body");
+}
+
+/// EDIT-9, INSTR-16. The touched-file list holds the spelling that was opened, which names the
+/// file, and not the spelling typed, which names none.
+#[test]
+fn a_respelled_edit_records_the_spelling_opened_as_touched() {
+    let scratch = Scratch::new("respell-edit-touched");
+    let on_disk = format!("{NARROW}.txt");
+    std::fs::write(scratch.path.join(&on_disk), "the old body").unwrap();
+    let typed = format!("{}.txt", NARROW.replace('\u{202f}', " "));
+    let arguments = json!({
+        "path": typed,
+        "old_text": "old",
+        "new_text": "new",
+    })
+    .to_string();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (told, _) = edit_respelled_in(
+        &workspace,
+        &arguments,
+        &Task::new("fix the typo"),
+        Some(trusting_the_workspace()),
+        &mut bravebot_agent::confirm::ApproveWrites,
+    );
+    assert!(told.contains("edited"), "not edited: {told}");
+    assert_eq!(workspace.touched_files(), [on_disk]);
 }
 
 /// EDIT-9. A name that is there is edited as it is, leaving the file at the other spelling

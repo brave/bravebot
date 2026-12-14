@@ -8815,7 +8815,9 @@ fn edit_file<S: Sink, C: Confirmer>(
         Some(&reach),
     ) {
         Ok(landed) => {
-            workspace.record_write((destination == Destination::Named).then_some(&shown_path));
+            // The spelling recorded is the one opened, which after a respelling is not the one
+            // typed and is the one that names the file (as `read_file` records at READ-11).
+            workspace.record_write((destination == Destination::Named).then_some(&proposed_path));
             let Reviewed {
                 note,
                 changes,
