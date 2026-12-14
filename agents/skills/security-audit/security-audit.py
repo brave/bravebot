@@ -256,6 +256,18 @@ EXCEPTIONS_HEADING = re.compile(
     r"^#{1,6}\s+(" + "|".join(NUMBERS) + r")\s+deliberate\s+exceptions\b", re.IGNORECASE
 )
 PLACES_SENTENCE = re.compile(r"\b(" + "|".join(NUMBERS) + r")\s+places\b", re.IGNORECASE)
+# A count written somewhere other than the sentence at the top of a document that counts them all:
+# an entry saying it is "not one of the twelve", "not counted among the twelve", or a paragraph
+# saying "All twelve are named under Known costs". The scan of count sentences stops at the first
+# line that matches, so a count here was compared against nothing and a stale one stayed.
+COUNT_REFERENCE = re.compile(
+    r"\b(?:not\s+one\s+of\s+the|not\s+counted\s+among\s+the|neither\s+is\s+one\s+of\s+the)\s+("
+    + "|".join(NUMBERS)
+    + r")\b|\ball\s+("
+    + "|".join(NUMBERS)
+    + r")\s+are\s+named\b",
+    re.IGNORECASE,
+)
 FUNCTION = re.compile(r"\bfn\s+([A-Za-z0-9_]+)")
 # A name bound to one of the `Fn` traits, which is a parameter whose value is code the caller wrote
 # or a generic the parameter is declared with. The name is what a call has to pass on for the
@@ -751,7 +763,9 @@ def check_exception_counts():
     exception has to decide between calling a recorded one a violation and assuming the counts
     already vetted it. Both are wrong, and the review document says why: an unlisted exception is
     indistinguishable from a violation. The page counts them twice, in its heading and in the
-    sentence under it, and each is compared.
+    sentence under it, and each is compared. The scan of sentences stops at the first line of each
+    document that counts them, so every other place either document names the number, such as an
+    entry saying it is not one of them, is read too and compared against the spec's own count.
     """
     if not REVIEW_DOC.is_file() or not LABELS_SPEC.is_file():
         return
@@ -775,6 +789,19 @@ def check_exception_counts():
                 (NUMBERS[found.group(1).lower()], number, raw.strip())
             )
 
+    # Every other place the two documents name the number, which the scan above passed over because
+    # it stops at the first count sentence in each. A count written inside an entry is one a reader
+    # acts on, so it is compared the same way.
+    references = {}
+    for path in (REVIEW_DOC, LABELS_SPEC):
+        found = [
+            (NUMBERS[(found.group(1) or found.group(2)).lower()], number, raw.strip())
+            for number, raw in enumerate(lines_of(path), start=1)
+            if (found := COUNT_REFERENCE.search(raw))
+        ]
+        if found:
+            references[path] = found
+
     named = (REVIEW_DOC, LABELS_SPEC, SECURITY_PAGE)
     missing = [str(path) for path in named if path not in counted]
     if missing:
@@ -792,21 +819,24 @@ def check_exception_counts():
         return
 
     spec = counted[LABELS_SPEC][0]
-    for path in (REVIEW_DOC, SECURITY_PAGE):
+    spec_line = f"{LABELS_SPEC}:{spec[1]} {spec[2][:120]}"
+    for path in named:
         stale = [one for one in counted[path] if one[0] != spec[0]]
+        stale += [one for one in references.get(path, []) if one[0] != spec[0]]
         if not stale:
             continue
+        # The spec's own count sentence is the number everything else is held to, so a stale count
+        # inside it is a disagreement with its own heading rather than with another document.
+        where = "the count its own `## Known costs` section states" if path == LABELS_SPEC else "the spec"
         yield finding(
             ERROR,
             "exception-count-disagreement",
-            f"`{path}` counts the admitted exceptions differently from the spec, so a reader checks "
+            f"`{path}` counts the admitted exceptions differently from {where}, so a reader checks "
             "a diff against the wrong number and an unnamed one reads as a violation",
-            f"`{path}` says {stale[0][0]} places branch on untrusted bytes and "
-            f"`{LABELS_SPEC}` names {spec[0]}",
+            f"`{path}` names {stale[0][0]} admitted exceptions and {where} names {spec[0]}",
             "trust",
             "low",
-            evidence=[f"{path}:{one[1]} {one[2][:120]}" for one in stale]
-            + [f"{LABELS_SPEC}:{spec[1]} {spec[2][:120]}"],
+            evidence=[f"{path}:{one[1]} {one[2][:120]}" for one in stale] + [spec_line],
             fix="bring the document to the number the spec records, since the spec is where "
             "an exception is written down and the others are what is read before a diff",
         )
