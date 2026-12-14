@@ -180,6 +180,7 @@ mod tests {
     /// A GIF, a WebP and a TIFF each decode and come back as a PNG of the same picture, at the size
     /// they were, not merely under a PNG label.
     #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn a_gif_a_webp_and_a_tiff_are_recoded_as_a_png_of_the_same_picture() {
         for format in [
             image::ImageFormat::Gif,
