@@ -1309,13 +1309,13 @@ Neither figure is fixed at what was compiled in. A settings file may name both, 
 ones in force, since a ceiling it was not told about is one it never asks for. The floor is not among
 them.
 
-Reaching the deadline ends the run rather than failing it, and how it ends depends on the shape of
-the line, as [RUN-11](run.md#RUN-11) says. A line a job can hold is handed to the background at the
-deadline rather than stopped by it: the same processes go on, the call returns at once, and the
-result says the line reached its deadline rather than that a stop happened. Every other line is
-stopped, what it printed is collected and returned under whatever label it had earned, and the stop
-is reported as structure so a caller can tell the two apart without reading a byte. Collection after a stop stays abandonable, because a stage can
-leave a child holding the write end of the pipe.
+Reaching the deadline ends the run rather than failing it, as [RUN-11](run.md#RUN-11) says.
+A line a job can hold is handed to the background unless it is run by a delegate or supplied with
+`stdin_ref`. The same processes go on, the call returns at once, and the result says the line reached
+its deadline. Every other line is stopped. What it printed is returned under the label it had earned,
+and the stop is reported as structure so a caller can tell the outcomes apart without reading the
+output. Collection after a stop stays abandonable because a stage can leave a child holding the write
+end of the pipe.
 
 Not a safety property. A program that finishes in time is no safer than one that does not.
 

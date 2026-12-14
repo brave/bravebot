@@ -831,11 +831,10 @@ table establishes is what an output may be labelled rather than what may run.
 <a id="RUN-11"></a>
 ### RUN-11: a run has a wall-clock limit, and reaching it ends the run rather than failing it
 
-**Reaching the limit.** A line a job can hold is handed to the background when the limit is
-reached rather than stopped by it, which is RUN-15's shape and the handoff [RUN-25](#RUN-25)
-describes: the processes are the same ones, so a build that was half done is still half done, the
-call returns at once, and the planner is told the line reached its deadline rather than that a
-person moved it. A line of any other shape is stopped: its stages are ended at the deadline, and
+**Reaching the limit.** A line of the shape RUN-15 permits is handed to the background at its
+limit unless it is run by a delegate or supplied with `stdin_ref`. The handoff [RUN-25](#RUN-25)
+describes keeps the same processes, returns the call at once, and tells the planner the line
+reached its deadline. Every other line is stopped: its stages are ended at the deadline, and
 what they printed before that is collected and returned exactly as it is for a pipeline that ended
 by itself, under the label RUN-4 gives it. The stop is reported as structure, a duration on the
 result, so a caller says which of the two happened without reading a byte of what was printed.
