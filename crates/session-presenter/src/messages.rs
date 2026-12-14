@@ -135,6 +135,8 @@ specs! {
     CHAT_READY_IN = "phone-chat-ready-in" ["name": Runs];
     CHAT_READY_LEDE = "phone-chat-ready-lede" [];
     CHAT_SUGGESTIONS = "phone-chat-suggestions-heading" [];
+    CHAT_SUGGEST_SUMMARISE = "phone-chat-suggest-summarise" [];
+    CHAT_SUGGEST_FIND_A_BUG = "phone-chat-suggest-find-a-bug" [];
     CHAT_CLOSE = "phone-chat-close" [];
     ANNOUNCE_WRITE = "phone-announce-write" [];
     ANNOUNCE_RUN = "phone-announce-run" [];
@@ -515,6 +517,8 @@ pub enum Label {
     Working,
     ReadyLede,
     Suggestions,
+    SuggestSummarise,
+    SuggestFindABug,
     Close,
     AnnounceTrust,
     SessionAnswer,
@@ -586,6 +590,8 @@ impl Label {
             Self::Working => CHAT_WORKING.plain(),
             Self::ReadyLede => CHAT_READY_LEDE.plain(),
             Self::Suggestions => CHAT_SUGGESTIONS.plain(),
+            Self::SuggestSummarise => CHAT_SUGGEST_SUMMARISE.plain(),
+            Self::SuggestFindABug => CHAT_SUGGEST_FIND_A_BUG.plain(),
             Self::Close => CHAT_CLOSE.plain(),
             Self::AnnounceTrust => ANNOUNCE_TRUST.plain(),
             Self::SessionAnswer => SESSION_ANSWER.plain(),
@@ -647,6 +653,16 @@ impl Label {
             Self::TrustYes => TRUST_YES.plain(),
         }
     }
+}
+
+/// The prompts an empty session offers, in the order they are shown, which the platform fills the
+/// composer with when one is chosen. They are offered where [`crate::screens::Chat::suggestions`]
+/// says so.
+pub fn suggested_prompts() -> Vec<Message> {
+    vec![
+        Label::SuggestSummarise.message(),
+        Label::SuggestFindABug.message(),
+    ]
 }
 
 /// How many earlier rows the view no longer keeps, said above the first row kept.
@@ -1221,6 +1237,28 @@ mod tests {
         );
     }
 
+    /// The empty session offers its prompts in the order they are shown, each by the message of its
+    /// own name, so a person is not offered "Find and fix a bug" under the words of the other.
+    #[test]
+    fn the_prompts_an_empty_session_offers_are_said_in_the_order_they_are_shown() {
+        let ids: Vec<&str> = suggested_prompts()
+            .iter()
+            .map(|message| message.spec.id)
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "phone-chat-suggest-summarise",
+                "phone-chat-suggest-find-a-bug"
+            ]
+        );
+        assert!(
+            suggested_prompts()
+                .iter()
+                .all(|message| message.fills.is_empty())
+        );
+    }
+
     /// Each fixed word is said by the message of its own name, so a swap of two labels, such as
     /// the buttons that approve and reject, would show the wrong word on a decision card.
     #[test]
@@ -1321,6 +1359,8 @@ mod tests {
         (Label::Working, "phone-chat-working"),
         (Label::ReadyLede, "phone-chat-ready-lede"),
         (Label::Suggestions, "phone-chat-suggestions-heading"),
+        (Label::SuggestSummarise, "phone-chat-suggest-summarise"),
+        (Label::SuggestFindABug, "phone-chat-suggest-find-a-bug"),
         (Label::Close, "phone-chat-close"),
         (Label::AnnounceTrust, "phone-announce-trust"),
         (Label::SessionAnswer, "phone-session-answer"),
