@@ -1,8 +1,8 @@
 // Desktop Schedules settings page and structured schedule payloads (SCHEDULE-10, SCHEDULE-11,
 // SCHEDULE-12): validates strict payload parsing, 3-strikes failing badge, pending question +
 // Clear control, Pause/Resume/Run now controls, all five outcome pills in sentence case with
-// accessible details, plain-text rendering of untrusted text, and main-process ALLOWED set +
-// sanitisation.
+// accessible details, plain-text rendering of untrusted text (including the bridge's `‹U+XXXX›`
+// marking of characters that draw as nothing), and main-process ALLOWED set + sanitisation.
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -40,6 +40,22 @@ function tagged(markup, name) {
 }
 
 const isDisabled = (tag) => /\sdisabled=""/.test(tag)
+
+/** The inner markup of the element carrying `data-test="<name>"`, for a test that reads its text. */
+function innerOf(markup, name) {
+  const tag = tagged(markup, name)
+  const start = markup.indexOf(tag) + tag.length
+  const close = markup.indexOf('</', start)
+  assert.ok(close > start, `nothing closes ${name}`)
+  return markup.slice(start, close)
+}
+
+/** The lines inside the pending `<pre>`, which carries no `data-test` of its own. */
+function pendingLines(markup) {
+  const found = /<pre class="schedule-pending-lines">([\s\S]*?)<\/pre>/.exec(markup)
+  assert.ok(found, 'nothing is marked schedule-pending-lines')
+  return found[1]
+}
 
 const shared = loadSync('src/shared/schedule.ts')
 const sanitise = (() => {
@@ -222,6 +238,49 @@ test('ScheduleRow renders active, paused, failing 3-strikes, quiet, pending+Clea
   assert.equal(isDisabled(tagged(lockedMarkup, 'schedule-toggle-pause')), true, 'Pause must be disabled when locked')
   assert.equal(isDisabled(tagged(lockedMarkup, 'schedule-run-now')), true, 'Run now must be disabled when locked')
   assert.equal(isDisabled(tagged(lockedMarkup, 'schedule-clear-pending')), true, 'Clear must be disabled when locked')
+})
+
+// The bridge writes each character that draws as nothing out as `‹U+XXXX›` (SCHEDULE-12,
+// LAYER-3). This pins the renderer side of that boundary: a bound string is drawn as text, so the
+// marking reaches the prompt, directory, destination and pending cells verbatim and a `<` in a line
+// is escaped rather than drawn as markup. It passes before the bridge change as well as after it,
+// so it is coverage of a boundary nothing pinned rather than a reproduction of the bug.
+test('ScheduleRow draws marked fields and a marked pending question as escaped plain text', async () => {
+  const { ScheduleRow } = await loadComponents('src/renderer/components/Schedules.tsx', [plainButton, inPlaceModal])
+  const noop = () => {}
+  const marked = {
+    prompt: 'check‹U+200B›status',
+    directory: '/work/pro‹U+200B›j',
+    destination: '/opt/deploy‹U+202E›bin',
+    pending: ['Pick: deploy‹U+E0041 A›?', '1. <main> branch'],
+  }
+
+  const markup = renderToStaticMarkup(React.createElement(ScheduleRow, {
+    entry: entry({ id: '11', ...marked }),
+    busy: false, locked: false, running: false,
+    onTogglePause: noop, onRunNow: noop, onClearPending: noop,
+  }))
+  assert.equal(innerOf(markup, 'schedule-prompt'), marked.prompt)
+  assert.equal(innerOf(markup, 'schedule-directory'), marked.directory)
+  assert.ok(innerOf(markup, 'schedule-destination').includes(marked.destination), markup)
+
+  const lines = pendingLines(markup)
+  assert.ok(lines.includes(marked.pending[0]), markup)
+  assert.ok(lines.includes('1. &lt;main&gt; branch'), markup)
+  assert.ok(!lines.includes('<main>'), 'a bound pending line must not draw markup')
+
+  // The renderer holds no list of characters of its own: it draws the raw character the bridge
+  // would have written out as it received it, so the marking has one implementation.
+  const unmarked = renderToStaticMarkup(React.createElement(ScheduleRow, {
+    entry: entry({ id: '12', pending: ['Pick: deploy\uE0041?'] }),
+    busy: false, locked: false, running: false,
+    onTogglePause: noop, onRunNow: noop, onClearPending: noop,
+  }))
+  assert.ok(pendingLines(unmarked).includes('Pick: deploy\uE0041?'), unmarked)
+
+  // A marked line is a string like any other, so the strict parser keeps it whole.
+  const payload = listPayload([entry({ id: '13', ...marked })])
+  assert.deepEqual(shared.parseScheduleList(payload), payload)
 })
 
 test('SettingsView lists Schedules and main process ALLOWED set permits and sanitises all five structured schedule RPC methods', () => {

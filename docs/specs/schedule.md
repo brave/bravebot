@@ -408,8 +408,11 @@ The bridge exposes `schedule.list`, `schedule.pause`, `schedule.resume`, `schedu
 `schedule.run`, backed directly by the shared `bravebot-schedule` crate so the desktop window shares
 one source of truth for entries, outcomes, 3-strikes health and actions. Free-text fields returned
 by the bridge (`directory`, `destination`, `prompt`, `pending` lines, the state directory path and
-`schedule.finished` summary lines) have their control characters pictured, while `id`, `cron`,
-`scheduler`, `mode` and `session` are validated against their fixed formats. `schedule.run` uses the
+`schedule.finished` summary lines) have their control characters pictured and each character that
+draws as nothing (a zero-width character, a bidirectional control, a tag character) written out as
+`‹U+XXXX›`, the treatment `bravebot_agent::confirm::printable_spelled` gives every other desktop
+bridge string ([layering.md](layering.md)), while `id`, `cron`, `scheduler`, `mode` and `session` are
+validated against their fixed formats. `schedule.run` uses the
 same `run-now` path as the command line on a background thread and emits a global
 `schedule.finished` event when it ends. All `schedule.*` methods are denied to clients of the local
 host.
@@ -425,7 +428,9 @@ while keeping all storage, classification and access control inside the shared R
 
 `verified-by: bravebot_schedule::schedule::list_entries_returns_structured_entries_with_health_and_recent_outcomes`
 `verified-by: bravebot_ui_bridge::schedules::listed_entry_pictures_text_and_carries_health_pending_and_outcomes`
+`verified-by: bravebot_ui_bridge::schedules::listed_entry_writes_out_characters_that_draw_as_nothing`
+`verified-by: bravebot_ui_bridge::schedules::listed_entry_pictures_control_characters_in_the_fields_that_can_carry_them`
 `verified-by: bravebot_ui_bridge::schedules::reply_outcomes_map_to_expected_error_codes`
 `verified-by: bravebot_ui_bridge::schedules::run_on_paused_entry_emits_refused_event_and_unknown_id_returns_bad_request`
 `verified-by: bravebot_ui_bridge::host_allowlist::every_schedule_method_is_denied_to_a_client_of_the_host`
-`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/schedules.test.mjs holds that schedule.list and schedule.finished payloads are strictly validated, that ScheduleRow renders active, paused, failing 3-strikes, quiet, pending with Clear, and all five outcome pills in sentence case with accessible details as escaped plain text, that SettingsView mounts Schedules, and that the main process ALLOWED set permits and sanitises all five schedule.* methods; make check-ui runs it)`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/schedules.test.mjs holds that schedule.list and schedule.finished payloads are strictly validated, that ScheduleRow renders active, paused, failing 3-strikes, quiet, pending with Clear, all five outcome pills in sentence case with accessible details as escaped plain text, and the bridge's ‹U+XXXX› marking verbatim in the prompt, directory, destination and pending cells, that SettingsView mounts Schedules, and that the main process ALLOWED set permits and sanitises all five schedule.* methods; make check-ui runs it)`
