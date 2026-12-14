@@ -1885,8 +1885,10 @@ arrives at all.
 - **Notebook output quarantine is specific to notebook-aware reads.** [READ-9](tools/read-file.md#READ-9)
   omits saved outputs from the cells view, and [READ-10](tools/read-file.md#READ-10) returns them by
   reference. Other routes can carry saved outputs under their ordinary release rules; passage edits
-  of trusted notebooks can also report match information from saved outputs. See the Known costs in
-  [read-file.md](tools/read-file.md#known-costs) and [edit-file.md](tools/edit-file.md#known-costs).
+  of trusted notebooks can also report match information or return excerpts that include saved
+  outputs, subject to the ordinary edit-result rules. See the
+  Known costs in [read-file.md](tools/read-file.md#known-costs) and
+  [edit-file.md](tools/edit-file.md#known-costs).
 
 - **A scheduled `--quiet` run reads one driver-computed boolean (`silent`) from its one-shot `--json`
   output to decide whether to skip delivery, and is not one of the twelve.** Only when the one-shot

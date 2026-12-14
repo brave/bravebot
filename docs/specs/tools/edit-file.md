@@ -347,5 +347,8 @@ types the space it sees, and the file holds another.
 - **Passage edits of trusted notebooks can report matches in saved outputs.** An edit without
   `cell` matches against the notebook's JSON, including saved outputs. The ordinary passage-edit
   rules apply: a missing passage is refused, an ambiguous match reports the occurrence count,
-  and a successful edit reports the number of replacements. [EDIT-2](#EDIT-2) still requires a
-  trusted file. Use the numbered cell edit in [EDIT-8](#EDIT-8) to change a cell's source.
+  and a successful edit reports the number of replacements. When [EDIT-4](#EDIT-4) releases an
+  excerpt, it contains changed JSON lines and their surrounding lines, which can include saved
+  outputs. If the excerpt's label is untrusted, only the replacement count is returned.
+  [EDIT-2](#EDIT-2) still requires a trusted file. Use the
+  numbered cell edit in [EDIT-8](#EDIT-8) to change a cell's source.
