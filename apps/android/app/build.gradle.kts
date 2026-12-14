@@ -142,17 +142,17 @@ dependencies {
 }
 
 // Android's lint tool runs on libraries the Android Gradle plugin chooses, and the versions it
-// chooses have advisories. They run on a developer's machine and in CI, never in the app, and
-// these are the first versions with the fixes. Remove each line when the plugin's own choice
-// is at or past it.
+// chooses have advisories. They run on a developer's machine and in CI, never in the app. The
+// first fixed versions are in gradle/libs.versions.toml; remove each line when the plugin's own
+// choice is at or past it.
 configurations.configureEach {
     if (name == "androidLintTool") {
         resolutionStrategy.eachDependency {
             when ("${requested.group}:${requested.name}") {
-                "org.bouncycastle:bcprov-jdk18on", "org.bouncycastle:bcpkix-jdk18on" -> useVersion("1.85")
-                "com.google.guava:guava" -> useVersion("33.7.2-jre")
-                "org.apache.commons:commons-lang3" -> useVersion("3.18.0")
-                "org.apache.httpcomponents:httpclient" -> useVersion("4.5.14")
+                "org.bouncycastle:bcprov-jdk18on", "org.bouncycastle:bcpkix-jdk18on" -> useVersion(libs.versions.lint.bouncycastle.get())
+                "com.google.guava:guava" -> useVersion(libs.versions.lint.guava.get())
+                "org.apache.commons:commons-lang3" -> useVersion(libs.versions.lint.commons.lang3.get())
+                "org.apache.httpcomponents:httpclient" -> useVersion(libs.versions.lint.httpclient.get())
             }
         }
     }

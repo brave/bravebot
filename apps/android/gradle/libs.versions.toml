@@ -11,6 +11,14 @@ jna = "5.19.1"
 coroutines = "1.11.0"
 junit = "4.13.2"
 
+# Libraries the Android Gradle plugin's lint tool runs on, which the plugin chooses and whose
+# versions have advisories. They are not dependencies of the app: app/build.gradle.kts gives the
+# lint tool these first fixed versions. Remove each when the plugin's own choice is past it.
+lint-bouncycastle = "1.85"
+lint-guava = "33.7.2-jre"
+lint-commons-lang3 = "3.18.0"
+lint-httpclient = "4.5.14"
+
 [libraries]
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
