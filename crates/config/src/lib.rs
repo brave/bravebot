@@ -2868,7 +2868,13 @@ impl Config {
     /// A whole-value `{env:NAME}` is kept on [`Self::default_model`] and resolved here. Any other
     /// stored value is itself, which is how a tier word stays the model it resolved to at load.
     pub fn default_model_now(&self) -> String {
-        self.model_named(&self.default_model)
+        self.default_model_now_in(|variable| std::env::var(variable).ok())
+    }
+
+    /// [`Self::default_model_now`] through `lookup`, so a test resolves the stored default without
+    /// the process environment.
+    pub fn default_model_now_in(&self, lookup: impl Fn(&str) -> Option<String>) -> String {
+        self.model_named_in(&self.default_model, lookup)
     }
 
     /// The model names a planner's `spawn_agent` call may name for a delegate, which a person wrote
@@ -8393,9 +8399,12 @@ mod tests {
         })
         .expect("configured");
         assert_eq!(kept.default_model, "{env:CHOSEN_MODEL}");
+        assert_eq!(kept.default_model_now_in(|_| None), "");
         assert_eq!(
-            kept.default_model_now(),
-            kept.model_named_in("{env:CHOSEN_MODEL}", |_| None)
+            kept.default_model_now_in(|name| {
+                (name == "CHOSEN_MODEL").then(|| "gateway/chosen".to_string())
+            }),
+            "gateway/chosen"
         );
         let resolved = Config::from_lookup(|name| match name {
             env_var::DEFAULT_MODEL => Some("  {env:CHOSEN_MODEL}  ".to_string()),
