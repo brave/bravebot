@@ -1142,6 +1142,23 @@ impl Held<'_> {
             .is_some_and(|finished| finished.failed());
         let ordinal = super::bot::prompt_ordinal(self.conversation, prompt);
         super::bot::record_finished_turn(self.session, &id, self.workspace.root(), failed, ordinal);
+        if self.session.end_consolidation() {
+            return;
+        }
+        if failed {
+            return;
+        }
+        self.note_a_longer_archive();
+    }
+
+    fn note_a_longer_archive(&mut self) {
+        if super::bot::note_archive(
+            self.session,
+            self.workspace.root(),
+            self.conversation.snapshot().archive.len(),
+        ) {
+            self.session.owe_consolidation();
+        }
     }
 
     /// A `!` line, run as the person's own command. `private` keeps it out of the conversation the

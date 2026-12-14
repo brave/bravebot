@@ -340,6 +340,29 @@ pub(super) fn was_stopped(
 
 /// Whether a queued command line ends the goal, or sets, pauses or clears one: `/exit`, `/clear`
 /// and `/goal` in any form.
+fn consolidation_prompt(session: &Session) -> Option<String> {
+    let slug = session.bot_slug()?;
+    let data = super::bot::data_folder_of()?;
+    let row = bravebot_agent::bots::list(&data)
+        .rows
+        .into_iter()
+        .find(|row| row.slug == slug)?;
+    let definition = row.definition.as_deref()?;
+    bravebot_agent::bots::consolidation_turn(definition, bravebot_agent::bots::AFTER_COMPACTION)
+        .ok()
+}
+
+fn carry_over_prompt(session: &Session) -> Option<String> {
+    let slug = session.bot_slug()?;
+    let data = super::bot::data_folder_of()?;
+    let row = bravebot_agent::bots::list(&data)
+        .rows
+        .into_iter()
+        .find(|row| row.slug == slug)?;
+    let definition = row.definition.as_deref()?;
+    bravebot_agent::bots::carry_over_turn(slug, definition).ok()
+}
+
 fn ends_or_changes_a_goal(line: &str) -> bool {
     let line = line.trim();
     line == EXIT_COMMAND || line == CLEAR_COMMAND || argument_to(line, GOAL_COMMAND).is_some()
@@ -359,6 +382,20 @@ pub(super) fn next_after_a_turn(
 ) -> io::Result<Option<(String, Wrote)>> {
     if session.is_quitting() {
         return Ok(None);
+    }
+    if session.take_consolidation() {
+        if let Some(prompt) = consolidation_prompt(session) {
+            session.begin_consolidation();
+            session.note(t!(bots_asked_to_update));
+            return Ok(Some((prompt, Wrote::TheDriver)));
+        }
+    }
+    if session.take_carry_over() {
+        if let Some(prompt) = carry_over_prompt(session) {
+            session.begin_consolidation();
+            session.note(t!(bots_asked_to_update));
+            return Ok(Some((prompt, Wrote::TheDriver)));
+        }
     }
     if let Some(queued) = session.send_queued() {
         return Ok(Some((queued, Wrote::ThePerson)));
@@ -1590,6 +1627,10 @@ pub(super) fn the_turn_task(
     );
     if session.take_driver_prompt() || wrote == Wrote::TheDriver {
         task = task.written_by_the_driver();
+    }
+    if session.consolidating_now() {
+        task =
+            task.composed_rather_than_typed(bravebot_agent::conversation::Composed::Consolidation);
     }
     task = with_firing_watch(task, session);
     // The jobs the session keeps, so one started here is still running when the next turn begins

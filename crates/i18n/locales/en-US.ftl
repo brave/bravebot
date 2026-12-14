@@ -7575,6 +7575,7 @@ bots-memory = Memory
 bots-memory-empty = No memory yet.
 bots-memory-while-running = A save is refused while a turn of this bot is in progress.
 bots-memory-refused = { $path } was not saved: { $reason }
+bots-asked-to-update = Asked to bring its memory up to date
 bots-need-width = The panes need a wider terminal: at least { $columns } columns.
 bots-choose-a-bot-first = Choose a bot first. This screen takes /layout, ? and leaving.
 bots-hint = ? for shortcuts  ·  Esc to the prompt  ·  { $chord } switches  ·  /layout default for a session

@@ -64,6 +64,42 @@ impl Session {
         self.bot.as_deref()
     }
 
+    pub fn owe_consolidation(&mut self) {
+        if self.bot.is_some() {
+            self.consolidation_owed = true;
+        }
+    }
+
+    pub fn take_consolidation(&mut self) -> bool {
+        std::mem::take(&mut self.consolidation_owed)
+    }
+
+    pub fn owe_carry_over(&mut self) {
+        if self.bot.is_some() {
+            self.carry_over_owed = true;
+        }
+    }
+
+    pub fn take_carry_over(&mut self) -> bool {
+        std::mem::take(&mut self.carry_over_owed)
+    }
+
+    pub fn carry_over_is_owed(&self) -> bool {
+        self.carry_over_owed
+    }
+
+    pub fn begin_consolidation(&mut self) {
+        self.consolidating = true;
+    }
+
+    pub fn consolidating_now(&self) -> bool {
+        self.consolidating
+    }
+
+    pub fn end_consolidation(&mut self) -> bool {
+        std::mem::take(&mut self.consolidating)
+    }
+
     pub fn request_bot(&mut self, slug: String, conversation: Option<ConversationAt>) {
         self.bot_open = Some(BotOpen { slug, conversation });
     }

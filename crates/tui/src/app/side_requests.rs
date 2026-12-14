@@ -237,6 +237,7 @@ pub(super) fn compact_ended(
         Ok(Some(summary)) => {
             session.end_aside_of(summary.usage);
             session.compacted(room_won_back(&summary.usage), budget);
+            session.owe_consolidation();
             session.note(t!(
                 compact_done,
                 summarised = summary.summarised,
