@@ -67,6 +67,38 @@ pub fn concurrently<'asks, T: Send, U>(
     })
 }
 
+/// As [`concurrently`], but calls `on_settle(index, answer)` for each ask as its own thread
+/// finishes it, instead of waiting for all of them, in addition to running `meanwhile` on this
+/// thread while they are in flight ([BACKEND-64](../../../docs/specs/backends.md#BACKEND-64)).
+///
+/// For a roster's rows: a picker draws what a service answered the moment it has, rather than once
+/// every service has, the way [`concurrently`] already spares a caller waiting for each in turn.
+/// `index` is the position of the ask in `asks`, not an arrival order, since nothing here promises
+/// one.
+///
+/// `on_settle` runs on the ask's own thread, so it is called from as many threads at once as there
+/// are asks still in flight, and has to be safe for that. A roster's caller passes one that sends
+/// into a channel, whose receiving end serialises the arrivals for whoever reads them.
+pub fn concurrently_streaming<'asks, T: Send, U>(
+    asks: Vec<Box<dyn FnOnce() -> T + Send + 'asks>>,
+    on_settle: &(impl Fn(usize, T) + Sync),
+    meanwhile: impl FnOnce() -> U,
+) -> U {
+    std::thread::scope(|scope| {
+        let running: Vec<_> = asks
+            .into_iter()
+            .enumerate()
+            .map(|(index, ask)| scope.spawn(move || on_settle(index, ask())))
+            .collect();
+        let meanwhile = meanwhile();
+        for run in running {
+            run.join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        }
+        meanwhile
+    })
+}
+
 /// What a service advertised about a model, in the words the service used.
 ///
 /// Read by whoever draws a picker, and by nothing that decides anything: a person's choice off
