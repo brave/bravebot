@@ -1169,7 +1169,13 @@ fn shown(plan: &Plan, destination: &Path, managed: &Managed) -> Vec<String> {
                 t!(
                     import_key_file_relative,
                     id = printable(&gateway.id),
-                    variables = printable(&gateway.variables().join(", "))
+                    variables = printable(
+                        &gateway
+                            .variables()
+                            .pop()
+                            .or_else(|| gateway.fallback().map(str::to_string))
+                            .unwrap_or_default()
+                    )
                 )
             )),
             Key::Command => lines.push(format!(
@@ -2302,9 +2308,10 @@ mod tests {
             r#"{"provider": {"openrouter": {"options": {"apiKey": "{file:key.txt}"}, "models": {"z-ai/glm-4.6": {}}}}}"#,
         );
         let (said, _) = asked(&scratch, "y\n", &Managed::default());
+        let plan = said.split("Import this from").next().unwrap_or_default();
         assert!(
-            said.contains("not absolute") && said.contains("OPENROUTER_API_KEY"),
-            "{said}"
+            plan.contains("not absolute") && plan.contains("OPENROUTER_API_KEY"),
+            "{plan}"
         );
         assert!(!said.contains("written as options.keyFile"), "{said}");
         let file = written(&scratch);
