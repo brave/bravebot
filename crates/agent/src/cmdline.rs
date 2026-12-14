@@ -295,6 +295,13 @@ pub enum Reason {
     ///
     /// [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
     NameNotText,
+    /// A `~` standing for a home directory whose path is not valid UTF-8. An operand is text end
+    /// to end, and the lossy rendering of such a path is the spelling of another directory, so
+    /// the line is refused and nothing is substituted for it. The refusal is one fixed sentence
+    /// that spells no byte of the home ([CMDLINE-4]).
+    ///
+    /// [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
+    HomeNotText,
     /// A `~` where this user has no home directory.
     NoHome,
     /// A program word standing for more or less than one thing, or for whatever a pattern matches.
@@ -385,36 +392,32 @@ fn write_name_not_text(f: &mut fmt::Formatter<'_>) -> fmt::Result {
     )
 }
 
+/// The sentence for a refusal of a construct whose meaning is worked out somewhere other than the
+/// line: a person shown the line has not been shown the plan, and there is nothing in the line to
+/// quote back. Each is one fixed sentence, written as a constant so the `Display` match stays short.
+const COMMAND_SUBSTITUTION: &str = "a command whose text is computed is a destination nobody saw. Write the value out, or pass the text as one literal argument in single quotes, as when handing a script to `sh -c`";
+const PROCESS_SUBSTITUTION: &str =
+    "process substitution names a file descriptor nobody named. Use a pipe, or a file";
+const VARIABLE: &str = "the value is not in the line, so the plan would not be in the line. Write the value out, or put a literal `$` in single quotes or write it as `\\$`";
+const EXIT_STATUS: &str = "the exit status of an earlier step is not in the line, so the plan would not be in the line. The result of a run already says how each step ended. To pass the characters `$?` to a program, put them in single quotes";
+const SPECIAL_PARAMETER: &str = "no shell holds parameters between the steps of a line, so there is no value for this to stand for. To pass the text to a program, write it inside single quotes as one argument";
+const DOLLAR_QUOTE: &str = "a quote after a `$` asks a shell to read escapes in the text, and escapes are not read here. Write the text in plain quotes, and where it holds a newline, take the text from a file or from standard input";
+const ARITHMETIC: &str = "arithmetic is a language, and a language needs an interpreter. To hand the text to one, pass it as one literal argument in single quotes, as when handing a script to `sh -c`";
+const BACKGROUND: &str = "backgrounding is a parameter of the call rather than a token in the line";
+const HERE_DOCUMENT: &str = "a here-document is content wearing the shape of syntax. Put the content in a file, or on standard input";
+
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::CommandSubstitution => f.write_str(
-                "a command whose text is computed is a destination nobody saw. Write the value out, or pass the text as one literal argument in single quotes, as when handing a script to `sh -c`",
-            ),
-            Self::ProcessSubstitution => f.write_str(
-                "process substitution names a file descriptor nobody named. Use a pipe, or a file",
-            ),
-            Self::Variable => f.write_str(
-                "the value is not in the line, so the plan would not be in the line. Write the value out, or put a literal `$` in single quotes or write it as `\\$`",
-            ),
-            Self::ExitStatus => f.write_str(
-                "the exit status of an earlier step is not in the line, so the plan would not be in the line. The result of a run already says how each step ended. To pass the characters `$?` to a program, put them in single quotes",
-            ),
-            Self::SpecialParameter => f.write_str(
-                "no shell holds parameters between the steps of a line, so there is no value for this to stand for. To pass the text to a program, write it inside single quotes as one argument",
-            ),
-            Self::DollarQuote => f.write_str(
-                "a quote after a `$` asks a shell to read escapes in the text, and escapes are not read here. Write the text in plain quotes, and where it holds a newline, take the text from a file or from standard input",
-            ),
-            Self::Arithmetic => f.write_str(
-                "arithmetic is a language, and a language needs an interpreter. To hand the text to one, pass it as one literal argument in single quotes, as when handing a script to `sh -c`",
-            ),
-            Self::Background => f.write_str(
-                "backgrounding is a parameter of the call rather than a token in the line",
-            ),
-            Self::HereDocument => f.write_str(
-                "a here-document is content wearing the shape of syntax. Put the content in a file, or on standard input",
-            ),
+            Self::CommandSubstitution => f.write_str(COMMAND_SUBSTITUTION),
+            Self::ProcessSubstitution => f.write_str(PROCESS_SUBSTITUTION),
+            Self::Variable => f.write_str(VARIABLE),
+            Self::ExitStatus => f.write_str(EXIT_STATUS),
+            Self::SpecialParameter => f.write_str(SPECIAL_PARAMETER),
+            Self::DollarQuote => f.write_str(DOLLAR_QUOTE),
+            Self::Arithmetic => f.write_str(ARITHMETIC),
+            Self::Background => f.write_str(BACKGROUND),
+            Self::HereDocument => f.write_str(HERE_DOCUMENT),
             Self::Interpreter(word) => write!(
                 f,
                 "`{word}` reintroduces interpretation by name. Run the program you mean instead"
@@ -453,6 +456,9 @@ impl fmt::Display for Reason {
             Self::TooManyMatched { cap } => write_too_many_matched(f, *cap),
             Self::TooDeep { cap } => write_too_deep(f, *cap),
             Self::NameNotText => write_name_not_text(f),
+            Self::HomeNotText => f.write_str(
+                "stands for this user's home directory, and that path is not valid UTF-8, so no operand could stand for it. Write the path out instead of `~`",
+            ),
             Self::NoHome => f.write_str("this user has no home directory to stand for"),
             Self::NotOneProgram => f.write_str(
                 "a step's program has to be one named thing, so that the plan can say what will run. A program worked out from what is on disk is a program that changes when the tree does",
@@ -1873,7 +1879,7 @@ fn expand_marked(
 
     let mut out = Vec::new();
     for candidate in alternatives(&word.pieces) {
-        let candidate = resolve_home(&candidate, home).ok_or_else(|| refused(Reason::NoHome))?;
+        let candidate = resolve_home(&candidate, home).map_err(refused)?;
         if !candidate.iter().any(is_pattern) || is_option_value(&candidate) {
             // Nothing to work out, so nothing is read. `> out.txt` names a file that does not
             // exist yet, and a pattern-free word must not be judged against what is on disk.
@@ -2068,14 +2074,27 @@ fn alternatives(pieces: &[Piece]) -> Vec<Vec<Piece>> {
 }
 
 /// `pieces` with a leading `~` replaced by the home directory it stands for.
-fn resolve_home(pieces: &[Piece], home: Option<&Path>) -> Option<Vec<Piece>> {
+///
+/// A word that does not stand for the home is returned as it is, and is not judged against the
+/// home at all, so a home that cannot be an operand refuses only a `~` ([CMDLINE-4]).
+///
+/// `Err(Reason::NoHome)` where this user has no home directory. `Err(Reason::HomeNotText)` where
+/// the home's path is not valid UTF-8: an operand is text end to end, and the lossy rendering of
+/// the path is the spelling of another directory, so refusing is the only answer that names the
+/// home on disk. Nothing is read to decide either one.
+///
+/// [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
+fn resolve_home(pieces: &[Piece], home: Option<&Path>) -> Result<Vec<Piece>, Reason> {
     if !pieces.first().is_some_and(|piece| *piece == Piece::Home) {
-        return Some(pieces.to_vec());
+        return Ok(pieces.to_vec());
     }
-    let home = home?.to_string_lossy().into_owned();
-    let mut out = vec![Piece::Text(home)];
+    let home = home
+        .ok_or(Reason::NoHome)?
+        .to_str()
+        .ok_or(Reason::HomeNotText)?;
+    let mut out = vec![Piece::Text(home.to_string())];
     out.extend(pieces[1..].iter().cloned());
-    Some(out)
+    Ok(out)
 }
 
 /// One `/`-separated part of a pattern.
@@ -4644,6 +4663,133 @@ mod tests {
                 .reason,
             Reason::NoHome
         );
+    }
+
+    /// A home directory whose path is not valid UTF-8 cannot be an operand. Rendering it lossily
+    /// substitutes U+FFFD for the bytes it does not hold, and the result names another directory:
+    /// one a file or a server can be asked to hold, so the operand is not the home on disk.
+    ///
+    /// The home is built from bytes and passed in, so nothing is created or read and the test
+    /// runs on every unix. PATH-003 asks for the byte-exact path or a refusal, and this is the
+    /// refusal.
+    ///
+    /// The wrong implementation renders the home with `to_string_lossy`, which makes the word
+    /// expand to a path under `/tmp/home-<U+FFFD>` rather than refusing it.
+    ///
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(unix)]
+    #[test]
+    fn a_tilde_under_a_home_that_is_not_text_is_refused_rather_than_rendered()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let home = PathBuf::from(OsStr::from_bytes(b"/tmp/home-\xff"));
+        assert!(home.to_str().is_none(), "the fixture home is valid UTF-8");
+
+        // With no pattern: the operand would be the lossy path today.
+        let word = nth_word("ls ~/x", 1);
+        let Err(refused) = expand(&word, Path::new("/"), Some(&home)) else {
+            return Err("a home that is not text has no operand to stand for".into());
+        };
+        assert_eq!(refused.reason, Reason::HomeNotText);
+        assert!(
+            !refused.to_string().contains('\u{FFFD}'),
+            "the refusal renders the home: {refused}"
+        );
+        assert_eq!(refused.text, "~/x");
+
+        // With a pattern: the walk would read the lookalike directory today.
+        let word = nth_word("ls ~/x*", 1);
+        let Err(refused) = expand(&word, Path::new("/"), Some(&home)) else {
+            return Err("a home that is not text has no directory to walk".into());
+        };
+        assert_eq!(refused.reason, Reason::HomeNotText);
+
+        // The refusal is one fixed sentence, carrying no byte of the home, no replacement
+        // character and no count, since the home is a fact of the session the driver states
+        // ([CMDLINE-4]).
+        let said = Reason::HomeNotText.to_string();
+        assert!(!said.contains('\u{FFFD}'), "{said}");
+        assert!(numbers_in(&said.replace("UTF-8", "")).is_empty(), "{said}");
+        assert!(said.contains("not valid UTF-8"), "{said}");
+        Ok(())
+    }
+
+    /// A word with no `~` in it is not judged against the home, so a home that cannot be an
+    /// operand refuses nothing that does not stand for it, and a literal spelling such as `a~b`
+    /// still expands to itself. The wrong implementation refuses every word while such a home is
+    /// set.
+    #[cfg(unix)]
+    #[test]
+    fn a_word_with_no_tilde_is_not_refused_for_a_home_that_is_not_text()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let home = PathBuf::from(OsStr::from_bytes(b"/tmp/home-\xff"));
+        let word = nth_word("ls notes.txt a~b", 1);
+        assert_eq!(
+            expand(&word, Path::new("/"), Some(&home))
+                .map_err(|refused| format!("no tilde to stand for: {refused}"))?,
+            ["notes.txt"]
+        );
+        let word = nth_word("ls notes.txt a~b", 2);
+        assert_eq!(
+            expand(&word, Path::new("/"), Some(&home))
+                .map_err(|refused| format!("a later tilde is literal text: {refused}"))?,
+            ["a~b"]
+        );
+        Ok(())
+    }
+
+    /// A `~` under a home that is not text is refused before any operand is built, so no
+    /// lookalike path reaches the command rules. The observer stands in for a rules callback and
+    /// records what it was asked about: a `deny` rule is matched against the expanded argv, so an
+    /// operand built from the lossy home would be matched there.
+    ///
+    /// The program word is looked up before the rules are asked, so the programs are executable
+    /// files in a scratch tree; the operand is the `~` word alone. The wrong implementation
+    /// reaches the rules with `home-<U+FFFD>/x` and refuses nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_tilde_under_a_home_that_is_not_text_reaches_no_operand_of_the_rules()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let tree = Tree::new("home-not-text-rules");
+        tree.executable("bin/ls");
+        let home = PathBuf::from(OsStr::from_bytes(b"/tmp/home-\xff"));
+
+        let mut asked: Vec<(String, Vec<String>)> = Vec::new();
+        let Err(stopped) = compile(
+            "./bin/ls ~/x",
+            &tree.root,
+            Some(&home),
+            &mut |program, args| {
+                asked.push((program.to_string(), args.to_vec()));
+                Ok(())
+            },
+        ) else {
+            return Err("a home that is not text has no operand to stand for".into());
+        };
+
+        match stopped {
+            Stopped::Compile(refused) => assert_eq!(refused.reason, Reason::HomeNotText),
+            Stopped::Rule(ref denial) => {
+                return Err(format!("the line reached a rule: {denial}").into());
+            }
+        }
+        assert!(
+            asked.is_empty(),
+            "an operand reached the rules before the home was refused: {asked:?}"
+        );
+        assert!(
+            !format!("{asked:?}").contains('\u{FFFD}'),
+            "a lossy operand reached the rules: {asked:?}"
+        );
+        Ok(())
     }
 
     /// Quoting decides this as it decides everything else here: a quoted pattern is the
