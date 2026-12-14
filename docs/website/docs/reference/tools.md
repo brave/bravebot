@@ -1723,7 +1723,8 @@ declined. A session that has met content nobody vouched for sends nothing at all
 
 ## `image_generate`
 
-Generates an image through a configured OpenAI-style `/images/generations` endpoint and writes it
+Generates or edits an image through a configured OpenAI-style `/images/generations` (or, with
+reference images, `/images/edits`) endpoint and writes it
 directly into the workspace. Offered outside `CORE` under `load_tool` only when `imageModel` is set
 in `~/.bravebot/settings.json` (or `--settings`) or via `/image-model` in the TUI, and never to a
 delegate.
@@ -1732,6 +1733,7 @@ delegate.
 |---|---|
 | `path` | workspace-relative destination path |
 | `prompt` | text description of the image to generate |
+| `reference_paths` | one to four workspace paths of `.png`, `.jpg`, `.jpeg` or `.webp` files (each up to 8 MiB) to edit or restyle. The request then goes to `/images/edits` as `multipart/form-data` |
 | `output_format` | `gif` asks for an animated GIF; leave it out for a still image. Needs `imageGif` set to `true` in `~/.bravebot/settings.json` (or `--settings`), and a destination ending in `.gif` |
 | `frame_count` | frames in the GIF, 2 to 16. Required with `output_format` |
 | `frame_duration_ms` | milliseconds each frame lasts, 20 to 2000. Required with `output_format` |
@@ -1743,6 +1745,13 @@ each call, showing the configured model, endpoint host, destination path, whethe
 file will be overwritten and, for a GIF, the format, frame count and frame duration; a decline sends no request. Plan mode refuses the call without asking, and
 Bypass mode may send the request unasked. bravebot does not check that the endpoint can make a GIF:
 `imageGif` is you saying it can.
+
+A call with `reference_paths` uploads those files to the image service, so the approval also lists
+every path. Your yes covers exactly the files listed: a file that is not on the list is never sent,
+and a decline opens none of them. Workspace files count as private, so no setting lets a file out
+without this approval. Bypass mode approves the upload unasked, as it does the prompt. A path outside the
+workspace, a file that is not a picture by its extension, and a file over 8 MiB are refused before
+you are asked. The whole request is capped at 32 MiB. `path_ref` is still refused.
 
 The decoded bytes are written through a staged file beside the destination bounded by
 `download.maxBytes` and atomically replace the destination only when complete. The written file is

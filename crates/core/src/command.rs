@@ -236,6 +236,13 @@ fn told_started_as(started_as: &Path, landing: &Path, told_directory: Option<&st
     }
 }
 
+/// The option the compiler puts in front of the arguments of a step whose resolved file is a
+/// Python interpreter, so the interpreter does not put the script's directory or the working
+/// directory first on its module search path ([CMDLINE-18]).
+///
+/// [CMDLINE-18]: ../../../docs/specs/tools/command-line.md
+pub const PYTHON_SAFE_PATH: &str = "-P";
+
 /// One argument, quoted so that no two arguments can render alike.
 ///
 /// A bare token is one with nothing in it that quoting is for. Anything else is wrapped, with a
@@ -498,7 +505,24 @@ pub struct Step {
     /// [RUN-8]: ../../../docs/specs/tools/run.md
     pub started_as: PathBuf,
     /// The argument vector, literal and final.
+    ///
+    /// Where [`Step::hardened`] is set, the first entry is [`PYTHON_SAFE_PATH`], which the compiler
+    /// put in front of the arguments the line wrote, so this is the vector a person approves, a key
+    /// is built from and the program runs ([CMDLINE-18]).
+    ///
+    /// [CMDLINE-18]: ../../../docs/specs/tools/command-line.md
     pub args: Vec<String>,
+    /// Whether the first entry of [`Step::args`] is [`PYTHON_SAFE_PATH`], put there by the compiler
+    /// and not written by the line ([CMDLINE-18]).
+    ///
+    /// Set from the resolved file's name and the line's own leading arguments, never from the
+    /// contents of any file. It is not part of a key: the argument it describes is in
+    /// [`Step::args`], which every key holds. It exists so that a rule is matched against the
+    /// words the planner wrote ([`Step::written_args`]) and so that the original argument vector
+    /// can be read back for the trace.
+    ///
+    /// [CMDLINE-18]: ../../../docs/specs/tools/command-line.md
+    pub hardened: bool,
     /// Which arguments a filename pattern produced: one entry per entry of [`Step::args`], `true`
     /// where the word came from an unquoted pattern, whether it is a name the pattern matched on
     /// disk or the pattern itself, passed through as written because nothing matched ([CMDLINE-4]).
@@ -591,11 +615,27 @@ impl Step {
             started_as: _,
             args: _,
             matched: _,
+            hardened: _,
             environment,
             expansions,
             routes,
         } = self;
         environment.is_empty() && expansions.is_empty() && every_route_opens_no_file(routes)
+    }
+
+    /// The arguments the line wrote: [`Step::args`] without the [`PYTHON_SAFE_PATH`] the compiler
+    /// put in front of them ([CMDLINE-18]).
+    ///
+    /// What a rule is matched against, so a rule written about `python3 script.py` covers the line
+    /// whose argument vector the compiler hardened and a rule cannot be made to miss it by the
+    /// insertion.
+    ///
+    /// [CMDLINE-18]: ../../../docs/specs/tools/command-line.md
+    pub fn written_args(&self) -> &[String] {
+        match self.args.split_first() {
+            Some((_, rest)) if self.hardened => rest,
+            _ => &self.args,
+        }
     }
 
     /// Whether an assignment is written in front of this step's program, literal or not.
@@ -725,6 +765,7 @@ impl Step {
             args,
             // The endorsed argv is the expanded one, whichever words a pattern produced.
             matched: _,
+            hardened: _,
             environment: _,
             expansions: _,
             routes,
@@ -918,6 +959,8 @@ impl Steps {
                 for step in steps {
                     rebuilt.push(Step {
                         args: written.next()?.clone(),
+                        // The words are the line's own, so none is the compiler's.
+                        hardened: false,
                         // The words are the line's own, so none of them is a name a pattern
                         // matched.
                         matched: Vec::new(),
@@ -957,7 +1000,14 @@ impl Steps {
                 let mut drawn = Vec::with_capacity(steps.len());
                 for step in steps {
                     let (args, targets) = written.next()?;
-                    drawn.push(step.told_args(args.clone(), targets, landing, told_directory));
+                    // The planner is told the argument vector that runs, which holds the option the
+                    // compiler put in front of the words the line wrote.
+                    let mut told = Vec::with_capacity(args.len() + 1);
+                    if step.hardened {
+                        told.push(PYTHON_SAFE_PATH.to_string());
+                    }
+                    told.extend(args.iter().cloned());
+                    drawn.push(step.told_args(told, targets, landing, told_directory));
                 }
                 drawn.join(" | ")
             }
@@ -1380,6 +1430,7 @@ fn encode_step(out: &mut String, step: &Step) {
         // of them a pattern produced, and the plan the endorsement is redeemed for is the one
         // compiled with it.
         matched: _,
+        hardened: _,
         environment,
         expansions,
         routes,
@@ -1447,6 +1498,7 @@ mod tests {
             started_as: PathBuf::from(format!("/usr/bin/{program}")),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
             matched: Vec::new(),
+            hardened: false,
             environment: Vec::new(),
             expansions: Vec::new(),
             routes: Vec::new(),
@@ -1990,6 +2042,43 @@ mod tests {
             plan(Steps::Pipeline(vec![written_short])).canonical(),
             plan(Steps::Pipeline(vec![written_long])).canonical(),
             "two spellings of one plan are one plan"
+        );
+    }
+
+    /// CMDLINE-18: the option the compiler put in front of a step's arguments is in the step's
+    /// vector and so in its key, and is left out of the words a rule is matched against. The wrong
+    /// implementations leave it out of the key, so an entry made for the line without it covers the
+    /// hardened line, or leave it in the words, so a rule written for `python3 x.py` misses.
+    #[test]
+    fn a_hardened_step_hides_its_inserted_option_from_the_rules_and_not_from_its_key() {
+        let written = step("python3", &["x.py"]);
+        let mut hardened = step("python3", &["-P", "x.py"]);
+        hardened.hardened = true;
+        assert_eq!(hardened.written_args(), ["x.py"]);
+        assert_eq!(written.written_args(), ["x.py"]);
+        assert_ne!(
+            plan(Steps::Pipeline(vec![written.clone()])).canonical(),
+            plan(Steps::Pipeline(vec![hardened.clone()])).canonical(),
+            "an answer for the line without the option covered the line with it"
+        );
+        assert_ne!(
+            written.command(Path::new("/work")),
+            hardened.command(Path::new("/work")),
+            "an entry for the line without the option covered the line with it"
+        );
+        let mut one_option_the_line_wrote = step("python3", &["-P", "x.py"]);
+        one_option_the_line_wrote.hardened = false;
+        assert_eq!(one_option_the_line_wrote.written_args(), ["-P", "x.py"]);
+        let told = Steps::Pipeline(vec![hardened]).display_with_operands(
+            &[vec!["x.py".into()]],
+            &[vec![]],
+            Path::new("/work"),
+            None,
+        );
+        assert!(
+            told.as_deref()
+                .is_some_and(|told| told.ends_with(" -P x.py")),
+            "{told:?}"
         );
     }
 
@@ -2575,6 +2664,7 @@ mod tests {
                 started_as: PathBuf::from("/usr/bin/sed"),
                 args: vec!["-n".into(), "2p".into()],
                 matched: Vec::new(),
+                hardened: false,
                 environment: Vec::new(),
                 expansions: Vec::new(),
                 routes: Vec::new(),

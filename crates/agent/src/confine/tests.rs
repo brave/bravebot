@@ -228,6 +228,7 @@ fn step(resolved: &str, args: &[&str]) -> Step {
         started_as: PathBuf::from(resolved),
         args: args.iter().map(|argument| argument.to_string()).collect(),
         matched: Vec::new(),
+        hardened: false,
         environment: Vec::new(),
         expansions: Vec::new(),
         routes: Vec::new(),

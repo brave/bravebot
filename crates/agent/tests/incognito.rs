@@ -81,6 +81,7 @@ fn a_line() -> RememberedLine {
             started_as: PathBuf::from("/usr/bin/make"),
             args: vec!["check".to_string()],
             matched: Vec::new(),
+            hardened: false,
             environment: Vec::new(),
             expansions: Vec::new(),
             routes: Vec::new(),

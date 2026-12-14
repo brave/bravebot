@@ -6368,6 +6368,46 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         Ok(prompt.clone().declassify(&proof))
     }
 
+    /// Release the bytes of a reference image to be sent to the image-editing endpoint, once a
+    /// person has approved sending that exact file (IMAGEGEN-12).
+    ///
+    /// A read of a workspace file is private, so no label lets these bytes out. What does is an
+    /// endorsement the caller issued for `tool.field` at this `path` after the approval that
+    /// listed the path was answered. The endorsement is single-use and bound to the exact value,
+    /// so a path the person was not shown, or one already sent in this call, is refused and the
+    /// bytes stay where they are. Integrity is not a condition: an untrusted file is carried to the
+    /// endpoint as content, and nothing in the driver reads it.
+    ///
+    /// The release is recorded with the path and the label the file carried and none of its bytes.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok <==> spec_granted(*old(self), tool@, field@, path@),
+    ))]
+    pub fn release_reference_image(
+        &mut self,
+        tool: &str,
+        field: &str,
+        path: &str,
+        image: Labelled<Vec<u8>>,
+    ) -> Gated<Vec<u8>> {
+        let label = image.label();
+        self.consume_grant(tool, field, path)?;
+        self.allow_a_reference_image(path, label);
+        let proof = Declassification::authorise("a reference image a person approved sending");
+        Ok(image.declassify(&proof))
+    }
+
+    /// The trail line for [`Policy::release_reference_image`].
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    fn allow_a_reference_image(&mut self, path: &str, label: Label) {
+        self.allow(
+            "image_generate",
+            format!(
+                "the reference image {path}, {label}, released to be sent to the image endpoint"
+            ),
+        );
+    }
+
     /// Record one call to `image_generate`: which model was asked, which host answered, what it
     /// cost, and how long the prompt was.
     ///
@@ -10068,7 +10108,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     fn plan_words(plan: &crate::command::Plan) -> Vec<Vec<&str>> {
         plan.steps()
             .iter()
-            .map(|step| rule_words(&step.program, &step.args))
+            .map(|step| rule_words(&step.program, step.written_args()))
             .collect()
     }
 
@@ -15225,6 +15265,7 @@ five
             started_as: std::path::PathBuf::from(format!("/usr/bin/{program}")),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
             matched: Vec::new(),
+            hardened: false,
             environment: Vec::new(),
             expansions: Vec::new(),
             routes: Vec::new(),
@@ -20243,6 +20284,67 @@ five
             .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &[], &["Bash(git log *)"]));
         assert!(!policy.plan_needs_approval(&a_plan()));
+    }
+
+    /// A policy at `/work` that holds exactly these rules, for a test that asks what they decide.
+    fn ruled_by<'a>(
+        sink: &'a mut RecordingSink,
+        deny: &[&str],
+        ask: &[&str],
+        allow: &[&str],
+    ) -> Policy<'a, RecordingSink> {
+        open_policy(sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
+            .with_permissions(permissions(deny, ask, allow))
+    }
+
+    /// CMDLINE-18, PERM-6, PERM-7: a rule is matched against the words the line wrote, so an allow, an
+    /// ask or a deny rule written for `python3 x.py` still decides a plan whose step the compiler
+    /// hardened with `-P`. The wrong implementation matches the rules against the whole vector, so
+    /// the allow rule stops answering the prompt, a deny rule stops refusing and the pattern `-P`
+    /// is something a person's rule would have to name. Each of the three callers of `plan_words` is
+    /// read: `plan_needs_approval` (the allow rule), `before_plan_rules` (the deny rule) and
+    /// `a_rule_could_answer`.
+    #[test]
+    fn a_rule_written_for_the_line_still_decides_a_plan_the_compiler_hardened() {
+        let hardened = || {
+            let mut step = step_named("python3.12", &["-P", "x.py"]);
+            step.hardened = true;
+            plan_of(vec![step])
+        };
+
+        let mut sink = RecordingSink::new();
+        let mut allowing = ruled_by(&mut sink, &[], &[], &["Bash(python3.12 x.py)"]);
+        assert!(
+            !allowing.plan_needs_approval(&hardened()),
+            "an allow rule for the words the line wrote did not answer the hardened plan"
+        );
+        assert!(
+            !allowing.a_rule_could_answer(&hardened()),
+            "a line an allow rule already answers was offered advice about a rule"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut denying = ruled_by(&mut sink, &["Bash(python3.12 x.py)"], &[], &[]);
+        assert!(
+            denying.before_plan_rules(&hardened()).is_err(),
+            "a deny rule for the words the line wrote did not refuse the hardened plan"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut asking = ruled_by(&mut sink, &[], &["Bash(python3.12 x.py)"], &[]);
+        assert!(
+            asking.plan_needs_approval(&hardened()),
+            "an ask rule for the words the line wrote did not ask about the hardened plan"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut naming_the_option = ruled_by(&mut sink, &["Bash(python3.12 -P x.py)"], &[], &[]);
+        assert!(
+            naming_the_option.before_plan_rules(&hardened()).is_ok(),
+            "a rule that names the inserted option matched the words the line wrote"
+        );
     }
 
     /// A register holding the address of the person's account.

@@ -119,13 +119,13 @@ the routing-versus-content split they share.
 | [tools/spawn-processor.md](tools/spawn-processor.md) | `SPAWN` | 6 | `spawn_processor` |
 | [tools/spawn-agent.md](tools/spawn-agent.md) | `AGENT` | 8 | `spawn_agent` |
 | [tools/run.md](tools/run.md) | `RUN` | 30 | `run` |
-| [tools/command-line.md](tools/command-line.md) | `CMDLINE` | 17 | `run`'s command line, compiled rather than interpreted |
+| [tools/command-line.md](tools/command-line.md) | `CMDLINE` | 18 | `run`'s command line, compiled rather than interpreted |
 | [tools/read-output.md](tools/read-output.md) | `OUTPUT` | 6 | `read_output` |
 | [tools/vet-content.md](tools/vet-content.md) | `VET` | 6 | `vet_content` |
 | [tools/fetch-url.md](tools/fetch-url.md) | `FETCH` | 9 | `fetch_url` |
 | [tools/web-search.md](tools/web-search.md) | `WEBSEARCH` | 10 | `web_search` |
 | [tools/download-url.md](tools/download-url.md) | `DOWNLOAD` | 5 | `download_url` |
-| [tools/image-generate.md](tools/image-generate.md) | `IMAGEGEN` | 11 | `image_generate` |
+| [tools/image-generate.md](tools/image-generate.md) | `IMAGEGEN` | 12 | `image_generate` |
 | [tools/load-skill.md](tools/load-skill.md) | `LOAD` | 5 | `load_skill` |
 | [tools/search-skills.md](tools/search-skills.md) | `FINDSKILL` | 4 | `search_skills` |
 | [tools/todo-write.md](tools/todo-write.md) | `TODO` | 4 | `todo_write` |

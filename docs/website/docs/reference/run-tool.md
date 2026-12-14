@@ -535,6 +535,20 @@ remembered. Vouching is keyed on a program and its arguments, and a destination 
 remembered command cannot pick one up unseen. Both redirections are among the prompts that
 [offer no `a`](#a-is-withheld-where-an-entry-would-cover-a-line-you-did-not-read).
 
+## Python does not import from the directory it runs in
+
+When the program a line starts is a Python interpreter (`python`, `python3`, `python3.12` and the
+file a link such as a virtual environment's `python` leads to), the plan starts its arguments with
+`-P`. Python then leaves the script's directory, or the working directory for `-c` and `-m`, off its
+module search path, so a file there named like a module the program imports does not run in place of
+the module. The prompt, the trail and the text the agent is told show the arguments with `-P`, and an
+answer you kept for the same line without it does not cover it, so you are asked once more.
+
+A line that already starts with `-P` or `-I` is left as written, and so is a Python older than 3.11,
+which does not take the option. A script that imports a module from its own directory needs
+`env PYTHONPATH=. python3 script.py`, or the module packaged. A Python started by another program,
+such as `sh -c 'python3 ...'` or `uv run`, is not changed.
+
 ## Something that wants a terminal is refused before it starts
 
 `git rebase -i`, `git add -i`, an editor, a pager without `--no-pager`: refused when the line is

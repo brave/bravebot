@@ -1596,6 +1596,73 @@ is `(U,priv)` under an expansion, and the planner reads it only where it may rea
 `verified-by: bravebot_agent::exec::a_program_that_prints_an_expanded_value_puts_it_in_its_own_output_only`
 `verified-by: bravebot_core::policy::output_of_a_vouched_line_carrying_an_expansion_is_untrusted`
 
+<a id="CMDLINE-18"></a>
+### CMDLINE-18: a step that runs Python starts with `-P`
+
+When the file a step's program resolved to is a Python interpreter, the compiler puts `-P` in front of
+the arguments the line wrote. Python then leaves the script's directory, or the working directory for
+`-c` and `-m`, off its module search path, so a file in that directory named like a module the
+program imports does not run in place of the module. The option is in the step's argument vector, so
+the prompt, the key of a vouched or remembered entry, the trail, the text the planner is told and the
+execution path all hold the vector that runs ([RUN-2](run.md#RUN-2), [RUN-8](run.md#RUN-8)).
+A vouched or remembered entry made for the argument vector without `-P` does not cover the line, and
+the person is asked again.
+
+The interpreter is identified from the name of the resolved file and the first argument the line
+wrote, and from no byte of any file ([LABEL-4](../labels.md#LABEL-4)):
+
+- The name is `python` followed by a version of 3.11 or later and an optional `t` or `d`
+  (`python3.12`, `python3.13t`, `python4`). `.exe` and `.com` are read as
+  [SANDBOX-30](../sandboxing.md#SANDBOX-30) reads them. `pypy3`, `pythonw3`, `python3-config` and a
+  name that merely contains `python` are not Python. A program started through a link is identified
+  by the file the link leads to, so a virtual environment's `python` is hardened when it leads to a
+  `python3.12`.
+- A name that spells a version before 3.11 is left as written, since those interpreters reject
+  `-P` and the line would fail where it ran before.
+- A name that spells no version, or Python 3 with no minor version (`python`, `python3`), is left as
+  written. A file with that
+  name is the interpreter itself, a stub or a shim (macOS's `/usr/bin/python3`, a pyenv or asdf
+  shim, a virtual environment made with `--copies`), and which version it runs is not in the name,
+  so `-P` could make a line that ran fail with `Unknown option: -P`. Such a line keeps Python's
+  default module search path, which is recorded under Known costs.
+- A line whose first argument is `-P` or `-I`, which implies it, is left as written.
+
+The rules a person wrote ([permissions.md](../permissions.md)) are matched against the words the line
+wrote, without the inserted option, in both places they are asked ([PERM-7](../permissions.md#PERM-7)),
+so a rule for `python3 build.py` still covers the line. The text the planner is told names the
+vector that runs. A step records that the first argument was inserted by the compiler
+(`Step::hardened`), set from the name and the line's own words only.
+
+A line that needs a sibling module of its script, or of the working directory, names it with an
+explicit module path (`PYTHONPATH=. python3 ...` is an assignment and is asked about as
+[RUN-8](run.md#RUN-8) says, `env PYTHONPATH=. python3 ...` shows the assignment in the argv) or
+packages it.
+
+**Why.** [RUN-2](run.md#RUN-2) has a person endorse the program, its arguments and its directory.
+Python also reads modules from the script's directory or the working directory without naming them, so
+a file an earlier step or a checkout wrote there runs under an endorsement that never showed it.
+Closing that at the compiler keeps the decision on the resolved file's name and the line's words, and
+the endorsement is for the vector that runs.
+
+**What it covers.** Only a step whose resolved file is a Python interpreter. A Python started by
+another program (`env python3`, `sh -c 'python3 ...'`, `uv run`, `make`) is not identified, as the
+other tables here identify a program by its own file only. `-P` does not remove a path named by
+`PYTHONPATH`, a `.pth` file or a `usercustomize` in the user site, which
+[SANDBOX-30](../sandboxing.md#SANDBOX-30) checks as variables that choose code. `-I` is not used,
+because it also ignores `PYTHON*` variables and the user site, which a person's virtual environment
+and installed packages may rely on.
+
+`verified-by: bravebot_agent::cmdline::a_python_step_starts_with_the_safe_path_option`
+`verified-by: bravebot_agent::cmdline::only_a_python_that_takes_the_option_is_hardened`
+`verified-by: bravebot_agent::cmdline::a_python_line_that_already_isolates_its_path_is_not_changed`
+`verified-by: bravebot_agent::cmdline::a_link_is_hardened_by_the_file_it_leads_to`
+`verified-by: bravebot_agent::cmdline::the_marks_of_a_hardened_step_stay_with_their_arguments`
+`verified-by: bravebot_agent::cmdline::the_rules_are_asked_about_the_words_the_line_wrote`
+`verified-by: bravebot_agent::cmdline::the_vector_that_is_shown_and_told_is_the_hardened_one`
+`verified-by: bravebot_core::command::a_hardened_step_hides_its_inserted_option_from_the_rules_and_not_from_its_key`
+`verified-by: bravebot_core::policy::a_rule_written_for_the_line_still_decides_a_plan_the_compiler_hardened`
+`verified-by: bravebot_agent::exec::a_python_line_does_not_import_a_module_planted_in_its_directory`
+
 ## Amendments to existing specs
 
 This spec cannot land without these. Each is a real change to a normative clause and none should be
@@ -1645,6 +1712,17 @@ nothing until you have opened that file.
 
 ## Known costs
 
+- **A Python started by another program, or by a file with no version in its name, keeps its module
+  search path ([CMDLINE-18](#CMDLINE-18)).**
+  The compiler identifies an interpreter by the file a step's program resolved to, so `env python3`,
+  `sh -c 'python3 ...'`, `uv run`, `make` and a script whose shebang names Python run with Python's
+  default path, and a file beside the script or in the working directory can still be imported. So
+  does a step whose resolved file is named `python` or `python3`, which is a stub, a shim or a copy
+  of an interpreter of any version; only a link to a `python3.N` file, which resolves to that name,
+  is hardened. Finding a Python inside another program's arguments or a script's first line, or
+  asking an interpreter for its version, would read an argument's meaning or a file's bytes or
+  start a program, which the compiler does not do. The pinned part is that an unversioned name is
+  left as written (`bravebot_agent::cmdline::only_a_python_that_takes_the_option_is_hardened`).
 - **A compiler is a thing that can be wrong.** It is smaller than a shell and it is the only reader
   of the line, so a bug is a wrong plan rather than a divergence between two interpreters, but a
   wrong plan is still shown to a person as if it were right. The mitigation is that the plan, not

@@ -161,6 +161,7 @@ crates/core/src/policy.rs::label_kept_fact: r => ensures crate::value::spec_labe
 crates/core/src/policy.rs::refuse_untrusted: r => ensures r is Ok <==> label.integrity == Integrity::Trusted,
 crates/core/src/policy.rs::read_trusted_content: r => ensures r is Ok <==> crate::value::spec_label_of(value).integrity == Integrity::Trusted,
 crates/core/src/policy.rs::promote_reference_for_read: r => ensures r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
+crates/core/src/policy.rs::release_reference_image: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, path@),
 crates/core/src/policy.rs::may_read_an_event: r => ensures r is Err <==> (spec_rules_for_event(*old(self), alias@, question) == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny) || (by_rule && spec_rules_for_event(*old(self), alias@, question) != crate::permissions::Decision::Ruled(crate::permissions::Ruling::Allow))),
 crates/core/src/policy.rs::declassify_into_workspace: r => ensures crate::value::spec_label_of(&r) == crate::spec::released( crate::value::spec_label_of(&value), ),
 crates/core/src/policy.rs::endorsed_for_reading: r => ensures r is Ok <==> (right_kind && spec_granted( *old(self), tool@, "ref"@, spec_slot_name(*slot), )),
@@ -410,6 +411,7 @@ crates/core/src/policy.rs::context_integrity: assumes external_body
 crates/core/src/policy.rs::absorb: assumes external_body
 crates/core/src/policy.rs::allow_promoted_reference: assumes external_body
 crates/core/src/policy.rs::path_of_reference: assumes external_body
+crates/core/src/policy.rs::allow_a_reference_image: assumes external_body
 crates/core/src/policy.rs::refuse_an_event_no_rule_allows: assumes external_body
 crates/core/src/policy.rs::allow_an_event_read: assumes external_body
 crates/core/src/policy.rs::refuse_wrong_kind: assumes external_body
