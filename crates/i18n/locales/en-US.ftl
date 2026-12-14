@@ -7345,3 +7345,185 @@ schedule-nothing-to-clear = Schedule { $id } has no question to clear.
 schedule-stopped-at-question = schedule { $id } stopped at a question. Run bravebot schedule pending to read it.
 schedule-skipped-paused = schedule { $id } is paused, so this firing was skipped.
 schedule-skipped-running = schedule { $id } is still running from the last firing, so this firing was skipped.
+
+# The words the phone's apps draw for the states the session presenter gives (LOCALE-9).
+# The presenter names each by id in crates/session-presenter/src/messages.rs, and the Android app
+# reads them from resources written from here, so a message goes in this file and nowhere else.
+phone-composer-label = Message
+phone-composer-placeholder = Let's do something great
+phone-composer-project = Project { $name }
+phone-control-send = Send
+phone-control-cancel = Cancel
+phone-control-cancel-hint = Stops the turn and refuses any question it is waiting on
+phone-note-detached = This session is closed.
+phone-note-connection-lost = The connection was lost. Start a new session to continue.
+phone-note-fell-out-of-step = This session fell out of step. Start a new session to continue.
+phone-note-answer-trust = Answer the trust question to start.
+phone-note-trust-on-computer = This directory isn't trusted yet. Answer the question on the computer the host runs on.
+phone-note-watch-only = This phone can watch this session but not act on it.
+phone-problem-not-waiting = That question is not waiting any more.
+phone-problem-turn-running = A turn is already running.
+phone-problem-refused = The request was refused ({ $code }).
+phone-problem-not-sent = This could not be sent: { $detail }
+phone-problem-nothing-stopped = That turn had already ended, so nothing was stopped.
+phone-problem-failed = Something went wrong. Try again.
+phone-chat-new-session = New session
+phone-chat-working = Working…
+phone-chat-omitted = { $count ->
+    [one] { $count } earlier item is no longer kept, so it is not shown.
+   *[other] { $count } earlier items are no longer kept, so they are not shown.
+    }
+phone-chat-ready-in = Ready in { $name }
+phone-chat-ready-lede = Ask for a change, a review or an explanation. Nothing is written without your approval.
+phone-chat-suggestions-heading = Try one of these
+phone-chat-close = Close session
+phone-announce-write = A file write is waiting for your answer.
+phone-announce-run = A command is waiting for your answer.
+phone-announce-fetch = A page fetch is waiting for your answer.
+phone-announce-ask = A question is waiting for your answer.
+phone-announce-trust = This project needs your trust answer before it can start.
+phone-kind-write = Write a file
+phone-kind-run = Run a command
+phone-kind-fetch = Fetch a page
+phone-kind-ask = A question
+phone-approval-waiting = Waiting for your answer
+phone-approval-approved = Approved
+phone-approval-rejected = Rejected
+phone-approval-answered = Answered
+phone-approval-resolved = Resolved
+phone-quarantine-heading = Untrusted content from outside
+phone-quarantine-label = Label
+phone-quarantine-origin = Origin
+phone-quarantine-preview = Preview, lines shown: { $shown } of { $lines }
+phone-reach-no-model = No model has read this.
+phone-reach-not-planner = The planner has not read this.
+phone-row-withheld = Content from outside is shown on the computer, not on this phone.
+phone-unreadable-prompt = A message could not be shown.
+phone-unreadable-narration = A note could not be shown.
+phone-unreadable-quarantined = Content from outside could not be shown.
+phone-unreadable-approval = A question could not be shown.
+phone-unreadable-reply = The reply could not be shown.
+phone-unreadable-error = A failure could not be shown.
+phone-unreadable-activity = An action could not be shown.
+phone-failure-cancelled = Cancelled
+phone-failure-failed = The turn failed
+phone-prompt-attached = Read { $path }
+phone-prompt-watch = Watch { $number } on { $path }
+phone-prompt-automatic = Automatic turn · file contents still follow normal read permissions
+phone-prompt-consolidation = Asked to bring its memory up to date
+phone-prompt-vetted = Read the vetted file { $reference }
+phone-call-running = Running
+phone-call-unfinished = Did not finish
+phone-call-done = Done
+phone-call-failed = Failed
+phone-call-from-outside = From outside
+phone-session-needs-setup = Needs setup
+phone-session-ready = Ready
+phone-session-working = Working
+phone-session-needs-answer = Needs your answer
+phone-session-done = Done
+phone-session-failed = Failed
+phone-session-cancelled = Cancelled
+phone-session-closed = Closed
+phone-session-answer = Answer
+phone-list-asking = Listing sessions…
+phone-list-not-kept = This host does not keep a list of sessions.
+phone-list-empty = No sessions yet.
+phone-list-failed = Sessions could not be listed.
+phone-list-stale = Sessions could not be refreshed. These were listed last.
+phone-link-not-paired = Not paired with a host.
+phone-link-background = Not connected while the app is in the background.
+phone-link-connecting = Connecting…
+phone-link-connected = Connected
+phone-link-waiting = Could not reach the host. Trying again…
+phone-link-waiting-long = The host has not answered for some time. Check that it is running, then try again.
+phone-link-not-the-paired-host = This is not the host this phone paired with.
+phone-link-no-longer-accepted = The host no longer accepts this phone.
+phone-not-here-title = Cannot be answered here
+phone-not-here-kind = Kind of question
+phone-not-here-unreadable = The request could not be read completely, so it is not offered for an answer.
+phone-not-here-trust-unreadable = The trust question could not be read completely, so it is not offered for an answer.
+phone-not-here-not-this-device = This device cannot answer that kind of question.
+phone-not-here-on-the-computer = This question is answered on the computer, so it is not offered here.
+phone-way-cancel = Cancel the turn to refuse this question.
+phone-way-new-session = No turn has started, so there is none to cancel. Open the menu and start a new session.
+phone-way-another-device = This question is answered on another device.
+phone-card-reject = Reject
+phone-card-scroll = Scroll to read the rest before you approve
+phone-card-private-value = This carries a value you registered as private, so you are asked about it.
+phone-card-ambient = Reaches access nothing here holds
+phone-card-ambient-entry = { $authority }: { $named }
+phone-card-lent = Asks to be lent
+phone-intent-create = Create a file
+phone-intent-overwrite = Replace a file
+phone-intent-edit = Edit a file
+phone-write-path = Path
+phone-write-effect = Effect
+phone-write-effect-existing = Changes a file that exists
+phone-write-effect-new = Creates a new file
+phone-write-counts = Lines added: { $added }, removed: { $removed }
+phone-write-counts-approximate = Lines added: { $added }, removed: { $removed } (approximate)
+phone-write-line-endings = Line endings
+phone-write-since-checkout = This path was written after the checkout this change was made from.
+phone-write-credentials = Credentials found in the text
+phone-write-remark = { $lines ->
+    [one] Note, { $lines } line
+   *[other] Note, { $lines } lines
+    }
+phone-write-hidden = { $count ->
+    [one] { $count } hidden character in the changed lines is written out
+   *[other] { $count } hidden characters in the changed lines are written out
+    }
+phone-change-added = Added: { $text }
+phone-change-removed = Removed: { $text }
+phone-change-kept = Kept: { $text }
+phone-change-elided = { $count ->
+    [one] { $count } unchanged line not shown
+   *[other] { $count } unchanged lines not shown
+    }
+phone-untrusted-heading = Untrusted content
+phone-untrusted-detail = This text came from outside and nobody has vouched for it. Reviewing it is not the same as reviewing the model's own work.
+phone-approve-write = Approve write
+phone-run-as-written = As written
+phone-run-plan = Plan
+phone-run-programs = { $count ->
+    [one] { $count } program
+   *[other] { $count } programs
+    }
+phone-run-name = Name
+phone-run-resolves-to = Resolves to
+phone-run-not-resolved = Did not resolve to a file
+phone-run-runs = Runs
+phone-run-directory = Directory
+phone-run-writes = Writes to
+phone-run-input = Input
+phone-run-private-data = This hands your private data to a program.
+phone-run-protected = A destination is a protected path.
+phone-run-not-confined = Not confined
+phone-run-covers-once = Approving covers this run only. It is never remembered from this device.
+phone-approve-once = Approve once
+phone-fetch-connects-to = Connects to
+phone-fetch-address = Address as sent
+phone-fetch-redirected = Redirected from
+phone-fetch-caption = What comes back is kept apart from the model whatever you answer. Approving covers this address only.
+phone-approve-fetch = Approve fetch
+phone-ask-title = { $count ->
+    [one] { $count } question
+   *[other] { $count } questions
+    }
+phone-ask-hint = Choose or type an answer to send it, or decline.
+phone-ask-type = Type your answer
+phone-ask-type-own = Or type your own answer
+phone-ask-own-label = Your own answer to: { $header }
+phone-ask-decline = Decline
+phone-ask-send = Send answers
+phone-trust-title = Project trust
+phone-trust-question = Do you trust this directory?
+phone-trust-directory = Directory
+phone-trust-not-kept = This answer is not kept. It applies to this session only.
+phone-trust-kept-in = A yes is kept in
+phone-trust-kept-explained = A yes is written to that file and applies to later sessions in this directory.
+phone-trust-yes-explained = Trust it and files here are read normally, so ordinary work proceeds without a prompt for every edit.
+phone-trust-no-explained = Decline and nothing here is trusted. The agent still works on these files, but never reads them: they go to an isolated processor, and you see every change before it is applied.
+phone-trust-no = Don't trust
+phone-trust-yes = Trust this directory

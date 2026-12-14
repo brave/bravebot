@@ -85,7 +85,9 @@ ALSO_READ_BY_RUST = frozenset({
 READ_BY_RUST = ("CHANGELOG.md", "README.md")
 
 # Read by a test, and by the build of the agent crate, which carries each spec's clause headings.
-READ_BY_RUST_UNDER = ("docs/specs/",)
+# The Android app's string resources are written from the catalogs, and a test of the i18n crate
+# compares each with what the catalogs say.
+READ_BY_RUST_UNDER = ("docs/specs/", "apps/android/app/src/main/res/")
 
 # The two Brave extensions, whose tests the job for the desktop UI runs and whose files a Rust test of
 # the relay reads.
@@ -555,6 +557,8 @@ CASES = (
     ("crates/cli/src/main.rs", {"rust", "sdk"}),
     ("crates/cli/Cargo.toml", {"rust", "sdk", "build", "deps"}),
     ("docs/specs/sdk.md", {"rust"}),
+    ("apps/android/app/src/main/res/values/phone_messages.xml", {"rust"}),
+    ("apps/android/app/src/main/res/values-fr/phone_messages.xml", {"rust"}),
     ("contrib/check-pnpm-lockfiles.py", {"npm"}),
     ("contrib/check-lint-increase.py", {"rust"}),
     ("contrib/check-mobile.py", {"rust"}),
