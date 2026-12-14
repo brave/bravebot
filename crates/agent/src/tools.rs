@@ -4916,10 +4916,13 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
         // preview and decides nothing further: the head of it is cut inside the kernel, so the
         // driver never holds the text, and a file with nothing to show is asked about like any
         // other. The prompt says so in place of the preview.
-        let (body, preview_stamp) = policy.capture_files_shared(|policy| {
+        let (body, preview_stamp, preview_token) = policy.capture_files_shared(|policy| {
+            // As in READ-7, sample metadata before reading the bytes it describes.
+            let token = workspace.file_change_token(&proposed_path);
             (
                 workspace.peek_labelled_for_review(&proposed_path),
                 policy.file_authority().stamp_of(&keyed),
+                token,
             )
         });
         // The characters that draw as nothing in the head are written out in the same reshape and
@@ -5014,7 +5017,11 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
             Some(mode) => policy.record_vouch_answered_by_mode(&keyed, mode),
         }
         if decision == Decision::Approve {
-            approval_outlived = !policy.vouch_if_unchanged(&keyed, preview_stamp, answered_by);
+            approval_outlived =
+                !policy.vouch_if_unchanged(&keyed, preview_stamp, answered_by, || {
+                    preview_token.is_some()
+                        && preview_token == workspace.file_change_token(&proposed_path)
+                });
             nobody_asked = answered_by.is_some();
             // A record that outlived the yes would take it back on the next turn (MEMORY-5).
             if !approval_outlived {

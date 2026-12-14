@@ -11,3 +11,9 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+
+[dev-dependencies]
+# The messages each state of a phone screen names, which the catalogs are held to from the other
+# side (crates/i18n/src/phone.rs). Nothing else here reaches the presenter, and the presenter
+# links no catalog.
+bravebot-session-presenter = { path = "../session-presenter" }

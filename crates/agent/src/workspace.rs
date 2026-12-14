@@ -1882,6 +1882,13 @@ impl Workspace {
             .is_some_and(|meta| meta.is_dir())
     }
 
+    /// The READ-7 token for a regular file with a modification time, without reading its bytes.
+    pub(crate) fn file_change_token(&self, relative: &str) -> Option<String> {
+        let resolved = self.resolve(relative).ok()?;
+        let metadata = std::fs::metadata(resolved).ok()?;
+        (metadata.is_file() && metadata.modified().is_ok()).then(|| change_token(&metadata))
+    }
+
     /// The name of the file that `named` stands for, where nothing is at `named` and a file is at
     /// the same name spelled with another kind of space in its last component (U+0020, U+00A0 or
     /// U+202F).

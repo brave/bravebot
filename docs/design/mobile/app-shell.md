@@ -68,6 +68,10 @@ Differences from the desktop: cards carry no elevation shadow, decision cards ha
 
 On a narrow window the sessions list and Calls made are drawers. On a wide window, an iPad or an Android tablet, the sessions list, the conversation and Calls made sit side by side, as the desktop's window does. The composer sits against the keyboard while it is open. Accessibility checks (screen reader labels, text size) and keyboard and scrolling behavior are recorded as the device evidence Q1 requires.
 
+## Words
+
+Each state a screen draws is said with a message of the catalogs every front end reads, the `phone-` messages, in the language of the phone. The presenter names the message by its id and gives the values for its holes, and the app looks it up in resources generated from the catalogs, so neither app holds a word of its own for a state ([LOCALE-9](../../specs/localization.md#LOCALE-9), [PRESENT-16](../../specs/session-presenter.md#PRESENT-16)). A word from the agent or from outside is never part of a message: it is a hole the app fills with the segments the presenter gives, so its marks are drawn.
+
 ## Rendering untrusted text
 
 Escaping and the reading of approval payloads are the Rust core's ([work out each screen's content in Rust](implementation-plan.md#2-work-out-each-screens-content-in-rust)), from `bravebot_core::invisible` and LAYER-3's marking rules, so neither platform keeps a copy. Native marking and label drawing are tested on each platform, since the desktop's DOM tests do not cover them ([LAYER-5](../../specs/layering.md#LAYER-5)).

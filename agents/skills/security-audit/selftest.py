@@ -106,6 +106,35 @@ REVIEW_THREE = "Three places in the kernel do branch on untrusted bytes, deliber
 SPEC_THREE = "- **Three places in the policy layer do look at untrusted bytes to decide.**\n"
 PAGE_PATH = "docs/website/docs/security/security.md"
 
+# A document whose heading counts them and whose entries name a number of their own. The scan of
+# count sentences stops at the first line of each document, so a count written inside an entry is
+# compared only when the entry is read as well as the sentence.
+SPEC_THREE_ENTRY_TWO = (
+    "- **Three places in the policy layer do look at untrusted bytes to decide.**\n"
+    "\n"
+    "- **A scheduled run reads one boolean, and is not one of the two.**\n"
+)
+SPEC_THREE_ENTRY_THREE = (
+    "- **Three places in the policy layer do look at untrusted bytes to decide.**\n"
+    "\n"
+    "- **A scheduled run reads one boolean, and is not one of the three.**\n"
+)
+REVIEW_THREE_ENTRY_TWO = (
+    "Three places in the kernel do branch on untrusted bytes, deliberately.\n"
+    "\n"
+    "The quiet-run bit is not counted among the two either.\n"
+)
+REVIEW_THREE_ENTRY_THREE = (
+    "Three places in the kernel do branch on untrusted bytes, deliberately.\n"
+    "\n"
+    "The quiet-run bit is not counted among the three either.\n"
+)
+REVIEW_THREE_NAMED_FOUR = (
+    "Three places in the kernel do branch on untrusted bytes, deliberately.\n"
+    "\n"
+    "All four are named under Known costs.\n"
+)
+
 
 def security_page(heading, sentence):
     """The public page: a heading counting the exceptions, and the sentence under it."""
@@ -229,6 +258,57 @@ def test_exception_counts():
             kinds(found) == ["exception-count-unstated"]
             and found[0]["severity"] == audit.WARNING
             and PAGE_PATH in found[0]["summary"],
+            str(found),
+        )
+
+    # A checker that reads only the first count sentence misses a stale count inside an entry.
+    stale_spec_entry = in_tree(
+        {
+            "docs/development/reviewing-for-the-rule.md": REVIEW_THREE,
+            "docs/specs/labels.md": SPEC_THREE_ENTRY_TWO,
+            PAGE_PATH: security_page("Three", "three"),
+        }
+    )
+    found = with_cwd(stale_spec_entry, lambda: list(audit.check_exception_counts()))
+    check(
+        "a count inside an entry of the spec that disagrees with its heading is an error",
+        kinds(found) == ["exception-count-disagreement"]
+        and found[0]["severity"] == audit.ERROR
+        and any("is not one of the two" in line for line in found[0]["evidence"]),
+        str(found),
+    )
+
+    agreeing_entries = in_tree(
+        {
+            "docs/development/reviewing-for-the-rule.md": REVIEW_THREE_ENTRY_THREE,
+            "docs/specs/labels.md": SPEC_THREE_ENTRY_THREE,
+            PAGE_PATH: security_page("Three", "three"),
+        }
+    )
+    found = with_cwd(agreeing_entries, lambda: list(audit.check_exception_counts()))
+    check(
+        "documents whose entries name the heading's number are clean",
+        found == [],
+        str(kinds(found)),
+    )
+
+    for what, review in (
+        ("an entry that says it is not counted among them", REVIEW_THREE_ENTRY_TWO),
+        ("a sentence naming them all", REVIEW_THREE_NAMED_FOUR),
+    ):
+        stale_review_entry = in_tree(
+            {
+                "docs/development/reviewing-for-the-rule.md": review,
+                "docs/specs/labels.md": SPEC_THREE_ENTRY_THREE,
+                PAGE_PATH: security_page("Three", "three"),
+            }
+        )
+        found = with_cwd(stale_review_entry, lambda: list(audit.check_exception_counts()))
+        check(
+            f"a stale count in {what} of the review document is an error",
+            kinds(found) == ["exception-count-disagreement"]
+            and found[0]["severity"] == audit.ERROR
+            and "reviewing-for-the-rule.md" in found[0]["evidence"][0],
             str(found),
         )
 

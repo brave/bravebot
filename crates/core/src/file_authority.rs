@@ -126,6 +126,21 @@ impl Stamp {
     pub fn still_holds(self, now: Stamp, person_asked: bool) -> bool {
         self.revision == now.revision && (!person_asked || self.programs == now.programs)
     }
+
+    /// A person's vouch also requires the file's metadata token to match its preview.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == (spec_revision_of(&self) == spec_revision_of(&now)
+                && (!person_asked || (spec_programs_of(&self) == spec_programs_of(&now) && preview_matches))),
+    ))]
+    pub(crate) fn vouch_still_holds(
+        self,
+        now: Stamp,
+        person_asked: bool,
+        preview_matches: bool,
+    ) -> bool {
+        self.still_holds(now, person_asked) && (!person_asked || preview_matches)
+    }
 }
 
 #[derive(Debug)]

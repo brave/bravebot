@@ -1878,7 +1878,7 @@ arrives at all.
   text of neither.
 
 - **A scheduled `--quiet` run reads one driver-computed boolean (`silent`) from its one-shot `--json`
-  output to decide whether to skip delivery, and is not one of the eleven.** Only when the one-shot
+  output to decide whether to skip delivery, and is not one of the twelve.** Only when the one-shot
   driver runs a `--quiet` scheduled entry (`BRAVEBOT_SCHEDULE_ENTRY` naming a stored entry beside
   `BRAVEBOT_SCHEDULE_QUIET=1`, setting `Task::check_quiet_marker`), `is_silent_answer` inside
   `bravebot-agent` checks `answer.label().is_trusted()` while the policy is still open and reads
@@ -1889,7 +1889,7 @@ arrives at all.
   object ([CLI-12](cli.md#CLI-12)), set to `true` only when the run ended cleanly with
   `outcome.silent`. `bravebot-schedule` scans only that top-level boolean outside JSON strings
   (rejecting multiline output, nested keys, duplicate keys and malformed output) and never decodes
-  `reply` or any untrusted field. It is not counted among the eleven because no untrusted byte is
+  `reply` or any untrusted field. It is not counted among the twelve because no untrusted byte is
   compared: an untrusted answer can never set `silent` to `true` or suppress delivery. A change that
   reads `reply` directly in `bravebot-schedule`, or that drops the `Policy::read_trusted_content`
   gate or the trusted-label requirement, is a violation of shape 1 or 3 and is not covered here.

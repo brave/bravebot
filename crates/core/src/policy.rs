@@ -10061,18 +10061,21 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// written is the same either way. The trail credits the user with naming the file only for
     /// the second (TRACE-7).
     ///
-    /// The count of `run` lines is compared only for a person's answer, as it is for a write
-    /// (TRUST-4): only a person read the preview, and a mode that vouches for a path does so
-    /// whatever the file holds, so a line a sibling delegate started meanwhile changes nothing it
-    /// answered about. The revision is compared for both.
+    /// The count of `run` lines and `preview_matches` are checked only for a person's answer
+    /// (TRUST-4). The callback compares file metadata only and runs under the same capture as
+    /// the trust decision. A mode answers about the path regardless of its contents, so only
+    /// the revision is compared for a mode's answer.
     pub fn vouch_if_unchanged(
         &mut self,
         path: &str,
         shown_at: crate::file_authority::Stamp,
         answered_by: Option<&'static str>,
+        preview_matches: impl FnOnce() -> bool,
     ) -> bool {
         let vouched = self.capture_files(|policy, capture| {
-            if !shown_at.still_holds(capture.stamp_of(path), answered_by.is_none()) {
+            let person_asked = answered_by.is_none();
+            let preview_matches = person_asked && preview_matches();
+            if !shown_at.vouch_still_holds(capture.stamp_of(path), person_asked, preview_matches) {
                 return false;
             }
             match answered_by {
@@ -30304,7 +30307,7 @@ five
                 effect.complete(Integrity::Untrusted);
 
                 (
-                    policy.vouch_if_unchanged("vendor/lib.js", shown_at, None),
+                    policy.vouch_if_unchanged("vendor/lib.js", shown_at, None, || true),
                     policy.trust().is_trusted("vendor/lib.js"),
                 )
             };
@@ -30335,7 +30338,7 @@ five
             let shown_at = policy.capture_files(|_, capture| capture.stamp_of("vendor/lib.js"));
 
             assert!(
-                policy.vouch_if_unchanged("vendor/lib.js", shown_at, None),
+                policy.vouch_if_unchanged("vendor/lib.js", shown_at, None, || true),
                 "an answer about the version in front of the person was not spent on it"
             );
             assert!(policy.trust().is_trusted("vendor/lib.js"));
@@ -30356,7 +30359,7 @@ five
             assert!(policy.should_offer_vouch("vendor/lib.js", &[], true));
             let shown_at = policy.capture_files(|_, capture| capture.stamp_of("vendor/lib.js"));
             policy.file_authority().note_program_started();
-            assert!(!policy.vouch_if_unchanged("vendor/lib.js", shown_at, None));
+            assert!(!policy.vouch_if_unchanged("vendor/lib.js", shown_at, None, || true));
             assert!(
                 policy.should_offer_vouch("vendor/lib.js", &[], true),
                 "a thrown-away answer left the path unasked about"
@@ -30380,7 +30383,7 @@ five
             let mut policy = open_policy(&mut sink);
             assert!(policy.should_offer_vouch("vendor/lib.js", &[], true));
             let shown_at = policy.capture_files(|_, capture| capture.stamp_of("vendor/lib.js"));
-            assert!(policy.vouch_if_unchanged("vendor/lib.js", shown_at, None));
+            assert!(policy.vouch_if_unchanged("vendor/lib.js", shown_at, None, || true));
             assert!(
                 !policy.should_offer_vouch("vendor/lib.js", &[], true),
                 "a path the person vouched for was offered again"
@@ -30416,7 +30419,7 @@ five
                     None => policy.note_vouch_offered("vendor/lib.js"),
                     Some(mode) => policy.record_vouch_answered_by_mode("vendor/lib.js", mode),
                 }
-                assert!(policy.vouch_if_unchanged("vendor/lib.js", shown_at, answered_by));
+                assert!(policy.vouch_if_unchanged("vendor/lib.js", shown_at, answered_by, || true));
                 assert!(
                     policy.trust().is_trusted("vendor/lib.js"),
                     "{answered_by:?} wrote no rule"
@@ -30564,7 +30567,7 @@ five
                     .expect("the path is free");
                 effect.complete(Integrity::Untrusted);
                 (
-                    policy.vouch_if_unchanged("vendor/lib.js", shown_at, Some("bypass")),
+                    policy.vouch_if_unchanged("vendor/lib.js", shown_at, Some("bypass"), || false),
                     policy.trust().is_trusted("vendor/lib.js"),
                 )
             };
@@ -30610,7 +30613,7 @@ five
                     "a program starting moved the path's revision"
                 );
                 (
-                    policy.vouch_if_unchanged("vendor/lib.js", shown_at, None),
+                    policy.vouch_if_unchanged("vendor/lib.js", shown_at, None, || true),
                     policy.trust().is_trusted("vendor/lib.js"),
                 )
             };
@@ -30643,7 +30646,7 @@ five
                 let shown_at = policy.capture_files(|_, capture| capture.stamp_of("vendor/lib.js"));
                 policy.file_authority().note_program_started();
                 (
-                    policy.vouch_if_unchanged("vendor/lib.js", shown_at, Some("bypass")),
+                    policy.vouch_if_unchanged("vendor/lib.js", shown_at, Some("bypass"), || false),
                     policy.trust().is_trusted("vendor/lib.js"),
                 )
             };

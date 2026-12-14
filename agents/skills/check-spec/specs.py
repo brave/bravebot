@@ -14,6 +14,11 @@ README = SPEC_DIR / "README.md"
 CLAUSE_HEADING = re.compile(r"^###\s+([A-Z]+)-(\d+)\s*:\s*(.*)$")
 ANCHOR = re.compile(r'<a id="[^"]*"></a>')
 VERIFIED_BY = re.compile(r"verified-by:\s*([^`\n]+)")
+# A pin is the whole of a line, indented and optionally in backticks, or a mention anywhere in a
+# table row, since a table row is the one position where a pin sits beside other text. A mention
+# inside a sentence is neither: `docs/specs/README.md` states a pin is a line or a table cell.
+PIN_LINE = re.compile(r"^[ \t]*`?verified-by:")
+PIN_ROW = re.compile(r"^[ \t]*\|")
 TEST_FN = re.compile(r"^\s*fn\s+([A-Za-z0-9_]+)\s*\(")
 PROOF_FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?proof\s+fn\s+([A-Za-z0-9_]+)\s*[(<]")
 # The crates `make check-verus` runs Verus on, which contrib/check-verus.py names in `CRATES`.
@@ -264,9 +269,10 @@ def load_spec(path):
             spec.frame.append(raw)
             continue
         current.body.append(raw)
-        found = VERIFIED_BY.search(raw)
-        if found:
-            current.verified_by.append(found.group(1).strip().rstrip("`").strip())
+        if PIN_LINE.match(raw) or PIN_ROW.match(raw):
+            found = VERIFIED_BY.search(raw)
+            if found:
+                current.verified_by.append(found.group(1).strip().rstrip("`").strip())
     return spec
 
 

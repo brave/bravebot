@@ -101,6 +101,15 @@ pub mod tips;
 #[cfg(test)]
 mod generate;
 
+/// The phone's messages held to the states of the session presenter that name them.
+#[cfg(test)]
+mod phone;
+
+/// The phone's messages as Android string resources, written by a test so the app ships finished
+/// text and links no parser either.
+#[cfg(test)]
+mod android;
+
 /// The desktop window's messages as TypeScript, written by a test so the window ships finished
 /// text and links no parser either.
 #[cfg(test)]

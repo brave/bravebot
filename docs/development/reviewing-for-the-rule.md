@@ -445,7 +445,7 @@ built from them. It counts a withheld verdict and a request that was denied or f
 reads the text of neither.
 
 The quiet-run `silent` bit ([SCHEDULE-9](../specs/schedule.md#SCHEDULE-9),
-[CLI-12](../specs/cli.md#CLI-12)) is not one of the eleven either. Only when `Task::check_quiet_marker`
+[CLI-12](../specs/cli.md#CLI-12)) is not one of the twelve either. Only when `Task::check_quiet_marker`
 is enabled for a `--quiet` scheduled firing (`BRAVEBOT_SCHEDULE_ENTRY` beside
 `BRAVEBOT_SCHEDULE_QUIET=1`), `is_silent_answer` in `crates/agent/src/turn/result.rs` checks
 `answer.label().is_trusted()` while the policy is open and reads only a trusted `Outcome::answer`

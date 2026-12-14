@@ -357,6 +357,9 @@ dependencies = [
 [[package]]
 name = "bravebot-i18n"
 version = "0.26.0"
+dependencies = [
+ "bravebot-session-presenter",
+]
 
 [[package]]
 name = "bravebot-listener"
