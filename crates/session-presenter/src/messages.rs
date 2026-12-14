@@ -1100,7 +1100,8 @@ mod tests {
         );
     }
 
-    /// The states of a transcript row and a write, each said by the message of its own name.
+    /// Each state of a row is said by the message of its own name, so a rejected question
+    /// never reads "Approved" in its row.
     #[test]
     fn each_state_of_a_row_is_said_by_its_own_message() {
         let approvals = [
@@ -1220,7 +1221,8 @@ mod tests {
         );
     }
 
-    /// Each fixed word is said by the message of its own name.
+    /// Each fixed word is said by the message of its own name, so a swap of two labels, such as
+    /// the buttons that approve and reject, would show the wrong word on a decision card.
     #[test]
     fn each_label_is_said_by_its_own_message() {
         for (label, id) in LABEL_IDS {
