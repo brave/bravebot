@@ -70,7 +70,7 @@ On a narrow window the sessions list and Calls made are drawers. On a wide windo
 
 ## Words
 
-Each state a screen draws is said with a message of the catalogs every front end reads, the `phone-` messages, in the language of the phone. The presenter names the message by its id and gives the values for its holes, and the app looks it up in resources generated from the catalogs, so neither app holds a word of its own for a state ([LOCALE-9](../../specs/localization.md#LOCALE-9), [PRESENT-16](../../specs/session-presenter.md#PRESENT-16)). A word from the agent or from outside is never part of a message: it is a hole the app fills with the segments the presenter gives, so its marks are drawn.
+Each state a screen draws is said with a message of the catalogs every front end reads, the `phone-` messages, in the language of the phone. The presenter names the message by its id and gives the values for its holes, and the app looks it up in resources the build generates from the catalogs, so neither app holds a word of its own for a state ([LOCALE-9](../../specs/localization.md#LOCALE-9), [PRESENT-16](../../specs/session-presenter.md#PRESENT-16)). A word from the agent or from outside is never part of a message: it is a hole the app fills with the segments the presenter gives, so its marks are drawn.
 
 ## Rendering untrusted text
 

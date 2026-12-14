@@ -6,7 +6,7 @@ governs:
   - crates/i18n/build.rs
   - crates/i18n/src/*.rs
   - crates/i18n/locales/*.ftl
-  - apps/android/app/src/main/res/*/phone_messages.xml
+  - crates/i18n/src/bin/write_phone_resources.rs
   - crates/agent/tests/audience.rs
   - crates/ui-bridge/src/language.rs
 documented-by:
@@ -219,27 +219,28 @@ the file because it is the later act, as a saved model or effort level outranks 
 <a id="LOCALE-9"></a>
 ### LOCALE-9: the phone's words are written once, and the app carries those alone
 
-The messages whose ids start `phone-` are the words the phone apps draw for the states the session presenter gives. They are in the same catalogs as every other message, so the checks above hold them, and the Android app reads them from string resources written from the catalogs by a test, as the desktop window's are: one file per catalog, committed under the app's `res` directory, holding the `phone-` messages and no others, so a build of the app carries the phone's words and not the terminal's. A message the translation leaves out is the default's, which Android shows. A message that counts is the exception: Android forms a plural by the person's language and not by the words it finds, so a translation says every plural itself, as a plural, or the files are not written. A `one` form with no count in it is refused, since a language's `one` can cover more than the number one, as French's does for 0 and 1. Each argument is a numbered placeholder in the order the reference first reads it, which is the order the app passes them in, so a translation may reorder or leave one out; an argument a message counts on is typed as a number and any other as text; and the characters Android and XML read as syntax stay text. Android cannot say an exact number, a form the language never chooses, a run of spaces it would collapse, or a control character it would read as other whitespace, so a message that does is refused.
+The messages whose ids start `phone-` are the words the phone apps draw for the states the session presenter gives. They are in the same catalogs as every other message, so the checks above hold them, and the Android app reads them from string resources written from the catalogs by the app's build, which runs `write_phone_resources` into its build directory, so nothing generated is committed: one file per catalog, holding the `phone-` messages and no others, so a build of the app carries the phone's words and not the terminal's. A message the translation leaves out is the default's, which Android shows. A message that counts is the exception: Android forms a plural by the person's language and not by the words it finds, so a translation says every plural itself, as a plural, or the files are not written. A `one` form with no count in it is refused, since a language's `one` can cover more than the number one, as French's does for 0 and 1. Each argument is a numbered placeholder in the order the reference first reads it, which is the order the app passes them in, so a translation may reorder or leave one out; an argument a message counts on is typed as a number and any other as text; and the characters Android and XML read as syntax stay text. Android cannot say an exact number, a form the language never chooses, a run of spaces it would collapse, or a control character it would read as other whitespace, so a message that does is refused.
 
-**Why.** The words must be the same ones the other front ends show, and a state whose message was missing or misspelled in one language would show a blank or English on a phone. Writing the files from the catalogs, and holding them to the states that name them, makes either a failed test.
+**Why.** The words must be the same ones the other front ends show, and a state whose message was missing or misspelled in one language would show a blank or English on a phone. Writing the files from the catalogs on every build, the same files for the same catalogs, and holding them to the states that name them, makes either a failed test.
 
-`verified-by: bravebot_i18n::android::the_phone_s_messages_are_what_the_catalogs_say`
-`verified-by: bravebot_i18n::android::only_messages_named_for_the_phone_are_written`
-`verified-by: bravebot_i18n::android::a_translation_goes_to_the_directory_of_its_language`
-`verified-by: bravebot_i18n::android::a_message_a_translation_omits_is_left_to_the_default`
-`verified-by: bravebot_i18n::android::arguments_are_numbered_by_first_appearance_and_typed`
-`verified-by: bravebot_i18n::android::a_character_android_reads_as_syntax_stays_text`
-`verified-by: bravebot_i18n::android::a_plural_is_written_with_the_quantities_of_its_language`
-`verified-by: bravebot_i18n::android::an_exact_number_variant_is_refused`
-`verified-by: bravebot_i18n::android::a_translation_that_reorders_or_drops_an_argument_keeps_the_references_numbers`
-`verified-by: bravebot_i18n::android::a_plural_a_translation_says_plainly_is_refused`
-`verified-by: bravebot_i18n::android::a_one_form_must_read_the_count`
-`verified-by: bravebot_i18n::android::a_plural_starred_on_a_form_other_than_other_is_refused`
-`verified-by: bravebot_i18n::android::a_control_character_is_refused`
-`verified-by: bravebot_i18n::android::a_plural_a_translation_omits_is_refused`
-`verified-by: bravebot_i18n::android::a_form_the_language_never_chooses_is_refused`
-`verified-by: bravebot_i18n::android::spacing_android_would_change_is_refused`
-`verified-by: bravebot_i18n::android::a_plural_in_a_language_with_no_rule_is_refused`
+`verified-by: bravebot_i18n::android_tests::the_phone_s_messages_are_the_same_on_every_run`
+`verified-by: bravebot_i18n::android_tests::writing_replaces_what_an_earlier_run_left`
+`verified-by: bravebot_i18n::android_tests::only_messages_named_for_the_phone_are_written`
+`verified-by: bravebot_i18n::android_tests::a_translation_goes_to_the_directory_of_its_language`
+`verified-by: bravebot_i18n::android_tests::a_message_a_translation_omits_is_left_to_the_default`
+`verified-by: bravebot_i18n::android_tests::arguments_are_numbered_by_first_appearance_and_typed`
+`verified-by: bravebot_i18n::android_tests::a_character_android_reads_as_syntax_stays_text`
+`verified-by: bravebot_i18n::android_tests::a_plural_is_written_with_the_quantities_of_its_language`
+`verified-by: bravebot_i18n::android_tests::an_exact_number_variant_is_refused`
+`verified-by: bravebot_i18n::android_tests::a_translation_that_reorders_or_drops_an_argument_keeps_the_references_numbers`
+`verified-by: bravebot_i18n::android_tests::a_plural_a_translation_says_plainly_is_refused`
+`verified-by: bravebot_i18n::android_tests::a_one_form_must_read_the_count`
+`verified-by: bravebot_i18n::android_tests::a_plural_starred_on_a_form_other_than_other_is_refused`
+`verified-by: bravebot_i18n::android_tests::a_control_character_is_refused`
+`verified-by: bravebot_i18n::android_tests::a_plural_a_translation_omits_is_refused`
+`verified-by: bravebot_i18n::android_tests::a_form_the_language_never_chooses_is_refused`
+`verified-by: bravebot_i18n::android_tests::spacing_android_would_change_is_refused`
+`verified-by: bravebot_i18n::android_tests::a_plural_in_a_language_with_no_rule_is_refused`
 
 ## Known costs
 
