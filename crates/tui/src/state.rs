@@ -723,6 +723,12 @@ pub struct Session {
     /// The bot this session was started as, when it was. Absent for every other session, including
     /// a fork of a bot's conversation.
     bot: Option<String>,
+    /// A consolidation the last compaction owes, sent before a queued line (BOT-16).
+    consolidation_owed: bool,
+    /// A carry-over the migration owes, sent after the next turn that ends without a compaction.
+    carry_over_owed: bool,
+    /// The turn in flight is the consolidation, so its end sends nothing further.
+    consolidating: bool,
     /// The map the open session holds, so the memory view can ask the standing the run asks.
     /// Absent when no session is open.
     memory_map: Option<TrustStore>,
@@ -1616,6 +1622,9 @@ impl Session {
             bots: crate::bots_pane::State::default(),
             without_a_session: false,
             bot: None,
+            consolidation_owed: false,
+            carry_over_owed: false,
+            consolidating: false,
             memory_map: None,
             bot_open: None,
             return_to_the_list: false,

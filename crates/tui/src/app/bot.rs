@@ -290,6 +290,46 @@ pub(super) fn prompt_ordinal(
     u64::try_from(index).ok()
 }
 
+/// The archive length after this turn, recorded when it rose, and whether a consolidation is owed.
+///
+/// The length is the conversation's. A length that did not rise writes nothing. A session that is
+/// not a bot writes nothing and owes nothing.
+pub(super) fn note_archive(
+    session: &mut Session,
+    directory: &std::path::Path,
+    archived: usize,
+) -> bool {
+    let Some(slug) = session.bot_slug().map(str::to_string) else {
+        return false;
+    };
+    let Some(data) = data_folder() else {
+        return false;
+    };
+    let Some(row) = bots::list(&data)
+        .rows
+        .into_iter()
+        .find(|row| row.slug == slug)
+    else {
+        return false;
+    };
+    let length = u64::try_from(archived).unwrap_or(u64::MAX);
+    if length <= row.archived {
+        return false;
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the row stores the length as the number the file holds"
+    )]
+    let length = length as f64;
+    if let Err(refused) = bots::record_archived(&data, &slug, length) {
+        session.note(refused.to_string());
+        return false;
+    }
+    session.bots_mut().reread();
+    let _ = directory;
+    true
+}
+
 pub(super) fn record_finished_turn(
     session: &mut Session,
     id: &str,
@@ -334,6 +374,10 @@ pub(super) fn blocks_the_definition(workspace: &Workspace, home: Option<&Path>) 
         .any(|directory| directory.as_path() == home || holds(directory))
 }
 
+pub(super) fn data_folder_of() -> Option<PathBuf> {
+    data_folder()
+}
+
 fn data_folder() -> Option<PathBuf> {
     bots::data_folder(bots::System::current(), |name| std::env::var_os(name))
 }
@@ -349,6 +393,7 @@ mod tests {
         settle_model_for_the_turn,
     };
     use bravebot_agent::Workspace;
+    use std::path::PathBuf;
 
     #[test]
     fn a_folder_that_holds_the_home_blocks_the_definition_and_the_home_itself_does_not() {
@@ -427,6 +472,50 @@ mod tests {
         );
         assert_eq!(prompt_ordinal(&conversation, "carry on"), None);
         assert_eq!(prompt_ordinal(&conversation, "second"), Some(1));
+    }
+
+    #[test]
+    fn a_longer_archive_is_recorded_and_a_failed_consolidation_sends_nothing_more() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let home = bravebot_agent::home::directory().expect("a state directory");
+        let data = bravebot_agent::bots::data_folder(bravebot_agent::bots::System::current(), |name| {
+            std::env::var_os(name)
+        })
+        .expect("the data folder");
+        std::fs::create_dir_all(&home).expect("the state directory");
+        std::fs::create_dir_all(&data).expect("the data folder");
+        let row = serde_json::json!({
+            "slug": "keeper", "name": "Keeper", "purpose": "keeps notes", "avatar": "k",
+            "home": "/work", "definition": "keeper", "archived": 0, "retired": 0,
+            "created": 1, "updated": 1, "conversations": []
+        });
+        std::fs::write(
+            bravebot_agent::bots::bots_file(&home),
+            serde_json::json!({ "bots": [row] }).to_string(),
+        )
+        .expect("the bots file");
+        let mut session = crate::state::Session::new("none");
+        session.as_bot("keeper".to_string());
+        let work = PathBuf::from("/work");
+        assert!(super::note_archive(&mut session, &work, 4));
+        session.owe_consolidation();
+        assert_eq!(
+            bravebot_agent::bots::list(&data)
+                .rows
+                .iter()
+                .find(|row| row.slug == "keeper")
+                .map(|row| row.archived),
+            Some(4)
+        );
+        assert!(!super::note_archive(&mut session, &work, 4));
+        assert!(session.take_consolidation());
+        session.begin_consolidation();
+        assert!(session.end_consolidation());
+        assert!(!session.consolidating_now());
+        let next = crate::app::turns::next_after_a_turn(&mut session, |_| Ok(None)).expect("next");
+        assert!(next.is_none(), "a finished consolidation sent another");
     }
 
     #[test]

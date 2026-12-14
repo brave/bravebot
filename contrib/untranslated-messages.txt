@@ -52,6 +52,7 @@ fr:auth-status-gateway-key-file-unusable
 fr:backend-bedrock-key-refused
 fr:backend-no-gateway-key-file
 fr:bots-archive-question
+fr:bots-asked-to-update
 fr:bots-bg-refused
 fr:bots-choose-a-bot-first
 fr:bots-conversation-gone
