@@ -122919,8 +122919,10 @@ fn edit_respelled<C: bravebot_agent::Confirmer + Send>(
     let mut sink = RecordingSink::new();
     match trust {
         Some(trust) => {
-            turns::run_with_trust(&config, &egress, &workspace, task, confirmer, &mut sink, trust)
-                .expect("turn runs");
+            turns::run_with_trust(
+                &config, &egress, &workspace, task, confirmer, &mut sink, trust,
+            )
+            .expect("turn runs");
         }
         None => {
             turns::run(&config, &egress, &workspace, task, confirmer, &mut sink)
@@ -123048,7 +123050,11 @@ fn a_deny_rule_on_the_spelling_opened_refuses_the_edit() {
     let (told, _) = edit_respelled(
         &scratch,
         &arguments,
-        &Task::new("edit it").with_permissions(rules(&["Edit(./secret\u{202f}file.txt)"], &[], &[])),
+        &Task::new("edit it").with_permissions(rules(
+            &["Edit(./secret\u{202f}file.txt)"],
+            &[],
+            &[],
+        )),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
@@ -123145,8 +123151,10 @@ fn list_respelled<C: bravebot_agent::Confirmer + Send>(
     let mut sink = RecordingSink::new();
     match trust {
         Some(trust) => {
-            turns::run_with_trust(&config, &egress, &workspace, task, confirmer, &mut sink, trust)
-                .expect("turn runs");
+            turns::run_with_trust(
+                &config, &egress, &workspace, task, confirmer, &mut sink, trust,
+            )
+            .expect("turn runs");
         }
         None => {
             turns::run(&config, &egress, &workspace, task, confirmer, &mut sink)
@@ -123305,8 +123313,10 @@ fn search_respelled<C: bravebot_agent::Confirmer + Send>(
     let mut sink = RecordingSink::new();
     match trust {
         Some(trust) => {
-            turns::run_with_trust(&config, &egress, &workspace, task, confirmer, &mut sink, trust)
-                .expect("turn runs");
+            turns::run_with_trust(
+                &config, &egress, &workspace, task, confirmer, &mut sink, trust,
+            )
+            .expect("turn runs");
         }
         None => {
             turns::run(&config, &egress, &workspace, task, confirmer, &mut sink)
@@ -123429,7 +123439,11 @@ fn a_deny_rule_on_the_spelling_opened_refuses_the_search() {
     let (told, _) = search_respelled(
         &scratch,
         "secret dir",
-        &Task::new("search it").with_permissions(rules(&["Read(./secret\u{202f}dir/**)"], &[], &[])),
+        &Task::new("search it").with_permissions(rules(
+            &["Read(./secret\u{202f}dir/**)"],
+            &[],
+            &[],
+        )),
         Some(trusting_the_workspace()),
         &mut bravebot_agent::confirm::ApproveWrites,
     );
