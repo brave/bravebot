@@ -341,3 +341,14 @@ types the space it sees, and the file holds another.
 `verified-by: bravebot_agent::turn::a_deny_rule_on_the_spelling_opened_refuses_the_edit`
 `verified-by: bravebot_agent::turn::no_trust_store_refuses_the_edit_of_the_spelling_opened_as_closed_to_editing`
 `verified-by: bravebot_agent::turn::an_edit_refused_after_a_respelling_keeps_the_respelling_note`
+
+## Known costs
+
+- **Passage edits of trusted notebooks can report matches in saved outputs.** An edit without
+  `cell` matches against the notebook's JSON, including saved outputs. The ordinary passage-edit
+  rules apply: a missing passage is refused, an ambiguous match reports the occurrence count,
+  and a successful edit reports the number of replacements. When [EDIT-4](#EDIT-4) releases an
+  excerpt, it contains changed JSON lines and their surrounding lines, which can include saved
+  outputs. If the excerpt's label is untrusted, only the replacement count is returned.
+  [EDIT-2](#EDIT-2) still requires a trusted file. Use the
+  numbered cell edit in [EDIT-8](#EDIT-8) to change a cell's source.
