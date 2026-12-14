@@ -361,6 +361,7 @@ impl RememberedStep {
             // Not part of the key: the entry holds the arguments the person approved, whichever a
             // pattern produced.
             matched: _,
+            hardened: _,
             environment,
             // Not part of the key, and not storable: an entry has no field for a value worked out
             // at spawn. `matches` refuses any step that carries one, so an entry recorded from
@@ -407,6 +408,7 @@ impl RememberedStep {
             args,
             // An entry holds no record of which words a pattern produced, as [`Self::of`] says.
             matched: _,
+            hardened: _,
             environment,
             expansions,
             routes,
@@ -454,6 +456,7 @@ impl RememberedStep {
             started_as: self.started_as.clone(),
             args: Vec::new(),
             matched: Vec::new(),
+            hardened: false,
             environment: self.environment.clone(),
             expansions: Vec::new(),
             routes: self.routes.clone(),
@@ -1615,6 +1618,7 @@ pub mod scopes {
             started_as,
             args,
             matched: _,
+            hardened: _,
             environment,
             expansions,
             routes,
@@ -1765,6 +1769,7 @@ mod tests {
             started_as: PathBuf::from(format!("/usr/bin/{program}")),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
             matched: Vec::new(),
+            hardened: false,
             environment: Vec::new(),
             expansions: Vec::new(),
             routes: Vec::new(),
@@ -1838,6 +1843,7 @@ mod tests {
             started_as: PathBuf::from("/usr/bin/gmake"),
             args: vec!["check".to_string()],
             matched: Vec::new(),
+            hardened: false,
             environment: Vec::new(),
             expansions: Vec::new(),
             routes: Vec::new(),
@@ -1857,6 +1863,7 @@ mod tests {
             started_as: PathBuf::from("/tmp/make"),
             args: vec!["check".to_string()],
             matched: Vec::new(),
+            hardened: false,
             environment: Vec::new(),
             expansions: Vec::new(),
             routes: Vec::new(),

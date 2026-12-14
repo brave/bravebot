@@ -240,6 +240,7 @@ fn some_entry_is(listed: &[Command], step: &Step, directory: &PathBuf) -> bool {
         args: _,
         // The person vouched for the expanded arguments, whichever a pattern produced.
         matched: _,
+        hardened: _,
         environment: _,
         expansions: _,
         routes: _,

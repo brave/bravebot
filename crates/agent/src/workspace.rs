@@ -1367,29 +1367,7 @@ impl Workspace {
         // Exclusive: `before_capability` and `observe_path` emit trail lines inside this closure,
         // and a shared capture must emit nothing while it is held.
         policy.capture_files(|policy, _capture| {
-            policy.before_capability(Capability::FileRead)?;
-            policy.before_action("file_read", "path", Role::Routing, path)?;
-
-            // Safe to read: before_action just proved this is (T,pub).
-            let relative = path
-                .clone()
-                .into_trusted()
-                .map_err(|_| WorkspaceError::Invalid {
-                    path: "<untrusted>".into(),
-                    reason: "the path was not trusted",
-                })?;
-
-            // The reach is the caller's, from the shape of the gesture that produced the path, and
-            // never from anything the file holds.
-            let resolved = self.resolve_attachment(&relative, reach)?;
-            let others = self.other_trust_keys(&relative);
-            let measured = policy.measure_path_under_names(
-                &Capability::FileRead,
-                &self.trust_key(&relative),
-                &others.keys,
-                others.complete,
-            )?;
-            let label = policy.record_path(Capability::FileRead, measured);
+            let (relative, resolved, label) = self.gated_attachment_path(policy, path, reach)?;
 
             // Only a picture a gesture dropped is scaled (DROP-4), and only where the kernel
             // labelled the file trusted, which a drop's grant does (DROP-2). The same bytes read by
@@ -1402,6 +1380,106 @@ impl Workspace {
                 policy.record_reduced_picture(&relative, from, to);
             }
             Ok((Labelled::new(encoded.uri, label), encoded.bytes))
+        })
+    }
+
+    /// The gates every attachment read passes, in order: the capability, the routing label of the
+    /// path, where the path leads, and the label the trust map gives the file. Run inside a
+    /// [`Policy::capture_files`] closure, since it emits trail lines.
+    ///
+    /// The reach is the caller's, from the shape of the gesture that produced the path, and never
+    /// from anything the file holds.
+    fn gated_attachment_path<S: Sink>(
+        &self,
+        policy: &mut Policy<'_, S>,
+        path: &Labelled<String>,
+        reach: Reach,
+    ) -> Result<(String, PathBuf, Label), WorkspaceError> {
+        policy.before_capability(Capability::FileRead)?;
+        policy.before_action("file_read", "path", Role::Routing, path)?;
+
+        // Safe to read: before_action just proved this is (T,pub).
+        let relative = path
+            .clone()
+            .into_trusted()
+            .map_err(|_| WorkspaceError::Invalid {
+                path: "<untrusted>".into(),
+                reason: "the path was not trusted",
+            })?;
+
+        let resolved = self.resolve_attachment(&relative, reach)?;
+        let others = self.other_trust_keys(&relative);
+        let measured = policy.measure_path_under_names(
+            &Capability::FileRead,
+            &self.trust_key(&relative),
+            &others.keys,
+            others.complete,
+        )?;
+        let label = policy.record_path(Capability::FileRead, measured);
+        Ok((relative, resolved, label))
+    }
+
+    /// How many bytes a reference image for `image_generate` holds, for the checks made before the
+    /// person is asked (IMAGEGEN-12).
+    ///
+    /// Resolved as a confined read is, so a path outside the workspace, a directory and a file that
+    /// is not there are refused here, and a file over `limit` is refused without being read. Nothing
+    /// is opened for its bytes and no label is measured: the bytes are read, and labelled, by
+    /// [`Workspace::read_reference_image`] once the person has answered.
+    pub(crate) fn reference_image_len(
+        &self,
+        named: &str,
+        limit: usize,
+    ) -> Result<usize, WorkspaceError> {
+        let resolved = self.resolve_attachment(named, Reach::Confined)?;
+        let declared = std::fs::metadata(&resolved)
+            .map_err(|e| WorkspaceError::Io {
+                path: named.to_string(),
+                detail: io_detail(&e, named, &self.root),
+            })?
+            .len();
+        match usize::try_from(declared) {
+            Ok(len) if len <= limit => Ok(len),
+            _ => Err(WorkspaceError::TooLarge {
+                path: named.to_string(),
+                limit,
+            }),
+        }
+    }
+
+    /// The bytes of a reference image, under the label the trust map gives the file, for
+    /// `image_generate` to send to an image-editing endpoint (IMAGEGEN-12).
+    ///
+    /// Every gate [`Workspace::read_attachment`] passes, confinement included, and capped at
+    /// `limit`, checked on the declared length before the read and on what was read after it. The
+    /// bytes come back labelled, and a read of a workspace file is private, so they leave the
+    /// driver only through [`Policy::release_reference_image`].
+    pub(crate) fn read_reference_image<S: Sink>(
+        &self,
+        policy: &mut Policy<'_, S>,
+        path: &Labelled<String>,
+        limit: usize,
+    ) -> Result<Labelled<Vec<u8>>, WorkspaceError> {
+        policy.capture_files(|policy, _capture| {
+            let (relative, resolved, label) =
+                self.gated_attachment_path(policy, path, Reach::Confined)?;
+            let io = |e: std::io::Error| WorkspaceError::Io {
+                path: relative.clone(),
+                detail: io_detail(&e, &relative, &self.root),
+            };
+            let too_large = || WorkspaceError::TooLarge {
+                path: relative.clone(),
+                limit,
+            };
+            let declared = std::fs::metadata(&resolved).map_err(io)?.len();
+            if usize::try_from(declared).map_or(true, |declared| declared > limit) {
+                return Err(too_large());
+            }
+            let raw = std::fs::read(&resolved).map_err(io)?;
+            if raw.len() > limit {
+                return Err(too_large());
+            }
+            Ok(Labelled::new(raw, label))
         })
     }
 

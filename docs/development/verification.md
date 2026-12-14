@@ -33,6 +33,7 @@ says there is none. Contracts sit on the code that ships, so an edit that breaks
 | `Policy::declassify_into_workspace`, `Policy::declassify_written_into_workspace`, `Policy::declassify_checkout_into_workspace` | Each returns the value at public with the integrity it had, so a release never raises integrity |
 | `Policy::endorsed_for_reading` | `read_output`, `promote_vetted` and `promote_vetted_picture` hand a slot to the planner only where it is the kind the gate serves and a single-use endorsement for it was issued |
 | `Policy::promote_a_tool_list`, `Policy::promote_a_server_move` | Each passes exactly when a single-use endorsement for the server's alias was issued, and returns `(T,pub)` |
+| `Policy::release_reference_image` | The bytes of a reference image for `image_generate` are released exactly when a single-use endorsement for that tool, field and path was issued (IMAGEGEN-12). The trail line is `external_body` |
 | `ReleasePlan::contains`, `ReleasePlan::allows_into`, `Policy::precommitted`, `Policy::precommitted_into` | A slot is precommitted exactly where the plan the turn began with names it, and released to a place exactly where the plan names that slot with that destination byte for byte |
 | `Policy::record_note`, `Policy::promote_reference_for_read` | A note a person typed is kept at `(T,pub)`, and a reference promoted for a read comes back `(T,pub)` |
 | `Policy::adopt_edited_body` | It adopts a body a person edited exactly when the proposed body was `(T,pub)`, and records the saved body at `(T,pub)` |

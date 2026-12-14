@@ -115,6 +115,7 @@ fn the_sandbox_keeps_the_paths_the_file_tools_hold_back() {
         started_as: PathBuf::from("/bin/cat"),
         args: Vec::new(),
         matched: Vec::new(),
+        hardened: false,
         environment: Vec::new(),
         expansions: Vec::new(),
         routes: Vec::new(),

@@ -477,6 +477,10 @@ mutation: endorsed_for_reading hands a slot to the planner without an endorsemen
 file: crates/core/src/policy.rs
 replace: self.consume_grant(tool, "ref", slot.as_str()) => Ok(())
 
+mutation: release_reference_image releases a reference image without an endorsement
+file: crates/core/src/policy.rs
+replace: self.consume_grant(tool, field, path)?; => ();
+
 mutation: Labelled::trusted builds a value that is private
 file: crates/core/src/value.rs
 replace: confidentiality: crate::label::Confidentiality::Public, => confidentiality: crate::label::Confidentiality::Private,
