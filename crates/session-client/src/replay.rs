@@ -36,14 +36,14 @@ struct Script {
 }
 
 /// The transport side: it answers the client's requests from the recording.
-pub struct ScriptedTransport {
+pub struct ReplayTransport {
     script: Mutex<Script>,
 }
 
 /// The test's side: the client over the recording, and the unasked lines still to play.
 pub struct Player {
     pub client: Client,
-    transport: Arc<ScriptedTransport>,
+    transport: Arc<ReplayTransport>,
 }
 
 /// A recording that is not a list of steps of lines.
@@ -101,14 +101,14 @@ fn text(lines: &[Value]) -> Vec<u8> {
         .into_bytes()
 }
 
-impl ScriptedTransport {
+impl ReplayTransport {
     fn client(&self) -> Option<Client> {
         let script = self.script.lock().unwrap_or_else(PoisonError::into_inner);
         script.client.as_ref().and_then(WeakClient::upgrade)
     }
 }
 
-impl Transport for ScriptedTransport {
+impl Transport for ReplayTransport {
     /// A recording holds no connection to close.
     fn close(&self) {}
 
@@ -148,7 +148,7 @@ impl Transport for ScriptedTransport {
 impl Player {
     /// A client over `recording`, with `options` as a real connection would have.
     pub fn new(recording: &str, options: Options) -> Result<Self, BadRecording> {
-        let transport = Arc::new(ScriptedTransport {
+        let transport = Arc::new(ReplayTransport {
             script: Mutex::new(Script {
                 steps: steps(recording)?,
                 client: None,

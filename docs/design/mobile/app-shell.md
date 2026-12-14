@@ -70,7 +70,7 @@ On a narrow window the sessions list and Calls made are drawers. On a wide windo
 
 ## Words
 
-Each state a screen draws is said with a message of the catalogs every front end reads, the `phone-` messages, in the language of the phone. The presenter names the message by its id and gives the values for its holes, and the app looks it up in resources generated from the catalogs, so neither app holds a word of its own for a state ([LOCALE-9](../../specs/localization.md#LOCALE-9), [PRESENT-16](../../specs/session-presenter.md#PRESENT-16)). A word from the agent or from outside is never part of a message: it is a hole the app fills with the segments the presenter gives, so its marks are drawn.
+Each state a screen draws is said with a message of the catalogs every front end reads, the `phone-` messages, in the language of the phone. The presenter names the message by its id and gives the values for its holes, and the app looks it up in resources the build generates from the catalogs, so neither app holds a word of its own for a state ([LOCALE-9](../../specs/localization.md#LOCALE-9), [PRESENT-16](../../specs/session-presenter.md#PRESENT-16)). A word from the agent or from outside is never part of a message: it is a hole the app fills with the segments the presenter gives, so its marks are drawn.
 
 ## Rendering untrusted text
 
@@ -79,3 +79,5 @@ Escaping and the reading of approval payloads are the Rust core's ([work out eac
 ## Dependencies
 
 Each shell's dependencies are reviewed under [decision 9](decisions-and-tradeoffs.md#9-mobile-dependencies-and-builds) when it lands, and recorded in [app-dependencies.md](app-dependencies.md). The shells use the platform's own UI libraries, with no navigation library, UI kit or state framework beyond them.
+
+The Android app is a Gradle project in `apps/android` with a debug and a release build type. The debug build carries the replay transport and leaves its window open to screenshots and recordings, so a developer or an agent can see it run; the release build has neither, and its window is secure. Gradle builds the Rust client and writes the Kotlin bindings and the phone's string resources through `contrib/android-rust.py`, so none of them is committed, and `make check-android` builds, lints and tests both build types without a device.

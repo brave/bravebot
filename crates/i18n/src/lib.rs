@@ -105,10 +105,13 @@ mod generate;
 #[cfg(test)]
 mod phone;
 
-/// The phone's messages as Android string resources, written by a test so the app ships finished
-/// text and links no parser either.
+/// The phone's messages as Android string resources. The Android build writes them with
+/// `write_phone_resources`, so the app ships finished text and links no parser either.
 #[cfg(test)]
 mod android;
+
+#[cfg(test)]
+mod android_tests;
 
 /// The desktop window's messages as TypeScript, written by a test so the window ships finished
 /// text and links no parser either.

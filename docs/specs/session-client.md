@@ -11,7 +11,7 @@ governs:
   - crates/session-client/src/wire.rs
   - crates/session-client/src/reply.rs
   - crates/session-client/src/error.rs
-  - crates/session-client/src/scripted.rs
+  - crates/session-client/src/replay.rs
   - crates/session-client/src/pairing.rs
   - crates/session-client/src/link.rs
   - crates/session-client/src/link_tests.rs
@@ -39,12 +39,12 @@ Not here: the bindings the platforms call the client through, which [session-bin
 
 The client is given a transport, which writes one line, and the platform passes it the bytes it reads. It opens no connection, starts no task and keeps no timer. A request's deadline is run by a timer the platform gives it, and with none a request waits until its answer or the end of the connection. Each operation is a future that settles when its answer is read, and can be started and run on any thread. The client lets go of its state before it writes a line, calls a listener, a diagnostic hook or the close hook, sets or cancels a deadline, or wakes a task, so a transport may answer from inside its write and a listener may read the view or act on it. Lines are applied in the order they were read: a read that arrives while another call is applying lines, from another thread or from a transport answering inside a write, adds its lines after the ones before them and leaves them to that call. So a listener may start an operation but does not wait for its answer, which is read after the listener returns, and a panic that unwinds out of applying lines leaves the lines still queued to the next read. A listener or hook that panics, in a build that unwinds, is reported to the diagnostic hook, and the writes and wake-ups queued with it go ahead. An operation does its part of the work as each answer is read, so a caller that stops waiting leaves no session half joined and no new session open with no view.
 
-The connection's own work is the platform's to do from one thread at a time, the one that reads the connection: passing the bytes it reads, saying the transport ended, and running a deadline the timer set. A platform does this from the loop that reads its socket, a single coroutine dispatcher on Android or a serial dispatch queue on iOS. One exception is part of the contract: a transport may read the answer to a line inside its write and pass it to the client then, from whichever thread wrote the line, and that read is applied after the lines read before it, as the paragraph above says. The bytes it passes are the next bytes of the stream, after every byte passed before them, since the client splits lines from one stream. The scripted transport answers this way. Beyond that, the client holds to the rules above when two of these arrive from different threads, but a platform does not rely on it. Starting an operation, reading the view, subscribing and unsubscribing, and polling an operation's future may be done from any thread, beside the connection's. A session's listeners are told its view again when a reply settles, since what the client holds as being answered then changes.
+The connection's own work is the platform's to do from one thread at a time, the one that reads the connection: passing the bytes it reads, saying the transport ended, and running a deadline the timer set. A platform does this from the loop that reads its socket, a single coroutine dispatcher on Android or a serial dispatch queue on iOS. One exception is part of the contract: a transport may read the answer to a line inside its write and pass it to the client then, from whichever thread wrote the line, and that read is applied after the lines read before it, as the paragraph above says. The bytes it passes are the next bytes of the stream, after every byte passed before them, since the client splits lines from one stream. The replay transport answers this way. Beyond that, the client holds to the rules above when two of these arrive from different threads, but a platform does not rely on it. Starting an operation, reading the view, subscribing and unsubscribing, and polling an operation's future may be done from any thread, beside the connection's. A session's listeners are told its view again when a reply settles, since what the client holds as being answered then changes.
 
 `verified-by: bravebot_session_client::tests::a_missed_update_is_recovered_and_the_updates_after_it_leave_what_a_later_snapshot_holds`
 `verified-by: bravebot_session_client::tests::a_listener_may_read_the_view_while_it_is_told_of_a_change`
 `verified-by: bravebot_session_bindings::tests::an_action_given_up_before_it_returns_leaves_its_control_working`
-`verified-by: bravebot_session_client::scripted::lines_answered_inside_a_write_are_applied_after_the_lines_read_before_them`
+`verified-by: bravebot_session_client::replay::lines_answered_inside_a_write_are_applied_after_the_lines_read_before_them`
 `verified-by: bravebot_session_client::tests::a_read_from_another_thread_while_lines_are_applied_is_applied_after_them`
 `verified-by: bravebot_session_client::tests::a_panic_while_lines_are_applied_leaves_later_reads_applied`
 `verified-by: bravebot_session_client::tests::a_view_replaced_before_a_listener_is_told_of_it_is_not_told`
@@ -131,7 +131,7 @@ When the runtime offers a snapshot on request, an update whose sequence is not t
 `instance()` asks the host for `instance.info` and returns its instance, each session it holds with its state, whether it is working and whether this connection is attached, and the answers this connection may give. A listing in another shape is a protocol error. `attach(session)` sends `session.attach` with only the handle, and refuses a session the client already holds as a bad request without sending. The session is registered before the request, because the host writes the snapshot before its answer, and the view starts from that snapshot: its sequence, turn, target, status, question, rows and omitted count. A snapshot starts a view only while a join is unanswered. An answer before the snapshot is a protocol error, and it and a refusal leave nothing registered, so a later join is sent. A startup question the host sends after the snapshot is offered and answered only when a caller asks. A view that arrives `detached` without a close of this client's own, or a join whose snapshot is already detached, ends, and the session is dropped so it can be joined again. `sessions()` lists the sessions the client holds with a view, so one a caller stopped waiting for is still reached, and a close sent from a handle of an earlier join drops nothing a later join of the same id holds.
 
 `verified-by: bravebot_session_client::scenarios::the_shared_scenarios_pass_under_every_chunking`
-`verified-by: bravebot_session_client::scripted::a_recording_played_through_the_client_shows_its_session_and_takes_an_answer`
+`verified-by: bravebot_session_client::replay::a_recording_played_through_the_client_shows_its_session_and_takes_an_answer`
 `verified-by: bravebot_session_client::tests::a_session_whose_caller_stopped_waiting_and_that_opened_is_among_the_clients_sessions`
 `verified-by: bravebot_ui_bridge::session_client::a_phone_that_connects_again_joins_from_the_snapshot_and_settles_a_send_cut_off`
 
@@ -153,12 +153,12 @@ A decision or an answer names the request of the question the view shows, of a k
 <a id="CLIENT-10"></a>
 ### CLIENT-10: a recorded session plays only in a test build
 
-The scripted transport plays a recording through the real client: it answers each request from the recording's next step for that method and plays the unasked lines when the test says, and refuses a request the recording has no answer for. It and its recordings, which hold synthetic data only, are built for the crate's tests and for a build that asks for the `scripted` feature, and the crate refuses to compile with that feature in a build without debug assertions, which the release profile is, so a release build has no way to show a session that no pinned host sent.
+The replay transport plays a recording through the real client: it answers each request from the recording's next step for that method and plays the unasked lines when the test says, and refuses a request the recording has no answer for. It and its recordings, which hold synthetic data only, are built for the crate's tests and for a build that asks for the `replay` feature, and the crate refuses to compile with that feature in a build without debug assertions, which the release profile is, so a release build has no way to show a session that no pinned host sent.
 
-`verified-by: bravebot_session_client::scripted::a_recording_played_through_the_client_shows_its_session_and_takes_an_answer`
-`verified-by: bravebot_session_client::scripted::a_request_the_recording_does_not_answer_before_its_next_batch_is_refused`
-`verified-by: bravebot_session_client::scripted::a_recording_that_is_not_a_list_of_steps_is_refused`
-`verified-by: by-construction (crates/session-client/src/lib.rs compiles the scripted module only for tests or the scripted feature, and stops the build with compile_error! when that feature is asked for without debug assertions)`
+`verified-by: bravebot_session_client::replay::a_recording_played_through_the_client_shows_its_session_and_takes_an_answer`
+`verified-by: bravebot_session_client::replay::a_request_the_recording_does_not_answer_before_its_next_batch_is_refused`
+`verified-by: bravebot_session_client::replay::a_recording_that_is_not_a_list_of_steps_is_refused`
+`verified-by: by-construction (crates/session-client/src/lib.rs compiles the replay module only for tests or the replay feature, and stops the build with compile_error! when that feature is asked for without debug assertions)`
 
 <a id="CLIENT-11"></a>
 ### CLIENT-11: the host's key is checked against the pin with the host's own hash

@@ -11,9 +11,9 @@ repository.workspace = true
 workspace = true
 
 [features]
-# The scripted transport, which plays a recorded session with no host. A test build of an app turns
+# The replay transport, which plays a recorded session with no host. A test build of an app turns
 # it on; a release build cannot, because the crate refuses to compile with it outside a debug build.
-scripted = []
+replay = []
 
 [dependencies]
 # The host's own functions for the key hash, the certificate's encoding, the invitation, the

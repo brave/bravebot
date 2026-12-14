@@ -33,6 +33,16 @@ mod presenter;
 pub use drawer::*;
 pub use presenter::*;
 
+/// The recorded session the replay transport plays, as the JSON the recording holds, a name and a list of steps.
+/// Only a build with the `replay` feature, which the client refuses to compile outside a debug
+/// build, has it, so a release library holds no recording and has no way to show a session no
+/// host sent.
+#[cfg(feature = "replay")]
+#[uniffi::export]
+pub fn replay_recording() -> String {
+    core::replay::ONE_TURN.to_owned()
+}
+
 /// The platform's connection. `write_line` throws when the line was not written.
 /// `close_connection` asks the connection to close and returns at once: it may be called from the
 /// thread that reads, from inside `receive` or `transport_closed`, and for a connection that has

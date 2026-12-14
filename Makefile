@@ -85,6 +85,9 @@ help:
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
 	@echo "  make check-sdk             Build and test the TypeScript SDK against a real bravebot"
 	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
+	@echo "  make check-android         Build the Android app (Kotlin, lint, JVM tests, both build types) and check the release APK holds no recorded session; needs the Android SDK, JDK 21 and NDK 27.1, and no device"
+	@echo "  make check-android-deps    Check the libraries the Android app ships against advisories and the licence list"
+	@echo "  make check-android-device  Install the debug and the release build on the one attached device or emulator, or SERIAL=..., and check the debug window can be screenshotted and the release one cannot"
 	@echo "  make check-all             All local checks, including Linux, UI and the security scan"
 	@echo "  make locales               What each translation has, and what it is missing"
 	@echo "  make check-linux           The same checks on Linux, current stable toolchain"
@@ -943,6 +946,38 @@ check-mobile:
 	cargo run --quiet --manifest-path uniffi-bindgen/Cargo.toml --locked -- --help > /dev/null
 	python3 contrib/check-bindings.py --selftest
 	python3 contrib/check-bindings.py
+
+# The Android app (apps/android), built by Gradle, which runs contrib/android-rust.py for the
+# Rust half. `check-android` needs the Android SDK (ANDROID_HOME), JDK 21 and NDK 27.1, and no
+# device. It builds both build types: the debug one carries the replay transport and the release
+# one cannot, which contrib/check-android-apk.py reads from the two APKs.
+ANDROID_BUILD = apps/android/app/build/outputs/apk
+.PHONY: check-android
+check-android:
+	python3 contrib/android-rust.py --selftest
+	python3 contrib/check-android-apk.py --selftest
+	python3 contrib/check-android-deps.py --selftest
+	python3 contrib/check-android-device.py --selftest
+	rustup target add aarch64-linux-android x86_64-linux-android
+	cargo test --locked -q -p bravebot-session-bindings --features replay -- --list | grep -qx 'tests::the_replay_build_carries_the_recorded_session: test'
+	cargo test --locked -q -p bravebot-session-bindings --features replay -- --exact tests::the_replay_build_carries_the_recorded_session
+	cd apps/android && ./gradlew --no-daemon --console=plain --dependency-verification=strict :app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease
+	python3 contrib/check-android-apk.py --debug $(ANDROID_BUILD)/debug/app-debug.apk --release $(ANDROID_BUILD)/release/app-release.apk
+
+# The libraries the release app ships: advisories (OSV-Scanner, a pinned release) and the list of
+# licences in apps/android/licences.txt. Needs network, for the advisories.
+.PHONY: check-android-deps
+check-android-deps:
+	python3 contrib/check-android-deps.py --selftest
+	python3 contrib/check-android-deps.py
+
+# Installs the debug build on one device or emulator, which changes it, and so is not part of
+# check-android or check-all. Run `make check-android` first, which builds the APK.
+.PHONY: check-android-device
+check-android-device:
+	python3 contrib/check-android-device.py --selftest
+	python3 contrib/check-android-device.py --build debug $(if $(SERIAL),--serial $(SERIAL))
+	python3 contrib/check-android-device.py --build release $(if $(SERIAL),--serial $(SERIAL))
 
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
 # steps below.
