@@ -95,7 +95,8 @@ constructors of `Resolved` (`own_executable`, `written_in_source`, `named_by_per
 starts a program shows who chose it, what it inherits, where the names it starts are looked up and
 whether its code-selecting variables are checked.
 `#[allow(clippy::disallowed_methods, reason = "...")]` is for the few files that cannot call `start`:
-`start` itself, `CreateProcessW` and a build script. `make check-security` fails a mark with no
+`start` itself, `CreateProcessW`, a build script, and the Windows setup program and launcher in
+`crates/windows-setup`, which do not depend on the sandbox. `make check-security` fails a mark with no
 reason, a mark that covers more than one start, and a mark in a production file, or a second one in
 a file, that `START_MARKS_ALLOWED` in `agents/skills/security-audit/security-audit.py` does not
 list.

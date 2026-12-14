@@ -4763,8 +4763,8 @@ stages, and the programs of a workflow run again without the sandbox as the cont
 `cat` and `touch` among them. Each is resolved to an absolute path before it is started, from the
 absolute entries of `PATH` that lie outside every directory a confined stage may write.
 
-`clippy.toml` refuses every call the tree starts a program with, `std::process::Command::new` and
-`CreateProcessW`, whatever names the program: a string literal, a variable, an alias, or a helper
+`clippy.toml` refuses every call the tree starts a program with, `std::process::Command::new`,
+`CreateProcessW` and `ShellExecuteExW`, whatever names the program: a string literal, a variable, an alias, or a helper
 that passes it on. A program is started with `bravebot_sandbox::programs::start(program, inherits,
 path, selectors)`. `program` is a `Resolved` and not a path or a string. Only the lookup (`Resolved::find`,
 `Resolved::find_on`) and a named constructor build one, and each constructor says who chose the
@@ -4781,9 +4781,11 @@ or a service returned.
 `start` applies all of them, so a new spawn picks a constructor, what the program inherits, which
 `PATH` it is given and whether its code-selecting variables are checked in the diff, and does not
 compile until it has. `start` holds the one `Command::new` the tree
-has outside a build script and a test. `make check-security` fails a
-`#[allow(clippy::disallowed_methods, reason = "...")]` mark in a production file other than the three
-it lists (`start`, the one `CreateProcessW` and a build script) or a second mark in one of those, a
+has outside a build script, the Windows installer and a test. `make check-security` fails a
+`#[allow(clippy::disallowed_methods, reason = "...")]` mark in a production file other than the ones
+it lists (`start`, the one `CreateProcessW`, a build script, and the Windows setup program and
+launcher, which start only what they installed and the setup program itself) or a second mark in
+one of those, a
 mark whose reason is empty, a mark that covers more than one start, and a second clippy
 configuration that hides the refusal from a crate. Tests are allowed at the root of their crate or
 file. A new spawn that looks a name up through

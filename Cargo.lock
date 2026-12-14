@@ -651,6 +651,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bravebot-windows-setup"
+version = "0.26.0"
+dependencies = [
+ "flate2",
+ "sha2",
+ "tempfile",
+ "windows",
+]
+
+[[package]]
 name = "bstr"
 version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
