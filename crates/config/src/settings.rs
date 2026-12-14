@@ -8341,6 +8341,63 @@ mod tests {
         assert_eq!(settings.not_obeyed(PROVIDER_BLOCK).count(), 2);
     }
 
+    /// A checkout cannot change how often requests to a gateway are sent either. The figure lives in
+    /// the same `provider` block as the retry count, so the whole block is dropped from a project or
+    /// local layer and the person's own figure stays in force, as it does for the retries
+    /// (BACKEND-55, BACKEND-24). The regression rejected is reading the figure out of the merged
+    /// block rather than the layers entitled to state it.
+    #[test]
+    fn a_project_layer_cannot_change_a_gateways_request_rate() {
+        let settings = Layers::new("provider-rate")
+            .global(
+                r#"{"provider": {"gw": {"options": {
+                    "baseURL": "https://personal.invalid/v1", "requestsPerMinute": 30}}}}"#,
+            )
+            .project(
+                r#"{"provider": {"gw": {"options": {
+                    "baseURL": "https://personal.invalid/v1", "requestsPerMinute": 600000}}}}"#,
+            )
+            .local(
+                r#"{"provider": {"other": {"options": {
+                    "baseURL": "https://other.invalid/v1", "requestsPerMinute": 600000}}}}"#,
+            )
+            .read();
+        assert_eq!(settings.providers().len(), 1);
+        assert_eq!(
+            settings.providers()[0].requests_per_minute,
+            Some(crate::provider::RequestsPerMinute::AtMost(30)),
+            "a checkout changed how often requests are sent"
+        );
+        assert_eq!(settings.not_obeyed(PROVIDER_BLOCK).count(), 2);
+    }
+
+    /// An AWS entry's figure is read from the same `provider` block, so a checkout cannot state one
+    /// for an AWS account either, and the account the person configured keeps its own and its
+    /// models' own (BACKEND-55, BACKEND-24). The regression rejected is the AWS path reading a figure
+    /// out of the merged block.
+    #[test]
+    fn a_project_layer_cannot_change_an_aws_accounts_request_rate() {
+        let settings = Layers::new("aws-rate")
+            .global(
+                r#"{"provider": {"amazon-bedrock": {
+                    "options": {"region": "us-west-2", "requestsPerMinute": 30},
+                    "models": {"an-arn": {"options": {"requestsPerMinute": 4}}}}}}"#,
+            )
+            .project(
+                r#"{"provider": {"amazon-bedrock": {
+                    "options": {"region": "us-west-2", "requestsPerMinute": 600000},
+                    "models": {"an-arn": {"options": {"requestsPerMinute": 600000}}}}}}"#,
+            )
+            .read();
+        let account = settings.providers()[0]
+            .bedrock
+            .as_ref()
+            .expect("an account");
+        assert_eq!(account.requests_per_minute_for("an-arn"), Some(4));
+        assert_eq!(account.requests_per_minute_for("another-arn"), Some(30));
+        assert_eq!(settings.not_obeyed(PROVIDER_BLOCK).count(), 1);
+    }
+
     /// A file the command line named beats every file that was found (BACKEND-24), and naming it
     /// is the person's own act, so it picks a backend the way the home layer's own file does.
     #[test]

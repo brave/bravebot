@@ -617,9 +617,9 @@ a window the roster reports. A value that is not a whole number above zero state
 ### BACKEND-15: what a gateway block adds to a request reaches the body as written, except the keys listed here
 
 A configured model may carry a block of options that reaches the request body as written. Nothing
-here parses it, knows what any of its fields mean, or validates them, and it cannot replace what the
-turn itself put in the request. The program reads only the key names this clause lists and, for
-`plugins`, the `id` of each entry.
+here parses or validates the pass-through fields, and they cannot replace what the turn itself put
+in the request. The program reads only the key names this clause lists, the `id` of each `plugins`
+entry, and the local `requestsPerMinute` setting ([BACKEND-55](#BACKEND-55)).
 
 It also cannot supply the fields that say which tools a request offers, whether or not the turn set
 them. A request built with no tools (a processor, a check, a classifier, a compaction summary, an
@@ -629,6 +629,7 @@ and skips those keys in `options` and in a chosen variant ([BACKEND-66](#BACKEND
 
 | Protocol | Keys no option supplies |
 |---|---|
+| All gateway protocols | `requestsPerMinute` (a local setting, not a tool key) |
 | Chat-completions | `tools`, `tool_choice`, `functions`, `function_call`, `parallel_tool_calls`, `web_search_options`, and the entries of `plugins` that name the web plugin |
 | Anthropic Messages | `tools`, `tool_choice`, `mcp_servers` |
 | Google generateContent | `tools`, `toolConfig`, `tool_config` |
@@ -651,8 +652,10 @@ client still holds back `tools` and `tool_choice` as fields of the request's own
 reaches the body.
 
 A key outside the list reaches the body as written, and a key in it is dropped without a note.
-`Model::request_options` in the config crate returns what the person wrote and reserves nothing,
-since only a client knows the names its wire uses. The Anthropic, Google and Ollama clients hold
+`Model::request_options` in the config crate removes `requestsPerMinute` from both model options and
+the chosen variant. A model's own option can set a cap; a variant cannot set or change it.
+The config crate reserves no other key, since only a client knows the names its wire uses.
+The Anthropic, Google and Ollama clients hold
 back the tool keys in the table. The Responses client holds back the fields
 [BACKEND-61](#BACKEND-61) lists as the request's own, which are `tools` and `tool_choice` among
 others. Bedrock merges no options and has no such list.
@@ -693,6 +696,7 @@ never reached it.
 `verified-by: bravebot_agent::manifest::the_planning_requests_through_a_gateway_carry_no_tool_list_the_models_options_state`
 `verified-by: bravebot_aichat::lib::a_model_with_no_options_adds_nothing_to_the_body`
 `verified-by: bravebot_config::provider::model_options_are_carried_without_being_interpreted`
+`verified-by: bravebot_config::provider::the_request_body_carries_no_figure_for_how_often_a_request_may_be_sent`
 
 <a id="BACKEND-66"></a>
 ### BACKEND-66: a model's variants are named option sets a person picks, merged as its options are
@@ -4699,7 +4703,9 @@ or `6m0s`). A reset header names when the whole window is replenished, which can
 than when one request would be accepted, so waiting for it would hold a turn longer than the
 service asked, and both services name `Retry-After` as the header to follow. xAI's rate limit page
 names no wait header and recommends exponential backoff. No other header is read, and no figure from
-the body of a reply is read either.
+the body of a reply is read either. The configured request cap in [BACKEND-55](#BACKEND-55) adds
+an admission check after any retry pause. It does not change which failures are retried, the
+reactive schedule, or the cutoff for a wait the service asked for.
 
 The wait is never shorter than that doubling, so `Retry-After: 0` sends the next request after the
 pause it would have had. A wait of more than two minutes is not taken: the request is not sent
@@ -4817,6 +4823,39 @@ first failure, plus the time the last attempt takes. A gap longer than ten minut
 than the bound on a reply of unstated length, so it could never be the bound that ended one. The
 figures are read as numbers and set a count and timers, so a service has no say in any of them.
 
+**How often a request may be sent.** `requestsPerMinute` may be set in a `provider` entry's
+`options` or in a model's own `options`, in the same settings layers as the three figures above.
+A positive whole number sets a cap, `0` means unlimited, and a negative or non-integer value
+is treated as absent. A model's own figure replaces the entry's for that model and can be higher.
+A model without its own figure inherits the entry's. For a gateway quota ID with several configured
+aliases, use the lowest positive effective cap after inheritance. An unlimited alias does not remove
+another alias's cap. If no configured model matches the quota ID, use the entry's figure. Without a
+positive effective cap, the request proceeds without a reservation.
+An AWS `provider` entry also supports the option: Bedrock looks up the model figure under the ID it
+sends and falls back to the account's figure only if the model has none. The Bedrock tier variables
+do not set this cap. `requestsPerMinute` does not reach a request body ([BACKEND-15](#BACKEND-15)).
+
+The limiter keys each reservation by the resolved provider and the canonical model quota ID. For
+`generateContent`, the quota ID uses the explicit `publisher/model` spelling of the request path:
+`m` and `google/m` share `google/m`, and `other/m` stays distinct. The route's sent spelling and
+configured key do not change. Other gateway protocols and Bedrock use the sent model ID as the
+quota ID. The limiter uses only trusted settings, the resolved route, and its own clock and
+reservation history. It reads no service headers or reply text and takes no limiter setting or key
+from model output. The cap controls only admission to the reply request path. Every logical attempt
+for a streamed or whole reply, including retries, capability concessions and repairs that resend a
+request, first reserves one slot atomically.
+Turns and delegates in one process share that budget; each reservation expires 60 seconds after it
+was made. Model listings, image and embedding requests, credential requests and individual transport
+redirects are outside this count.
+
+When the budget is full, the request waits for capacity and checks again before sending. Stopping
+while it waits ends the call without counting an additional request. A retry allowed only by the
+connection retry window still has to obtain capacity before that window ends; otherwise the preceding
+failure is returned. Failure reporting uses the fixed categories and measured request counts of
+[BACKEND-37](#BACKEND-37), with no header text or response text from the limiter. Separate processes
+do not share reservations, and the service can enforce a lower quota, so a 429 can still occur and
+[BACKEND-54](#BACKEND-54) still applies.
+
 `verified-by: bravebot_config::provider::a_block_states_how_often_a_request_is_sent_again_and_how_long_a_quiet_reply_is_waited_on`
 `verified-by: bravebot_config::provider::zero_retries_is_a_statement_and_zero_milliseconds_is_not`
 `verified-by: bravebot_config::provider::a_figure_above_the_cap_is_the_cap`
@@ -4852,6 +4891,26 @@ figures are read as numbers and set a count and timers, so a service has no say 
 `verified-by: bravebot_bedrock::lib::a_larger_retry_count_does_not_make_a_refusal_worth_asking_again`
 `verified-by: bravebot_bedrock::lib::an_account_stating_an_idle_gap_waits_that_long_for_a_reply_gone_quiet`
 `verified-by: bravebot_bedrock::lib::an_account_stating_a_shorter_idle_gap_gives_up_on_a_quiet_reply_sooner`
+`verified-by: bravebot_config::provider::a_block_states_how_often_a_request_may_be_sent`
+`verified-by: bravebot_config::provider::a_model_stating_zero_is_not_held_to_its_entrys_figure`
+`verified-by: bravebot_config::provider::a_gateway_stating_no_figure_holds_no_request_back`
+`verified-by: bravebot_config::provider::a_figure_for_a_request_rate_that_is_not_a_whole_number_states_nothing`
+`verified-by: bravebot_config::provider::the_request_body_carries_no_figure_for_how_often_a_request_may_be_sent`
+`verified-by: bravebot_config::settings::a_project_layer_cannot_change_a_gateways_request_rate`
+`verified-by: bravebot_config::settings::a_project_layer_cannot_change_an_aws_accounts_request_rate`
+`verified-by: bravebot_config::lib::a_route_carries_the_figure_for_the_id_it_sends`
+`verified-by: bravebot_config::lib::google_default_publisher_spellings_share_a_quota_without_changing_the_route`
+`verified-by: bravebot_config::lib::an_id_reached_by_no_entry_is_answered_by_the_entrys_figure`
+`verified-by: bravebot_config::lib::an_aws_block_carries_the_figure_to_the_account_it_names`
+`verified-by: bravebot_agent::backend::request_rate_gateway_uses_the_resolved_provider_and_wire_model`
+`verified-by: bravebot_agent::backend::request_rate_bedrock_uses_the_selected_accounts_identity`
+`verified-by: bravebot_aichat::request_rate::capacity_is_shared_by_the_provider_and_wire_model_pair`
+`verified-by: bravebot_aichat::request_rate::each_reservation_expires_exactly_sixty_seconds_after_admission`
+`verified-by: bravebot_aichat::request_rate::concurrent_contenders_cannot_oversubscribe_the_window`
+`verified-by: bravebot_aichat::call::a_retry_a_concession_and_a_repair_each_reserve_capacity`
+`verified-by: bravebot_aichat::call::a_stop_during_exhausted_capacity_does_not_start_the_retry`
+`verified-by: bravebot_aichat::call::a_window_only_retry_that_cannot_get_capacity_in_time_returns_its_error`
+`verified-by: bravebot_agent::turn::a_parent_and_its_parallel_delegates_share_one_model_request_budget`
 
 <a id="BACKEND-56"></a>
 ### BACKEND-56: a turn that begins in plan mode runs on the model a person named for planning

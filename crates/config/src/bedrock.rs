@@ -9,7 +9,7 @@
 //! them rather than read once at startup.
 
 use crate::env_var;
-use crate::provider::Patience;
+use crate::provider::{Patience, RequestsPerMinute};
 
 /// Which tier a model name is for.
 ///
@@ -183,6 +183,20 @@ pub struct Bedrock {
     /// an account reached through the tier variables, what `BRAVEBOT_BEDROCK_MAX_RETRIES` and
     /// `BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS` stated ([BACKEND-33](../../../docs/specs/backends.md#BACKEND-33)).
     patience: Patience,
+    /// How often a request to this account may be sent, where its `provider` block states a figure.
+    ///
+    /// The account's own figure, which applies to every model it reaches that states none of its
+    /// own. `None` for an account the tier variables configure, which have no setting for it, and
+    /// for a block that states none, both of which hold no request back. Read through
+    /// [`Bedrock::requests_per_minute_for`], the one place a model's own figure is resolved against
+    /// it ([BACKEND-55](../../../docs/specs/backends.md#BACKEND-55)).
+    requests_per_minute: Option<RequestsPerMinute>,
+    /// What one of this account's models states for itself, keyed by the id a request names.
+    ///
+    /// Kept here rather than on [`Entry`] because a `provider` block's entries are also built by
+    /// callers outside this crate, and a figure about how often to send is read by nobody there.
+    /// The same `options` a request carries states it, on the same footing as the account's own.
+    per_model_rates: Vec<(String, RequestsPerMinute)>,
     /// Whether a `provider` block named this account, as against the tier variables.
     ///
     /// A block states `maxRetries` and the tier variables state `BRAVEBOT_BEDROCK_MAX_RETRIES`, so
@@ -316,6 +330,10 @@ impl Bedrock {
                 lookup(env_var::BEDROCK_MAX_RETRIES).as_deref(),
                 lookup(env_var::BEDROCK_IDLE_TIMEOUT_MS).as_deref(),
             ),
+            // An account reached through variables has no `provider` block, and no variable states
+            // how often a request may be sent, so there is no figure for it to carry.
+            requests_per_minute: None,
+            per_model_rates: Vec::new(),
             named_by_block: false,
         })
     }
@@ -367,6 +385,8 @@ impl Bedrock {
             output_budget: None,
             cache_ttl: None,
             patience: Patience::default(),
+            requests_per_minute: None,
+            per_model_rates: Vec::new(),
             named_by_block: true,
         })
     }
@@ -405,6 +425,46 @@ impl Bedrock {
     /// where its block stated either.
     pub fn patience(&self) -> Patience {
         self.patience
+    }
+
+    /// The same account with the figures its `provider` block stated for how often a request may be
+    /// sent: about the account itself, and about one of its models each.
+    pub fn with_requests_per_minute(
+        mut self,
+        account: Option<RequestsPerMinute>,
+        per_model: Vec<(String, RequestsPerMinute)>,
+    ) -> Self {
+        self.requests_per_minute = account;
+        self.per_model_rates = per_model;
+        self
+    }
+
+    /// How often a request naming `model` may be sent, where the block stated a figure.
+    ///
+    /// The model's own statement, else this account's, else nothing. A model that stated zero said
+    /// it is not held to the account's figure, so it answers `None` rather than the account's
+    /// number, and the account's figure stays in force for its other models.
+    ///
+    /// `model` is the id a request names, which for an entry of a `provider` block is the key it was
+    /// listed under and for a tier is the id the tier named. A model this account does not offer
+    /// still gets the account's figure rather than nothing, on the footing
+    /// [`Bedrock::output_limit`] states: the request would fail on the name first.
+    pub fn requests_per_minute_for(&self, model: &str) -> Option<u64> {
+        let entry = self
+            .requests_per_minute
+            .and_then(RequestsPerMinute::at_most);
+        match self.rate_of(model) {
+            Some(stated) => stated.at_most(),
+            None => entry,
+        }
+    }
+
+    /// What this account's entry for `model` states for itself about how often to send.
+    fn rate_of(&self, model: &str) -> Option<RequestsPerMinute> {
+        self.per_model_rates
+            .iter()
+            .find(|(id, _)| id == model)
+            .map(|(_, stated)| *stated)
     }
 
     /// How long a reply from `model` may run before the service cuts it off.
@@ -594,6 +654,22 @@ mod tests {
         let block =
             Bedrock::from_provider("us-west-2".to_string(), None, Vec::new()).expect("a region");
         assert!(block.named_by_block());
+    }
+
+    /// An account reached through the tier variables has no `provider` block, so it has no place to
+    /// state how often a request may be sent and holds none back. A block naming the account has
+    /// one, which is the same distinction `maxRetries` has (BACKEND-33, BACKEND-55). The regression
+    /// rejected is a variable-shaped figure invented for an account that has no variable.
+    #[test]
+    fn an_account_the_tier_variables_configure_holds_no_request_back() {
+        let tiers = configured(&[
+            (env_var::USE_BEDROCK, "1"),
+            (env_var::AWS_REGION, "us-west-2"),
+            (env_var::BEDROCK_OPUS_MODEL, "opus-arn"),
+        ])
+        .expect("configured");
+        assert!(!tiers.named_by_block());
+        assert_eq!(tiers.requests_per_minute_for("opus-arn"), None);
     }
 
     /// The common case: the switch, a region, and the three tiers.

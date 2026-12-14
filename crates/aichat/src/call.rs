@@ -5,8 +5,10 @@
 //! for each, so they are written once.
 
 use crate::protocol::{CacheMissCounts, ChatRequest, Usage};
+use crate::request_rate::{RateKey, RequestRate};
 use crate::{Completion, Refusals};
 use bravebot_core::cancel::Cancel;
+use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
 /// How often a wait looks up to see whether it should stop.
@@ -126,7 +128,11 @@ impl Pace {
     /// wait the rest of it out with nothing to stop but a sleep. Returns whether the wait finished,
     /// so a stop is answered rather than swallowed.
     pub fn wait(&self, how_long: Duration) -> bool {
-        let until = std::time::Instant::now() + how_long;
+        self.wait_with(how_long, std::thread::sleep)
+    }
+
+    fn wait_with(&self, how_long: Duration, mut sleep: impl FnMut(Duration)) -> bool {
+        let until = Instant::now() + how_long;
         loop {
             if self.cancelled() {
                 return false;
@@ -135,7 +141,7 @@ impl Pace {
             if left.is_zero() {
                 return true;
             }
-            std::thread::sleep(left.min(SLICE));
+            sleep(left.min(SLICE));
         }
     }
 }
@@ -152,6 +158,14 @@ pub struct CallState {
     pub pace: Pace,
     /// What this model has refused so far in the call in progress, loaded and settled by [`drive`].
     pub refusals: Refusals,
+    request_rate: Option<ConfiguredRate>,
+}
+
+#[derive(Debug, Clone)]
+struct ConfiguredRate {
+    provider: String,
+    wire_model: String,
+    limit: NonZeroU64,
 }
 
 impl CallState {
@@ -162,7 +176,18 @@ impl CallState {
             spent: Spent::default(),
             pace: Pace::new(backoff),
             refusals: Refusals::default(),
+            request_rate: None,
         }
+    }
+
+    /// Set or clear the per-minute rate for a provider and wire model resolved from trusted
+    /// configuration. Never take the key from a chat request or response.
+    pub fn set_request_rate(&mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) {
+        self.request_rate = limit.map(|limit| ConfiguredRate {
+            provider: key.provider.to_owned(),
+            wire_model: key.wire_model.to_owned(),
+            limit,
+        });
     }
 
     /// Requests handed to egress in the last call, including capability probes.
@@ -412,7 +437,8 @@ pub struct Plan<'a> {
 ///
 /// A refusal of the request's contents is answered with the next concession in `plan.order` and
 /// sent again at once, and counts against no limit. A failure the client mends ([`Driven::mend`])
-/// is sent again at once the same way. Anything else the client says is worth another attempt
+/// is sent again the same way. Every send still needs capacity if a request rate is configured.
+/// Anything else the client says is worth another attempt
 /// waits `pause` and counts. What answered after a concession is remembered, and a probe
 /// that failed as well remembers nothing and puts back what was known before the request.
 ///
@@ -425,29 +451,156 @@ pub fn drive<C, X, Send, Announce>(
     request: &ChatRequest,
     plan: Plan<'_>,
     context: &mut X,
-    mut send: Send,
-    mut announce: Announce,
+    send: Send,
+    announce: Announce,
 ) -> Result<Completion, C::Error>
 where
     C: Driven,
     Send: FnMut(&mut C, &mut X, u32) -> Result<Completion, C::Error>,
     Announce: FnMut(&mut X, Retry),
 {
+    drive_with_rate(
+        client,
+        request,
+        plan,
+        context,
+        send,
+        announce,
+        |state, cutoff| admit(state, RequestRate::process(), cutoff, Pace::wait),
+    )
+}
+
+/// Like [`drive`], with local preparation before admission on every attempt. A preparation error
+/// ends the call without reserving capacity or changing the last attempt's usage.
+pub fn drive_prepared<C, X, P>(
+    client: &mut C,
+    request: &ChatRequest,
+    plan: Plan<'_>,
+    context: &mut X,
+    prepare: impl FnMut(&C) -> Result<P, C::Error>,
+    mut send: impl FnMut(&mut C, &mut X, u32, P) -> Result<Completion, C::Error>,
+    announce: impl FnMut(&mut X, Retry),
+) -> Result<Completion, C::Error>
+where
+    C: Driven,
+{
+    drive_prepared_with_rate(
+        client,
+        request,
+        plan,
+        context,
+        (
+            Some(prepare),
+            |client: &mut C, context: &mut X, attempt, prepared: Option<P>| {
+                send(
+                    client,
+                    context,
+                    attempt,
+                    prepared.expect("prepared attempt"),
+                )
+            },
+        ),
+        announce,
+        |state, cutoff| admit(state, RequestRate::process(), cutoff, Pace::wait),
+    )
+}
+
+fn drive_with_rate<C, X, Send, Announce>(
+    client: &mut C,
+    request: &ChatRequest,
+    plan: Plan<'_>,
+    context: &mut X,
+    mut send: Send,
+    announce: Announce,
+    admit: impl Fn(&CallState, Option<Instant>) -> Admission,
+) -> Result<Completion, C::Error>
+where
+    C: Driven,
+    Send: FnMut(&mut C, &mut X, u32) -> Result<Completion, C::Error>,
+    Announce: FnMut(&mut X, Retry),
+{
+    drive_prepared_with_rate(
+        client,
+        request,
+        plan,
+        context,
+        (
+            None::<fn(&C) -> Result<(), C::Error>>,
+            |client: &mut C, context: &mut X, attempt, _| send(client, context, attempt),
+        ),
+        announce,
+        admit,
+    )
+}
+
+fn drive_prepared_with_rate<C, X, P>(
+    client: &mut C,
+    request: &ChatRequest,
+    plan: Plan<'_>,
+    context: &mut X,
+    (mut prepare, mut send): (
+        Option<impl FnMut(&C) -> Result<P, C::Error>>,
+        impl FnMut(&mut C, &mut X, u32, Option<P>) -> Result<Completion, C::Error>,
+    ),
+    mut announce: impl FnMut(&mut X, Retry),
+    admit: impl Fn(&CallState, Option<Instant>) -> Admission,
+) -> Result<Completion, C::Error>
+where
+    C: Driven,
+{
     let recalled = client.recall(plan.key);
     client.state_mut().refusals = recalled;
     let mut probed = false;
     let mut attempt = 1;
     let mut first_failed = None;
-    loop {
-        // Moves what the last attempt was billed into the call's total before the next replaces it.
-        client.state_mut().spent.begin_attempt();
-        // Before the request is built, let alone sent. A stop that landed while the last attempt was
-        // failing is still a stop, and spending a credential on a reply nobody wants is worse than
-        // slow.
-        let result = if client.state().pace.cancelled() {
-            Err(C::cancelled())
+    let mut window_retry = None;
+    let failure = loop {
+        let pending = window_retry.take();
+        let cutoff = pending.as_ref().map(|&(cutoff, _)| cutoff);
+        let prepared = if let Some(prepare) = prepare.as_mut() {
+            let check = || {
+                if client.state().pace.cancelled() {
+                    Err(Admission::Stopped)
+                } else if cutoff.is_some_and(|cutoff| Instant::now() >= cutoff) {
+                    Err(Admission::TooLate)
+                } else {
+                    Ok(())
+                }
+            };
+            // A local operation (such as browser sign-in) can take longer than the retry window.
+            let prepared = check().and_then(|()| {
+                let prepared = prepare(client);
+                check()?;
+                Ok(prepared)
+            });
+            match prepared {
+                Ok(Ok(prepared)) => Some(prepared),
+                Ok(Err(error)) => break error,
+                Err(Admission::Stopped) => break C::cancelled(),
+                Err(Admission::TooLate) => break pending.expect("window-only retry").1,
+                Err(Admission::Ready) => unreachable!("a preparation check cannot admit"),
+            }
         } else {
-            send(client, context, attempt)
+            None
+        };
+        let result = if cutoff.is_none() && client.state().request_rate.is_none() {
+            // Keep the existing accounting and cancellation path without either bound.
+            client.state_mut().spent.begin_attempt();
+            if client.state().pace.cancelled() {
+                Err(C::cancelled())
+            } else {
+                send(client, context, attempt, prepared)
+            }
+        } else {
+            match admit(client.state(), cutoff) {
+                Admission::Stopped => break C::cancelled(),
+                Admission::TooLate => break pending.expect("window-only retry").1,
+                Admission::Ready => {
+                    // Keep the last attempt's usage intact until we proceed to send.
+                    client.state_mut().spent.begin_attempt();
+                    send(client, context, attempt, prepared)
+                }
+            }
         };
         let error = match result {
             Ok(completion) => return Ok(settled(client, plan.key, probed, completion)),
@@ -469,21 +622,84 @@ where
             client.state_mut().refusals.give_up(concession);
             client.state_mut().spent.conceded.push(concession);
             probed = true;
-        } else if let Some(retry) = pause_before_next(client, attempt, &error, &mut first_failed) {
+        } else if let Some((retry, cutoff)) =
+            pause_before_next(client, attempt, &error, &mut first_failed)
+        {
             client.log_retry(retry.attempt, retry.pause);
             announce(context, retry);
             if !client.state().pace.wait(retry.pause) {
                 return Err(C::cancelled());
             }
             attempt += 1;
+            window_retry = cutoff.map(|cutoff| (cutoff, error));
         } else {
-            // A probe that failed as well says none of what it gave up was what the service
-            // refused, so each goes back to what was known before the request and nothing is
-            // written.
-            if probed {
-                client.state_mut().refusals = recalled;
+            break error;
+        }
+    };
+    // A failed probe proves nothing about what it gave up.
+    if probed {
+        client.state_mut().refusals = recalled;
+    }
+    Err(failure)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Admission {
+    Ready,
+    Stopped,
+    TooLate,
+}
+
+fn admit(
+    state: &CallState,
+    table: &RequestRate,
+    cutoff: Option<Instant>,
+    wait: impl Fn(&Pace, Duration) -> bool,
+) -> Admission {
+    admit_with_clock(state, table, cutoff, wait, Instant::now)
+}
+
+fn admit_with_clock(
+    state: &CallState,
+    table: &RequestRate,
+    cutoff: Option<Instant>,
+    wait: impl Fn(&Pace, Duration) -> bool,
+    now: impl Fn() -> Instant,
+) -> Admission {
+    let pace = &state.pace;
+    let check = |now| {
+        if pace.cancelled() {
+            Err(Admission::Stopped)
+        } else if cutoff.is_some_and(|cutoff| now >= cutoff) {
+            Err(Admission::TooLate)
+        } else {
+            Ok(())
+        }
+    };
+    let Some(rate) = state.request_rate.as_ref() else {
+        return check(now()).err().unwrap_or(Admission::Ready);
+    };
+    let key = RateKey {
+        provider: &rate.provider,
+        wire_model: &rate.wire_model,
+    };
+    loop {
+        if let Err(reason) = check(now()) {
+            return reason;
+        }
+        // A denial holds no capacity. A finished wait must contend again. A committed
+        // reservation starts the attempt, so do not return a stop or cutoff after it.
+        match table.reserve_if(key, rate.limit, &now, check) {
+            Ok(None) => return Admission::Ready,
+            Err(reason) => return reason,
+            Ok(Some(next)) if cutoff.is_some_and(|cutoff| next >= cutoff) => {
+                return Admission::TooLate;
             }
-            return Err(error);
+            Ok(Some(next)) => {
+                if !wait(pace, next.saturating_duration_since(now())) {
+                    return Admission::Stopped;
+                }
+            }
         }
     }
 }
@@ -493,14 +709,15 @@ where
 ///
 /// The count decides first. Past it, a failure of the connection is sent again while the client's
 /// window, measured from `first_failed` (set at the first such failure), still holds the pause
-/// that would precede the next attempt. The pause is asked for only when it is going to be waited
-/// on or weighed against the window.
+/// that would precede the next attempt. The second result is the cutoff when only the window
+/// allows the retry. The pause is asked for only when it is going to be waited on or weighed
+/// against the window.
 fn pause_before_next<C: Driven>(
     client: &C,
     attempt: u32,
     error: &C::Error,
     first_failed: &mut Option<Instant>,
-) -> Option<Retry> {
+) -> Option<(Retry, Option<Instant>)> {
     let failed_at =
         C::of_the_connection(error).then(|| *first_failed.get_or_insert_with(Instant::now));
     let window = client.retry_window().zip(failed_at);
@@ -511,11 +728,11 @@ fn pause_before_next<C: Driven>(
         gives_up_in,
     };
     if client.asks_again(attempt, error) {
-        return Some(retry(client.pause(attempt, error)));
+        return Some((retry(client.pause(attempt, error)), None));
     }
     let (window, failed_at) = window?;
     let pause = client.pause(attempt, error);
-    (failed_at.elapsed() + pause <= window).then(|| retry(pause))
+    (failed_at.elapsed() + pause <= window).then(|| (retry(pause), Some(failed_at + window)))
 }
 
 /// The reply of an attempt that answered, with the cost of the earlier ones added, after
@@ -898,6 +1115,347 @@ mod tests {
                 seen.retries.push(retry);
             },
         )
+    }
+
+    const RATE_KEY: RateKey<'static> = RateKey {
+        provider: "driver-rate-test",
+        wire_model: "configured-wire-model",
+    };
+
+    #[test]
+    fn a_retry_a_concession_and_a_repair_each_reserve_capacity() {
+        let limit = NonZeroU64::new(4).unwrap();
+        let mut client = Fake::ending(vec![
+            Ended::Throttled(Duration::ZERO),
+            Ended::Refused,
+            Ended::Rejected,
+            Ended::Answered,
+        ]);
+        client.call.set_request_rate(RATE_KEY, Some(limit));
+        let mut seen = Seen::new();
+        run_fake(
+            &mut client,
+            "driver-test\nreserve-every-send",
+            &[Concession::Effort],
+            &mut seen,
+        )
+        .expect("all four sends fit");
+        assert_eq!(client.call.attempts(), 4);
+        assert_eq!(
+            seen.announced.len(),
+            1,
+            "only the reactive pause is a retry"
+        );
+        assert!(
+            RequestRate::process().reserve(RATE_KEY, limit).is_err(),
+            "four sends must exhaust four slots on the configured key"
+        );
+    }
+
+    #[test]
+    fn slow_preparation_does_not_age_the_slot_before_a_send() {
+        use std::cell::Cell;
+
+        let table = RequestRate::default();
+        let limit = NonZeroU64::MIN;
+        let minute = Duration::from_secs(60);
+        let now = Cell::new(Instant::now());
+        let preparations = Cell::new(0);
+        let mut client = Fake::ending(vec![Ended::Dropped, Ended::Answered]);
+        client.call.set_request_rate(RATE_KEY, Some(limit));
+        let mut seen = Seen::new();
+        drive_prepared_with_rate(
+            &mut client,
+            &request_with(None),
+            Plan {
+                key: "driver-test\nslow-preparation",
+                order: &[],
+            },
+            &mut seen,
+            (
+                Some(|_: &Fake| {
+                    now.set(now.get() + minute);
+                    preparations.set(preparations.get() + 1);
+                    Ok(preparations.get())
+                }),
+                |client: &mut Fake, seen: &mut Seen, attempt, prepared| {
+                    assert_eq!(prepared, Some(attempt));
+                    assert_eq!(
+                        table.reserve_if(RATE_KEY, limit, || now.get(), |_| Ok::<_, ()>(())),
+                        Ok(Some(now.get() + minute)),
+                        "a second caller could send at the same time as this one"
+                    );
+                    attempt_of(client, seen, attempt)
+                },
+            ),
+            |seen, retry| seen.retries.push(retry),
+            |state, cutoff| {
+                admit_with_clock(
+                    state,
+                    &table,
+                    cutoff,
+                    |_, _| panic!("the previous send's slot already expired"),
+                    || now.get(),
+                )
+            },
+        )
+        .expect("the retry answers");
+        assert_eq!(preparations.get(), 2);
+        assert_eq!(client.call.attempts(), 2);
+        assert_eq!(seen.retries.len(), 1);
+    }
+
+    #[test]
+    fn an_unsent_retry_preserves_usage_and_reserves_no_slot_when_preparation_ends_it() {
+        use std::cell::Cell;
+
+        for stop in [false, true] {
+            let table = RequestRate::default();
+            let limit = NonZeroU64::MIN;
+            let now = Cell::new(Instant::now());
+            let cancel = Cancel::new();
+            let mut client = Fake::new(vec![(Some(usage(10, 1)), Ended::Dropped)]);
+            client.call.set_request_rate(RATE_KEY, Some(limit));
+            client.call.pace.cancel = Some(cancel.clone());
+            let mut seen = Seen::new();
+            let result = drive_prepared_with_rate(
+                &mut client,
+                &request_with(None),
+                Plan {
+                    key: "driver-test\npreparation-ends-retry",
+                    order: &[],
+                },
+                &mut seen,
+                (
+                    Some(|client: &Fake| {
+                        if client.call.attempts() == 0 {
+                            return Ok(());
+                        }
+                        now.set(now.get() + Duration::from_secs(60));
+                        if stop {
+                            cancel.cancel();
+                            Ok(())
+                        } else {
+                            Err(Ended::Failed)
+                        }
+                    }),
+                    |client: &mut Fake, seen: &mut Seen, attempt, _| {
+                        attempt_of(client, seen, attempt)
+                    },
+                ),
+                |seen, retry| seen.retries.push(retry),
+                |state, cutoff| {
+                    admit_with_clock(
+                        state,
+                        &table,
+                        cutoff,
+                        |_, _| panic!("unexpected wait"),
+                        || now.get(),
+                    )
+                },
+            );
+            assert_eq!(
+                result.unwrap_err(),
+                if stop { Ended::Stopped } else { Ended::Failed }
+            );
+            assert_eq!(client.call.attempts(), 1);
+            assert_eq!(client.call.last_request_tokens(), Some(10));
+            assert_eq!(client.call.completed_usage(), Some(usage(10, 1)));
+            assert_eq!(
+                table.reserve_if(RATE_KEY, limit, || now.get(), |_| Ok::<_, ()>(())),
+                Ok(None),
+                "preparation that did not produce a send must not spend a slot"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stop_during_exhausted_capacity_does_not_start_the_retry() {
+        let table = RequestRate::default();
+        let limit = NonZeroU64::MIN;
+        let mut client = Fake::new(vec![
+            (Some(usage(10, 1)), Ended::Dropped),
+            (None, Ended::Answered),
+        ]);
+        client.call.set_request_rate(RATE_KEY, Some(limit));
+        let cancel = Cancel::new();
+        client.call.pace.cancel = Some(cancel.clone());
+        let slept = std::cell::Cell::new(false);
+        let mut seen = Seen::new();
+        let result = drive_with_rate(
+            &mut client,
+            &request_with(None),
+            Plan {
+                key: "driver-test\nstop-in-quota-wait",
+                order: &[],
+            },
+            &mut seen,
+            attempt_of,
+            |_, _| {},
+            |state, cutoff| {
+                admit(state, &table, cutoff, |pace, delay| {
+                    assert!(delay > SLICE, "the reservation must be exhausted");
+                    pace.wait_with(delay, |slice| {
+                        assert!(!slept.replace(true), "the wait ignored the stop");
+                        cancel.cancel();
+                        std::thread::sleep(slice);
+                    })
+                })
+            },
+        );
+        assert!(slept.get(), "the retry never waited for a reservation");
+        assert_eq!(result.unwrap_err(), Ended::Stopped);
+        assert_eq!(client.call.attempts(), 1);
+        assert_eq!(client.call.last_request_tokens(), Some(10));
+        assert_eq!(seen.sent_with.len(), 1);
+    }
+
+    #[test]
+    fn a_window_only_retry_that_cannot_get_capacity_in_time_returns_its_error() {
+        let table = RequestRate::default();
+        let mut client = Fake::ending(vec![Ended::Dropped, Ended::Answered]);
+        client.allowed = 1;
+        client.window = Some(Duration::from_secs(5));
+        client
+            .call
+            .set_request_rate(RATE_KEY, Some(NonZeroU64::MIN));
+        let mut seen = Seen::new();
+        let result = drive_with_rate(
+            &mut client,
+            &request_with(None),
+            Plan {
+                key: "driver-test\nquota-exceeds-window",
+                order: &[],
+            },
+            &mut seen,
+            attempt_of,
+            |_, _| {},
+            |state, cutoff| admit(state, &table, cutoff, |_, _| panic!("wait exceeds window")),
+        );
+        assert_eq!(result.unwrap_err(), Ended::Dropped);
+        assert_eq!(client.call.attempts(), 1);
+    }
+
+    #[test]
+    fn a_stop_or_cutoff_during_reservation_leaves_the_slot_free() {
+        use std::cell::Cell;
+
+        for (stop, expected) in [(false, Admission::TooLate), (true, Admission::Stopped)] {
+            let table = RequestRate::default();
+            let limit = NonZeroU64::MIN;
+            let mut state = CallState::new(Duration::ZERO);
+            state.set_request_rate(RATE_KEY, Some(limit));
+            let cancel = Cancel::new();
+            state.pace.cancel = Some(cancel.clone());
+            let start = Instant::now();
+            let cutoff = start + Duration::from_secs(1);
+            let reads = Cell::new(0);
+            let admission = admit_with_clock(
+                &state,
+                &table,
+                Some(cutoff),
+                |_, _| panic!("free capacity must not wait"),
+                || match reads.replace(reads.get() + 1) {
+                    0 | 1 => start,
+                    _ => {
+                        if stop {
+                            cancel.cancel();
+                        }
+                        cutoff
+                    }
+                },
+            );
+            assert_eq!(
+                admission, expected,
+                "a cancelled retry takes precedence over cutoff"
+            );
+            assert_eq!(
+                table.reserve(RATE_KEY, limit),
+                Ok(()),
+                "an unsent attempt used the slot"
+            );
+        }
+    }
+
+    #[test]
+    fn waiting_for_quota_recontends_until_a_slot_is_free() {
+        use std::cell::Cell;
+
+        let table = RequestRate::default();
+        let mut state = CallState::new(Duration::ZERO);
+        let limit = NonZeroU64::MIN;
+        state.set_request_rate(RATE_KEY, Some(limit));
+        let minute = Duration::from_secs(60);
+        let now = Cell::new(Instant::now());
+        let reserve = || table.reserve_if(RATE_KEY, limit, || now.get(), |_| Ok::<_, ()>(()));
+        assert_eq!(reserve(), Ok(None));
+        let waits = Cell::new(0);
+        assert_eq!(
+            admit_with_clock(
+                &state,
+                &table,
+                None,
+                |_, delay| {
+                    assert_eq!(delay, minute);
+                    now.set(now.get() + delay);
+                    match waits.replace(waits.get() + 1) {
+                        0 => assert_eq!(reserve(), Ok(None), "a contender must get the first slot"),
+                        1 => (),
+                        _ => panic!("capacity reopened without a contender"),
+                    }
+                    true
+                },
+                || now.get(),
+            ),
+            Admission::Ready,
+        );
+        assert_eq!(waits.get(), 2);
+        assert_eq!(reserve(), Ok(Some(now.get() + minute)));
+    }
+
+    #[test]
+    fn an_unlimited_window_only_retry_at_its_cutoff_keeps_the_last_attempt() {
+        for (stop, expected) in [(false, Ended::Dropped), (true, Ended::Stopped)] {
+            let table = RequestRate::default();
+            let cancel = Cancel::new();
+            let mut client = Fake::new(vec![
+                (Some(usage(10, 1)), Ended::Dropped),
+                (None, Ended::Answered),
+            ]);
+            client.call.pace.cancel = Some(cancel.clone());
+            client.allowed = 1;
+            client.window = Some(Duration::from_secs(5));
+            let mut seen = Seen::new();
+            let result = drive_with_rate(
+                &mut client,
+                &request_with(None),
+                Plan {
+                    key: "driver-test\nunlimited-cutoff",
+                    order: &[],
+                },
+                &mut seen,
+                attempt_of,
+                |seen, retry| seen.retries.push(retry),
+                |state, cutoff| {
+                    let cutoff = cutoff.expect("only the window permits this retry");
+                    if stop {
+                        cancel.cancel();
+                    }
+                    admit_with_clock(
+                        state,
+                        &table,
+                        Some(cutoff),
+                        |_, _| panic!("no quota wait"),
+                        || cutoff,
+                    )
+                },
+            );
+            assert_eq!(result.unwrap_err(), expected);
+            assert_eq!(seen.retries.len(), 1);
+            assert_eq!(client.call.attempts(), 1);
+            assert_eq!(client.call.last_request_tokens(), Some(10));
+            assert_eq!(client.call.completed_usage(), Some(usage(10, 1)));
+        }
     }
 
     fn effort_only() -> Refusals {
