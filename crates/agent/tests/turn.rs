@@ -119097,6 +119097,78 @@ fn a_delegate_started_after_a_read_carries_the_rule_and_leaves_the_telling_to_th
     );
 }
 
+/// INSTR-16 with DELEGATE-35: a delegate started in the same round as a read of a file a held rule
+/// matches makes a first request whose system prompt is the one it inherited, byte for byte, with
+/// the rule once and not taken a second time by the delegate, whichever of the two threads records
+/// the touch first. An ordinary turn, which inherits nothing, still takes the rule on its first
+/// request.
+///
+/// Rejects: a delegate whose first request takes a held rule for a file its parent touched, which
+/// puts the rule in the prompt twice and ends the prefix it shares with the parent's request.
+///
+/// This cannot make the touch land between the delegate's setup, which already takes any touch
+/// recorded by then, and its first request, so against a build without the guard it passes unless
+/// the race happens to land there.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_first_request_does_not_take_again_a_rule_its_parents_touch_brought_in() {
+    let scratch = project_with_rules("rule-delegate-first-request");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "PARENT-START-MARK",
+            vec![
+                two_tool_requests(
+                    (
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"CHILD-REPORTS-NOW"}"#,
+                    ),
+                    ("read_file", r#"{"path":"src/lib.rs"}"#),
+                ),
+                reply_with("waiting"),
+                reply_with("relayed"),
+            ],
+        ),
+        ("CHILD-REPORTS-NOW", vec![reply_with("reported")]),
+    ]);
+
+    run_turn_saying_notices(
+        &config_for(&endpoint),
+        &workspace,
+        &mut bravebot_agent::Conversation::new(),
+        &Task::new("PARENT-START-MARK"),
+    );
+
+    let requests: Vec<String> = received.try_iter().collect();
+    let (parent, delegate): (Vec<&String>, Vec<&String>) = requests
+        .iter()
+        .partition(|request| request.contains("PARENT-START-MARK"));
+    assert_eq!(delegate.len(), 1, "the delegate did not make its one round");
+    let inherited = system_prompt_of(parent[0]);
+    let next = system_prompt_of(parent[1]);
+    let delegates = system_prompt_of(delegate[0]);
+    assert_eq!(
+        next.matches("RUST-RULE").count(),
+        1,
+        "the parent's next request does not carry the rule once: {next}"
+    );
+    assert_eq!(
+        delegates, inherited,
+        "the delegate's first system prompt is not the one it inherited"
+    );
+
+    // An ordinary turn takes the rule its first request's file brings in.
+    let (endpoint, received) = serve_sequence(vec![reply_with("done")]);
+    run_turn_saying_notices(
+        &config_for(&endpoint),
+        &workspace,
+        &mut bravebot_agent::Conversation::new(),
+        &Task::new("explain this").with_file("src/lib.rs"),
+    );
+    let first = system_prompt_of(&received.recv().expect("a request"));
+    assert_eq!(first.matches("RUST-RULE").count(), 1, "{first}");
+}
+
 /// INSTR-14: a delegate started in a turn after the session read a file in `docs/` carries
 /// `docs/AGENTS.md` only where the directory's entry is spelled exactly that, because its system
 /// message is its parent's and the parent's holds the file only then. A delegate composed from a
