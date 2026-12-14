@@ -88267,12 +88267,13 @@ fn a_configured_deadline_is_what_a_run_that_names_none_is_stopped_at() {
     );
 }
 
-/// RUN-11: a line handed to the background at its deadline is not told to the planner as one the
-/// person moved.
+/// RUN-11 and RUN-25: a line handed to the background at its deadline is not told to the planner,
+/// or recorded in the trail, as one the person moved.
 ///
 /// The planner cannot see the key, so a driver that wrote the same note for both would have it read
 /// the turn as one somebody had steered, and a turn nobody steered reads as one where the line was
-/// abandoned. What the planner is told is read off the request it is sent next.
+/// abandoned. What the planner is told is read off the request it is sent next, and whose choice it
+/// was off the trail entry the same call wrote.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_run_handed_on_at_its_deadline_is_not_told_as_one_the_person_moved() {
@@ -88321,6 +88322,26 @@ fn a_run_handed_on_at_its_deadline_is_not_told_as_one_the_person_moved() {
     assert!(
         second.contains("Do not run it again"),
         "the planner was not told the line had already started: {second}"
+    );
+
+    let handoff = |wanted: &str| {
+        sink.events().iter().any(|event| {
+            matches!(
+                event,
+                Event::GatePassed { gate, detail }
+                    if *gate == "handoff" && detail.contains(wanted)
+            )
+        })
+    };
+    assert!(
+        handoff("at the deadline"),
+        "the trail does not say the deadline handed the line on: {:?}",
+        sink.events()
+    );
+    assert!(
+        !handoff("by the user"),
+        "the trail says the person moved a line the clock handed on: {:?}",
+        sink.events()
     );
 }
 

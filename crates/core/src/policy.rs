@@ -25398,6 +25398,31 @@ five
         );
     }
 
+    /// The planner carries on after the clock hands a line on for the same reason it does after a
+    /// person moves one, so the trail has to say which of the two it was. An entry that named the
+    /// person would read as a turn somebody steered when nobody did.
+    #[test]
+    fn handing_a_command_on_at_its_deadline_is_recorded_in_the_audit_trail() {
+        let mut sink = RecordingSink::new();
+        {
+            let mut policy = policy_trusting(&mut sink, &[]);
+            policy.record_deadline_handoff("job:3", std::time::Duration::from_millis(42_500));
+        }
+
+        assert!(
+            sink.events().iter().any(|e| matches!(
+                e,
+                Event::GatePassed { gate: "handoff", detail }
+                    if detail.contains("job:3")
+                        && detail.contains("at the deadline")
+                        && !detail.contains("by the user")
+                        && detail.contains("42.5s")
+            )),
+            "the deadline handoff left no trace, or left one that reads as the person's: {:?}",
+            sink.events()
+        );
+    }
+
     /// The planner is told its job ended because a person ended it, so the trail says the same,
     /// naming the job and how long it ran, or the rest of the turn reads as a job that gave up.
     #[test]

@@ -2725,6 +2725,7 @@ whenever it guessed wrong.
 `verified-by: bravebot_agent::tools::tests::arguments::a_foreground_line_with_a_redirection_in_a_substitution_is_not_offered_to_be_moved`
 `verified-by: bravebot_core::cancel::a_handoff_requested_on_one_thread_is_seen_on_another`
 `verified-by: bravebot_core::policy::moving_a_command_to_the_background_is_recorded_in_the_audit_trail`
+`verified-by: bravebot_core::policy::handing_a_command_on_at_its_deadline_is_recorded_in_the_audit_trail`
 `verified-by: bravebot_tui::state::tests::a_press_moves_the_turns_command_once`
 `verified-by: bravebot_tui::state::tests::a_press_after_a_command_ends_does_not_reach_the_next_one`
 `verified-by: bravebot_tui::state::tests::a_turn_ending_takes_the_offer_with_it`

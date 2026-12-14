@@ -857,7 +857,7 @@ asked for its output with `read: true` can be moved: the result for the call is 
 **The deadline goes with the wait.** A moved line is not killed when its `deadline_seconds` would
 have run out, because a deadline is how long the turn will wait and the turn is no longer waiting.
 
-**The turn still owns it in one-shot mode, an incognito session and a delegate.** Ending the turn
+**The turn still owns it in one-shot mode and an incognito session.** Ending the turn
 kills it, as it kills every job. In the terminal interface the session owns it instead, so it
 outlives the turn exactly as one started with `background: true` does. Stopping the turn with Ctrl-C
 at the moment of the press stops the command: a stop always wins over a move.
@@ -866,8 +866,8 @@ at the moment of the press stops the command: a stop always wins over a move.
 handed to the background when its `deadline_seconds` runs out, rather than stopped by it, so a build
 nobody pressed the key for still finishes and can be read with [`job_output`](tools.md#job_output).
 The key is the terminal client's; the deadline hands a line on wherever the line is one a job can
-hold, and in a one-shot run, an incognito session or a delegate the job that line became still ends
-with the turn.
+hold. A line fed with `stdin_ref` and a delegate's line are stopped at their deadline, because neither
+is offered the handoff.
 
 The audit trail records the move as a `handoff` entry naming the job and when it happened. A person's
 move says the user moved the line, and the deadline's says it was handed to the background at the

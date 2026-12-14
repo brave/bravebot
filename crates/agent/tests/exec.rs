@@ -2626,7 +2626,7 @@ fn a_cancellation_wins_over_a_deadline_handoff() {
         &scratch.path,
         &cancel,
         &Handoff::new(),
-        Duration::from_secs(1),
+        Duration::ZERO,
     );
 
     assert!(
