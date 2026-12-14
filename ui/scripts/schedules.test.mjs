@@ -243,8 +243,7 @@ test('ScheduleRow renders active, paused, failing 3-strikes, quiet, pending+Clea
 // The bridge writes each character that draws as nothing out as `‹U+XXXX›` (SCHEDULE-12,
 // LAYER-3). This pins the renderer side of that boundary: a bound string is drawn as text, so the
 // marking reaches the prompt, directory, destination and pending cells verbatim and a `<` in a line
-// is escaped rather than drawn as markup. It passes before the bridge change as well as after it,
-// so it is coverage of a boundary nothing pinned rather than a reproduction of the bug.
+// is escaped rather than drawn as markup.
 test('ScheduleRow draws marked fields and a marked pending question as escaped plain text', async () => {
   const { ScheduleRow } = await loadComponents('src/renderer/components/Schedules.tsx', [plainButton, inPlaceModal])
   const noop = () => {}
@@ -271,12 +270,16 @@ test('ScheduleRow draws marked fields and a marked pending question as escaped p
 
   // The renderer holds no list of characters of its own: it draws the raw character the bridge
   // would have written out as it received it, so the marking has one implementation.
+  // The escape is the braced form, so the fixture holds the single tag character U+E0041. A
+  // four-digit `\uXXXX` escape stops after four hex digits and would leave U+E004 plus `1`.
+  const rawTag = [...'Pick: deploy\u{E0041}?'].filter((character) => character.codePointAt(0) > 0xffff)
+  assert.deepEqual(rawTag, ['\u{E0041}'], 'the fixture must hold the single tag character U+E0041')
   const unmarked = renderToStaticMarkup(React.createElement(ScheduleRow, {
-    entry: entry({ id: '12', pending: ['Pick: deploy\uE0041?'] }),
+    entry: entry({ id: '12', pending: ['Pick: deploy\u{E0041}?'] }),
     busy: false, locked: false, running: false,
     onTogglePause: noop, onRunNow: noop, onClearPending: noop,
   }))
-  assert.ok(pendingLines(unmarked).includes('Pick: deploy\uE0041?'), unmarked)
+  assert.ok(pendingLines(unmarked).includes('Pick: deploy\u{E0041}?'), unmarked)
 
   // A marked line is a string like any other, so the strict parser keeps it whole.
   const payload = listPayload([entry({ id: '13', ...marked })])

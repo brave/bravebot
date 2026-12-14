@@ -252,8 +252,8 @@ mod tests {
         }
     }
 
-    /// LAYER-3: the marking adds itself to what `printable` already pictures and takes nothing
-    /// away, so a C0 control, DEL and a C1 control are drawn as they were before it.
+    /// LAYER-3: `printable_spelled` pictures a C0 control, DEL and a C1 control as `printable`
+    /// does, and writes out each character that draws as nothing on top of that.
     #[test]
     fn listed_entry_pictures_control_characters_in_the_fields_that_can_carry_them() {
         let store = tempfile::tempdir().unwrap();
@@ -284,8 +284,8 @@ mod tests {
         assert_eq!(drawn_entry(&planted)["destination"], "/opt/del\u{2421}");
     }
 
-    /// Rejects a reply mapper that turns an argument refusal into an internal error or drops the
-    /// refusal text.
+    /// Rejects a reply mapper that turns an argument refusal into an internal error, drops the
+    /// refusal text, or passes a character that draws as nothing through to the message raw.
     #[test]
     fn reply_outcomes_map_to_expected_error_codes() {
         let arg = from_reply(Reply {
@@ -304,6 +304,20 @@ mod tests {
             notice: None,
         });
         assert_eq!(paused.code, ErrorCode::NotAllowed);
+
+        // A refusal sentence holding a bidirectional control is written out, so the message cannot
+        // reorder the line it is drawn in (LAYER-3).
+        let reordered = from_reply(Reply {
+            outcome: Outcome::Refused,
+            out: Vec::new(),
+            err: Some("schedule \u{202E}1 is paused".into()),
+            notice: None,
+        });
+        assert_eq!(reordered.code, ErrorCode::NotAllowed);
+        assert_eq!(
+            reordered.message,
+            "schedule \u{2039}U+202E\u{203A}1 is paused"
+        );
     }
 
     /// SCHEDULE-12: `schedule.run` against a paused entry emits `schedule.finished` with
@@ -374,6 +388,47 @@ mod tests {
             err.message.contains("99"),
             "missing id error must name the id: {}",
             err.message
+        );
+    }
+
+    /// SCHEDULE-12: a line a background run reports back is drawn with the marking, so a character
+    /// that draws as nothing in it reaches the window written out rather than raw.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn run_reports_a_finished_line_with_its_invisible_characters_written_out() {
+        let (sent, received) = std::sync::mpsc::channel();
+        let emitter = Emitter::new(Box::new(move |event| {
+            drop(sent.send(event));
+        }));
+
+        let request = Request {
+            id: 1,
+            method: "schedule.run".into(),
+            params: json!({ "id": "1" }),
+        };
+        let started = run_with(&request, &emitter, |_id| {
+            let (sender, lines) = std::sync::mpsc::channel();
+            sender
+                .send(Reply {
+                    outcome: Outcome::Done,
+                    out: vec!["built \u{202E}ok".into()],
+                    err: None,
+                    notice: None,
+                })
+                .expect("the receiver is held for the length of the call");
+            Ok(lines)
+        })
+        .expect("a run starts");
+        assert_eq!(started, json!({ "running": true, "id": "1" }));
+
+        let event = received
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("schedule.finished event emitted");
+        assert_eq!(event.name, "schedule.finished");
+        assert_eq!(event.data["refused"], false);
+        assert_eq!(
+            event.data["lines"],
+            json!(["built \u{2039}U+202E\u{203A}ok"])
         );
     }
 }

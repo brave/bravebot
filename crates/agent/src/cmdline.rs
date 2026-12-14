@@ -4673,6 +4673,10 @@ mod tests {
     /// runs on every unix. PATH-003 asks for the byte-exact path or a refusal, and this is the
     /// refusal.
     ///
+    /// PATH-003 asks for the lookalike name as well: the home that `/tmp/home-\u{FFFD}` spells is
+    /// valid UTF-8, so it is an operand like any other and expands to itself. An implementation
+    /// that also refused, or rewrote, a home holding U+FFFD fails on it.
+    ///
     /// The wrong implementation renders the home with `to_string_lossy`, which makes the word
     /// expand to a path under `/tmp/home-<U+FFFD>` rather than refusing it.
     ///
@@ -4687,7 +4691,19 @@ mod tests {
         let home = PathBuf::from(OsStr::from_bytes(b"/tmp/home-\xff"));
         assert!(home.to_str().is_none(), "the fixture home is valid UTF-8");
 
-        // With no pattern: the operand would be the lossy path today.
+        // The lookalike: the home that the same bytes render to lossily, as valid UTF-8. It is an
+        // operand like any other, and the refusal of the home above must not cover it.
+        let lookalike = Path::new("/tmp/home-\u{FFFD}");
+        let word = nth_word("ls ~/x", 1);
+        assert_eq!(
+            expand(&word, Path::new("/"), Some(lookalike)).map_err(|refused| {
+                format!("a home that is text has an operand to stand for: {refused}")
+            })?,
+            ["/tmp/home-\u{FFFD}/x"]
+        );
+
+        // With no pattern: a lossy rendering of the home would make this operand
+        // `/tmp/home-\u{FFFD}/x`, which names no directory on disk.
         let word = nth_word("ls ~/x", 1);
         let Err(refused) = expand(&word, Path::new("/"), Some(&home)) else {
             return Err("a home that is not text has no operand to stand for".into());
@@ -4699,7 +4715,7 @@ mod tests {
         );
         assert_eq!(refused.text, "~/x");
 
-        // With a pattern: the walk would read the lookalike directory today.
+        // With a pattern: a lossy rendering would walk the lookalike directory.
         let word = nth_word("ls ~/x*", 1);
         let Err(refused) = expand(&word, Path::new("/"), Some(&home)) else {
             return Err("a home that is not text has no directory to walk".into());
