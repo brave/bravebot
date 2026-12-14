@@ -573,11 +573,10 @@ every returned error or cancellation, as [manifest.md](manifest.md) requires.
 
 Approvals based on a preview are checked before effect entry against the path's stamp, which is
 its revision and the number of `run` lines started, both taken in the same capture that drew the
-preview and compared as numbers, so a changed path cannot spend the old approval. One comparison
-makes that check for every approval of a write: a vouch, the approval of a `write_file` (text or a
-picture), of a `download_url` destination, of an `edit_file` and of a write step of a manifest
-run. An `edit_file` takes its stamp when it reads the
-file for the edit, in the same capture as the bytes it will compare, and not when it writes. The
+preview and compared as numbers. The stamp check applies to a vouch, a `write_file` (text or a
+picture), a `download_url` destination, an `edit_file`, and a write step of a manifest run.
+An `edit_file` takes its stamp when it reads the file for the edit, in the same capture as the
+bytes it will compare, and not when it writes. The
 revision is compared for every write. The count of `run` lines is compared only where a person was
 asked: a `run` line that starts while a person is asked voids the answer, because a program opens
 files its line does not name and moves no revision, and the person read a preview it may have made
@@ -586,7 +585,14 @@ shown to nobody, so a `run` line that started after its stamp, such as one a sib
 started, voids nothing. A write the mode leaves to a person, such as one that creates a credential
 or lands on a protected path under a mode that answers other writes, counts as asked. A vouch the
 mode answered is compared the same way, by revision alone, and one a person answered is compared
-whole. Whether a person was asked is the word of the confirmer that put the question, taken from
+whole: its revision, the count of `run` lines, and the file's change token
+([READ-7](tools/read-file.md#READ-7)), taken in the same capture that drew the preview and compared
+under the exclusive hold the trust decision is made in. The token is the file's size and
+modification time hashed together, which is shape rather than content, so nothing derived from the
+bytes is compared, and the limits [READ-7](tools/read-file.md#READ-7) states apply to the check: a
+rewrite that keeps the size and leaves the modification time alone is not seen, and a file whose
+token cannot be taken is no match, so the answer is thrown away rather than spent. Whether a person
+was asked is the word of the confirmer that put the question, taken from
 one look at the mode with the answer, so a mode changed while the question was put does not change
 how the write is compared. A new file in the session's own directory ([TRUST-14](#TRUST-14)) has no
 rule of its own here: it is compared as any other write, by revision alone where nobody was asked
@@ -763,6 +769,9 @@ enters. A program that something other than the turn started is not tracked or c
 `verified-by: bravebot_core::policy::a_vouch_is_not_spent_after_a_program_started_while_the_question_was_open`
 `verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_yes_is_not_spent_when_a_program_started_while_the_person_was_asked`
 `verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_read_after_a_thrown_away_answer_asks_the_person_again`
+`verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_yes_a_person_gave_is_not_spent_on_a_file_another_process_rewrote_while_the_question_was_open`
+`verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_yes_a_person_gave_is_not_spent_on_a_same_size_rewrite_that_moved_the_modification_time`
+`verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_read_after_a_rewritten_files_answer_was_thrown_away_asks_the_person_again`
 `verified-by: bravebot_agent::turn::a_delegate_whose_vouch_was_thrown_away_is_asked_again_and_reports`
 `verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_yes_the_mode_gave_is_spent_when_a_program_started_while_the_question_was_open`
 `verified-by: bravebot_agent::tools::tests::vouching_after_a_preview::a_yes_the_mode_gave_is_not_spent_on_a_file_whose_revision_moved_while_the_question_was_open`

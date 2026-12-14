@@ -73,6 +73,7 @@ crates/core/src/excerpt.rs::window: r => ensures r.0 <= r.1 <= len, r.1 - r.0 <=
 crates/core/src/excerpt.rs::byte_at: r => ensures r is Some ==> r->Some_0 <= len, r is Some <==> line_start + (if column == 0 { 0 } else { column - 1 }) <= len, r is Some ==> r->Some_0 == line_start + (if column == 0 { 0 } else { column - 1 }),
 crates/core/src/excerpt.rs::ends_by: r => ensures r == (at + width <= byte),
 crates/core/src/file_authority.rs::still_holds: r => ensures r ==> spec_revision_of(&self) == spec_revision_of(&now), (r && person_asked) ==> spec_programs_of(&self) == spec_programs_of(&now), (spec_revision_of(&self) == spec_revision_of(&now) && !person_asked) ==> r, (spec_revision_of(&self) == spec_revision_of(&now) && spec_programs_of(&self) == spec_programs_of(&now)) ==> r,
+crates/core/src/file_authority.rs::vouch_still_holds: r => ensures r == (spec_revision_of(&self) == spec_revision_of(&now) && (!person_asked || (spec_programs_of(&self) == spec_programs_of(&now) && preview_matches))),
 crates/core/src/label.rs::meet: r => ensures r == crate::spec::meet(self, other),
 crates/core/src/label.rs::join: r => ensures r == crate::spec::join(self, other),
 crates/core/src/label.rs::new: r => ensures r.integrity == integrity, r.confidentiality == confidentiality,
