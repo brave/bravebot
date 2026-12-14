@@ -276,7 +276,7 @@ fn standing(picked: Picked) -> (Standing, Option<String>) {
         )),
         bravebot_agent::backend::Serving::ModelVariableUnset { name } => Standing::Ended(fail(
             Ending::Configuration,
-            t!(backend_model_variable_unset, name = name),
+            t!(backend_model_variable_unset, name = printable(&name)),
         )),
         bravebot_agent::backend::Serving::BedrockWithoutAModel => {
             Standing::Ended(fail(Ending::Configuration, crate::auth::no_bedrock_model()))
@@ -1119,11 +1119,12 @@ fn shown(plan: &Plan, destination: &Path, managed: &Managed) -> Vec<String> {
                     path = printable(path)
                 )
             )),
-            Key::File(_) => lines.push(format!(
+            Key::File(path) => lines.push(format!(
                 "  {}",
                 t!(
                     import_key_file_relative,
                     id = printable(&gateway.id),
+                    path = printable(path),
                     variables = printable(
                         &gateway
                             .variables()
@@ -2214,7 +2215,9 @@ mod tests {
         let (said, _) = asked(&scratch, "y\n", &Managed::default());
         let plan = said.split("Import this from").next().unwrap_or_default();
         assert!(
-            plan.contains("not absolute") && plan.contains("OPENROUTER_API_KEY"),
+            plan.contains("not absolute")
+                && plan.contains("OPENROUTER_API_KEY")
+                && plan.contains("key.txt"),
             "{plan}"
         );
         assert!(!said.contains("written as options.keyFile"), "{said}");
