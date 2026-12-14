@@ -1882,10 +1882,7 @@ esac"#,
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "a test does not check whether cleanup removed the directory"
-    )]
+    #[expect(clippy::let_underscore_must_use, reason = "test only")]
     fn a_tiff_only_clipboard_through_wl_paste_is_read_as_a_png_of_the_same_picture() {
         let label = "clipboard-linux-wl-tiff";
         let (fixture, body) = cat_fixture(label, "picture.tiff", platform::TIFF);
@@ -1909,10 +1906,7 @@ esac"#,
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "a test does not check whether cleanup removed the directory"
-    )]
+    #[expect(clippy::let_underscore_must_use, reason = "test only")]
     fn a_gif_only_clipboard_through_xclip_is_read_as_a_png_of_the_same_picture() {
         let label = "clipboard-linux-xclip-gif";
         let gif = picture_as(image::ImageFormat::Gif);
@@ -1940,10 +1934,7 @@ esac"#,
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "a test does not check whether cleanup removed the directory"
-    )]
+    #[expect(clippy::let_underscore_must_use, reason = "test only")]
     fn a_webp_only_clipboard_through_wl_paste_is_read_as_a_png_of_the_same_picture() {
         let label = "clipboard-linux-wl-webp";
         let webp = picture_as(image::ImageFormat::WebP);
@@ -1971,10 +1962,7 @@ esac"#,
     /// a regression that moved PNG behind a flavour that does decode would pass unnoticed.
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "a test does not check whether cleanup removed the directory"
-    )]
+    #[expect(clippy::let_underscore_must_use, reason = "test only")]
     fn a_png_is_still_asked_for_before_the_newly_added_flavours() {
         let label = "clipboard-linux-png-first-of-five";
         let tiff_path = crate::testutil::scratch_dir(label).join("picture.tiff");
@@ -2009,10 +1997,7 @@ esac"#,
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "a test does not check whether cleanup removed the directory"
-    )]
+    #[expect(clippy::let_underscore_must_use, reason = "test only")]
     fn a_tiff_declaring_a_canvas_past_the_limit_is_not_drawn_on_linux_either() {
         let past_label = "clipboard-linux-wl-tiff-past-limit";
         let past_tiff = compressed_black_tiff(12000);
@@ -2218,10 +2203,7 @@ esac"#,
     /// cannot write PackBits: [`compressed_black_tiff`] needs both, a canvas declared larger than
     /// the bytes behind it and a packing that keeps the file small while it does.
     #[cfg(unix)]
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "built only for a test fixture, with sizes this file controls"
-    )]
+    #[expect(clippy::cast_possible_truncation, reason = "a fixture")]
     fn tiff_with(width: u16, height: u16, compression: u16, strip: &[u8]) -> Vec<u8> {
         let mut tiff = vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 9];
         // Tag, type (3 is SHORT, 4 is LONG), count, then the value or the offset of it. The values
@@ -2258,10 +2240,7 @@ esac"#,
     /// A TIFF of black, `side` pixels square, packed with PackBits: a few megabytes that declare a
     /// canvas of gigabytes once it is drawn.
     #[cfg(unix)]
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "built only for a test fixture, with sizes this file controls"
-    )]
+    #[expect(clippy::cast_possible_truncation, reason = "a fixture")]
     fn compressed_black_tiff(side: u16) -> Vec<u8> {
         let row_bytes = usize::from(side) * 3;
         // A run of `n` zero bytes is the header `257 - n` and the byte, and `n` is at most 128.
