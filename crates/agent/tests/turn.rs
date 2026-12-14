@@ -64763,6 +64763,195 @@ fn two_delegates_work_at_the_same_time() {
     );
 }
 
+/// Parallel work on the same model must count the parent's requests against the provider's quota
+/// before a delegate sends another request.
+#[test]
+fn a_parent_and_its_parallel_delegates_share_one_model_request_budget() {
+    check_parallel_model_request_budget(None);
+}
+
+/// A model that states zero must let its delegates send past the provider's default quota.
+#[test]
+fn a_zero_model_request_budget_lets_parallel_delegates_exceed_the_provider_default() {
+    check_parallel_model_request_budget(Some(0));
+}
+
+const RPM_CAP: usize = 3;
+const RPM_PARENT: &str = "RPM-PARENT";
+const RPM_FIRST: &str = "RPM-FIRST";
+const RPM_SECOND: &str = "RPM-SECOND";
+const RPM_NESTED: &str = "RPM-NESTED";
+
+fn serve_parallel_model_request_budget(
+    model_cap: Option<usize>,
+) -> (Config, MockRequests, Arc<AtomicBool>) {
+    use {RPM_FIRST as FIRST, RPM_NESTED as NESTED, RPM_PARENT as PARENT, RPM_SECOND as SECOND};
+
+    let (endpoint, requests, order_kept) = serve_by_marker_in(
+        vec![
+            (
+                PARENT,
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"work on","each":["RPM-FIRST","RPM-SECOND"],"wake_after":2}"#,
+                    ),
+                    reply_with("waiting for both delegates"),
+                    reply_with("both delegates finished"),
+                ],
+            ),
+            (
+                FIRST,
+                vec![
+                    tool_request("spawn_agent", r#"{"kind":"reader","task":"RPM-NESTED"}"#),
+                    reply_with("waiting for the nested delegate"),
+                    reply_with("the nested delegate finished"),
+                ],
+            ),
+            (SECOND, vec![reply_with("the second delegate finished")]),
+            (NESTED, vec![reply_with("the nested delegate finished")]),
+        ],
+        // The second sibling's first ask follows the first sibling's first answer. Hold that
+        // answer, which also starts the nested delegate, until both parent asks have arrived.
+        Order::After {
+            held: FIRST,
+            after: PARENT,
+            asked: 2,
+        },
+    );
+    let mut config = config_for(&endpoint);
+    let model = match model_cap {
+        Some(cap) => json!({"options": {"requestsPerMinute": cap}}),
+        None => json!({}),
+    };
+    let root = json!({"provider": {"rpm-fixture": {
+        "npm": "@ai-sdk/openai-compatible",
+        "options": {"baseURL": endpoint, "apiKey": "SYNTHETIC_TOKEN", "requestsPerMinute": RPM_CAP},
+        "models": {"rpm-model": model}
+    }}});
+    config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
+    (config, requests, order_kept)
+}
+
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn check_parallel_model_request_budget(model_cap: Option<usize>) {
+    use std::time::Duration;
+    use {RPM_FIRST as FIRST, RPM_NESTED as NESTED, RPM_PARENT as PARENT, RPM_SECOND as SECOND};
+
+    struct Starts(mpsc::Sender<bravebot_agent::report::DelegateId>);
+
+    impl bravebot_agent::report::Reporter for Starts {
+        fn todos(&mut self, _: Vec<bravebot_core::todo::Row>) {}
+
+        fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
+            let _sent = self.0.send(delegation.id);
+        }
+    }
+
+    let (config, received, parent_used_both_slots) = serve_parallel_model_request_budget(model_cap);
+
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let stop = cancel.clone();
+    let (started, starts) = mpsc::channel();
+    let (finished, outcome) = mpsc::channel();
+    thread::spawn(move || {
+        let scratch = Scratch::new("model-request-budget");
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let task = Task::new(PARENT).with_model(Some("rpm-fixture/rpm-model".into()));
+        let result = turns::run_cancellable(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut Starts(started),
+            &mut RecordingSink::new(),
+            trusting_the_workspace(),
+            &stop,
+        );
+        let _sent = finished.send(result);
+    });
+
+    let capture = (|| {
+        let mut requests = Vec::new();
+        for _ in 0..RPM_CAP {
+            requests.push(received.recv_timeout(Duration::from_secs(5))?);
+        }
+        Ok::<_, mpsc::RecvTimeoutError>(requests)
+    })();
+    let started = if capture.is_ok() {
+        (0..3)
+            .map(|_| starts.recv_timeout(Duration::from_secs(5)))
+            .collect::<Result<Vec<_>, _>>()
+    } else {
+        Ok(Vec::new())
+    };
+    // Listen after the first three requests have arrived and all delegates have started.
+    // A fourth can arrive immediately for the zero override, but must be withheld for the cap.
+    let unlimited = model_cap == Some(0);
+    let extra = received.recv_timeout(Duration::from_secs(if unlimited { 5 } else { 2 }));
+    cancel.cancel();
+    let ended = outcome
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the stopped turn ended before the request window expired");
+    let requests = capture.expect("the turn and first delegate filled the budget");
+    let mut started: Vec<_> = started
+        .expect("both siblings and the nested delegate started before the stop")
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    started.sort();
+    assert_eq!(started, ["d1", "d1.1", "d2"]);
+    let origin = |body: &str| {
+        [PARENT, FIRST, SECOND, NESTED]
+            .into_iter()
+            .find(|marker| body.contains(marker))
+    };
+    assert!(
+        parent_used_both_slots.load(Ordering::SeqCst),
+        "the first delegate was answered before the parent's second request arrived"
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|body| origin(body) == Some(PARENT))
+            .count(),
+        2,
+        "the parent did not send both of its requests"
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|body| origin(body) == Some(FIRST))
+            .count(),
+        1,
+        "the first delegate did not use the remaining slot"
+    );
+    if unlimited {
+        let fourth = extra.expect("the zero override held back the fourth model request");
+        assert!(
+            matches!(origin(&fourth), Some(FIRST | SECOND | NESTED)),
+            "the fourth model request did not come from a delegate"
+        );
+        assert!(matches!(
+            ended,
+            Ok(_) | Err(turn::TurnError::Cancelled { .. })
+        ));
+        return;
+    }
+    assert_eq!(
+        extra.as_deref().map(origin),
+        Err(&mpsc::RecvTimeoutError::Timeout),
+        "a fourth model request reached the provider inside the capped minute"
+    );
+    assert!(
+        every_request(&received).is_empty(),
+        "a request reached the provider during cancellation"
+    );
+    assert!(matches!(ended, Err(turn::TurnError::Cancelled { .. })));
+}
+
 /// DELEGATE-17: the planner is asked again as soon as the first delegate it is waiting on ends,
 /// with that delegate's report, while the others keep working.
 ///

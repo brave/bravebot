@@ -1294,6 +1294,15 @@ pub struct GatewayRoute<'config> {
     pub sent: Cow<'config, str>,
     /// Key under `models` when an entry was selected; otherwise the same text as `sent`.
     pub key: Cow<'config, str>,
+    /// The canonical model ID used only for quota accounting (BACKEND-55).
+    pub quota_id: Cow<'config, str>,
+    /// How often a request may be sent to this gateway under [`Self::quota_id`], resolved here so
+    /// the limiter and the client look one value up rather than deciding anything (R27, BACKEND-55).
+    ///
+    /// `None` is no ceiling, which is what a block that stated no figure has. The value is a figure
+    /// the configuration states and nothing a request or a reply returns, so a caller sends by it
+    /// without reading anything a gateway wrote.
+    pub requests_per_minute: Option<u64>,
 }
 
 /// The service that answers a request naming a model ([BACKEND-3](../../../docs/specs/backends.md#BACKEND-3)).
@@ -1348,18 +1357,57 @@ fn gateway_route<'config>(
     provider: &'config provider::Provider,
     name: &str,
 ) -> GatewayRoute<'config> {
-    match provider.model(name) {
-        Some(model) => GatewayRoute {
-            provider,
-            sent: Cow::Borrowed(model.id.as_str()),
-            key: Cow::Borrowed(model.key.as_str()),
-        },
-        None => GatewayRoute {
-            provider,
-            sent: Cow::Owned(name.to_string()),
-            key: Cow::Owned(name.to_string()),
-        },
+    let (sent, key, protocol) = match provider.model(name) {
+        Some(model) => (
+            Cow::Borrowed(model.id.as_str()),
+            Cow::Borrowed(model.key.as_str()),
+            model.protocol,
+        ),
+        None => (
+            Cow::Owned(name.to_string()),
+            Cow::Owned(name.to_string()),
+            provider.protocol(),
+        ),
+    };
+    let quota_id = match protocol.quota_id(&sent) {
+        Cow::Owned(normalized) => Cow::Owned(normalized),
+        Cow::Borrowed(_) => sent.clone(),
+    };
+    let requests_per_minute = per_minute_for(provider, &quota_id);
+    GatewayRoute {
+        provider,
+        sent,
+        key,
+        quota_id,
+        requests_per_minute,
     }
+}
+
+/// How often a request with `quota_id` may be sent to `provider`, from configuration alone (R27,
+/// BACKEND-55).
+///
+/// Each configured model with that quota ID contributes its own figure, or inherits the provider's
+/// figure if it has none. Zero contributes no ceiling. The lowest positive figure applies, so an
+/// unlimited alias cannot lift another alias's cap. A model may set a figure higher than the
+/// provider's default; that default is only a candidate when a matching model inherits it.
+/// If no configured model matches, use the provider's figure. `None` means no positive cap applies.
+fn per_minute_for(provider: &provider::Provider, quota_id: &str) -> Option<u64> {
+    let entry = provider.requests_per_minute;
+    let mut votes = provider
+        .models
+        .iter()
+        .filter(|model| model.protocol.quota_id(&model.id) == quota_id)
+        .peekable();
+    if votes.peek().is_none() {
+        return entry.and_then(provider::RequestsPerMinute::at_most);
+    }
+    let from_entry = entry.and_then(provider::RequestsPerMinute::at_most);
+    votes
+        .filter_map(|model| match model.requests_per_minute {
+            Some(stated) => stated.at_most(),
+            None => from_entry,
+        })
+        .min()
 }
 
 /// Everything needed to talk to the backends this build can reach.
@@ -4335,6 +4383,208 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// R27: how often a request may be sent is resolved from the configuration when a name is routed,
+    /// so the limiter and the client look one value up under the id a request carries and decide
+    /// nothing from a request or a reply. A route carries the entry's figure, the lowest figure among
+    /// the models that send that exact id, and no ceiling where the block stated none. The regression
+    /// rejected is resolving from the key that was asked for, which loses the figure of the entry the
+    /// request is actually sent to.
+    #[test]
+    fn a_route_carries_the_figure_for_the_id_it_sends() {
+        let settings = Settings::parse(
+            r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://gw.invalid/v1", "requestsPerMinute": 200},
+                "models": {
+                    "by-key": {"modelID": "wire-id"},
+                    "by-send": {"modelID": "wire-id", "options": {"requestsPerMinute": 20}},
+                    "held": {},
+                    "free": {"options": {"requestsPerMinute": 0}},
+                    "lift": {
+                        "modelID": "another-id",
+                        "options": {"requestsPerMinute": 5000}
+                    }
+                }
+            }}}"#,
+        );
+        let config =
+            Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
+                .unwrap();
+        let rate = |name: &str| config.provider_for(name).unwrap().requests_per_minute;
+
+        assert_eq!(rate("gw/by-key"), Some(20));
+        assert_eq!(
+            rate("gw/by-send"),
+            Some(20),
+            "the model the id names was not the one read"
+        );
+        assert_eq!(rate("gw/wire-id"), Some(20));
+        assert_eq!(rate("gw/held"), Some(200));
+        assert_eq!(rate("gw/free"), None);
+        assert_eq!(rate("gw/lift"), Some(5000));
+        assert_eq!(
+            rate("by-key"),
+            Some(20),
+            "a name reached by bare key lost the id's figure"
+        );
+
+        let silent = Settings::parse(
+            r#"{"provider": {"quiet": {
+                "options": {"baseURL": "https://quiet.invalid/v1"},
+                "models": {"m": {}}
+            }}}"#,
+        );
+        let config =
+            Config::from_lookup_with_providers(complete_env, silent.providers().to_vec()).unwrap();
+        assert_eq!(
+            config.provider_for("quiet/m").unwrap().requests_per_minute,
+            None
+        );
+        assert_eq!(
+            config
+                .provider_for("quiet/a-row-a-listing-returned")
+                .unwrap()
+                .requests_per_minute,
+            None,
+            "a gateway stating no figure held a request back"
+        );
+    }
+
+    /// Both spellings of Google's default publisher share a quota, including an unlisted spelling.
+    /// A different publisher or a protocol that sends the model literally has a separate ID.
+    #[test]
+    fn google_default_publisher_spellings_share_a_quota_without_changing_the_route() {
+        let settings = Settings::parse(
+            r#"{"provider": {
+                "google-vertex": {
+                    "npm": "@ai-sdk/google-vertex",
+                    "options": {"baseURL": "https://vertex.invalid/v1", "requestsPerMinute": 100},
+                    "models": {
+                        "bare": {"modelID": "gemini-m", "options": {"requestsPerMinute": 7}},
+                        "explicit": {"modelID": "google/gemini-m", "options": {"requestsPerMinute": 0}},
+                        "other": {"modelID": "other/gemini-m", "options": {"requestsPerMinute": 3}}
+                    }
+                },
+                "chat": {
+                    "options": {"baseURL": "https://chat.invalid/v1"},
+                    "models": {
+                        "bare": {"modelID": "gemini-m", "options": {"requestsPerMinute": 5}},
+                        "explicit": {"modelID": "google/gemini-m", "options": {"requestsPerMinute": 2}}
+                    }
+                }
+            }}"#,
+        );
+        let config =
+            Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
+                .unwrap();
+        for (provider, key, sent, quota_id, rate) in [
+            ("google-vertex", "bare", "gemini-m", "google/gemini-m", 7),
+            (
+                "google-vertex",
+                "explicit",
+                "google/gemini-m",
+                "google/gemini-m",
+                7,
+            ),
+            (
+                "google-vertex",
+                "gemini-m",
+                "gemini-m",
+                "google/gemini-m",
+                7,
+            ),
+            (
+                "google-vertex",
+                "google/gemini-m",
+                "google/gemini-m",
+                "google/gemini-m",
+                7,
+            ),
+            (
+                "google-vertex",
+                "other",
+                "other/gemini-m",
+                "other/gemini-m",
+                3,
+            ),
+            ("chat", "bare", "gemini-m", "gemini-m", 5),
+            ("chat", "explicit", "google/gemini-m", "google/gemini-m", 2),
+        ] {
+            let requested = format!("{provider}/{key}");
+            let route = config.provider_for(&requested).unwrap();
+            assert_eq!(route.key, key);
+            assert_eq!(route.sent, sent, "{requested}");
+            assert_eq!(route.quota_id, quota_id, "{requested}");
+            assert_eq!(route.requests_per_minute, Some(rate), "{requested}");
+        }
+    }
+
+    /// R27: a block whose own figure is stated answers for a name it does not list, because that name
+    /// is reached by whatever the service serves it at and the configuration holds nothing under it.
+    /// Where a key that sends the id stated zero, the id's only statement is that model's own, and a
+    /// statement of zero cancels the entry's figure: what the id is held to is nothing. The entry's
+    /// figure is still in force for the models that stated no figure of their own.
+    #[test]
+    fn an_id_reached_by_no_entry_is_answered_by_the_entrys_figure() {
+        let settings = Settings::parse(
+            r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://gw.invalid/v1", "requestsPerMinute": 120},
+                "models": {
+                    "free": {"modelID": "discovered-id", "options": {"requestsPerMinute": 0}},
+                    "held": {}
+                }
+            }}}"#,
+        );
+        let config =
+            Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
+                .unwrap();
+        let route = config.provider_for("gw/a-row-a-listing-returned").unwrap();
+        assert_eq!(route.sent, "a-row-a-listing-returned");
+        assert_eq!(route.requests_per_minute, Some(120));
+        assert_eq!(
+            config
+                .provider_for("gw/discovered-id")
+                .unwrap()
+                .requests_per_minute,
+            None,
+            "a model that stated zero was held to the entry's figure"
+        );
+        assert_eq!(
+            config.provider_for("gw/held").unwrap().requests_per_minute,
+            Some(120)
+        );
+    }
+
+    /// R27: an AWS account is reached by the id a block lists rather than by a gateway route, so what
+    /// a block states for one of its models is read through `Config::bedrock_for`, which selects the
+    /// account by that id (BACKEND-55).
+    #[test]
+    fn an_aws_block_carries_the_figure_to_the_account_it_names() {
+        let settings = Settings::parse(
+            r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "requestsPerMinute": 30},
+                "models": {
+                    "openai.gpt-5.6-sol": {},
+                    "pinned-arn": {"options": {"requestsPerMinute": 4}},
+                    "free-arn": {"options": {"requestsPerMinute": 0}}
+                }
+            }}}"#,
+        );
+        let config =
+            Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
+                .unwrap();
+        let account = config.bedrock_for("openai.gpt-5.6-sol").unwrap();
+        assert_eq!(
+            account.requests_per_minute_for("openai.gpt-5.6-sol"),
+            Some(30)
+        );
+        assert_eq!(account.requests_per_minute_for("pinned-arn"), Some(4));
+        assert_eq!(account.requests_per_minute_for("free-arn"), None);
+        assert!(
+            config.provider_for("openai.gpt-5.6-sol").is_none(),
+            "an AWS model was offered to the gateway path"
+        );
     }
 
     /// The two blocks reach different services and a name has to go to the one that recognises it.

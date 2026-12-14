@@ -20,6 +20,7 @@ use crate::anthropic::protocol::Failure;
 use crate::anthropic::what_was_written;
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, Effort, SseDecoder, ToolCall, Usage};
+use crate::request_rate::RateKey;
 use crate::{
     AccountAccess, Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress,
     learned_key, pause_before_retry, read_in_background, refuses_the_body, reply_bound,
@@ -35,6 +36,7 @@ use bravebot_core::value::Labelled;
 use bravebot_net::{Egress, EgressError, Request};
 use protocol::{Decoded, Ending, Event, WireUsage};
 use serde_json::Value;
+use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
 /// Writes the end of a request by a failure the service reported and this build cannot name.
@@ -275,6 +277,12 @@ impl<'a> ResponsesClient<'a> {
     /// Stop reading a streamed reply as soon as this says to.
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.call = self.call.with_cancel(cancel);
+        self
+    }
+
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
         self
     }
 

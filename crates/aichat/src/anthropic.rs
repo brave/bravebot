@@ -26,6 +26,7 @@ pub mod protocol;
 
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, SseDecoder, Usage};
+use crate::request_rate::RateKey;
 use crate::{
     Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress, ReplyWithin, addressed,
     attempts_allowed, learned_key, pause_before_retry, read_in_background, refuses_the_body,
@@ -44,6 +45,7 @@ use protocol::{
     STOP_REASON_CONTEXT_FULL, STOP_REASON_MAX_TOKENS, STOP_REASON_REFUSAL, StreamEvent, WireUsage,
 };
 use serde_json::Value;
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 /// The status the service answers with when it is overloaded.
@@ -216,6 +218,12 @@ impl<'a> AnthropicClient<'a> {
     /// Stop reading a streamed reply as soon as this says to.
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.call = self.call.with_cancel(cancel);
+        self
+    }
+
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
         self
     }
 
