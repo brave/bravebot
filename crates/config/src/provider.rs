@@ -924,11 +924,27 @@ fn a_field_name(name: &str) -> bool {
 /// nothing of it and the buffer is overwritten when the block goes, as a token's is
 /// ([CRED-23](../../../docs/specs/credential-protection.md#CRED-23)).
 #[derive(Clone)]
-pub struct KeyFile(String);
+pub struct KeyFile {
+    written: String,
+    /// Set only for a whole-value `{file:path}` that came from `options.apiKey`. `options.keyFile`
+    /// is stored as the path alone, so the same text there is not read as a reference.
+    from_api_key: bool,
+}
 
 impl KeyFile {
     fn new(written: &str) -> Self {
-        Self(written.to_string())
+        Self {
+            written: written.to_string(),
+            from_api_key: false,
+        }
+    }
+
+    /// A whole-value `{file:path}` from `options.apiKey`, braces kept.
+    fn from_api_key(written: &str) -> Self {
+        Self {
+            written: written.to_string(),
+            from_api_key: true,
+        }
     }
 
     /// The token the file holds, read by [`key_file::read`].
@@ -938,11 +954,16 @@ impl KeyFile {
     /// chose. `options.keyFile` does not expand `~`. A `{file:path}` does, and only here, through
     /// `lookup`: `~` and `~/` become the profile directory, and `~user` does not.
     pub fn read(&self, lookup: impl Fn(&str) -> Option<String>) -> Result<Secret, KeyFileFault> {
-        // A `{file:path}` keeps the braces until this read, so `~` expands here and not for
-        // `options.keyFile`, which is stored as the path alone.
-        let path = match file_reference(&self.0) {
+        // A `{file:path}` written in `options.apiKey` keeps the braces until this read, so `~`
+        // expands here. The same text in `options.keyFile` is a path, braces and all, and is
+        // refused below as any other path that is not absolute.
+        let path = match self
+            .from_api_key
+            .then(|| file_reference(&self.written))
+            .flatten()
+        {
             Some(inner) => expand_file_reference(inner, lookup),
-            None => self.0.clone(),
+            None => self.written.clone(),
         };
         let path = std::path::PathBuf::from(path);
         if !path.is_absolute() {
@@ -954,7 +975,7 @@ impl KeyFile {
 
 impl Drop for KeyFile {
     fn drop(&mut self) {
-        crate::scrub(&mut self.0);
+        crate::scrub(&mut self.written);
     }
 }
 
@@ -1440,7 +1461,7 @@ impl Provider {
                 (None, None)
             }
             (None, Some(written)) => match file_reference(written) {
-                Some(_) => (Some(KeyFile::new(written)), None),
+                Some(_) => (Some(KeyFile::from_api_key(written)), None),
                 None => match env_reference(written) {
                     Some(_) => (None, None),
                     None => (None, Some(Secret::new(written))),
@@ -1691,7 +1712,11 @@ impl Provider {
             None => self.base_url.clone(),
         };
         let resolved = resolved.trim().trim_end_matches('/').to_string();
-        if resolved.starts_with("https://") || resolved.starts_with("http://") {
+        // A port the client cannot read sends the request to the scheme's default port, which is
+        // the refusal a literal baseURL already gets when the block is read.
+        if (resolved.starts_with("https://") || resolved.starts_with("http://"))
+            && unreadable_port(&resolved).is_none()
+        {
             Ok(resolved)
         } else {
             Err(ValueFault::Substitution)
@@ -6495,6 +6520,18 @@ mod tests {
             setting.credential(|_| None),
             Credential::KeyFileUnusable(KeyFileFault::NotAbsolute)
         ));
+        // The same braces in options.keyFile are the path as written. They are not expanded and
+        // not read as a file.
+        for written in ["{file:~/key.txt}", "{file:/tmp/a-key}"] {
+            let braced = gateway_with(&[], Some(written), None);
+            assert!(
+                matches!(
+                    braced.credential(with_home),
+                    Credential::KeyFileUnusable(KeyFileFault::NotAbsolute)
+                ),
+                "{written}"
+            );
+        }
         for (written, provider) in [
             ("{file:~/absent.txt}", brace("~/absent.txt")),
             ("{file:~other/key.txt}", brace("~other/key.txt")),
@@ -6556,6 +6593,11 @@ mod tests {
         assert!(
             provider
                 .endpoint(|_| Some("not-a-url".to_string()))
+                .is_err()
+        );
+        assert!(
+            provider
+                .endpoint(|_| Some("https://host:abc/v1".to_string()))
                 .is_err()
         );
         let said = format!("{:?}", provider.endpoint(|_| Some("not-a-url".to_string())));

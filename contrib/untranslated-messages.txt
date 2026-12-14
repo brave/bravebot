@@ -144,6 +144,7 @@ fr:gateway-key-file-too-large
 fr:gateway-key-file-unreadable
 fr:hover-panel-close-peek
 fr:hover-panel-sandbox
+fr:import-key-file-relative
 fr:inline-select-keys
 fr:keybindings-undeliverable
 fr:keybindings-undeliverable-more
