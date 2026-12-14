@@ -153,10 +153,11 @@ A decision or an answer names the request of the question the view shows, of a k
 <a id="CLIENT-10"></a>
 ### CLIENT-10: a recorded session plays only in a test build
 
-The replay transport plays a recording through the real client: it answers each request from the recording's next step for that method and plays the unasked lines when the test says, and refuses a request the recording has no answer for. It and its recordings, which hold synthetic data only, are built for the crate's tests and for a build that asks for the `replay` feature, and the crate refuses to compile with that feature in a build without debug assertions, which the release profile is, so a release build has no way to show a session that no pinned host sent.
+The replay transport plays a recording through the real client: it answers each request from the recording's next step for that method and plays the unasked lines when the test says, and refuses a request the recording has no answer for. It and its recordings, which hold synthetic data only, are built for the crate's tests and for a build that asks for the `replay` feature, and the crate refuses to compile with that feature in a build without debug assertions, which the release profile is, so a release build has no way to show a session that no pinned host sent. The phone's own link can be made over a recording as well: it connects once the app is in the foreground, to a host that serves the recording and says it is ready, keeps its sends in memory, and plays the recording's unasked lines when the app says.
 
 `verified-by: bravebot_session_client::replay::a_recording_played_through_the_client_shows_its_session_and_takes_an_answer`
 `verified-by: bravebot_session_client::replay::a_request_the_recording_does_not_answer_before_its_next_batch_is_refused`
+`verified-by: bravebot_session_client::replay::a_link_over_the_recording_connects_serves_its_session_and_plays_on`
 `verified-by: bravebot_session_client::replay::a_recording_that_is_not_a_list_of_steps_is_refused`
 `verified-by: by-construction (crates/session-client/src/lib.rs compiles the replay module only for tests or the replay feature, and stops the build with compile_error! when that feature is asked for without debug assertions)`
 
