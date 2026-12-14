@@ -9,6 +9,7 @@ governs:
   - crates/session-presenter/src/fixtures.rs
   - crates/session-presenter/src/lib.rs
   - crates/session-presenter/src/local.rs
+  - crates/session-presenter/src/messages.rs
   - crates/session-presenter/src/questions.rs
   - crates/session-presenter/src/rows.rs
   - crates/session-presenter/src/screens.rs
@@ -204,6 +205,22 @@ Each request for the list of sessions, and each pick of a session to open or a n
 `verified-by: bravebot_session_presenter::screen_tests::a_held_session_is_listed_as_its_view_says`
 `verified-by: bravebot_session_presenter::screen_tests::an_ended_session_is_not_listed_as_waiting_for_an_answer`
 `verified-by: bravebot_session_bindings::tests::the_drawer_lists_opens_and_says_what_failed`
+
+<a id="PRESENT-16"></a>
+### PRESENT-16: each state names the message that says it
+
+Every state a screen gives, and every word the chat screen and its cards draw beside one (a card's labels and buttons, a row's summary, the line above the composer, what a session or the link to the host is doing), is named by the id of a message in the catalogs and the values for that message's holes, and is never a word of the presenter's. A hole for words that come from the agent or from outside takes segments, so the app draws their marks; a hole for a number takes the digits, and where the message counts, the language's plural rules form the words around it. The functions that name a message choose by a match over the state with no catch-all arm, so a state added without a message does not compile. Each message the presenter names is in the reference with exactly those holes, each catalog the phone ships in says every message and reads those holes and no others, and the reference holds no message for the phone that nothing names. A state is said by the message of its own name, so two states share a message only where they say the same thing to a person.
+
+**Why.** An app that chose its own words would write the same rules twice, and the two would drift apart in the one place a person reads them. An id is a name and not a word, so the presenter stays free of language, and a state with no message is found by a build and not on a phone.
+
+`verified-by: bravebot_session_presenter::messages::every_message_a_state_gives_is_one_the_catalogs_are_held_to`
+`verified-by: bravebot_session_presenter::messages::every_message_in_the_list_is_said_by_something`
+`verified-by: bravebot_session_presenter::messages::each_line_above_the_composer_is_said_by_its_own_message`
+`verified-by: bravebot_session_presenter::messages::each_reason_a_card_offers_no_answer_and_each_kind_is_said_by_its_own_message`
+`verified-by: bravebot_session_presenter::messages::each_state_of_a_row_is_said_by_its_own_message`
+`verified-by: bravebot_session_presenter::messages::each_state_of_the_sessions_list_and_the_link_is_said_by_its_own_message`
+`verified-by: bravebot_session_presenter::messages::each_label_is_said_by_its_own_message`
+`verified-by: bravebot_session_presenter::messages::the_functions_fill_the_holes_in_the_order_the_message_reads_them`
 
 ## Known costs
 

@@ -20,6 +20,7 @@ pub mod cards;
 pub mod drawer;
 pub mod fixtures;
 pub mod local;
+pub mod messages;
 pub mod questions;
 pub mod rows;
 pub mod screens;
