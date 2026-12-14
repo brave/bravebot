@@ -2535,3 +2535,20 @@ fn starting_an_answer_makes_the_cards_check_itself() {
     );
     assert_eq!(replies(&wire, "ask.reply"), 0);
 }
+
+/// A debug build of the app plays a recording with no host, and the library it calls must carry
+/// the recording for it to. Without this export nothing refers to the recording, a linker drops
+/// it, and a release build's check that it holds none could not tell a library that has it from
+/// one that does not.
+#[cfg(feature = "replay")]
+#[test]
+fn the_replay_build_carries_the_recorded_session() {
+    let recording: Value =
+        serde_json::from_str(&crate::objects::replay_recording()).expect("the recording is JSON");
+    assert!(
+        recording["steps"]
+            .as_array()
+            .is_some_and(|steps| !steps.is_empty()),
+        "the recording holds no steps"
+    );
+}
