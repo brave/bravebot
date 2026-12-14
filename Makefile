@@ -87,7 +87,7 @@ help:
 	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
 	@echo "  make check-android         Build the Android app (Kotlin, lint, JVM tests, both build types) and check the release APK holds no recorded session; needs the Android SDK, JDK 21 and NDK 27.1, and no device"
 	@echo "  make check-android-deps    Check the libraries the Android app ships against advisories and the licence list"
-	@echo "  make check-android-device  Install the debug build on the one attached device or emulator, or SERIAL=..., and check it runs"
+	@echo "  make check-android-device  Install the debug and the release build on the one attached device or emulator, or SERIAL=..., and check the debug window can be screenshotted and the release one cannot"
 	@echo "  make check-all             All local checks, including Linux, UI and the security scan"
 	@echo "  make locales               What each translation has, and what it is missing"
 	@echo "  make check-linux           The same checks on Linux, current stable toolchain"
@@ -976,7 +976,8 @@ check-android-deps:
 .PHONY: check-android-device
 check-android-device:
 	python3 contrib/check-android-device.py --selftest
-	python3 contrib/check-android-device.py $(if $(SERIAL),--serial $(SERIAL))
+	python3 contrib/check-android-device.py --build debug $(if $(SERIAL),--serial $(SERIAL))
+	python3 contrib/check-android-device.py --build release $(if $(SERIAL),--serial $(SERIAL))
 
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
 # steps below.

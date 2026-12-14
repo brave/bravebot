@@ -10,7 +10,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DebugWindowPolicyTest {
-    /** A debug build can be screenshotted, so a developer or an agent can see the app running. */
+    /**
+     * The policy of a debug build leaves the window open to screenshots, so a developer or an agent can
+     * see the app running. That the activity follows it is checked on a device.
+     */
     @Test
     fun the_debug_build_can_be_screenshotted() {
         assertTrue("the debug build is not marked debuggable", BuildConfig.DEBUG)

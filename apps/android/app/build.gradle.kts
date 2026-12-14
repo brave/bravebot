@@ -165,7 +165,8 @@ dependencyLocking {
 }
 
 androidComponents {
-    // The release build's own tests run too: they are the ones that show its window is secure.
+    // The release build's own tests run too. They cover the policy that decides whether the window
+    // is secure; that the activity applies it is checked on a device by check-android-device.
     beforeVariants(selector().withBuildType("release")) { variant ->
         variant.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
     }

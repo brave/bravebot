@@ -4,20 +4,24 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this file,
 # You can obtain one at https://mozilla.org/MPL/2.0/.
 
-"""Install the Android app's debug build on one device or emulator and check it runs.
+"""Install a build of the Android app on one device or emulator and check how its window looks.
 
-It installs the debug APK the app's Gradle build made, starts the app, and fails where the screen
-does not show the phone's words from the generated resources (read from the screen's own
-accessibility tree, in whichever language the device is set to) or where the part of a screenshot
-under those words is one colour, which is how a window kept out of screenshots looks. Only the
-window is drawn black: the status bar around it is still in the picture, so the check looks at
-the words' own area and not at the whole screenshot. The debug build is the one that can be
-screenshotted, so the check is also that it can be. A screen that is off or locked fails it too.
+With `--build debug`, the default, it installs the debug APK the app's Gradle build made, starts the
+app, and fails where the screen does not show the phone's words from the generated resources (read
+from the screen's own accessibility tree, in whichever language the device is set to) or where the
+part of a screenshot under those words is one colour, which is how a window kept out of screenshots
+looks. With `--build release` it installs the release APK and fails where that part of a screenshot
+shows the words, since the release build sets FLAG_SECURE. This is the only check that the
+activity applies the flag: the JVM tests cover the policy that decides it.
+
+Only the window is drawn black: the status bar around it is still in the picture, so the check
+looks at the words' own area and not at the whole screenshot. A screen that is off or locked fails
+it too.
 
 It changes the device it runs on: it installs the app and starts it. It does nothing unless a
 device is named with --serial or exactly one is attached, and it asks for no other.
 
-    check-android-device.py [--serial SERIAL] [--apk APK]
+    check-android-device.py [--build debug|release] [--serial SERIAL] [--apk APK]
     check-android-device.py --selftest
 
 Standard library only, apart from the adb it runs.
@@ -32,9 +36,15 @@ import time
 import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
-APK = ROOT / "apps/android/app/build/outputs/apk/debug/app-debug.apk"
+APKS = {
+    "debug": ROOT / "apps/android/app/build/outputs/apk/debug/app-debug.apk",
+    "release": ROOT / "apps/android/app/build/outputs/apk/release/app-release.apk",
+}
 RESOURCES = ROOT / "apps/android/app/build/generated/rust/res"
-ACTIVITY = "com.brave.bravebot.debug/com.brave.bravebot.MainActivity"
+ACTIVITIES = {
+    "debug": "com.brave.bravebot.debug/com.brave.bravebot.MainActivity",
+    "release": "com.brave.bravebot/com.brave.bravebot.MainActivity",
+}
 # The message the app's one screen shows.
 MESSAGE = "phone_list_empty"
 
@@ -142,6 +152,22 @@ def region_is_blank(data, bounds):
     return len(colours) <= 1
 
 
+def window_problems(build, accepted, hierarchy, screenshot):
+    """What is wrong with how `build`'s window looks: the debug build's must show its words in a
+    screenshot, and the release build's must not, since it sets FLAG_SECURE. Both must show the
+    words in the accessibility tree, which a secure window does not hide."""
+    if not shows(hierarchy, accepted):
+        return [f"the screen does not show any of {accepted}, or the screen is off or locked"]
+    blank = region_is_blank(screenshot, bounds_of(hierarchy, accepted))
+    if build == "debug" and blank:
+        return ["a screenshot of the window is one colour where the words are, so the debug build "
+                "cannot be screenshotted"]
+    if build == "release" and not blank:
+        return ["a screenshot of the window shows the words, so the release build can be "
+                "screenshotted"]
+    return []
+
+
 def adb(serial, *arguments, binary=False):
     done = subprocess.run(["adb", "-s", serial, *arguments], capture_output=True,  # nosemgrep: gitlab.bandit.B603
                           check=False)
@@ -196,6 +222,16 @@ def selftest():
         ("a window that is shown, in a filtered PNG", region_is_blank(filtered, (0, 1, 4, 3)), False),
         ("a picture that cannot be read", region_is_blank(b"nope", (0, 0, 1, 1)), True),
         ("words with no place", region_is_blank(shown, None), True),
+        ("a debug window that is shown", window_problems("debug", ["No sessions yet."], tree, shown), []),
+        ("a debug window that is blank", window_problems("debug", ["No sessions yet."], tree, secure),
+         ["a screenshot of the window is one colour where the words are, so the debug build cannot be "
+          "screenshotted"]),
+        ("a release window that is blank", window_problems("release", ["No sessions yet."], tree, secure),
+         []),
+        ("a release window that is shown", window_problems("release", ["No sessions yet."], tree, shown),
+         ["a screenshot of the window shows the words, so the release build can be screenshotted"]),
+        ("a release screen with no words", window_problems("release", ["Other"], tree, secure),
+         ["the screen does not show any of ['Other'], or the screen is off or locked"]),
     )
     for claim, got, expected in cases:
         if got != expected:
@@ -212,7 +248,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--selftest", action="store_true")
     parser.add_argument("--serial")
-    parser.add_argument("--apk", type=Path, default=APK)
+    parser.add_argument("--build", choices=sorted(APKS), default="debug")
+    parser.add_argument("--apk", type=Path, help="an APK to install, in place of the build's own")
     args = parser.parse_args()
     if args.selftest:
         return selftest()
@@ -230,8 +267,8 @@ def main():
         print("check-android-device: build the app first: the generated resources are missing",
               file=sys.stderr)
         return 2
-    adb(serial, "install", "-r", str(args.apk))
-    adb(serial, "shell", "am", "start", "-W", "-n", ACTIVITY)
+    adb(serial, "install", "-r", str(args.apk or APKS[args.build]))
+    adb(serial, "shell", "am", "start", "-W", "-n", ACTIVITIES[args.build])
     time.sleep(2)
     try:
         adb(serial, "shell", "uiautomator", "dump", "/sdcard/bravebot-window.xml")
@@ -240,17 +277,13 @@ def main():
         subprocess.run(["adb", "-s", serial, "shell", "rm", "-f", "/sdcard/bravebot-window.xml"],  # nosemgrep: gitlab.bandit.B603
                        capture_output=True, check=False)
     screenshot = adb(serial, "exec-out", "screencap", "-p", binary=True)
-    problems = []
-    if not shows(hierarchy, accepted):
-        problems.append(f"the screen does not show any of {accepted}, or the screen is off or locked")
-    elif region_is_blank(screenshot, bounds_of(hierarchy, accepted)):
-        problems.append("a screenshot of the window is one colour where the words are, so the debug "
-                        "build cannot be screenshotted")
+    problems = window_problems(args.build, accepted, hierarchy, screenshot)
     for line in problems:
         print(f"check-android-device: {line}", file=sys.stderr)
     if problems:
         return 1
-    print(f"check-android-device: {serial} shows the app, and a screenshot of it shows the words")
+    print(f"check-android-device: the {args.build} build on {serial} shows the app, and its window is "
+          + ("open to" if args.build == "debug" else "kept out of") + " screenshots")
     return 0
 
 
