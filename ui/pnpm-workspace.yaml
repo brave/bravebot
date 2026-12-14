@@ -6,10 +6,10 @@ overrides:
 # @electron/packager reaches glob and minimatch through @electron/asar, and glob 9 to 14.0.1
 # (GHSA-3g3m-2fjr-6pw4) and minimatch 7 to 11.0.0 (GHSA-g3hv-75wg-m249) carry advisories. 14.0.2 and
 # 11.0.1 fix them. Remove these once the Electron tooling depends on those releases or later.
-# minimatch is pinned to 11.0.8 because Socket blocks 11.0.9 as recently published. Use ^11.0.1 again
-# once the newest release is old enough.
+# minimatch 11.0.6 to 11.0.9 carry GHSA-3924-r96c-gp9w, which 11.0.10 fixes. It stays an exact pin
+# because Socket blocks recently published releases: use ^11.0.10 once 11.0.13 is old enough.
   "glob@>=9.0.0 <14.0.2": "^14.0.2"
-  "minimatch@>=7.0.0": "11.0.8"
+  "minimatch@>=7.0.0": "11.0.10"
 
 # @electron/packager, app-builder-lib and builder-util reach cross-spawn 7.0.6, which carries
 # GHSA-ghv9-86vm-4v8m (command injection on Windows when spawning batch files). 7.1.0 fixes it.

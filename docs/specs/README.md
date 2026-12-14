@@ -214,7 +214,9 @@ Front matter, then numbered clauses. Everything outside a clause is commentary a
   `none (gap: ...)` for a page still owed, which is the site's backlog.
 - **`verified-by:`** lines name the tests that pin a clause, as `crate::module::test_name`. The
   coverage check reads them, fails when a name does not resolve to a test that exists, and drafts a
-  bug for any clause whose value is `none`. `by-construction` is for a clause nothing can execute,
+  bug for any clause whose value is `none`. A pin is a line of its own, indented or not and with or
+  without the backticks, or a cell of a table a clause carries; the token written inside a sentence
+  pins nothing, for the same reason that a sentence about a clause is not the clause. `by-construction` is for a clause nothing can execute,
   such as a crate having no dependencies, and says in brackets what makes it hold. A file the
   bracket names by its path from a repository-root directory has to exist: the check fails a path
   that does not, so a test file that is renamed or deleted fails here and not only in the job that

@@ -116,6 +116,10 @@ def issue(state="open", pull=False, assignees=(), labels=()):
 
 
 class ImplementIssues(unittest.TestCase):
+    # What the implement-issues recipe reads from the environment, and the make flags a caller that is
+    # itself a recipe passes its command variables back in.
+    AMBIENT = ("NOTES", "ISSUES", "FORCE", "BYPASS", "BRAVEBOT", "MAKEFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "MFLAGS")
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root, True)
@@ -143,10 +147,14 @@ class ImplementIssues(unittest.TestCase):
             FAKE_LOG=str(self.log_path),
             FAKE_SESSION=str(self.session_path),
         )
-        # The Makefile target runs the client the environment names in place of the one on PATH, so a
-        # person with BRAVEBOT exported would have their real client opened on the test's terminal
-        # (brave/bravebot#3591).
-        self.env.pop("BRAVEBOT", None)
+        # The Makefile target reads these out of the environment, and a caller that is itself a make
+        # recipe passes its command variables back through MAKEFLAGS, so a session started by
+        # `make implement-issues NOTES=...` is a caller that has NOTES, ISSUES and BYPASS exported.
+        # Left in self.env they reach every make the tests run: BRAVEBOT opens a person's real client
+        # on the test's terminal (brave/bravebot#3591) and the caller's NOTES adds a line to the prompt
+        # the notes test asserts on (brave/bravebot#5126).
+        for name in self.AMBIENT:
+            self.env.pop(name, None)
 
     def start(self, argument, tty=True, client=None, notes=None, flags=()):
         command = [
@@ -757,12 +765,51 @@ class ImplementIssues(unittest.TestCase):
     def test_a_client_the_environment_names_is_not_the_one_the_make_target_runs(self):
         """brave/bravebot#3591: the recipe takes BRAVEBOT from the environment, so the notes test opened a
         person's real client on its terminal and waited for it for the full minute."""
-        done = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), "ImplementIssues.test_the_make_target_passes_the_notes_through"],
-            env=dict(os.environ, BRAVEBOT=str(self.root / "no-such-client")),
-            capture_output=True, text=True, timeout=120,
+        done = self.as_a_caller(
+            "ImplementIssues.test_the_make_target_passes_the_notes_through",
+            BRAVEBOT=str(self.root / "no-such-client"),
         )
         self.assertEqual(done.returncode, 0, done.stderr)
+
+    def as_a_caller(self, *tests, **ambient):
+        """Run tests of this file in a child whose environment is the caller's, as make leaves it.
+
+        The child's own setUp is the only thing that can keep a variable of the caller's out of the make
+        it runs, so a variable it does not remove is a variable the tests run with."""
+        env = {name: value for name, value in os.environ.items() if name not in self.AMBIENT}
+        return subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), *tests],
+            env=dict(env, **ambient), capture_output=True, text=True, timeout=120,
+        )
+
+    def test_the_environment_the_tests_give_their_children_holds_none_of_what_make_reads(self):
+        """Every make the tests run takes its environment from self.env, and the recipe reads NOTES,
+        ISSUES, FORCE, BYPASS and BRAVEBOT out of it, so one of the caller's left there is one the make
+        the tests run reads, and MAKEFLAGS there puts the caller's command variables into that make.
+        The suite is run by a recipe itself, where make sets MAKELEVEL and MAKEFLAGS (brave/bravebot#5126)."""
+        self.assertEqual([name for name in self.AMBIENT if name in self.env], [])
+
+    def test_a_caller_that_ran_the_recipe_does_not_reach_the_make_the_tests_run(self):
+        """brave/bravebot#5126: `make implement-issues NOTES=...` exports the variables the recipe reads,
+        and a recipe that calls another make passes its command variables back through MAKEFLAGS, so the
+        selftest was run with the caller's NOTES and asserted a prompt with a line the caller added."""
+        child = (
+            "ImplementIssues.test_the_make_target_passes_the_notes_through",
+            "ImplementIssues.test_the_environment_the_tests_give_their_children_holds_none_of_what_make_reads",
+        )
+        for caller, ambient in (
+            ("the variables the recipe reads", {
+                "NOTES": "from the caller", "ISSUES": "10", "FORCE": "1", "BYPASS": "1",
+                "BRAVEBOT": str(self.root / "no-such-client"),
+            }),
+            ("the make flags that carry them", {
+                "MAKEFLAGS": "ISSUES=10 FORCE=1 BYPASS=1 NOTES=from-the-flags",
+                "MAKEOVERRIDES": "ISSUES=10 FORCE=1 BYPASS=1 NOTES=from-the-flags",
+                "MAKELEVEL": "3", "MFLAGS": "ISSUES=10 NOTES=from-the-flags",
+            }),
+        ):
+            done = self.as_a_caller(*child, **ambient)
+            self.assertEqual(done.returncode, 0, f"{caller}: {done.stderr or done.stdout}")
 
     def test_a_command_that_runs_past_its_time_is_ended_with_everything_it_started(self):
         """A recipe's children are not the child `communicate` gives up on, and a hang that left them
