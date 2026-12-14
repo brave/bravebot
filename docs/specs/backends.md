@@ -2316,8 +2316,9 @@ charged at 1.25 times. A reply that states no split, a split of `null`, a split 
 and a one-hour figure of `null` all give 0, so a write that is not split is read as the shorter one. A
 one-hour figure above the write is cut to it, and a sum of two requests' figures never holds more of
 the write in the one-hour lifetime than the write holds. A record keeps the figure only where it is
-above zero. Only Anthropic's reader sets it: Bedrock's `cacheDetails` and the OpenAI-compatible and
-Responses readers leave it at 0, so a write on those routes is not shown as a one-hour write. The usage also
+above zero. Bedrock states the split in `cacheDetails`, an entry for each `ttl` of `5m` or `1h` it wrote
+part of the write for, and its reader adds the entries naming the hour; the OpenAI-compatible and
+Responses readers leave the figure at 0, so a write on those routes is not shown as a one-hour write. The usage also
 says whether the reply stated either figure as a number, which each protocol's reader decides from
 whether the numeric field is present and from nothing else in the reply, so a round that stated a
 read of zero is told from a service that stated nothing; a session record keeps the figures for the
@@ -2480,6 +2481,9 @@ says which turn it speaks for, the counts beside it being the session's.
 
 `verified-by: bravebot_bedrock::protocol::a_cached_round_is_told_apart_from_one_that_read_the_whole_prompt`
 `verified-by: bravebot_bedrock::lib::both_halves_of_the_cost_survive_the_stream`
+`verified-by: bravebot_bedrock::lib::the_lifetime_split_of_a_streamed_write_reaches_the_completed_bill`
+`verified-by: bravebot_bedrock::protocol::the_one_hour_share_of_a_write_is_read_from_the_lifetime_split`
+`verified-by: bravebot_bedrock::protocol::a_split_the_reply_leaves_out_reads_as_the_shorter_write`
 `verified-by: bravebot_aichat::anthropic::protocol::cached_tokens_are_counted_as_the_prompt_they_were_and_carried_apart`
 `verified-by: bravebot_aichat::anthropic::protocol::the_one_hour_share_of_a_write_is_carried_apart_and_the_write_stays_whole`
 `verified-by: bravebot_aichat::anthropic::protocol::a_missing_or_impossible_one_hour_share_reads_as_none_or_the_whole_write`

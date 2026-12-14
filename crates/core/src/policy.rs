@@ -863,6 +863,9 @@ pub enum NobodyToAsk {
     NoGrant,
     /// The request is not a form this client can put (MCP-4).
     NotAForm,
+    /// The call has spent the whole of the time it may wait for forms, so no later one is put
+    /// (SERVERS-28).
+    Spent,
 }
 
 impl NobodyToAsk {
@@ -875,6 +878,7 @@ impl NobodyToAsk {
             Self::Plan => "a plan run has no moment to put it at",
             Self::NoGrant => "this run holds no grant to call the server",
             Self::NotAForm => "the request is not a form this client can put",
+            Self::Spent => "the call has spent the time it may wait for forms",
         }
     }
 }
@@ -29538,7 +29542,7 @@ five
 
         /// TRACE-1, TRACE-2, SERVERS-28: a server's request for input is recorded as a pass under
         /// `elicitation`, naming the alias the person gave the server, the count of fields and, where
-        /// nobody was asked, one of six fixed reasons. Nothing else varies: two requests with
+        /// nobody was asked, one of seven fixed reasons. Nothing else varies: two requests with
         /// different counts differ in the count alone, and the words of a reason are the same
         /// whatever the request held. The regression it rejects is an entry that carries a word of
         /// the request (a title or message), leaves the count out, or is a refusal for a no nobody
@@ -29552,6 +29556,7 @@ five
                 NobodyToAsk::Plan,
                 NobodyToAsk::NoGrant,
                 NobodyToAsk::NotAForm,
+                NobodyToAsk::Spent,
             ];
             let mut sink = RecordingSink::new();
             let mut turn = open_policy(&mut sink);

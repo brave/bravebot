@@ -55,10 +55,10 @@ A turn's cost is one number in units of an uncached input token: fresh tokens co
 reads 0.10, cache writes 1.25 (Anthropic) or 1.0 (OpenAI), and output 5 or 8. Anthropic bills a
 one-hour cache write at 2x base. bravebot reports the one-hour part of each request's write as
 `cache_written_1h` in the `request` object of its `--json-stream` `usage` events (CLI-24), and the
-bench prices that part at `write_1h` (2.0 for Anthropic) and the rest of the write at `write`. Only
-Anthropic's Messages API states the split (BACKEND-31), so a bravebot run on Bedrock, OpenRouter or
-Brave's gateway reports 0 and every write on those routes is weighted at 1.25x, which undercounts a
-one-hour write there. Claude Code, Codex and opencode report no split, so their writes are weighted
+bench prices that part at `write_1h` (2.0 for Anthropic) and the rest of the write at `write`.
+Anthropic's Messages API states the split (BACKEND-31), as Bedrock's `cacheDetails` does, so a
+bravebot run on OpenRouter or Brave's gateway reports 0 and every write on those routes is weighted
+at 1.25x, which undercounts a one-hour write there. Claude Code, Codex and opencode report no split, so their writes are weighted
 at `write`. A contestant can choose a profile or state its own numbers with
 `"weights": {"write": 1.25, "write_1h": 2.0, "read": 0.1, "output": 5}`, and a table with no `write_1h`
 prices every write at `write`. These are list-price ratios, so change them if the prices you pay differ.

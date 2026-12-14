@@ -1516,11 +1516,14 @@ impl Session {
                 // confirmer of the run that made the call, on this server's own pipe, and answered
                 // `cancel` where that run cannot ask (SERVERS-28).
                 let (confirmer, caller, told) = asking;
+                // One full form's allowance, which this call keeps as its own form time: the first
+                // request may have all of it and a later one only what is left (SERVERS-28).
+                let left = server.elicitation_limit();
                 let mut putting = Putting {
                     confirmer,
                     alias,
                     caller,
-                    limit: server.elicitation_limit(),
+                    left,
                     told,
                     put: false,
                 };
@@ -2227,6 +2230,7 @@ impl Told {
                     NobodyToAsk::Plan => t!(mcp_elicit_why_plan).to_string(),
                     NobodyToAsk::NoGrant => t!(mcp_elicit_why_no_grant).to_string(),
                     NobodyToAsk::NotAForm => t!(mcp_elicit_why_not_a_form).to_string(),
+                    NobodyToAsk::Spent => t!(mcp_elicit_why_spent).to_string(),
                 };
                 t!(mcp_elicit_unasked, alias = alias, reason = reason)
             }
@@ -2246,8 +2250,11 @@ struct Putting<'a, C: Confirmer> {
     confirmer: &'a mut C,
     alias: &'a str,
     caller: Caller,
-    /// How long the form may stay unanswered, which the front end closes it on.
-    limit: Duration,
+    /// The time this call may still wait for forms: one full form's allowance at its first request,
+    /// less every form already put, and never below zero. A later form is offered only this, so a
+    /// server that asks again cannot hold the call open for a fresh full allowance each time. Read
+    /// once per request and never from anything a server wrote (SERVERS-28).
+    left: Duration,
     told: &'a RefCell<Vec<Told>>,
     /// Whether the last [`ElicitationHandler::elicit`] put a form to the person, as opposed to
     /// answering `cancel` for a caller that cannot ask or a grant that was withdrawn.
@@ -2273,7 +2280,10 @@ impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
             // longer call is not asked for anything either (SERVERS-9).
             let held = policy.holds_capability(Capability::McpCall(ServerAlias::new(self.alias)));
             (!held).then_some(NobodyToAsk::NoGrant)
-        });
+        })
+        // A call the person was already asked by has spent that form time, so a later request is
+        // answered `cancel` without a form rather than given a fresh full allowance (SERVERS-28).
+        .or_else(|| self.left.is_zero().then_some(NobodyToAsk::Spent));
         if let Some(why) = nobody {
             policy.record_elicitation_unasked(self.alias, Some(fields), why);
             self.told.borrow_mut().push(Told::Unasked(why));
@@ -2281,7 +2291,7 @@ impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
         }
         policy.record_elicitation_put(self.alias, fields);
         self.put = true;
-        let asking = form(policy, &request, self.alias, self.limit);
+        let asking = form(policy, &request, self.alias, self.left);
         let answers = self.confirmer.ask_user(&asking);
         if answers
             .iter()
@@ -2297,10 +2307,14 @@ impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
     }
 
     /// The time the form was open, which is the whole call where one was put and none where the
-    /// request was answered `cancel` without asking anybody (SERVERS-28).
+    /// request was answered `cancel` without asking anybody (SERVERS-28). The same time comes off
+    /// this call's allowance for forms, so the next request is offered only what is left of it.
     fn open_for(&mut self, handled: Duration) -> Duration {
         match self.put {
-            true => handled,
+            true => {
+                self.left = self.left.saturating_sub(handled);
+                handled
+            }
             false => Duration::ZERO,
         }
     }
@@ -3777,7 +3791,7 @@ pub(crate) mod tests {
                 confirmer,
                 alias: "weather",
                 caller,
-                limit: Duration::from_secs(300),
+                left: Duration::from_secs(300),
                 told: &told,
                 put: false,
             },
@@ -3848,7 +3862,7 @@ pub(crate) mod tests {
                 confirmer: &mut confirmer,
                 alias: "weather",
                 caller,
-                limit: Duration::from_secs(300),
+                left: Duration::from_secs(300),
                 told: &told,
                 put: false,
             };
@@ -3860,6 +3874,82 @@ pub(crate) mod tests {
                 "{caller:?}, granted {granted}, can ask {can_ask}"
             );
         }
+    }
+
+    /// The second form a call is offered where its allowance for forms is `allowance` and its first
+    /// form was open for `first_open`, with what the call was told: `None` where no second form was
+    /// put.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn over_two_forms(
+        allowance: Duration,
+        first_open: Duration,
+    ) -> (Option<ask::Asking>, Vec<Told>) {
+        let mut confirmer = can();
+        let mut sink = RecordingSink::new();
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "put a server's question");
+        let mut policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::McpCall(ServerAlias::new("weather"))]),
+            &mut sink,
+        )
+        .expect("policy");
+        let told = RefCell::new(Vec::new());
+        let mut putting = Putting {
+            confirmer: &mut confirmer,
+            alias: "weather",
+            caller: Caller::Turn,
+            left: allowance,
+            told: &told,
+            put: false,
+        };
+        let mut second = None;
+        for at in 0..2 {
+            ElicitationHandler::elicit(&mut putting, &mut policy, a_form());
+            if putting.put && at == 1 {
+                second = putting.confirmer.forms.get(1).cloned();
+            }
+            ElicitationHandler::<RecordingSink>::open_for(&mut putting, first_open);
+        }
+        (second, told.into_inner())
+    }
+
+    /// SERVERS-28: a call's form time is one full form's, and the whole call spends it. A call whose
+    /// first form took all of it is offered no second one, and one whose first form took part of it
+    /// is offered only the rest, so a server that asks again cannot hold a call open for a fresh
+    /// full allowance each time. Rejects: an implementation that gives every form the whole
+    /// allowance, which lets one call wait a multiple of the time a person agreed to.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_second_form_is_offered_only_what_is_left_of_the_calls_one_form_allowance() {
+        let allowance = Duration::from_secs(300);
+
+        let (second, told) = over_two_forms(allowance, allowance);
+        assert!(second.is_none(), "a form was put with nothing left");
+        assert_eq!(told, [Told::Unasked(NobodyToAsk::Spent)]);
+        let mut reporter = crate::report::RecordingReporter::default();
+        say_what_was_told(
+            &mut reporter,
+            "weather",
+            RefCell::new(vec![Told::Unasked(NobodyToAsk::Spent)]),
+        );
+        assert_eq!(
+            reporter.notices,
+            [t!(
+                mcp_elicit_unasked,
+                alias = "weather",
+                reason = t!(mcp_elicit_why_spent)
+            )]
+        );
+
+        let (second, told) = over_two_forms(allowance, Duration::from_secs(150));
+        assert!(told.is_empty(), "{told:?}");
+        let server = second.expect("a second form was put");
+        assert_eq!(
+            server.server.expect("a server's form").closes_after,
+            Duration::from_secs(150)
+        );
     }
 
     pub(crate) fn can() -> Putting1 {
@@ -3918,7 +4008,7 @@ pub(crate) mod tests {
                 confirmer: &mut confirmer,
                 alias: "weather",
                 caller: Caller::Turn,
-                limit: Duration::from_secs(300),
+                left: Duration::from_secs(300),
                 told: &told,
                 put: false,
             },

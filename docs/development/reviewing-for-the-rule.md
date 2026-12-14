@@ -353,6 +353,16 @@ reaches is not text, which
 chose the sentence from a name, would be a violation of shape 1 or 3 and is not covered by this
 paragraph.
 
+A `run` line with a `~` whose home directory is not valid UTF-8 is refused the same way, and the
+home is not a name read out of a directory. `home::profile` reads it from the person's own
+environment, so no checkout, file or directory supplies it and no untrusted byte decides anything
+about it. The refusal is one fixed sentence the driver wrote, holding no byte of the home and no
+count, and it is raised before a command rule or a walk is asked about the word, so neither learns
+anything from it. What remains is one bit about the session, whether this machine's home can be an
+operand, which is the same kind of bit as whether it has a home at all. A change that put a byte of
+the home in the sentence, or chose the sentence from the home's text, would be a violation of shape
+1 or 3 and is not covered by this paragraph.
+
 The same holds for whether a `run` line is refused by a `deny` command rule, or requires approval by
 an `ask` one, according to the names a pattern in the line matched (PERM-1, CMDLINE-4). The rule is
 matched against each stage's program word and complete expanded argv, and also against what is left

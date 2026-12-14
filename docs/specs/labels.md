@@ -21,7 +21,7 @@ guards:
       - crates/agent/src/mcp.rs: 3
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
-      - crates/agent/src/tools.rs: 32
+      - crates/agent/src/tools.rs: 35
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/team_board.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
@@ -1716,7 +1716,12 @@ arrives at all.
   The bit is bounded by the calls the planner makes, and the sentence is the
   same for every name and every count. A change that spells the name, its rendering or a count,
   or chooses the sentence from any of them, is a violation of shape 1 or 3 and is not covered
-  here.
+  here. A `~` whose home directory is not valid UTF-8 is refused the same way and is not this
+  cost: the home is read from the person's own environment rather than out of a directory, so no
+  entry of any directory decides whether the line is refused and nothing the planner learns is
+  about a directory nobody vouched for. The bit is whether this machine's home can be an operand,
+  the same kind as whether it has a home at all, and the sentence is one fixed sentence that
+  spells no byte of the home and no count ([CMDLINE-4](tools/command-line.md#CMDLINE-4)).
 
 - **Whether a checkout is refused for an entry under a path nobody vouched for is one bit per call
   about that path.** [CHECKOUT-4](checkouts.md#CHECKOUT-4) refuses a checkout with one fixed

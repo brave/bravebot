@@ -194,6 +194,7 @@ fr:mcp-elicit-why-headless
 fr:mcp-elicit-why-no-grant
 fr:mcp-elicit-why-not-a-form
 fr:mcp-elicit-why-plan
+fr:mcp-elicit-why-spent
 fr:mcp-elicit-yes
 fr:mcp-event-nothing-waiting
 fr:mcp-event-read-told

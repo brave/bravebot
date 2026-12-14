@@ -2490,6 +2490,7 @@ mcp-elicit-why-delegate = a delegate is not asked, since its task came from the 
 mcp-elicit-why-plan = a plan run has no moment to put it at
 mcp-elicit-why-no-grant = this run may no longer call the server
 mcp-elicit-why-not-a-form = it was not a form this client can put
+mcp-elicit-why-spent = the call has spent the whole of the time it may wait for a question
 # The form a server's request for input is drawn as, one question for each field of it.
 mcp-elicit-required = (required)
 mcp-elicit-default = Default: { $value }

@@ -302,7 +302,10 @@ and no other file stands in for it. A name that is not UTF-8 that no part of the
 including a name beginning with a dot that the pattern does not write the dot of and a directory
 that `**` does not enter, refuses nothing. Whether a line is refused for this is one more bit about
 the tree per call, of the same kind as the two above, and is listed under the same Known costs
-entry.
+entry. This paragraph is about a name an operand would take from a directory. A `~` whose home is not
+valid UTF-8 is refused for the same reason, that an operand is text, although the home is a fact of
+the session's own environment rather than a name a directory holds, and the paragraph on a leading
+`~` below states it.
 
 **The names a pattern matched are for the person, not the planner.** What is said to the planner
 about a line is said in the words the planner wrote: the result of a run, the account of a job that
@@ -400,7 +403,15 @@ person's own: resolved against the state directory, every one of them would inst
 the directory holding this program's settings, credentials and session records. A delegate resolves
 a `~` against the directory its parent did, and the interface expands a `~` somebody types against
 the same answer, so the two spellings cannot name different files. A machine naming no home
-directory refuses the `~` rather than inventing one.
+directory refuses the `~` rather than inventing one. A home directory whose path is not valid UTF-8
+refuses the `~` for the reason an operand is text: the path cannot be put in the plan, and its lossy
+rendering is the spelling of another directory, so `~` under it would name a directory that is not
+the home on disk. The refusal is one fixed sentence that spells no byte of the home and no count,
+and it is raised for a word whatever the word holds after the `~`, so neither a command rule nor a
+walk is asked about the home. A word with no `~` in it is not judged against the home and is
+unaffected. The home is a fact of the session read from the person's own environment rather than a
+name read out of a directory, so whether it can be an operand is not a Known cost of a directory
+nobody vouched for: it is one bit about the session, the same kind as having no home at all.
 
 **Why bounded.** An approval prompt long enough that nobody reads it is a prompt that grants
 everything and asks nothing.
@@ -459,6 +470,9 @@ everything and asks nothing.
 `verified-by: bravebot_agent::cmdline::a_range_counts_and_keeps_the_padding_it_was_written_with`
 `verified-by: bravebot_agent::cmdline::a_leading_tilde_becomes_the_home_directory`
 `verified-by: bravebot_agent::cmdline::a_tilde_with_no_home_to_stand_for_is_refused`
+`verified-by: bravebot_agent::cmdline::a_tilde_under_a_home_that_is_not_text_is_refused_rather_than_rendered`
+`verified-by: bravebot_agent::cmdline::a_word_with_no_tilde_is_not_refused_for_a_home_that_is_not_text`
+`verified-by: bravebot_agent::cmdline::a_tilde_under_a_home_that_is_not_text_reaches_no_operand_of_the_rules`
 `verified-by: bravebot_agent::home::the_profile_directory_is_the_home_itself_rather_than_the_state_directory`
 `verified-by: bravebot_agent::home::an_absent_home_names_no_profile_directory_for_a_tilde`
 `verified-by: bravebot_agent::turn::a_tilde_in_a_command_line_stands_for_the_home_directory_and_not_the_state_directory`
