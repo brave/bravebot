@@ -1156,12 +1156,20 @@ fn shown(plan: &Plan, destination: &Path, managed: &Managed) -> Vec<String> {
                 "  {}",
                 t!(import_key_held, id = printable(&gateway.id))
             )),
-            Key::File(path) => lines.push(format!(
+            Key::File(path) if std::path::Path::new(path).is_absolute() => lines.push(format!(
                 "  {}",
                 t!(
                     import_key_file,
                     id = printable(&gateway.id),
                     path = printable(path)
+                )
+            )),
+            Key::File(_) => lines.push(format!(
+                "  {}",
+                t!(
+                    import_key_file_relative,
+                    id = printable(&gateway.id),
+                    variables = printable(&gateway.variables().join(", "))
                 )
             )),
             Key::Command => lines.push(format!(
@@ -2286,6 +2294,24 @@ mod tests {
             "{file}"
         );
         assert!(!said.contains("OPENROUTER_API_KEY: export it"), "{said}");
+
+        // A relative path is declined. The plan says so, and the file names the variable.
+        let scratch = Scratch::new("cli-import-file-key-relative");
+        scratch.write(
+            ".config/opencode/opencode.json",
+            r#"{"provider": {"openrouter": {"options": {"apiKey": "{file:key.txt}"}, "models": {"z-ai/glm-4.6": {}}}}}"#,
+        );
+        let (said, _) = asked(&scratch, "y\n", &Managed::default());
+        assert!(
+            said.contains("not absolute") && said.contains("OPENROUTER_API_KEY"),
+            "{said}"
+        );
+        assert!(!said.contains("written as options.keyFile"), "{said}");
+        let file = written(&scratch);
+        assert!(
+            !file.contains("keyFile") && file.contains("OPENROUTER_API_KEY"),
+            "{file}"
+        );
     }
 
     /// IMPORT-7: the import adds and replaces nothing, and a name already set is shown as left.

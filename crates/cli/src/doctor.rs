@@ -695,7 +695,11 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
     for (id, field, _) in settings.provider_value_faults() {
         fact(
             t!(doctor_settings_ignored),
-            format!("{}: {}", id, refused_provider_value(*field)),
+            format!(
+                "{}: {}",
+                progress::printable(id),
+                refused_provider_value(*field)
+            ),
         );
     }
     if settings.model_fault() {
@@ -5521,6 +5525,18 @@ mod tests {
             line.contains("options.baseURL") && !line.contains("SECRET_HOST"),
             "{line}"
         );
+
+        // A block id is the person's own text. A control character in it is drawn, not sent.
+        let marked = bravebot_config::Settings::parse(
+            "{\"provider\": {\"go\\u001bne\": {\"options\": {\"baseURL\": \"https://{env:SECRET_HOST}/v1\"}}}}",
+        );
+        let (id, field, _) = &marked.provider_value_faults()[0];
+        let shown = format!(
+            "{}: {}",
+            progress::printable(id),
+            refused_provider_value(*field)
+        );
+        assert!(shown.contains('␛') && !shown.contains('\u{1b}'), "{shown}");
     }
 
     /// CRED-25: a key `bravebot auth login gateway` stored is named as stored, since neither the

@@ -290,6 +290,7 @@ fr:hover-panel-sandbox
 fr:import-bedrock-key-export
 fr:import-bedrock-key-held
 fr:import-bedrock-key-question
+fr:import-key-file-relative
 fr:inline-select-keys
 fr:keybindings-undeliverable
 fr:keybindings-undeliverable-more
