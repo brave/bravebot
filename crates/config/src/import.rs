@@ -37,9 +37,9 @@ const CLAUDE_FOUNDRY: &str = "CLAUDE_CODE_USE_FOUNDRY";
 const CLAUDE_KEY_COMMAND: &str = "apiKeyHelper";
 /// Claude Code's model variable, which it reads before the settings file's `model` key.
 const CLAUDE_MODEL: &str = "ANTHROPIC_MODEL";
-/// The Bedrock API key Claude Code can sign in with, which bravebot does not: it signs through the
-/// AWS credential chain.
-const BEDROCK_BEARER: &str = "AWS_BEARER_TOKEN_BEDROCK";
+/// The Bedrock API key Claude Code and opencode can sign in with, which bravebot also sends in place
+/// of a signature once Bedrock is switched on (BACKEND-77).
+const BEDROCK_BEARER: &str = env_var::BEDROCK_BEARER_TOKEN;
 /// The key Claude Code reaches Anthropic's own API with, which an `anthropic` provider block sends in
 /// the header that API reads it from.
 const ANTHROPIC_KEY: &str = "ANTHROPIC_API_KEY";
@@ -384,6 +384,9 @@ pub struct Found {
     /// The id of the gateway that serves [`Found::model`], where one of [`Found::gateways`] does, so
     /// the model is written only beside it.
     pub model_gateway: Option<String>,
+    /// A Bedrock API key the source holds, written to `env` on a question of its own and only where
+    /// the source also sets Bedrock up (IMPORT-6).
+    pub bedrock_key: Option<Secret>,
     /// Entries under `provider`.
     pub gateways: Vec<Gateway>,
     /// What was found and cannot be imported.
@@ -393,7 +396,10 @@ pub struct Found {
 impl Found {
     /// Whether anything here could be written.
     pub fn importable(&self) -> bool {
-        !self.env.is_empty() || self.model.is_some() || !self.gateways.is_empty()
+        !self.env.is_empty()
+            || self.model.is_some()
+            || !self.gateways.is_empty()
+            || self.bedrock_key.is_some()
     }
 }
 
@@ -551,7 +557,9 @@ pub enum Reason {
     /// Google Vertex AI with no usable project and no key to reach it with, or through Google Cloud
     /// credentials: neither is reached by a service here.
     Vertex,
-    /// A Bedrock API key, where bravebot signs through the AWS credential chain.
+    /// A Bedrock API key found with no Bedrock setup to use it, which would be sent in place of a
+    /// signature only once Bedrock is switched on and has a region. Where there is one, the key is
+    /// imported ([`Found::bedrock_key`]).
     BearerToken,
     /// Bedrock with no region to sign for.
     NoRegion,
@@ -736,6 +744,7 @@ pub fn running(source: Source, host: &str, listed: Vec<Installed>) -> Found {
         env: Vec::new(),
         model: Some(format!("{id}/{}", chosen.name)),
         model_gateway: Some(id.to_string()),
+        bedrock_key: None,
         gateways: vec![Gateway {
             id: id.to_string(),
             endpoint,
@@ -756,6 +765,7 @@ fn server_left(source: Source, name: &str, reason: Reason, running_at: Option<&s
         env: Vec::new(),
         model: None,
         model_gateway: None,
+        bedrock_key: None,
         gateways: Vec::new(),
         left: vec![Left {
             name: name.to_string(),
@@ -917,6 +927,7 @@ fn claude_code(path: &Path, environment: &dyn Fn(&str) -> Option<String>) -> Opt
     let mut env = Vec::new();
     let mut left = Vec::new();
     let mut bedrock = false;
+    let mut bedrock_key = None;
     if exported || stated(CLAUDE_BEDROCK).is_some_and(|value| truthy(&value)) {
         let region = stated(env_var::AWS_REGION).or_else(|| environment(env_var::AWS_REGION));
         match region {
@@ -936,6 +947,11 @@ fn claude_code(path: &Path, environment: &dyn Fn(&str) -> Option<String>) -> Opt
                         env.push((name.to_string(), value));
                     }
                 }
+                // The key is sent in place of a signature once Bedrock is on and has a region,
+                // which is what was just found. An exported key wins and needs no copy.
+                bedrock_key = stated(BEDROCK_BEARER)
+                    .filter(|_| environment(BEDROCK_BEARER).is_none())
+                    .map(Secret::new);
             }
         }
     }
@@ -971,7 +987,7 @@ fn claude_code(path: &Path, environment: &dyn Fn(&str) -> Option<String>) -> Opt
         }),
         (None, _) => {}
     }
-    stated_and_left(&stated, &mut left);
+    stated_and_left(&stated, &mut left, bedrock);
 
     key_command_entry(
         root,
@@ -1001,6 +1017,7 @@ fn claude_code(path: &Path, environment: &dyn Fn(&str) -> Option<String>) -> Opt
         env,
         model,
         model_gateway,
+        bedrock_key,
         gateways,
         left,
     };
@@ -1009,7 +1026,7 @@ fn claude_code(path: &Path, environment: &dyn Fn(&str) -> Option<String>) -> Opt
 
 /// What a Claude Code settings file states that no entry here carries: the other ways it reaches
 /// Anthropic's API, a Vertex switch, and a Bedrock bearer token.
-fn stated_and_left(stated: &dyn Fn(&str) -> Option<String>, left: &mut Vec<Left>) {
+fn stated_and_left(stated: &dyn Fn(&str) -> Option<String>, left: &mut Vec<Left>, bedrock: bool) {
     for name in ANTHROPIC_NAMES {
         if stated(name).is_some() {
             left.push(Left {
@@ -1024,7 +1041,9 @@ fn stated_and_left(stated: &dyn Fn(&str) -> Option<String>, left: &mut Vec<Left>
             reason: Reason::Vertex,
         });
     }
-    if stated(BEDROCK_BEARER).is_some() {
+    // Where Bedrock is set up the key is imported, or is exported and read from there, so only a key
+    // with nothing to be sent through is left.
+    if !bedrock && stated(BEDROCK_BEARER).is_some() {
         left.push(Left {
             name: BEDROCK_BEARER.to_string(),
             reason: Reason::BearerToken,
@@ -1151,6 +1170,7 @@ fn exported_keys(environment: &dyn Fn(&str) -> Option<String>) -> Option<Found> 
         env: Vec::new(),
         model: None,
         model_gateway: None,
+        bedrock_key: None,
         gateways,
         left,
     };
@@ -1220,6 +1240,7 @@ fn opencode(configs: &[PathBuf], auth: Option<&Path>) -> Option<Found> {
     let mut gateways = Vec::new();
     let mut left = Vec::new();
     let mut configured = Vec::new();
+    let mut bedrock_key = None;
     if let Some(Value::Object(block)) = root.get("provider") {
         for (id, entry) in block {
             let Value::Object(entry) = entry else {
@@ -1249,8 +1270,14 @@ fn opencode(configs: &[PathBuf], auth: Option<&Path>) -> Option<Found> {
                 let Some(key) = api_key(id).map(Secret::new) else {
                     continue;
                 };
-                // What opencode keeps for this id is a Bedrock API key, beside an entry or not.
+                // What opencode keeps for this id is a Bedrock API key. It is sent in place of a
+                // signature, so it is imported where an `amazon-bedrock` entry is, and said where
+                // there is none to send it through.
                 if id == AWS_PROVIDER_ID {
+                    if gateways.iter().any(|gateway| gateway.id == AWS_PROVIDER_ID) {
+                        bedrock_key = Some(key);
+                        continue;
+                    }
                     Reason::BearerToken
                 } else if has_entry {
                     continue;
@@ -1315,6 +1342,7 @@ fn opencode(configs: &[PathBuf], auth: Option<&Path>) -> Option<Found> {
         env: Vec::new(),
         model,
         model_gateway,
+        bedrock_key,
         gateways,
         left,
     };
@@ -2989,8 +3017,8 @@ mod tests {
         );
         assert!(!format!("{found:?}").contains("a-bedrock-bearer-token"));
 
-        // Beside an entry, which is imported, the Bedrock API key is still one bravebot signs
-        // without, and is said.
+        // Beside an `amazon-bedrock` entry, which is imported, the Bedrock API key is imported with
+        // it and is no longer said as left.
         home.write(
             ".config/opencode/opencode.json",
             r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2"}}}}"#,
@@ -2998,9 +3026,57 @@ mod tests {
         let found = one(&home.path, &[], Source::Opencode);
         assert!(ids(&found).contains(&"amazon-bedrock"), "{:?}", ids(&found));
         assert!(
-            left(&found).contains(&("amazon-bedrock", Reason::BearerToken)),
+            !left(&found).contains(&("amazon-bedrock", Reason::BearerToken)),
             "{:?}",
             left(&found)
+        );
+        assert_eq!(
+            found.bedrock_key.as_ref().map(Secret::expose),
+            Some("a-bedrock-bearer-token")
+        );
+        assert!(!format!("{found:?}").contains("a-bedrock-bearer-token"));
+    }
+
+    /// IMPORT-4: a Bedrock API key Claude Code states is imported where Bedrock is switched on with a
+    /// region, and left where it is not. The fault this rejects is the old behaviour, which said the
+    /// key was unusable in both cases, and its mirror, importing a key with nothing to send it
+    /// through. A key already exported is the one a start reads, so none is copied.
+    #[test]
+    fn a_claude_code_bedrock_key_is_imported_with_bedrock_and_left_without_it() {
+        let home = Scratch::new("import-claude-bedrock-key");
+        home.write(
+            ".claude/settings.json",
+            r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "us-east-1",
+                        "AWS_BEARER_TOKEN_BEDROCK": "bedrock-secret"}}"#,
+        );
+        let found = one(&home.path, &[], Source::ClaudeCode);
+        assert_eq!(
+            found.bedrock_key.as_ref().map(Secret::expose),
+            Some("bedrock-secret")
+        );
+        assert!(left(&found).is_empty(), "{:?}", left(&found));
+        assert!(found.importable());
+        assert!(!format!("{found:?}").contains("bedrock-secret"));
+
+        // Exported as well: the exported one is read, and no copy is made.
+        let exported = one(
+            &home.path,
+            &[("AWS_BEARER_TOKEN_BEDROCK", "bedrock-exported")],
+            Source::ClaudeCode,
+        );
+        assert!(exported.bedrock_key.is_none());
+        assert!(left(&exported).is_empty(), "{:?}", left(&exported));
+
+        // Bedrock is not switched on: nothing would send it, so it is left by name.
+        home.write(
+            ".claude/settings.json",
+            r#"{"env": {"AWS_BEARER_TOKEN_BEDROCK": "bedrock-secret"}}"#,
+        );
+        let found = one(&home.path, &[], Source::ClaudeCode);
+        assert!(found.bedrock_key.is_none());
+        assert_eq!(
+            left(&found),
+            [("AWS_BEARER_TOKEN_BEDROCK", Reason::BearerToken)]
         );
     }
 

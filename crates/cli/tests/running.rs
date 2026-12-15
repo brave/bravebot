@@ -9689,6 +9689,42 @@ fn doctor_names_a_refused_bedrock_region_and_the_provider_entry_that_wrote_it() 
     );
 }
 
+/// BACKEND-77: with `AWS_BEARER_TOKEN_BEDROCK` exported, `doctor` says a Bedrock API key is set and
+/// asks the AWS CLI nothing, and the key's value is in neither stdout nor stderr.
+#[test]
+fn doctor_says_a_bedrock_api_key_is_set_and_never_prints_it() {
+    let scratch = Scratch::new("cli-running-doctor-bedrock-api-key");
+    let token = "bedrock-api-key-value-7d3f9a1c";
+
+    let output = bravebot(
+        &scratch.path,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+            ("BRAVEBOT_USE_BEDROCK", "1"),
+            ("AWS_REGION", "us-west-2"),
+            ("AWS_BEARER_TOKEN_BEDROCK", token),
+        ],
+        &["doctor"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains("a Bedrock API key is set"),
+        "doctor did not say a key is set: {}",
+        stdout.replace(token, "<token>")
+    );
+    assert!(
+        !stdout.contains(token) && !stderr.contains(token),
+        "doctor printed the Bedrock API key"
+    );
+    assert!(
+        !stdout.contains("bedrock-api-key-value") && !stderr.contains("bedrock-api-key-value"),
+        "doctor printed part of the Bedrock API key"
+    );
+}
+
 /// A checkout's `advisorModel` is dropped, and `doctor` says so rather than leaving whoever wrote
 /// it to conclude the conversation is being sent to the model it names (BACKEND-24).
 #[test]

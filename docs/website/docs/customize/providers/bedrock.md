@@ -15,6 +15,7 @@ local file: `bravebot doctor` reports a checkout's file that names one, and the 
 | `BRAVEBOT_USE_BEDROCK` | turns the backend on; `bravebot auth login bedrock` sets it in your settings file |
 | `AWS_REGION` | which region to reach Bedrock in (**required** once it is on) |
 | `AWS_PROFILE` | which profile names the credentials to sign with (optional) |
+| `AWS_BEARER_TOKEN_BEDROCK` | a Bedrock API key to send in place of a signature (optional) |
 | `ANTHROPIC_DEFAULT_OPUS_MODEL` | the model the Opus tier names |
 | `ANTHROPIC_DEFAULT_SONNET_MODEL` | the model the Sonnet tier names |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | the model the Haiku tier names |
@@ -33,6 +34,24 @@ the `env` block of a settings file (with the file's path), the machine-level fil
 Each tier takes either a model id or an inference-profile ARN. With `AWS_PROFILE` unset the AWS CLI
 resolves credentials as it would for any other command, which is what a machine on instance
 credentials already relies on.
+
+### Using a Bedrock API key instead of the AWS CLI
+
+Where `AWS_BEARER_TOKEN_BEDROCK` is set in the environment, in the `env` block of your own settings file or
+in the `env` block of the file `--settings` names,
+a request carries it as `Authorization: Bearer <key>` in place of a signature. No `aws` is run and no
+sign-in is asked for, so a machine with no AWS CLI can reach Bedrock. The key does not turn Bedrock
+on: `BRAVEBOT_USE_BEDROCK` and `AWS_REGION` are still needed. It is read from your own files and the
+environment and from no project or local file, an administrator's machine-level file cannot pin it,
+and it is withheld from every program bravebot starts. `bravebot doctor` and `bravebot auth status`
+say that a key is set and never what it is. The key stays live at AWS until you delete it or make it
+inactive in the AWS console for the IAM user it belongs to; unsetting the variable ends only this
+machine's use of it. `bravebot import` offers to write a key Claude Code or opencode held, on a
+question of its own.
+
+AWS documents a Bedrock API key as an `Authorization: Bearer` header usable for Bedrock and Bedrock
+Runtime actions such as Converse and InvokeModel. It does not work for InvokeModelWithBidirectionalStream
+or for Bedrock Agents. bravebot uses Converse, so this limit does not affect it.
 
 **Any model your account can reach, whoever makes it.** A request is built in the body Bedrock
 states for every provider it hosts rather than in one provider's own, so a tier can name a Claude,
@@ -112,9 +131,11 @@ that carried no wait is sent again up to five times where you state no count, af
 32, 64 and 120 seconds. A `maxRetries` or `BRAVEBOT_BEDROCK_MAX_RETRIES` you state replaces that count
 as it replaces the other one.
 
-**There is no credential to name here.** Bedrock takes a signature over the request rather than a
+**Credentials for this entry.** Bedrock takes a signature over the request, or a Bedrock API key sent as a
 bearer token, so this entry reads neither `env` nor `options.apiKey`. Which AWS credentials sign
-comes from the profile, resolved at the moment a request needs it.
+comes from the profile, resolved at the moment a request needs it. Where `AWS_BEARER_TOKEN_BEDROCK` is
+set ([above](#using-a-bedrock-api-key-instead-of-the-aws-cli)), an entry sends that key in place of a
+signature, as the tier variables' account does, and the entry has no key of its own to name.
 
 **This adds to the tier variables rather than replacing them.** A name either of them offers reaches
 your account, and everything else on the page above holds unchanged: the models are offered in

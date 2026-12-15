@@ -1574,7 +1574,7 @@ fn report_bedrock(bedrock: &bravebot_config::bedrock::Bedrock) {
         Some(profile) => fact(t!(doctor_profile), profile),
         None => fact(t!(doctor_profile), t!(doctor_profile_absent)),
     }
-    report_aws_session(bedrock.profile.as_deref());
+    report_aws_session(bedrock);
 
     // The tiers a person may choose, by name. An ARN is unreadable and looks identical between
     // tiers, so the names are what tells someone whether the block did what they meant.
@@ -1674,8 +1674,19 @@ fn report_openshell(servers: &[String], ending: &mut Ending) {
 /// Asked of the AWS CLI the way a turn asks before it signs, so the answer is the one a session
 /// would get. Only the answer is printed: what the CLI exports to give it is a live AWS credential.
 /// The sign-in command is named only where a sign-in is what is missing.
-fn report_aws_session(profile: Option<&str>) {
+fn report_aws_session(bedrock: &bravebot_config::bedrock::Bedrock) {
+    report_aws_session_of(bedrock.profile.as_deref(), bedrock.bearer_token().is_some());
+}
+
+/// [`report_aws_session`] for a profile and whether a Bedrock API key is held. A held key is said
+/// to be set and never what it is, and the AWS CLI is not asked, since no request uses it
+/// (BACKEND-77).
+fn report_aws_session_of(profile: Option<&str>, holds_api_key: bool) {
     use bravebot_agent::backend::Backend;
+    if holds_api_key {
+        fact(t!(doctor_aws_session), t!(doctor_aws_bedrock_api_key));
+        return;
+    }
     fact(
         t!(doctor_aws_session),
         aws_session_line(Backend::session_of(profile)),
@@ -1756,7 +1767,7 @@ fn report_gateway(provider: &bravebot_config::provider::Provider) {
             t!(doctor_profile),
             profile.as_deref().unwrap_or(t!(doctor_profile_absent)),
         );
-        report_aws_session(profile.as_deref());
+        report_aws_session_of(profile.as_deref(), bedrock.bearer_token().is_some());
     }
     fact(t!(doctor_tiers), gateway_models(provider));
     if let Some(lists) = gateway_lists(provider) {
@@ -1890,6 +1901,7 @@ pub(crate) fn what_would_end(held: bravebot_config::Held<'_>) -> String {
         bravebot_config::Held::SigningKey => t!(doctor_ends_signing_key).to_string(),
         bravebot_config::Held::AwsAccessKey => t!(doctor_ends_aws_access_key).to_string(),
         bravebot_config::Held::AwsSession => t!(doctor_ends_aws_session).to_string(),
+        bravebot_config::Held::BedrockApiKey => t!(doctor_ends_bedrock_api_key).to_string(),
         bravebot_config::Held::GatewayToken { host } => {
             t!(doctor_ends_gateway_token, gateway = host)
         }
@@ -1944,6 +1956,7 @@ pub(crate) fn how_soon_a_leak_is_noticed(held: bravebot_config::Held<'_>) -> Opt
         }
         bravebot_config::Held::SigningKey
         | bravebot_config::Held::AwsAccessKey
+        | bravebot_config::Held::BedrockApiKey
         | bravebot_config::Held::GatewayToken { .. }
         | bravebot_config::Held::PremiumKey
         | bravebot_config::Held::SearchKey
@@ -2045,6 +2058,21 @@ pub(crate) fn why_it_dropped(
             gate = gate,
             answer = answer
         ),
+        (Held::BedrockApiKey, Condition::NothingDecidesEachUse) => t!(
+            doctor_dropped_bedrock_api_key_nothing_decides_each_use,
+            gate = gate,
+            answer = answer
+        ),
+        (Held::BedrockApiKey, Condition::NoBoundFixedBeforeIssue) => t!(
+            doctor_dropped_bedrock_api_key_no_bound_fixed_before_issue,
+            gate = gate,
+            answer = answer
+        ),
+        (Held::BedrockApiKey, Condition::NotMintedForOneStep) => t!(
+            doctor_dropped_bedrock_api_key_not_minted_for_one_step,
+            gate = gate,
+            answer = answer
+        ),
         (Held::GatewayToken { .. }, Condition::NothingDecidesEachUse) => t!(
             doctor_dropped_gateway_token_nothing_decides_each_use,
             gate = gate,
@@ -2141,6 +2169,7 @@ pub(crate) fn why_it_dropped(
         (
             Held::SigningKey
             | Held::AwsAccessKey
+            | Held::BedrockApiKey
             | Held::GatewayToken { .. }
             | Held::PremiumKey
             | Held::SearchKey,
@@ -2202,6 +2231,7 @@ pub(crate) fn what_outlives_revoking(held: bravebot_config::Held<'_>) -> Option<
         bravebot_config::Held::GoogleAccount => Some(t!(doctor_outlives_google_account)),
         bravebot_config::Held::SigningKey
         | bravebot_config::Held::AwsSession
+        | bravebot_config::Held::BedrockApiKey
         | bravebot_config::Held::GatewayToken { .. }
         | bravebot_config::Held::PremiumKey
         | bravebot_config::Held::SearchKey => None,

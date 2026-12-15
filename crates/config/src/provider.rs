@@ -1395,9 +1395,10 @@ impl Provider {
     /// One entry naming AWS Bedrock.
     ///
     /// A region is what this requires and all it requires, being what the host is built from and
-    /// what a signature is bound to. Credentials come from the AWS chain, so there is no token to
-    /// name and nothing here reads one: a `profile` selects which set of them, exactly as the tier
-    /// variables' own does.
+    /// what a signature is bound to. The entry names no credential and nothing here reads one: a
+    /// `profile` selects which set of AWS credentials signs, exactly as the tier variables' own does,
+    /// and a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK` is sent in place of a signature for the
+    /// entry as it is for the tier variables' account (BACKEND-77).
     fn aws(
         id: &str,
         entry: &serde_json::Map<String, serde_json::Value>,

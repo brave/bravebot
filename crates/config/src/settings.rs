@@ -12361,8 +12361,11 @@ mod tests {
     /// person's to choose, so a checkout's project and local files decide none of the six Bedrock
     /// names. The region is written into the host the signed request goes to, so a checkout's
     /// region configures no account and does not move the person's, whether it is a real one or
-    /// one that would move the host. `doctor` reports the checkout's names.
+    /// one that would move the host. `doctor` reports the checkout's names. A Bedrock API key
+    /// (BACKEND-77) is one of the names: a checkout's file supplies none, and the person's own
+    /// file does.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     fn a_checkouts_bedrock_names_configure_no_account_and_the_persons_own_still_do() {
         let account = |settings: &Settings| {
             crate::Config::from_sources(
@@ -12383,6 +12386,7 @@ mod tests {
         };
         let block = r#"{"env": {"BRAVEBOT_USE_BEDROCK": "1", "AWS_REGION": "eu-west-1",
             "AWS_PROFILE": "checkout-profile",
+            "AWS_BEARER_TOKEN_BEDROCK": "checkout-token",
             "ANTHROPIC_DEFAULT_OPUS_MODEL": "opus-arn",
             "ANTHROPIC_DEFAULT_SONNET_MODEL": "sonnet-arn",
             "ANTHROPIC_DEFAULT_HAIKU_MODEL": "haiku-arn"}}"#;
@@ -12400,6 +12404,7 @@ mod tests {
                 "BRAVEBOT_USE_BEDROCK",
                 "AWS_REGION",
                 "AWS_PROFILE",
+                "AWS_BEARER_TOKEN_BEDROCK",
                 "ANTHROPIC_DEFAULT_OPUS_MODEL",
                 "ANTHROPIC_DEFAULT_SONNET_MODEL",
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL"
@@ -12407,13 +12412,14 @@ mod tests {
         );
         assert_eq!(project.network_values().count(), 0);
 
-        // Each of the six names alone, in each checkout file, decides nothing and is reported. The
+        // Each of the seven names alone, in each checkout file, decides nothing and is reported. The
         // names are spelled here and not taken from the list under test, so a name left out of
         // `env_var::BEDROCK` fails its own case.
         for name in [
             "BRAVEBOT_USE_BEDROCK",
             "AWS_REGION",
             "AWS_PROFILE",
+            "AWS_BEARER_TOKEN_BEDROCK",
             "ANTHROPIC_DEFAULT_OPUS_MODEL",
             "ANTHROPIC_DEFAULT_SONNET_MODEL",
             "ANTHROPIC_DEFAULT_HAIKU_MODEL",
@@ -12439,6 +12445,11 @@ mod tests {
         let own = Layers::new("bedrock-home").global(block).read();
         let held = account(&own).expect("the person's own file configures the account");
         assert_eq!(held.host(), "bedrock-runtime.eu-west-1.amazonaws.com");
+        assert_eq!(
+            held.bearer_token().map(|token| token.expose()),
+            Some("checkout-token"),
+            "the person's own file did not supply the token"
+        );
         assert_eq!(own.network_values().count(), 0);
 
         for (name, checkout) in [

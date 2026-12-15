@@ -1222,6 +1222,7 @@ mod tests {
             env_var::KEY_ID,
             env_var::CONTEXT_BUDGET,
             env_var::SUBPROCESS_ENV_SCRUB,
+            env_var::BEDROCK_BEARER_TOKEN,
             "model",
             // How hard a model thinks is what it costs and how long it takes, not where the request
             // goes, so it is a preference on the footing the theme is one (BACKEND-43).

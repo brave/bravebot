@@ -352,6 +352,10 @@ sign-in is answered in a dialog its main process draws ([XAI-7](xai-sign-in.md#X
 on it that finds no usable sign-in ends before a request is sent, naming the command
 ([XAI-17](xai-sign-in.md#XAI-17)).
 
+**An account holding a Bedrock API key starts none either.** A key is sent in place of a signature
+([BACKEND-77](#BACKEND-77)), so there is no session to sign in to: the account stands as signed in, no `aws`
+is run to ask, and no sign-in is started for it.
+
 The Google Cloud sign-in is run by a person as well: `bravebot auth login google` runs the sign-in of
 [BACKEND-65](#BACKEND-65) when it is typed, and shows each line the CLI writes as it arrives, drawn so that
 no control character reaches the terminal ([BACKEND-74](#BACKEND-74)).
@@ -825,10 +829,12 @@ names no variable, so the variable that name's own service reads, such as `OPENA
 name where the machine-level layer names the gateways, since a block recorded in the person's file
 would not be read there.
 
-**An entry naming AWS is the exception**, and not a token kept somewhere else: Bedrock takes a
-signature over the request, so there is no credential for a block to name and none is read from one.
-Which set of AWS credentials to sign with comes from the profile the block names, resolved when a
-request needs it, which is the same moment and the same reason a token is read.
+**An entry naming AWS is the exception**, and not a token kept somewhere else: the entry names no
+credential and none is read from the block. Without a Bedrock API key, Bedrock takes a
+signature over the request. Which set of AWS credentials to sign with comes from the profile the block names,
+resolved when a request needs it, which is the same moment and the same reason a token is read. With
+`AWS_BEARER_TOKEN_BEDROCK` stated ([BACKEND-77](#BACKEND-77)) the entry sends that key in place of a
+signature, as the tier variables' account does.
 
 **A block naming no credential is the second exception.** An empty `env`, no `options.apiKey`, no
 `options.keyFile` and no key stored for its id is the person saying this gateway wants none, so its requests carry no
@@ -1060,6 +1066,61 @@ qualified name at all, which is what keeps the other rosters' spellings out of t
 `verified-by: bravebot_config::lib::an_entry_named_xai_that_states_no_endpoint_holds_nothing_and_its_models_are_not_read`
 `verified-by: bravebot_config::lib::a_gateway_listing_a_name_that_begins_with_xai_is_reached_by_its_qualified_name_alone`
 `verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
+
+<a id="BACKEND-77"></a>
+### BACKEND-77: a Bedrock API key is sent in place of a signature, and is a credential of the person's own and no destination
+
+Where `AWS_BEARER_TOKEN_BEDROCK` is stated, a request to Bedrock carries it as `Authorization: Bearer <key>`
+and carries no signature: no `x-amz-*` header and no SigV4 `authorization`. It applies to the account the
+tier variables configure and to an `amazon-bedrock` entry under `provider`, each of which sends the same key.
+The request does not follow a redirect, so the key is sent only to the host the request names.
+With a key held, no `aws` is run to resolve credentials and no sign-in is asked for or run, so a machine with
+no AWS CLI reaches Bedrock, and an account holding a key stands as signed in. With none held a request is
+signed as before. A value that is blank after surrounding space is removed is no key. A 401 or 403 on a
+request that carried a key is reported as a refused key, naming `AWS_BEARER_TOKEN_BEDROCK` and saying to
+check it, and does not say to sign in, since a key has no session. The status is the only thing it is told
+from.
+
+The key chooses no destination. Bedrock is on only where `BRAVEBOT_USE_BEDROCK` is `1` and a region is
+held, so the key alone configures no account, and two accounts that differ only in the key are different
+accounts. The name is read from the environment, the home layer and the file `--settings` names, and from
+no project or local layer, which `doctor` reports and which decides nothing. The machine-level file's pinnable
+set ([BACKEND-38](#BACKEND-38)) does not include it: the file pins what decides where a request goes, and
+the key is a credential, so a machine-level `env` entry for it decides nothing.
+
+The value is held in a `Secret` and is in no `Debug` text, no `doctor` line, no trace, no error and no
+`auth status` line, each of which says that a key is set and nothing of it. The name is one of the credentials
+this agent holds for itself ([CRED-14](credential-protection.md#CRED-14)), so it is withheld from every
+program a stage runs and from the `aws` this crate starts, and the description of `run` the planner reads
+names it beside the other three, since that description is built from the same set. The credential record
+lists it as held, and does not list the AWS access key or the session for an account that holds one
+([CRED-25](credential-protection.md#CRED-25)).
+
+An import of a Claude Code `env.AWS_BEARER_TOKEN_BEDROCK` or an opencode `auth.json` key for
+`amazon-bedrock` offers to write the key on a question of its own, and writes nothing on any other answer
+([IMPORT-4](import.md#IMPORT-4), [IMPORT-6](import.md#IMPORT-6)).
+
+**Why.** A Bedrock API key is AWS's own form of a credential for this service, and a person who holds one
+has no AWS CLI or session to sign with. A checkout that supplied the key would decide which key a request
+to the person's account carries, and a managed file that pinned a name for it would hold a credential in a
+file many people read. AWS documents the key for Bedrock and Bedrock Runtime actions such as Converse and
+InvokeModel and not for InvokeModelWithBidirectionalStream or Bedrock Agents. bravebot sends Converse, so the
+limit does not reach it. This is taken from the issue and has not been checked.
+
+`verified-by: bravebot_config::bedrock::a_bedrock_api_key_is_held_as_a_secret_and_turns_nothing_on`
+`verified-by: bravebot_config::managed::a_name_outside_the_pinnable_set_pins_nothing`
+`verified-by: bravebot_bedrock::lib::a_held_bedrock_api_key_is_sent_as_a_bearer_token_and_resolves_no_credentials`
+`verified-by: bravebot_bedrock::lib::with_no_bedrock_api_key_a_request_is_still_signed`
+`verified-by: bravebot_bedrock::lib::a_refused_request_with_a_held_key_is_a_refused_key`
+`verified-by: bravebot_bedrock::lib::a_refused_credential_says_so_rather_than_reporting_a_status`
+`verified-by: bravebot_agent::backend::aws_refusing_a_held_api_key_is_unauthorized_and_does_not_say_to_sign_in`
+`verified-by: bravebot_agent::accounts::an_account_holding_a_bedrock_api_key_is_signed_in_and_asks_no_session`
+`verified-by: bravebot_config::settings::a_checkouts_bedrock_names_configure_no_account_and_the_persons_own_still_do`
+`verified-by: bravebot_config::scrub::a_bedrock_api_key_is_withheld_without_being_configured`
+`verified-by: bravebot_config::lib::an_aws_account_holding_a_bedrock_api_key_is_accounted_for_as_the_key_alone`
+`verified-by: bravebot_config::import::a_claude_code_bedrock_key_is_imported_with_bedrock_and_left_without_it`
+`verified-by: bravebot_cli::import::a_held_bedrock_key_is_asked_about_separately_and_written_only_when_approved`
+`verified-by: bravebot_cli::running::doctor_says_a_bedrock_api_key_is_set_and_never_prints_it`
 
 <a id="BACKEND-76"></a>
 ### BACKEND-76: a gateway model may name the id a request sends and the label a picker shows
@@ -1670,7 +1731,7 @@ read as the table says.
 | What | How layers combine |
 |---|---|
 | `env`, `keybindings`, `search`, `tui` | per name, one level down; the value under a name is replaced whole |
-| the twenty-three `env` names: those of the network, Google, Bedrock, Bedrock patience, endpoint and client certificate sets, and `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)) | home layer, and the file `--settings` names, wherever it sits ([PERM-14](permissions.md#PERM-14)); a project or local layer naming one is ignored and reported by `doctor` |
+| the twenty-four `env` names: those of the network, Google, Bedrock (the key included), Bedrock patience, endpoint and client certificate sets, and `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)) | home layer, and the file `--settings` names, wherever it sits ([PERM-14](permissions.md#PERM-14)); a project or local layer naming one is ignored and reported by `doctor` |
 | `run.scrubEnv` | home layer, and the file `--settings` names, whose entries are kept together; a project or local layer's list is ignored and reported by `doctor`, and the rest of that layer's `run` block is read as before |
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
@@ -2736,7 +2797,7 @@ sent.
 `verified-by: bravebot_agent::turn::a_turn_without_attachments_sends_the_prompt_and_nothing_beside_it`
 
 <a id="BACKEND-33"></a>
-### BACKEND-33: an `env` block names these twenty-seven variables
+### BACKEND-33: an `env` block names these twenty-eight variables
 
 The `env` block of a settings file sets variables under their own names, and these are the names
 something reads:
@@ -2753,6 +2814,7 @@ something reads:
 | `BRAVEBOT_USE_BEDROCK` | `1` to reach models through somebody's own AWS account |
 | `AWS_REGION` | which region that account is reached in |
 | `AWS_PROFILE` | which profile in the AWS configuration names the credentials to sign with |
+| `AWS_BEARER_TOKEN_BEDROCK` | a Bedrock API key, sent as `Authorization: Bearer` in place of a signature ([BACKEND-77](#BACKEND-77)); once stated, its value is in no `Debug` text, no `doctor` line, no trace and no error |
 | `ANTHROPIC_DEFAULT_OPUS_MODEL` | the model the tier word `opus` names |
 | `ANTHROPIC_DEFAULT_SONNET_MODEL` | the model the tier word `sonnet` names |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | the model the tier word `haiku` names |
@@ -2771,11 +2833,14 @@ something reads:
 | `HTTP_PROXY` | the proxy, where neither is set |
 | `NO_PROXY` | the hosts the proxy is not used for |
 
-The last six rows are the network names. Three more rows are the Google names, and six are the
-Bedrock names: `BRAVEBOT_USE_BEDROCK`, `AWS_REGION`, `AWS_PROFILE` and the three
-`ANTHROPIC_DEFAULT_*_MODEL` tiers. The two `BRAVEBOT_BEDROCK_*` rows are a further set of two, the
+The last six rows are the network names. Three more rows are the Google names, and seven are the
+Bedrock names: `BRAVEBOT_USE_BEDROCK`, `AWS_REGION`, `AWS_PROFILE`, `AWS_BEARER_TOKEN_BEDROCK` and the three
+`ANTHROPIC_DEFAULT_*_MODEL` tiers. The key is a credential and no destination: it is read from the
+person's own layers alone because a checkout that supplied one would decide which key a request to the
+person's account carries, and it turns nothing on, since Bedrock is on only where `BRAVEBOT_USE_BEDROCK`
+is `1` and a region is held. The two `BRAVEBOT_BEDROCK_*` rows are a further set of two, the
 Bedrock patience names: they choose no account, and state how many times a request to the account
-the six names configure is sent again and how long a reply from it may go quiet. They are held to
+the other names configure is sent again and how long a reply from it may go quiet. They are held to
 the bounds a `provider` entry's `maxRetries` and `idleTimeoutMs` are ([BACKEND-55](#BACKEND-55)): a
 value that is not a whole number states nothing, a count above 7 is 7, a gap above 600000 is
 600000, and a gap of `0` states nothing, while a count of `0` is a statement. The endpoint rows,
@@ -2797,12 +2862,13 @@ dead connection, an endpoint
 they chose would decide which host receives the conversation and which host the premium key is
 presented to, a certificate they chose would decide which host this machine identifies itself to,
 and a default model they chose would decide which of the person's configured services
-receives it, a `provider` entry's gateway or Brave's. So one of these twenty-three names in either file is reported by `doctor` with the file
+receives it, a `provider` entry's gateway or Brave's. So one of these twenty-four names in either file is reported by `doctor` with the file
 that wrote it and decides nothing, and it does not displace what a layer entitled to state it said.
 That holds for the `model` key too ([BACKEND-11](#BACKEND-11)), so a checkout names a model by no
 spelling. `doctor` reports the default model's ignored file with the model, and the network names
 with the network.
-The set a machine-level file may pin ([BACKEND-38](#BACKEND-38)) is the six Bedrock names and the two
+The set a machine-level file may pin ([BACKEND-38](#BACKEND-38)) is the six Bedrock names that choose a
+destination (not `AWS_BEARER_TOKEN_BEDROCK`) and the two
 endpoints, so every pinnable name is read from the person's layers alone. A build that carries an
 endpoint outranks the file, as for every name ([BACKEND-35](#BACKEND-35)), and a source build
 carries none, so a source build reaches an endpoint only through the person's own file or an
@@ -2835,7 +2901,7 @@ choice rather than a variable, and BACKEND-11 is what ranks it.
 reading the source. Anything written *about* this system (the site somebody installs it from, a
 message telling a person what to set) is written from what is stated here, so a backend whose
 variables are named nowhere is a backend that reaches people undocumented however completely its
-behaviour is specified. Naming them is also what makes the set reviewable: a twenty-eighth variable is
+behaviour is specified. Naming them is also what makes the set reviewable: a twenty-ninth variable is
 a change to this table, which a person reads, rather than a constant added to a file nobody is
 asked to look at.
 
@@ -3437,7 +3503,7 @@ These names may be pinned, being the ones that decide where a request goes:
 `BRAVE_AI_CHAT_ENDPOINT`, `BRAVE_AI_CHAT_PREMIUM_ENDPOINT`, `BRAVEBOT_USE_BEDROCK`, `AWS_REGION`,
 `AWS_PROFILE`, the three tier models of BACKEND-33's table, and the `provider` block. None of the
 variables is read from a project or local file ([BACKEND-33](#BACKEND-33)). Every other
-name in the file decides nothing, the signing key and the key id included, save `crashReports` and
+name in the file decides nothing, the signing key, the key id and `AWS_BEARER_TOKEN_BEDROCK` included (a Bedrock API key is a credential, and no credential is read from this file), save `crashReports` and
 the server lists below. A pinned name is resolved from this file alone, and a name it does not pin resolves exactly
 as it would with no such file.
 
@@ -6570,7 +6636,7 @@ cancel kills it rather than asking it to stop.
   because the credential value comes from the person's own environment under names the layer would
   choose, and a file nobody read must not pick either. The `env` names that choose the account a
   request goes to are refused from them too: the six network names, the three Google names, the
-  six Bedrock names, the two endpoints, the three client certificate names and
+  seven Bedrock names, the two endpoints, the three client certificate names and
   `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)). A team that shares a
   development endpoint states it in each person's own file, the environment or the build, and not in
   `.bravebot/settings.json`. For the remaining fields, what limits the

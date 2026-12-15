@@ -75,6 +75,9 @@ pub enum Held {
     Account { expires: String },
     /// The AWS session gives credentials to sign a request with.
     AwsSession,
+    /// A Bedrock API key is held, which a request carries in place of a signature, so there is no
+    /// session to ask the AWS CLI about ([BACKEND-77](../../../docs/specs/backends.md#BACKEND-77)).
+    BedrockApiKey,
     /// The Google Cloud CLI gives an access token for the Vertex AI project the configuration names.
     GoogleCloudToken,
 }
@@ -334,6 +337,8 @@ pub fn list(inputs: Inputs, which: Which) -> Result<Vec<Row>, ListError> {
                 let deadline = Instant::now().checked_add(timeout);
                 let asks = aws_accounts(config, inherited_profile.as_deref())
                     .into_iter()
+                    // An account holding a Bedrock API key has no session, so the `aws` is not run.
+                    .filter(|(_, account)| account.bearer_token().is_none())
                     .map(|(_, account)| {
                         let profile = account.profile.clone();
                         let ask = ask(&session, &in_flight, profile.clone());
@@ -626,6 +631,9 @@ pub fn bedrock(
     accounts
         .into_iter()
         .map(|(profile, account)| {
+            if account.bearer_token().is_some() {
+                return row(profile, Standing::SignedIn(Held::BedrockApiKey));
+            }
             let standing = match session(account.profile.as_deref()) {
                 Asked::Answered(Ok(())) => Standing::SignedIn(Held::AwsSession),
                 Asked::Answered(Err(CredentialError::Refused { .. })) => {
@@ -1362,6 +1370,33 @@ mod tests {
             spoilt.standing,
             Standing::Unusable(Why::ChatGpt(_))
         ));
+    }
+
+    /// BACKEND-77: an account holding a Bedrock API key stands as signed in, and the AWS CLI is
+    /// never asked about it. An account holding none is still asked.
+    ///
+    /// The faults this rejects: a key account reported as lapsed or as having no CLI because its
+    /// session was asked of `aws`, and a key account skipped from the standing altogether.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[test]
+    fn an_account_holding_a_bedrock_api_key_is_signed_in_and_asks_no_session() {
+        let config = Config::from_lookup(|name| match name {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-east-1".into()),
+            env_var::BEDROCK_BEARER_TOKEN => Some("a-bedrock-key".into()),
+            _ => None,
+        })
+        .expect("a configuration");
+        let rows = bedrock(Ok(config), None, |_| {
+            panic!("the AWS CLI was asked about an account holding a key")
+        });
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(
+            rows[0].standing,
+            Standing::SignedIn(Held::BedrockApiKey)
+        ));
+        assert!(!rows[0].stored);
     }
 
     /// Each AWS session answer is its own standing, an account is listed once per profile, nothing

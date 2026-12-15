@@ -42011,6 +42011,7 @@ fn a_turn_tells_the_planner_which_variables_run_removes() {
         "`SERVICES_KEY_AICHAT`",
         "`BRAVE_SERVICES_KEY_ID`",
         "`BACKTRACE_SUBMIT_URL`",
+        "`AWS_BEARER_TOKEN_BEDROCK`",
         "says nothing about whether the person set it",
     ] {
         assert!(

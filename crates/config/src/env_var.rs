@@ -69,6 +69,13 @@ pub const AWS_REGION: &str = "AWS_REGION";
 /// which is what a machine using instance credentials or a bare access key already relies on.
 pub const AWS_PROFILE: &str = "AWS_PROFILE";
 
+/// A Bedrock API key, sent as `Authorization: Bearer` in place of a signed request (BACKEND-77).
+///
+/// A credential rather than a destination: it never turns Bedrock on, which stays [`USE_BEDROCK`]
+/// and a region. Read from the person's own layers alone, and withheld from a program the agent
+/// starts, as the signing key is.
+pub const BEDROCK_BEARER_TOKEN: &str = "AWS_BEARER_TOKEN_BEDROCK";
+
 /// The model each tier names, as either a model id or an inference-profile ARN.
 ///
 /// A tier whose variable is unset is one this configuration cannot reach, and it is left out rather
@@ -138,13 +145,14 @@ pub const NETWORK: [&str; 6] = [
 /// project and key a request to Vertex AI is made under.
 pub const GOOGLE: [&str; 3] = [GOOGLE_API_KEY, GOOGLE_CLOUD_PROJECT, VERTEX_LOCATION];
 
-/// The six names that choose which AWS account, region, profile and tier models a conversation is
-/// sent through (BACKEND-33), read from the person's own layers alone as [`NETWORK`] is: a checkout
-/// that named them would choose the account the conversation goes to.
-pub const BEDROCK: [&str; 6] = [
+/// The seven names that choose which AWS account, region, profile, key and tier models a
+/// conversation is sent through (BACKEND-33), read from the person's own layers alone as [`NETWORK`]
+/// is: a checkout that named them would choose the account the conversation goes to.
+pub const BEDROCK: [&str; 7] = [
     USE_BEDROCK,
     AWS_REGION,
     AWS_PROFILE,
+    BEDROCK_BEARER_TOKEN,
     BEDROCK_OPUS_MODEL,
     BEDROCK_SONNET_MODEL,
     BEDROCK_HAIKU_MODEL,
@@ -224,19 +232,21 @@ pub const SUBPROCESS_ENV_SCRUB: &str = "BRAVEBOT_SUBPROCESS_ENV_SCRUB";
 
 /// The credentials this agent holds, which are removed from the environment of a program it runs.
 ///
-/// The signing key, the key id and the crash report submission URL, which are always withheld. The
-/// variables a gateway's provider block names are withheld as well, read from the configuration by
-/// [`crate::scrub`] rather than listed here. The first two name a secret that reaches Brave's
-/// backend and the third carries the token that adds reports to a Backtrace project, and no
-/// subprocess has any use for one: a program the planner chose is doing whatever the person
-/// approved, never authenticating as this agent. Everything else is left alone, including the
-/// endpoints and the model names, which are hosts and identifiers rather than secrets.
+/// The signing key, the key id, the crash report submission URL and the Bedrock API key
+/// (`AWS_BEARER_TOKEN_BEDROCK`), which are always withheld. The variables a gateway's provider
+/// block names are withheld as well, read from the configuration by [`crate::scrub`] rather than
+/// listed here. The first two name a secret that reaches Brave's backend, the third carries the
+/// token that adds reports to a Backtrace project, and the fourth is the key a Bedrock request
+/// carries as a bearer token. No subprocess has any use for one: a program the planner chose is
+/// doing whatever the person approved, never authenticating as this agent. Everything else is left
+/// alone, including the endpoints and the model names, which are hosts and identifiers rather than
+/// secrets.
 ///
 /// **Not a list of every credential on the machine.** `AWS_PROFILE`, `GITHUB_TOKEN` and the rest of
 /// the user's own environment stay, because `run aws s3 ls` and `run gh pr list` are things people
 /// ask for and a name-matching filter cannot tell one of those from an exfiltration. What holds
 /// here is narrow and exact: this agent's own secrets are not handed to programs it starts.
-pub const SCRUBBED: [&str; 3] = [SIGNING_KEY, KEY_ID, CRASH_REPORT_URL];
+pub const SCRUBBED: [&str; 4] = [SIGNING_KEY, KEY_ID, CRASH_REPORT_URL, BEDROCK_BEARER_TOKEN];
 
 /// How this copy of bravebot was installed, set by a launcher that knows.
 ///

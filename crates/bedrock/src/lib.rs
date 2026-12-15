@@ -107,6 +107,14 @@ pub enum BedrockError {
     NoModel,
     /// The caller asked for the reply to stop arriving.
     Cancelled,
+    /// AWS refused the Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`) the request was sent with, with
+    /// 401 or 403.
+    ///
+    /// Apart from [`BedrockError::Egress`] because a held key has no session, so the remedy for a
+    /// refused signature, signing in again, is not one for it. Carries the refusal as it came, for
+    /// the status. A person-facing sentence is the agent's to write, as this crate has no catalog
+    /// ([BACKEND-77](../../../docs/specs/backends.md#BACKEND-77)).
+    KeyRefused(EgressError),
 }
 
 impl fmt::Display for BedrockError {
@@ -123,6 +131,7 @@ impl fmt::Display for BedrockError {
                  likely expired: sign in again, and the next turn will offer to",
             ),
             Self::Egress(e) => write!(f, "{e}"),
+            Self::KeyRefused(_) => f.write_str("AWS refused the Bedrock API key this request was sent with"),
             Self::Frame(e) => write!(f, "{e}"),
             Self::NoContent => f.write_str("the response contained no message content"),
             Self::ThoughtOnly => {
@@ -387,10 +396,11 @@ impl BedrockError {
     /// Not a decision taken from content. A status is the transport's own report, and nothing in the
     /// body is read to reach it.
     pub fn is_credential_refused(&self) -> bool {
-        matches!(
-            self,
-            Self::Egress(EgressError::Status { status, .. }) if REFUSED_STATUSES.contains(status)
-        )
+        match self {
+            Self::KeyRefused(_) => true,
+            Self::Egress(EgressError::Status { status, .. }) => REFUSED_STATUSES.contains(status),
+            _ => false,
+        }
     }
 
     /// Whether AWS refused this request on what it contained.
@@ -682,8 +692,30 @@ impl<'a> BedrockClient<'a> {
             },
             |_, _| {},
         );
+        let result = self.key_refusal(result);
         self.settle_doubt(&model, result.is_ok());
         result
+    }
+
+    /// Tells a refusal of the held API key from a refusal of a signature: a 401 or 403 on a request
+    /// that carried `AWS_BEARER_TOKEN_BEDROCK` becomes [`BedrockError::KeyRefused`], since there is
+    /// no session to sign in to again. Decided from the status and from whether a key is held, and
+    /// nothing in the body is read.
+    fn key_refusal(
+        &self,
+        result: Result<Completion, BedrockError>,
+    ) -> Result<Completion, BedrockError> {
+        match result {
+            Err(error @ BedrockError::Egress(_))
+                if error.is_credential_refused() && self.config.bearer_token().is_some() =>
+            {
+                match error {
+                    BedrockError::Egress(egress) => Err(BedrockError::KeyRefused(egress)),
+                    other => Err(other),
+                }
+            }
+            other => other,
+        }
     }
 
     /// Where a request that carried the breakpoints and their lifetime was answered, the model reads
@@ -968,6 +1000,7 @@ impl<'a> BedrockClient<'a> {
                 progress(Progress::announcing(retry));
             },
         );
+        let result = self.key_refusal(result);
         self.settle_doubt(&model, result.is_ok());
         result
     }
@@ -1146,6 +1179,11 @@ impl<'a> BedrockClient<'a> {
     /// Resolve on every attempt because a session can expire during a run. The AWS CLI can
     /// wait for a browser sign-in, so do this before reserving reply request capacity.
     fn credentials_for_attempt(&self) -> Result<Option<credentials::Credentials>, BedrockError> {
+        // A Bedrock API key stands in for a signature, so nothing is resolved: no `aws` is run and
+        // no sign-in is waited on (BACKEND-77).
+        if self.config.bearer_token().is_some() {
+            return Ok(None);
+        }
         #[cfg(test)]
         if self.test_request.is_some() {
             return Ok(None);
@@ -1188,6 +1226,15 @@ impl<'a> BedrockClient<'a> {
         body: Vec<u8>,
         credentials: Option<&credentials::Credentials>,
     ) -> Request {
+        if let Some(token) = self.config.bearer_token() {
+            return bearer_request(
+                self.config.converse_url(model, streaming),
+                self.config.host(),
+                body,
+                token.expose(),
+            );
+        }
+
         #[cfg(test)]
         if let Some(http) = &self.test_request {
             let mut http = http.clone();
@@ -1408,6 +1455,17 @@ impl Reply {
             })
             .collect()
     }
+}
+
+/// The request a Bedrock API key sends: the key as a bearer token and no signature, so none of
+/// the `x-amz-*` headers a signed request carries (BACKEND-77).
+fn bearer_request(url: String, host: String, body: Vec<u8>, token: &str) -> Request {
+    Request::post(url, body)
+        .with_client_certificate()
+        .header("content-type", "application/json")
+        .header("host", host)
+        .header("authorization", format!("Bearer {token}"))
+        .refusing_redirects()
 }
 
 /// The path of a URL, for signing.
@@ -1945,6 +2003,96 @@ mod tests {
         .expect("configured")
     }
 
+    /// BACKEND-77: with a Bedrock API key held, a request carries it as `authorization: Bearer` and
+    /// no signature, and no credential is resolved, so no `aws` is started.
+    ///
+    /// The faults this rejects: the key sent beside a signature (an `x-amz-*` header), the key sent
+    /// without the `Bearer` scheme, and credentials still resolved with a key held, which is an
+    /// `aws` process and a sign-in wait. The client has no test request, so this is the path a
+    /// request takes in production, and an `aws` it started would fail here as not installed or
+    /// run for real.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_held_bedrock_api_key_is_sent_as_a_bearer_token_and_resolves_no_credentials() {
+        let config =
+            config().with_bearer_token(Some(bravebot_config::Secret::new("a-bedrock-key")));
+        let egress = Egress::new();
+        let client = BedrockClient::new(&config, &egress);
+
+        assert!(
+            matches!(client.credentials_for_attempt(), Ok(None)),
+            "credentials were resolved with a key held"
+        );
+        let http = client
+            .build(
+                &ChatRequest::new("opus-arn", vec![]),
+                "opus-arn",
+                true,
+                None,
+            )
+            .expect("a request");
+        let header = |name: &str| {
+            http.headers
+                .iter()
+                .find(|(held, _)| held.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(header("authorization"), Some("Bearer a-bedrock-key"));
+        assert_eq!(
+            header("host"),
+            Some("bedrock-runtime.us-west-2.amazonaws.com")
+        );
+        assert_eq!(header("content-type"), Some("application/json"));
+        assert!(
+            http.redirects_refused,
+            "the key request may follow a redirect"
+        );
+        for (name, _) in &http.headers {
+            assert!(
+                !name.to_ascii_lowercase().starts_with("x-amz-"),
+                "a signed request's header {name} was sent beside the key"
+            );
+        }
+    }
+
+    /// BACKEND-77: with no key held a request is signed as before: SigV4 authorization and the
+    /// `x-amz-*` headers, and no bearer token. The fault this rejects is the bearer branch taken
+    /// without a key.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn with_no_bedrock_api_key_a_request_is_still_signed() {
+        let config = config();
+        assert!(config.bearer_token().is_none());
+        let egress = Egress::new();
+        let client = BedrockClient::new(&config, &egress);
+        let credentials = credentials::Credentials {
+            access_key_id: "AKIDEXAMPLE".to_string(),
+            secret_access_key: bravebot_config::Secret::new("a-secret-key"),
+            session_token: None,
+            expires_at: None,
+        };
+        let http = client
+            .build(
+                &ChatRequest::new("opus-arn", vec![]),
+                "opus-arn",
+                false,
+                Some(&credentials),
+            )
+            .expect("a request");
+        let header = |name: &str| {
+            http.headers
+                .iter()
+                .find(|(held, _)| held.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        };
+        assert!(
+            header("authorization").is_some_and(|value| value.starts_with("AWS4-HMAC-SHA256")),
+            "{:?}",
+            http.headers
+        );
+        assert!(header("x-amz-date").is_some());
+    }
+
     /// A credential the CLI produced happily can still be refused here: it caches the role
     /// credentials it derived, so an expired session keeps answering locally with something AWS has
     /// stopped accepting. The bare status said nothing about the remedy, which is a sign-in.
@@ -1962,6 +2110,50 @@ mod tests {
             assert!(said.contains("AWS"), "{said}");
             assert!(said.contains("sign in"), "{said}");
             assert!(!said.contains(&status.to_string()), "{said}");
+        }
+        let key_refused = BedrockError::KeyRefused(EgressError::Status {
+            url: "https://bedrock-runtime.us-west-2.amazonaws.com/model/x/converse".to_string(),
+            status: 403,
+            retry_after: None,
+            body: None,
+        });
+        assert!(key_refused.is_credential_refused());
+        assert!(!key_refused.to_string().contains("sign in"));
+    }
+
+    /// BACKEND-77: a 401 on a request sent with a held API key is a refused key, whose message has
+    /// no sign-in advice, and the same status with no key held is the refused signature it was.
+    #[test]
+    fn a_refused_request_with_a_held_key_is_a_refused_key() {
+        for (key, refused_key) in [(true, true), (false, false)] {
+            let mut config = config_for("opus-arn");
+            if key {
+                config = config.with_bearer_token(Some(bravebot_config::Secret::new("a-key")));
+            }
+            let egress = Egress::new();
+            let (http, _received) = refused_requests(vec![401]);
+            let mut client = BedrockClient::new(&config, &egress);
+            client.test_request = Some(http);
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = bravebot_core::policy::Routing::new();
+            routing.insert_trusted("task", "test");
+            let mut policy = Policy::begin(
+                routing,
+                bravebot_core::policy::ReleasePlan::new(),
+                bravebot_core::capability::CapabilitySet::from_iter([
+                    bravebot_core::capability::Capability::WebFetch,
+                ]),
+                &mut sink,
+            )
+            .unwrap();
+            let request = ChatRequest::new("opus-arn", vec![Message::user("hello")]);
+            let error = client.complete(&mut policy, &request).unwrap_err();
+            assert!(error.is_credential_refused(), "{error}");
+            assert_eq!(
+                matches!(error, BedrockError::KeyRefused(_)),
+                refused_key,
+                "{error:?}"
+            );
         }
     }
 

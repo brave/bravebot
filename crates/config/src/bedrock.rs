@@ -4,12 +4,40 @@
 //! switch is on and a region is named, so a caller holding one of these knows where to send a
 //! request without checking anything further.
 //!
-//! What this does not hold is a credential. Bedrock authenticates with a SigV4 signature over
-//! short-lived keys, and those expire during a session, so they are fetched when a request needs
-//! them rather than read once at startup.
+//! What this holds for a credential is a Bedrock API key and nothing else, and only where one was
+//! given. Otherwise Bedrock authenticates with a SigV4 signature over short-lived keys, and those
+//! expire during a session, so they are fetched when a request needs them rather than read once at
+//! startup.
 
+use crate::Secret;
 use crate::env_var;
 use crate::provider::{Patience, RequestsPerMinute};
+
+/// Whether two optional tokens are the same.
+fn same_token(left: &Option<Secret>, right: &Option<Secret>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left.expose() == right.expose(),
+        _ => false,
+    }
+}
+
+impl PartialEq for Bedrock {
+    fn eq(&self, other: &Self) -> bool {
+        self.region == other.region
+            && self.profile == other.profile
+            && self.models == other.models
+            && self.output_budget == other.output_budget
+            && self.cache_ttl == other.cache_ttl
+            && self.patience == other.patience
+            && self.requests_per_minute == other.requests_per_minute
+            && self.per_model_rates == other.per_model_rates
+            && self.named_by_block == other.named_by_block
+            && same_token(&self.bearer_token, &other.bearer_token)
+    }
+}
+
+impl Eq for Bedrock {}
 
 /// Which tier a model name is for.
 ///
@@ -160,8 +188,14 @@ impl Entry {
 }
 
 /// Everything needed to talk to Bedrock, when a build is pointed at it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Holds a Bedrock API key where the person gave one ([BACKEND-77](../../../docs/specs/backends.md#BACKEND-77)),
+/// as a [`Secret`] that `Debug` redacts. Equality compares it in constant time.
+#[derive(Debug, Clone)]
 pub struct Bedrock {
+    /// A Bedrock API key, which a request carries as `Authorization: Bearer` in place of a
+    /// signature. Set by [`crate::Config`] for both routes to an account, as `output_budget` is.
+    bearer_token: Option<Secret>,
     /// Which region to sign for and send to.
     pub region: String,
     /// Which AWS profile to resolve credentials from, when one was named.
@@ -321,6 +355,7 @@ impl Bedrock {
             .collect();
 
         Some(Self {
+            bearer_token: trimmed(lookup(env_var::BEDROCK_BEARER_TOKEN)).map(Secret::new),
             region,
             profile,
             models,
@@ -379,6 +414,7 @@ impl Bedrock {
         models: Vec<Entry>,
     ) -> Option<Self> {
         is_region(&region).then_some(Self {
+            bearer_token: None,
             region,
             profile,
             models,
@@ -395,6 +431,21 @@ impl Bedrock {
     /// retry count in `BRAVEBOT_BEDROCK_MAX_RETRIES` instead of `options.maxRetries`.
     pub fn named_by_block(&self) -> bool {
         self.named_by_block
+    }
+
+    /// The same account holding the Bedrock API key the environment or the person's `env` block
+    /// gave, where it gave one. Blank is none.
+    pub fn with_bearer_token(mut self, token: Option<Secret>) -> Self {
+        self.bearer_token = token;
+        self
+    }
+
+    /// The Bedrock API key a request is sent with in place of a signature, where one is held.
+    ///
+    /// With one held no `aws` is run and no sign-in is asked for or run
+    /// ([BACKEND-77](../../../docs/specs/backends.md#BACKEND-77)).
+    pub fn bearer_token(&self) -> Option<&Secret> {
+        self.bearer_token.as_ref()
     }
 
     /// The same account with an exported reply ceiling applied to every model it reaches.
@@ -587,6 +638,51 @@ mod tests {
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value.clone())
         })
+    }
+
+    /// BACKEND-77: a Bedrock API key in the variables is held as a secret, a blank one is none,
+    /// the key alone configures no account, and two accounts differing only in the key differ.
+    ///
+    /// The faults this rejects: the variable not read, a blank value held as a key, the key turning
+    /// Bedrock on without the switch, the key printed by `Debug`, and `==` ignoring the key.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_bedrock_api_key_is_held_as_a_secret_and_turns_nothing_on() {
+        let on = [
+            (env_var::USE_BEDROCK, "1"),
+            (env_var::AWS_REGION, "us-west-2"),
+        ];
+        let with = |token: &'static str| {
+            let mut pairs = on.to_vec();
+            pairs.push((env_var::BEDROCK_BEARER_TOKEN, token));
+            configured(&pairs).expect("configured")
+        };
+
+        let held = with(" a-bedrock-key ");
+        assert_eq!(
+            held.bearer_token().map(|token| token.expose()),
+            Some("a-bedrock-key")
+        );
+        assert!(!format!("{held:?}").contains("a-bedrock-key"));
+        assert_eq!(with("   ").bearer_token().map(|_| ()), None);
+        assert!(
+            configured(&on)
+                .expect("configured")
+                .bearer_token()
+                .is_none()
+        );
+        assert_ne!(held, configured(&on).expect("configured"));
+        assert_eq!(held, with("a-bedrock-key"));
+        assert_ne!(held, with("another-key"));
+
+        assert!(
+            configured(&[
+                (env_var::BEDROCK_BEARER_TOKEN, "a-bedrock-key"),
+                (env_var::AWS_REGION, "us-west-2"),
+            ])
+            .is_none(),
+            "the key alone turned Bedrock on"
+        );
     }
 
     /// BACKEND-33, BACKEND-55: an account the tier variables configure states how often a request

@@ -665,6 +665,18 @@ pub enum Held<'a> {
     /// asks nobody. Ending it is done at its issuer, because `aws sso logout` clears this
     /// machine's copy rather than the session.
     AwsSession,
+    /// A Bedrock API key, which a request carries as `Authorization: Bearer` in place of a signature
+    /// (BACKEND-77).
+    ///
+    /// Held. It carries no expiry and nothing on this machine ends it: this program presents the key
+    /// itself with nothing deciding a use, and AWS offers no narrower or shorter form of it that was
+    /// asked for. The surface that revokes it is the AWS console, in the IAM page of the user the key
+    /// belongs to, where it is deleted or made inactive. Unsetting the variable or removing it from
+    /// the settings file ends this machine's custody and leaves the key live there.
+    ///
+    /// Listed in place of [`Held::AwsAccessKey`] and [`Held::AwsSession`], since a request signs with
+    /// neither where a key is held.
+    BedrockApiKey,
     /// The bearer token a `provider` block carries or names a variable for, held for the run.
     ///
     /// Held. It carries no expiry and nothing on this machine ends it: `host` is where the token
@@ -762,11 +774,12 @@ impl<'a> Held<'a> {
     /// The gateway arrangement is a credential plus the host that would end it, so a list of the
     /// kinds has to be given one: a caller walking this is asking which arrangements exist rather
     /// than which are configured, and the host it passes is what the gateway entry will name.
-    pub const fn all(gateway_host: &'a str) -> [Self; 9] {
+    pub const fn all(gateway_host: &'a str) -> [Self; 10] {
         [
             Self::SigningKey,
             Self::AwsAccessKey,
             Self::AwsSession,
+            Self::BedrockApiKey,
             Self::GatewayToken { host: gateway_host },
             Self::PremiumKey,
             Self::SearchKey,
@@ -864,7 +877,10 @@ impl<'a> Held<'a> {
             // premium host issued, presented by this program, with nothing asked of that host for
             // something narrower or shorter. The search key is the same again, issued by the Brave
             // Search API dashboard.
-            Self::GatewayToken { .. } | Self::PremiumKey | Self::SearchKey => &[
+            Self::GatewayToken { .. }
+            | Self::PremiumKey
+            | Self::SearchKey
+            | Self::BedrockApiKey => &[
                 GateDrop {
                     condition: Condition::NothingDecidesEachUse,
                     attempt: Attempt::NotAttempted,
@@ -914,6 +930,7 @@ impl<'a> Held<'a> {
             Self::SigningKey
             | Self::AwsAccessKey
             | Self::AwsSession
+            | Self::BedrockApiKey
             | Self::GatewayToken { .. }
             | Self::PremiumKey
             | Self::SearchKey
@@ -952,6 +969,7 @@ impl<'a> Held<'a> {
             Self::AwsSession => Some(Duration::from_secs(15 * 60)),
             Self::SigningKey
             | Self::AwsAccessKey
+            | Self::BedrockApiKey
             | Self::GatewayToken { .. }
             | Self::PremiumKey
             | Self::SearchKey
@@ -1021,6 +1039,7 @@ impl<'a> Held<'a> {
             }
             Self::SigningKey
             | Self::AwsAccessKey
+            | Self::BedrockApiKey
             | Self::GatewayToken { .. }
             | Self::PremiumKey
             | Self::SearchKey => None,
@@ -1942,6 +1961,10 @@ impl Config {
     }
 
     /// Providers must be known before validating credentials for the other backends.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one read of the environment, in the order the backends are decided"
+    )]
     fn from_lookup_with_providers(
         lookup: impl Fn(&str) -> Option<String>,
         providers: Vec<provider::Provider>,
@@ -1955,13 +1978,24 @@ impl Config {
             .filter(|budget| *budget > 0);
         let bedrock =
             bedrock::Bedrock::from_lookup(&lookup).map(|it| it.with_output_budget(output_budget));
+        // A Bedrock API key reaches an account named by a `provider` entry as it reaches the one
+        // the tier variables configure: it is the person's key for their AWS account, which no
+        // entry states (BACKEND-77).
+        let bearer_token = || {
+            lookup(env_var::BEDROCK_BEARER_TOKEN)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .map(Secret::new)
+        };
         let providers: Vec<provider::Provider> = providers
             .into_iter()
             .map(|entry| {
                 let mut entry = entry.with_output_budget(output_budget);
-                entry.bedrock = entry
-                    .bedrock
-                    .map(|account| account.with_output_budget(output_budget));
+                entry.bedrock = entry.bedrock.map(|account| {
+                    account
+                        .with_output_budget(output_budget)
+                        .with_bearer_token(bearer_token())
+                });
                 entry
             })
             .collect();
@@ -2609,7 +2643,21 @@ impl Config {
         if self.serves_aichat() {
             held.push(Held::SigningKey);
         }
-        if self.bedrock.is_some() || self.bedrock_providers().next().is_some() {
+        let accounts: Vec<&bedrock::Bedrock> = self
+            .bedrock
+            .iter()
+            .chain(self.bedrock_providers().map(|(_, account)| account))
+            .collect();
+        if accounts
+            .iter()
+            .any(|account| account.bearer_token().is_some())
+        {
+            held.push(Held::BedrockApiKey);
+        }
+        if accounts
+            .iter()
+            .any(|account| account.bearer_token().is_none())
+        {
             held.push(Held::AwsAccessKey);
             held.push(Held::AwsSession);
         }
@@ -3393,6 +3441,24 @@ mod tests {
         assert!(Held::AwsAccessKey.outlives_revocation());
         assert!(!Held::AwsSession.outlives_revocation());
         assert!(!Held::SigningKey.outlives_revocation());
+    }
+
+    /// CRED-25 and BACKEND-77: an account holding a Bedrock API key is recorded as holding the key,
+    /// and neither the AWS access key nor the session, since a request signs with neither. The faults
+    /// this rejects: the key left out of the record, and the pair listed beside it, which sends a
+    /// person to revoke a credential that is not in use.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn an_aws_account_holding_a_bedrock_api_key_is_accounted_for_as_the_key_alone() {
+        let config = Config::from_lookup(|k| match k {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-west-2".into()),
+            env_var::BEDROCK_BEARER_TOKEN => Some("a-bedrock-key".into()),
+            other => complete_env(other),
+        })
+        .expect("configured");
+        assert_eq!(config.held(), [Held::SigningKey, Held::BedrockApiKey]);
+        assert!(!Held::BedrockApiKey.outlives_revocation());
     }
 
     /// CRED-25: a gateway's bearer token is a credential this configuration holds, so it is in the
@@ -5591,6 +5657,7 @@ mod tests {
                 "BRAVEBOT_USE_BEDROCK": "1",
                 "AWS_REGION": "eu-west-1",
                 "AWS_PROFILE": "profile-from-the-file",
+                "AWS_BEARER_TOKEN_BEDROCK": "bedrock-key-from-the-file",
                 "ANTHROPIC_DEFAULT_OPUS_MODEL": "opus-arn",
                 "ANTHROPIC_DEFAULT_SONNET_MODEL": "sonnet-arn",
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL": "haiku-arn",
@@ -5623,6 +5690,10 @@ mod tests {
         let bedrock = config.bedrock.expect("an aws block");
         assert_eq!(bedrock.region, "eu-west-1");
         assert_eq!(bedrock.profile.as_deref(), Some("profile-from-the-file"));
+        assert_eq!(
+            bedrock.bearer_token().map(|token| token.expose()),
+            Some("bedrock-key-from-the-file")
+        );
         assert_eq!(bedrock.output_limit("opus-arn"), 48_000);
         for (tier, named) in [
             (bedrock::Tier::Opus, "opus-arn"),

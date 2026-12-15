@@ -197,6 +197,7 @@ A proxy the environment names carries this request as it carries every other
 |---|---|---|
 | Claude Code | `env.CLAUDE_CODE_USE_BEDROCK` set on, in the settings file or the process environment | `env.BRAVEBOT_USE_BEDROCK: "1"` |
 | Claude Code | `env.AWS_REGION` or `env.AWS_PROFILE` in the settings file | the same names under `env` |
+| Claude Code | `env.AWS_BEARER_TOKEN_BEDROCK` in the settings file, where Bedrock is switched on with a region and the variable is not exported | `env.AWS_BEARER_TOKEN_BEDROCK`, only on its own question ([IMPORT-6](#IMPORT-6)) |
 | Claude Code | `env.ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` in the settings file | the same names under `env` |
 | Claude Code | `env.ANTHROPIC_MODEL` or `model` is `opus`, `sonnet` or `haiku`, and that tier names a model | `model` |
 | Claude Code | `env.ANTHROPIC_API_KEY` in the settings file, with no `ANTHROPIC_BASE_URL` stated beside it or exported | `provider.anthropic`, at the endpoint compiled in, with the credential as [IMPORT-6](#IMPORT-6) says |
@@ -348,6 +349,7 @@ build reads it.
 
 `verified-by: bravebot_config::import::a_claude_code_bedrock_block_becomes_bravebots_own_names`
 `verified-by: bravebot_config::import::bedrock_without_a_region_is_left_and_said`
+`verified-by: bravebot_config::import::a_claude_code_bedrock_key_is_imported_with_bedrock_and_left_without_it`
 `verified-by: bravebot_config::import::an_opencode_block_is_offered_exactly_when_bravebot_would_keep_it`
 `verified-by: bravebot_config::import::an_entry_naming_another_sdk_is_not_offered`
 `verified-by: bravebot_config::import::disabled_providers_are_not_offered`
@@ -414,8 +416,11 @@ reason:
 - a key exported beside a host variable of its own service ([IMPORT-2](#IMPORT-2)): it was issued for
   that host, and an entry at the endpoint compiled in would send it elsewhere, so the line says to add
   a `provider` block that states the host and names the variable;
-- `AWS_BEARER_TOKEN_BEDROCK`, and an opencode `auth.json` key for `amazon-bedrock`, which is the
-  same bearer token, since bravebot signs Bedrock requests through the AWS credential chain;
+- a Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK` in Claude Code's `env`, or an opencode `auth.json` key
+  for `amazon-bedrock`) with no Bedrock setup to send it through: Claude Code's where Bedrock is not
+  switched on with a region, opencode's where no `amazon-bedrock` entry is imported. A key with a setup
+  is imported on a question of its own ([IMPORT-6](#IMPORT-6)), and one exported as
+  `AWS_BEARER_TOKEN_BEDROCK` is read from there and not copied ([BACKEND-77](backends.md#BACKEND-77));
 - Bedrock switched on with no region;
 - opencode `oauth` and `wellknown` sign-ins;
 - an entry naming another SDK;
@@ -563,6 +568,12 @@ left ([IMPORT-4](#IMPORT-4)), and its line never shows the value.
 A value that is read is held as a secret and cleared when it goes, and is never logged, traced or
 shown.
 
+**A Bedrock API key** (Claude Code's `env.AWS_BEARER_TOKEN_BEDROCK`, or an opencode `auth.json` key for
+`amazon-bedrock` beside an imported `amazon-bedrock` entry) is a held value too, and is asked about on a
+question of its own that names the file it would be kept in, says it is kept there in plain text and does not
+show it. An affirmative answer writes `env.AWS_BEARER_TOKEN_BEDROCK`. Any other answer writes nothing and says
+to export `AWS_BEARER_TOKEN_BEDROCK` before starting bravebot. The source's own question never writes it.
+
 **Why.** Keeping a turn from copying a credential somewhere weaker says nothing about the person
 ([credential-protection.md](credential-protection.md)), which is why this is a question rather than
 a refusal. The default is still the variable: a named variable is how a gateway credential is
@@ -576,6 +587,7 @@ spec's known costs, which an import should not make the easy path.
 `verified-by: bravebot_cli::import::a_held_key_is_asked_about_separately_and_never_drawn`
 `verified-by: bravebot_cli::import::a_declined_key_names_the_variable_to_export`
 `verified-by: bravebot_cli::import::a_file_key_is_shown_by_path_and_treated_as_declined`
+`verified-by: bravebot_cli::import::a_held_bedrock_key_is_asked_about_separately_and_written_only_when_approved`
 
 <a id="IMPORT-7"></a>
 ### IMPORT-7: the import writes the user layer only, and replaces no value bravebot reads

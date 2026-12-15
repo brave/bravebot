@@ -717,8 +717,10 @@ run and nobody is asked.
 
 ## What a program is handed
 
-A step gets the environment bravebot is running in, **less the credentials bravebot authenticates to
-its own backend with**: `SERVICES_KEY_AICHAT` and `BRAVE_SERVICES_KEY_ID`, and the crash report address, `BACKTRACE_SUBMIT_URL`. Every step, not only the
+A step gets the environment bravebot is running in, **less the credentials bravebot holds for itself**:
+`SERVICES_KEY_AICHAT` and `BRAVE_SERVICES_KEY_ID`, the crash report address, `BACKTRACE_SUBMIT_URL`, and a
+Bedrock API key, `AWS_BEARER_TOKEN_BEDROCK`, which bravebot reads only from your own files and the
+environment and sends only to Bedrock. Every step, not only the
 first, and removed rather than blanked, so a program that tells an unset variable from an empty one
 sees what a machine that never held the credential sees. A `NAME=value` written in front of a program
 does not bring one of the removed credentials back: the removal is applied again after the line's own

@@ -940,8 +940,9 @@ never held the credential sees. A `NAME=value` the line writes in front of a pro
 one of them back: the removal is applied again after the line's own assignments, since the line is
 the planner's and not the person's own.
 
-Those credentials are the signing key, its key id and the crash report submission URL
-(`BACKTRACE_SUBMIT_URL`, whose path holds the project's submission token), every variable the `env` of a gateway in
+Those credentials are the signing key, its key id, the crash report submission URL
+(`BACKTRACE_SUBMIT_URL`, whose path holds the project's submission token) and a Bedrock API key
+(`AWS_BEARER_TOKEN_BEDROCK`, [BACKEND-77](../backends.md#BACKEND-77)), every variable the `env` of a gateway in
 force names as a place its bearer token may live, and every variable `webSearch.env` names as a place
 the Brave Search key may live. The gateways in force are the managed layer's where
 it states any, otherwise the person's own provider blocks and the Vertex AI service the environment

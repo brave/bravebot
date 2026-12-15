@@ -1026,7 +1026,7 @@ import-left-heading = Trouvés dans { $source } et non importés :
 import-left-anthropic-api = un réglage de l'API native d'Anthropic, non repris : ajoutez un bloc provider.anthropic qui indique où se trouve la clé
 import-left-vertex = Google Vertex AI sans projet Google Cloud, ou par des identifiants Google Cloud, qu'aucun service ici ne joint
 import-left-bearer-token =
-    une clé d'API Bedrock ; bravebot signe plutôt les requêtes Bedrock avec la chaîne d'identifiants AWS
+    une clé d'API Bedrock sans configuration Bedrock par laquelle l'envoyer : activez Bedrock avec une région, ou exportez-la sous le nom AWS_BEARER_TOKEN_BEDROCK
 import-left-no-region = Bedrock sans région pour laquelle signer
 import-left-sign-in = une connexion qui appartient à opencode
 import-left-another-sdk = une entrée qui passe par un SDK autre qu'un SDK compatible OpenAI
