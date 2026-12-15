@@ -2577,8 +2577,8 @@ fn the_replay_build_carries_the_recorded_session() {
     assert!(first.card.is_none(), "{:?}", first.card);
     assert_eq!(presenter.rows().len(), 2);
     assert!(host.advance());
-    // The recording's question is not a whole payload of its own kind yet, so the card is one the
-    // phone cannot answer; the approval card's change gives the recording a payload it can read.
+    // The recording's question is not a complete payload of its kind, so the card carries the
+    // request but offers the phone no answer.
     let asked = screens.last().expect("the screen after the question");
     assert!(
         matches!(&asked.card, Some(card) if card.request == Some(1)),
