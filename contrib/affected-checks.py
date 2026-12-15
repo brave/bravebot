@@ -182,6 +182,7 @@ FUZZ_MANIFEST = "fuzz/Cargo.toml"
 # libraries the app ships reads.
 ANDROID_SCRIPTS = frozenset({
     "contrib/android-rust.py",
+    "contrib/check-android-modules.py",
     "contrib/check-android-apk.py",
     "contrib/check-android-device.py",
 })
@@ -233,7 +234,9 @@ def classify_by_area(path, desktop, fuzz):
         return frozenset({"rust", "ui", "build", "deps", "fuzz", "sdk", "android"})
     if path == "Cargo.lock":
         return frozenset({"rust", "ui", "build", "deps", "sdk", "android"})
-    if path in ANDROID_DEPENDENCY_FILES:
+    if path in ANDROID_DEPENDENCY_FILES or (
+        path.startswith("apps/android/") and path.endswith("/gradle.lockfile")
+    ):
         # The libraries the Android app ships and the licence of each, which the dependency job's
         # check of them reads.
         return frozenset({"android", "deps"})
@@ -593,6 +596,9 @@ CASES = (
     ("apps/android/app/build.gradle.kts", {"android"}),
     ("apps/android/app/src/main/kotlin/com/brave/bravebot/MainActivity.kt", {"android"}),
     ("apps/android/app/gradle.lockfile", {"android", "deps"}),
+    ("apps/android/session/build.gradle.kts", {"android"}),
+    ("apps/android/core/src/main/kotlin/com/brave/bravebot/core/WindowPolicy.kt", {"android"}),
+    ("contrib/check-android-modules.py", {"android"}),
     ("apps/android/licences.txt", {"android", "deps"}),
     ("contrib/android-rust.py", {"android"}),
     ("contrib/check-android-apk.py", {"android"}),

@@ -40,7 +40,7 @@ APKS = {
     "debug": ROOT / "apps/android/app/build/outputs/apk/debug/app-debug.apk",
     "release": ROOT / "apps/android/app/build/outputs/apk/release/app-release.apk",
 }
-RESOURCES = ROOT / "apps/android/app/build/generated/rust/res"
+RESOURCES = ROOT / "apps/android/session/build/generated/rust/res"
 ACTIVITIES = {
     "debug": "com.brave.bravebot.debug/com.brave.bravebot.MainActivity",
     "release": "com.brave.bravebot/com.brave.bravebot.MainActivity",

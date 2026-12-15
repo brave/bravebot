@@ -12,7 +12,9 @@ client refuses to compile the feature outside a debug build, and this reads the 
 build made to show it held: the debug APK's native library holds the recording, so the check can
 find it, and nothing in the release APK does, whether in a library, the code or an asset. It also
 fails where either APK lacks the library of an ABI the app is built for, since an APK with no
-library has nothing to search. It reads for the recording's first prompt and not for the
+library has nothing to search. It fails where a release library is not stripped, since the release
+build packages the library the Rust build wrote and the module that strips it must be the one that
+packages it. It reads for the recording's first prompt and not for the
 transport, whose absence is the client's compile guard.
 
     check-android-apk.py --debug DEBUG.apk --release RELEASE.apk
@@ -39,6 +41,37 @@ def contents(apk):
         return {name: archive.read(name) for name in archive.namelist()}
 
 
+def has_symbol_table(library):
+    """Whether an ELF64 little-endian library has a section named `.symtab`, which a stripped one does
+    not. Anything else is read as having one, so a library this cannot read is reported."""
+    if library[:4] != b"\x7fELF" or library[4:6] != b"\x02\x01" or len(library) < 64:
+        return True
+    start = int.from_bytes(library[0x28:0x30], "little")
+    size = int.from_bytes(library[0x3A:0x3C], "little")
+    count = int.from_bytes(library[0x3C:0x3E], "little")
+    names = int.from_bytes(library[0x3E:0x40], "little")
+    if size < 64 or names >= count or start + count * size > len(library):
+        return True
+
+    def header(number):
+        return library[start + number * size:start + (number + 1) * size]
+
+    table = header(names)
+    begin = int.from_bytes(table[0x18:0x20], "little")
+    length = int.from_bytes(table[0x20:0x28], "little")
+    if begin + length > len(library):
+        return True
+    table = library[begin:begin + length]
+    for number in range(count):
+        at = int.from_bytes(header(number)[0:4], "little")
+        end = table.find(b"\0", at)
+        if at >= len(table) or end < 0:
+            return True
+        if table[at:end] == b".symtab":
+            return True
+    return False
+
+
 def problems(debug, release, marker=MARKER):
     """What is wrong with the two builds, one line each: `debug` and `release` are the files of
     each APK."""
@@ -55,13 +88,49 @@ def problems(debug, release, marker=MARKER):
     for name, content in sorted(release.items()):
         if marker in content:
             found.append(f"the release APK's {name} holds the recorded session")
+    for abi in ABIS:
+        name = f"lib/{abi}/{LIBRARY}"
+        if name in release and has_symbol_table(release[name]):
+            found.append(f"the release APK's {name} is not stripped, so it carries its symbols")
     return found
+
+
+def elf(sections, names_size=None, bad_name=False):
+    """A minimal ELF64 little-endian file whose section names are `sections`, the first of which is
+    taken as the names' own table."""
+    import struct
+    table = b"\0" + b"\0".join(name.encode() for name in sections) + b"\0"
+    offsets, at = [], 1
+    for name in sections:
+        offsets.append(at)
+        at += len(name) + 1
+    count = len(sections) + 1
+    names = 1 + sections.index(".shstrtab")
+    body = bytes(64)
+    start = 64 + len(table)
+    header = bytearray(body)
+    header[0:4] = b"\x7fELF"
+    header[4:6] = b"\x02\x01"
+    header[0x28:0x30] = struct.pack("<Q", start)
+    header[0x3A:0x3C] = struct.pack("<H", 64)
+    header[0x3C:0x3E] = struct.pack("<H", count)
+    header[0x3E:0x40] = struct.pack("<H", names)
+    out = bytes(header) + table + bytes(64)
+    for number, name in enumerate(sections, 1):
+        entry = bytearray(64)
+        entry[0:4] = struct.pack("<I", len(table) + 50 if bad_name and number == 1 else offsets[number - 1])
+        if name == ".shstrtab":
+            entry[0x18:0x20] = struct.pack("<Q", 64)
+            entry[0x20:0x28] = struct.pack("<Q", len(table) if names_size is None else names_size)
+        out += bytes(entry)
+    return out
 
 
 def selftest():
     failures = []
-    complete = {f"lib/{abi}/{LIBRARY}": b"x" + MARKER for abi in ABIS}
-    bare = {f"lib/{abi}/{LIBRARY}": b"x" for abi in ABIS}
+    stripped = elf([".text", ".shstrtab"])
+    complete = {f"lib/{abi}/{LIBRARY}": stripped + MARKER for abi in ABIS}
+    bare = {f"lib/{abi}/{LIBRARY}": stripped for abi in ABIS}
     cases = (
         ("debug with the recording, release without", problems(complete, bare), []),
         ("release with the recording", problems(complete, complete),
@@ -69,6 +138,19 @@ def selftest():
         ("debug without the recording", problems(bare, bare),
          [f"the debug APK's lib/{abi}/{LIBRARY} does not hold the recording, so this check could "
           "not tell if the release one did" for abi in ABIS]),
+        ("a stripped library", has_symbol_table(elf([".text", ".shstrtab"])), False),
+        ("a library with a symbol table", has_symbol_table(elf([".text", ".symtab", ".shstrtab"])), True),
+        ("a name in the data is not a section", has_symbol_table(elf([".text", ".shstrtab"]) + b".symtab"), False),
+        ("a file that is not an ELF is not shown stripped", has_symbol_table(b"nope"), True),
+        ("section headers that run past the file are not shown stripped",
+         has_symbol_table(elf([".text", ".shstrtab"])[:-100]), True),
+        ("a names table that runs past the file is not shown stripped",
+         has_symbol_table(elf([".text", ".shstrtab"], names_size=10**6)), True),
+        ("a section named past the names table is not shown stripped",
+         has_symbol_table(elf([".text", ".shstrtab"], bad_name=True)), True),
+        ("a release library that is not stripped",
+         problems(complete, {**bare, f"lib/{ABIS[0]}/{LIBRARY}": elf([".text", ".symtab", ".shstrtab"])}),
+         [f"the release APK's lib/{ABIS[0]}/{LIBRARY} is not stripped, so it carries its symbols"]),
         ("no libraries in release", problems(complete, {}),
          [f"the release APK has no {LIBRARY} for {abi}" for abi in ABIS]),
         ("the recording in an asset of the release APK",

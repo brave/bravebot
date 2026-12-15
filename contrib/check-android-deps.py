@@ -6,9 +6,10 @@
 
 """Check the libraries the Android app ships against known advisories and a licence list.
 
-The app's Gradle lockfile names every library a build resolves, and the configurations each is
-resolved for. The libraries the release app ships are the ones its `releaseRuntimeClasspath`
-holds, and this checks those and no others:
+The application's Gradle lockfile names every library a build resolves for it, and the
+configurations each is resolved for. The libraries the release app ships are the ones its `releaseRuntimeClasspath`
+holds in the app's lockfile, which includes the libraries of the modules it depends on, and this
+checks those and no others:
 
 - each has a line in apps/android/licences.txt, with a licence in ALLOWED, and that file lists no
   library the app does not ship;
@@ -17,8 +18,8 @@ holds, and this checks those and no others:
 
 The rest of the lockfile is the Android Gradle plugin's own tools, whose versions the plugin
 chooses and which never reach the app. They are scanned too and fail the check the same way, since
-a scanner of the whole lockfile reports them whether or not they ship. Where the plugin's choice has
-an advisory, `app/build.gradle.kts` names the fixed version for that tool.
+a scanner of the lockfile reports them whether or not they ship. Where the plugin's choice has
+an advisory, the root `build.gradle.kts` names the fixed version for that tool.
 
     check-android-deps.py [--osv-scanner PATH]
     check-android-deps.py --selftest
@@ -38,7 +39,12 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "apps" / "android"
+# The application's lockfile, whose release runtime classpath holds every library the app ships,
+# those of the modules it depends on included, and whose lint-tool entries are the same in both
+# Android modules. It is the only lockfile, so the Kotlin plugin's own tool libraries that only :core
+# resolves are pinned by checksum and not scanned; they never ship.
 LOCKFILE = ANDROID / "app" / "gradle.lockfile"
+LOCKFILES = [LOCKFILE]
 LICENCES = ANDROID / "licences.txt"
 # The configuration that holds what the release app ships.
 SHIPPED = "releaseRuntimeClasspath"
@@ -174,6 +180,10 @@ def selftest():
     for claim, got, expected in cases:
         if got != expected:
             failures.append(f"{claim}: expected {expected!r}, got {got!r}")
+    held = sorted(path.relative_to(ANDROID).as_posix() for path in ANDROID.rglob("gradle.lockfile")
+                  if not {"build", ".gradle"} & set(path.relative_to(ANDROID).parts))
+    if held != ["app/gradle.lockfile"]:
+        failures.append(f"a lockfile is not the application's, which is the only one read: {held!r}")
     real = shipped(parse_lockfile(LOCKFILE.read_text(encoding="utf-8")))
     if not real:
         failures.append("the app's lockfile has no shipped library")
@@ -203,9 +213,10 @@ def main():
     if status != 0:
         found.append("the scanner found an advisory against a library the app ships, or failed")
         print(output, file=sys.stderr)
-    status, output = scan(scanner, LOCKFILE.read_text(encoding="utf-8"), "apps/android/app/gradle.lockfile")
+    every = "".join(path.read_text(encoding="utf-8") for path in LOCKFILES)
+    status, output = scan(scanner, every, "apps/android/app/gradle.lockfile")
     if status != 0:
-        found.append("the scanner found an advisory against a library the build resolves, or failed")
+        found.append("the scanner found an advisory against a library the application resolves, or failed")
         print(output, file=sys.stderr)
     if found:
         return 1

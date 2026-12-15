@@ -958,10 +958,12 @@ check-android:
 	python3 contrib/check-android-apk.py --selftest
 	python3 contrib/check-android-deps.py --selftest
 	python3 contrib/check-android-device.py --selftest
+	python3 contrib/check-android-modules.py --selftest
+	python3 contrib/check-android-modules.py
 	rustup target add aarch64-linux-android x86_64-linux-android
 	cargo test --locked -q -p bravebot-session-bindings --features replay -- --list | grep -qx 'tests::the_replay_build_carries_the_recorded_session: test'
 	cargo test --locked -q -p bravebot-session-bindings --features replay -- --exact tests::the_replay_build_carries_the_recorded_session
-	cd apps/android && ./gradlew --no-daemon --console=plain --dependency-verification=strict :app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease
+	cd apps/android && ./gradlew --no-daemon --console=plain --dependency-verification=strict :core:test :session:lintDebug :session:lintRelease :session:testDebugUnitTest :session:testReleaseUnitTest :app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease
 	python3 contrib/check-android-apk.py --debug $(ANDROID_BUILD)/debug/app-debug.apk --release $(ANDROID_BUILD)/release/app-release.apk
 
 # The libraries the release app ships: advisories (OSV-Scanner, a pinned release) and the list of
