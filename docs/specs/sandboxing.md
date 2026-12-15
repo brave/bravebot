@@ -5810,6 +5810,45 @@ file. A new spawn that looks a name up through
 
   The unconfined `make`, `cargo`, `npm`, `go` and `python3` starts of `doctor --sandbox-check` are
   not in this table, because they pass a list of their own.
+
+  **A list holds two kinds of variable.** A `CODE_SELECTORS` list names the variables that choose
+  code to run and the variables that choose where a request carrying a credential goes. The second
+  kind runs nothing: a program that reads a service definition, an endpoint or a certificate from a
+  directory a stage may write sends the person's token to a host the stage chose, and the start
+  has the person's access to the files that hold the token. A variable of the second kind is
+  listed in the same way, with the same kinds of value, and a value that a stage may write is
+  removed as a code selector is. A variable that holds a URL in the person's environment names no
+  path a stage writes, so it has no value to judge and is recorded as kept. The register below
+  has a row for each start that runs unconfined with the person's access to a credential. A row
+  says whether the variables that choose the destination of its request are removed by its list,
+  are kept with a reason, are known to fail with the issue that tracks the failure, or have not
+  been checked, with the issue that tracks the review. `make check-code-selectors` fails a
+  credentialed start with no row, a row that says a variable is removed when no list holds it, a
+  row that says a variable is kept, fails or is not checked when a list removes it, and a row that
+  says fails or not checked without citing an issue, so a change that lists a variable changes its
+  row in the same diff. The check does not read a program, so a row that says removed is a claim
+  about the list and not that the program reads no other variable of its kind
+  ([PATH-008](../best-practices/paths.md#PATH-008)). A start that carries a credential is added to
+  `CREDENTIALED` in `contrib/check-code-selectors.py` in the change that adds the start.
+
+  <!-- credential-destination-rows -->
+
+  | File | Variables | State | Issue or reason |
+  |---|---|---|---|
+  | `crates/bedrock/src/credentials.rs` | `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_DIRS`, `XDG_DATA_DIRS` | removed | [#3807](https://github.com/brave/bravebot/issues/3807) |
+  | `crates/bedrock/src/credentials.rs` | `AWS_DATA_PATH` | fails | [#5224](https://github.com/brave/bravebot/issues/5224): a service model in a directory it names chooses the host that receives the SSO token |
+  | `crates/bedrock/src/credentials.rs` | `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_<SERVICE>` | kept | a URL in the person's environment, which names no path a stage writes |
+  | `crates/bedrock/src/credentials.rs` | `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | not checked | [#5225](https://github.com/brave/bravebot/issues/5225): a certificate a stage wrote only matters with a second route that redirects the request, which has not been looked for |
+  | `crates/agent/src/gcloud.rs` | `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, `APPDATA` | removed | listed for the code they name ([BACKEND-65](backends.md#BACKEND-65)). Whether the files in them also move a request was not reviewed |
+  | `crates/agent/src/gcloud.rs` | the variables that move the API definition or the endpoint of a request | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
+  | `crates/cli/src/push_identity.rs` | the variables of `ssh` and `git` that choose the host, the proxy or the certificates of a request | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
+  | `crates/agent/src/plugin_git.rs` | the variables of `git` that choose the host, the proxy or the certificates of a fetch | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
+  | `crates/agent/src/usability.rs` | the variables of the stored-login `gh` that choose the host or the certificates of a request | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
+  | `crates/connector/src/lib.rs` | none | kept | the authority is started with the names [CONNECTOR-2](connectors.md#CONNECTOR-2) lists and no others |
+
+  A start that is in no row has not been reviewed for the variables that choose a destination.
+  [#5225](https://github.com/brave/bravebot/issues/5225) tracks the rows that are not checked and
+  stays open until each is closed.
 - **The stage's grants are not narrowed.** Withholding `PATH` directories from the write grants
   would stop `pip install` in an activated environment, which is what the grants are for.
 
@@ -8400,6 +8439,8 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::process_start_lint::the_same_starts_with_a_mark_and_a_reason_pass`
 `verified-by: by-construction (make check, make check-linux and make check-windows run clippy over every target, so a start with no mark fails them; make check-security fails a clippy.toml that no longer lists std::process::Command::new, a second clippy configuration inside a crate, which clippy reads in place of the root one, and a mark with no reason, and its selftest pins each)`
 `verified-by: by-construction (make check-security runs agents/skills/security-audit/security-audit.py over the merged tree, and it fails a program lookup, in any spelling, in a file that LOOKUPS_LISTED does not list or beyond the count it gives, a PATH walk of a file's own that WALKS_LISTED does not list or count, and a call in main before the record that PRE_RECORD_CALLS does not allow, so a lookup placed before the working directory and its checkout are recorded is found; agents/skills/security-audit/selftest.py pins each with a case that fails without it)`
+
+`verified-by: by-construction (make check-code-selectors runs contrib/check-code-selectors.py, which fails a start in its CREDENTIALED list with no row in the register after the credential-destination-rows marker, a row for a file that is not in the list, a state that is not removed, kept, fails or not checked, a removed row naming a variable no CODE_SELECTORS list holds, a kept, fails or not checked row naming a variable a list removes, a fails or not checked row citing no issue and a kept row giving no reason; its selftest pins each with a case that fails without it)`
 
 <a id="SANDBOX-31"></a>
 ### SANDBOX-31: on macOS a confined process looks up a fixed list of Mach services and no others

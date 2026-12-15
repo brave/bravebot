@@ -63,9 +63,21 @@ every checked start removes is in crates/sandbox/src/programs.rs. This script fa
    the two names the application asks about. A name in one and not the other is either never
    judged or never asked about.
 
+12. The register of credentialed starts in docs/specs/sandboxing.md, the table that follows the line
+   `<!-- credential-destination-rows -->`. A list names the variables that choose code to run and
+   the variables that choose where a request carrying a credential goes. The register has a row for
+   each variable, or group of variables, that a start with the person's access to a credential
+   reads to choose a destination, with a state: `removed`, `kept`, `fails` or `not checked`. This
+   script fails for a credentialed start (CREDENTIALED) with no row, a row for a file that is not one,
+   a state that is none of the four, a `removed` row naming a variable that is in neither the file's
+   list nor the generic list, a `fails`, `not checked` or `kept` row naming a variable that is in
+   one of them, a `fails` or `not checked` row that cites no issue, and a `kept` row with no reason.
+   A row that says a variable fails is therefore stale once a change lists it.
+
 It cannot tell that a list is complete, or that a `Kept` call is right. A variable the program
 reads that is not listed is found by reading the program, which PATH-008 in
-docs/best-practices/paths.md asks a reviewer to do.
+docs/best-practices/paths.md asks a reviewer to do. The register says which programs were reviewed
+for the variables that choose a destination and which were not, and cannot tell that a row is right.
 """
 
 import re
@@ -172,6 +184,19 @@ FOLLOWS_TEST_ATTRIBUTE = re.compile(r"#\[cfg\(\s*(?:all\(\s*)?test\b")
 SPEC = "docs/specs/sandboxing.md"
 EMPTY_LIST_MARKER = "<!-- empty-list-starts -->"
 
+# The starts that run unconfined with the person's access to a credential, each of which has a row in
+# the register that follows the marker. A start added to this list needs a row in the same change.
+REGISTER_MARKER = "<!-- credential-destination-rows -->"
+CREDENTIALED = [
+    "crates/bedrock/src/credentials.rs",
+    "crates/agent/src/gcloud.rs",
+    "crates/cli/src/push_identity.rs",
+    "crates/agent/src/plugin_git.rs",
+    "crates/agent/src/usability.rs",
+    "crates/connector/src/lib.rs",
+]
+STATES = ["removed", "kept", "fails", "not checked"]
+
 
 def listed_in_spec(spec, label):
     """Whether the table after the marker in `spec` has a row that names the file `label`.
@@ -190,6 +215,94 @@ def listed_in_spec(spec, label):
         elif rows:
             break
     return any(f"`{label}`" in row for row in rows)
+
+
+def register_rows(spec):
+    """The rows of the table after REGISTER_MARKER in `spec`, as lists of cells, or None.
+
+    The table is the lines that start with `|` straight after the marker line and its blank line.
+    The header and the separator are not rows. A table further down the file is not read.
+    """
+    lines = [line.strip() for line in spec.splitlines()]
+    if REGISTER_MARKER not in lines:
+        return None
+    table = []
+    for line in lines[lines.index(REGISTER_MARKER) + 1 :]:
+        if line.startswith("|"):
+            table.append([cell.strip() for cell in line.strip("|").split("|")])
+        elif table:
+            break
+    return [row for row in table[1:] if not all(set(cell) <= set("-: ") for cell in row)]
+
+
+def destination_complaints(files, spec, credentialed=None):
+    """Every way the register of credentialed starts and the lists in the tree disagree.
+
+    A variable that chooses where a request carrying a credential goes is in a start's list, or the
+    register says it is not and which issue tracks it. A row cannot say a variable is removed when
+    no list holds it, or that it fails when one does, so a change that lists a variable has to
+    change its row in the same diff.
+    """
+    credentialed = CREDENTIALED if credentialed is None else credentialed
+    rows = register_rows(spec)
+    if rows is None:
+        return [f"{SPEC} has no line {REGISTER_MARKER} above the register of credentialed starts."]
+    if not rows:
+        return [f"The register after {REGISTER_MARKER} in {SPEC} has no row this script could read."]
+    generic = set(selectors(files.get(PROGRAMS, "")) or [])
+    complaints = []
+    seen = set()
+    for row in rows:
+        if len(row) != 4:
+            complaints.append(
+                f"A row of the register in {SPEC} has {len(row)} cells and the register has 4 "
+                f"(file, variable, state, issue or reason): {'|'.join(row)}"
+            )
+            continue
+        file_cell, variable, state, reason = row
+        path = file_cell.strip("`")
+        seen.add(path)
+        where = f"The register row for {path}, {variable}"
+        if path not in credentialed:
+            complaints.append(
+                f"{where} names a file that is not a credentialed start. Add the start to "
+                "CREDENTIALED in check-code-selectors.py, or fix the row."
+            )
+            continue
+        if state not in STATES:
+            complaints.append(f"{where} has the state {state!r}, which is not one of {STATES}.")
+            continue
+        if path not in files:
+            complaints.append(f"{where} names a file that is not among the files read.")
+            continue
+        listed = generic | set(selectors(files[path]) or [])
+        names = re.findall(r"`([A-Za-z0-9_]+)`", variable)
+        if state == "removed":
+            if not names:
+                complaints.append(f"{where} says removed and names no variable to look for.")
+            for name in names:
+                if name not in listed:
+                    complaints.append(
+                        f"{where} says {name} is removed and no CODE_SELECTORS list holds it."
+                    )
+        else:
+            for name in names:
+                if name in listed:
+                    complaints.append(
+                        f"{where} says {name} is {state} and a CODE_SELECTORS list removes it. "
+                        "Change the row to removed."
+                    )
+        if state in ("fails", "not checked") and not re.search(r"#\d+", reason):
+            complaints.append(f"{where} says {state} and cites no issue (#<number>).")
+        if state == "kept" and not reason:
+            complaints.append(f"{where} says kept and gives no reason.")
+    for path in credentialed:
+        if path not in seen:
+            complaints.append(
+                f"{path} is a credentialed start and has no row in the register after "
+                f"{REGISTER_MARKER} in {SPEC}."
+            )
+    return complaints
 
 
 def selectors(text):
@@ -1608,6 +1721,90 @@ def selftest():
         got = judged_complaints(rust_text, ts_text)
         case(f"judged names: {claim}", len(got) == expected, got)
 
+    # The register of credentialed starts: a row per start, and a row that cannot disagree with the
+    # lists it describes.
+    register_files = {
+        PROGRAMS: COVERED,
+        "crates/agent/src/aws.rs": COVERED.replace("A_PROGRAM", "AN_AWS_FILE"),
+        "crates/agent/src/other.rs": "fn main() {}\n",
+    }
+    both = ["crates/agent/src/aws.rs", "crates/agent/src/other.rs"]
+    register_rows_text = (
+        "| File | Variables | State | Issue or reason |\n|---|---|---|---|\n"
+        "| `crates/agent/src/aws.rs` | `AN_AWS_FILE`, `A_FILE` | removed | #1 |\n"
+        "| `crates/agent/src/aws.rs` | `A_DATA_PATH` | fails | #2: a model chooses the host |\n"
+        "| `crates/agent/src/aws.rs` | `A_URL` | kept | a URL in the environment |\n"
+        "| `crates/agent/src/other.rs` | the variables of `other` that choose a host | not checked | #3 |\n"
+    )
+
+    def register(rows=register_rows_text, marker=REGISTER_MARKER):
+        return f"Some text.\n\n{marker}\n\n{rows}\nMore text.\n"
+
+    def registered(spec, files=register_files, credentialed=both):
+        return destination_complaints(files, spec, credentialed)
+
+    got = register_rows(register())
+    case("register: the header and the separator are not rows", got is not None and len(got) == 4, got)
+    got = registered(register())
+    case("register: a row for each start, agreeing with the lists, passes", got == [], got)
+    got = registered(register(marker=""))
+    case("register: a spec with no marker is reported", len(got) == 1, got)
+    got = registered(register(rows=""))
+    case("register: a marker with no table is reported", len(got) == 1, got)
+    got = registered(register(rows=register_rows_text.replace(
+        "| `crates/agent/src/other.rs` | the variables of `other` that choose a host | not checked | #3 |\n", ""
+    )))
+    case(
+        "register: a credentialed start with no row fails once",
+        len(got) == 1 and "other.rs" in got[0],
+        got,
+    )
+    got = registered(register(rows=register_rows_text.replace(
+        "`crates/agent/src/other.rs`", "`crates/agent/src/elsewhere.rs`"
+    )))
+    case(
+        "register: a row for a file that is not a credentialed start fails",
+        any("elsewhere.rs" in c and "not a credentialed start" in c for c in got),
+        got,
+    )
+    got = registered(register(rows=register_rows_text.replace("| removed |", "| mostly |")))
+    case("register: a state that is not one of the four fails", any("mostly" in c for c in got), got)
+    got = registered(register(rows=register_rows_text.replace("`AN_AWS_FILE`, `A_FILE`", "`AN_AWS_FILE`, `A_MISSING`")))
+    case(
+        "register: a removed row naming a variable no list holds fails once",
+        len(got) == 1 and "A_MISSING" in got[0],
+        got,
+    )
+    got = registered(register(rows=register_rows_text.replace("`A_DATA_PATH`", "`A_FILE`")))
+    case(
+        "register: a fails row naming a variable a list removes fails once",
+        len(got) == 1 and "A_FILE" in got[0] and "removes it" in got[0],
+        got,
+    )
+    got = registered(register(rows=register_rows_text.replace("`A_URL`", "`A_DIRECTORY`")))
+    case(
+        "register: a kept row naming a variable the generic list removes fails once",
+        len(got) == 1 and "A_DIRECTORY" in got[0],
+        got,
+    )
+    got = registered(register(rows=register_rows_text.replace("| fails | #2: a model chooses the host |", "| fails | a model chooses the host |")))
+    case("register: a fails row citing no issue fails once", len(got) == 1 and "cites no issue" in got[0], got)
+    got = registered(register(rows=register_rows_text.replace("choose a host | not checked | #3 |", "choose a host | not checked | later |")))
+    case("register: a not checked row citing no issue fails once", len(got) == 1 and "cites no issue" in got[0], got)
+    got = registered(register(rows=register_rows_text.replace("| kept | a URL in the environment |", "| kept |  |")))
+    case("register: a kept row with no reason fails once", len(got) == 1 and "no reason" in got[0], got)
+    got = registered(register(rows=register_rows_text.replace("| removed | #1 |", "| removed |")))
+    case("register: a row with three cells fails once", len(got) >= 1 and any("3 cells" in c for c in got), got)
+    got = registered(register(), files={PROGRAMS: COVERED})
+    case("register: a row for a file that was not read fails", any("not among the files read" in c for c in got), got)
+    got = registered(register(rows=register_rows_text.replace(
+        "| `A_DATA_PATH` | fails | #2: a model chooses the host |", "| `A_DATA_PATH` | removed | #2 |"
+    )))
+    case(
+        "register: a variable no list holds recorded as removed fails",
+        len(got) == 1 and "A_DATA_PATH" in got[0],
+        got,
+    )
     broke = [(claim, got) for claim, held, got in checks if not held]
     for claim, got in broke:
         print(f"selftest: {claim}, got {got!r}", file=sys.stderr)
@@ -1630,6 +1827,7 @@ def main():
     }
     spec = (ROOT / SPEC).read_text(encoding="utf-8")
     complaints = verdict(files, spec=spec)
+    complaints += destination_complaints(files, spec)
     application_texts = []
     for label in (APPLICATION, APPLICATION_TEST):
         if (ROOT / label).exists():

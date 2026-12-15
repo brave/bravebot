@@ -522,7 +522,14 @@ which the desktop application holds in `WINDOWS_SELECTORS` and not in `OPENER_SE
 passwd home, which is a further reason for `HOME`
 ([SANDBOX-30](../specs/sandboxing.md#SANDBOX-30)). An options variable needs only the second. `make check` runs it and so does CI. It
 cannot tell that a list is complete, which
-[PATH-008](../best-practices/paths.md#PATH-008) leaves to a reviewer. It also reads
+[PATH-008](../best-practices/paths.md#PATH-008) leaves to a reviewer. It also reads the register of
+credentialed starts in [SANDBOX-30](../specs/sandboxing.md#SANDBOX-30), the table after
+`<!-- credential-destination-rows -->`: it fails a start in `CREDENTIALED` in the script that has
+no row, a row that says a variable is removed when no list holds it, a row that says a variable is
+kept, fails or not checked when a list removes it, and a row that says fails or not checked with no
+issue. The variables that choose where a request carrying a credential goes are in the lists as the
+variables that choose code are, and the register says which of them each start has been reviewed
+for. It also reads
 `LOADER_PREFIXES` in `crates/sandbox/src/programs.rs` and `HOST_VARIABLES` in
 `crates/agent/src/usability.rs`, which are not `CODE_SELECTORS` lists. A list that serves one
 program of a file that holds another is named `<PROGRAM>_CODE_SELECTORS` and read with the first. The generic
