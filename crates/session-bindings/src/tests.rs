@@ -2820,6 +2820,80 @@ fn every_message_given() -> Vec<(String, Message)> {
     all
 }
 
+/// Each function the apps call says the message of its own state: its words are what `say` makes of
+/// the message the helper of the same name gives for the same arguments. Several functions take the
+/// same arguments, so a function that called another's helper would compile and is found here.
+#[test]
+fn each_exported_function_says_the_message_of_its_own_state() {
+    macro_rules! says {
+        ($($name:ident($($arg:expr),*)),* $(,)?) => {$(
+            assert_eq!(
+                crate::ffi::$name("en-US", $($arg),*),
+                crate::ffi::say("en-US", &$name($($arg),*)),
+                stringify!($name)
+            );
+        )*};
+    }
+    macro_rules! says_if_any {
+        ($($name:ident($($arg:expr),*)),* $(,)?) => {$(
+            assert_eq!(
+                crate::ffi::$name("en-US", $($arg),*),
+                $name($($arg),*).map(|message| crate::ffi::say("en-US", &message)),
+                stringify!($name)
+            );
+        )*};
+    }
+    says!(
+        end_reason_message(EndReason::ConnectionLost),
+        composer_note_message(ComposerNote::WatchOnly),
+        problem_message(Problem::Failed),
+        asked_kind_message(AskedKind::Write),
+        asked_kind_announcement(AskedKind::Run),
+        approval_state_message(ApprovalState::Approved),
+        call_state_message(CallState::Failed),
+        reach_message(Reach::NoModel),
+        unreadable_message(RowKind::Reply),
+        failure_message(true),
+        session_state_message(SessionState::Closed),
+        link_message(LinkState::Connecting),
+        not_here_message(NotHereReason::OnTheComputer),
+        way_out_message(WayOut::NewSession),
+        intent_message(Intent::Edit),
+        label_message(Label::Close),
+        omitted_message(3),
+        ready_in_message(words("a")),
+        project_message(words("b")),
+        preview_message(2, 9),
+        watch_message(4, words("c")),
+        attached_message(words("d")),
+        vetted_message(words("e")),
+        effect_message(true),
+        counts_message(5, 2, true),
+        remark_message(6),
+        hidden_message(7),
+        added_line_message(words("f")),
+        removed_line_message(words("g")),
+        kept_line_message(words("h")),
+        ambient_entry_message(words("i"), words("j")),
+        elided_message(8),
+        programs_message(9),
+        questions_message(10),
+        own_answer_message(words("k")),
+    );
+    says_if_any!(
+        composer_control_message(ComposerControl::Send),
+        composer_control_message(ComposerControl::NotOffered),
+        list_status_message(ListStatus::Empty),
+    );
+    assert_eq!(
+        crate::ffi::suggested_prompt_messages("fr"),
+        suggested_prompt_messages()
+            .iter()
+            .map(|message| crate::ffi::say("fr", message))
+            .collect::<Vec<_>>()
+    );
+}
+
 /// The message the bindings give is the message of the same id in the phone's table, so the name
 /// the join chose and the id the presenter gave say the same message.
 #[test]
@@ -2829,9 +2903,9 @@ fn every_message_given_is_joined_to_the_message_of_its_own_id() {
     }
 }
 
-/// Each message an app is given is one of the phone's catalog and carries the values for exactly
-/// the holes the catalog reads, a number for a count and segments for words, so the app can look up
-/// its resource by the id and fill it with nothing else to decide.
+/// Each message the functions give is one of the phone's catalog and carries the values for exactly
+/// the holes the catalog reads, a number for a count and segments for words, so `say` forms its
+/// words from it with nothing else to decide.
 #[test]
 fn every_message_given_is_one_of_the_catalog_with_the_values_for_its_holes() {
     let given = every_message_given();

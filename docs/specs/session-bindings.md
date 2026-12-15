@@ -140,6 +140,7 @@ For each state the presenter gives, and for the words that stand by themselves, 
 `verified-by: bravebot_session_bindings::tests::every_message_given_is_joined_to_the_message_of_its_own_id`
 `verified-by: by-construction (the phones! macro in crates/session-bindings/src/ffi/messages.rs is a match over the presenter's message names with no catch-all arm, and each arm names a message of the phone's own list, so a message either side lacks does not compile)`
 `verified-by: bravebot_session_bindings::tests::each_exported_function_gives_the_message_of_its_own_state`
+`verified-by: bravebot_session_bindings::tests::each_exported_function_says_the_message_of_its_own_state`
 `verified-by: bravebot_session_bindings::tests::every_message_of_the_presenter_is_given_by_some_function`
 `verified-by: by-construction (crates/session-bindings/src/ffi/messages.rs maps each variant of each state's type to the presenter's by a match with no catch-all arm, and each label in both directions)`
 
