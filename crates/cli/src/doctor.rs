@@ -647,7 +647,17 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
         settings.providers_refused(),
         |(id, fault)| refused_provider_port(id, &fault.port),
     );
+    // A block that loaded reports its own fault beside the gateway. One that did not load has
+    // nowhere else to be named, so the report here is the only one.
+    let loaded: Vec<&str> = settings
+        .providers()
+        .iter()
+        .map(|provider| provider.id.as_str())
+        .collect();
     for (id, field, _) in settings.provider_value_faults() {
+        if loaded.contains(&id.as_str()) {
+            continue;
+        }
         fact(
             t!(doctor_settings_ignored),
             format!(
@@ -5237,6 +5247,31 @@ mod tests {
         );
 
         // A block id is the person's own text. A control character in it is drawn, not sent.
+        // A block that loads names its fault once, beside the gateway. The settings report is
+        // for a block that did not load, which has no gateway line.
+        let loaded = bravebot_config::Settings::parse(
+            r#"{"provider": {"gw": {"options": {
+                "baseURL": "https://example.invalid/v1",
+                "apiKey": "Bearer {env:SECRET_TOKEN}"
+            }}}}"#,
+        );
+        assert_eq!(loaded.providers().len(), 1);
+        let kept: Vec<&str> = loaded
+            .providers()
+            .iter()
+            .map(|provider| provider.id.as_str())
+            .collect();
+        let again: Vec<_> = loaded
+            .provider_value_faults()
+            .iter()
+            .filter(|(id, _, _)| !kept.contains(&id.as_str()))
+            .collect();
+        assert!(
+            again.is_empty(),
+            "a loaded block's fault is also on the settings report: {again:?}"
+        );
+        assert_eq!(loaded.providers()[0].value_faults.len(), 1);
+
         let marked = bravebot_config::Settings::parse(
             "{\"provider\": {\"go\\u001bne\": {\"options\": {\"baseURL\": \"https://{env:SECRET_HOST}/v1\"}}}}",
         );

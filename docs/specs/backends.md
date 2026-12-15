@@ -1159,6 +1159,8 @@ The managed layer drops a whole-value `{env:NAME}` host or model, with a `{file:
 when the block is read. So is `{env:}`, `{file:}`, two references, and a reference with nested
 braces. A whole-value `{file:path}` is refused in `options.baseURL` and in a model id for the same
 reason: only `options.apiKey` reads a file, and the braces would otherwise be the host or the model.
+A whole-value `{env:NAME}` is refused as a model id under `provider` for the same reason. A host
+and the top-level `model` resolve that form. A model listed under a provider would send the braces.
 The value is not stored, not logged, and not printed. The rest of the block is still read.
 A refused `options.apiKey` leaves the provider in place with no token from that field. A refused
 `options.baseURL` leaves the block with no usable endpoint, as a `baseURL` that is not a URL does.

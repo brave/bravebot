@@ -1015,7 +1015,7 @@ import-adds = L'import ajoute ceci à { $file } :
 import-adds-gateway = provider.{ $id }, joignable à { $endpoint } : { $entry }
 import-key-held = provider.{ $id } : une clé est détenue pour cette entrée ; elle fait l'objet d'une question à part
 import-key-file =
-    provider.{ $id } : sa clé est lue dans { $path }, un chemin qui n'est pas suivi, donc aucune clé n'est écrite
+    provider.{ $id } : sa clé est lue dans { $path }, écrit comme options.keyFile et non lu maintenant
 import-key-command =
     provider.{ $id } : sa clé vient d'une commande, que bravebot n'exécute jamais : exportez ce qu'elle affiche sous { $variables }
 import-kept = Laissés tels quels, puisque { $file } les définit déjà :

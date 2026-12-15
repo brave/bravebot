@@ -1567,6 +1567,21 @@ mod tests {
             "a variable named the host the stored key would be sent to"
         );
 
+        // The host above is what drops that entry, so it says nothing about the key. A literal
+        // host is kept, and the file the key names is dropped with the key itself.
+        let kept = scratch(
+            "managed-file-key",
+            r#"{"provider": {"approved": {"options": {
+                "baseURL": "https://gateway.example/v1",
+                "apiKey": "{file:/etc/a-key}"
+            }}}}"#,
+        );
+        let gateways = kept.gateways().expect("a block");
+        assert_eq!(gateways.len(), 1);
+        assert_eq!(gateways[0].base_url, "https://gateway.example/v1");
+        assert!(gateways[0].key_file.is_none());
+        assert!(gateways[0].api_key.is_none());
+
         let beside = scratch(
             "managed-env-model",
             r#"{"provider": {"approved": {"options": {
