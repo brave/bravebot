@@ -1105,7 +1105,9 @@ anything the file says, and nothing in a request or a reply changes the host aft
 ([routing.md](routing.md)).
 
 `doctor` names an entry dropped for an endpoint it refuses by the rule broken, one sentence for each of
-the four above, and never prints what was written, since it may state credentials. Where an entry's
+the four above, and never prints what was written, since it may state credentials. An `amazon-bedrock`
+entry that states an `endpoint` or `baseURL` that cannot be used was ignored before this clause and now
+configures nothing, so the entry is not held, and `doctor` names the rule the value breaks. Where an entry's
 endpoint is used, `doctor` names its host in the `ends` line for the entry's AWS credentials, so a person
 sees which host is presented the signature or the key, and the host is printed as the signed `host` is,
 with no userinfo, which the rule above leaves nothing to carry. A machine-level `provider` block replaces
@@ -1133,6 +1135,7 @@ to a place the person did not write.
 
 `verified-by: bravebot_config::bedrock::an_endpoint_is_an_https_host_with_an_optional_port_and_nothing_else`
 `verified-by: bravebot_config::provider::an_aws_block_states_its_host_by_endpoint_before_base_url`
+`verified-by: bravebot_config::provider::an_old_bedrock_entry_with_an_unusable_endpoint_is_not_held_after_load`
 `verified-by: bravebot_config::provider::an_aws_block_whose_endpoint_cannot_be_used_configures_nothing`
 `verified-by: bravebot_config::provider::an_aws_block_whose_endpoint_is_refused_does_not_fall_back_to_base_url`
 `verified-by: bravebot_config::bedrock::the_tier_variables_account_reaches_the_regional_host`
@@ -7259,7 +7262,8 @@ is configured, so a program a run starts is not handed it ([RUN-12](tools/run.md
 Azure has no listing a key can call that names deployments, so the entry is offered its own
 `models` and is never asked for a roster: a request would carry the key to be answered 404.
 `bravebot import` keeps an opencode `azure` entry that names its resource, with `options.resourceName`
-and its models, and leaves one that names none.
+and its models, and leaves one that names none. An existing `azure` entry that states a `baseURL` is now
+sent its key in the `api-key` header, does not follow redirects and is offered no model roster.
 
 `bravebot auth login gateway` does not offer `azure` as a known name that needs no block, because the
 host comes from the resource name, which the sign-in does not ask for, and the key comes from
@@ -7279,6 +7283,7 @@ file's key goes.
 `verified-by: bravebot_aichat::client::an_azure_key_does_not_follow_a_redirect_to_another_host`
 `verified-by: bravebot_config::provider::an_azure_resource_name_that_is_not_a_host_label_configures_nothing`
 `verified-by: bravebot_config::provider::a_stated_endpoint_beats_the_azure_host`
+`verified-by: bravebot_config::provider::an_old_azure_entry_stating_a_proxy_base_url_is_sent_its_key_in_api_key`
 `verified-by: bravebot_config::provider::an_azure_key_is_sent_in_the_api_key_header_and_no_authorization`
 `verified-by: bravebot_config::provider::azure_resource_name_from_the_environment_completes_an_entry_that_states_none`
 `verified-by: bravebot_config::lib::azure_variables_complete_a_block_that_names_neither_resource_nor_key`

@@ -3805,6 +3805,40 @@ mod tests {
         assert_eq!(no_resource[0].env, ["AZURE_API_KEY"]);
     }
 
+    /// COMPAT-001: an `azure` entry written before BACKEND-79 that states a `baseURL` on a
+    /// non-Azure proxy and an `apiKey`, with no `resourceName`, is still held and reached at that
+    /// `baseURL`. Its key goes in the `api-key` header and no `authorization` header, redirects
+    /// are refused, and it offers no roster beyond its own `models`. This is a deliberate change
+    /// for existing files (BACKEND-79).
+    #[test]
+    fn an_old_azure_entry_stating_a_proxy_base_url_is_sent_its_key_in_api_key() {
+        let all = cloudflare(
+            "azure",
+            r#"{"options": {"baseURL": "https://proxy.example.com/v1", "apiKey": "old-key"},
+                "models": {"gpt-4o": {}}}"#,
+        );
+        assert_eq!(all.len(), 1);
+        let provider = &all[0];
+        assert_eq!(provider.base_url, "https://proxy.example.com/v1");
+        assert_eq!(
+            provider.credential_header("old-key"),
+            ("api-key", "old-key".to_string())
+        );
+        assert_ne!(provider.credential_header("old-key").0, "authorization");
+        assert!(
+            provider.at_azure(),
+            "the client refuses redirects for an entry where this holds"
+        );
+        assert!(
+            provider.has_no_roster(),
+            "a listing is not asked of the proxy"
+        );
+        assert_eq!(provider.compiled_roster(), None);
+        assert!(provider.offers("gpt-4o"));
+        assert!(!provider.offers("gpt-4o-mini"));
+        assert!(!provider.endpoint_compiled_in);
+    }
+
     /// BACKEND-13: a block copied from opencode is read as it is written. Fields this program does
     /// not read, at the entry, in `options` and in a model, are read past, and nothing beyond what
     /// opencode requires is required: no `baseURL`, no `env` and no `apiKey`.
@@ -4380,6 +4414,48 @@ mod tests {
             "baseURL": "https://fine.example.com"
         });
         assert!(aws_with(options).is_none());
+    }
+
+    /// COMPAT-001: an `amazon-bedrock` entry written before BACKEND-78 that states an `endpoint`
+    /// or `baseURL` that cannot be used, beside a region it can use, is not held after load, as an
+    /// entry with an unusable region is not. The same entry with a usable `https` endpoint is held
+    /// and reached at that endpoint's authority. This is a deliberate change for existing files:
+    /// those two keys were ignored before, and the entry was reached at the regional host.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn an_old_bedrock_entry_with_an_unusable_endpoint_is_not_held_after_load() {
+        let load = |entry: &str| {
+            let text = format!(r#"{{"provider": {{"amazon-bedrock": {entry}}}}}"#);
+            Provider::all(
+                serde_json::from_str::<serde_json::Value>(&text)
+                    .expect("parses")
+                    .as_object()
+                    .expect("an object"),
+            )
+        };
+        for endpoint in ["http://example.com", "https://example.com/bedrock"] {
+            for key in ["endpoint", "baseURL"] {
+                let entry = format!(
+                    r#"{{"options": {{"region": "us-west-2", "{key}": "{endpoint}"}}, "models": {{"openai.gpt-5.6-sol": {{}}}}}}"#
+                );
+                assert!(load(&entry).is_empty(), "{key} {endpoint:?} was held");
+            }
+        }
+        let unusable_region =
+            load(r#"{"options": {"region": "us-west-2/x"}, "models": {"openai.gpt-5.6-sol": {}}}"#);
+        assert!(unusable_region.is_empty(), "an unusable region was held");
+
+        for key in ["endpoint", "baseURL"] {
+            let entry = format!(
+                r#"{{"options": {{"region": "us-west-2", "{key}": "https://vpce.example.com"}}, "models": {{"openai.gpt-5.6-sol": {{}}}}}}"#
+            );
+            let held = load(&entry);
+            assert_eq!(held.len(), 1, "{key} with a usable endpoint was not held");
+            let bedrock = held[0].bedrock.as_ref().expect("an AWS account");
+            assert_eq!(bedrock.host(), "vpce.example.com", "{key}");
+            assert_eq!(bedrock.region, "us-west-2", "{key}");
+            assert_eq!(held[0].base_url, "https://vpce.example.com", "{key}");
+        }
     }
 
     /// opencode requires nothing of a model entry, so neither may this. An empty entry is a legal
