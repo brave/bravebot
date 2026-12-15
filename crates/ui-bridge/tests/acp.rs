@@ -1837,3 +1837,60 @@ fn a_command_while_a_prompt_runs_is_refused_like_a_second_prompt() {
         editor.texts()
     );
 }
+
+/// ACP-14, ACP-15: a round sends `usage_update` against the model's own window, and the first
+/// turn's save sends `session_info_update` with the title it took from the prompt. Run through a
+/// whole turn and not just the reporter or the translation on its own, so dropping the wiring that
+/// calls either, or that gives the reporter a window to measure against, fails this test.
+#[test]
+fn a_turn_sends_a_usage_update_and_the_sessions_title() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("usage-and-title");
+    let (config, _requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let settings = json!({
+        "model": "acp-test/test",
+        "provider": {"acp-test": {
+            "options": {"baseURL": config.endpoint, "contextWindow": 128_000},
+            "models": {"test": {}},
+        }},
+    });
+    let settings_file = project.with_file_name("usage-and-title-test-settings.json");
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    let (sent, written) = mpsc::channel();
+    let mut editor = Editor {
+        acp: Acp::new(
+            Box::new(move |message| drop(sent.send(message))),
+            Box::new(|| {}),
+            Some(settings_file),
+        ),
+        written,
+        seen: Vec::new(),
+        cursor: 0,
+        next: 0,
+    };
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("fix the flaky test"));
+    let asked = editor.until(|m| m["method"] == "session/request_permission");
+    editor.send(json!({"jsonrpc": "2.0", "id": asked["id"],
+        "result": {"outcome": selected("reject-once")}}));
+
+    let usage = editor.until(|m| {
+        m["method"] == "session/update" && m["params"]["update"]["sessionUpdate"] == "usage_update"
+    });
+    assert_eq!(usage["params"]["update"]["size"], 128_000, "{usage}");
+    assert!(usage["params"]["update"]["used"].is_u64(), "{usage}");
+
+    let title = editor.until(|m| {
+        m["method"] == "session/update"
+            && m["params"]["update"]["sessionUpdate"] == "session_info_update"
+    });
+    assert_eq!(
+        title["params"]["update"]["title"], "fix the flaky test",
+        "{title}"
+    );
+
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+}

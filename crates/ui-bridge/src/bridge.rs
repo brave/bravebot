@@ -6346,8 +6346,13 @@ fn work(work: Work) {
         .sharing(Arc::clone(&state.roster))
         .holding(Arc::clone(&reports))
         .publishing(published.exchange_slot())
-        .watching_mode(permission_mode.clone())
-        .measuring_usage(config.context_budget, state.spend_limit.clone());
+        .watching_mode(permission_mode.clone());
+    // A guessed budget (DEFAULT_CONTEXT_BUDGET, not set by hand or advertised by the model) is not
+    // a window to measure usage against, so no usage update is sent rather than one against a
+    // denominator nobody chose (see `a_reporter_given_no_window_sends_no_usage_update`).
+    if !config.budget_is_guessed() {
+        reporter = reporter.measuring_usage(config.context_budget, state.spend_limit.clone());
+    }
 
     // Whether this session's answerers can draw a line asked to run with no sandbox, which decides
     // whether the planner is pointed at the `unconfined` argument (SANDBOX-29).

@@ -39,6 +39,8 @@ fn a_request() -> Request {
     Request {
         usage: bravebot_aichat::protocol::Usage::default(),
         from: None,
+        interval: None,
+        since_previous_request_ms: None,
     }
 }
 
@@ -75,8 +77,8 @@ fn usage_of(heard: &Receiver<(&'static str, Value)>) -> Option<Value> {
 }
 
 /// ACP-14: a round's `request_spent` sends a `usage` event with the tokens the request left in
-/// context and the window the reporter was given, and the cumulative total still reaches
-/// `Reporter::spent` as it always did.
+/// context and the window the reporter was given, and request_spent also reports the cumulative
+/// total through `Reporter::spent`.
 #[test]
 fn a_round_sends_a_usage_update_with_the_tokens_in_context_and_the_window() {
     let (mut reporter, heard) = measuring(128_000, SpendLimit::default());
@@ -85,7 +87,7 @@ fn a_round_sends_a_usage_update_with_the_tokens_in_context_and_the_window() {
 
     let usage = usage_of(&heard);
     assert_eq!(usage, Some(json!({ "used": 4_200, "size": 128_000 })));
-    // `request_spent`'s default behaviour, reporting the cumulative total, still happens.
+    // request_spent also reports the cumulative total through Reporter::spent.
     assert_eq!(reporter.spent(), Some(a_spend(4_200)));
 }
 

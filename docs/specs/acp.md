@@ -432,6 +432,7 @@ spent that never were, and the protocol's own cost field is optional for exactly
 `verified-by: bravebot_ui_bridge::usage_tests::a_usage_updates_cost_is_the_sessions_cumulative_credits_once_it_has_spent_one`
 `verified-by: bravebot_ui_bridge::acp::a_usage_event_is_sent_as_a_usage_update_with_no_invented_cost`
 `verified-by: bravebot_ui_bridge::acp::a_usage_events_cost_crosses_as_the_bridge_sent_it`
+`verified-by: bravebot_ui_bridge::acp::a_turn_sends_a_usage_update_and_the_sessions_title`
 
 <a id="ACP-15"></a>
 ### ACP-15: a session info update follows the title the first time it is set, and again on a rename
@@ -445,3 +446,4 @@ turns is told nothing a second time.
 `verified-by: bravebot_ui_bridge::acp::a_title_is_sent_on_first_set_and_again_on_rename`
 `verified-by: bravebot_ui_bridge::acp::a_titles_control_characters_are_pictured`
 `verified-by: bravebot_ui_bridge::bridge::the_title_is_announced_once_set_and_again_on_rename`
+`verified-by: bravebot_ui_bridge::acp::a_turn_sends_a_usage_update_and_the_sessions_title`
