@@ -1096,7 +1096,7 @@ fn acceptance_entries(trail: &[bravebot_core::event::Event]) -> Vec<String> {
         .collect()
 }
 
-/// DELEGATE-49. The reviewer starts when the producer finishes, a person is asked once both have
+/// DELEGATE-50. The reviewer starts when the producer finishes, a person is asked once both have
 /// finished, and their yes starts the held-back task. The reports claim approval, and the screen
 /// the person is shown holds the driver's words and none of the reports'. The held-back task is
 /// started only after the question, and the trail records the answer by task ids and attempts.
@@ -1171,7 +1171,7 @@ fn a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report(
     }
 }
 
-/// DELEGATE-49. Anything but a person choosing to accept leaves the held-back task waiting while
+/// DELEGATE-50. Anything but a person choosing to accept leaves the held-back task waiting while
 /// the ordinary dependent runs: a refusal, a skipped question, words typed that say yes, a
 /// timeout, and a confirmer that answers nothing. The reports claim approval in every case.
 ///
@@ -1229,7 +1229,7 @@ fn anything_but_a_choice_to_accept_leaves_the_held_back_task_waiting() {
     }
 }
 
-/// DELEGATE-49, DELEGATE-41. An acceptance in the session record comes back with the board and
+/// DELEGATE-50, DELEGATE-41. An acceptance in the session record comes back with the board and
 /// still releases the held-back task, and a rejection comes back as one. A record whose checkpoint
 /// is edited into one that holds nothing restores no board, so a resume cannot release a task.
 ///
@@ -1278,7 +1278,7 @@ fn the_checkpoint_and_the_answer_survive_a_resume_and_an_edited_one_restores_no_
     );
 }
 
-/// TEAMBOARD-6. A checkpoint naming a task the board does not declare, one task as both producer
+/// TEAMBOARD-7. A checkpoint naming a task the board does not declare, one task as both producer
 /// and reviewer, or no held-back task is refused with the whole board and nothing starts.
 ///
 /// Rejects: a tool layer that drops a checkpoint it cannot use and starts the held-back tasks.

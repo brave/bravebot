@@ -2882,7 +2882,7 @@ struct State<'s> {
     refused_tasks: Vec<(String, String)>,
     /// The attempts of a board's producer and reviewer a person was last put the acceptance
     /// question about this turn, so an unanswered question is not put again every round
-    /// (DELEGATE-49).
+    /// (DELEGATE-50).
     acceptance_asked: Option<(u32, u32)>,
 }
 
@@ -4496,7 +4496,7 @@ where
         )?;
         // Whatever finished was recorded by the collection above. A person is asked about a
         // producer and reviewer that have both finished, so the tasks that answer holds back start
-        // before this request goes out or stay waiting (DELEGATE-38, DELEGATE-49).
+        // before this request goes out or stay waiting (DELEGATE-38, DELEGATE-50).
         round_steps::ask_for_acceptance(inputs, state, policy, conversation, confirmer);
         // Whatever finished was recorded by the collection above, so a task whose dependencies
         // are now finished starts before this request goes out (DELEGATE-38).

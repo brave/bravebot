@@ -2623,7 +2623,7 @@ fn named_in_question(task: &bravebot_core::board::Task) -> crate::team_acceptanc
 }
 
 /// Put the producer and reviewer of a board's checkpoint to the person once both have finished
-/// (DELEGATE-49).
+/// (DELEGATE-50).
 ///
 /// Asked from the driver's own record: both statuses are `finished` and nobody has answered about
 /// these attempts of the two tasks. The question is the driver's words around two task ids the
