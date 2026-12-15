@@ -5,6 +5,7 @@
 
 package com.brave.bravebot
 
+import com.brave.bravebot.core.WindowPolicy
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test

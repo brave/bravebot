@@ -12,6 +12,8 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
+import com.brave.bravebot.core.WindowPolicy
+import com.brave.bravebot.session.R as SessionR
 
 /**
  * The app's one screen so far: a line of the phone's words, read from the resources the build
@@ -25,7 +27,7 @@ class MainActivity : Activity() {
         }
         // The window is laid out behind the system bars on Android 15 and later, so the line is
         // kept clear of them and of a display cutout, and it is as big as its text so its bounds are the words' own.
-        val line = TextView(this).apply { setText(R.string.phone_list_empty) }
+        val line = TextView(this).apply { setText(SessionR.string.phone_list_empty) }
         val root = FrameLayout(this).apply {
             addView(
                 line,
