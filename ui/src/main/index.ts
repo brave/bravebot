@@ -406,12 +406,9 @@ async function record(message: BridgeEvent): Promise<(() => void) | void> {
     if (folder && id && typeof prompt === 'number') noteTurnEnded({ directory: folder, id }, prompt, pending, message.data.reply)
     if (slug && folder) {
       if (message.data.id) await recorded(recordCompletedTurn(message, slug, folder))
-      // Read before `noteBotArchived` moves it, because the comparison *is* the signal: the
-      // archive rises exactly once per compaction that actually happened, which is the only
-      // reliable way to learn that one did. See the note on `Bot.archived`.
-      const known = await bot(slug)
-      const before = known?.archived ?? 0
-      await recorded(noteBotArchived(slug, message.data.archived))
+      // `wrote` is the module's answer under the file lock. A length read before the write can
+      // move between that read and the write.
+      const wrote = await recorded(noteBotArchived(slug, message.data.archived))
       try { await snapshotMemory(slug, folder) } catch { /* Memory itself remains available if history storage fails. */ }
 
       // A consolidation ending is the end of it. Answering it with another would be a loop.
@@ -420,7 +417,7 @@ async function record(message: BridgeEvent): Promise<(() => void) | void> {
         message.data.consolidating = true
         after = () => ended(handle, slug)
       }
-      else if (message.data.archived > before) {
+      else if (wrote === true) {
         message.data.consolidating = true
         after = () => void consolidate(handle, slug)
       }

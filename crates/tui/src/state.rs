@@ -727,6 +727,10 @@ pub struct Session {
     consolidation_owed: bool,
     /// A carry-over the migration owes, sent after the next turn that ends without a compaction.
     carry_over_owed: bool,
+    /// Set when a consolidation ends, and taken by the next choice of what to send, so that
+    /// choice leaves an owed carry-over where it is. The consolidating flag is already clear
+    /// by then: recording the finished turn clears it before the choice is made.
+    carry_over_skipped: bool,
     /// The turn in flight is the consolidation, so its end sends nothing further.
     consolidating: bool,
     /// The map the open session holds, so the memory view can ask the standing the run asks.
@@ -1624,6 +1628,7 @@ impl Session {
             bot: None,
             consolidation_owed: false,
             carry_over_owed: false,
+            carry_over_skipped: false,
             consolidating: false,
             memory_map: None,
             bot_open: None,
@@ -3492,6 +3497,14 @@ impl Session {
             bravebot_session::store::append_history(&entry);
         }
         self.history.ticket()
+    }
+
+    /// The workspace root the session is in, as a path. Empty for a session built without one.
+    pub(crate) fn workspace_root(&self) -> Option<std::path::PathBuf> {
+        match self.workspace.as_os_str().is_empty() {
+            true => None,
+            false => Some(self.workspace.clone()),
+        }
     }
 
     /// The workspace a prompt is recorded as having been sent from.

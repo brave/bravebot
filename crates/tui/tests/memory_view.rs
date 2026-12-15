@@ -1,5 +1,7 @@
 //! BOT-13 and BOT-14, as the panes and the helper decide them.
 
+#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+
 use bravebot_agent::bots::{Conversation, Listing, Row};
 use bravebot_agent::memory::{self, Standing};
 use bravebot_core::trust::TrustStore;
@@ -54,7 +56,7 @@ fn state_for(folder: &Path, definition: &str, text: &str, trust: TrustStore) -> 
     state.press(key(KeyCode::Tab));
     state.press(key(KeyCode::Tab));
     let folder_text = folder.to_str().unwrap().to_string();
-    state.set_session_trust(Some(folder_text), Some("keeper".into()), Some(trust));
+    state.set_session_trust(Some(folder_text.into()), Some("keeper".into()), Some(trust));
     state
 }
 
@@ -277,19 +279,26 @@ fn a_refused_save_stays_on_screen_when_the_memory_fills_the_pane() {
     );
 }
 
-/// BOT-13. While a session is open for one bot, another bot's memory takes its standing from
-/// its own folder.
+/// BOT-13. The open session's map covers that bot in that folder. Another folder, and another
+/// bot in the same folder, take a map that trusts nothing.
 #[test]
 fn another_bots_memory_does_not_take_the_open_sessions_map() {
     let scratch = tempfile::tempdir().unwrap();
     let open = scratch.path().join("open");
     let other = scratch.path().join("other");
+    std::fs::create_dir_all(open.join(".bravebot/memory")).unwrap();
     std::fs::create_dir_all(other.join(".bravebot/memory")).unwrap();
+    std::fs::write(open.join(".bravebot/memory/keeper.md"), "keeper notes").unwrap();
+    std::fs::write(open.join(".bravebot/memory/scout.md"), "scout notes").unwrap();
     std::fs::write(other.join(".bravebot/memory/keeper.md"), "other notes").unwrap();
+    let mut scout = row(Some("scout"), open.to_str().unwrap(), Vec::new());
+    scout.slug = "scout".into();
+    scout.name = "Scout".into();
     let mut state = State::listing(
         Listing {
             rows: vec![
                 row(Some("keeper"), open.to_str().unwrap(), Vec::new()),
+                scout,
                 row(Some("keeper"), other.to_str().unwrap(), Vec::new()),
             ],
             ..Listing::default()
@@ -300,17 +309,33 @@ fn another_bots_memory_does_not_take_the_open_sessions_map() {
     state.press(key(KeyCode::Tab));
     state.press(key(KeyCode::Tab));
     state.set_session_trust(
-        Some(open.to_str().unwrap().into()),
+        Some(open.clone()),
         Some("keeper".into()),
-        Some(trust_everything(&open)),
+        Some(trust_everything(&other)),
     );
-    state.press(key(KeyCode::Down));
-    let screen = drawn(&state);
+
+    let own = drawn(&state);
     assert!(
-        screen.contains(QUARANTINE_BAR),
-        "the other bot's memory used the open session's map:\n{screen}"
+        !own.contains(QUARANTINE_BAR),
+        "the open bot's own memory did not take the session map:\n{own}"
     );
-    assert!(screen.contains("other notes"), "{screen}");
+    assert!(own.contains("keeper notes"), "{own}");
+
+    state.press(key(KeyCode::Down));
+    let same_folder = drawn(&state);
+    assert!(
+        same_folder.contains(QUARANTINE_BAR),
+        "another bot in the same folder took the open session's map:\n{same_folder}"
+    );
+    assert!(same_folder.contains("scout notes"), "{same_folder}");
+
+    state.press(key(KeyCode::Down));
+    let elsewhere = drawn(&state);
+    assert!(
+        elsewhere.contains(QUARANTINE_BAR),
+        "the other folder used the open session's map:\n{elsewhere}"
+    );
+    assert!(elsewhere.contains("other notes"), "{elsewhere}");
 }
 
 fn undo_memory(

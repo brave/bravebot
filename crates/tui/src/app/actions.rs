@@ -1156,7 +1156,10 @@ impl Held<'_> {
             .is_some_and(|finished| finished.failed());
         let ordinal = super::bot::prompt_ordinal(self.conversation, prompt);
         super::bot::record_finished_turn(self.session, &id, self.workspace.root(), failed, ordinal);
+        // Clearing the flag here is what the next choice of a prompt sees. The skip is the
+        // only trace that this turn was the consolidation.
         if self.session.end_consolidation() {
+            self.session.skip_carry_over();
             return;
         }
         if failed {
@@ -1166,11 +1169,7 @@ impl Held<'_> {
     }
 
     fn note_a_longer_archive(&mut self) {
-        if super::bot::note_archive(
-            self.session,
-            self.workspace.root(),
-            self.conversation.snapshot().archive.len(),
-        ) {
+        if super::bot::note_archive(self.session, self.conversation.snapshot().archive.len()) {
             self.session.owe_consolidation();
         }
     }
@@ -1686,13 +1685,21 @@ mod tests {
             .expect("the bot")
     }
 
+    struct FinishedTurn {
+        id: String,
+        take_consolidation: bool,
+        skipped_carry_over: bool,
+    }
+
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn finish_at(
         directory: &std::path::Path,
         earlier: &std::path::Path,
         prompt: &str,
         ending: bravebot_agent::Ending,
-    ) -> String {
+        grew: bool,
+        consolidating: bool,
+    ) -> FinishedTurn {
         let mut workspace = Workspace::new(directory).expect("a workspace");
         let mut session = Session::new("none");
         let state = bravebot_agent::home::profile()
@@ -1702,6 +1709,12 @@ mod tests {
         let mut answers = opening_answers(&mut session, &state, workspace.root());
         let mut conversation = Conversation::new();
         conversation.push(bravebot_aichat::protocol::Message::user(prompt));
+        if grew {
+            conversation.compacted(1, "the earlier exchange");
+        }
+        if consolidating {
+            session.begin_consolidation();
+        }
         let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
         let mut scratch = None;
         let settings = Settings::default();
@@ -1729,7 +1742,11 @@ mod tests {
             "the turn was not written"
         );
         held.record_a_finished_bot_turn(prompt);
-        held.stored.id().to_string()
+        FinishedTurn {
+            id: held.stored.id().to_string(),
+            take_consolidation: held.session.take_consolidation(),
+            skipped_carry_over: held.session.take_skipped_carry_over(),
+        }
     }
 
     #[test]
@@ -1745,7 +1762,10 @@ mod tests {
             &earlier,
             "from the other folder",
             bravebot_agent::Ending::Done,
-        );
+            false,
+            false,
+        )
+        .id;
         let away_root = Workspace::new(&away)
             .expect("away")
             .root()
@@ -1771,7 +1791,10 @@ mod tests {
             &earlier,
             "remember this",
             bravebot_agent::Ending::Done,
-        );
+            false,
+            false,
+        )
+        .id;
         let home_row = keeper_row();
         assert_eq!(
             home_row.last_home,
@@ -1788,7 +1811,10 @@ mod tests {
             bravebot_agent::Ending::Failed(bravebot_agent::Diagnosis::of(
                 bravebot_agent::Category::Internal,
             )),
-        );
+            false,
+            false,
+        )
+        .id;
         let failed_row = keeper_row();
         assert_eq!(
             failed_row.last_home, home_row.last_home,
@@ -1806,6 +1832,60 @@ mod tests {
                 .iter()
                 .any(|each| each.id == failed_id && each.directory == home_root),
             "a failed turn was not recorded"
+        );
+    }
+
+    /// BOT-16. A failed turn, and the end of a consolidation, do not owe another when the
+    /// archive grew. The session that recorded the turn is the one the assertion reads.
+    #[test]
+    fn a_failed_turn_and_a_consolidation_end_do_not_owe_another_when_the_archive_grew() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let (home, _, earlier) = bot_places("archive-guards");
+        write_the_bot(&home);
+        let before = keeper_row().archived;
+        let failed = finish_at(
+            &home,
+            &earlier,
+            "this one failed after a compaction",
+            bravebot_agent::Ending::Failed(bravebot_agent::Diagnosis::of(
+                bravebot_agent::Category::Internal,
+            )),
+            true,
+            false,
+        );
+        assert!(
+            !failed.take_consolidation,
+            "a failed turn owed a consolidation"
+        );
+        assert!(!failed.skipped_carry_over);
+        assert_eq!(
+            keeper_row().archived,
+            before,
+            "a failed turn raised archived"
+        );
+
+        let ended = finish_at(
+            &home,
+            &earlier,
+            "bring the memory up to date",
+            bravebot_agent::Ending::Done,
+            true,
+            true,
+        );
+        assert!(
+            !ended.take_consolidation,
+            "the end of a consolidation owed another"
+        );
+        assert!(
+            ended.skipped_carry_over,
+            "the round after a consolidation would still send a carry-over"
+        );
+        assert_eq!(
+            keeper_row().archived,
+            before,
+            "a consolidation end raised archived"
         );
     }
 }

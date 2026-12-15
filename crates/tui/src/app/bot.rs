@@ -101,6 +101,16 @@ pub(super) fn open(
     })
 }
 
+/// Whether the open folder is the one the old notes were recorded under.
+///
+/// Read before [`migrate_now`], which replaces the missing definition and would then answer false.
+pub(super) fn owes_carry_over(slug: &str, folder: &str) -> Result<bool, String> {
+    let Some(data) = data_folder() else {
+        return Err(t!(bots_no_data_folder).to_string());
+    };
+    bots::owes_carry_over(&data, slug, folder).map_err(|refused| refused.to_string())
+}
+
 /// Migrate a bot that still has no definition, after the startup question was accepted.
 pub(super) fn migrate_now(slug: &str) -> Result<Option<String>, String> {
     let Some(data) = data_folder() else {
@@ -290,44 +300,34 @@ pub(super) fn prompt_ordinal(
     u64::try_from(index).ok()
 }
 
-/// The archive length after this turn, recorded when it rose, and whether a consolidation is owed.
+/// The archive length after this turn, recorded when the bots module says it rose.
 ///
-/// The length is the conversation's. A length that did not rise writes nothing. A session that is
-/// not a bot writes nothing and owes nothing.
-pub(super) fn note_archive(
-    session: &mut Session,
-    directory: &std::path::Path,
-    archived: usize,
-) -> bool {
+/// Whether it rose is `Noted.wrote`, decided under the file lock. A session that is not a bot
+/// writes nothing.
+pub(super) fn note_archive(session: &mut Session, archived: usize) -> bool {
     let Some(slug) = session.bot_slug().map(str::to_string) else {
         return false;
     };
     let Some(data) = data_folder() else {
         return false;
     };
-    let Some(row) = bots::list(&data)
-        .rows
-        .into_iter()
-        .find(|row| row.slug == slug)
-    else {
-        return false;
-    };
     let length = u64::try_from(archived).unwrap_or(u64::MAX);
-    if length <= row.archived {
-        return false;
-    }
     #[expect(
         clippy::cast_precision_loss,
         reason = "the row stores the length as the number the file holds"
     )]
     let length = length as f64;
-    if let Err(refused) = bots::record_archived(&data, &slug, length) {
-        session.note(refused.to_string());
-        return false;
+    match bots::record_archived(&data, &slug, length) {
+        Ok(noted) if noted.wrote => {
+            session.bots_mut().reread();
+            true
+        }
+        Ok(_) => false,
+        Err(refused) => {
+            session.note(refused.to_string());
+            false
+        }
     }
-    session.bots_mut().reread();
-    let _ = directory;
-    true
 }
 
 pub(super) fn record_finished_turn(
@@ -393,7 +393,6 @@ mod tests {
         settle_model_for_the_turn,
     };
     use bravebot_agent::Workspace;
-    use std::path::PathBuf;
 
     #[test]
     fn a_folder_that_holds_the_home_blocks_the_definition_and_the_home_itself_does_not() {
@@ -499,9 +498,9 @@ mod tests {
         .expect("the bots file");
         let mut session = crate::state::Session::new("none");
         session.as_bot("keeper".to_string());
-        let work = PathBuf::from("/work");
-        assert!(super::note_archive(&mut session, &work, 4));
+        assert!(super::note_archive(&mut session, 4));
         session.owe_consolidation();
+        assert!(session.take_consolidation());
         assert_eq!(
             bravebot_agent::bots::list(&data)
                 .rows
@@ -510,13 +509,100 @@ mod tests {
                 .map(|row| row.archived),
             Some(4)
         );
-        assert!(!super::note_archive(&mut session, &work, 4));
-        assert!(session.take_consolidation());
-        session.begin_consolidation();
-        assert!(session.end_consolidation());
-        assert!(!session.consolidating_now());
+        assert!(!super::note_archive(&mut session, 4));
+        session.owe_consolidation();
+        session.status = crate::state::Status::Working;
+        session.set_input("typed while it ran");
+        assert!(
+            session.queue(),
+            "the line typed during the turn was not queued"
+        );
+        session.status = crate::state::Status::Idle;
         let next = crate::app::turns::next_after_a_turn(&mut session, |_| Ok(None)).expect("next");
-        assert!(next.is_none(), "a finished consolidation sent another");
+        let (prompt, wrote) = next.expect("the consolidation went out before the queued line");
+        assert!(prompt.contains(".bravebot/memory/keeper.md"), "{prompt}");
+        assert_eq!(wrote, crate::app::turns::Wrote::Consolidation);
+        assert!(
+            !session.consolidating_now(),
+            "the flag is raised when the turn is built, not when the prompt is chosen"
+        );
+        assert_eq!(
+            session.send_queued().as_deref(),
+            Some("typed while it ran"),
+            "the queued line did not wait behind the consolidation"
+        );
+        let again = crate::app::turns::next_after_a_turn(&mut session, |_| Ok(None)).expect("next");
+        assert!(
+            again.is_none(),
+            "one compaction sent something further: {again:?}"
+        );
+
+        session.owe_carry_over();
+        session.begin_consolidation();
+        session.skip_carry_over();
+        assert!(session.end_consolidation());
+        let during =
+            crate::app::turns::next_after_a_turn(&mut session, |_| Ok(None)).expect("next");
+        assert!(
+            during.is_none(),
+            "the round after a consolidation sent the carry-over: {during:?}"
+        );
+        assert!(
+            session.carry_over_is_owed(),
+            "skipping the round cleared the carry-over"
+        );
+        let after = crate::app::turns::next_after_a_turn(&mut session, |_| Ok(None)).expect("next");
+        let (carry, carry_wrote) =
+            after.expect("the carry-over waited for a turn that did not compact");
+        assert!(carry.contains(".bravebot-ui/bots/keeper.md"), "{carry}");
+        assert_eq!(carry_wrote, crate::app::turns::Wrote::Consolidation);
+
+        session.begin_consolidation();
+        session.unwind_a_refused_bot_turn(&carry, "the folder was refused");
+        assert!(
+            !session.consolidating_now(),
+            "a refused consolidation left the next typed turn tagged as one"
+        );
+    }
+
+    #[test]
+    fn a_consolidation_task_is_tagged_and_raises_the_flag_and_a_refused_one_clears_it() {
+        let root = crate::testutil::scratch_dir("bot-composed");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("the directory");
+        let mut session = crate::state::Session::new("none");
+        session.as_bot("keeper".to_string());
+        let workspace = Workspace::new(&root).expect("workspace");
+        let stored = bravebot_session::sessions::Handle::begin(
+            &root,
+            bravebot_session::sessions::Front::Terminal,
+            bravebot_stamp::BUILD,
+        );
+        let run = crate::app::RunSettings::from_settings(&bravebot_config::Settings::default());
+        let authority = bravebot_core::file_authority::FileAuthority::new(
+            bravebot_agent::workspace::trust_store(&root),
+        );
+        let task = crate::app::turns::the_turn_task(
+            &run,
+            &mut session,
+            &bravebot_core::permissions::Permissions::new(),
+            &workspace,
+            &stored,
+            &bravebot_core::credentials::Exposed::new(),
+            &authority,
+            "bring the memory up to date",
+            crate::app::turns::Wrote::Consolidation,
+            None,
+        )
+        .into_task();
+        assert_eq!(
+            task.composed,
+            Some(bravebot_agent::conversation::Composed::Consolidation)
+        );
+        assert!(session.consolidating_now());
+        session.unwind_a_refused_bot_turn("bring the memory up to date", "refused");
+        assert!(!session.consolidating_now());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

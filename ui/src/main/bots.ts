@@ -145,9 +145,10 @@ export async function recordCompletedTurn(
   await noteBotSession(slug, id, directory, typeof prompt === 'number' ? prompt : undefined)
 }
 
-/** Note how much compaction has taken out of a bot's session. The module raises the stored length only when the new figure is greater. */
-export async function noteBotArchived(slug: string, archived: number): Promise<void> {
-  await writeThroughBridge(() => ({ method: 'bot.record_archived', params: { slug, archived } }))
+/** Note how much compaction has taken out of a bot's session. The module raises the stored length only when the new figure is greater, and says whether it wrote. */
+export async function noteBotArchived(slug: string, archived: number): Promise<boolean> {
+  const answer = (await writeThroughBridge(() => ({ method: 'bot.record_archived', params: { slug, archived } }))) as { wrote?: unknown } | null
+  return answer?.wrote === true
 }
 
 /**
@@ -265,9 +266,10 @@ export async function consolidationTurn(
   if (bot.definition === null) throw new Error('That bot has no definition.')
   const params: { definition: string, kind: string, slug?: string } = { definition: bot.definition, kind }
   if (kind === 'carry-over') params.slug = bot.slug
-  const answer = await bridgeRequest('bot.consolidation_turn', params)
-  if (typeof answer?.prompt !== 'string' || answer.prompt === '') throw new Error('the agent did not write the turn')
-  return answer.prompt
+  const answer = (await bridgeRequest('bot.consolidation_turn', params)) as { prompt?: unknown } | null
+  const prompt = answer?.prompt
+  if (typeof prompt !== 'string' || prompt.length === 0) throw new Error('the agent did not write the turn')
+  return prompt
 }
 
 /** What every memory file says about itself, at the top. */

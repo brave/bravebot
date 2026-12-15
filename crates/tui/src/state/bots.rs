@@ -84,6 +84,19 @@ impl Session {
         std::mem::take(&mut self.carry_over_owed)
     }
 
+    /// The next choice of what to send leaves an owed carry-over where it is.
+    ///
+    /// Recording a finished consolidation sets this, because that recording has already cleared
+    /// the consolidating flag. The choice takes the skip once, so a later round can send the
+    /// carry-over.
+    pub fn skip_carry_over(&mut self) {
+        self.carry_over_skipped = true;
+    }
+
+    pub fn take_skipped_carry_over(&mut self) -> bool {
+        std::mem::take(&mut self.carry_over_skipped)
+    }
+
     pub fn carry_over_is_owed(&self) -> bool {
         self.carry_over_owed
     }
@@ -204,6 +217,8 @@ impl Session {
         self.turns = self.turn_start.turns;
         self.turn_in_flight = false;
         self.turn_places.remove(&(self.turn_start.turns + 1));
+        // A consolidation the gate refused never ran, so the next typed line is not one.
+        self.consolidating = false;
     }
 
     pub fn model_from_the_definition(&self) -> Option<String> {
