@@ -24,8 +24,13 @@ bravebot-mcp = { path = "../mcp" }
 bravebot-net = { path = "../net" }
 bravebot-sandbox = { path = "../sandbox" }
 bravebot-skus = { path = "../skus" }
+# Whether a PDF needs a password to open (ISO 32000-1 algorithms 2, 4 and 5, ISO 32000-2 algorithm
+# 2.B) is worked out in `crate::pdf_password` from MD5, RC4, SHA-2 and AES-128-CBC. `aes` and `cbc`
+# are for the hardened hash of revision 6.
+aes = { workspace = true }
 # An attachment reaches the endpoint as a data URI, which is base64 by specification.
 base64 = { workspace = true }
+cbc = { workspace = true }
 # A dropped picture over the size or pixel limit is decoded, scaled down and re-encoded before it is
 # sent, with the same png and jpeg decoders the terminal already uses for a pasted one.
 image = { workspace = true }
@@ -43,6 +48,9 @@ gix-ignore = "0.23"
 gix-object = { version = "0.65", features = ["sha1"] }
 gix-odb = { version = "0.85", features = ["sha1"] }
 gix-ref = { version = "0.68", features = ["sha1"] }
+# MD5 and RC4 for the same check (`aes`, `cbc` and `sha2` above and below carry the rest of it).
+md-5 = { workspace = true }
+rc4 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2.workspace = true
