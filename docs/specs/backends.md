@@ -958,7 +958,7 @@ offering its models is not offering rows that fail when picked.
 `verified-by: bravebot_config::provider::a_file_reference_in_api_key_is_read_as_the_key_file`
 `verified-by: bravebot_config::provider::a_file_reference_expands_home_and_a_key_file_setting_does_not`
 `verified-by: bravebot_config::provider::an_env_reference_in_api_key_is_read_from_the_environment`
-`verified-by: bravebot_config::managed::a_file_reference_in_api_key_is_dropped_and_an_env_base_url_is_kept`
+`verified-by: bravebot_config::managed::a_file_reference_in_api_key_is_dropped_and_an_env_host_is_not_pinned`
 
 <a id="BACKEND-17"></a>
 ### BACKEND-17: a gateway named by a name this system knows needs no endpoint written down
@@ -1337,8 +1337,8 @@ not sent. The value that comes back for `model` is the model id, resolved the wa
 configured model is. A missing variable refuses the turn the way a model that cannot be resolved
 is refused. The refusal names the variable and prints no secret and no braces.
 
-The managed layer may name a `{env:NAME}` host or model. That is a variable name. A `{file:path}`
-in `options.apiKey` on that layer is a key file and is dropped with the other credentials
+The managed layer drops a whole-value `{env:NAME}` host or model, with a `{file:path}` in
+`options.apiKey`. A variable the person exports is not a pin
 ([BACKEND-16](#BACKEND-16), [BACKEND-38](#BACKEND-38)).
 
 `{env:` or `{file:` inside a longer `options.apiKey`, `options.baseURL`, or model id is refused
@@ -1355,7 +1355,7 @@ Nothing inside a longer value is substituted. A header already refuses that shap
 `verified-by: bravebot_config::provider::an_env_reference_in_base_url_is_read_when_a_url_is_asked_for`
 `verified-by: bravebot_config::provider::a_substitution_inside_a_longer_value_is_refused_and_never_printed`
 `verified-by: bravebot_config::lib::an_env_reference_in_the_model_is_resolved_when_a_request_needs_it`
-`verified-by: bravebot_config::managed::a_file_reference_in_api_key_is_dropped_and_an_env_base_url_is_kept`
+`verified-by: bravebot_config::managed::a_file_reference_in_api_key_is_dropped_and_an_env_host_is_not_pinned`
 `verified-by: bravebot_cli::doctor::a_refused_provider_value_is_reported_by_field_and_never_by_value`
 
 <a id="BACKEND-19"></a>
@@ -3781,8 +3781,10 @@ from starting and never add one.
 
 No credential is read from this file. A gateway entry's `apiKey` and `options.keyFile` are dropped,
 and so is an `apiKey` whose whole value is `{file:path}`, which is a key file. The entry's host,
-models, variable names and headers are honoured without them. A `{env:NAME}` host or model is kept.
-A key the person
+models, variable names and headers are honoured without them, where the host and the model are
+written in this file. A whole-value `{env:NAME}` in the host or in a model id is dropped: a pin an
+exported variable outranked would pin nothing, and the person would name the host their stored key
+is sent to. An entry whose host was that variable names no host. A key the person
 stored for the entry's id with `bravebot auth login gateway` is sent to it, as a variable it names is.
 The layer names the host a token goes to, so it does not also choose which file's content is sent
 there. An entry that names only a key file therefore names no credential once the file is dropped, as

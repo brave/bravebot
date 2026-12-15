@@ -1818,8 +1818,14 @@ impl Provider {
         };
         let resolved = resolved.trim().trim_end_matches('/').to_string();
         // A port the client cannot read sends the request to the scheme's default port, which is
-        // the refusal a literal baseURL already gets when the block is read.
-        if (resolved.starts_with("https://") || resolved.starts_with("http://"))
+        // the refusal a literal baseURL already gets when the block is read. The scheme is matched
+        // without regard to case, as `reached_at` reads it: a literal `HTTPS://` loads and is
+        // OpenAI's own API, and a case-sensitive check here would refuse that block.
+        let scheme = resolved
+            .split_once("://")
+            .map(|(scheme, _)| scheme)
+            .unwrap_or_default();
+        if matches!(scheme.to_ascii_lowercase().as_str(), "https" | "http")
             && unreadable_port(&resolved).is_none()
         {
             Ok(resolved)
@@ -7190,6 +7196,16 @@ mod tests {
         assert_eq!(provider.host(), "");
         assert_eq!(provider.host_in(host), "gateway.example.invalid");
         assert!(provider.host_in(|_| None).is_empty());
+
+        // A literal whose scheme is not lowercase still loads, and `reached_at` already treats it
+        // as OpenAI's API. The same check has to accept it here, or no request is sent.
+        let loud = one(
+            r#"{"provider": {"openai": {"options": {"baseURL": "HTTPS://API.OpenAI.com.:443/v1/"}}}}"#,
+        );
+        assert_eq!(
+            loud.endpoint(|_| None).as_deref(),
+            Ok("HTTPS://API.OpenAI.com.:443/v1")
+        );
     }
 
     /// BACKEND-16: `options.keyFile` that holds `{env:` or `{file:` inside a longer value is still
