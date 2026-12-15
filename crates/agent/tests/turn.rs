@@ -88661,15 +88661,18 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     // The loop keeps the job alive until the turn kills it, so a look that comes after the turn
     // has spent time under load still reads a job that is running, whatever the turn cost. A fixed
     // sleep that ended on its own would read as a job the look had outlived.
+    // The script writes the `late` pid file before it prints the marker. The look ends on the
+    // marker and the turn then stops the job, so a pid written after the marker would race that
+    // stop and be missing whenever the stop came first.
     std::fs::write(
         &script,
         "#!/bin/sh\n\
          echo $$ > pid.part\n\
          mv pid.part pid\n\
          sleep 3\n\
-         echo AFTER-THE-DEADLINE-HOVEL\n\
          echo $$ > late.part\n\
          mv late.part late\n\
+         echo AFTER-THE-DEADLINE-HOVEL\n\
          while :; do sleep 1; done\n",
     )
     .unwrap();
@@ -88769,8 +88772,8 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
         "the planner was told the person moved a line the clock handed on: {carried}"
     );
     assert!(
-        wait_until(|| late.exists()),
-        "the same process never ran past the deadline: the line was stopped and started again"
+        late.exists(),
+        "the process never got past its three second wait, so it did not run past the deadline"
     );
     assert_eq!(
         std::fs::read_to_string(&late).expect("the late pid"),
