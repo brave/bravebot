@@ -1737,7 +1737,7 @@ impl Provider {
         };
         // Bedrock is reached on its own signed protocol, never through `Protocol`, so a model's own
         // `npm` has nothing to outrank here.
-        let (models, _) = models(
+        let (models, refused_model) = models(
             entry.get("models"),
             id,
             None,
@@ -1785,7 +1785,10 @@ impl Provider {
             bedrock: Some(bedrock),
             headers: Vec::new(),
             headers_refused,
-            value_faults: Vec::new(),
+            value_faults: refused_model
+                .then_some(ValueField::Model)
+                .into_iter()
+                .collect(),
             whitelist: None,
             blacklist: Vec::new(),
         })
@@ -4633,6 +4636,31 @@ mod tests {
         assert_eq!(entry.display_name(), "Friendly");
     }
 
+    /// BACKEND-77: a model id an AWS entry refuses is still named. The block loads, so the gateway
+    /// report is the only place that fault is printed.
+    #[test]
+    fn an_aws_block_names_a_refused_model() {
+        let provider = one(r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2"},
+                "models": {"{env:MODEL}": {}}
+            }}}"#);
+        assert!(provider.models.is_empty());
+        assert!(provider.value_faults.contains(&ValueField::Model));
+        let settings = crate::Settings::parse(
+            r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2"},
+                "models": {"{env:MODEL}": {}}
+            }}}"#,
+        );
+        assert_eq!(settings.providers().len(), 1);
+        assert!(settings.unloaded_value_faults().is_empty());
+        assert!(
+            settings.providers()[0]
+                .value_faults
+                .contains(&ValueField::Model)
+        );
+    }
+
     /// An ARN is not a name anybody reads, so a block that named nothing friendlier leaves the id
     /// standing rather than inventing a word for it.
     #[test]
@@ -7286,33 +7314,6 @@ mod tests {
         assert!(settings.model_fault());
         assert!(!format!("{settings:?}").contains("SECRET_MODEL"));
 
-        // A whole-value file reference is a key file in `apiKey` and a refusal everywhere else.
-        // A host or a model would otherwise keep the braces.
-        let file = "{file:/x}";
-        let as_key = one(&format!(
-            r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1", "apiKey": {file:?}}}}}}}}}"#
-        ));
-        assert!(as_key.key_file.is_some());
-        assert!(as_key.api_key.is_none());
-        assert!(!as_key.value_faults.contains(&ValueField::ApiKey));
-        let as_host =
-            format!(r#"{{"provider": {{"gone": {{"options": {{"baseURL": {file:?}}}}}}}}}"#);
-        assert!(Provider::all(&serde_json::from_str(&as_host).expect("json")).is_empty());
-        assert!(
-            Provider::value_faults(&serde_json::from_str(&as_host).expect("json"))
-                .iter()
-                .any(|(_, field, _)| *field == ValueField::BaseUrl)
-        );
-        let as_model = format!(
-            r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1"}}, "models": {{{file:?}: {{}}}}}}}}}}"#
-        );
-        let parsed = one(&as_model);
-        assert!(parsed.models.is_empty());
-        assert!(parsed.value_faults.contains(&ValueField::Model));
-        let as_settings = crate::Settings::parse(&format!(r#"{{"model": {file:?}}}"#));
-        assert!(as_settings.model().is_none());
-        assert!(as_settings.model_fault());
-
         // `{env:}`, `{file:}`, two references and a nested reference are the same refusal.
         for written in ["{env:}", "{file:}", "{env:A}{env:B}", "{env:{NESTED}}"] {
             let text = format!(
@@ -7355,6 +7356,36 @@ mod tests {
                 "{written}"
             );
         }
+    }
+
+    /// BACKEND-77: a whole-value `{file:path}` is a key file in `apiKey` and a refusal in a host or
+    /// a model. Either of those would otherwise keep the braces.
+    #[test]
+    fn a_whole_value_file_reference_is_a_key_file_and_a_refused_host_or_model() {
+        let file = "{file:/x}";
+        let as_key = one(&format!(
+            r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1", "apiKey": {file:?}}}}}}}}}"#
+        ));
+        assert!(as_key.key_file.is_some());
+        assert!(as_key.api_key.is_none());
+        assert!(!as_key.value_faults.contains(&ValueField::ApiKey));
+        let as_host =
+            format!(r#"{{"provider": {{"gone": {{"options": {{"baseURL": {file:?}}}}}}}}}"#);
+        assert!(Provider::all(&serde_json::from_str(&as_host).expect("json")).is_empty());
+        assert!(
+            Provider::value_faults(&serde_json::from_str(&as_host).expect("json"))
+                .iter()
+                .any(|(_, field, _)| *field == ValueField::BaseUrl)
+        );
+        let as_model = format!(
+            r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1"}}, "models": {{{file:?}: {{}}}}}}}}}}"#
+        );
+        let parsed = one(&as_model);
+        assert!(parsed.models.is_empty());
+        assert!(parsed.value_faults.contains(&ValueField::Model));
+        let as_settings = crate::Settings::parse(&format!(r#"{{"model": {file:?}}}"#));
+        assert!(as_settings.model().is_none());
+        assert!(as_settings.model_fault());
     }
 
     /// A blank value, and one that is not a string, are read as not written, as a blank `apiKey` is,

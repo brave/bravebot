@@ -698,21 +698,13 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
     );
     // A block that loaded reports its own fault beside the gateway. One that did not load has
     // nowhere else to be named, so the report here is the only one.
-    let loaded: Vec<&str> = settings
-        .providers()
-        .iter()
-        .map(|provider| provider.id.as_str())
-        .collect();
-    for (id, field, _) in settings.provider_value_faults() {
-        if loaded.contains(&id.as_str()) {
-            continue;
-        }
+    for (id, field, _) in settings.unloaded_value_faults() {
         fact(
             t!(doctor_settings_ignored),
             format!(
                 "{}: {}",
                 progress::printable(id),
-                refused_provider_value(*field)
+                refused_provider_value(field)
             ),
         );
     }
@@ -5546,31 +5538,23 @@ mod tests {
             "{line}"
         );
 
-        // A block id is the person's own text. A control character in it is drawn, not sent.
-        // A block that loads names its fault once, beside the gateway. The settings report is
-        // for a block that did not load, which has no gateway line.
+        // A block that loads names its fault beside the gateway. The settings report is the
+        // blocks that did not load.
         let loaded = bravebot_config::Settings::parse(
             r#"{"provider": {"gw": {"options": {
                 "baseURL": "https://example.invalid/v1",
                 "apiKey": "Bearer {env:SECRET_TOKEN}"
-            }}}}"#,
+            }}, "gone": {"options": {"baseURL": "https://{env:SECRET_HOST}/v1"}}}}"#,
         );
         assert_eq!(loaded.providers().len(), 1);
-        let kept: Vec<&str> = loaded
-            .providers()
-            .iter()
-            .map(|provider| provider.id.as_str())
-            .collect();
-        let again: Vec<_> = loaded
-            .provider_value_faults()
-            .iter()
-            .filter(|(id, _, _)| !kept.contains(&id.as_str()))
-            .collect();
-        assert!(
-            again.is_empty(),
-            "a loaded block's fault is also on the settings report: {again:?}"
-        );
         assert_eq!(loaded.providers()[0].value_faults.len(), 1);
+        let reported = loaded.unloaded_value_faults();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert_eq!(reported[0].0, "gone");
+        assert_eq!(
+            reported[0].1,
+            bravebot_config::provider::ValueField::BaseUrl
+        );
 
         let marked = bravebot_config::Settings::parse(
             "{\"provider\": {\"go\\u001bne\": {\"options\": {\"baseURL\": \"https://{env:SECRET_HOST}/v1\"}}}}",
