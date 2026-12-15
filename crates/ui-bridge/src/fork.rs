@@ -139,6 +139,7 @@ pub fn cut(snapshot: &Snapshot, said: &[Said], ordinal: usize) -> Option<Cut> {
             // out. It exists so a name is never handed out twice, and lowering it would let the
             // child mint a name a message it kept already used.
             references: snapshot.references,
+            had_quarantine: snapshot.had_quarantine,
             archive,
             // Dropped, for the reason upstream drops it after compacting: the figure described a
             // conversation that no longer exists, and a child that inherited it would open by
@@ -185,6 +186,7 @@ mod tests {
             messages: plain(messages),
             context: "trusted".into(),
             references: 3,
+            had_quarantine: Some(true),
             archive: Vec::new(),
             measured: 4096,
             asked_to_write: true,
@@ -485,6 +487,27 @@ mod tests {
             "the summary is still at the head of the request",
         );
         assert_eq!(cut.before.messages.len(), 3);
+    }
+
+    /// A cut inherits the parent's reservations and its record of which sessions need a warning.
+    #[test]
+    fn a_cut_keeps_quarantine_history_apart_from_reservations() {
+        for history in [Some(false), Some(true), None] {
+            let mut before = snapshot(vec![Message::user("first"), Message::user("second")]);
+            before.had_quarantine = history;
+            let child = cut(&before, &drawn(&before), 1)
+                .expect("a second prompt")
+                .before;
+            assert_eq!(child.had_quarantine, history);
+            assert_eq!(child.references, 3);
+            let request = Conversation::restored(child).with_system("system");
+            assert_eq!(
+                request
+                    .iter()
+                    .any(|m| m.content.text().starts_with(RESUMED_PREFIX)),
+                history != Some(false)
+            );
+        }
     }
 
     #[test]
