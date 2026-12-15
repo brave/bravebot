@@ -608,9 +608,10 @@ impl Reporter for BridgeReporter {
     }
 
     /// A summary could not be made and the turn goes on without it. Where it was the ChatGPT
-    /// account that failed the window is told in its own sentences, with the command the second
-    /// names beside it to draw as code. Any other failure is said in the terminal's words, as it
-    /// was.
+    /// account that failed the window is told in its own sentences, tagged `summary-failed`
+    /// ([ACP-14](../../../docs/specs/acp.md#ACP-14)), with the command the second names beside it
+    /// to draw as code. Any other failure is said in the terminal's words, as it was, and untagged:
+    /// ACP-14 reads the tag to find the account's own two sentences, and nothing else.
     fn summary_failed(&mut self, why: Why) {
         match why {
             Why::Account(failure) => {
@@ -618,17 +619,13 @@ impl Reporter for BridgeReporter {
                     self.narrate_said("summary-failed", &said);
                 }
             }
-            Why::Category(_) => self.narrate_said(
-                "summary-failed",
-                &crate::account_words::Said::plain(report::summary_failed_in_the_terminals_words(
-                    why,
-                )),
-            ),
+            Why::Category(_) => self.narration(report::summary_failed_in_the_terminals_words(why)),
         }
     }
 
-    /// The turn moved to the person's fallback model. Said in the window's own words where the
-    /// ChatGPT account was what failed, and in the terminal's otherwise.
+    /// The turn moved to the person's fallback model. Said in the window's own words and tagged
+    /// `fallback` ([ACP-14](../../../docs/specs/acp.md#ACP-14)) where the ChatGPT account was what
+    /// failed, and in the terminal's words, untagged, otherwise.
     fn fell_back(&mut self, from: &str, to: &str, why: Why) {
         match why {
             Why::Account(failure) => {
@@ -637,12 +634,9 @@ impl Reporter for BridgeReporter {
                     &crate::account_words::of_fall_back(failure, from, to),
                 );
             }
-            Why::Category(_) => self.narrate_said(
-                "fallback",
-                &crate::account_words::Said::plain(report::fell_back_in_the_terminals_words(
-                    from, to, why,
-                )),
-            ),
+            Why::Category(_) => {
+                self.narration(report::fell_back_in_the_terminals_words(from, to, why));
+            }
         }
     }
 

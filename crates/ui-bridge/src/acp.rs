@@ -3857,8 +3857,9 @@ mod tests {
     /// ACP-14: a narration tagged `summary-failed` or `fallback` is a `notice` for a client that
     /// advertised `session.notices`, with `severity` chosen from the tag alone, never from the
     /// sentence: two different sentences tagged `summary-failed` both carry `warning`. A client
-    /// that did not advertise it, and a narration with no tag at all (the model's own, which is
-    /// never a notice), both get the line of text they always did.
+    /// that did not advertise it, and a narration with no tag at all (the model's own and a
+    /// category's failure, neither of which is ever a notice, whatever the client advertised),
+    /// both get the line of text they always did.
     #[test]
     fn a_tagged_narration_is_a_notice_where_advertised_and_text_otherwise() {
         let said = |wants_notices: bool, data: Value| {
@@ -3925,6 +3926,18 @@ mod tests {
             model_said[0]["params"]["update"]["sessionUpdate"], "agent_message_chunk",
             "{model_said:?}"
         );
+
+        // A category's failure (not the account's) is untagged too (turn.rs), so it stays agent
+        // text even where the client advertised `session.notices`: ACP-14 covers the account's
+        // own two sentences, and nothing a category narrates.
+        let category_said = said(
+            true,
+            json!({"text": "chatgpt/gpt-a failed as unavailable; this turn moves to chatgpt/gpt-b"}),
+        );
+        assert_eq!(
+            category_said[0]["params"]["update"]["sessionUpdate"], "agent_message_chunk",
+            "{category_said:?}"
+        );
     }
 
     /// ACP-14: a `compact.done` that adopted a summary is a `compaction_update` completed and its
@@ -3983,6 +3996,25 @@ mod tests {
         assert_eq!(nothing.len(), 1, "{nothing:?}");
         assert_eq!(
             nothing[0]["params"]["update"]["sessionUpdate"],
+            "agent_message_chunk"
+        );
+
+        // Stopped, advertised: still no compaction to show as one.
+        let stopped = settled(true, json!({"status": "stopped"}));
+        assert_eq!(stopped.len(), 1, "{stopped:?}");
+        assert_eq!(
+            stopped[0]["params"]["update"]["sessionUpdate"],
+            "agent_message_chunk"
+        );
+
+        // Failed, advertised: same, with the terminal's sentence naming the problem.
+        let failed = settled(
+            true,
+            json!({"status": "failed", "message": "the service is unavailable"}),
+        );
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(
+            failed[0]["params"]["update"]["sessionUpdate"],
             "agent_message_chunk"
         );
     }

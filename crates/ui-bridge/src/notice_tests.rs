@@ -64,15 +64,13 @@ fn a_move_to_the_fallback_after_the_account_failed_reaches_the_window_as_its_own
         })]
     );
 
-    // Any other service is narrated as the terminal narrates it, with no command and the same
-    // `fallback` tag, so a consumer that tells a notice apart from a narration (ACP-14) can tell
-    // regardless of which service failed.
+    // Any other service is narrated as the terminal narrates it, with no command and no `kind`
+    // tag at all, so the ACP bridge (ACP-14) never reads it as a notice, whatever the client
+    // advertised: the tag names the account's own sentence, and nothing else.
     assert_eq!(
         said_for(Why::Category(Category::Unavailable)),
         [json!({
             "text": "chatgpt/gpt-a failed as unavailable; this turn moves to chatgpt/gpt-b",
-            "command": null,
-            "kind": "fallback",
         })]
     );
 }
@@ -82,11 +80,13 @@ fn said_for_summary_failed(why: Why) -> Vec<Value> {
     narrated(|reporter| reporter.summary_failed(why))
 }
 
-/// CHATGPT-8, ACP-14: a summary that could not be made is narrated with the `summary-failed` tag,
-/// whether it is the account's own two sentences or the terminal's one for any other service, so a
-/// consumer that tells a notice from a narration reads the tag and never the text.
+/// CHATGPT-8, ACP-14: a summary that could not be made on the ChatGPT account is narrated with the
+/// `summary-failed` tag, which names the account's own sentence to the ACP bridge and nothing
+/// else. The terminal's one sentence for any other service carries no tag, so it is never read as
+/// a notice.
 #[test]
-fn a_summary_that_could_not_be_made_is_tagged_summary_failed_whoever_failed() {
+fn a_summary_that_could_not_be_made_is_tagged_summary_failed_for_the_account_and_untagged_otherwise()
+ {
     let account = said_for_summary_failed(Why::Account(AccountFailure::Renewal(
         RenewalFailure::RateLimited,
     )));
@@ -101,8 +101,6 @@ fn a_summary_that_could_not_be_made_is_tagged_summary_failed_whoever_failed() {
         [json!({
             "text": "the conversation could not be summarised: unavailable; continuing with \
              the existing context",
-            "command": null,
-            "kind": "summary-failed",
         })],
         "{other:?}"
     );

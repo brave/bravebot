@@ -438,8 +438,8 @@ for a summary the account could not make and for a move to the fallback model af
 failed is sent as one `notice` each, with `severity` and `title` the sentence, and no
 `description`. `severity` is chosen from which of the two this is and never from the sentence:
 `warning` for a summary that could not be made, `info` for a move to the fallback model. A client
-that advertised neither capability is told both exactly as it always was, in the lines of text
-[ACP-8](#ACP-8) and ACP-13 describe.
+that advertised neither capability is told both in the lines of text [ACP-8](#ACP-8) and ACP-13
+describe.
 
 **Why.** A `notice` is read by the person and is no part of the session's history, so a sentence an
 editor would otherwise store and show as the agent's own words is read for what it is instead: news
@@ -453,4 +453,4 @@ a line in the agent's reply.
 `verified-by: bravebot_ui_bridge::acp::a_client_advertising_compaction_is_told_the_summary_as_a_compaction_update`
 `verified-by: bravebot_ui_bridge::acp::a_client_advertising_notices_is_told_a_summary_failure_as_notices`
 `verified-by: bravebot_ui_bridge::notice_tests::a_move_to_the_fallback_after_the_account_failed_reaches_the_window_as_its_own_sentence`
-`verified-by: bravebot_ui_bridge::notice_tests::a_summary_that_could_not_be_made_is_tagged_summary_failed_whoever_failed`
+`verified-by: bravebot_ui_bridge::notice_tests::a_summary_that_could_not_be_made_is_tagged_summary_failed_for_the_account_and_untagged_otherwise`

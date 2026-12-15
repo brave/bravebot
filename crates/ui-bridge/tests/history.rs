@@ -902,8 +902,9 @@ fn the_narrations_for_a_summary_the_account_could_not_make_are_in_english_on_a_m
 
 /// BACKEND-53: a turn whose model the service keeps refusing as overloaded moves to the person's
 /// fallback model, and the window is told so in a narration that names both models and the
-/// category, in the terminal's words because no account failed, with no `command` field, and the
-/// turn is answered by the fallback. The fallback is named in the person's own settings.
+/// category, in the terminal's words because no account failed, with no `command` field and no
+/// `kind` tag (ACP-14 reads that tag for the account's own sentence alone), and the turn is
+/// answered by the fallback. The fallback is named in the person's own settings.
 ///
 /// What this establishes is that the turn's own move reaches the bridge's reporter and the window.
 /// What the window is told where it was the ChatGPT account that failed is held at the reporter by
@@ -939,8 +940,6 @@ fn a_move_to_the_fallback_model_reaches_the_window_as_a_narration() {
         narrations,
         [json!({
             "text": "stub-model failed as unavailable; this turn moves to fallback-model",
-            "command": null,
-            "kind": "fallback",
         })],
         "{narrations:?}"
     );
