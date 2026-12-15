@@ -534,6 +534,22 @@ mod tests {
         }
     }
 
+    /// The unset-variable sentence draws the name inside `{env:NAME}`. The regression it rejects
+    /// is that name reaching the terminal as written, which sends an escape sequence.
+    #[test]
+    fn an_unset_model_variable_is_drawn_as_a_picture() {
+        let config = bravebot_config::Config::from_lookup(|name| match name {
+            "SERVICES_KEY_AICHAT" => Some("test-signing-key".to_string()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-key-id".to_string()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://free.invalid".to_string()),
+            _ => None,
+        })
+        .expect("a configuration");
+        let said = nothing_serves(&config, "{env:CHOSEN\u{1b}MODEL}").expect("a refusal");
+        assert!(said.contains('␛'), "{said:?}");
+        assert!(!said.contains('\u{1b}'), "{said:?}");
+    }
+
     /// A row of the account as the picker shows it, with the fields the question reads.
     fn an_account_row(key: &str, name: &str) -> Model {
         Model {

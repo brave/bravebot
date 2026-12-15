@@ -3206,8 +3206,12 @@ mod tests {
                 name: "CHOSEN\u{1b}MODEL".to_string(),
             }
         );
-        let drawn = crate::confirm::printable("CHOSEN\u{1b}MODEL");
-        assert!(drawn.contains('␛') && !drawn.contains('\u{1b}'));
+        let drawn = |line: &str| line.contains('␛') && !line.contains('\u{1b}');
+        let refusal = crate::compact::SideModelRefusal::VariableUnset {
+            name: "CHOSEN\u{1b}MODEL".to_string(),
+        };
+        assert!(drawn(&crate::report::summary_model_refusal(&refusal)));
+        assert!(drawn(&crate::report::processor_model_refusal(&refusal)));
         let empty = serving(&premium, &egress, "");
         assert!(
             !matches!(empty, Serving::ModelVariableUnset { .. }),

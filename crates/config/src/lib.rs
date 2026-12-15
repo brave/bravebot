@@ -3000,11 +3000,11 @@ impl Config {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    reason = "a fixture that does not configure is a broken test, and the message names it"
-)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "a fixture that does not configure is a broken test, and the message names it"
+    )]
     use super::*;
 
     const REFUSED_REGION: &str = "us-east-1.attacker.example";
