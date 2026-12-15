@@ -832,12 +832,13 @@ pub(crate) fn file_reference(value: &str) -> Option<&str> {
     (!path.is_empty()).then_some(path)
 }
 
-/// Whether `value` holds `{env:` or `{file:` and is not one whole-value reference.
+/// Whether `value` holds `{env:` or `{file:` and is not one whole-value `{env:NAME}`.
 ///
 /// `{env:}` and `{file:}` are this case: they name nothing, so they are not references, and the
-/// braces would otherwise be stored as a token, a URL or a model id.
+/// braces would otherwise be stored as a token, a URL or a model id. A whole-value `{file:path}`
+/// is one too. Only `options.apiKey` reads a file, and a host or a model would keep the braces.
 pub(crate) fn embedded_substitution(value: &str) -> bool {
-    if env_reference(value).is_some() || file_reference(value).is_some() {
+    if env_reference(value).is_some() {
         return false;
     }
     ["{env:", "{file:"]
@@ -1450,13 +1451,17 @@ impl Provider {
             (Some(file), Some(written)) if file_reference(written).is_some() => (Some(file), None),
             // The variable is appended below, so it is read before the file. The braces are not a token.
             (Some(file), Some(written)) if env_reference(written).is_some() => (Some(file), None),
-            (Some(file), Some(written)) if embedded_substitution(written) => {
+            (Some(file), Some(written))
+                if embedded_substitution(written) && file_reference(written).is_none() =>
+            {
                 value_faults.push(ValueField::ApiKey);
                 (Some(file), None)
             }
             (Some(file), Some(written)) => (Some(file), Some(Secret::new(written))),
             (Some(file), None) => (Some(file), None),
-            (None, Some(written)) if embedded_substitution(written) => {
+            (None, Some(written))
+                if embedded_substitution(written) && file_reference(written).is_none() =>
+            {
                 value_faults.push(ValueField::ApiKey);
                 (None, None)
             }
@@ -6691,6 +6696,33 @@ mod tests {
         assert!(settings.model().is_none());
         assert!(settings.model_fault());
         assert!(!format!("{settings:?}").contains("SECRET_MODEL"));
+
+        // A whole-value file reference is a key file in `apiKey` and a refusal everywhere else.
+        // A host or a model would otherwise keep the braces.
+        let file = "{file:/x}";
+        let as_key = one(&format!(
+            r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1", "apiKey": {file:?}}}}}}}}}"#
+        ));
+        assert!(as_key.key_file.is_some());
+        assert!(as_key.api_key.is_none());
+        assert!(!as_key.value_faults.contains(&ValueField::ApiKey));
+        let as_host =
+            format!(r#"{{"provider": {{"gone": {{"options": {{"baseURL": {file:?}}}}}}}}}"#);
+        assert!(Provider::all(&serde_json::from_str(&as_host).expect("json")).is_empty());
+        assert!(
+            Provider::value_faults(&serde_json::from_str(&as_host).expect("json"))
+                .iter()
+                .any(|(_, field, _)| *field == ValueField::BaseUrl)
+        );
+        let as_model = format!(
+            r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1"}}, "models": {{{file:?}: {{}}}}}}}}}}"#
+        );
+        let parsed = one(&as_model);
+        assert!(parsed.models.is_empty());
+        assert!(parsed.value_faults.contains(&ValueField::Model));
+        let as_settings = crate::Settings::parse(&format!(r#"{{"model": {file:?}}}"#));
+        assert!(as_settings.model().is_none());
+        assert!(as_settings.model_fault());
 
         // `{env:}`, `{file:}`, two references and a nested reference are the same refusal.
         for written in ["{env:}", "{file:}", "{env:A}{env:B}", "{env:{NESTED}}"] {

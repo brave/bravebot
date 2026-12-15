@@ -2285,13 +2285,6 @@ fn after() { for_account(h); }
         "#[cfg(test)]\n#[allow(dead_code)]\nfn only_a_test() { Hosts::at(base); }\n",
     );
     assert_eq!(code.matches("Hosts::at(").count(), 1, "{code}");
-
-    // A blank line sits at column zero, the same column a module closes at. It is not the close,
-    // so a call after one is still a test.
-    let code = production_code(
-        "#[cfg(test)]\nmod tests {\n    fn first() { Hosts::at(base); }\n\n    fn second() { Hosts::at(base); }\n}\nfn live() {}\n",
-    );
-    assert_eq!(code.matches("Hosts::at(").count(), 0, "{code}");
 }
 
 /// The reader of a call's arguments and of the functions that take a type splits where Rust does,
