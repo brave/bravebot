@@ -847,6 +847,19 @@ pub enum AfterCeilingStop {
     Ended,
 }
 
+/// What a turn did when the session was close to its limit and the person was asked (TURN-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterAskingAhead {
+    /// The person gave a new limit, in the unit the old one counted.
+    Raised(u64),
+    /// The person chose to go on under the limit the session has.
+    WentOn,
+    /// The person chose to stop.
+    Stopped,
+    /// Nobody answered, which is a stop.
+    Unanswered,
+}
+
 /// What a turn did when the session had spent its limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AfterSpendLimit {
@@ -5583,6 +5596,38 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             format!(
                 "round {round}: {spent} {unit} spent against a limit of {limit}; the person was \
                  asked and {then}"
+            ),
+        );
+    }
+
+    /// Record that the person was asked once before the limit, with what the session had spent and
+    /// what came of it (TURN-8).
+    ///
+    /// Counts, a fixed word for what they count and the person's own choice, so the line carries no
+    /// content (TRACE-2).
+    pub fn record_spend_limit_ahead(
+        &mut self,
+        round: usize,
+        spent: u64,
+        limit: u64,
+        unit: &'static str,
+        then: AfterAskingAhead,
+    ) {
+        let then = match then {
+            AfterAskingAhead::Raised(raised) => {
+                format!("the person set a new limit of {raised} {unit} and the turn went on")
+            }
+            AfterAskingAhead::WentOn => {
+                "the person went on under the limit and the turn went on".to_string()
+            }
+            AfterAskingAhead::Stopped => "the person chose to stop and the turn ended".to_string(),
+            AfterAskingAhead::Unanswered => "nobody answered, so the turn ended".to_string(),
+        };
+        self.allow(
+            "spend_limit_ahead",
+            format!(
+                "round {round}: {spent} {unit} spent against a limit of {limit}, with the limit \
+                 still to come; the person was asked and {then}"
             ),
         );
     }

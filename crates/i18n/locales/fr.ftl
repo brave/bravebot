@@ -735,6 +735,11 @@ doctor-settings-home-only-ignored =
 # unité est écartée, de sorte que la question sur la dépense est posée au chiffre que la personne a écrit.
 doctor-settings-limit-ignored =
     limit dans { $path } n'est pas appliqué : il peut abaisser la limite de ~/.bravebot/settings.json et ne peut ni la supprimer, ni la relever, ni la compter dans une autre unité
+# Une copie de travail peut poser la question avant la limite plus tôt, et non plus tard, de sorte
+# qu'une part plus petite que celle de la personne, ou une valeur qui ne se lit pas comme une part,
+# est écartée et la part de la personne reste.
+doctor-settings-limit-ask-percent-left-ignored =
+    limitAskPercentLeft dans { $path } n'est pas appliqué : il peut relever la part de la limite restante de ~/.bravebot/settings.json, ce qui pose la question plus tôt, et ne peut ni l'abaisser ni la supprimer
 # Une copie de travail peut désactiver la vérification de mise à jour au démarrage et ne peut pas la
 # réactiver : un `true` posé sur le `false` de la personne est écarté et la vérification reste désactivée.
 doctor-settings-update-check-ignored =
@@ -988,6 +993,10 @@ spend-limit-without-a-limit = Continuer sans limite
 spend-limit-raised = la limite de la session est maintenant de { $limit } { $unit }
 spend-limit-lifted = la session n'a plus de limite
 spend-limit-stopped = arrêté à la limite de la session : { $spent } { $unit } dépensés pour une limite de { $limit }
+# Posée une fois, avant la limite, quand ce qui en reste est au plus la part choisie par la personne.
+spend-limit-ahead = Cette session a dépensé { $spent } sur sa limite de { $limit } { $unit }, et il en reste { $left }. Continuer sous cette limite, ou s'arrêter ici.
+spend-limit-go-on = Continuer sous cette limite
+spend-limit-stopped-ahead = arrêté avant la limite de la session : { $spent } { $unit } dépensés pour une limite de { $limit }
 # Ce que dit une exécution arrêtée par une limite que son auteur lui a donnée, avant le cycle ou la requête qu'elle aurait faits.
 run-limit-rounds = arrêt à la limite de cycles d'appels d'outils ({ $most }) : le planificateur en a demandé un autre, qui n'a pas été exécuté
 run-limit-tokens = arrêt à la limite de jetons ({ $most }) : { $spent } ont été dépensés et la requête suivante n'a pas été envoyée

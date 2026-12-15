@@ -950,6 +950,10 @@ doctor-settings-home-only-ignored =
 # still put at the figure the person wrote.
 doctor-settings-limit-ignored =
     limit in { $path } is not obeyed: it may lower the limit in ~/.bravebot/settings.json and cannot remove it, raise it or count it in another unit
+# A checkout may ask the question before the spend limit earlier, and not later, so a smaller share
+# than the person's, or a value that reads as no share, is dropped and the person's own share stays.
+doctor-settings-limit-ask-percent-left-ignored =
+    limitAskPercentLeft in { $path } is not obeyed: it may raise the share of the limit left in ~/.bravebot/settings.json, which asks sooner, and cannot lower it or remove it
 # A checkout may turn the startup check for a newer release off and not on, so a `true` over the
 # person's `false` is dropped and the check stays off.
 doctor-settings-update-check-ignored =
@@ -1283,6 +1287,10 @@ spend-limit-without-a-limit = Go on without a limit
 spend-limit-raised = the session limit is now { $limit } { $unit }
 spend-limit-lifted = the session has no limit
 spend-limit-stopped = stopped at the session limit: { $spent } { $unit } spent against a limit of { $limit }
+# Asked once, before the limit, when what is left of it is at or under the share the person set.
+spend-limit-ahead = This session has spent { $spent } of its limit of { $limit } { $unit }, and { $left } are left. Go on under this limit, or stop here.
+spend-limit-go-on = Go on under this limit
+spend-limit-stopped-ahead = stopped before the session limit: { $spent } { $unit } spent against a limit of { $limit }
 # What a run says when a limit its person gave it ended it, before the round or request it would have made.
 run-limit-rounds = stopped at the limit on rounds of tool calls ({ $most }): the planner asked for another and it was not run
 run-limit-tokens = stopped at the limit on tokens ({ $most }): { $spent } were spent and the next request was not sent

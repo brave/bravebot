@@ -402,6 +402,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `style` | the output style a session starts in: `concise`, `explanatory`, `proactive` or a file in `~/.bravebot/styles`. Read from your own file and the file `--settings` names only, and it cannot name a project's style from `.bravebot/styles` (pick that with `/style`) |
 | `sharedSkillDirectories` | the directories of skills kept for other agents to read: `~/.agents/skills`, `~/.claude/skills`, or both. Neither is read until named. Read from your own file and the file `--settings` names only ([details](skills.md#trust)) |
 | `limit` | the most tokens or premium requests a session may spend before it asks ([below](#limit)) |
+| `limitAskPercentLeft` | the share of the limit left at which a session asks once, before the limit ([below](#limitaskpercentleft)) |
 | `maxRunningDelegates` | the most delegates one turn may have running at once ([below](#maxrunningdelegates)) |
 | `swarm` | `true` turns on swarm mode, off by default ([below](#swarm)) |
 | `env` | variables, in Claude Code's own shape |
@@ -908,6 +909,21 @@ zero or a value that is no figure), raise it, or count in the other unit, and `b
 a file whose value was ignored. Tokens are
 the usage the model service reports, so a limit in tokens is a bound on tokens and not on money. The
 one-shot `-p` run and the desktop app do not apply it.
+
+### `limitAskPercentLeft`
+
+```json
+{ "limit": "500k", "limitAskPercentLeft": 20 }
+```
+
+With a [`limit`](#limit) set, asks once before the limit is reached. When what is left of the limit
+is this share of it or less, the session asks whether to stop, to go on under the limit it has, or to
+go on under a new one, so work that is nearly done can finish. A whole number from 1 to 99; anything
+else sets no share and no question is put. The question is put once in a session, whatever the
+answer was, and `/clear` makes it due again. The question at the limit still comes when the limit is
+reached. It counts what a limit in tokens or in credits counts. A project or local settings file can
+state a share where you have none, or a larger one, which asks earlier, and `bravebot doctor` names a
+file whose value was ignored.
 
 ### `maxRunningDelegates`
 

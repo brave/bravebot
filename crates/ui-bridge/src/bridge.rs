@@ -1418,7 +1418,9 @@ impl Bridge {
     /// same way in `Session::adopt_limit`.
     fn spend_limit(&self, project: &std::path::Path) -> bravebot_agent::SpendLimit {
         let settings = crate::settings::layers(Some(project), self.settings.as_deref());
-        bravebot_agent::SpendLimit::new(settings.limit())
+        let limit = bravebot_agent::SpendLimit::new(settings.limit());
+        limit.set_ask_percent_left(settings.limit_ask_percent_left());
+        limit
     }
 
     /// The mode a session opened in `project` starts in: auto where the person's own settings say

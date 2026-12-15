@@ -2016,6 +2016,7 @@ impl Session {
         self.tokens = 0;
         self.split = Default::default();
         self.spend_limit.forget_credits();
+        self.spend_limit.forget_the_question_ahead();
         self.spend.clear();
         self.timing.clear();
         // Goes with the spend rather than staying like the chosen model: it describes the prompt the

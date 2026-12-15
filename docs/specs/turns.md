@@ -518,6 +518,28 @@ none, for the reason [TURN-2](#TURN-2) gives, so neither of them is asked. The s
 the round bound: the desktop window still passes no round bound ([TURN-2](#TURN-2)) and no run
 limit ([TURN-14](#TURN-14)).
 
+**Asked once before the limit, where the person set a share.** The `limitAskPercentLeft` setting is
+a whole number from 1 to 99, the share of the limit that is left when the person is asked. Where it
+is set and the session is still under its limit, the driver puts one question before the request
+that finds what is left at or under that share of the limit (`left * 100 <= limit * share`, taken
+in 128 bits). The question names what is spent, the limit and what is left, and has two rows: stop,
+and go on under this limit. A new limit typed in the limit's unit above what is spent is the
+session's from then on, and a figure that is not asks again, up to three times in all. A stop, a
+declined question, an answer that is none of these and an interface that cannot ask end the turn as
+a stop, and no rule and no mode answers it. It is put once in a session whatever the answer was, so a
+stop at it also counts as asked, and `/clear` makes it due again. Whether it was asked is held in
+memory for the session and is not written to its record, so a resumed session is asked again when
+what is left is under the share. Going on leaves the question at
+the limit due when the limit is reached. A session at or over its limit is asked only the question
+at the limit. A figure outside 1 to 99, a string or `null` states no share, and no question is put
+where none is set. A project or local settings file may state a share only where it takes nothing
+from the person's: where the person stated none, or a figure no smaller than theirs, since a larger
+share asks earlier. A smaller one or one that reads as no share is not obeyed, and `doctor` and the
+desktop settings view name the file ([BACKEND-24](backends.md#BACKEND-24)). The trail gets a
+`spend_limit_ahead` line with the round, the spent total, the limit and what the person chose, which
+carries no content ([TRACE-2](trace.md#TRACE-2)). A delegate and a run with no session limit are
+never asked it.
+
 **Known costs.** The check comes before a request, so a limit is passed by the round that reached it
 and by whatever a delegate in flight spends before it is collected. A limit counted in tokens says
 nothing about money, and is not a per-model price. A limit counted in credits leaves out the
@@ -541,6 +563,23 @@ outside the turn; it is not kept when a session is resumed, and `/clear` starts 
 `verified-by: bravebot_agent::turn::a_credential_a_delegate_spends_is_counted`
 `verified-by: bravebot_agent::turn::two_questions_about_the_same_figures_are_different_questions`
 `verified-by: bravebot_agent::turn::a_session_with_no_limit_is_never_asked`
+`verified-by: bravebot_agent::turn::a_session_close_to_its_limit_is_asked_once_before_the_next_request`
+`verified-by: bravebot_agent::turn::the_question_before_the_limit_comes_at_exactly_the_share_left_and_not_before`
+`verified-by: bravebot_agent::turn::stopping_at_the_question_before_the_limit_ends_the_turn_as_a_stop`
+`verified-by: bravebot_agent::turn::a_question_before_the_limit_that_nobody_answers_stops_the_turn`
+`verified-by: bravebot_agent::turn::no_permission_mode_answers_the_question_before_the_limit`
+`verified-by: bravebot_agent::turn::the_question_before_the_limit_is_put_once_and_the_question_at_the_limit_still_comes`
+`verified-by: bravebot_agent::turn::a_stop_at_the_question_before_the_limit_counts_as_asked`
+`verified-by: bravebot_agent::turn::a_new_limit_typed_at_the_question_before_the_limit_is_the_sessions`
+`verified-by: bravebot_agent::turn::with_no_share_set_nothing_is_asked_before_the_limit`
+`verified-by: bravebot_agent::turn::a_session_already_at_its_limit_is_asked_only_the_question_at_the_limit`
+`verified-by: bravebot_agent::turn::a_resumed_session_already_close_to_its_limit_is_asked_before_its_first_request`
+`verified-by: bravebot_agent::turn::a_limit_in_credits_asks_before_it_when_what_is_left_is_under_the_share`
+`verified-by: bravebot_agent::turn::tokens_spent_do_not_bring_a_limit_in_credits_to_its_question`
+`verified-by: bravebot_agent::turn::a_task_with_no_limit_is_not_asked_before_one_either`
+`verified-by: bravebot_agent::turn::requests_outside_the_turn_do_not_count_towards_the_question_before_the_limit`
+`verified-by: bravebot_agent::turn::a_session_share_left_changes_neither_the_warning_a_delegate_gets_nor_who_is_asked`
+`verified-by: bravebot_agent::turn::a_delegate_past_the_session_limit_still_loses_its_tools_at_its_own_budget_and_asks_nobody`
 `verified-by: bravebot_tui::app::tests::remainder::a_turn_shares_the_sessions_limit_and_carries_what_was_spent`
 `verified-by: bravebot_ui_bridge::spend_limit::a_desktop_session_held_to_its_limit_asks_before_the_next_request`
 `verified-by: bravebot_ui_bridge::spend_limit::stopping_at_the_limit_ends_the_turn_as_a_stop`

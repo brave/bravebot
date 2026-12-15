@@ -474,6 +474,8 @@ impl Session {
     /// Start the session under the limit the settings name, if they name one.
     pub fn adopt_limit(&mut self, settings: &bravebot_config::Settings) {
         self.spend_limit.set(settings.limit());
+        self.spend_limit
+            .set_ask_percent_left(settings.limit_ask_percent_left());
     }
 
     /// The output style `/style` chose, or `None` where it chose none.

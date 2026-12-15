@@ -68474,6 +68474,32 @@ fn bounded_delegate_requests<R: bravebot_agent::report::Reporter + Send>(
     script: Vec<String>,
     reporter: &mut R,
 ) -> Vec<String> {
+    bounded_delegate_requests_asked_by(
+        name,
+        rounds,
+        budget,
+        script,
+        reporter,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        None,
+    )
+}
+
+/// [`bounded_delegate_requests`] with the person's side of the turn given: the confirmer that
+/// answers what the turn asks, and the session's limit the turn carries where there is one. The
+/// delegate is started by the turn and is given neither.
+fn bounded_delegate_requests_asked_by<
+    R: bravebot_agent::report::Reporter + Send,
+    C: bravebot_agent::confirm::Confirmer + Send,
+>(
+    name: &str,
+    rounds: usize,
+    budget: Option<u64>,
+    script: Vec<String>,
+    reporter: &mut R,
+    confirmer: &mut C,
+    session_limit: Option<&bravebot_agent::spend_limit::SpendLimit>,
+) -> Vec<String> {
     let scratch = Scratch::new(name);
     std::fs::write(scratch.path.join("notes.txt"), "a line\n").expect("write the file");
     let home = Scratch::new(&format!("{name}-home"));
@@ -68503,12 +68529,16 @@ fn bounded_delegate_requests<R: bravebot_agent::report::Reporter + Send>(
     let egress = bravebot_net::Egress::new();
     let mut sink = RecordingSink::new();
 
+    let mut task = Task::new("BOUNDED-TURN").with_home(Some(home.path.clone()));
+    if let Some(limit) = session_limit {
+        task = task.with_spend_limit(limit.clone(), 0);
+    }
     turns::run_cancellable(
         &config,
         &egress,
         &workspace,
-        &Task::new("BOUNDED-TURN").with_home(Some(home.path.clone())),
-        &mut bravebot_agent::confirm::ApproveWrites,
+        &task,
+        confirmer,
         reporter,
         &mut sink,
         trusting_the_workspace(),
@@ -68777,6 +68807,124 @@ fn a_delegate_whose_context_leaves_under_two_requests_is_warned_before_four_fift
         .map(|(index, _)| index)
         .collect();
     assert_eq!(warned_in, [1, 2, 3]);
+}
+
+/// What a delegate's requests looked like to the planner it asked: whether each carried tools and
+/// whether each carried the warning of its token budget.
+fn delegate_shape(requests: &[String]) -> Vec<(bool, bool)> {
+    requests
+        .iter()
+        .map(|body| (carried_tools(body), body.contains("of your 10000 tokens.")))
+        .collect()
+}
+
+/// The request shapes of one delegate of a 10000 token budget that makes seven rounds of 1500
+/// tokens, run by a turn that carries `session_limit`, and what the turn asked its person.
+fn budgeted_delegate_under_a_session_limit(
+    name: &str,
+    session_limit: Option<&bravebot_agent::spend_limit::SpendLimit>,
+    replies: Vec<Vec<bravebot_core::ask::Answer>>,
+) -> (Vec<(bool, bool)>, Vec<bravebot_core::ask::Asking>) {
+    let mut script: Vec<String> = (0..7)
+        .map(|_| tool_request_with_usage("read_file", r#"{"path":"notes.txt"}"#, 1000, 500))
+        .collect();
+    script.push(reply_with("what the budget bought"));
+    let mut confirmer = spend_limit::Replies::new(replies);
+    let requests = bounded_delegate_requests_asked_by(
+        name,
+        40,
+        Some(10_000),
+        script,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut confirmer,
+        session_limit,
+    );
+    (delegate_shape(&requests), confirmer.asked)
+}
+
+/// TURN-8 and DELEGATE-29: a share of the session limit that is left leaves the delegate's own
+/// warning where it was. The delegate is warned of its token budget at the request after the round
+/// that reached four fifths, and is asked nothing. What it spent takes the session near its limit,
+/// so the one question the turn puts to its person comes when the delegate is collected.
+///
+/// The faults it rejects: a delegate that is put the question before the limit, a delegate that is
+/// warned of the session's share instead of its own budget or not warned at all, and a question
+/// that is put twice, once for the turn and once for the delegate.
+#[test]
+fn a_session_share_left_changes_neither_the_warning_a_delegate_gets_nor_who_is_asked() {
+    let (alone, none_asked) =
+        budgeted_delegate_under_a_session_limit("delegate-share-alone", None, vec![]);
+    assert!(none_asked.is_empty());
+    let limit = bravebot_agent::spend_limit::SpendLimit::new(Some(
+        bravebot_config::limit::Limit::tokens(12_000),
+    ));
+    limit.set_ask_percent_left(Some(20));
+    let (under, asked) = budgeted_delegate_under_a_session_limit(
+        "delegate-share-under",
+        Some(&limit),
+        vec![vec![bravebot_core::ask::Answer::Chosen(vec![1])]],
+    );
+
+    assert_eq!(
+        under, alone,
+        "a session limit with a share left changed what the delegate's requests carried"
+    );
+    assert_eq!(
+        under.iter().filter(|(_, warned)| *warned).count(),
+        2,
+        "the delegate was not warned of its own budget in the request after four fifths and after"
+    );
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(
+        asked[0].prompts[0].question.contains("are left"),
+        "the person was not asked the question before the limit: {}",
+        asked[0].prompts[0].question
+    );
+    assert!(limit.asked_ahead());
+}
+
+/// TURN-8 and DELEGATE-29: a delegate that spends past the session's limit is not stopped by it.
+/// Its own token budget removes its tools, in the request after the budget is spent, as it does
+/// with no session limit, and nobody is asked on its behalf. The turn that started it is asked once
+/// when the delegate is collected.
+///
+/// The faults it rejects: a delegate stopped or asked at the session's limit, and a delegate whose
+/// tools were kept past its budget because the session limit was lower.
+#[test]
+fn a_delegate_past_the_session_limit_still_loses_its_tools_at_its_own_budget_and_asks_nobody() {
+    let (alone, _) = budgeted_delegate_under_a_session_limit("delegate-past-alone", None, vec![]);
+    let limit = bravebot_agent::spend_limit::SpendLimit::new(Some(
+        bravebot_config::limit::Limit::tokens(5_000),
+    ));
+    limit.set_ask_percent_left(Some(20));
+    let (past, asked) = budgeted_delegate_under_a_session_limit(
+        "delegate-past-limit",
+        Some(&limit),
+        vec![vec![bravebot_core::ask::Answer::Chosen(vec![1])]],
+    );
+
+    assert_eq!(
+        past, alone,
+        "the session limit changed the delegate's rounds"
+    );
+    assert_eq!(
+        past.last().map(|(tools, _)| *tools),
+        Some(false),
+        "the delegate kept its tools past its own budget"
+    );
+    assert_eq!(
+        past.len(),
+        8,
+        "the delegate was cut short of its seven rounds"
+    );
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(
+        asked[0].prompts[0]
+            .question
+            .contains("reaches its limit of 5000"),
+        "{}",
+        asked[0].prompts[0].question
+    );
 }
 
 /// DELEGATE-29: a delegate that goes past its budget in one round is told only that the budget is
@@ -110757,7 +110905,9 @@ mod spend_limit {
             .events()
             .iter()
             .filter_map(|event| match event {
-                Event::GatePassed { gate, detail } if *gate == "spend_limit" => {
+                Event::GatePassed { gate, detail }
+                    if *gate == "spend_limit" || *gate == "spend_limit_ahead" =>
+                {
                     Some(detail.clone())
                 }
                 _ => None,
@@ -111137,6 +111287,356 @@ mod spend_limit {
         );
         assert!(ran.ended.is_ok());
         assert!(ran.asked.is_empty());
+    }
+
+    /// A limit of 600 tokens with a share of 20 percent: the first round spends 500, which leaves
+    /// 100, under the 120 the share names.
+    fn limit_with_a_share(figure: u64, percent: u64) -> SpendLimit {
+        let limit = SpendLimit::new(Some(Limit::tokens(figure)));
+        limit.set_ask_percent_left(Some(percent));
+        limit
+    }
+
+    /// What is left reaches the share before the limit is reached: the person is asked before the
+    /// next request, with the spent, left and limit figures, and going on sends the request.
+    /// Rejects: asking only once the limit is reached, and a question built from other figures.
+    #[test]
+    fn a_session_close_to_its_limit_is_asked_once_before_the_next_request() {
+        let limit = limit_with_a_share(600, 20);
+        let ran = run(
+            "ahead-go-on",
+            &limit,
+            0,
+            vec![vec![Answer::Chosen(vec![1])]],
+            None,
+        );
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert_eq!(ran.requests, 2);
+        assert_eq!(ran.asked.len(), 1);
+        let question = &ran.asked[0].prompts[0].question;
+        assert!(
+            question.contains("spent 500 of its limit of 600 tokens, and 100 are left"),
+            "{question}"
+        );
+        assert!(!question.contains("reaches its limit"), "{question}");
+        assert_eq!(
+            limit.limit(),
+            Some(Limit::tokens(600)),
+            "going on moved the limit"
+        );
+        assert!(limit.asked_ahead());
+        assert!(
+            ran.trail.iter().any(
+                |line| line.contains("500 tokens spent against a limit of 600")
+                    && line.contains("went on under the limit")
+            ),
+            "{:?}",
+            ran.trail
+        );
+    }
+
+    /// The share is a bound on what is left, at or under: 125 left of 625 is exactly 20 percent and
+    /// asks, and 126 left of 626 is over it and does not.
+    /// Rejects: a strict comparison, and a comparison against what is spent.
+    #[test]
+    fn the_question_before_the_limit_comes_at_exactly_the_share_left_and_not_before() {
+        let at = limit_with_a_share(625, 20);
+        let ran = run("ahead-at", &at, 0, vec![without_a_limit()], None);
+        assert_eq!(ran.asked.len(), 1, "125 of 625 left is 20 percent");
+        let over = limit_with_a_share(626, 20);
+        let ran = run("ahead-over", &over, 0, vec![], None);
+        assert!(ran.asked.is_empty(), "126 of 626 left is over 20 percent");
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert!(!over.asked_ahead());
+    }
+
+    /// A stop at the question ends the turn as a stop before the next request, leaves the limit
+    /// where it was and says it stopped before the limit.
+    /// Rejects: a stop that sends the request, and one that reads as the stop at the limit.
+    #[test]
+    fn stopping_at_the_question_before_the_limit_ends_the_turn_as_a_stop() {
+        let limit = limit_with_a_share(600, 20);
+        let ran = run("ahead-stop", &limit, 0, vec![stop()], None);
+        assert!(stopped(&ran.ended), "{:?}", ran.ended.err());
+        assert_eq!(ran.requests, 1, "a request went out after the stop");
+        assert_eq!(limit.limit(), Some(Limit::tokens(600)));
+        assert!(
+            ran.notices
+                .iter()
+                .any(|said| said.contains("stopped before the session limit")),
+            "{:?}",
+            ran.notices
+        );
+        assert!(
+            ran.trail.iter().any(|line| line.contains("chose to stop")),
+            "{:?}",
+            ran.trail
+        );
+    }
+
+    /// Nobody to ask, a declined question and an answer that is none of the rows are a stop.
+    /// Rejects: a default of going on.
+    #[test]
+    fn a_question_before_the_limit_that_nobody_answers_stops_the_turn() {
+        for (name, replies) in [
+            ("ahead-silent", vec![]),
+            ("ahead-declined", vec![vec![Answer::Declined]]),
+            ("ahead-both", vec![vec![Answer::Chosen(vec![0, 1])]]),
+        ] {
+            let limit = limit_with_a_share(600, 20);
+            let ran = run(name, &limit, 0, replies, None);
+            assert!(stopped(&ran.ended), "{name}");
+            assert_eq!(ran.requests, 1, "{name}");
+            assert!(
+                ran.trail
+                    .iter()
+                    .any(|line| line.contains("nobody answered")),
+                "{name}: {:?}",
+                ran.trail
+            );
+        }
+    }
+
+    /// No mode answers it, bypassing included.
+    /// Rejects: a mode that goes on in the person's place.
+    #[test]
+    fn no_permission_mode_answers_the_question_before_the_limit() {
+        for mode in [
+            bravebot_agent::PermissionMode::Ask,
+            bravebot_agent::PermissionMode::AcceptEdits,
+            bravebot_agent::PermissionMode::Plan,
+            bravebot_agent::PermissionMode::Bypass,
+        ] {
+            let limit = limit_with_a_share(600, 20);
+            let ran = run("ahead-mode", &limit, 0, vec![stop()], Some(mode));
+            assert_eq!(ran.asked.len(), 1, "{mode:?} did not reach the person");
+            assert!(stopped(&ran.ended), "{mode:?}");
+        }
+    }
+
+    /// It is put once: after going on, the next turn of the session, which still has what is left
+    /// under the share, is not asked again, and the question at the limit still comes when the limit
+    /// is reached.
+    /// Rejects: a question that comes back each turn, and one that replaces the question at the limit.
+    #[test]
+    fn the_question_before_the_limit_is_put_once_and_the_question_at_the_limit_still_comes() {
+        let limit = limit_with_a_share(600, 20);
+        let first = run("ahead-once-1", &limit, 0, vec![without_a_limit()], None);
+        assert!(first.ended.is_ok());
+        assert_eq!(first.asked.len(), 1);
+        // The second turn starts with 500 spent: still under the share, and not asked again. Its
+        // first round takes the total past the limit, where the question at the limit is put.
+        let second = run("ahead-once-2", &limit, 500, vec![stop()], None);
+        assert_eq!(second.asked.len(), 1, "{:?}", second.asked);
+        assert!(
+            second.asked[0].prompts[0]
+                .question
+                .contains("reaches its limit of 600"),
+            "{}",
+            second.asked[0].prompts[0].question
+        );
+        assert!(stopped(&second.ended));
+        assert_eq!(second.requests, 1);
+    }
+
+    /// A stop is an answer too, so the question is not put a second time in the next turn.
+    /// Rejects: a flag set only when the person goes on.
+    #[test]
+    fn a_stop_at_the_question_before_the_limit_counts_as_asked() {
+        let limit = limit_with_a_share(600, 20);
+        let first = run("ahead-stop-flag-1", &limit, 0, vec![stop()], None);
+        assert!(stopped(&first.ended));
+        let again = run("ahead-stop-flag-2", &limit, 500, vec![], None);
+        assert!(
+            again
+                .asked
+                .iter()
+                .all(|asked| { !asked.prompts[0].question.contains("are left") })
+        );
+    }
+
+    /// A figure typed above what is spent is the session's limit from then on, and the turn goes on
+    /// under it. One that is not above it is asked about again, and the question is still asked once.
+    /// Rejects: a typed figure that is dropped, and a figure at or under what is spent taken.
+    #[test]
+    fn a_new_limit_typed_at_the_question_before_the_limit_is_the_sessions() {
+        let limit = limit_with_a_share(600, 20);
+        let ran = run(
+            "ahead-typed",
+            &limit,
+            0,
+            vec![typed("400"), typed("5k")],
+            None,
+        );
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert_eq!(ran.asked.len(), 2);
+        assert!(
+            ran.asked[1].prompts[0]
+                .question
+                .contains("400 is not a limit above the 500 tokens spent"),
+            "{}",
+            ran.asked[1].prompts[0].question
+        );
+        assert_eq!(limit.limit(), Some(Limit::tokens(5_000)));
+        assert_eq!(ran.requests, 2);
+    }
+
+    /// A session that set no share is never asked ahead, however close it is to its limit.
+    /// Rejects: a default share.
+    #[test]
+    fn with_no_share_set_nothing_is_asked_before_the_limit() {
+        let limit = SpendLimit::new(Some(Limit::tokens(600)));
+        let ran = run("ahead-unset", &limit, 0, vec![], None);
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert!(ran.asked.is_empty());
+        assert_eq!(ran.requests, 2);
+    }
+
+    /// A session that is already at its limit is asked the question at the limit and no other.
+    /// Rejects: the question before the limit put first, and the flag set by the question at it.
+    #[test]
+    fn a_session_already_at_its_limit_is_asked_only_the_question_at_the_limit() {
+        let limit = limit_with_a_share(500, 20);
+        let ran = run("ahead-past", &limit, 2_000, vec![stop()], None);
+        assert!(stopped(&ran.ended));
+        assert_eq!(ran.asked.len(), 1);
+        assert!(
+            ran.asked[0].prompts[0]
+                .question
+                .contains("reaches its limit"),
+            "{}",
+            ran.asked[0].prompts[0].question
+        );
+        assert!(!limit.asked_ahead());
+    }
+
+    /// A resumed session restores the tokens spent, and its handle is new, so it is asked before its
+    /// first request when what is left is already under the share.
+    /// Rejects: a question that is only put after a request of this run.
+    #[test]
+    fn a_resumed_session_already_close_to_its_limit_is_asked_before_its_first_request() {
+        let limit = limit_with_a_share(600, 20);
+        let ran = run("ahead-resume", &limit, 520, vec![stop()], None);
+        assert!(stopped(&ran.ended));
+        assert_eq!(ran.requests, 0, "a request went out before the question");
+        assert!(
+            ran.asked[0].prompts[0]
+                .question
+                .contains("spent 520 of its limit of 600 tokens, and 80 are left"),
+            "{}",
+            ran.asked[0].prompts[0].question
+        );
+    }
+
+    /// A limit in credits counts the credentials spent, and asks when what is left is at or under
+    /// the share: 8 of 10 spent leaves 2, which is 20 percent. 7 spent does not.
+    /// Rejects: a question that counts tokens for a limit in credits, and the wrong figures.
+    #[test]
+    fn a_limit_in_credits_asks_before_it_when_what_is_left_is_under_the_share() {
+        let limit = SpendLimit::new(Some(Limit::credits(10)));
+        limit.set_ask_percent_left(Some(20));
+        let _seven = spend_credits(&limit, 7);
+        let under = run("ahead-credits-7", &limit, 0, vec![], None);
+        assert!(under.ended.is_ok(), "{:?}", under.ended.err());
+        assert!(under.asked.is_empty());
+        let _eighth = spend_credits(&limit, 1);
+        let ran = run("ahead-credits-8", &limit, 0, vec![stop()], None);
+        assert!(stopped(&ran.ended));
+        assert_eq!(ran.requests, 0);
+        let question = &ran.asked[0].prompts[0].question;
+        assert!(
+            question.contains("spent 8 of its limit of 10 credits, and 2 are left"),
+            "{question}"
+        );
+        assert!(question.contains("in credits"), "{question}");
+    }
+
+    /// Tokens spent, restored from a record, do not bring a limit in credits closer: credits are not
+    /// kept when a session is resumed, and are not tokens.
+    /// Rejects: a remaining count worked out from tokens for a limit in credits.
+    #[test]
+    fn tokens_spent_do_not_bring_a_limit_in_credits_to_its_question() {
+        let limit = SpendLimit::new(Some(Limit::credits(10)));
+        limit.set_ask_percent_left(Some(50));
+        let ran = run("ahead-credits-tokens", &limit, 1_000_000, vec![], None);
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert!(ran.asked.is_empty());
+        assert!(!limit.asked_ahead());
+    }
+
+    /// A task that carries no limit, as a delegate's does, is never asked, whatever share another
+    /// handle holds.
+    /// Rejects: a share held somewhere a delegate's task would find it.
+    #[test]
+    fn a_task_with_no_limit_is_not_asked_before_one_either() {
+        let session = limit_with_a_share(600, 20);
+        let ran = run("ahead-delegate", &SpendLimit::default(), 550, vec![], None);
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert!(ran.asked.is_empty());
+        assert!(!session.asked_ahead());
+    }
+
+    /// A request made outside the turn (a question beside the work, and a check of a stopping
+    /// condition) is made by functions that are given no limit, so it counts no credential towards
+    /// the one a session holds. 7 of 10 credits are spent and the share is 20 percent, so a count
+    /// of one more credential from either request would bring the question before the limit, and
+    /// the turn after them is not asked it.
+    ///
+    /// The faults it rejects: a request outside the turn that is counted against the session's
+    /// limit in credits, and a question put to the person on account of one. The test cannot spend
+    /// a premium key itself, since the key goes only to a host that is Brave's; what it pins is that
+    /// nothing outside the turn reaches the session's count, and that the count stays at 7.
+    #[test]
+    fn requests_outside_the_turn_do_not_count_towards_the_question_before_the_limit() {
+        let limit = SpendLimit::new(Some(Limit::credits(10)));
+        limit.set_ask_percent_left(Some(20));
+        let _seven = spend_credits(&limit, 7);
+
+        let (endpoint, _received) = serve_sequence(vec![
+            reply_with("because the grammar nests"),
+            reply_with("MET\nthe listing shows a.txt"),
+        ]);
+        let config = premium_config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let conversation = an_exchange_to_ask_beside();
+        let mut sink = RecordingSink::new();
+        turn::aside(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            bravebot_agent::aside::Question::about(
+                &conversation,
+                "why is it recursive?",
+                Vec::new(),
+            ),
+            None,
+            &mut sink,
+            bravebot_core::trust::TrustStore::new("/work"),
+            |_| {},
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .unwrap();
+        turn::goal(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            bravebot_agent::goal::Check::of(
+                &conversation,
+                "a.txt exists",
+                bravebot_agent::Work::default(),
+            ),
+            None,
+            &mut sink,
+            bravebot_core::trust::TrustStore::new("/work"),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(limit.credits(), 7, "a request outside the turn was counted");
+
+        let ran = run("ahead-outside", &limit, 0, vec![], None);
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert!(ran.asked.is_empty(), "{:?}", ran.asked);
+        assert!(!limit.asked_ahead());
     }
 }
 
