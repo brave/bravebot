@@ -1687,6 +1687,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
         attempt: Some(attempt.clone()),
         addressed: None,
         compared_the_model_itself: false,
+        limit_reached: None,
         model,
         // The backend both planning calls were sent to, as the client that sent them reported it.
         backend: accounting.answered_by,

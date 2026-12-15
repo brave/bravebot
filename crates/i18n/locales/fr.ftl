@@ -194,7 +194,7 @@ cli-option-approve-input-lines = Laisser le programme qui envoie les lignes appr
 cli-option-output-schema = Exiger que la réponse respecte le schéma JSON de ce fichier ; avec --json, la valeur est dans « structured »
 cli-option-goal = Travailler vers cette condition : après chaque tour, un juge dit si elle est remplie, et le travail est renvoyé jusqu'à ce qu'elle le soit ; termine avec le statut 7 si elle ne l'est jamais
 cli-option-max-rounds = Arrêter l'exécution quand l'agent demande plus de cycles d'appels d'outils que ce nombre, avec le statut 8
-cli-option-max-tokens = Arrêter l'exécution avant une requête une fois ce nombre de jetons dépensé, avec le statut 8
+cli-option-max-tokens = Arrêter l'exécution avant une requête une fois ce nombre de jetons dépensé, avec le statut 8 ; une exécution dont la requête suivante dépasserait ce nombre répond à sa dernière requête sans outils, aussi avec le statut 8
 cli-option-max-seconds = Arrêter l'exécution avant une requête une fois ce nombre de secondes écoulé, avec le statut 8 ; avec 30 secondes ou moins restantes, aucun délégué n'est démarré
 cli-option-incognito = Ne rien écrire dans ~/.bravebot : ni historique, ni session, ni préférence
 cli-option-safe =
@@ -992,6 +992,10 @@ spend-limit-stopped = arrêté à la limite de la session : { $spent } { $unit }
 run-limit-rounds = arrêt à la limite de cycles d'appels d'outils ({ $most }) : le planificateur en a demandé un autre, qui n'a pas été exécuté
 run-limit-tokens = arrêt à la limite de jetons ({ $most }) : { $spent } ont été dépensés et la requête suivante n'a pas été envoyée
 run-limit-seconds = arrêt à la limite de secondes ({ $most }) : { $spent } s'étaient écoulées et la requête suivante n'a pas été envoyée
+# Ce que dit une exécution qui a répondu à une limite que son auteur lui a donnée : la requête suivante devait l'atteindre, la dernière a donc été envoyée sans outils.
+run-limit-wrapped-up-tokens = limite de jetons ({ $most }) atteinte avec { $spent } dépensés : l'exécution a dû répondre sans outils, et voici cette réponse
+# Dit parmi les lignes d'un cycle quand la requête suivante doit atteindre la limite de jetons que son auteur a donnée à l'exécution.
+run-limit-wrap-up-narration = { $spent } des { $most } jetons que cette exécution peut dépenser sont dépensés, il lui reste donc une requête, sans outils, pour répondre avec ce qu'elle a
 repeated-call-refused = { $tool } n'a pas été exécuté : le même appel { $count } fois de suite
 ceiling-stop-answer-now = le modèle a atteint sa limite de sortie de { $tokens } jetons ; il lui est demandé une réponse plus courte
 ceiling-stop-ends-in-call = le modèle a de nouveau atteint sa limite de sortie de { $tokens } jetons en écrivant un appel à { $tool }, qui n'a donc pas été fait, et cette réponse s'arrête là où elle s'est arrêtée ; relevez BRAVEBOT_OUTPUT_BUDGET ou demandez moins en un seul tour

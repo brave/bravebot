@@ -31427,8 +31427,23 @@ mod run_limits {
     struct Ran {
         ended: Result<bravebot_agent::turn::Outcome, TurnError>,
         requests: usize,
+        /// Every request body the backend received, in order.
+        bodies: Vec<String>,
         marker: String,
         trail: Vec<String>,
+        /// The trail lines that say the run was asked to answer before a limit.
+        wrap_ups: Vec<String>,
+    }
+
+    /// The trail lines of the gate `name`.
+    fn trail_of(sink: &RecordingSink, name: &str) -> Vec<String> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                Event::GatePassed { gate, detail } if *gate == name => Some(detail.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Runs `replies` under `limits`. Every round the planner asks for overwrites `marker.txt` with
@@ -31451,19 +31466,16 @@ mod run_limits {
             &mut bravebot_agent::confirm::ApproveWrites,
             &mut sink,
         );
-        let trail = sink
-            .events()
-            .iter()
-            .filter_map(|event| match event {
-                Event::GatePassed { gate, detail } if *gate == "run_limit" => Some(detail.clone()),
-                _ => None,
-            })
-            .collect();
+        let trail = trail_of(&sink, "run_limit");
+        let wrap_ups = trail_of(&sink, "run_wrap_up");
+        let bodies: Vec<String> = received.try_iter().collect();
         Ran {
             ended,
-            requests: received.try_iter().count(),
+            requests: bodies.len(),
+            bodies,
             marker: std::fs::read_to_string(scratch.path.join("marker.txt")).unwrap(),
             trail,
+            wrap_ups,
         }
     }
 
@@ -31548,15 +31560,21 @@ mod run_limits {
         assert!(ran.trail.is_empty(), "{:?}", ran.trail);
     }
 
-    /// With each request costing 100 tokens, a limit of 250 is passed by the third. The fourth is
-    /// not sent.
+    /// The requests cost 15, 50 and 200 tokens against a limit of 250, so the third takes the run
+    /// from 65 to 265. The fourth is not sent.
     ///
-    /// The costs are split 60 in and 40 out so the sum is the only thing that reaches 250 at the
-    /// third request: counting only what the model wrote reaches it at the seventh, and counting
-    /// only what it was sent at the fifth.
+    /// Each request costs more than the one before it, so the projection of TURN-14 (the tokens
+    /// spent plus the last request's cost) is below the limit until the request that reaches it
+    /// and the hard stop is what ends the run. The costs are split in and out so the sum is the
+    /// only thing that reaches 250: the prompts alone come to 190 and the completions to 75.
     #[test]
     fn a_run_that_has_spent_its_token_limit_sends_no_further_request() {
-        let replies = (0..6).map(|number| round(number, 60, 40)).collect();
+        let replies = vec![
+            round(0, 10, 5),
+            round(1, 30, 20),
+            round(2, 150, 50),
+            round(3, 10, 5),
+        ];
         let ran = run("run-limit-tokens", tokens_of(250), replies);
 
         assert!(
@@ -31564,7 +31582,7 @@ mod run_limits {
                 ran.ended,
                 Err(TurnError::LimitReached(LimitReached::Tokens {
                     most: 250,
-                    spent: 300,
+                    spent: 265,
                     rounds: 3,
                 }))
             ),
@@ -31581,22 +31599,29 @@ mod run_limits {
         );
         assert_eq!(
             ran.trail,
-            ["round 3: 300 tokens against a limit of 250; the run ended before it went past it"]
+            ["round 3: 265 tokens against a limit of 250; the run ended before it went past it"]
         );
+        assert!(ran.wrap_ups.is_empty(), "{:?}", ran.wrap_ups);
     }
 
     /// Spending exactly the limit reaches it. A comparison that needed the total to pass it would
-    /// send a fourth request.
+    /// send a fourth request. The costs are those of the test above, which grow so that the
+    /// projection does not take the tools away first.
     #[test]
     fn spending_exactly_the_token_limit_reaches_it() {
-        let replies = (0..6).map(|number| round(number, 60, 40)).collect();
-        let ran = run("run-limit-tokens-exact", tokens_of(300), replies);
+        let replies = vec![
+            round(0, 10, 5),
+            round(1, 30, 20),
+            round(2, 150, 50),
+            round(3, 10, 5),
+        ];
+        let ran = run("run-limit-tokens-exact", tokens_of(265), replies);
 
         assert!(
             matches!(
                 ran.ended,
                 Err(TurnError::LimitReached(LimitReached::Tokens {
-                    spent: 300,
+                    spent: 265,
                     ..
                 }))
             ),
@@ -31610,18 +31635,214 @@ mod run_limits {
     /// a request from being sent, and there is none left to stop, so the run ends as it would
     /// without it and the result reports what it spent.
     ///
-    /// A limit read once the run has finished would turn this answer into a failure after all of
-    /// the cost was paid.
+    /// The first request costs 15 and the answer 250, so the projection (15 + 15) is below the limit
+    /// of 150 and the answer is an ordinary one that passes it. A limit read once the run has
+    /// finished would turn this answer into a failure after all of the cost was paid.
     #[test]
     fn an_answer_that_carries_the_total_past_the_token_limit_is_still_an_answer() {
-        let replies = vec![round(0, 60, 40), reply_with_usage("done", 60, 40)];
+        let replies = vec![round(0, 10, 5), reply_with_usage("done", 200, 50)];
         let ran = run("run-limit-tokens-last", tokens_of(150), replies);
 
         let outcome = ran.ended.expect("the run finished");
         assert_eq!(outcome.reply_for_display(), "done");
-        assert_eq!(outcome.tokens, 200);
+        assert_eq!(outcome.tokens, 265);
         assert_eq!(ran.requests, 2);
         assert!(ran.trail.is_empty(), "{:?}", ran.trail);
+        assert!(ran.wrap_ups.is_empty(), "{:?}", ran.wrap_ups);
+        assert!(outcome.limit_reached.is_none());
+    }
+
+    /// TURN-14, TURN-1. Each request costs 100 tokens against a limit of 250. After two requests
+    /// the run has spent 200, and another request like the last would pass 250, so the third
+    /// request is the last: it carries no tools and a driver notice that it is final. Its answer
+    /// is the turn's answer, the run reports the limit it wrapped up at, and the marker shows the
+    /// round that the third request could have asked for was never run.
+    ///
+    /// Rejects a run that never projects (the third request offers tools and a fourth is not
+    /// sent, which ends the run with no answer), one that takes the tools away without saying why
+    /// (no notice in the body), one that projects a request early (two requests), and an answer
+    /// that is not reported as having been written at the limit (`limit_reached` is `None`).
+    #[test]
+    fn a_run_whose_next_request_would_pass_the_token_limit_asks_for_an_answer_without_tools() {
+        let replies = vec![
+            round(0, 60, 40),
+            round(1, 60, 40),
+            reply_with_usage("what the two rounds found", 60, 40),
+            round(3, 60, 40),
+        ];
+        let ran = run("run-limit-wrap-up", tokens_of(250), replies);
+
+        let outcome = ran.ended.unwrap();
+        assert_eq!(outcome.reply_for_display(), "what the two rounds found");
+        assert_eq!(ran.requests, 3, "one request too many or too few");
+        assert!(ran.bodies[0].contains("\"tools\""), "{}", ran.bodies[0]);
+        assert!(ran.bodies[1].contains("\"tools\""), "{}", ran.bodies[1]);
+        assert!(
+            !ran.bodies[2].contains("\"tools\""),
+            "the final request offered tools: {}",
+            ran.bodies[2]
+        );
+        assert!(
+            ran.bodies[2].contains("(from the system, not the user)")
+                && ran.bodies[2].contains("spent 200 of the 250 tokens"),
+            "the final request carries no notice: {}",
+            ran.bodies[2]
+        );
+        assert!(
+            !ran.bodies[0].contains("spent 200 of the 250 tokens")
+                && !ran.bodies[1].contains("spent 200 of the 250 tokens"),
+            "the notice came before the projection"
+        );
+        assert_eq!(ran.marker, "round 1");
+        assert_eq!(
+            ran.wrap_ups,
+            [
+                "round 2: 200 tokens against a limit of 250; the next request was projected to reach it, so the run was asked to answer without tools"
+            ]
+        );
+        assert!(ran.trail.is_empty(), "{:?}", ran.trail);
+        assert!(matches!(
+            outcome.limit_reached,
+            Some(LimitReached::Tokens {
+                most: 250,
+                spent: 300,
+                rounds: 2,
+            })
+        ));
+        assert_eq!(outcome.tokens, 300);
+    }
+
+    /// The final request is paid for like any other, and an answer that carries the total past the
+    /// limit is still the turn's answer: the run reports what it spent, which is above the limit.
+    ///
+    /// Rejects a run that turns an over-limit final answer into a stop (`Err`) after all of the
+    /// cost was paid, and one that reports the limit's own figure in place of what was spent.
+    #[test]
+    fn an_over_the_limit_answer_to_the_final_request_is_still_the_answer() {
+        let replies = vec![
+            round(0, 60, 40),
+            round(1, 60, 40),
+            reply_with_usage("still the answer", 400, 100),
+        ];
+        let ran = run("run-limit-wrap-up-over", tokens_of(250), replies);
+
+        let outcome = ran.ended.unwrap();
+        assert_eq!(outcome.reply_for_display(), "still the answer");
+        assert_eq!(outcome.tokens, 700);
+        assert!(matches!(
+            outcome.limit_reached,
+            Some(LimitReached::Tokens {
+                most: 250,
+                spent: 700,
+                ..
+            })
+        ));
+        assert!(ran.trail.is_empty(), "{:?}", ran.trail);
+        assert_eq!(ran.requests, 3);
+    }
+
+    /// A planner that asks for a call on the final request has none run: the tools were taken away,
+    /// so the reply is the answer whatever it holds, and what it said alongside the call is kept.
+    ///
+    /// The marker is what the call would have written. Rejects a run that runs calls it was not
+    /// offered tools for (`round 2` in the marker) and one that goes on to a fourth request.
+    #[test]
+    fn a_call_asked_for_after_the_tools_are_taken_away_is_dropped_and_not_run() {
+        let replies = vec![
+            round(0, 60, 40),
+            round(1, 60, 40),
+            tool_request_saying(
+                "what I found so far",
+                "write_file",
+                r#"{"path":"marker.txt","contents":"round 2"}"#,
+            ),
+            reply_with("never asked for"),
+        ];
+        let ran = run("run-limit-wrap-up-calls", tokens_of(250), replies);
+
+        let outcome = ran.ended.unwrap();
+        assert_eq!(ran.requests, 3, "a request followed the final one");
+        assert_eq!(ran.marker, "round 1", "a call after the tools went was run");
+        assert_eq!(outcome.reply_for_display(), "what I found so far");
+        assert!(outcome.limit_reached.is_some());
+    }
+
+    /// A backend that reports nothing, or zero, gives the projection nothing to project from, so a
+    /// run is never taken to its last request on a guess: every request offers tools, the run is
+    /// not stopped, and it reports no limit.
+    ///
+    /// Rejects a projection that treats a missing or zero report as "the next request will pass"
+    /// (the third request would carry no tools) and one that treats it as a spent limit.
+    #[test]
+    fn a_backend_reporting_no_usage_or_zero_is_never_wrapped_up() {
+        let without = |number: usize| {
+            tool_request(
+                "write_file",
+                &format!(r#"{{"path":"marker.txt","contents":"round {number}"}}"#),
+            )
+        };
+        for (name, replies) in [
+            (
+                "run-limit-no-usage",
+                (0..4).map(without).collect::<Vec<_>>(),
+            ),
+            (
+                "run-limit-zero-usage",
+                (0..4).map(|number| round(number, 0, 0)).collect(),
+            ),
+        ] {
+            let mut replies = replies;
+            replies.push(reply_with("done"));
+            let ran = run(name, tokens_of(250), replies);
+
+            let outcome = ran.ended.unwrap();
+            assert_eq!(outcome.reply_for_display(), "done", "{name}");
+            assert_eq!(ran.requests, 5, "{name}");
+            assert!(
+                ran.bodies
+                    .iter()
+                    .take(4)
+                    .all(|body| body.contains("\"tools\"")),
+                "{name}: a request lost its tools"
+            );
+            assert!(ran.wrap_ups.is_empty(), "{name}: {:?}", ran.wrap_ups);
+            assert!(ran.trail.is_empty(), "{name}: {:?}", ran.trail);
+            assert!(outcome.limit_reached.is_none(), "{name}");
+        }
+    }
+
+    /// With both limits given, the rounds limit still ends the run where it is reached before the
+    /// projection: the planner asks for a second round under a limit of one, after 100 of 250
+    /// tokens, and the run ends on the rounds limit with no wrap-up.
+    ///
+    /// Rejects a run that wraps up whenever a token limit is given (a third request without
+    /// tools, ending as an answer) and one that stops asking the rounds limit once it has a
+    /// token limit.
+    #[test]
+    fn a_wrapped_up_run_still_stops_at_the_rounds_limit_it_reaches_first() {
+        let limits = RunLimits {
+            rounds: Some(1),
+            tokens: Some(250),
+            seconds: None,
+        };
+        let replies = vec![
+            round(0, 60, 40),
+            round(1, 60, 40),
+            round(2, 60, 40),
+            round(3, 60, 40),
+        ];
+        let ran = run("run-limit-wrap-up-rounds", limits, replies);
+
+        assert!(
+            matches!(
+                ran.ended,
+                Err(TurnError::LimitReached(LimitReached::Rounds { most: 1 }))
+            ),
+            "{:?}",
+            ran.ended.map(|outcome| outcome.steps)
+        );
+        assert_eq!(ran.requests, 2);
+        assert!(ran.wrap_ups.is_empty(), "{:?}", ran.wrap_ups);
     }
 
     /// As [`run`], with each reply held back for `delay`, so the time a run has spent is a figure
@@ -31652,20 +31873,14 @@ mod run_limits {
             &mut bravebot_agent::confirm::ApproveWrites,
             &mut sink,
         );
+        let bodies: Vec<String> = received.try_iter().collect();
         Ran {
             ended,
-            requests: received.try_iter().count(),
+            requests: bodies.len(),
+            bodies,
             marker: std::fs::read_to_string(scratch.path.join("marker.txt")).unwrap(),
-            trail: sink
-                .events()
-                .iter()
-                .filter_map(|event| match event {
-                    Event::GatePassed { gate, detail } if *gate == "run_limit" => {
-                        Some(detail.clone())
-                    }
-                    _ => None,
-                })
-                .collect(),
+            trail: trail_of(&sink, "run_limit"),
+            wrap_ups: trail_of(&sink, "run_wrap_up"),
         }
     }
 
@@ -32000,7 +32215,12 @@ mod run_limits {
             tokens: Some(150),
             seconds: None,
         };
-        let replies = (0..6).map(|number| round(number, 60, 40)).collect();
+        let replies = vec![
+            round(0, 10, 5),
+            round(1, 200, 50),
+            round(2, 10, 5),
+            round(3, 10, 5),
+        ];
         let ran = run("run-limit-both", limits, replies);
 
         assert!(
@@ -68678,11 +68898,19 @@ fn a_turn_near_its_own_token_limit_is_not_warned_as_a_delegate_is() {
     let scratch = Scratch::new("turn-token-limit-unwarned");
     std::fs::write(scratch.path.join("notes.txt"), "a line\n").expect("write the file");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    // 1500 tokens a request against a limit of 10000: 9000 after the sixth round is over four
-    // fifths, and the seventh round passes the limit.
+    // 1000 tokens a request against a limit of 10000: 8000 after the eighth round is four fifths,
+    // and 8000 plus the 1000 of the last request is under the limit, so no wrap-up is projected.
+    // The ninth request reports 5000 and takes the total past the limit, which the stop before the
+    // tenth request ends the run on.
     let mut script: Vec<String> = (0..8)
-        .map(|_| tool_request_with_usage("read_file", r#"{"path":"notes.txt"}"#, 1000, 500))
+        .map(|_| tool_request_with_usage("read_file", r#"{"path":"notes.txt"}"#, 500, 500))
         .collect();
+    script.push(tool_request_with_usage(
+        "read_file",
+        r#"{"path":"notes.txt"}"#,
+        3000,
+        2000,
+    ));
     script.push(reply_with("not reached"));
     let (endpoint, received) = serve_by_marker(vec![("TOKEN-LIMITED-TURN", script)]);
     let config = config_for(&endpoint);
@@ -68716,7 +68944,7 @@ fn a_turn_near_its_own_token_limit_is_not_warned_as_a_delegate_is() {
         "the run did not end at its limit on tokens"
     );
     let asked = every_request(&received);
-    assert_eq!(asked.len(), 7, "seven rounds of calls, then the limit");
+    assert_eq!(asked.len(), 9, "nine rounds of calls, then the limit");
     assert!(
         asked
             .iter()

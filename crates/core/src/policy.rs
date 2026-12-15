@@ -5602,6 +5602,26 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that the run took the tools from its last request because a token limit its person
+    /// gave it was projected to be reached (TURN-14).
+    ///
+    /// Counts and a fixed word for what they count, so the line carries no content (TRACE-2).
+    pub fn record_run_wrap_up(
+        &mut self,
+        round: usize,
+        counts: &'static str,
+        made: u64,
+        limit: u64,
+    ) {
+        self.allow(
+            "run_wrap_up",
+            format!(
+                "round {round}: {made} {counts} against a limit of {limit}; the next request was \
+                 projected to reach it, so the run was asked to answer without tools"
+            ),
+        );
+    }
+
     /// Record a call held for being the same as the ones before it (TURN-9). It was not run.
     ///
     /// The round and the count only. The call's name and arguments are the planner's own and stay

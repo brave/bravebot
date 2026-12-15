@@ -940,6 +940,21 @@ and again after it, since the summary spends tokens of its own and the planner r
 is the one held back. An answer that carries the total past the limit is the turn's answer, since no
 request is left to stop.
 
+**Wrap-up.** When the limit is not yet reached, the driver projects the next request: the tokens spent
+plus what the planner's latest request came to, both as the backends reported them, since the next
+request sends the conversation again with the reply and the results added. If that reaches the
+limit, the request about to be sent is the run's last. It carries no tools ([TURN-1](#TURN-1)
+takes them) and a driver notice, in the driver's own words and with the two counts, that the
+budget is final and the planner is to answer with what it has. The planner's reply is the turn's
+answer whatever it holds, a call it asks for anyway is dropped and not run, and the request is
+counted like any other, so its answer may carry the total past the limit. The turn then reports the
+limit it wrapped up at (`limit_reached`), which a caller reads to tell this answer from a finished
+run ([CLI-38](cli.md#CLI-38)). No projection is made before a request has reported usage, where a
+backend reports none or zero, where the limit is already reached (the stop above decides), or
+where the tools are already gone. A limit in rounds is read where it was: a planner that asks for a
+round past it ends the run on the rounds limit, whether or not a wrap-up is near. The limit in seconds is not
+projected. The trail gets a `run_wrap_up` line of counts and no content.
+
 **Seconds.** The driver takes an instant when the turn begins. Before a request is sent, the time
 since that instant is compared with the limit, at the two places the limit in tokens is compared.
 At or over the limit the request is not sent. The same instant and figure are what delegation reads:
@@ -947,11 +962,13 @@ a run with this limit starts no delegate while it has no more than the integrati
 seconds left ([DELEGATE-29](delegation.md#DELEGATE-29)). A run with no limit in seconds has no
 instant to compare, so it is not stopped by time and its delegates are not refused for it.
 
-**It ends the turn where [TURN-1](#TURN-1) takes the tools.** The bound of TURN-1 has the planner
-answer with what it has, so the run ends on an answer. A person who set a limit has a script that
-needs to tell a run that was cut short from one that finished, and an answer written to a limit
-looks like the second. Both may be in force. `--max-rounds` is below that bound, so the limit is
-the one reached.
+**It ends the turn where [TURN-1](#TURN-1) takes the tools, except for the wrap-up.** The bound of
+TURN-1 has the planner answer with what it has, so the run ends on an answer. A person who set a
+limit has a script that needs to tell a run that was cut short from one that finished, and an answer
+written to a limit looks like the second, so a run that reached a limit stops. The wrap-up above is
+the one place a limit ends in an answer, and the turn reports the limit it was written at, so the
+script still has something to read. Both may be in force. `--max-rounds` is below that bound, so
+the limit is the one reached.
 
 **Nobody is asked.** The question of [TURN-8](#TURN-8) is not put. A run given limits has nobody to
 put it to, and a higher limit is the same task run again.
@@ -972,12 +989,14 @@ collected, and a delegate still running when the run ends is collected first, as
 the limit counts and the limit, which carries no content ([TRACE-2](trace.md#TRACE-2)).
 
 **Known costs.** The check comes before a request, so a limit in tokens is passed by the request that
-reached it. A delegate still running when the run ends is waited for and not stopped, so what it
+reached it, and by the final request of a wrap-up, which is projected and not measured: it may cost
+more than the last request did and pass the limit, or less and leave tokens unspent. A delegate still running when the run ends is waited for and not stopped, so what it
 spends before it finishes is in the total and is not held to the limit. A backend that reports no
-usage never reaches a limit in tokens. The check in seconds is also made before a request, so the
+usage never reaches a limit in tokens and is never wrapped up. The check in seconds is also made before a request, so the
 run passes the limit by as long as the request in flight takes, and a command or a delegate that is
-running is not interrupted at it. A run that ends on a limit writes no session record, so
-`--resume` cannot carry it on, and the files it changed stay changed.
+running is not interrupted at it. A run that ends on a limit without an answer writes no session
+record, so `--resume` cannot carry it on, and the files it changed stay changed. A wrapped-up run
+writes one, as a run that finished does.
 
 `verified-by: bravebot_agent::turn::a_planner_that_asks_for_a_round_past_the_limit_ends_the_run_before_it_runs`
 `verified-by: bravebot_agent::turn::a_planner_that_answers_after_its_last_allowed_round_reaches_no_limit`
@@ -990,6 +1009,11 @@ running is not interrupted at it. A run that ends on a limit writes no session r
 `verified-by: bravebot_agent::turn::an_answer_that_carries_the_total_past_the_token_limit_is_still_an_answer`
 `verified-by: bravebot_agent::turn::the_limit_reached_first_is_the_one_that_ends_the_run`
 `verified-by: bravebot_agent::turn::a_task_with_no_limit_of_its_own_is_not_stopped_by_one`
+`verified-by: bravebot_agent::turn::a_run_whose_next_request_would_pass_the_token_limit_asks_for_an_answer_without_tools`
+`verified-by: bravebot_agent::turn::an_over_the_limit_answer_to_the_final_request_is_still_the_answer`
+`verified-by: bravebot_agent::turn::a_call_asked_for_after_the_tools_are_taken_away_is_dropped_and_not_run`
+`verified-by: bravebot_agent::turn::a_backend_reporting_no_usage_or_zero_is_never_wrapped_up`
+`verified-by: bravebot_agent::turn::a_wrapped_up_run_still_stops_at_the_rounds_limit_it_reaches_first`
 `verified-by: bravebot_agent::turn::a_limit_is_a_stop_and_says_which_limit_it_was`
 `verified-by: bravebot_cli::running::the_trail_of_a_run_stopped_at_its_limit_says_which_limit_it_was`
 

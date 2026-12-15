@@ -192,7 +192,8 @@ or lower `BRAVEBOT_CONTEXT_BUDGET`, if the window your model advertises is large
 is told it has no tools left, so it answers with what it has. Ask again with a narrower task. An
 interactive turn carries no such limit, so this is a one-shot or manifest run, where the default is
 200 rounds. A one-shot run given `--max-rounds`, `--max-tokens` or `--max-seconds` does not answer when it reaches
-one: it stops and exits with status 8.
+one: it stops and exits with status 8. The exception is `--max-tokens`: a run expected to pass it
+sends its last request without tools, writes that answer and exits with status 8.
 
 ## Sessions
 

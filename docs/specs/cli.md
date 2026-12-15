@@ -231,7 +231,7 @@ exiting successfully with an explanation on stdout, and each of them has a statu
 | 5 | `BB1005` | never reached the backend |
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` (CLI-28) asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` (CLI-35) gave, and it did not hold |
-| 8 | `BB1008` | reached a limit `--max-rounds`, `--max-tokens` or `--max-seconds` (CLI-38) gave it, and stopped before going past it |
+| 8 | `BB1008` | reached a limit `--max-rounds`, `--max-tokens` or `--max-seconds` (CLI-38) gave it, and stopped before going past it, or answered at `--max-tokens` with its last request (CLI-38) |
 
 A status is never renumbered and never given a second meaning. A failure kind nothing here names
 is 1, and one worth telling apart takes the next number.
@@ -728,7 +728,9 @@ A failed run retains measured cumulative token usage from completed work. The la
 replaces earlier reports; a successful outcome is charged once. A goal run (CLI-35) adds the rounds
 before the latest, and the judge's checks, to the latest round's figure. Required numeric token fields
 remain zero when no measurement exists. Failure reports do not invent a model, reply or round
-count, except that a run stopped at a limit (CLI-38) reports the rounds it made, which it counted.
+count, except that a run stopped at a limit (CLI-38) reports the rounds it made, which it counted. A
+run that answered at a limit (CLI-38) has `reason` `limit` and a status of 8 with its `reply`, `model`,
+`session`, `steps`, tokens and calls filled in as for a finished run.
 
 The object takes the reply's place on stdout and nothing else goes there. Progress, the message and
 the trail stay on stderr, exactly as they are without the flag.
@@ -3000,10 +3002,22 @@ the result object (CLI-12) has `reason` `limit` and says what the run had done: 
 in `steps`, the tokens it spent and the calls it made, with `reply` and `model` empty. `--trace`
 puts a line in the trail that says which limit it was.
 
+A run given `--max-tokens` that is projected to pass it is the one exception to "no answer"
+([TURN-14](turns.md#TURN-14)): its last request carries no tools, and the answer is written. It
+ends on status 8 all the same, with `reason` `limit`, so a script that reads any answer as a
+finished run reads the status and finds the limit. The message on stderr says the run answered at the
+limit, the answer goes where a run's answer goes (stdout, or `reply` in the result object, with
+`model`, `session` and the rounds, tokens and calls filled in as for a finished run), and the
+session record is written as for a finished run, so `--resume` and `--continue` carry on from it
+([CLI-25](#CLI-25)). `skill eval` reports such a run as stopped, with no score
+([SKILLEVAL-5](skill-evals.md#SKILLEVAL-5)).
+
 A run that finishes within every limit it was given ends as it would without them. A planner that answers after
 its last allowed round has not reached the limit, and an answer that carries the total past
 `--max-tokens` or the time past `--max-seconds` is still the answer, since the limit stops a request
-from being sent and none is left. Status 8 is given only to a run that was cut short.
+from being sent and none is left. Where such an answer follows a projection it is the wrapped-up
+answer above and ends on status 8. Status 8 is given to a run that was cut short, and to a run
+that answered at a limit; a run that finished first ends on 0.
 
 `--max-seconds` also bounds delegation. A run given it starts no delegate while 30 seconds or less
 of it is left ([DELEGATE-29](delegation.md#DELEGATE-29)), so the planner has that time to integrate
@@ -3022,7 +3036,9 @@ person when it is reached ([TURN-8](turns.md#TURN-8)), and not in a one-shot run
 a constant of 200 rounds, and the run that reaches it answers with what it has and exits 0
 ([TURN-1](turns.md#TURN-1)), which suits a person reading it. A script needs to tell a run that was
 cut short from one that finished, so the limit stops the run and the status says so. Status 1 would
-read as something that went wrong, and status 0 as success.
+read as something that went wrong, and status 0 as success. A run that was asked to answer at the
+limit has an answer, and is still not a finished one: the answer may say that work is left, so it
+keeps status 8 for the script to read, and a person who reads the answer gets it.
 
 Refused rather than read as no limit, for the reason CLI-11 gives about two audiences: a script that
 computed a bad value asked for a cap, and a run with none costs what the cap was for. Zero is
@@ -3044,9 +3060,10 @@ run refuses them: the script would believe it had capped the run.
 ([TURN-8](turns.md#TURN-8)), so it bounds what the run sends next and not what it has spent. It is
 counted from the usage the backend reports, so a backend that reports none never stops a run at it.
 A limit in seconds is passed by as long as the request in flight takes, and a command or delegate
-that is running is not interrupted at it. A delegate still running when the run ends is waited for, and what it spends is in the result. No
-limit in money is offered, because the tree holds no price table. A run that ends on a limit writes
-no session record, so `--resume` cannot carry it on. No limit applies across the rounds of a
+that is running is not interrupted at it. The final request of a wrap-up is projected from the last
+request and not measured, so it can pass the limit. A delegate still running when the run ends is waited for, and what it spends is in the result. No
+limit in money is offered, because the tree holds no price table. A run that ends on a limit without
+an answer writes no session record, so `--resume` cannot carry it on. No limit applies across the rounds of a
 `--goal` run. The flags are refused with it, and the rounds of CLI-35 are what bound its spend.
 
 `verified-by: bravebot_cli::running::a_run_asking_for_a_round_past_max_rounds_ends_on_status_eight`
@@ -3056,6 +3073,10 @@ no session record, so `--resume` cannot carry it on. No limit applies across the
 `verified-by: bravebot_cli::running::a_run_that_has_used_max_seconds_sends_no_further_request_and_ends_on_status_eight`
 `verified-by: bravebot_cli::running::a_run_that_finishes_within_max_seconds_ends_as_it_would_without_it`
 `verified-by: bravebot_cli::running::an_answer_that_passes_max_tokens_is_still_written`
+`verified-by: bravebot_cli::running::a_run_projected_past_max_tokens_answers_without_tools_on_status_eight`
+`verified-by: bravebot_cli::running::a_wrapped_up_run_writes_its_answer_to_stdout_and_the_limit_to_stderr`
+`verified-by: bravebot_cli::running::a_wrapped_up_run_writes_a_session_record_that_a_continuation_carries_on`
+`verified-by: bravebot_cli::running::a_gateway_reporting_no_usage_is_not_wrapped_up_by_max_tokens`
 `verified-by: bravebot_cli::running::a_limit_that_names_no_count_is_refused_before_anything_is_sent`
 `verified-by: bravebot_cli::running::a_manifest_run_refuses_a_limit_and_sends_nothing`
 `verified-by: bravebot_cli::running::a_goal_run_refuses_a_limit_and_sends_nothing`

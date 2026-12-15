@@ -29465,44 +29465,204 @@ fn a_run_that_finishes_within_max_rounds_ends_as_it_would_without_it() {
 /// CLI-38, TURN-14: `--max-tokens` ends the run before the request that would follow the one that
 /// reached it, and the result object says what was spent.
 ///
-/// Each reply reports 60 tokens in and 40 out. A limit of 250 is reached by the third request,
-/// which brings the total to 300, so a fourth request is not sent. Only the sum reaches 250 there:
-/// the output alone is 120 and the prompt alone 180, and a run counting either would have sent
-/// two more.
+/// Each reply reports 60 tokens in and 40 out. A limit of 90 is reached by the first request on its
+/// own, so there is no earlier request to project from and a second is not sent. Only the sum
+/// reaches 90: the output alone is 40 and the prompt alone 60.
 #[test]
 fn a_run_that_has_spent_max_tokens_sends_no_further_request_and_ends_on_status_eight() {
     let gateway = a_gateway_that_lists_until_reporting(10, Some((60, 40)));
-    let (output, result) =
-        limited_run("cli-running-max-tokens", &gateway, &["--max-tokens", "250"]);
+    let (output, result) = limited_run("cli-running-max-tokens", &gateway, &["--max-tokens", "90"]);
 
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(8), "{stdout} {stderr}");
     assert!(stderr.contains("BB1008: "), "{stderr}");
-    assert!(stderr.contains("limit on tokens (250)"), "{stderr}");
+    assert!(stderr.contains("limit on tokens (90)"), "{stderr}");
     assert_eq!(result["status"], 8, "{stdout}");
     assert_eq!(result["reason"], "limit");
-    assert_eq!(result["steps"], 3);
-    assert_eq!(result["tokens"]["total"], 300);
-    assert_eq!(result["tokens"]["output"], 120);
-    assert_eq!(gateway.asked.try_iter().count(), 3);
+    assert_eq!(result["reply"], "");
+    assert_eq!(result["steps"], 1);
+    assert_eq!(result["tokens"]["total"], 100);
+    assert_eq!(result["tokens"]["output"], 40);
+    assert_eq!(gateway.asked.try_iter().count(), 1);
 }
 
 /// CLI-38: an answer that carries the total past `--max-tokens` is the run's answer. The limit
 /// stops a request being sent; with none left to send, the run ends as it would without it and the
 /// result object reports what it spent.
+///
+/// The model answers the first request, which costs 100 tokens against a limit of 50. Nothing had
+/// been spent before it, so there was no projection to make, and a limit read after the run
+/// would turn this answer into status 8.
 #[test]
 fn an_answer_that_passes_max_tokens_is_still_written() {
-    let gateway = a_gateway_that_lists_until_reporting(1, Some((60, 40)));
+    let gateway = a_gateway_that_lists_until_reporting(0, Some((60, 40)));
     let (output, result) = limited_run(
         "cli-running-max-tokens-last",
         &gateway,
-        &["--max-tokens", "150"],
+        &["--max-tokens", "50"],
     );
 
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(0), "{stdout} {stderr}");
     assert_eq!(result["reply"], "done");
-    assert_eq!(result["tokens"]["total"], 200);
+    assert_eq!(result["tokens"]["total"], 100);
+}
+
+/// A gateway whose model asks for a listing for ever while it is offered tools and answers `done`
+/// the moment a request carries none, with every reply reporting `usage`.
+///
+/// What the model does is decided by whether the request offers tools, which is the whole of what
+/// the driver changes at the end of a wrapped-up run.
+fn a_gateway_that_answers_only_without_tools(usage: (u64, u64)) -> Gateway {
+    a_gateway(r#"["tools"]"#, move |body| {
+        let given = body.matches(r#""role":"tool""#).count();
+        let directory = if given.is_multiple_of(2) { "." } else { "./" };
+        let mut frame = if body.contains(r#""tools""#) {
+            serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","tool_calls":[{
+                    "index":0,"id":"call-1","type":"function","function":{
+                        "name":"list_files",
+                        "arguments":serde_json::json!({"directory": directory}).to_string()}}]},
+                "finish_reason":"tool_calls"}]})
+        } else {
+            serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","content":"what the rounds found"},
+                "finish_reason":"stop"}]})
+        };
+        frame["usage"] =
+            serde_json::json!({"prompt_tokens": usage.0, "completion_tokens": usage.1});
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+}
+
+/// CLI-38, TURN-14: a run whose next request is projected to pass `--max-tokens` sends one last
+/// request with no tools and writes its answer, on the status of the limit it reached.
+///
+/// Each reply costs 100 tokens against a limit of 250. After two requests (200 spent) another like
+/// them would pass the limit, so the third carries no tools, and the model answers. The status is 8
+/// with `reason` `limit`, so a script that treats any answer as a finished run reads the status,
+/// and the message on stderr and in the result object says the run answered at the limit.
+/// Rejects a run that stops at 200 with no answer (empty `reply`), one that offers tools on the
+/// last request (the model asks for a listing and the reply is empty) and one that ends on status 0.
+#[test]
+fn a_run_projected_past_max_tokens_answers_without_tools_on_status_eight() {
+    let gateway = a_gateway_that_answers_only_without_tools((60, 40));
+    let (output, result) = limited_run(
+        "cli-running-max-tokens-wrap-up",
+        &gateway,
+        &["--max-tokens", "250"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(8), "{stdout} {stderr}");
+    assert!(stderr.contains("BB1008: "), "{stderr}");
+    assert!(
+        stderr.contains("reached the limit on tokens (250) with 300 spent"),
+        "{stderr}"
+    );
+    assert_eq!(result["ok"], false, "{stdout}");
+    assert_eq!(result["status"], 8, "{stdout}");
+    assert_eq!(result["reason"], "limit");
+    assert_eq!(result["reply"], "what the rounds found", "{stdout}");
+    assert_eq!(result["steps"], 2);
+    assert_eq!(result["tokens"]["total"], 300);
+    assert!(
+        result["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("limit on tokens (250)")),
+        "{stdout}"
+    );
+    let bodies: Vec<String> = gateway.asked.try_iter().collect();
+    assert_eq!(bodies.len(), 3, "{stdout}");
+    assert!(
+        bodies[..2].iter().all(|body| body.contains(r#""tools""#)),
+        "a request before the projection lost its tools"
+    );
+    assert!(
+        !bodies[2].contains(r#""tools""#),
+        "the last request offered tools"
+    );
+}
+
+/// CLI-38, CLI-5: without `--json` a run that wrapped up writes its answer to stdout, as an
+/// answer, and says the limit it reached on stderr with the identifier of status 8.
+/// Rejects a run that keeps the answer off stdout as a failure does.
+#[test]
+fn a_wrapped_up_run_writes_its_answer_to_stdout_and_the_limit_to_stderr() {
+    let gateway = a_gateway_that_answers_only_without_tools((60, 40));
+    let scratch =
+        Scratch::new("cli-running-max-tokens-wrap-up-prose").with_settings(&settings_for(&gateway));
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["--max-tokens", "250", "-p", "keep looking"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(8), "{stderr}");
+    assert_eq!(stdout.trim(), "what the rounds found");
+    assert!(
+        stderr.contains("BB1008: reached the limit on tokens (250)"),
+        "{stderr}"
+    );
+}
+
+/// CLI-38, CLI-25: a run that wrapped up at `--max-tokens` writes a session record like a finished
+/// run, names it in the result object, and `--continue` carries on from it with the answer in the
+/// conversation. Without a record the answer paid for at the limit could not be built on.
+/// Rejects a run that ends on status 8 and writes none (null session, no file).
+#[test]
+fn a_wrapped_up_run_writes_a_session_record_that_a_continuation_carries_on() {
+    let gateway = a_gateway_that_answers_only_without_tools((60, 40));
+    let scratch = Scratch::new("cli-running-max-tokens-wrap-up-record")
+        .with_settings(&settings_for(&gateway));
+
+    let (output, stdout, stderr) =
+        a_recorded_run(&scratch, &["--max-tokens", "250", "-p", "FIRST-QUESTION"]);
+
+    assert_eq!(output.status.code(), Some(8), "{stdout} {stderr}");
+    let id = session_of(&stdout).unwrap();
+    assert_eq!(the_record_files(&scratch).len(), 1);
+    assert!(the_record_file(&scratch, &id).exists());
+    let _ = requests(&gateway);
+
+    let (output, stdout, stderr) =
+        a_recorded_run(&scratch, &["-p", "SECOND-QUESTION", "--continue"]);
+
+    assert_eq!(session_of(&stdout), Some(id), "{stdout} {stderr}");
+    let sent = requests(&gateway);
+    let first = sent.first().unwrap();
+    assert!(
+        first.contains("FIRST-QUESTION")
+            && first.contains("what the rounds found")
+            && first.contains("SECOND-QUESTION"),
+        "the continuation lost the wrapped-up turn: {first}"
+    );
+    let _ = output;
+}
+
+/// CLI-38: a gateway that reports no usage is never wrapped up, so the run is not told its budget
+/// is final and ends as it would without the flag.
+/// Rejects a projection made from a figure of zero (the run would answer on status 8).
+#[test]
+fn a_gateway_reporting_no_usage_is_not_wrapped_up_by_max_tokens() {
+    let gateway = a_gateway_that_lists_until(4);
+    let (output, result) = limited_run(
+        "cli-running-max-tokens-no-usage",
+        &gateway,
+        &["--max-tokens", "250"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout} {stderr}");
+    assert_eq!(result["reply"], "done");
+    assert_eq!(gateway.asked.try_iter().count(), 5);
 }
 
 /// CLI-38, CLI-30: `--trace` shows the line that says which limit ended the run, the round it was

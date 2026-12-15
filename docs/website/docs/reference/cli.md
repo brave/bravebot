@@ -111,7 +111,7 @@ Anything that is not a recognised flag or subcommand is treated as the task prom
 | `--output-schema <path>` | hold the reply to the JSON Schema in this file, or end on status 6 ([below](#--output-schema-path)) |
 | `--goal <condition>` | keep working until a judge says the condition holds, or end on status 7 ([below](#--goal-condition)) |
 | `--max-rounds <n>` | stop the run when the agent asks for a round of tool calls past this many, and end on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
-| `--max-tokens <n>` | stop the run before a request once it has spent this many tokens, and end on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
+| `--max-tokens <n>` | stop the run before a request once it has spent this many tokens, and end on status 8; a run expected to pass it answers on its last request without tools and also ends on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
 | `--max-seconds <n>` | stop the run before a request once it has run this many seconds, and end on status 8; no delegate is started with 30 seconds or fewer left ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
 | `--run-network <open\|closed>` | `closed` takes the network from a program the agent runs unless it needs to fetch or reach a remote ([`run.network`](../security/sandbox.md#runnetwork)) |
 | `--sandbox <mode>` | how far the programs the agent runs may reach: `strict`, `read-only` (which also stops the agent's file tools writing), `workspace-write` or `off`. Without it the mode is `workspace-write` ([`sandbox.mode`](../security/security.md)). Where a machine-level file pins `sandbox.mode`, a mode that reads more of the machine, writes more or both is refused, and the refusal says which and names the pinned mode to run with |
@@ -161,7 +161,7 @@ whether they are under `~/.bravebot` or in the project, and says once what it sk
 skills and delegate kinds, `--append-system-prompt` and `--settings` are unaffected, and so are
 sign-in, the model, permission rules and trust. `--bg` refuses it.
 
-### `--locked`
+## `--locked`
 
 For a run on a shared machine, or one whose checkout you do not trust. It does what `--safe` does,
 and reads settings from only your own file under `~/.bravebot`, the managed file and the one
@@ -170,7 +170,7 @@ It refuses `--dangerously-skip-permissions` and `--dangerously-bypass-approvals-
 either. A permission question nobody can answer is declined, as it is in any unattended run. `--bg`
 refuses it.
 
-### `--tools <a,b,c>` and `--no-shell`
+## `--tools <a,b,c>` and `--no-shell`
 
 ```sh
 bravebot -p "summarise this repository" --tools read_file,list_files,search
@@ -188,7 +188,7 @@ unknown name even with `--dangerously-skip-permissions`. `--tools` offers no MCP
 question, including the ones that decide trust, and it gives the file tools the reach of your account
 outside the workspace. See [modes](../security/permission-modes.md) for what it costs.
 
-### `--accept-edits`
+## `--accept-edits`
 
 Opens a one-shot run in the accepting-edits mode, so a script that only needs to change files does
 not have to take the larger grant. Writes go through unasked. A command, a fetch, vouching for a
@@ -204,7 +204,7 @@ bravebot --accept-edits -p "apply the lint fixes"
 It is refused together with `--dangerously-skip-permissions`, and refused where the line starts no
 one-shot run: a session has the mode key.
 
-### `--auto`
+## `--auto`
 
 Opens a one-shot run, or an interactive session, in the
 [auto mode](../security/permission-modes.md#auto). Writes go through as they do under
@@ -607,9 +607,19 @@ was and nothing goes to stdout. Under [`--json`](#--json) the object has `"reaso
 rounds the run made in `steps`, the tokens it spent and the calls it made, and `reply` is empty.
 The files it had changed stay changed, and no session is recorded for it.
 
+One case has an answer. When the run has spent less than `--max-tokens` and the request it is about
+to send is expected to take it past the limit (the tokens spent so far plus what its last request
+cost), that request goes out without tools and with a note that the budget is final, and the agent
+answers with what it has. The answer is written to stdout, or to `reply` under `--json`, and the run
+ends on status 8 all the same, so a script that reads any answer as a finished run finds the limit in
+the status, `"reason": "limit"` and the message on stderr. A session is recorded for it, so
+`--continue` carries on from the answer. The answer may take the total past the limit.
+A service that reports no usage is never wrapped up this way.
+
 A run that finishes within the limits is not affected. An agent that answers after its last
-allowed round has reached nothing. An answer that takes the total past `--max-tokens` is still
-written, because the limit stops a request from being sent and none is left, so `--max-tokens`
+allowed round has reached nothing. An answer that takes the total past `--max-tokens` without a
+wrap-up before it is still written, because the limit stops a request from being sent and none is
+left, so `--max-tokens`
 bounds what the run sends next and not what it has spent. The count comes from the usage the service
 reports, so a service that reports none never stops a run at it, and a delegate still running
 when the run stops is waited for and its tokens are in the total.
@@ -1652,7 +1662,7 @@ different things to do about a failed run.
 | 5 | `BB1005` | never reached the backend |
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` gave, and it did not hold |
-| 8 | `BB1008` | reached the limit `--max-rounds`, `--max-tokens` or `--max-seconds` gave it, and stopped before going past it |
+| 8 | `BB1008` | reached the limit `--max-rounds`, `--max-tokens` or `--max-seconds` gave it, and stopped before going past it, or answered at `--max-tokens` on a last request without tools |
 
 Only the transport's own failures are status 5. A non-success answer from the service is the service
 answering, so a refused credential is a configuration problem rather than a connection to retry.

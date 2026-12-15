@@ -1963,7 +1963,21 @@ fn run_and_report(
                 not_served.is_some(),
             );
             let ending = ending_with_the_goal(ending, unmet.as_ref());
-
+            // A run that answered at a limit its person gave it ends on the status of that limit,
+            // so a script that reads any answer as a finished run has something to read (TURN-14,
+            // CLI-38). Any other ending outranks it: a refusal or a substituted model is what a
+            // person deals with first.
+            let wrapped_up = outcome
+                .limit_reached
+                .as_ref()
+                .filter(|_| ending == Ending::Done);
+            let ending = if wrapped_up.is_some() {
+                Ending::Limit
+            } else {
+                ending
+            };
+            let wrapped_up_said =
+                wrapped_up.map(bravebot_agent::turn::LimitReached::wrapped_up_said);
             // Held to the schema only once the turn is otherwise a success: a run that failed for
             // another reason keeps that reason, and a reply that was not asked for in this shape
             // has nothing to be held to (CLI-28).
@@ -1983,6 +1997,7 @@ fn run_and_report(
                     message: failure_with_the_goal(
                         off_schema
                             .as_deref()
+                            .or(wrapped_up_said.as_deref())
                             .or_else(|| failure_of_a_turn(ending, not_served.as_deref())),
                         unmet.as_ref(),
                     )
@@ -2036,6 +2051,9 @@ fn run_and_report(
             }
             if let Some(complaint) = &off_schema {
                 eprintln!("{}", ending.told(progress::printable_lines(complaint)));
+            }
+            if let Some(said) = &wrapped_up_said {
+                eprintln!("{}", ending.told(said));
             }
             if let Some(why) = &unmet {
                 say_the_goal_unmet(&mut std::io::stderr().lock(), ending, why);

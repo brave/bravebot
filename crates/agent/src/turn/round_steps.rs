@@ -616,6 +616,10 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     {
         return Err(stopped_at(policy, state.steps, reached));
     }
+
+    // After both stops above, so a limit already reached ends the run as it always did, and after
+    // the compaction, which spends tokens of its own (TURN-14).
+    wrap_up_before_token_limit(task, state, policy, reporter, conversation);
     Ok(())
 }
 
@@ -664,6 +668,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
         completion.calls.clear();
     }
     state.account.add_request(completion.usage);
+    state.last_request_tokens = completion.usage.total();
     state.account.context_tokens = completion.context_tokens;
     conversation.measured(state.account.context_tokens);
     reporter.request_spent(
@@ -1189,6 +1194,51 @@ pub(super) fn stop_at_token_budget<R: Reporter>(
         Provenance::Driver,
     );
     true
+}
+
+/// Take the tools away from the next request of a run whose token limit that request is projected
+/// to reach, so the run ends with an answer and reports the limit (TURN-14).
+///
+/// The projection is the tokens the run has spent plus what the planner's latest request came to,
+/// both as the backends reported them: the next request sends the conversation again with the reply
+/// and the tool results added, so it costs at least that. Nothing a reply or a tool result says is
+/// read, and a size is never measured. No projection is made before a request has reported, from a
+/// backend that reported nothing, or once the limit is spent, which the hard stop decides. A run
+/// whose tools are already gone, as a bound on rounds takes them, is already on its last request.
+/// The seconds limit is not projected: it stops a run at the instant it is reached (TURN-14).
+pub(super) fn wrap_up_before_token_limit<S: Sink, R: Reporter>(
+    task: &Task,
+    state: &mut State<'_>,
+    policy: &mut Policy<'_, S>,
+    reporter: &mut R,
+    conversation: &mut Conversation,
+) {
+    let Some(most) = task.limits.tokens else {
+        return;
+    };
+    let spent = state.account.tokens;
+    if !state.may_call_tools
+        || state.wrapped_up_at.is_some()
+        || state.last_request_tokens == 0
+        || spent >= most
+        || spent.saturating_add(state.last_request_tokens) < most
+    {
+        return;
+    }
+    state.may_call_tools = false;
+    state.wrapped_up_at = Some(most);
+    policy.record_run_wrap_up(state.steps, "tokens", spent, most);
+    reporter.narration(t!(run_limit_wrap_up_narration, spent = spent, most = most));
+    conversation.push_composed_from(
+        Message::user(format!(
+            "{TOOL_BUDGET_SPENT} You have spent {spent} of the {most} tokens this run may spend, \
+             and another request like your last would pass that. This request is your last and \
+             has no tool calls. Answer now with what you know. If the work is not finished, say \
+             what you found and what is left to do."
+        )),
+        Composed::Notice,
+        Provenance::Driver,
+    );
 }
 
 /// Whether `tokens` of a `budget` leave a delegate near the end of it: four fifths spent, or

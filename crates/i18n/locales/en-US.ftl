@@ -200,7 +200,7 @@ cli-option-approve-input-lines = Let the program sending the lines approve or de
 cli-option-output-schema = Require the reply to match the JSON Schema in this file; with --json the value is in "structured"
 cli-option-goal = Work towards this condition: after each turn a judge says whether it holds, and the work goes back until it does; exits with status 7 if it never does
 cli-option-max-rounds = Stop the run when the agent asks for more than this many rounds of tool calls, ending on status 8
-cli-option-max-tokens = Stop the run before a request once this many tokens are spent, ending on status 8
+cli-option-max-tokens = Stop the run before a request once this many tokens are spent, ending on status 8; a run projected to pass it answers on its last request without tools, also ending on status 8
 cli-option-max-seconds = Stop the run before a request once it has run this many seconds, ending on status 8; with 30 seconds or fewer left no delegate is started
 cli-option-incognito = Write nothing to ~/.bravebot: no history, no session record, no preference
 cli-option-safe =
@@ -1287,6 +1287,10 @@ spend-limit-stopped = stopped at the session limit: { $spent } { $unit } spent a
 run-limit-rounds = stopped at the limit on rounds of tool calls ({ $most }): the planner asked for another and it was not run
 run-limit-tokens = stopped at the limit on tokens ({ $most }): { $spent } were spent and the next request was not sent
 run-limit-seconds = stopped at the limit on seconds ({ $most }): { $spent } had passed and the next request was not sent
+# What a run says when it answered at a limit its person gave it: the next request was projected to reach it, so the last one was sent without tools.
+run-limit-wrapped-up-tokens = reached the limit on tokens ({ $most }) with { $spent } spent: the run was asked to answer without tools, and this is that answer
+# Said among a turn's own lines when the next request is projected to reach the token limit its person gave the run.
+run-limit-wrap-up-narration = { $spent } of the { $most } tokens this run may spend are spent, so it has one more request, without tools, to answer with what it has
 repeated-call-refused = { $tool } was not run: the same call { $count } times in a row
 # Said when a turn's model kept failing and the person's fallbackModel takes over for the rest of it.
 fallback-model-in-use = { $from } failed as { $category }; this turn moves to { $to }

@@ -54,6 +54,17 @@ impl LimitReached {
             Self::Tokens { rounds, .. } | Self::Seconds { rounds, .. } => rounds,
         }
     }
+
+    /// What a run says of a limit it answered at: it was asked to answer without tools before a
+    /// request projected to reach the limit, and this is that answer (TURN-14).
+    pub fn wrapped_up_said(&self) -> String {
+        match *self {
+            Self::Tokens { most, spent, .. } => {
+                t!(run_limit_wrapped_up_tokens, spent = spent, most = most).to_string()
+            }
+            other => other.to_string(),
+        }
+    }
 }
 
 impl fmt::Display for LimitReached {
@@ -435,6 +446,14 @@ pub struct Outcome {
     /// Whether the turn compared the model that answered with one it asked for itself: an
     /// addressed definition's (ADDRESS-11) or a loaded skill's (SKILL-15).
     pub(crate) compared_the_model_itself: bool,
+    /// The limit a person gave the run that it wrapped up before, where it did (TURN-14).
+    ///
+    /// Set where the driver took the tools away from the run's last request because a token limit
+    /// was projected to be reached, and the run answered. Numbers the driver counted, from the
+    /// same figures a run stopped at the limit reports: `spent` is what the run had spent when the
+    /// answer came back, which is above `most` where that request went past it. A caller that
+    /// reads any answer as a finished run reads this to tell the two apart.
+    pub limit_reached: Option<LimitReached>,
 }
 
 impl Outcome {

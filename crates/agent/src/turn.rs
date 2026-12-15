@@ -2848,6 +2848,12 @@ struct State<'s> {
     may_call_tools: bool,
     /// Whether a delegate has been warned that it is near its token budget (DELEGATE-29).
     warned_of_token_budget: bool,
+    /// What the planner's latest request came to in tokens, as its backend reported them, or zero
+    /// where it reported none. The size of the next request is projected from it (TURN-14).
+    last_request_tokens: u64,
+    /// The limit in tokens the run is wrapping up before, once the driver has taken the tools away
+    /// from its last request for it (TURN-14).
+    wrapped_up_at: Option<u64>,
     account: crate::outcome::Spent,
     shown_before: u64,
     may_compact: bool,
@@ -4171,6 +4177,8 @@ where
         // rather than with the driver's apology.
         may_call_tools: true,
         warned_of_token_budget: false,
+        last_request_tokens: 0,
+        wrapped_up_at: None,
         // What this turn's requests did, summed from zero: not what the session has done, which the
         // session adds up itself. `output_tokens` is tracked apart from the total because it is what
         // the live count reports, and adding a round's output to a running total that also holds
@@ -4375,6 +4383,11 @@ where
             || on_the_plan_model
             || state.switched_by.is_some()
             || state.retries.fell_back,
+        limit_reached: state.wrapped_up_at.map(|most| LimitReached::Tokens {
+            most,
+            spent: state.account.tokens,
+            rounds: state.steps,
+        }),
     })
 }
 
