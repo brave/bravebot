@@ -1,7 +1,9 @@
 """The selftest of bench.py: `bench.py --selftest` imports this module and calls `selftest()`."""
 
+import contextlib
 import http.client
 import http.server
+import io
 import json
 import math
 import os
@@ -13,6 +15,8 @@ import sys
 import tempfile
 import threading
 import urllib.request
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import bench
 
@@ -93,6 +97,61 @@ print(json.dumps({"schema": 1, "ok": True, "status": 0, "reply": reply, "session
 
 # Seconds the selftest lets the stand-in server take for its whole exchange.
 STUB_DEADLINE = 30
+
+
+def selftest_overlapping_runs_keep_private_fixtures():
+    """A second invocation can finish while the first still needs its workspace and home."""
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = pathlib.Path(tmp)
+        config = scratch / "config.json"
+        config.write_text(json.dumps({"contestants": [
+            {"name": name, "tool": "bravebot", "configured": True} for name in ("a", "b")]}))
+        outer, inner = [], []
+
+        def invoke(name, seen):
+            args = SimpleNamespace(config=config, only=None, scenarios="configured_hello",
+                                   out=scratch / name, no_warmup=False, repeats=2)
+
+            def turn(contestant, workdir, *args, **kwargs):
+                home = pathlib.Path(contestant["env"]["BRAVEBOT_HOME"])
+                seen.append((workdir, home))
+                marker = workdir / "marker"
+                assert not marker.exists()
+                marker.write_text(name)
+                if seen is outer and len(seen) == 1:
+                    invoke("inner", inner)
+                    assert marker.read_text() == name
+                    assert (home / "settings.json").is_file()
+                    assert all(not path.parent.exists() for path in inner[0])
+                if name == "failed":
+                    raise RuntimeError("interrupted turn")
+                return bench.TurnResult(bench.Usage(fresh=1), "8 ledger_probe")
+
+            with patch.object(bench, "run_turn", turn), contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                bench.cmd_run(args)
+            # Two contestants each run one warm-up and two scored repeats at the same paths.
+            assert len(seen) == 6 and len(set(seen)) == 1, seen
+            assert len(bench.load_records(args.out)) == 4
+
+        invoke("outer", outer)
+        assert set(outer[0]).isdisjoint(inner[0])
+        failed = []
+        try:
+            invoke("failed", failed)
+            raise AssertionError("the interrupted turn did not propagate")
+        except RuntimeError as error:
+            assert str(error) == "interrupted turn"
+        for workdir, home in (outer[0], inner[0], failed[0]):
+            assert workdir != home and workdir.parent == home.parent
+            assert not workdir.parent.exists()
+
+
+def run_and_check_cleanup(contestant, scenario, records):
+    """Standalone scenarios must leave neither a workspace nor a fixture home behind."""
+    with tempfile.TemporaryDirectory() as tmp, patch.object(tempfile, "tempdir", tmp):
+        bench.run_scenario(contestant, scenario, 0, records.append)
+        assert not list(pathlib.Path(tmp).iterdir())
 
 
 def selftest_configuration():
@@ -237,12 +296,11 @@ def selftest_configuration():
         for loads, passes in ("1", True), ("0", False):
             contestant = dict(real, bin=str(fake), env={"FAKE_LOADS": loads})
             records = []
-            bench.run_scenario(contestant, load, 0, records.append)
+            run_and_check_cleanup(contestant, load, records)
             assert [r["turn"] for r in records] == [0, 1], records
             assert [r["ok"] for r in records] == [passes, True], records
             assert records[0]["loaded"] == ([bench.SKILL_NAME] if passes else []), records
             assert records[0]["baseline"] == "s" and records[0]["cache_read"] == 500
-            assert not bench.home_path(load).exists()
     finally:
         shutil.rmtree(scratch)
 
@@ -693,11 +751,10 @@ def _selftest_retries(slept):
     # run with no cost, and the run is not left half started.
     for scenario in (rate, stream):
         records = []
-        bench.run_scenario(dict(reference, retries=0), scenario, 0, records.append)
+        run_and_check_cleanup(dict(reference, retries=0), scenario, records)
         assert [r["ok"] for r in records] == [False] and "error" in records[0], records
         assert records[0]["endpoint"]["chat_requests"] == 2
         assert "  ref: %s did not finish in 1 of 1 runs" % scenario.name in bench.render_retries(records)
-    assert not bench.home_path(rate).exists()
 
     # bravebot: a stand-in for it gets the endpoint through what the real one reads, a provider entry
     # in the settings file of its own state directory and the endpoint variable, with `--safe`, the
@@ -711,12 +768,11 @@ def _selftest_retries(slept):
                  "args": ["--settings", "x.json"]}
         for scenario in (baseline, rate, stream):
             records = []
-            bench.run_scenario(brave, scenario, 0, records.append)
+            run_and_check_cleanup(brave, scenario, records)
             assert [r["ok"] for r in records] == [True], (scenario.name, records)
             stats = records[0]["endpoint"]
             assert stats["chat_requests"] == (2 if scenario is baseline else 3), stats
             assert records[0]["reads"] == [bench.RETRY_FILE]
-            assert not bench.home_path(scenario).exists()
         # The endpoint is part of the contestant, so a contestant that was left as the config wrote it
         # is not changed by a run.
         assert brave["args"] == ["--settings", "x.json"] and "env" not in brave
@@ -1466,6 +1522,7 @@ def selftest():
     finally:
         server.shutdown()
         shutil.rmtree(work)
+    selftest_overlapping_runs_keep_private_fixtures()
     selftest_configuration()
     selftest_modes()
     selftest_retries()
