@@ -49,9 +49,10 @@ inactive in the AWS console for the IAM user it belongs to; unsetting the variab
 machine's use of it. `bravebot import` offers to write a key Claude Code or opencode held, on a
 question of its own.
 
-AWS documents a Bedrock API key as an `Authorization: Bearer` header usable for Bedrock and Bedrock
-Runtime actions such as Converse and InvokeModel. It does not work for InvokeModelWithBidirectionalStream
-or for Bedrock Agents. bravebot uses Converse, so this limit does not affect it.
+The issue that asked for this reports that AWS documents a Bedrock API key as an `Authorization: Bearer`
+header usable for Bedrock and Bedrock Runtime actions such as Converse and InvokeModel, and not for
+InvokeModelWithBidirectionalStream or for Bedrock Agents. bravebot uses Converse, so the limit would not
+affect it. bravebot has not checked this against AWS's documentation.
 
 **Any model your account can reach, whoever makes it.** A request is built in the body Bedrock
 states for every provider it hosts rather than in one provider's own, so a tier can name a Claude,
@@ -113,6 +114,29 @@ fails somewhere far from the mistake. An entry without one, or with one spelled 
 `AWS_REGION` is, configures no service at all, and `bravebot doctor` names a refused one.
 `options.profile` picks which credentials sign, exactly as `AWS_PROFILE` does, and is optional on the
 same terms.
+`options.endpoint`, or `options.baseURL` where there is no `endpoint`, names the host requests go to
+in place of `bedrock-runtime.<region>.amazonaws.com`, for an interface VPC endpoint or an in-house
+proxy:
+
+```json
+"options": {
+  "region": "us-west-2",
+  "endpoint": "https://vpce-0abc.bedrock-runtime.us-west-2.vpce.amazonaws.com"
+}
+```
+
+A port of `443` is dropped from the host that is used, and a port that is `0`, empty or above 65535 is
+refused. The value is an `https` host with an optional port and nothing after it. A value that is not `https`,
+writes a user name or password, writes a path, a query or a fragment, or has a host or port that cannot
+be read, configures no service at all, and `bravebot doctor` names the rule it breaks without printing
+the value. The region is still required, since it names the scope the request is signed for. The host
+is read only from your own settings file, the file `--settings` names and the machine-level file, and
+from no project or local file and from no environment variable, since it decides where your signed
+requests and Bedrock API key are sent.
+`bravebot doctor` names the host in its `ends` line. The tier variables above have no equivalent. bravebot
+has not checked that AWS accepts a signature scoped to the region on a host that is not a regional one:
+a VPC endpoint with private DNS reaches the regional name, and a proxy has to forward the request
+unchanged or sign it again.
 `options.maxRetries`, `options.retryWindowMs` and `options.idleTimeoutMs` state how many times a
 request is sent again, for how long after its first failure a failed connection is sent again, and
 how long a reply may go quiet, as they do for a

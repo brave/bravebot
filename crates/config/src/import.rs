@@ -1462,7 +1462,15 @@ fn gateway(
     let aws = id == AWS_PROVIDER_ID;
     let mut probe = Parsed::default();
     let mut block = Map::new();
-    block.insert(id.to_string(), Value::Object(entry.clone()));
+    let mut probed = entry.clone();
+    if aws && let Some(options) = probed.get_mut("options").and_then(Value::as_object_mut) {
+        // Whether the entry is offered does not turn on the host it states: a host that fails
+        // the rule is carried as nothing below, and the entry is still the region's and the
+        // profile's ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)).
+        options.remove("endpoint");
+        options.remove("baseURL");
+    }
+    block.insert(id.to_string(), Value::Object(probed));
     probe.0.insert("provider".to_string(), Value::Object(block));
     let Some(kept) = Provider::all(&probe.0).pop() else {
         return Err(if aws {
@@ -1549,6 +1557,15 @@ fn gateway(
         if let Some(value) = option(field) {
             kept_options.insert(field.to_string(), Value::String(value));
         }
+    }
+    // The host an `amazon-bedrock` entry's requests go to, written as `endpoint` and only where it
+    // passes the rule the entry is read under ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)):
+    // `endpoint` wins where both are written, and a value that fails is not replaced by the other.
+    if aws
+        && let Some(value) = option("endpoint").or_else(|| option("baseURL"))
+        && crate::bedrock::endpoint_authority(value.trim()).is_ok()
+    {
+        kept_options.insert("endpoint".to_string(), Value::String(value));
     }
     if !kept_options.is_empty() {
         written.insert("options".to_string(), Value::Object(kept_options));
@@ -3141,10 +3158,68 @@ mod tests {
         assert_eq!(
             Value::Object(gateway(&found, "amazon-bedrock").entry.clone()),
             serde_json::json!({
-                "options": {"region": "us-west-2", "profile": "work"},
+                "options": {"region": "us-west-2", "profile": "work", "endpoint": "https://vpc.invalid"},
                 "models": {"arn:m": {"name": "Named"}}
             })
         );
+    }
+
+    /// BACKEND-78: an opencode `amazon-bedrock` entry's `endpoint` (else its `baseURL`) is written as
+    /// `endpoint` only where it passes the rule the entry is read under, and a value that fails is not
+    /// replaced by the other key.
+    #[test]
+    fn an_opencode_bedrock_endpoint_is_carried_where_it_passes_the_rule() {
+        let options_after = |options: &str| {
+            let home = Scratch::new("import-bedrock-endpoint");
+            home.write(
+                ".config/opencode/opencode.json",
+                &format!(
+                    r#"{{"provider": {{"amazon-bedrock": {{
+                        "options": {options},
+                        "models": {{"arn:m": {{"name": "Named"}}}}
+                    }}}}}}"#
+                ),
+            );
+            let found = one(&home.path, &[], Source::Opencode);
+            Value::Object(gateway(&found, "amazon-bedrock").entry.clone())["options"].clone()
+        };
+
+        assert_eq!(
+            options_after(r#"{"region": "us-west-2", "endpoint": "https://vpce.invalid"}"#),
+            serde_json::json!({"region": "us-west-2", "endpoint": "https://vpce.invalid"})
+        );
+        assert_eq!(
+            options_after(r#"{"region": "us-west-2", "baseURL": "https://proxy.invalid:8443"}"#),
+            serde_json::json!({"region": "us-west-2", "endpoint": "https://proxy.invalid:8443"})
+        );
+        // `endpoint` wins where both are written.
+        assert_eq!(
+            options_after(
+                r#"{"region": "us-west-2", "endpoint": "https://a.invalid", "baseURL": "https://b.invalid"}"#
+            ),
+            serde_json::json!({"region": "us-west-2", "endpoint": "https://a.invalid"})
+        );
+        // A value the rule refuses is carried as nothing, and `baseURL` does not take its place.
+        for refused in [
+            "http://vpce.invalid",
+            "https://user:token@vpce.invalid",
+            "https://vpce.invalid/prefix",
+        ] {
+            assert_eq!(
+                options_after(&format!(
+                    r#"{{"region": "us-west-2", "endpoint": "{refused}"}}"#
+                )),
+                serde_json::json!({"region": "us-west-2"}),
+                "{refused}"
+            );
+            assert_eq!(
+                options_after(&format!(
+                    r#"{{"region": "us-west-2", "endpoint": "{refused}", "baseURL": "https://b.invalid"}}"#
+                )),
+                serde_json::json!({"region": "us-west-2"}),
+                "{refused} with a baseURL"
+            );
+        }
     }
 
     /// IMPORT-3: a `limit` is written wherever bravebot's own reading takes a figure from it, so the

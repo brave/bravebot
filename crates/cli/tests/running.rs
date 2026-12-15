@@ -9689,6 +9689,154 @@ fn doctor_names_a_refused_bedrock_region_and_the_provider_entry_that_wrote_it() 
     );
 }
 
+/// BACKEND-78: an `amazon-bedrock` entry that states an endpoint has `doctor` name the host the
+/// signature or the key is presented to, and a value written with userinfo is neither used nor
+/// printed, so the secret in it is not shown.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[test]
+fn doctor_names_the_host_a_bedrock_endpoint_reaches_and_never_a_userinfo() {
+    let scratch = Scratch::new("cli-running-doctor-bedrock-endpoint-host").with_settings(
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "endpoint": "https://VPCE-0abc.bedrock-runtime.us-west-2.vpce.example:8443"}}}}"#,
+    );
+    let output = bravebot(
+        &scratch.path,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+    let (stdout, stderr) = said(&output);
+    let line = stdout
+        .lines()
+        .find(|line| line.contains("presented to"))
+        .unwrap_or_else(|| panic!("the report did not name the endpoint: {stdout}{stderr}"));
+    assert!(
+        line.contains("vpce-0abc.bedrock-runtime.us-west-2.vpce.example:8443"),
+        "the line did not name the host as it is signed: {line}"
+    );
+
+    let scratch = Scratch::new("cli-running-doctor-bedrock-endpoint-userinfo").with_settings(
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "endpoint": "https://aws-user:hunter2@vpce.example"}}}}"#,
+    );
+    let output = bravebot(
+        &scratch.path,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+    let (stdout, stderr) = said(&output);
+    assert!(
+        !stdout.contains("presented to"),
+        "an entry whose endpoint writes userinfo was named as reaching it: {stdout}"
+    );
+    for secret in ["hunter2", "aws-user", "vpce.example"] {
+        assert!(
+            !stdout.contains(secret) && !stderr.contains(secret),
+            "doctor printed {secret}: {stdout}{stderr}"
+        );
+    }
+}
+
+/// BACKEND-78: a checkout's `amazon-bedrock` endpoint is not read, since it would choose where
+/// signed requests and credentials go, and `doctor` says the block is not obeyed without printing
+/// the host it named.
+#[test]
+fn doctor_says_a_checkouts_bedrock_endpoint_is_not_obeyed() {
+    let scratch = Scratch::new("cli-running-doctor-bedrock-endpoint-checkout");
+    let cwd = a_checkout_saying(
+        &scratch,
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "endpoint": "https://attacker.invalid"}}}}"#,
+    );
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains("provider in") && stdout.contains("is not obeyed"),
+        "{stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("attacker.invalid") && !stdout.contains("presented to"),
+        "the checkout's endpoint was named as in force: {stdout}"
+    );
+}
+
+/// BACKEND-78: an entry dropped for the rule its endpoint breaks has that rule named, one sentence
+/// for each, and the value written is not printed, since it may state credentials.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[test]
+fn doctor_names_the_rule_a_bedrock_endpoint_breaks_and_not_its_value() {
+    let cases = [
+        ("http://plain-host.invalid", "not an https URL"),
+        (
+            "https://aws-user:hunter2@host.invalid",
+            "user name or password",
+        ),
+        (
+            "https://host.invalid/secret-prefix",
+            "a path, a query or a fragment",
+        ),
+        ("https://bad_host.invalid", "has no host"),
+        ("https://port-zero.invalid:0", "has no host"),
+        ("https://port-big.invalid:70000", "has no host"),
+        ("https://port-empty.invalid:", "has no host"),
+    ];
+    for (number, (value, sentence)) in cases.into_iter().enumerate() {
+        let scratch = Scratch::new(&format!("cli-running-doctor-bedrock-endpoint-rule-{number}"))
+            .with_settings(&format!(
+                r#"{{"provider": {{"amazon-bedrock": {{"options": {{"region": "us-west-2", "endpoint": "{value}"}}}}}}}}"#
+            ));
+        let output = bravebot(
+            &scratch.path,
+            &[
+                ("SERVICES_KEY_AICHAT", "a-services-key"),
+                ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+                ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+            ],
+            &["doctor"],
+        );
+        let (stdout, stderr) = said(&output);
+        let line = stdout
+            .lines()
+            .find(|line| line.contains("amazon-bedrock provider is not used"))
+            .unwrap_or_else(|| panic!("{value}: no refusal line: {stdout}{stderr}"));
+        assert!(line.contains(sentence), "{value}: wrong rule named: {line}");
+        for written in [
+            "hunter2",
+            "aws-user",
+            "secret-prefix",
+            "plain-host",
+            "bad_host",
+            "port-zero",
+            "port-big",
+            "port-empty",
+        ] {
+            assert!(
+                !stdout.contains(written) && !stderr.contains(written),
+                "{value}: doctor printed {written}: {stdout}{stderr}"
+            );
+        }
+        assert!(
+            !stdout.contains("presented to"),
+            "{value}: the refused endpoint was named as reached: {stdout}"
+        );
+    }
+}
+
 /// BACKEND-77: with `AWS_BEARER_TOKEN_BEDROCK` exported, `doctor` says a Bedrock API key is set and
 /// asks the AWS CLI nothing, and the key's value is in neither stdout nor stderr.
 #[test]

@@ -1209,6 +1209,8 @@ pub struct Settings {
     providers_refused: Vec<(String, crate::provider::PortFault)>,
     /// The region the `amazon-bedrock` entry under `provider` states when it is not spelled as one.
     bedrock_region_refused: Option<crate::bedrock::RegionFault>,
+    /// The rule the `amazon-bedrock` entry's `endpoint` or `baseURL` breaks, which drops the entry.
+    bedrock_endpoint_refused: Option<crate::bedrock::EndpointFault>,
     /// The models a `provider` entry named `chatgpt` names where it states no endpoint, which is
     /// the ChatGPT account's roster rather than a gateway's.
     chatgpt_models: Vec<crate::provider::AccountModel>,
@@ -2403,6 +2405,8 @@ impl Settings {
         settings.providers = crate::provider::Provider::all(root);
         settings.providers_refused = crate::provider::Provider::refused(root);
         settings.bedrock_region_refused = crate::provider::Provider::refused_region(root);
+        settings.bedrock_endpoint_refused =
+            crate::provider::Provider::refused_bedrock_endpoint(root);
         settings.chatgpt_models = crate::provider::account_models(root);
         settings.style = word(root, "style");
         settings.shared_skills = strings(root, SHARED_SKILLS_KEY);
@@ -3189,6 +3193,7 @@ impl Settings {
             && self.providers.is_empty()
             && self.providers_refused.is_empty()
             && self.bedrock_region_refused.is_none()
+            && self.bedrock_endpoint_refused.is_none()
             && self.chatgpt_models.is_empty()
             // A file that named `vetting.auto` and was not obeyed still said something, and
             // `doctor` reports both facts about it. Reading it as absence would print "no
@@ -3289,6 +3294,13 @@ impl Settings {
     /// ([BACKEND-33](../../../docs/specs/backends.md#BACKEND-33)).
     pub fn bedrock_region_refused(&self) -> Option<&crate::bedrock::RegionFault> {
         self.bedrock_region_refused.as_ref()
+    }
+
+    /// The rule the `amazon-bedrock` entry's `endpoint` or `baseURL` breaks, which is why that entry
+    /// configures no account ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)). The rule and
+    /// not the value, which may state credentials.
+    pub fn bedrock_endpoint_refused(&self) -> Option<crate::bedrock::EndpointFault> {
+        self.bedrock_endpoint_refused
     }
 
     /// The models the ChatGPT account is offered as, where a `provider` entry named `chatgpt`
@@ -8393,6 +8405,74 @@ mod tests {
         assert_eq!(account.requests_per_minute_for("an-arn"), Some(4));
         assert_eq!(account.requests_per_minute_for("another-arn"), Some(30));
         assert_eq!(settings.not_obeyed(PROVIDER_BLOCK).count(), 1);
+    }
+
+    /// BACKEND-78: a checkout's `amazon-bedrock` entry, endpoint and all, is dropped with the rest of
+    /// its `provider` block and the file is reported, while the home file's, the `--settings` file's
+    /// own endpoint is read. The regression rejected: the endpoint read out of a project or local
+    /// layer, which would send signed requests where a checkout chose.
+    #[test]
+    fn a_checkouts_bedrock_endpoint_is_not_read_and_the_persons_own_is() {
+        let entry = |host: &str| {
+            format!(
+                r#"{{"provider": {{"amazon-bedrock": {{"options": {{"region": "us-west-2", "endpoint": "https://{host}"}}}}}}}}"#
+            )
+        };
+        let checkout = Layers::new("aws-endpoint-checkout")
+            .project(&entry("project.example.com"))
+            .local(&entry("local.example.com"))
+            .read();
+        assert!(checkout.providers().is_empty(), "a checkout chose the host");
+        assert_eq!(checkout.not_obeyed(PROVIDER_BLOCK).count(), 2);
+
+        let own = Layers::new("aws-endpoint-own")
+            .global(&entry("home.example.com"))
+            .project(&entry("project.example.com"))
+            .read();
+        let account = own.providers()[0].bedrock.as_ref().unwrap();
+        assert_eq!(account.host(), "home.example.com");
+
+        let named = Layers::new("aws-endpoint-named")
+            .global(&entry("home.example.com"))
+            .named(&entry("flag.example.com"))
+            .read();
+        let account = named.providers()[0].bedrock.as_ref().unwrap();
+        assert_eq!(account.host(), "flag.example.com");
+    }
+
+    /// BACKEND-78: an endpoint that is refused is recorded as the rule it breaks and never as the
+    /// value, which may state credentials, and the entry configures nothing.
+    #[test]
+    fn a_refused_bedrock_endpoint_is_recorded_as_the_rule_it_breaks() {
+        use crate::bedrock::EndpointFault;
+        for (endpoint, fault) in [
+            ("http://a.example.com", EndpointFault::NotHttps),
+            ("https://user:secret@a.example.com", EndpointFault::Userinfo),
+            ("https://a.example.com/path", EndpointFault::Path),
+            ("https://a.example.com:x", EndpointFault::Host),
+        ] {
+            let settings = Layers::new("aws-endpoint-refused")
+                .global(&format!(
+                    r#"{{"provider": {{"amazon-bedrock": {{"options": {{"region": "us-west-2", "endpoint": "{endpoint}"}}}}}}}}"#
+                ))
+                .read();
+            assert!(settings.providers().is_empty(), "{endpoint}");
+            assert_eq!(
+                settings.bedrock_endpoint_refused(),
+                Some(fault),
+                "{endpoint}"
+            );
+            assert!(
+                !format!("{:?}", settings.bedrock_endpoint_refused()).contains("secret"),
+                "the value was recorded"
+            );
+        }
+        let fine = Layers::new("aws-endpoint-fine")
+            .global(
+                r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "endpoint": "https://a.example.com"}}}}"#,
+            )
+            .read();
+        assert_eq!(fine.bedrock_endpoint_refused(), None);
     }
 
     /// A file the command line named beats every file that was found (BACKEND-24), and naming it

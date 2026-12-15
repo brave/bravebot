@@ -603,6 +603,19 @@ fn refused_provider_port(id: &str, port: &str) -> String {
     )
 }
 
+/// The line for an `amazon-bedrock` entry dropped for the rule its `endpoint` or `baseURL` breaks.
+/// One fixed sentence for each rule: the value may state credentials, so none of it is printed.
+fn refused_bedrock_endpoint(fault: bravebot_config::bedrock::EndpointFault) -> String {
+    use bravebot_config::bedrock::EndpointFault;
+    match fault {
+        EndpointFault::NotHttps => t!(doctor_bedrock_endpoint_not_https),
+        EndpointFault::Userinfo => t!(doctor_bedrock_endpoint_userinfo),
+        EndpointFault::Path => t!(doctor_bedrock_endpoint_path),
+        EndpointFault::Host => t!(doctor_bedrock_endpoint_host),
+    }
+    .to_string()
+}
+
 /// The line for a Bedrock region refused for what it holds. The region is the person's own text,
 /// shown as pictures where it holds a control character; the source is one of five fixed phrases,
 /// and the one that names a settings file prints the path through the same call.
@@ -642,6 +655,16 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
         t!(doctor_settings_ignored),
         settings.providers_refused(),
         |(id, fault)| refused_provider_port(id, &fault.port),
+    );
+    // The `amazon-bedrock` entry whose `endpoint` or `baseURL` breaks a rule is dropped the same
+    // way. A machine-level block replaces the person's entries, and an entry it replaced is never
+    // read, so it is not named.
+    each(
+        t!(doctor_settings_ignored),
+        settings
+            .bedrock_endpoint_refused()
+            .filter(|_| managed.gateways().is_none()),
+        refused_bedrock_endpoint,
     );
     // Every key of the table of keys a checkout may not name, from the table itself, so a row
     // added to it is reported without an edit here.
@@ -987,6 +1010,22 @@ fn report_backends(config: &Config, ending: &mut Ending) {
     // rather than the expiry, which is all anything here kept before.
     for held in config.held() {
         report_held(held);
+    }
+    // An `amazon-bedrock` entry that states an endpoint sends what it signs, or its Bedrock API key,
+    // to that host and not to AWS's regional one, so where the credentials above are presented is
+    // named for it. The host only: no userinfo can be there
+    // ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)), and the path is none.
+    for (provider, bedrock) in config.bedrock_providers() {
+        if let Some(host) = bedrock.endpoint() {
+            fact(
+                t!(doctor_ends),
+                t!(
+                    doctor_ends_aws_endpoint,
+                    provider = progress::printable(&provider.id),
+                    host = progress::printable(host)
+                ),
+            );
+        }
     }
     report_web_search(config);
     report_chatgpt_sign_in(ending);

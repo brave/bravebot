@@ -1234,6 +1234,26 @@ impl Provider {
         (!crate::bedrock::is_region(&region)).then_some(crate::bedrock::RegionFault { region })
     }
 
+    /// Why the `amazon-bedrock` entry under `provider` states an `endpoint` or `baseURL` that
+    /// [`Self::all`] does not use, which is why it drops the entry
+    /// ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)).
+    ///
+    /// Only for an entry with a region it keeps otherwise: a region that is not spelled as one is
+    /// [`Self::refused_region`]'s to report, and an entry with no region is not a Bedrock entry.
+    /// The rule broken and never the value, which may state credentials.
+    pub fn refused_bedrock_endpoint(
+        root: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<crate::bedrock::EndpointFault> {
+        let entry = object(root, "provider")?
+            .get(AWS_PROVIDER_ID)?
+            .as_object()?;
+        let options = object(entry, "options")?;
+        if !crate::bedrock::is_region(&string(options.get("region"))?) {
+            return None;
+        }
+        crate::bedrock::endpoint_authority(stated_bedrock_endpoint(Some(options))?).err()
+    }
+
     /// One entry under `provider`, or `None` where it does not describe a reachable service.
     fn one(id: &str, entry: &serde_json::Map<String, serde_json::Value>) -> Option<Self> {
         let options = object(entry, "options");
@@ -1406,6 +1426,13 @@ impl Provider {
     ) -> Option<Self> {
         let region = string(options?.get("region"))?;
         let profile = string(options.and_then(|options| options.get("profile")));
+        // An endpoint that is stated and cannot be used configures nothing, as an unusable region
+        // does: the entry is not held, rather than held and sending to the regional host a person
+        // meant to avoid ([`Self::refused_bedrock_endpoint`] names it).
+        let endpoint = match stated_bedrock_endpoint(options) {
+            Some(url) => Some(crate::bedrock::endpoint_authority(url).ok()?),
+            None => None,
+        };
         // Bedrock is reached on its own signed protocol, never through `Protocol`, so a model's own
         // `npm` has nothing to outrank here.
         let models = models(
@@ -1418,6 +1445,7 @@ impl Provider {
         let entries = bedrock_entries(entry.get("models"));
         let rates = bedrock_rates(entry.get("models"));
         let bedrock = crate::bedrock::Bedrock::from_provider(region, profile, entries)?
+            .with_endpoint(endpoint)
             .with_patience(Patience::from_options(options))
             // The same key the gateway path reads, stated once for the account and once for each
             // model the block lists, which is what an AWS entry has in place of a gateway's entry
@@ -2637,6 +2665,25 @@ fn header_entries(
         refused.extend(entry);
     }
     (kept, refused)
+}
+
+/// The URL an `amazon-bedrock` entry's `options` state for where requests go: `endpoint`, which
+/// wins where both are written, else `baseURL`
+/// ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)).
+///
+/// A blank is not stated, as for a gateway, so a placeholder settings file leaves the regional
+/// host in use. A value that is stated and cannot be used is not replaced by the other key.
+fn stated_bedrock_endpoint(
+    options: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Option<&str> {
+    let stated = |key: &str| {
+        options
+            .and_then(|options| options.get(key))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+    };
+    stated("endpoint").or_else(|| stated("baseURL"))
 }
 
 /// The endpoint an entry's `options` state, where they state one.
@@ -3878,6 +3925,118 @@ mod tests {
                 "region {region:?} was accepted"
             );
         }
+    }
+
+    /// The account an `amazon-bedrock` entry with these `options` configures, if it configures one.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "each caller builds the options in the call and has no use for them after"
+    )]
+    fn aws_with(options: serde_json::Value) -> Option<crate::bedrock::Bedrock> {
+        let root = serde_json::json!({"provider": {"amazon-bedrock": {
+            "options": options,
+            "models": {"openai.gpt-5.6-sol": {}}
+        }}});
+        let serde_json::Value::Object(root) = root else {
+            unreachable!("a json object literal")
+        };
+        Provider::all(&root)
+            .into_iter()
+            .next()
+            .and_then(|provider| provider.bedrock)
+    }
+
+    /// BACKEND-78: `endpoint` is the host requests go to, `baseURL` is read where there is no
+    /// `endpoint`, `endpoint` wins where both are written, and the region is kept beside it.
+    /// The regressions rejected: `endpoint` not read, `baseURL` not read, `baseURL` winning, and
+    /// the region dropped with the endpoint.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn an_aws_block_states_its_host_by_endpoint_before_base_url() {
+        let region = serde_json::json!("us-west-2");
+        let by_endpoint = aws_with(serde_json::json!({
+            "region": region, "endpoint": "https://vpce.example.com"
+        }))
+        .expect("configures an account");
+        assert_eq!(by_endpoint.host(), "vpce.example.com");
+        assert_eq!(by_endpoint.region, "us-west-2");
+
+        let by_base_url = aws_with(serde_json::json!({
+            "region": region, "baseURL": "https://Proxy.Example.com:8443/"
+        }))
+        .expect("configures an account");
+        assert_eq!(by_base_url.host(), "proxy.example.com:8443");
+
+        let both = aws_with(serde_json::json!({
+            "region": region,
+            "endpoint": "https://from-endpoint.example.com",
+            "baseURL": "https://from-base-url.example.com"
+        }))
+        .expect("configures an account");
+        assert_eq!(both.host(), "from-endpoint.example.com");
+
+        let blank = aws_with(serde_json::json!({
+            "region": region, "endpoint": "  ", "baseURL": "https://from-base-url.example.com"
+        }))
+        .expect("configures an account");
+        assert_eq!(blank.host(), "from-base-url.example.com");
+
+        let none = aws_with(serde_json::json!({"region": region})).expect("an account");
+        assert_eq!(none.host(), "bedrock-runtime.us-west-2.amazonaws.com");
+        assert_eq!(none.endpoint(), None);
+
+        let default_port = aws_with(serde_json::json!({
+            "region": region, "endpoint": "https://vpce.example.com:443"
+        }))
+        .expect("configures an account");
+        assert_eq!(default_port.host(), "vpce.example.com");
+    }
+
+    /// BACKEND-78: a stated value that is not an `https` host with an optional port configures
+    /// nothing, and a region is still required beside one. The regressions rejected: an `http` URL,
+    /// userinfo, a path, a query, a fragment, an unreadable port and an empty or odd host each
+    /// accepted, and the entry falling back to the regional host.
+    #[test]
+    fn an_aws_block_whose_endpoint_cannot_be_used_configures_nothing() {
+        for endpoint in [
+            "http://vpce.example.com",
+            "vpce.example.com",
+            "ftp://vpce.example.com",
+            "https://user:token@vpce.example.com",
+            "https://user@vpce.example.com",
+            "https://vpce.example.com/bedrock",
+            "https://vpce.example.com?x=1",
+            "https://vpce.example.com#frag",
+            "https://vpce.example.com:",
+            "https://vpce.example.com:99999",
+            "https://vpce.example.com:80a",
+            "https://",
+            "https://:443",
+            "https://exa mple.com",
+            "https://-example.com",
+        ] {
+            for key in ["endpoint", "baseURL"] {
+                let options = serde_json::json!({"region": "us-west-2", key: endpoint});
+                assert!(
+                    aws_with(options).is_none(),
+                    "{key} {endpoint:?} configured an account"
+                );
+            }
+        }
+        let no_region = aws_with(serde_json::json!({"endpoint": "https://vpce.example.com"}));
+        assert!(no_region.is_none(), "an endpoint stood in for the region");
+    }
+
+    /// BACKEND-78: a stated `endpoint` that cannot be used does not hand the entry to `baseURL`.
+    /// The regression rejected: the first key that reads as a URL winning.
+    #[test]
+    fn an_aws_block_whose_endpoint_is_refused_does_not_fall_back_to_base_url() {
+        let options = serde_json::json!({
+            "region": "us-west-2",
+            "endpoint": "http://not-https.example.com",
+            "baseURL": "https://fine.example.com"
+        });
+        assert!(aws_with(options).is_none());
     }
 
     /// opencode requires nothing of a model entry, so neither may this. An empty entry is a legal

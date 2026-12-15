@@ -1067,6 +1067,85 @@ qualified name at all, which is what keeps the other rosters' spellings out of t
 `verified-by: bravebot_config::lib::a_gateway_listing_a_name_that_begins_with_xai_is_reached_by_its_qualified_name_alone`
 `verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
 
+<a id="BACKEND-78"></a>
+### BACKEND-78: an `amazon-bedrock` entry may state the host its requests go to, in the person's own files only
+
+An `amazon-bedrock` entry under `provider` may state `options.endpoint` or `options.baseURL`, the host a
+request is sent to in place of `bedrock-runtime.<region>.amazonaws.com`, for an interface VPC endpoint or
+an in-house proxy. Where both are written, `endpoint` is used and `baseURL` is not read. A value that is
+blank after surrounding space is removed is not stated. The value is not a fallback: a stated `endpoint`
+that cannot be used does not hand the entry to `baseURL`.
+
+The value is an `https` URL whose authority is a host and an optional port, with nothing after it but an
+optional `/`. It configures nothing, so the entry gives no account and a request is never sent to the
+regional host in its place, where it
+
+- is not `https` or has no scheme,
+- writes userinfo (`user:token@host`), since this string is signed, sent to and printed,
+- writes a path, a query or a fragment, since a prefix is not read until someone needs one,
+- has an empty host or a host with a character other than letters, digits, `-` and `.`, or
+- writes a port that cannot be read ([BACKEND-62](#BACKEND-62)).
+
+The host is lowercased and a written `:443` is dropped, so the authority that is signed is the one an HTTPS
+client sends as `Host`. A port other than 443 is kept, signed and sent.
+
+The region is still required and is still spelled as [BACKEND-29](#BACKEND-29) says. It names the scope
+of the signature (`Credential=<key>/<date>/<region>/bedrock/aws4_request`), and the signed `host`
+header and the request line carry the stated authority. A Bedrock API key ([BACKEND-77](#BACKEND-77)) is
+sent to the stated host as it is to the regional one. This clause applies to the entry only: the account
+the tier variables configure has no field for a host, and `BRAVEBOT_USE_BEDROCK` reads no endpoint.
+
+The value decides where signed requests and credentials go, so it is read from the layers a person owns
+and from no other: the home file and the file `--settings` names, and the managed file, which pins the
+whole `provider` block ([BACKEND-38](#BACKEND-38)). A project or local layer that names `provider` is
+removed before any key under it is read, whatever the entry says, and `doctor` reports the file
+([BACKEND-24](#BACKEND-24)). No `env` block of any layer carries it, since it is not an environment
+variable and none is read for it. Which layer may state it follows from which file it is and not from
+anything the file says, and nothing in a request or a reply changes the host after it is read
+([routing.md](routing.md)).
+
+`doctor` names an entry dropped for an endpoint it refuses by the rule broken, one sentence for each of
+the four above, and never prints what was written, since it may state credentials. Where an entry's
+endpoint is used, `doctor` names its host in the `ends` line for the entry's AWS credentials, so a person
+sees which host is presented the signature or the key, and the host is printed as the signed `host` is,
+with no userinfo, which the rule above leaves nothing to carry. A machine-level `provider` block replaces
+the person's entries ([BACKEND-38](#BACKEND-38)), and an entry it replaced is not named.
+
+An import of an opencode `amazon-bedrock` entry carries its `endpoint`, or its `baseURL` where it has no
+`endpoint`, only where the value passes the rule above, and carries nothing otherwise
+([IMPORT-4](import.md#IMPORT-4)).
+
+**Not verified.** Whether Bedrock accepts a request for a host other than a regional one, signed with a
+region-scoped signature over that host, is not settled by this tree. A VPC endpoint with private DNS
+serves the regional name, and AWS names its own endpoint hosts as valid for the service, so those are
+expected to verify. A proxy has to forward the request to the regional host with the signature intact or
+re-sign it, and one that does neither will see the service refuse the request. The signature is made for
+the configured region and the stated authority, and nothing here assumes more. Whether a proxy or VPC
+endpoint accepts a Bedrock API key ([BACKEND-77](#BACKEND-77)) sent to it is also not settled.
+
+**Why.** An account that reaches Bedrock only through an interface VPC endpoint or an in-house proxy
+cannot use the regional host, and opencode reads `endpoint` (and `baseURL`) for the same purpose. The host
+is where every signed request and every Bedrock API key goes, so it is decided only by files a person
+wrote ([BACKEND-1](#BACKEND-1)) and is held to `https`, so the signature and the conversation are not sent
+in clear, and to no userinfo, so a secret does not travel in a URL that is printed. A value that cannot be
+used configures nothing and is reported rather than falling back to the regional host, which is a request
+to a place the person did not write.
+
+`verified-by: bravebot_config::bedrock::an_endpoint_is_an_https_host_with_an_optional_port_and_nothing_else`
+`verified-by: bravebot_config::provider::an_aws_block_states_its_host_by_endpoint_before_base_url`
+`verified-by: bravebot_config::provider::an_aws_block_whose_endpoint_cannot_be_used_configures_nothing`
+`verified-by: bravebot_config::provider::an_aws_block_whose_endpoint_is_refused_does_not_fall_back_to_base_url`
+`verified-by: bravebot_config::bedrock::the_tier_variables_account_reaches_the_regional_host`
+`verified-by: bravebot_config::settings::a_checkouts_bedrock_endpoint_is_not_read_and_the_persons_own_is`
+`verified-by: bravebot_config::managed::a_managed_amazon_bedrock_entry_states_its_endpoint`
+`verified-by: bravebot_config::settings::a_refused_bedrock_endpoint_is_recorded_as_the_rule_it_breaks`
+`verified-by: bravebot_bedrock::lib::a_stated_endpoint_is_the_host_a_signed_request_goes_to_and_the_signature_names_the_region`
+`verified-by: bravebot_bedrock::lib::a_bedrock_api_key_goes_to_the_stated_host`
+`verified-by: bravebot_cli::running::doctor_names_the_host_a_bedrock_endpoint_reaches_and_never_a_userinfo`
+`verified-by: bravebot_cli::running::doctor_says_a_checkouts_bedrock_endpoint_is_not_obeyed`
+`verified-by: bravebot_cli::running::doctor_names_the_rule_a_bedrock_endpoint_breaks_and_not_its_value`
+`verified-by: bravebot_config::import::an_opencode_bedrock_endpoint_is_carried_where_it_passes_the_rule`
+
 <a id="BACKEND-77"></a>
 ### BACKEND-77: a Bedrock API key is sent in place of a signature, and is a credential of the person's own and no destination
 
@@ -1115,6 +1194,7 @@ limit does not reach it. This is taken from the issue and has not been checked.
 `verified-by: bravebot_bedrock::lib::a_refused_credential_says_so_rather_than_reporting_a_status`
 `verified-by: bravebot_agent::backend::aws_refusing_a_held_api_key_is_unauthorized_and_does_not_say_to_sign_in`
 `verified-by: bravebot_agent::accounts::an_account_holding_a_bedrock_api_key_is_signed_in_and_asks_no_session`
+`verified-by: bravebot_agent::backend::an_account_holding_a_bedrock_api_key_needs_no_sign_in_and_runs_none`
 `verified-by: bravebot_config::settings::a_checkouts_bedrock_names_configure_no_account_and_the_persons_own_still_do`
 `verified-by: bravebot_config::scrub::a_bedrock_api_key_is_withheld_without_being_configured`
 `verified-by: bravebot_config::lib::an_aws_account_holding_a_bedrock_api_key_is_accounted_for_as_the_key_alone`
@@ -2283,7 +2363,9 @@ profile ARNs a per-user role is commonly scoped to, so a gateway entry pointed a
 reaches nothing.
 
 **The region is required and the endpoint is not.** The host carries the region, so one value
-produces the other and there is nothing left to state. An entry naming no region configures no
+produces the other and there is nothing left to state, unless the entry states a host of its own
+([BACKEND-78](#BACKEND-78)), which the region still has to accompany, since it names the scope of the
+signature. An entry naming no region configures no
 service, for the reason a Bedrock block without one does not: a guessed region is a request that
 fails somewhere far from the mistake. An entry whose region is not lowercase letters, digits and `-`
 starting with a letter or a digit configures no service either, since the host is built from it and
@@ -5684,6 +5766,10 @@ A `provider` entry whose `options.baseURL` writes such a port is not a gateway. 
 entries that stand, and `bravebot doctor` names it by its id and by the text written where the port
 belongs, empty where nothing follows the `:`. The rest of the url is never shown, since it may state
 credentials. Entries that state a readable port, or none, are unaffected by another entry's refusal.
+An `amazon-bedrock` entry whose `options.endpoint` (or `options.baseURL` where it has no `endpoint`)
+writes such a port, or the port `0`, is refused by the same reading and is not an account. `doctor`
+names it by the sentence for an endpoint with no readable host or port ([BACKEND-78](#BACKEND-78)),
+which does not print the text written.
 A `BRAVE_AI_CHAT_ENDPOINT` that writes such a port fails the configuration with an error that names
 the text written there, as a missing scheme fails it.
 
@@ -5694,7 +5780,8 @@ their own ports. A block imported from `opencode.json` is written into the setti
 stands, so the rule applies when that file is read.
 
 **Built:** `bravebot_config::provider::host_and_port`, which `remote` in `mcp.rs` and the two readers
-above call; `Provider::refused`, `Settings::providers_refused` and the `doctor` line;
+above call, and `endpoint_authority` in `bedrock.rs` for the `endpoint` of an `amazon-bedrock` entry
+([BACKEND-78](#BACKEND-78), which names that entry's refusal by its own `doctor` sentence); `Provider::refused`, `Settings::providers_refused` and the `doctor` line;
 `ConfigError::UnreadablePort`.
 
 **Not built:** a refusal shown anywhere but `bravebot doctor` and the error the configuration returns.

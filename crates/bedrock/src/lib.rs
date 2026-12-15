@@ -1246,37 +1246,7 @@ impl<'a> BedrockClient<'a> {
             unreachable!("credentials are prepared before signing");
         };
 
-        let url = self.config.converse_url(model, streaming);
-        let host = self.config.host();
-        let path = path_of(&url);
-
-        let signed = bravebot_signing::sigv4::sign_post(
-            bravebot_signing::sigv4::Credentials {
-                access_key_id: &resolved.access_key_id,
-                secret_access_key: resolved.secret_access_key.expose(),
-                session_token: resolved.session_token.as_ref().map(|t| t.expose()),
-            },
-            &self.config.region,
-            SERVICE,
-            &host,
-            &path,
-            &body,
-            now(),
-        );
-
-        let mut http = Request::post(url, body)
-            .with_client_certificate()
-            .header("content-type", "application/json")
-            .header("host", host)
-            .header("x-amz-date", &signed.date)
-            .header("x-amz-content-sha256", &signed.content_sha256)
-            .header("authorization", &signed.authorization);
-
-        if let Some(token) = &signed.security_token {
-            http = http.header("x-amz-security-token", token);
-        }
-
-        http
+        sign_request(self.config, resolved, model, streaming, body, now())
     }
 
     /// Which model this request names.
@@ -1466,6 +1436,53 @@ fn bearer_request(url: String, host: String, body: Vec<u8>, token: &str) -> Requ
         .header("host", host)
         .header("authorization", format!("Bearer {token}"))
         .refusing_redirects()
+}
+
+/// The signed request for one model, built from the account's region and host.
+///
+/// The signature is scoped to the region and covers the `host` header, which is the host the
+/// request is sent to: the regional one, or the authority the person's own entry states
+/// ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)). Takes the time as a parameter so a
+/// test can check what was signed.
+fn sign_request(
+    config: &Bedrock,
+    resolved: &credentials::Credentials,
+    model: &str,
+    streaming: bool,
+    body: Vec<u8>,
+    timestamp: u64,
+) -> Request {
+    let url = config.converse_url(model, streaming);
+    let host = config.host();
+    let path = path_of(&url);
+
+    let signed = bravebot_signing::sigv4::sign_post(
+        bravebot_signing::sigv4::Credentials {
+            access_key_id: &resolved.access_key_id,
+            secret_access_key: resolved.secret_access_key.expose(),
+            session_token: resolved.session_token.as_ref().map(|t| t.expose()),
+        },
+        &config.region,
+        SERVICE,
+        &host,
+        &path,
+        &body,
+        timestamp,
+    );
+
+    let mut http = Request::post(url, body)
+        .with_client_certificate()
+        .header("content-type", "application/json")
+        .header("host", host)
+        .header("x-amz-date", &signed.date)
+        .header("x-amz-content-sha256", &signed.content_sha256)
+        .header("authorization", &signed.authorization);
+
+    if let Some(token) = &signed.security_token {
+        http = http.header("x-amz-security-token", token);
+    }
+
+    http
 }
 
 /// The path of a URL, for signing.
@@ -2091,6 +2108,115 @@ mod tests {
             http.headers
         );
         assert!(header("x-amz-date").is_some());
+    }
+
+    /// BACKEND-78: a stated endpoint is the host a signed request goes to: the URL, the `host`
+    /// header and the signed `host` are the stated authority, and the signature's scope still names
+    /// the configured region and service. The regressions rejected: the regional host kept in the
+    /// URL or the header, the signature made over the regional host, and the region taken from the
+    /// endpoint.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_stated_endpoint_is_the_host_a_signed_request_goes_to_and_the_signature_names_the_region() {
+        let config = config().with_endpoint(Some("vpce.example.com:8443".to_string()));
+        let credentials = credentials::Credentials {
+            access_key_id: "AKIDEXAMPLE".to_string(),
+            secret_access_key: bravebot_config::Secret::new("a-secret-key"),
+            session_token: None,
+            expires_at: None,
+        };
+        let build = |config: &Bedrock| {
+            sign_request(
+                config,
+                &credentials,
+                "opus-arn",
+                false,
+                b"{}".to_vec(),
+                1_700_000_000,
+            )
+        };
+        let http = build(&config);
+        assert!(
+            http.url.starts_with("https://vpce.example.com:8443/model/"),
+            "{}",
+            http.url
+        );
+        let header = |name: &str| {
+            http.headers
+                .iter()
+                .find(|(held, _)| held.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(header("host").as_deref(), Some("vpce.example.com:8443"));
+        let authorization = header("authorization").expect("signed");
+        assert!(
+            authorization.contains("/us-west-2/bedrock/aws4_request"),
+            "the scope did not name the region: {authorization}"
+        );
+        assert!(
+            authorization.contains("SignedHeaders=host;"),
+            "{authorization}"
+        );
+
+        // The signature covers the host, so the same request for the regional host signs differently.
+        let regional = config.clone().with_endpoint(None);
+        let regional_http = build(&regional);
+        assert!(
+            regional_http
+                .url
+                .starts_with("https://bedrock-runtime.us-west-2.amazonaws.com/"),
+            "{}",
+            regional_http.url
+        );
+        let regional_authorization = regional_http
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            .map(|(_, value)| value.clone())
+            .expect("signed");
+        assert!(
+            regional_authorization.contains("/us-west-2/bedrock/aws4_request"),
+            "{regional_authorization}"
+        );
+        assert_ne!(authorization, regional_authorization);
+    }
+
+    /// BACKEND-78: a Bedrock API key is sent to the stated host as it is to the regional one, as a
+    /// bearer token and with no signature. The regression rejected: the key sent to the regional
+    /// host while the entry states another, or the host header left at the regional one.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_bedrock_api_key_goes_to_the_stated_host() {
+        let config = config()
+            .with_endpoint(Some("proxy.example.com".to_string()))
+            .with_bearer_token(Some(bravebot_config::Secret::new("a-bedrock-key")));
+        let egress = Egress::new();
+        let client = BedrockClient::new(&config, &egress);
+        let http = client
+            .build(
+                &ChatRequest::new("opus-arn", vec![]),
+                "opus-arn",
+                false,
+                None,
+            )
+            .expect("a request");
+        assert!(
+            http.url.starts_with("https://proxy.example.com/model/"),
+            "{}",
+            http.url
+        );
+        let host = http
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("host"))
+            .map(|(_, value)| value.as_str());
+        assert_eq!(host, Some("proxy.example.com"));
+        let authorization = http
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            .map(|(_, value)| value.as_str());
+        assert_eq!(authorization, Some("Bearer a-bedrock-key"));
     }
 
     /// A credential the CLI produced happily can still be refused here: it caches the role

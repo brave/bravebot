@@ -2083,6 +2083,38 @@ mod tests {
         );
     }
 
+    /// BACKEND-78: an `amazon-bedrock` entry that states an endpoint is no gateway, so a key stored
+    /// for an id of that name is not said to work at the endpoint's host, and the account the entry
+    /// configures is still checked once for its profile, as an account stating no endpoint is.
+    #[test]
+    fn a_bedrock_endpoint_is_no_gateway_host_and_does_not_change_the_account_check() {
+        let settings = r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2",
+            "profile": "work", "endpoint": "https://vpce-0abc.bedrock-runtime.us-west-2.vpce.example"}}}}"#;
+        let config = configured(settings, &Ok(Keys::default()));
+        assert_eq!(
+            host_a_key_works_at(&Ok(config.clone()), "amazon-bedrock"),
+            None
+        );
+        let offers = offered(&config.providers, &Managed::default());
+        assert!(offers.iter().all(|offer| offer.id() != "amazon-bedrock"));
+
+        let asked = std::cell::RefCell::new(Vec::new());
+        let rows = bedrock(Ok(config), None, |profile| {
+            asked.borrow_mut().push(profile.map(str::to_string));
+            Asked::Answered(Ok(()))
+        });
+        assert!(
+            rows.iter()
+                .all(|row| matches!(row.standing, Standing::SignedIn(Held::AwsSession)))
+        );
+        assert_eq!(asked.borrow().len(), rows.len());
+        assert_eq!(
+            *asked.borrow(),
+            [Some("work".to_string())],
+            "the account was checked for anything but the entry's profile"
+        );
+    }
+
     /// How the Google Cloud CLI's sign-in stands for `settings` and the variables `exported`, and
     /// whether the CLI was asked, where it answers `answer`.
     fn google_standing(

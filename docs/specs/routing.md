@@ -52,6 +52,12 @@ person endorsed is one, and ROUTE-8 governs it. A reference the planner names is
 a processor chose is not routing, and [ROUTE-10](#ROUTE-10) says what authorises the one argument
 it fills.
 
+The host a backend's requests go to is a routing field of this kind. It comes from a settings file a
+person wrote and is authorised by which file that is, never by what the file says: the home file, the
+file `--settings` names and the managed file may state it, and a project or local layer may not. The
+`options.endpoint` of an `amazon-bedrock` entry is one, and [BACKEND-78](backends.md#BACKEND-78)
+says what it must hold.
+
 A reference name is minted by the driver and handed to the planner, and it arrives back wrapped as
 pessimistically as anything the planner composes, so its own label says nothing about the name
 inside it. What is asked instead is the integrity of the context the planner named it in: a context

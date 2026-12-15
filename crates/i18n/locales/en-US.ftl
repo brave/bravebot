@@ -587,6 +587,10 @@ doctor-ends-bedrock-api-key =
     a Bedrock API key: issued by AWS for the IAM user it belongs to, and sent as a bearer token in place of a signature; it carries no expiry here; ended by deleting it, or making it inactive, in the AWS console for that user, since unsetting the variable or removing it from the settings file ends this machine's custody and the key stays live at AWS
 doctor-ends-aws-session =
     a session credential: issued by AWS STS for the profile, and this program asks the AWS CLI for another as it builds each request, so the expiry ends that copy rather than this program's access; ended at its issuer, since `aws sso logout` clears this machine's copy rather than the session behind it, and the next one is minted from whatever the profile chains to, for as long as that lasts
+# $provider is the id of the `amazon-bedrock` entry and $host the authority its `endpoint` or
+# `baseURL` states, with no userinfo, which the entry cannot hold.
+doctor-ends-aws-endpoint =
+    the AWS credentials of provider { $provider }: presented to { $host }, the endpoint that entry names in place of the regional Bedrock host; the signature or the Bedrock API key goes to that host, so whoever runs it sees them, and they are ended at AWS as above
 doctor-ends-premium-key =
     the premium key: issued by Brave's premium service, which is also the only surface that revokes it; `bravebot auth logout brave` ends this machine's custody and leaves the key live there
 doctor-ends-search-key =
@@ -853,6 +857,14 @@ doctor-settings-provider-ignored =
 # empty where nothing follows the ':'.
 doctor-settings-provider-port-refused =
     provider { $id } is not used: its baseURL writes a port that is not a number up to 65535 (found "{ $port }")
+doctor-bedrock-endpoint-not-https =
+    the amazon-bedrock provider is not used: its endpoint or baseURL is not an https URL
+doctor-bedrock-endpoint-userinfo =
+    the amazon-bedrock provider is not used: its endpoint or baseURL writes a user name or password before the host
+doctor-bedrock-endpoint-path =
+    the amazon-bedrock provider is not used: its endpoint or baseURL writes a path, a query or a fragment, and only a host and an optional port are read
+doctor-bedrock-endpoint-host =
+    the amazon-bedrock provider is not used: its endpoint or baseURL has no host, a host with a character a host name does not have, or a port that is not a number from 1 to 65535
 # A Bedrock region that was written and refused for what it holds, so no AWS account is offered.
 # The region is the text written there and the source says which layer wrote it.
 doctor-region-refused =
