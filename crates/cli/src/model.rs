@@ -537,6 +537,10 @@ mod tests {
     /// The unset-variable sentence draws the name inside `{env:NAME}`. The regression it rejects
     /// is that name reaching the terminal as written, which sends an escape sequence.
     #[test]
+    #[expect(
+        clippy::expect_used,
+        reason = "a fixture that does not configure is a broken test"
+    )]
     fn an_unset_model_variable_is_drawn_as_a_picture() {
         let config = bravebot_config::Config::from_lookup(|name| match name {
             "SERVICES_KEY_AICHAT" => Some("test-signing-key".to_string()),

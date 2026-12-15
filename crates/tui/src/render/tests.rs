@@ -8384,6 +8384,9 @@ fn the_key_list_names_the_mouse_only_where_it_is_reported() {
 
     let on_the_screen = |mouse: Option<bool>, menu: Option<bool>| {
         let mut session = Session::new("none");
+        // The tip for the UTC day shares this screen, and a tip can say "drag". The list is what
+        // these assertions read.
+        session.set_tip_of_the_day(false);
         session.adopt_mouse(mouse);
         session.adopt_context_menu(menu);
         session.type_char('?');
@@ -10777,6 +10780,9 @@ fn a_frame_drawn_after_a_resize_is_the_frame_of_a_terminal_that_size_from_the_st
 
 fn typed(text: &str) -> Session {
     let mut session = Session::new("test");
+    // The opening screen draws the tip for the UTC day, and a tip's words share the screen with
+    // the input. A count of one character over the whole frame would then pass or fail by the day.
+    session.set_tip_of_the_day(false);
     for c in text.chars() {
         session.type_char(c);
     }
