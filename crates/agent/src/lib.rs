@@ -68,6 +68,7 @@ pub mod open_loops;
 pub mod opening;
 pub mod outcome;
 pub mod output_schema;
+pub mod pdf_password;
 pub mod permission_mode;
 pub mod permissions;
 pub mod picture;
