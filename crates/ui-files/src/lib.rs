@@ -2,7 +2,7 @@
 //!
 //! [`replace_memory`] is the one place a memory save is refused for its size, a null, or a file
 //! that is no longer the text the person started from.
-
+#![forbid(unsafe_code)]
 #![cfg_attr(
     not(feature = "binary"),
     allow(

@@ -561,6 +561,50 @@ fn a_finished_compaction_reads_what_it_won_back_and_an_unfinished_one_keeps_the_
     }
 }
 
+/// A finished compaction of a bot session owes a consolidation. One with no bot, one that had
+/// nothing to summarise, one that was stopped, and one that failed owe nothing.
+#[test]
+fn a_finished_compaction_of_a_bot_owes_a_consolidation_and_any_other_end_owes_nothing() {
+    let summary = || bravebot_agent::compact::Compacted {
+        summarised: 4,
+        kept: 2,
+        model: "a-model".to_string(),
+        usage: bravebot_aichat::protocol::Usage {
+            prompt_tokens: 40_000,
+            completion_tokens: 4_000,
+            ..Default::default()
+        },
+    };
+    let mut session = having_sent(&["first question"]);
+    session.as_bot("keeper".to_string());
+    session.begin_aside();
+    compact_ended(&mut session, 100_000, &Ok(Some(summary())), false);
+    assert!(
+        session.take_consolidation(),
+        "a finished compaction of a bot owed no consolidation"
+    );
+
+    let mut session = having_sent(&["first question"]);
+    session.begin_aside();
+    compact_ended(&mut session, 100_000, &Ok(Some(summary())), false);
+    assert!(
+        !session.take_consolidation(),
+        "a finished compaction with no bot owed a consolidation"
+    );
+
+    for (what, done, stopped) in [
+        ("nothing to do", Ok(None), false),
+        ("a stopped request", Err("offline".to_string()), true),
+        ("a failed request", Err("offline".to_string()), false),
+    ] {
+        let mut session = having_sent(&["first question"]);
+        session.as_bot("keeper".to_string());
+        session.begin_aside();
+        compact_ended(&mut session, 100_000, &done, stopped);
+        assert!(!session.take_consolidation(), "{what} owed a consolidation");
+    }
+}
+
 /// With nothing sent there is nothing to search, and a panel saying so is a mode a person then
 /// has to get out of.
 #[test]

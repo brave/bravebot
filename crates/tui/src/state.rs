@@ -3797,6 +3797,20 @@ impl Session {
         ))
     }
 
+    /// Begin a consolidation or a carry-over. The prompt is this program's, so it names nothing.
+    ///
+    /// Called after the bot gate has accepted the prompt. A refusal before that leaves the
+    /// previous turn where it was.
+    pub(crate) fn begin_a_drivers_turn(&mut self, prompt: String) -> String {
+        self.driver_prompt_pending = true;
+        self.begin_turn(
+            prompt,
+            (Vec::new(), Vec::new()),
+            Vec::new(),
+            NamesFrom::nothing(),
+        )
+    }
+
     /// Begin a turn whose prompt the driver wrote around words the person typed after a command.
     ///
     /// The prompt is not part of the line the box handed over, so the line is passed as `names`: the

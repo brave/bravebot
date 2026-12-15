@@ -115,6 +115,8 @@ pub enum Pressed {
         conversation: Option<ConversationAt>,
     },
     Archived(String),
+    /// Edit the selected memory. The editor needs the terminal, so the loop runs it.
+    EditMemory(crate::memory_view::Shown),
 }
 
 impl State {
@@ -267,7 +269,11 @@ impl State {
             KeyCode::Tab => self.switch_list(),
             KeyCode::Esc => return Pressed::ReturnToPrompt,
             KeyCode::Char('n') => self.open_make(),
-            KeyCode::Char('e') if self.list == WhichList::Memory => self.edit_memory(),
+            KeyCode::Char('e') if self.list == WhichList::Memory => {
+                if let Some(shown) = self.memory_to_edit() {
+                    return Pressed::EditMemory(shown);
+                }
+            }
             KeyCode::Char('e') => self.open_edit(),
             KeyCode::Char('a') => self.offer_archive(),
             KeyCode::Char('r') => self.restore_selected(),
@@ -329,26 +335,21 @@ impl State {
         Pressed::Handled
     }
 
-    fn edit_memory(&mut self) {
-        let Some(row) = self.listing.rows.get(self.selected).cloned() else {
-            return;
-        };
-        let Some(folder) = self.memory_folder(&row) else {
-            return;
-        };
+    fn memory_to_edit(&self) -> Option<crate::memory_view::Shown> {
+        let row = self.listing.rows.get(self.selected)?;
+        let folder = self.memory_folder(row)?;
         let trust = self.map_for(&folder);
         let home = bravebot_agent::home::directory();
-        let Some(shown) =
-            crate::memory_view::load(&row, Path::new(&folder), &trust, home.as_deref())
-        else {
-            return;
-        };
-        let running = self.turn_running_for.as_deref() == Some(row.slug.as_str());
-        if let Err(refused) =
-            crate::memory_view::save_from_editor(&shown, running, crate::memory_view::edit)
-        {
-            self.message = Some(refused);
-        }
+        crate::memory_view::load(row, Path::new(&folder), &trust, home.as_deref())
+    }
+
+    pub(crate) fn memory_turn_is_running(&self) -> bool {
+        self.turn_running_for.as_deref()
+            == self
+                .listing
+                .rows
+                .get(self.selected)
+                .map(|row| row.slug.as_str())
     }
 
     /// The selected conversation's folder, or the bot's home when none is selected.
@@ -1677,6 +1678,7 @@ pub fn claim(session: &mut Session, key: KeyEvent) -> Option<Action> {
                 session.return_to_the_list();
             }
         }
+        Pressed::EditMemory(shown) => return Some(Action::EditMemory(shown)),
         Pressed::Handled => {}
     }
     Some(Action::Redraw)
@@ -1798,8 +1800,10 @@ mod tests {
             "the selected conversation was not marked:\n{text}"
         );
 
-        state.press(key(KeyCode::Tab));
-        state.press(key(KeyCode::Tab));
+        // Conversations, Memory, Bots, and back. One switch lands on Memory.
+        for _ in 0..3 {
+            state.press(key(KeyCode::Tab));
+        }
         let text = drawn(&state, 40, 6);
         assert!(
             text.contains("/talk/00"),

@@ -46,7 +46,9 @@ export async function saveForm(value: unknown): Promise<Bot | null> {
   const sent = value as Record<string, unknown>
   return writeBot(async () => {
     const fields = Object.fromEntries(FORM_FIELDS.filter((key) => sent[key] !== undefined).map((key) => [key, sent[key]]))
-    if (isSlug(sent.slug) && botOf(await usableBots(), sent.slug)) return { method: 'bot.edit', params: { slug: sent.slug, ...fields } }
+    // usableBots throws when the file did not parse. A make from that empty list would replace it.
+    const listed = await usableBots()
+    if (isSlug(sent.slug) && botOf(listed, sent.slug)) return { method: 'bot.edit', params: { slug: sent.slug, ...fields } }
     return { method: 'bot.make', params: { avatar: newAvatarSeed(randomUUID()), ...fields } }
   })
 }

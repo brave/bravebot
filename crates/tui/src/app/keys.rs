@@ -45,6 +45,9 @@ pub enum Action {
     /// Write the prompt somewhere with room to think. Needs the terminal, which the loop hands
     /// over to the editor and takes back afterwards.
     Edit,
+    /// Write the selected bot's memory. Needs the terminal, which the loop hands over to the
+    /// editor and takes back afterwards.
+    EditMemory(crate::memory_view::Shown),
     /// Stop the process and hand the terminal to the shell until it is continued (INPUT-47). Needs
     /// the terminal, which the loop gives back before the stop and takes again after it.
     #[cfg(unix)]

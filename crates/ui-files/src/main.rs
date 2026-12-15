@@ -80,6 +80,16 @@ fn root_directory(root: &str) -> io::Result<File> {
     }
     Ok(directory)
 }
+
+/// Open `root`, following a symlink only when it is part of `prefix`.
+#[cfg(all(unix, test))]
+fn descend(root: &str, prefix: &Path) -> io::Result<File> {
+    let (mut directory, rest) = sys::volume_in(Path::new(root), prefix)?;
+    for part in components(rest, true)? {
+        directory = sys::directory_at(&directory, part, false)?;
+    }
+    Ok(directory)
+}
 fn parent_directory(root: &str, path: &str, create: bool) -> io::Result<(File, String)> {
     let parts = components(Path::new(path), false)?;
     let (leaf, parents) = parts
@@ -606,9 +616,10 @@ mod tests {
             // A root whose middle component is a link.
             link(&f.path.join("real"), &f.path.join("linked"), kind);
             let through = f.path.join("linked/project");
+            let opened = root_directory(through.to_str().unwrap());
             assert!(
-                root_directory(through.to_str().unwrap()).is_err(),
-                "{kind:?}"
+                opened.is_err(),
+                "{kind:?} opened the linked root: {opened:?}"
             );
             assert!(
                 call(through.to_str().unwrap(), "read", "folder/file").is_err(),
@@ -974,6 +985,54 @@ mod tests {
             link(&f.path.join("large.txt"), &f.path.join(&name), kind);
             assert!(attachment(&name).is_err(), "{kind:?}");
         }
+    }
+
+    /// A checkout under a symlinked temporary directory is read. A link at the root is not.
+    ///
+    /// macOS keeps the temporary directory behind `/var` -> `/private/var`, and a no-follow open
+    /// of that component answers `ENOTDIR`. The same layout is built here and named as the
+    /// prefix the walk may follow. A link that is the directory a person opened is outside that
+    /// prefix, so a read through it does not reach the target.
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_under_a_symlinked_temporary_directory_is_read_and_a_link_at_the_root_is_not() {
+        let holder = tempfile::tempdir().unwrap();
+        let canonical = fs::canonicalize(holder.path()).unwrap();
+        fs::create_dir_all(canonical.join("private/var/folders/xx/checkout")).unwrap();
+        fs::write(
+            canonical.join("private/var/folders/xx/checkout/file"),
+            "inside",
+        )
+        .unwrap();
+        link(
+            &canonical.join("private/var"),
+            &canonical.join("var"),
+            Link::Symlink,
+        );
+        let prefix = canonical.join("var/folders");
+        let checkout = prefix.join("xx/checkout");
+        let root = descend(checkout.to_str().unwrap(), &prefix).expect("ancestors");
+        let (text, truncated) = read_at(&root, "file", 100).expect("the file under the link");
+        assert!(!truncated);
+        assert_eq!(text, "inside");
+        // The same spelling through the ordinary entry refuses the link, because that entry
+        // follows only the real temporary directory and this tree is not under it.
+        assert!(root_directory(checkout.to_str().unwrap()).is_err());
+
+        fs::write(canonical.join("secret"), "outside").unwrap();
+        link(
+            &canonical.join("private/var/folders/xx/checkout"),
+            &canonical.join("linked-root"),
+            Link::Symlink,
+        );
+        assert!(
+            root_directory(canonical.join("linked-root").to_str().unwrap()).is_err(),
+            "a link at the chosen root must not be entered"
+        );
+        assert_eq!(
+            fs::read_to_string(canonical.join("secret")).unwrap(),
+            "outside"
+        );
     }
 
     /// A root that is not absolute is refused rather than resolved against anything.

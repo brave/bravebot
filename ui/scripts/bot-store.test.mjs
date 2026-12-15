@@ -243,8 +243,10 @@ test('a bots file that cannot be read is never written over, and a bot is not ma
     await assert.rejects(main.saveBot(botRow({ slug: 'new' })), /bots\.json.*expected value/)
     assert.equal(file.calls.some(([method]) => method === 'bot.replace'), false, 'a list that is empty because the file did not parse is not the base of a write')
 
+    const callsBefore = file.calls.length
     await assert.rejects(main.saveForm({ name: 'Form bot', purpose: 'Fill in forms' }), /bots\.json.*expected value/)
-    assert.equal(file.calls.some(([method]) => method === 'bot.replace'), false, 'a make is not made from the empty list either')
+    const written = file.calls.slice(callsBefore).filter(([method]) => method === 'bot.make' || method === 'bot.edit')
+    assert.deepEqual(written, [], 'a make is not made from the empty list either')
     assert.deepEqual(file.rows.map((each) => each.slug), ['kept'], 'and the agent, which refuses it, leaves the rows as they were')
   } finally { clean() }
 })
