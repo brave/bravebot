@@ -596,6 +596,7 @@ CASES = (
     ("apps/android/app/build.gradle.kts", {"android"}),
     ("apps/android/app/src/main/kotlin/com/brave/bravebot/MainActivity.kt", {"android"}),
     ("apps/android/app/gradle.lockfile", {"android", "deps"}),
+    ("apps/android/session/gradle.lockfile", {"android", "deps"}),
     ("apps/android/session/build.gradle.kts", {"android"}),
     ("apps/android/core/src/main/kotlin/com/brave/bravebot/core/WindowPolicy.kt", {"android"}),
     ("contrib/check-android-modules.py", {"android"}),
