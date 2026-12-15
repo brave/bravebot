@@ -5455,8 +5455,8 @@ schedule-state-failing = en échec ({ $count } échecs consécutifs)
 schedule-flag-quiet = silencieuse
 
 # The words the phone's apps draw for the states the session presenter gives (LOCALE-9).
-# The presenter names each by id in crates/session-presenter/src/messages.rs, and the Android app
-# reads them from resources written from here, so a message goes in this file and nowhere else.
+# The presenter names each by id in crates/session-presenter/src/messages.rs, and the phone's
+# library says them from a table written from here, so a message goes in this file and nowhere else.
 phone-composer-label = Message
 phone-composer-placeholder = Faisons quelque chose de génial
 phone-composer-project = Projet { $name }

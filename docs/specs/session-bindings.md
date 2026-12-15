@@ -129,13 +129,18 @@ The library the Android app calls is built with the `replay` feature in a debug 
 <a id="BIND-9"></a>
 ### BIND-9: each state is told with the message that says it
 
-For each state the presenter gives, and for the words that stand by themselves, the bindings give the message that says it: the id of a message of the phone's catalog and the values for its holes, a number as a number and words as the segments the presenter marked. Each function gives the state to the presenter's own and converts what it returns, so the bindings choose no message and no value. A variant of a state, or a label, that the presenter adds and the bindings lack does not compile, and a message of the presenter's that no function gives fails a test. The app finds the string resource of a message by its id, and holds no words of its own.
+For each state the presenter gives, and for the words that stand by themselves, the bindings give the words that say it, in the language of the tag the platform passes first. Each function gives the state to the presenter's own, which names the message and the values for its holes, and says that message with the phone's words ([LOCALE-9](localization.md#LOCALE-9)), so the bindings choose no message and no value, and each message the presenter names is joined to the phone's message of the same name by a match with no catch-all arm. The words come back as pieces: the catalog's words with each number written into them, and the content from the agent or from outside as the segments the presenter marked, in the place the message holds them, so an app draws each mark and never has the words and the content in one string. A variant of a state, or a label, that the presenter adds and the bindings lack does not compile, and a message of the presenter's that no function gives fails a test. The app draws the pieces and holds no words of its own.
 
-**Why.** An app that chose its own words would write the same rules twice. The ids and values come from one place, the presenter, and the catalogs are held to it from the other side ([PRESENT-16](session-presenter.md#PRESENT-16)).
+**Why.** An app that chose its own words, or its own plural forms, would write the same rules twice. The ids and values come from one place, the presenter, the words from one place, the catalogs, and both are said in Rust, so Kotlin and Swift draw the same text ([PRESENT-16](session-presenter.md#PRESENT-16)).
 
 `verified-by: bravebot_session_bindings::tests::every_message_given_is_one_of_the_catalog_with_the_values_for_its_holes`
-`verified-by: bravebot_session_bindings::tests::the_values_of_a_message_cross_as_the_presenter_gave_them`
+`verified-by: bravebot_session_bindings::tests::a_state_is_said_in_the_language_the_platform_names`
+`verified-by: bravebot_session_bindings::tests::content_from_outside_is_kept_apart_from_the_words_with_its_marks`
+`verified-by: bravebot_session_bindings::tests::every_message_given_is_said_in_every_catalog`
+`verified-by: bravebot_session_bindings::tests::every_message_given_is_joined_to_the_message_of_its_own_id`
+`verified-by: by-construction (the phones! macro in crates/session-bindings/src/ffi/messages.rs is a match over the presenter's message names with no catch-all arm, and each arm names a message of the phone's own list, so a message either side lacks does not compile)`
 `verified-by: bravebot_session_bindings::tests::each_exported_function_gives_the_message_of_its_own_state`
+`verified-by: bravebot_session_bindings::tests::each_exported_function_says_the_message_of_its_own_state`
 `verified-by: bravebot_session_bindings::tests::every_message_of_the_presenter_is_given_by_some_function`
 `verified-by: by-construction (crates/session-bindings/src/ffi/messages.rs maps each variant of each state's type to the presenter's by a match with no catch-all arm, and each label in both directions)`
 

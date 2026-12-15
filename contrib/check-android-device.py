@@ -7,7 +7,7 @@
 """Install a build of the Android app on one device or emulator and check how its window looks.
 
 With `--build debug`, the default, it installs the debug APK the app's Gradle build made, starts the
-app, and fails where the screen does not show the phone's words from the generated resources (read
+app, and fails where the screen does not show the phone's words from the catalogs (read
 from the screen's own accessibility tree, in whichever language the device is set to) or where the
 part of a screenshot under those words is one colour, which is how a window kept out of screenshots
 looks. With `--build release` it installs the release APK and fails where that part of a screenshot
@@ -40,13 +40,13 @@ APKS = {
     "debug": ROOT / "apps/android/app/build/outputs/apk/debug/app-debug.apk",
     "release": ROOT / "apps/android/app/build/outputs/apk/release/app-release.apk",
 }
-RESOURCES = ROOT / "apps/android/session/build/generated/rust/res"
+CATALOGS = ROOT / "crates/i18n/locales"
 ACTIVITIES = {
     "debug": "com.brave.bravebot.debug/com.brave.bravebot.MainActivity",
     "release": "com.brave.bravebot/com.brave.bravebot.MainActivity",
 }
 # The message the app's one screen shows.
-MESSAGE = "phone_list_empty"
+MESSAGE = "phone-list-empty"
 
 
 def attached(adb_output):
@@ -55,13 +55,13 @@ def attached(adb_output):
             if line.endswith("\tdevice")]
 
 
-def words(resource_texts):
-    """What `MESSAGE` says in each language the resources are written for."""
+def words(catalog_texts):
+    """What `MESSAGE` says in each catalog that says it on one line."""
     found = []
-    for text in resource_texts:
-        match = re.search(rf'<string name="{MESSAGE}">(.*?)</string>', text)
+    for text in catalog_texts:
+        match = re.search(rf"^{MESSAGE} = (.+)$", text, re.MULTILINE)
         if match:
-            found.append(match.group(1).replace("\\'", "'"))
+            found.append(match.group(1).strip())
     return found
 
 
@@ -214,10 +214,11 @@ def selftest():
         ("one device", attached("List of devices attached\nemulator-5554\tdevice\n"), ["emulator-5554"]),
         ("an unauthorised device", attached("List of devices attached\nabc\tunauthorized\n"), []),
         ("two devices", attached("List of devices attached\na\tdevice\nb\tdevice\n"), ["a", "b"]),
-        ("words in two languages", words(['<string name="phone_list_empty">No sessions yet.</string>',
-                                          '<string name="phone_list_empty">Aucune session.</string>']),
+        ("words in two languages", words(["other = x\nphone-list-empty = No sessions yet.\n",
+                                          "phone-list-empty = Aucune session.\n"]),
          ["No sessions yet.", "Aucune session."]),
-        ("an apostrophe", words(['<string name="phone_list_empty">Don\\\'t</string>']), ["Don't"]),
+        ("an apostrophe", words(["phone-list-empty = Don't\n"]), ["Don't"]),
+        ("a catalog without the message", words(["phone-other = No\n"]), []),
         ("the screen shows the words", shows(tree, ["No sessions yet."]), True),
         ("the screen shows other words", shows('<node text="Other" />', ["No sessions yet."]), False),
         ("where the words are", bounds_of(tree, ["Aucune", "No sessions yet."]), (0, 1, 4, 3)),
@@ -278,11 +279,9 @@ def main():
         print(f"check-android-device: name one of the {len(ready)} ready devices with --serial: {ready}",
               file=sys.stderr)
         return 2
-    accepted = words([path.read_text(encoding="utf-8")
-                      for path in sorted(RESOURCES.glob("values*/phone_messages.xml"))])
+    accepted = words([path.read_text(encoding="utf-8") for path in sorted(CATALOGS.glob("*.ftl"))])
     if not accepted:
-        print("check-android-device: build the app first: the generated resources are missing",
-              file=sys.stderr)
+        print(f"check-android-device: no catalog in {CATALOGS} says {MESSAGE}", file=sys.stderr)
         return 2
     adb(serial, "install", "-r", str(args.apk or APKS[args.build]))
     adb(serial, "shell", "am", "start", "-W", "-n", ACTIVITIES[args.build])

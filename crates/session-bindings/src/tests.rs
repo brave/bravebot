@@ -23,20 +23,22 @@ use bravebot_session_client::Timer as _;
 use serde_json::{Value, json};
 
 use crate::bridge::QueueTimer;
-use crate::ffi::{
-    ApprovalState, AskedKind, Backoff, BindingError, CallState, CardBody, ChatScreen,
-    ClientSettings, ComposerControl, ComposerNote, EndReason, Fill, Intent, KeptSend, Label,
-    LinkState, ListStatus, Message, NotAccepted, NotHereReason, Outcome, PairingDetails,
-    PairingRecord, PinCheck, PlatformError, Problem, PromptAnswer, Reach, RowChange, RowKind,
-    Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, added_line_message,
-    ambient_entry_message, approval_state_message, asked_kind_announcement, asked_kind_message,
-    attached_message, call_state_message, chat_fixtures, composer_control_message,
+use crate::ffi::given::{
+    added_line_message, ambient_entry_message, approval_state_message, asked_kind_announcement,
+    asked_kind_message, attached_message, call_state_message, composer_control_message,
     composer_note_message, counts_message, effect_message, elided_message, end_reason_message,
     failure_message, hidden_message, intent_message, kept_line_message, label_message,
     link_message, list_status_message, not_here_message, omitted_message, own_answer_message,
     preview_message, problem_message, programs_message, project_message, questions_message,
     reach_message, ready_in_message, remark_message, removed_line_message, session_state_message,
     suggested_prompt_messages, unreadable_message, vetted_message, watch_message, way_out_message,
+};
+use crate::ffi::{
+    ApprovalState, AskedKind, Backoff, BindingError, CallState, CardBody, ChatScreen,
+    ClientSettings, ComposerControl, ComposerNote, EndReason, Fill, Intent, KeptSend, Label,
+    LinkState, ListStatus, Message, NotAccepted, NotHereReason, Outcome, PairingDetails,
+    PairingRecord, PinCheck, PlatformError, Problem, PromptAnswer, Reach, RowChange, RowKind,
+    Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, chat_fixtures,
 };
 use crate::objects::{
     Attempt, ChatListener, ChatPresenter, Connection, Connector, Link, LinkEvent, LinkListener,
@@ -2818,9 +2820,92 @@ fn every_message_given() -> Vec<(String, Message)> {
     all
 }
 
-/// Each message an app is given is one of the phone's catalog and carries the values for exactly
-/// the holes the catalog reads, a number for a count and segments for words, so the app can look up
-/// its resource by the id and fill it with nothing else to decide.
+/// Each function the apps call says the message of its own state: its words are what `say` makes of
+/// the message the helper of the same name gives for the same arguments. Several functions take the
+/// same arguments, so a function that called another's helper would compile and is found here.
+#[test]
+fn each_exported_function_says_the_message_of_its_own_state() {
+    macro_rules! says {
+        ($($name:ident($($arg:expr),*)),* $(,)?) => {$(
+            assert_eq!(
+                crate::ffi::$name("en-US", $($arg),*),
+                crate::ffi::say("en-US", &$name($($arg),*)),
+                stringify!($name)
+            );
+        )*};
+    }
+    macro_rules! says_if_any {
+        ($($name:ident($($arg:expr),*)),* $(,)?) => {$(
+            assert_eq!(
+                crate::ffi::$name("en-US", $($arg),*),
+                $name($($arg),*).map(|message| crate::ffi::say("en-US", &message)),
+                stringify!($name)
+            );
+        )*};
+    }
+    says!(
+        end_reason_message(EndReason::ConnectionLost),
+        composer_note_message(ComposerNote::WatchOnly),
+        problem_message(Problem::Failed),
+        asked_kind_message(AskedKind::Write),
+        asked_kind_announcement(AskedKind::Run),
+        approval_state_message(ApprovalState::Approved),
+        call_state_message(CallState::Failed),
+        reach_message(Reach::NoModel),
+        unreadable_message(RowKind::Reply),
+        failure_message(true),
+        session_state_message(SessionState::Closed),
+        link_message(LinkState::Connecting),
+        not_here_message(NotHereReason::OnTheComputer),
+        way_out_message(WayOut::NewSession),
+        intent_message(Intent::Edit),
+        label_message(Label::Close),
+        omitted_message(3),
+        ready_in_message(words("a")),
+        project_message(words("b")),
+        preview_message(2, 9),
+        watch_message(4, words("c")),
+        attached_message(words("d")),
+        vetted_message(words("e")),
+        effect_message(true),
+        counts_message(5, 2, true),
+        remark_message(6),
+        hidden_message(7),
+        added_line_message(words("f")),
+        removed_line_message(words("g")),
+        kept_line_message(words("h")),
+        ambient_entry_message(words("i"), words("j")),
+        elided_message(8),
+        programs_message(9),
+        questions_message(10),
+        own_answer_message(words("k")),
+    );
+    says_if_any!(
+        composer_control_message(ComposerControl::Send),
+        composer_control_message(ComposerControl::NotOffered),
+        list_status_message(ListStatus::Empty),
+    );
+    assert_eq!(
+        crate::ffi::suggested_prompt_messages("fr"),
+        suggested_prompt_messages()
+            .iter()
+            .map(|message| crate::ffi::say("fr", message))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// The message the bindings give is the message of the same id in the phone's table, so the name
+/// the join chose and the id the presenter gave say the same message.
+#[test]
+fn every_message_given_is_joined_to_the_message_of_its_own_id() {
+    for (what, message) in every_message_given() {
+        assert_eq!(message.phone.id(), message.id, "{what}");
+    }
+}
+
+/// Each message the functions give is one of the phone's catalog and carries the values for exactly
+/// the holes the catalog reads, a number for a count and segments for words, so `say` forms its
+/// words from it with nothing else to decide.
 #[test]
 fn every_message_given_is_one_of_the_catalog_with_the_values_for_its_holes() {
     let given = every_message_given();
@@ -2897,11 +2982,11 @@ fn each_exported_function_gives_the_message_of_its_own_state() {
     assert_eq!(failure_message(false).id, "phone-failure-failed");
     assert_eq!(
         composer_control_message(ComposerControl::Send).map(|message| message.id),
-        Some("phone-control-send".to_owned())
+        Some("phone-control-send")
     );
     assert_eq!(
         composer_control_message(ComposerControl::Cancel).map(|message| message.id),
-        Some("phone-control-cancel".to_owned())
+        Some("phone-control-cancel")
     );
     assert_eq!(composer_control_message(ComposerControl::NotOffered), None);
     assert_eq!(
@@ -2934,11 +3019,11 @@ fn each_exported_function_gives_the_message_of_its_own_state() {
 /// left unexported is found here.
 #[test]
 fn every_message_of_the_presenter_is_given_by_some_function() {
-    let mut given: Vec<String> = every_message_given()
+    let mut given: Vec<&str> = every_message_given()
         .into_iter()
         .map(|(_, message)| message.id)
         .collect();
-    let prompts: Vec<String> = suggested_prompt_messages()
+    let prompts: Vec<&str> = suggested_prompt_messages()
         .into_iter()
         .map(|message| message.id)
         .collect();
@@ -2956,4 +3041,77 @@ fn every_message_of_the_presenter_is_given_by_some_function() {
         .filter(|id| !given.iter().any(|given| given == id))
         .collect();
     assert!(missing.is_empty(), "no function gives {missing:?}");
+}
+
+/// The words are the catalog's, in the language the platform names, with the plural of that
+/// language, and a language no catalog answers is the reference's.
+#[test]
+fn a_state_is_said_in_the_language_the_platform_names() {
+    let words = |text: crate::ffi::Text| -> String {
+        text.pieces
+            .into_iter()
+            .map(|piece| match piece {
+                crate::ffi::Piece::Words { text } => text,
+                crate::ffi::Piece::Content { .. } => "<content>".to_owned(),
+            })
+            .collect()
+    };
+    assert_eq!(
+        words(crate::ffi::omitted_message("en-US", 1)),
+        "1 earlier item is no longer kept, so it is not shown."
+    );
+    assert_eq!(
+        words(crate::ffi::omitted_message("fr", 2)),
+        "2 éléments précédents ne sont plus conservés, ils ne sont donc pas affichés."
+    );
+    // French counts zero as one, as the catalog's language does, and not as the words' English.
+    assert_eq!(
+        words(crate::ffi::omitted_message("fr-CA", 0)),
+        "0 élément précédent n'est plus conservé, il n'est donc pas affiché."
+    );
+    assert_eq!(
+        words(crate::ffi::omitted_message("xx", 1)),
+        words(crate::ffi::omitted_message("en-US", 1))
+    );
+}
+
+/// Words from outside are not part of the catalog's words: they come back as the segments the
+/// presenter marked, in the place the message holds them, each mark still a mark.
+#[test]
+fn content_from_outside_is_kept_apart_from_the_words_with_its_marks() {
+    let marked = vec![
+        Segment {
+            text: "a".to_owned(),
+            escaped: false,
+        },
+        Segment {
+            text: "\u{202e}".to_owned(),
+            escaped: true,
+        },
+    ];
+    assert_eq!(
+        crate::ffi::ready_in_message("en-US", marked.clone()).pieces,
+        [
+            crate::ffi::Piece::Words {
+                text: "Ready in ".to_owned()
+            },
+            crate::ffi::Piece::Content { segments: marked }
+        ]
+    );
+}
+
+/// Every message the functions give is said, in each catalog the phone ships in, as words and
+/// not as nothing, so no state is drawn blank.
+#[test]
+fn every_message_given_is_said_in_every_catalog() {
+    for locale in bravebot_i18n::LOCALES {
+        for (what, message) in every_message_given() {
+            let said = crate::ffi::say(locale.tag(), &message);
+            assert!(
+                !said.pieces.is_empty(),
+                "{what} said nothing in {}",
+                locale.tag()
+            );
+        }
+    }
 }
