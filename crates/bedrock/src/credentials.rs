@@ -95,15 +95,21 @@ fn installed_in(path: &OsStr) -> Option<Resolved> {
 ///   `less -R` is removed. `PYTHONWARNINGS` can import a module by name, and
 ///   `BOTOCORE_EXPERIMENTAL__PLUGINS` is read by botocore 1 for the plug-ins a client loads (no
 ///   run loaded a module through it); both are options and are removed whatever they hold.
+/// - `AWS_DATA_PATH` is a list of directories the CLI reads service models from before it reads its
+///   packaged ones. It runs nothing, and a `sso/2019-06-10/endpoint-rule-set-1.json` in one of them
+///   chooses the host that receives the SSO bearer token, the account and the role of the
+///   credential request, which the unconfined CLI sends with the person's access to
+///   `~/.aws/sso/cache`. It is judged entry by entry, as a [`Names::Directories`], so one entry a
+///   stage may write removes the whole variable.
 ///
 /// An `aws` that is the frozen executable does not read `PYTHONPATH` or the other `PYTHON*`
 /// variables. An `aws` that is a script (pip, Homebrew) does: the generic names cover
 /// `PYTHONPATH`, `PYTHONHOME`, `PYTHONUSERBASE` and `PYTHONPYCACHEPREFIX`, and `BASH_ENV`,
 /// `SHELLOPTS`, `PS4`, the `BASH_FUNC_` prefix and the pyenv and asdf names cover a shim. The
 /// frozen executable runs `AWS_PAGER` and `PAGER` only for output on a terminal, which every start
-/// here has piped. `AWS_DATA_PATH` names JSON service models, `AWS_CA_BUNDLE`, `SSL_CERT_FILE` and
+/// here has piped. `AWS_CA_BUNDLE`, `SSL_CERT_FILE` and
 /// `SSL_CERT_DIR` name certificates, and `AWS_WEB_IDENTITY_TOKEN_FILE` names a token; none is run.
-const CODE_SELECTORS: [(&str, Names); 18] = [
+const CODE_SELECTORS: [(&str, Names); 19] = [
     ("AWS_CONFIG_FILE", Names::File),
     ("AWS_SHARED_CREDENTIALS_FILE", Names::File),
     selectors::BROWSER,
@@ -122,6 +128,7 @@ const CODE_SELECTORS: [(&str, Names); 18] = [
     ("MANPAGER", Names::Commands),
     ("PYTHONWARNINGS", Names::Options),
     ("BOTOCORE_EXPERIMENTAL__PLUGINS", Names::Options),
+    ("AWS_DATA_PATH", Names::Directories),
 ];
 
 /// A command for that program, with this agent's own credentials taken off it.
@@ -1699,7 +1706,8 @@ mod tests {
     }
 
     /// A variable of the CLI's that selects no code is left as the person set it, whatever it
-    /// names: the CLI is run to resolve these.
+    /// names: the CLI is run to resolve these. `AWS_DATA_PATH` is not here: it selects the host a
+    /// credential request goes to.
     #[test]
     fn an_aws_value_that_selects_no_code_is_left_as_set() {
         let (session, planted, _genuine, _safe) = planted_and_genuine("credentials-other-values");
@@ -1709,11 +1717,57 @@ mod tests {
             "AWS_WEB_IDENTITY_TOKEN_FILE",
             "AWS_CA_BUNDLE",
             "AWS_PAGER",
-            "AWS_DATA_PATH",
             "SSL_CERT_FILE",
         ] {
             assert!(!withheld(other, &planted, &session), "{other}");
         }
+    }
+
+    /// SANDBOX-30. `AWS_DATA_PATH` lists directories the CLI reads service models from before its
+    /// packaged ones, and an `sso/2019-06-10/endpoint-rule-set-1.json` in one of them chooses the
+    /// host the SSO bearer token is sent to. The regressions it rejects: the name left as set, so a
+    /// model a stage wrote in a listed directory moves a request that carries the token, a list judged
+    /// as one path, which names no directory and removes a person's own list, and a list judged by
+    /// its first entry only.
+    #[test]
+    fn an_aws_model_directory_a_stage_may_write_is_not_one_the_cli_is_told_to_read() {
+        let (session, _planted, _genuine, safe) = planted_and_genuine("credentials-data-path");
+        let models = session.join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        let genuine_models = safe.join("models");
+        std::fs::create_dir_all(&genuine_models).unwrap();
+        let mixed = std::env::join_paths([&genuine_models, &models]).unwrap();
+        let mixed_last_safe = std::env::join_paths([&models, &genuine_models]).unwrap();
+        let genuine_list = std::env::join_paths([&genuine_models, &safe]).unwrap();
+
+        assert!(withheld("AWS_DATA_PATH", &models, &session));
+        assert!(withheld("AWS_DATA_PATH", &session, &session));
+        assert!(withheld("AWS_DATA_PATH", Path::new(&mixed), &session));
+        assert!(withheld(
+            "AWS_DATA_PATH",
+            Path::new(&mixed_last_safe),
+            &session
+        ));
+        assert!(withheld("AWS_DATA_PATH", Path::new("models"), &session));
+        assert!(withheld("AWS_DATA_PATH", &safe.join("not-yet"), &session));
+        #[cfg(unix)]
+        assert!(withheld(
+            "AWS_DATA_PATH",
+            &link_to("credentials-data-path", &models),
+            &session
+        ));
+        assert!(!withheld("AWS_DATA_PATH", &genuine_models, &session));
+        assert!(!withheld(
+            "AWS_DATA_PATH",
+            Path::new(&genuine_list),
+            &session
+        ));
+        #[cfg(unix)]
+        assert!(!withheld(
+            "AWS_DATA_PATH",
+            &link_to("credentials-data-path-safe", &genuine_models),
+            &session
+        ));
     }
 
     /// A checked start removes the generic names of `CODE_SELECTORS` in the sandbox crate as well

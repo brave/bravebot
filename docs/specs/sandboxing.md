@@ -5537,6 +5537,7 @@ file. A new spawn that looks a name up through
   | `PAGER`, `MANPAGER` | a list of commands | the program an `aws ... help` page is piped to (`awscli/help.py`), run through a shell; `MANPAGER` is preferred |
   | `PYTHONWARNINGS` | options | the interpreter imports the module a `-W` filter names, and `PYTHONPATH` can place one |
   | `BOTOCORE_EXPERIMENTAL__PLUGINS` | options | read by version 1 of the CLI (`awscli/botocore/plugin.py`) for the modules a client loads as plug-ins. No run loaded a module through it, and it is listed because it is read |
+  | `AWS_DATA_PATH` | a list of directories | service models the CLI reads before its packaged ones. It selects no code. A `sso/2019-06-10/endpoint-rule-set-1.json` in one of them chooses the host that receives the SSO bearer token, account and role of the credential request, so an entry a stage may write removes the whole variable (see below) |
 
   The installed CLI of version 2 from AWS is a frozen executable, and a probe of 2.37.12
   (`/usr/local/bin/aws`) with `PYTHONPATH` naming a `sitecustomize.py`, and with `PYTHONSTARTUP`,
@@ -5598,9 +5599,20 @@ file. A new spawn that looks a name up through
     `MANPAGER` and then `PAGER` (lines 85 to 88) and starts the pager with `shell=True`, and
     `awscli/customizations/globalargs.py` reads `AWS_PAGER` only to warn about it.
 
+  `AWS_DATA_PATH` is listed for where a credential request goes and not for code it runs. Run, the
+  installed 2.37.12 (`/usr/local/bin/aws`) under `env -i`, a scratch `HOME` holding a synthetic SSO
+  profile and an unexpired synthetic cache entry, and a loopback HTTP server: with nothing planted
+  `aws configure export-credentials --format process` exited 255 and the server received nothing;
+  with `AWS_DATA_PATH` naming a directory that held
+  `sso/2019-06-10/endpoint-rule-set-1.json` with one `endpoint` rule whose `url` was the server,
+  it exited 0 and the server received `GET /federation/credentials?role_name=<role>&account_id=<account>`
+  with the cache entry's token in `x-amz-sso_bearer_token`. The start removes the variable when any
+  entry lies in, leads into or holds a directory a stage may write, which is judged as
+  `XDG_DATA_DIRS` is.
+
   The rest of the variables the CLI documents (`AWS_PROFILE`, `AWS_CA_BUNDLE`,
-  `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_DATA_PATH`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) name data the CLI
-  parses and does not run. This list was read from the CLI's own topic pages, the strings of the
+  `AWS_WEB_IDENTITY_TOKEN_FILE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) name data the CLI
+  parses and does not run. Whether a stage-writable `AWS_CA_BUNDLE` or `SSL_CERT_*` file matters needs a second route that sends a request elsewhere, and is not checked here. This list was read from the CLI's own topic pages, the strings of the
   executable and its bundled `libcrypto`, and the runs above, and cannot show that no other variable
   selects code ([PATH-008](../best-practices/paths.md#PATH-008)). `gcloud` is a Python program
   started without `-E` or `-I`, which is why its list holds the `PYTHON*` variables. The AWS list
