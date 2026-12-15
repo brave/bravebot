@@ -189,7 +189,8 @@ pub(super) fn manifest_animated(
                 // answered.
                 crate::remote_confirm::ToMain::Manifest(request) => {
                     mark_title(terminal, crate::title::State::Waiting);
-                    let answer = crate::confirm::ask_manifest(terminal, &request);
+                    let answer =
+                        crate::confirm::ask_manifest(terminal, session.wheel_rows(), &request);
                     mark_title(terminal, crate::title::State::Working);
                     // Nothing is noted on the transcript, for the reason a turn notes nothing: the
                     // answer covers this plan and no other, so there is no standing decision to
@@ -200,19 +201,22 @@ pub(super) fn manifest_animated(
                 // Approving the plan was not approving its writes, so each one is still put to the
                 // person as its step reaches it.
                 crate::remote_confirm::ToMain::Write(request) => {
-                    let answer = crate::confirm::ask(terminal, &request);
+                    let answer = crate::confirm::ask(terminal, session.wheel_rows(), &request);
                     replying.plainly(session, answer, crate::remote_confirm::Reply::Write);
                 }
                 crate::remote_confirm::ToMain::Fetch(request) => {
-                    let answer = crate::confirm::ask_fetch(terminal, &request);
+                    let answer =
+                        crate::confirm::ask_fetch(terminal, session.wheel_rows(), &request);
                     replying.plainly(session, answer, crate::remote_confirm::Reply::Fetch);
                 }
                 crate::remote_confirm::ToMain::Vouch(request) => {
-                    let answer = crate::confirm::ask_vouch(terminal, &request);
+                    let answer =
+                        crate::confirm::ask_vouch(terminal, session.wheel_rows(), &request);
                     replying.plainly(session, answer, crate::remote_confirm::Reply::Vouch);
                 }
                 crate::remote_confirm::ToMain::Exposure(request) => {
-                    let answer = crate::confirm::ask_exposure(terminal, &request);
+                    let answer =
+                        crate::confirm::ask_exposure(terminal, session.wheel_rows(), &request);
                     replying.plainly(session, answer, crate::remote_confirm::Reply::Exposure);
                 }
                 // A server's list is put before the plan, and each call as its step reaches it
@@ -226,7 +230,8 @@ pub(super) fn manifest_animated(
                 // The calls an apply step resolved to, as one list: a yes makes every call drawn,
                 // and nothing but the person answers it (`docs/design/manifest-apply.md`).
                 crate::remote_confirm::ToMain::Apply(request) => {
-                    let answer = crate::confirm::ask_apply(terminal, &request);
+                    let answer =
+                        crate::confirm::ask_apply(terminal, session.wheel_rows(), &request);
                     let every: Vec<usize> = (0..request.calls.len()).collect();
                     replying.plainly(session, answer, |decision| {
                         crate::remote_confirm::Reply::Apply(match decision {
@@ -1046,7 +1051,7 @@ pub(super) fn with_session_skill_mode(task: Task, session: &Session) -> Task {
 ///
 /// What asks nothing has already been taken into the session by the caller. A message that blocks
 /// the worker on the person turns the title to waiting for as long as its prompt is open.
-fn answer_in_a_turn(
+pub(super) fn answer_in_a_turn(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     session: &mut Session,
     replying: &Replying<'_>,
@@ -1064,16 +1069,19 @@ fn answer_in_a_turn(
             // captured is read now, before the prompt holds everything it would be read
             // from.
             let mouse = session.mouse_captured();
-            let answer = crate::confirm::ask_editing(terminal, &request, |terminal, body, path| {
-                edit_body(terminal, mouse, body, path)
-            });
+            let answer = crate::confirm::ask_editing(
+                terminal,
+                session.wheel_rows(),
+                &request,
+                |terminal, body, path| edit_body(terminal, mouse, body, path),
+            );
             // The stop is set before the answer goes back, so the worker sees it as soon as it
             // wakes. A closed channel means the worker is already gone, so there is nothing to
             // answer and the loop below will collect its result.
             replying.plainly(session, answer, crate::remote_confirm::Reply::Write);
         }
         crate::remote_confirm::ToMain::Run(request) => {
-            let answer = crate::confirm::ask_run(terminal, &request);
+            let answer = crate::confirm::ask_run(terminal, session.wheel_rows(), &request);
             // What was vouched for travels back with the turn's outcome, exactly as the
             // trust map does: the tool records it on the policy, and the policy carries it
             // out. Recording it here as well would give the session a second copy to
@@ -1081,7 +1089,7 @@ fn answer_in_a_turn(
             replying.plainly(session, answer, crate::remote_confirm::Reply::Run);
         }
         crate::remote_confirm::ToMain::ReadOutput(request) => {
-            let answer = crate::confirm::ask_output(terminal, &request);
+            let answer = crate::confirm::ask_output(terminal, session.wheel_rows(), &request);
             // The standing key, handled as at the other vetting prompt and for the same
             // reasons: the approval itself leaves no rule behind, and turning the mode on is
             // the interface's own standing decision rather than the turn's, so the answer the
@@ -1094,7 +1102,7 @@ fn answer_in_a_turn(
             );
         }
         crate::remote_confirm::ToMain::Vet(request) => {
-            let answer = crate::confirm::ask_vet(terminal, &request);
+            let answer = crate::confirm::ask_vet(terminal, session.wheel_rows(), &request);
             // The approval itself is noted nowhere: it covers the bytes that were on the
             // screen and leaves no rule behind, so there is no standing decision to record.
             // Turning the mode on is a standing decision, and it is the interface's own rather
@@ -1120,7 +1128,7 @@ fn answer_in_a_turn(
             answer_server_in_a_turn(terminal, session, replying, &request);
         }
         crate::remote_confirm::ToMain::Manifest(request) => {
-            let answer = crate::confirm::ask_manifest(terminal, &request);
+            let answer = crate::confirm::ask_manifest(terminal, session.wheel_rows(), &request);
             // Nothing is noted on the transcript. The answer covers this plan and no other, so
             // there is no standing decision to record, and the plan itself is about to be
             // walked in the open where the transcript will show every step of it.
@@ -1133,20 +1141,23 @@ fn answer_in_a_turn(
             answer_mcp_call_in_a_turn(terminal, session, replying, &request);
         }
         crate::remote_confirm::ToMain::Move(request) => {
-            let answer = crate::confirm::ask_move(terminal, &request);
+            let answer = crate::confirm::ask_move(terminal, session.wheel_rows(), &request);
             replying.plainly(session, answer, crate::remote_confirm::Reply::Move);
         }
         crate::remote_confirm::ToMain::Path(request) => {
-            let answer = crate::confirm::ask_path(terminal, &request);
+            let answer = crate::confirm::ask_path(terminal, session.wheel_rows(), &request);
             replying.plainly(session, answer, crate::remote_confirm::Reply::Path);
         }
         crate::remote_confirm::ToMain::Hook(request) => {
-            let answer = crate::confirm::ask_hook(terminal, &request);
+            let answer = crate::confirm::ask_hook(terminal, session.wheel_rows(), &request);
             replying.plainly(session, answer, crate::remote_confirm::Reply::Hook);
         }
         crate::remote_confirm::ToMain::Host(request) => {
-            let answer = crate::confirm::ask_host(terminal, &request);
+            let answer = crate::confirm::ask_host(terminal, session.wheel_rows(), &request);
             replying.plainly(session, answer, crate::remote_confirm::Reply::Host);
+        }
+        crate::remote_confirm::ToMain::Ask(asking) if asking.server.is_some() => {
+            answer_server_form_in_a_turn(terminal, replying, &asking);
         }
         crate::remote_confirm::ToMain::Ask(asking) => {
             let idle = session.ask_idle_for(&asking);
@@ -1174,6 +1185,22 @@ fn answer_in_a_turn(
     }
 }
 
+/// Put a form an MCP server asks to the person and send the answer back.
+///
+/// A server's form is never read against the session's memory and never written to it: the answer
+/// goes to the server that asked and nowhere else (SERVERS-28).
+fn answer_server_form_in_a_turn(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    replying: &Replying<'_>,
+    asking: &bravebot_core::ask::Asking,
+) {
+    let answers = crate::ask::ask(terminal, asking);
+    replying
+        .answer_tx
+        .send(crate::remote_confirm::Reply::Ask(answers))
+        .ok();
+}
+
 /// Put a fetch to the person and send the answer back.
 ///
 /// A yes covers this one URL and is noted nowhere. A yes for the session is said on the transcript,
@@ -1184,7 +1211,7 @@ fn answer_fetch_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::FetchRequest,
 ) {
-    let answer = crate::confirm::ask_fetch(terminal, request);
+    let answer = crate::confirm::ask_fetch(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,
@@ -1204,7 +1231,7 @@ fn answer_vouch_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::VouchRequest,
 ) {
-    let answer = crate::confirm::ask_vouch(terminal, request);
+    let answer = crate::confirm::ask_vouch(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,
@@ -1226,7 +1253,7 @@ fn answer_exposure_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::ExposureRequest,
 ) {
-    let answer = crate::confirm::ask_exposure(terminal, request);
+    let answer = crate::confirm::ask_exposure(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,
@@ -1249,7 +1276,7 @@ fn answer_server_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::ServerRequest,
 ) {
-    let answer = crate::confirm::ask_server(terminal, request);
+    let answer = crate::confirm::ask_server(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,
@@ -1276,7 +1303,7 @@ fn answer_tool_list_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::ToolListRequest,
 ) {
-    let answer = crate::confirm::ask_tool_list(terminal, request);
+    let answer = crate::confirm::ask_tool_list(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,
@@ -1302,7 +1329,7 @@ fn answer_mcp_call_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::McpCallRequest,
 ) {
-    let answer = crate::confirm::ask_mcp_call(terminal, request);
+    let answer = crate::confirm::ask_mcp_call(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,
@@ -1330,6 +1357,12 @@ pub(super) fn with_session_limit(task: Task, session: &Session) -> Task {
 /// `None` where the session named none, which leaves the turn to the `advisorModel` setting.
 pub(super) fn with_session_advisor(task: Task, session: &Session) -> Task {
     task.with_advisor(session.advisor().map(str::to_string))
+}
+
+/// The image model `/image-model` chose, carried on the turn so `image_generate` follows the
+/// session override (or `Some("")` for `/image-model off`).
+pub(super) fn with_session_image_model(task: Task, session: &Session) -> Task {
+    task.with_image_model(session.image_model().map(str::to_string))
 }
 
 /// Carry the attachments owned by the submitted line into its turn request.
@@ -1565,8 +1598,10 @@ pub(super) fn the_turn_task(
         task = task.keeping_jobs(kept);
     }
     task = with_mcp_prompt(task, session, prompt, wrote);
+    task = with_event_read(task, session);
     task = with_submitted_attachments(task, session);
     task = with_session_advisor(task, session);
+    task = with_session_image_model(task, session);
     task = with_session_style(task, session);
     task = with_own_repository(task, session);
     task = with_session_skill_mode(task, session);
@@ -1696,6 +1731,13 @@ pub(super) fn definitions_offered(
         bravebot_mentions::definition_entry(definition.name(), definition.description())
     })
     .collect()
+}
+
+/// Carry the event read the person asked for with `/event` into the turn starting now, taken so
+/// no later turn inherits it (SERVERS-29). The request is the person's own typed words, parsed by
+/// the shared parser, so it is the same for every turn that carries one and names no event byte.
+pub(super) fn with_event_read(task: Task, session: &mut Session) -> Task {
+    task.with_event_read(session.take_event_read())
 }
 
 /// Carry the prompt of an MCP server a line runs, which the turn fetches (CMD-26).
@@ -1980,6 +2022,10 @@ pub(super) fn refusal_note(
 ///
 /// Split out from `fold_outcome` so a test can call it: that function takes a whole
 /// [`turn::Outcome`], which nothing outside the agent crate can build.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the arguments are the pieces of a finished turn's outcome, each its own type, that the session records"
+)]
 pub(super) fn complete_turn(
     session: &mut Session,
     reply: String,
@@ -1987,12 +2033,15 @@ pub(super) fn complete_turn(
     tokens: u64,
     output_tokens: u64,
     cached: bravebot_aichat::protocol::Cached,
+    cache_misses: bravebot_aichat::protocol::CacheMissCounts,
     answered_as: Option<String>,
 ) {
     session.complete_as(reply, trail, tokens, answered_as);
-    session.charged_split(
-        bravebot_session::sessions::Split::of(tokens, output_tokens).with_cache(cached),
-    );
+    // The counts were taken for each request as it completed, so they are carried and not
+    // classified again from the turn's summed cache figures (SESSION-41).
+    let mut split = bravebot_session::sessions::Split::of(tokens, output_tokens).with_cache(cached);
+    split.cache_misses = cache_misses;
+    session.charged_split(split);
 }
 
 /// Fold a finished turn into the session.
@@ -2022,6 +2071,7 @@ pub(super) fn fold_outcome(
                 outcome.tokens,
                 outcome.output_tokens,
                 outcome.cached,
+                outcome.cache_misses,
                 outcome
                     .addressed
                     .as_ref()

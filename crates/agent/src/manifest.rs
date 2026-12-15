@@ -844,7 +844,9 @@ fn run_accounted<S: Sink, C: Confirmer, R: Reporter>(
         cancel,
     ) {
         Ok(settling) => {
-            accounting.spent.add_unbudgeted(settling.usage);
+            accounting
+                .spent
+                .add_unbudgeted_counted(settling.usage, settling.cache_misses);
             accounting.elapsed.stalled += settling.waited;
             accounting.publish(reporter);
         }
@@ -893,6 +895,7 @@ fn run_accounted<S: Sink, C: Confirmer, R: Reporter>(
         cancel,
         task.model.as_deref(),
         &task.prompt,
+        task.check_quiet_marker,
         &task.permission_mode,
         &task.permissions,
         &mut attempt,
@@ -1410,6 +1413,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
     cancel: &Cancel,
     chosen_model: Option<&str>,
     task: &str,
+    check_quiet_marker: bool,
     permission_mode: &crate::LiveMode,
     permissions: &bravebot_core::permissions::Permissions,
     attempt: &mut Attempt,
@@ -1668,6 +1672,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
         }
     };
 
+    let silent = check_quiet_marker && crate::turn::is_silent_answer(&mut policy, &reply);
     let trust = policy.trust();
     let programs = policy.programs().clone();
     let asked_about = policy.asked().clone();
@@ -1675,6 +1680,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
     Ok(Outcome {
         answer: reply.clone(),
         reply,
+        silent,
         attempt: Some(attempt.clone()),
         addressed: None,
         compared_the_model_itself: false,
@@ -1693,6 +1699,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
         budgeted_tokens: accounting.spent.budgeted_tokens,
         output_tokens: accounting.spent.output_tokens,
         cached: accounting.spent.cached,
+        cache_misses: accounting.spent.cache_misses,
         context_tokens: 0,
         premium,
         // A manifest run has no loop to pace and is offered no way to ask for one.
@@ -2636,6 +2643,7 @@ fn write<S: Sink, C: Confirmer>(
             may_always: standing.may_always,
             record: standing.record.clone(),
             may_edit: false,
+            outgoing: None,
         };
         // Read as the question is put, exactly as a turn's write reads it.
         let mode = permission_mode.get();

@@ -31,8 +31,12 @@ use super::{ask_drawing, definition_body, fact_list, skill_body, untrusted};
 pub use bravebot_agent::plugin_listing::{Delta, PartDeltas, UpdateRequest};
 
 /// Put the update question to the person, blocking until answered. Only a yes returns true.
-pub fn ask_update<B: Backend>(terminal: &mut Terminal<B>, request: &UpdateRequest) -> bool {
-    ask_update_reading(terminal, request, next_press)
+pub fn ask_update<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &UpdateRequest,
+) -> bool {
+    ask_update_reading(terminal, request, || next_press(wheel_rows))
 }
 
 /// [`ask_update`], taking each event from `next`, so a test can stand in for the terminal.

@@ -235,15 +235,30 @@ impl Models {
     /// As [`Models::refuses`], for a model that is spelled more than one way.
     ///
     /// A gateway model is asked for as `openrouter/z-ai/glm-4.6` and sent to the gateway as
-    /// `z-ai/glm-4.6`, and an entry may be written either way. A deny entry naming any spelling
-    /// refuses it, and an allow entry naming any spelling permits it, so the one model gets one
-    /// answer whichever way the administrator wrote it down.
+    /// `z-ai/glm-4.6`, and an entry may be written either way. Both lists are compared with
+    /// `spellings`. [`Models::refuses_spelled`] is the same check where a deny may name a spelling
+    /// an allow may not.
     pub fn refuses_any(&self, spellings: &[&str]) -> Option<(&Path, ModelRefusal)> {
-        let names = || spellings.iter().map(|name| name.trim());
+        self.refuses_spelled(spellings, spellings)
+    }
+
+    /// A deny entry naming any of `denied_as` refuses the model, and is read before the allow list.
+    /// An allow entry permits the model only when it names one of `allowed_as`.
+    ///
+    /// The two slices differ for a gateway alias. The map key is the person's own settings, so it
+    /// can add a refusal and cannot add a permission for a sent id the allow list never named
+    /// ([BACKEND-48](../../../docs/specs/backends.md#BACKEND-48)).
+    pub fn refuses_spelled(
+        &self,
+        denied_as: &[&str],
+        allowed_as: &[&str],
+    ) -> Option<(&Path, ModelRefusal)> {
+        let denied_names = || denied_as.iter().map(|name| name.trim());
+        let allowed_names = || allowed_as.iter().map(|name| name.trim());
         let refusal = match self
             .denied
             .iter()
-            .any(|denied| names().any(|name| denied == name))
+            .any(|denied| denied_names().any(|name| denied == name))
         {
             true => Some(ModelRefusal::Denied),
             false => self
@@ -252,7 +267,7 @@ impl Models {
                 .filter(|allowed| {
                     !allowed
                         .iter()
-                        .any(|allowed| names().any(|name| allowed == name))
+                        .any(|allowed| allowed_names().any(|name| allowed == name))
                 })
                 .map(|_| ModelRefusal::NotAllowed),
         };
@@ -324,6 +339,11 @@ pub struct Managed {
     /// Kept apart from [`Managed::pinned`], since nothing is pinned: an administrator who wrote it
     /// believing it binds would otherwise find no word that it does not.
     start_in_auto_named: bool,
+    /// Whether the file stated `privateValues`, whatever it holds, which is not read from this
+    /// layer and so decides nothing, for `doctor` to say so (CRED-27). Kept apart from
+    /// [`Managed::pinned`] for the reason `start_in_auto_named` is. Only the fact is kept: the
+    /// entries are values the person typed as private and are not held here.
+    private_values_named: bool,
     /// Whether the file wrote `acp.slashCommands` as `true`, which is not read from this layer and
     /// so decides nothing, for `doctor` to say so (ACP-13). Kept apart from [`Managed::pinned`] for
     /// the reason `start_in_auto_named` is.
@@ -511,6 +531,7 @@ impl Managed {
             narrowing,
             narrowing_unreadable,
             start_in_auto_named: layer.start_in_auto(),
+            private_values_named: root.get("privateValues").is_some(),
             slash_commands_named: layer.slash_commands(),
             turned_off: [
                 (CRASH_REPORTS_KEY, root.get(CRASH_REPORTS_KEY)),
@@ -680,6 +701,14 @@ impl Managed {
     /// sessions open in auto is the person's to say (AUTO-1).
     pub fn names_start_in_auto(&self) -> bool {
         self.start_in_auto_named
+    }
+
+    /// Whether the file stated `privateValues`, whatever it holds, which a managed file cannot
+    /// do: which values are private is the person's to say (CRED-27). An empty list, a list with no
+    /// usable entry and a value that is not an array are named too, since the administrator who
+    /// wrote the key believes it binds.
+    pub fn names_private_values(&self) -> bool {
+        self.private_values_named
     }
 
     /// Whether the file named `acp.slashCommands` as `true`, which a managed file cannot set: which
@@ -1948,7 +1977,7 @@ mod tests {
         for other in [
             "arn:aws:bedrock:::some-other-model",
             "arn:aws:bedrock:::approved-opus-v2",
-            "automatic-bravebot",
+            "claude-3-sonnet",
             "",
         ] {
             assert_eq!(

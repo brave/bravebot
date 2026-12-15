@@ -17,6 +17,7 @@
  */
 
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import { REQUEST_CHANNEL } from '../shared/channels'
 import type { BridgeEvent, BridgeFailure } from '../shared/protocol'
 import type { StoredLayout } from '../shared/layout'
 import type { PanelName } from '../shared/state'
@@ -165,7 +166,7 @@ const api = {
   },
   /** Call one of the agent's methods. Never throws; failures come back in `error`. */
   request<T>(method: string, params?: Record<string, unknown>): Promise<Answer<T>> {
-    return ipcRenderer.invoke('bravebot:request', method, params ?? {}) as Promise<Answer<T>>
+    return ipcRenderer.invoke(REQUEST_CHANNEL, method, params ?? {}) as Promise<Answer<T>>
   },
 
   /**

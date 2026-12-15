@@ -26,8 +26,9 @@ pub mod protocol;
 
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, SseDecoder, Usage};
+use crate::request_rate::RateKey;
 use crate::{
-    Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress, addressed,
+    Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress, ReplyWithin, addressed,
     attempts_allowed, learned_key, pause_before_retry, read_in_background, refuses_the_body,
     reply_bound, worth_another_attempt,
 };
@@ -44,6 +45,7 @@ use protocol::{
     STOP_REASON_CONTEXT_FULL, STOP_REASON_MAX_TOKENS, STOP_REASON_REFUSAL, StreamEvent, WireUsage,
 };
 use serde_json::Value;
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 /// The status the service answers with when it is overloaded.
@@ -78,6 +80,8 @@ pub struct AnthropicClient<'a> {
     /// by the provider's own id to say which service is meant, and that qualified form is one the
     /// service has never heard of.
     model: String,
+    /// The key the block lists the model under. The ceiling and the options are read from it.
+    key: String,
     token: Option<Secret>,
     /// The headers the block's `options.headers` asked for, resolved by the caller (BACKEND-60).
     headers: Vec<(String, Secret)>,
@@ -166,15 +170,23 @@ impl<'a> AnthropicClient<'a> {
         model: impl Into<String>,
         token: Option<Secret>,
     ) -> Self {
+        let model = model.into();
         Self {
             call: CallState::new(BACKOFF),
             config,
             egress,
             provider,
-            model: model.into(),
+            key: model.clone(),
+            model,
             token,
             headers: Vec::new(),
         }
+    }
+
+    /// Read the ceiling and the options from `key`, the key the block lists the model under.
+    pub fn with_model_key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
     }
 
     /// Requests handed to egress in the last call, including capability probes.
@@ -193,6 +205,11 @@ impl<'a> AnthropicClient<'a> {
         self.call.completed_usage()
     }
 
+    /// The cache-miss counts of the attempts that completed in the last call, one request each.
+    pub fn completed_cache_misses(&self) -> crate::protocol::CacheMissCounts {
+        self.call.completed_cache_misses()
+    }
+
     /// The final attempt's measured prompt size, separate from the cost of earlier attempts.
     pub fn last_request_tokens(&self) -> Option<u64> {
         self.call.last_request_tokens()
@@ -201,6 +218,12 @@ impl<'a> AnthropicClient<'a> {
     /// Stop reading a streamed reply as soon as this says to.
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.call = self.call.with_cancel(cancel);
+        self
+    }
+
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
         self
     }
 
@@ -225,7 +248,7 @@ impl<'a> AnthropicClient<'a> {
 
     /// What a refusal is remembered against: the service, and the name the model goes out under.
     fn refusal_key(&self) -> String {
-        learned_key(&self.provider.completion_url(), &self.model)
+        learned_key(&self.provider.messages_url(), &self.model)
     }
 
     /// The order a refusal of the body is answered in by [`AnthropicClient::complete`]: the level,
@@ -276,7 +299,7 @@ impl<'a> AnthropicClient<'a> {
 
     /// The ceiling somebody stated for this model, exported or in its block.
     fn stated_ceiling(&self) -> Option<u64> {
-        self.provider.stated_output_limit(&self.model)
+        self.provider.stated_output_limit(&self.key)
     }
 
     /// The ceiling a request to this model carries.
@@ -336,7 +359,7 @@ impl<'a> AnthropicClient<'a> {
             .map_err(|error| ChatError::Encode(error.to_string()))?;
         if let Some(options) = self
             .provider
-            .model(&self.model)
+            .model(&self.key)
             .and_then(|model| model.request_options(request.variant.as_deref()))
         {
             crate::merge_options(&mut body, &options, &protocol::TOOL_KEYS);
@@ -344,14 +367,21 @@ impl<'a> AnthropicClient<'a> {
         let body =
             serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))?;
 
+        // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
+        // gives the entry's protocol: this client is built only where `self.model`'s own is the
+        // Messages one, which a model's `npm` may state though the entry's does not.
         Ok(addressed(
-            self.provider.completion_url(),
+            self.provider.messages_url(),
             body,
             self.provider,
+            &self.key,
             self.token.as_ref(),
             &self.headers,
-            streaming,
-            bound,
+            if streaming {
+                ReplyWithin::Streamed(bound)
+            } else {
+                ReplyWithin::Whole(bound)
+            },
         ))
     }
 
@@ -524,7 +554,7 @@ impl<'a> AnthropicClient<'a> {
         loop {
             let piece = match arriving.next(&self.call.pace) {
                 Arrived::Piece(piece) => piece,
-                Arrived::Ended => break,
+                Arrived::Ended { .. } => break,
                 Arrived::StoppedPartWay(cause) => return Err(crate::stopped_part_way(cause)),
                 Arrived::Failed(error) => return Err(error.into()),
                 Arrived::Cancelled => return Err(ChatError::Cancelled),
@@ -904,5 +934,50 @@ mod tests {
             client.build(&request, true).expect("built").idle,
             Some(Duration::from_millis(4000))
         );
+    }
+
+    /// BACKEND-76: a Messages request names the sent id and takes its options from the map key.
+    ///
+    /// Two keys share one sent id and carry different `top_k`. Looking the options up by the sent
+    /// id would give both the first entry's value. Leaving the key equal to the sent id would find
+    /// no entry, and the body would carry neither.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_messages_request_sends_the_sent_id_and_the_keys_options() {
+        let config = config();
+        let egress = Egress::new();
+        let provider = aliased(
+            r#"{
+                "coding-default": {"modelID": "claude-sonnet", "options": {"top_k": 3}},
+                "review-default": {"id": "claude-sonnet", "options": {"top_k": 9}}
+            }"#,
+        );
+        let request = ChatRequest::new("anthropic/coding-default", vec![Message::user("hello")]);
+        let sent = |key: &str| {
+            let http = AnthropicClient::new(&config, &egress, &provider, "claude-sonnet", None)
+                .with_model_key(key)
+                .build(&request, false)
+                .expect("built");
+            serde_json::from_slice::<serde_json::Value>(http.body.as_ref().expect("a body"))
+                .expect("json")
+        };
+        let coding = sent("coding-default");
+        let review = sent("review-default");
+        assert_eq!(coding["model"], "claude-sonnet");
+        assert_eq!(review["model"], "claude-sonnet");
+        assert_eq!(coding["top_k"], 3);
+        assert_eq!(review["top_k"], 9);
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn aliased(models: &str) -> Provider {
+        let text = format!(
+            r#"{{"provider": {{"anthropic": {{"options": {{"baseURL": "https://proxy.example.invalid/v1"}}, "models": {models}}}}}}}"#
+        );
+        let serde_json::Value::Object(root) = serde_json::from_str(&text).expect("json") else {
+            panic!("not an object");
+        };
+        Provider::all(&root).pop().expect("one provider")
     }
 }

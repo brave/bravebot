@@ -782,7 +782,7 @@ impl Channel {
         Ok(())
     }
 
-    fn close(&self) {
+    pub(crate) fn close(&self) {
         self.lock().closed = true;
         self.shared.changed.notify_all();
     }
@@ -1009,6 +1009,7 @@ mod tests {
                 })
                 .collect(),
             closes_when_idle: false,
+            server: None,
         }
     }
 

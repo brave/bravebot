@@ -53,6 +53,7 @@ fn running<'a>(config: &'a Config, workspace: &'a Workspace, trust: TrustStore) 
         auto_vetting: false,
         kept: None,
         injected_facts: Default::default(),
+        event_read: None,
     }
 }
 
@@ -154,6 +155,42 @@ fn a_session_in_lines_that_asks_releases_a_vetted_file_only_with_the_vet_flag_an
         );
         assert_eq!(sent[2].contains(WORDS), released, "{case}: {}", sent[2]);
     }
+}
+
+/// SERVERS-29, I6: the read a person asked for with `/event` is carried by the next prompt's task and
+/// by no later one. A prompt typed before the request carries none.
+///
+/// The wrong implementations it rejects: a task built without the stored read (the request is
+/// accepted and never acted on), and one that copies it instead of taking it (every later prompt
+/// reads another event).
+#[test]
+fn the_read_a_person_asked_for_is_carried_by_the_next_prompts_task_and_by_no_later_one() {
+    use bravebot_core::processor::EventQuestion;
+    let directory = Scratch::new("plain-event-read");
+    let workspace = Workspace::new(directory.path()).unwrap();
+    let config = Config::from_lookup(|key| match key {
+        "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+        "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+        "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9/never-asked".into()),
+        _ => None,
+    })
+    .unwrap();
+    let mut session = running(&config, &workspace, TrustStore::new(workspace.root()));
+    assert_eq!(session.next_task("before").event_read, None);
+    <Running<'_> as Turns<bravebot_agent::confirm::Unattended>>::ask_for_an_event(
+        &mut session,
+        "weather".to_string(),
+        EventQuestion::Kind,
+    );
+    assert_eq!(
+        session.next_task("asks").event_read,
+        Some(("weather".to_string(), EventQuestion::Kind))
+    );
+    assert_eq!(
+        session.next_task("after").event_read,
+        None,
+        "the read was kept for a later prompt"
+    );
 }
 
 /// CLI-15: under bypass the flag is what lets a check refuse. The planner runs `cat notes.txt` and
@@ -344,6 +381,38 @@ fn failed_plain_turn_keeps_exact_approvals_advice_and_exposure() {
     assert!(!directory.path().join("changed.txt").exists());
     assert!(!directory.path().join("sub/approved.txt").exists());
     assert_eq!(requests.try_iter().count(), 8);
+}
+
+/// PROMPT-11, "programs vouched for": the end of a turn adopts what that turn decided, seeded
+/// from what the session already held, so a program vouched for before a turn that never touches
+/// it is still vouched for after. The regression this rejects is an end of turn that replaces the
+/// session's programs with the turn's own rather than carrying the seed forward.
+#[test]
+fn a_plain_sessions_second_turn_keeps_the_program_the_session_already_vouched_for() {
+    let directory = Scratch::new("plain-retention-programs");
+    let workspace = Workspace::new(directory.path()).unwrap();
+    let trust = TrustStore::new(workspace.root());
+    let (config, requests, server) =
+        endpoint::endpoint(vec![endpoint::answer(), endpoint::answer()]);
+    let mut session = running(&config, &workspace, trust);
+    let command = bravebot_core::programs::Command::new("/bin/ls", Vec::new(), workspace.root());
+    session.answers.programs.trust(command.clone());
+
+    let first = session.take("one", &mut bravebot_agent::confirm::Unattended);
+    assert!(first.failure.is_none(), "{:?}", first.failure);
+    assert!(
+        session.answers.programs.iter().any(|held| *held == command),
+        "the end of a turn that vouched for nothing forgot a program already vouched for"
+    );
+
+    let second = session.take("two", &mut bravebot_agent::confirm::Unattended);
+    assert!(second.failure.is_none(), "{:?}", second.failure);
+    assert!(
+        session.answers.programs.iter().any(|held| *held == command),
+        "a second turn forgot a program the session already vouched for"
+    );
+    server.join().unwrap();
+    assert_eq!(requests.try_iter().count(), 2);
 }
 
 /// MSG-6: a message waiting in the inbox of a hosted session is in front of the planner on the next

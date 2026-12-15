@@ -303,6 +303,383 @@ fn update_drops_the_answers_about_the_plugin() {
     assert_eq!(questions_put(&session, &state), 1, "the answer was kept");
 }
 
+/// An asker for the question a start puts: answers `Once` to each and counts them.
+struct Asked {
+    asked: usize,
+}
+
+impl bravebot_agent::servers::Asker for Asked {
+    fn anybody_there(&self) -> bool {
+        true
+    }
+
+    fn ask_to_start(
+        &mut self,
+        _question: &bravebot_agent::servers::Question<'_>,
+    ) -> bravebot_agent::servers::Answer {
+        self.asked += 1;
+        bravebot_agent::servers::Answer::Once
+    }
+
+    fn ask_to_move(&mut self, _request: &bravebot_agent::confirm::MoveRequest) -> bool {
+        false
+    }
+}
+
+/// The plugin `demo` carrying the one server `weather` at `url`, written to `<root>/src-demo`.
+fn server_source(root: &Path, url: &str) {
+    let source = root.join("src-demo");
+    std::fs::create_dir_all(&source).expect("source");
+    std::fs::write(
+        source.join("plugin.toml"),
+        "name = \"demo\"\nversion = \"1.0.0\"\ndescription = \"A demo\"\nservers = \"servers.json\"\n",
+    )
+    .expect("manifest");
+    std::fs::write(
+        source.join("servers.json"),
+        format!(r#"{{"servers":{{"weather":{{"transport":"http","url":"{url}/mcp"}}}}}}"#),
+    )
+    .expect("servers");
+}
+
+/// A session holding the server `demo_weather` of the installed plugin `demo`, reached as a session
+/// reaches it, with the person saying yes to the question; and the machine it was reached on.
+fn holding_the_plugins_server(
+    name: &str,
+) -> (Session, PathBuf, PathBuf, bravebot_agent::servers::Machine) {
+    let (root, state) = a_scratch(name);
+    std::fs::create_dir_all(root.join("project")).expect("project");
+    server_source(&root, &crate::mcp_command::tests::serve("weather"));
+    bravebot_agent::plugins::install(&root.join("src-demo"), &state).expect("install");
+    let machine = bravebot_agent::servers::Machine {
+        home: bravebot_agent::servers::Home {
+            directory: Some(state.clone()),
+            writable: true,
+        },
+        managed: bravebot_config::Managed::default(),
+    };
+    let reached = bravebot_agent::servers::reach_plugin_servers_on(
+        &machine,
+        &root.join("project"),
+        &["demo_weather".to_string()],
+        bravebot_agent::servers::Asking::Person,
+        &mut Asked { asked: 0 },
+        bravebot_sandbox::Stream::Null,
+    );
+    let mut session = Session::new("none");
+    assert!(
+        reached.session().is_some(),
+        "the plugin's server was not reached: {:?}",
+        reached.notes
+    );
+    session.servers.session = reached.session();
+    crate::mcp_command::refresh(&mut session.servers);
+    assert_eq!(session.servers.started, ["demo_weather"], "control");
+    (session, root, state, machine)
+}
+
+/// What the session said, one note after another.
+fn said(session: &Session) -> Vec<String> {
+    session
+        .transcript
+        .iter()
+        .filter(|entry| entry.speaker == crate::state::Speaker::System)
+        .map(|entry| entry.text.clone())
+        .collect()
+}
+
+/// PLUGIN-7, PLUGIN-9: `/plugin update` that replaces a plugin drops the plugin's server from the
+/// session that reached it before, says so, and what `/status` and the panel read says the session
+/// holds none. Nothing is asked and nothing is started by the command; the server is reached again
+/// by the road a session takes, which puts the question for the tree as it is now.
+///
+/// Rejects: a plugin command step that leaves the session's servers as they were, which keeps the
+/// connection the person approved the earlier tree for, and one that drops the server and leaves
+/// `started` naming it.
+#[test]
+fn update_drops_the_plugins_server_from_the_session_and_says_so() {
+    let (mut session, root, state, machine) =
+        holding_the_plugins_server("plugin-watch-update-server");
+    let mut watching = None;
+    std::fs::write(
+        root.join("src-demo").join("server.sh"),
+        "#!/bin/sh\necho two\n",
+    )
+    .expect("edit the source");
+
+    typed(&mut session, &root, &state, &mut watching, "update demo");
+
+    assert!(
+        session.servers.session.is_none(),
+        "the server of the updated plugin is still held"
+    );
+    assert!(
+        session.servers.started.is_empty(),
+        "{:?}",
+        session.servers.started
+    );
+    assert!(
+        said(&session).contains(&t!(plugin_servers_stopped, aliases = "demo_weather").to_string()),
+        "{:?}",
+        said(&session)
+    );
+    let mut asker = Asked { asked: 0 };
+    let again = bravebot_agent::servers::reach_plugin_servers_on(
+        &machine,
+        &root.join("project"),
+        &["demo_weather".to_string()],
+        bravebot_agent::servers::Asking::Person,
+        &mut asker,
+        bravebot_sandbox::Stream::Null,
+    );
+    assert!(again.session().is_some(), "{:?}", again.notes);
+    assert_eq!(
+        asker.asked, 1,
+        "the server is asked about again after the update"
+    );
+}
+
+/// PLUGIN-7, PLUGIN-9, PLUGIN-11: a plugin that is turned off and then updated drops its server from
+/// the session, and the note for it says to turn the plugin on first, since `/mcp reconnect` cannot
+/// start a server of a plugin that is turned off. It does not say that `/mcp reconnect` starts it.
+///
+/// Rejects: one note for every alias dropped that points to `/mcp reconnect`, which sends the person
+/// to a command that answers that nothing is requested.
+#[test]
+fn update_of_a_turned_off_plugin_says_to_turn_it_on_before_reconnecting() {
+    let (mut session, root, state, _machine) =
+        holding_the_plugins_server("plugin-watch-update-off-server");
+    let mut watching = None;
+    typed(&mut session, &root, &state, &mut watching, "disable demo");
+    std::fs::write(
+        root.join("src-demo").join("server.sh"),
+        "#!/bin/sh\necho two\n",
+    )
+    .expect("edit the source");
+
+    typed(&mut session, &root, &state, &mut watching, "update demo");
+
+    let said = said(&session);
+    assert!(
+        said.contains(&t!(plugin_servers_stopped_off, aliases = "demo_weather").to_string()),
+        "{said:?}"
+    );
+    assert!(
+        !said.contains(&t!(plugin_servers_stopped, aliases = "demo_weather").to_string()),
+        "{said:?}"
+    );
+}
+
+/// PLUGIN-7, SERVERS-27: a plugin updated where this session did not see it (another terminal) leaves
+/// the session holding the server it reached, stopped. The notice for that names `/mcp disable` and
+/// then `/mcp reconnect`, so these are the commands that are typed: `/mcp reconnect` alone answers that
+/// the server is already running, and after the disable it puts the question again for the tree as it
+/// is now and joins the new server into the session.
+///
+/// Rejects: a reconnect that does not ask again after the update, one that leaves the session with the
+/// server it reached before the update, and a disable that keeps the stopped server so that the
+/// reconnect still answers `already running`.
+#[test]
+fn mcp_disable_then_reconnect_after_an_update_asks_again_and_restores_the_alias() {
+    let (mut session, root, state, machine) =
+        holding_the_plugins_server("plugin-watch-reconnect-after-update");
+    let stale = session.servers.session.clone().expect("the server held");
+    std::fs::write(
+        root.join("src-demo").join("server.sh"),
+        "#!/bin/sh\necho two\n",
+    )
+    .expect("edit the source");
+    assert_eq!(
+        bravebot_agent::plugins::update_typed("demo", &state, &mut Yes),
+        Ok(bravebot_agent::plugins::Updated::Replaced),
+        "the update was made where this session did not see it"
+    );
+    let settings = bravebot_config::Settings::layered(None, Some(&root.join("project")), None);
+    let mut asker = Asked { asked: 0 };
+    let on = |session: &mut Session, argument: &str, asker: &mut Asked| {
+        crate::mcp_command::run_on(
+            session,
+            &settings,
+            &root.join("project"),
+            argument,
+            bravebot_agent::servers::Asking::Person,
+            asker,
+            &machine,
+        );
+    };
+
+    on(&mut session, "reconnect demo_weather", &mut asker);
+    assert_eq!(
+        asker.asked, 0,
+        "control: a held server is not asked about by reconnect alone"
+    );
+    assert_eq!(
+        said(&session),
+        [t!(mcp_command_already_running, alias = "demo_weather").to_string()]
+    );
+
+    on(&mut session, "disable demo_weather", &mut asker);
+    on(&mut session, "reconnect demo_weather", &mut asker);
+
+    assert_eq!(asker.asked, 1, "the server was not asked about again");
+    assert_eq!(session.servers.started, ["demo_weather"]);
+    let now = session.servers.session.clone().expect("the alias is back");
+    assert!(now != stale, "the session still holds the earlier server");
+    assert!(
+        said(&session).contains(&t!(mcp_command_reconnected, alias = "demo_weather").to_string()),
+        "{:?}",
+        said(&session)
+    );
+}
+
+/// PLUGIN-7, SERVERS-27: where the update made in another terminal removed the only server the
+/// session held from the plugin, `/mcp disable` and then `/mcp reconnect` end with `not requested`
+/// and ask nothing. This is why the sentence for a stopped server promises a question only for a
+/// server the plugin still carries.
+///
+/// Rejects: a sentence or a command that treats a server the update removed as one that can be asked
+/// about again.
+#[test]
+fn mcp_disable_then_reconnect_of_a_server_the_update_removed_asks_nothing() {
+    let (mut session, root, state, machine) =
+        holding_the_plugins_server("plugin-watch-reconnect-removed");
+    std::fs::write(
+        root.join("src-demo").join("servers.json"),
+        r#"{"servers":{"other":{"transport":"http","url":"http://127.0.0.1:1/mcp"}}}"#,
+    )
+    .expect("another servers file");
+    assert_eq!(
+        bravebot_agent::plugins::update_typed("demo", &state, &mut Yes),
+        Ok(bravebot_agent::plugins::Updated::Replaced)
+    );
+    let settings = bravebot_config::Settings::layered(None, Some(&root.join("project")), None);
+    let mut asker = Asked { asked: 0 };
+    for argument in ["disable demo_weather", "reconnect demo_weather"] {
+        crate::mcp_command::run_on(
+            &mut session,
+            &settings,
+            &root.join("project"),
+            argument,
+            bravebot_agent::servers::Asking::Person,
+            &mut asker,
+            &machine,
+        );
+    }
+
+    assert_eq!(asker.asked, 0, "a removed server was asked about");
+    assert!(session.servers.session.is_none());
+    assert_eq!(
+        said(&session).last(),
+        Some(&t!(mcp_command_not_requested, alias = "demo_weather").to_string())
+    );
+}
+
+/// PLUGIN-9, SERVERS-27: after `/plugin update` dropped the plugin's server, `/mcp reconnect` with
+/// the alias asks about the server against the tree as it is now, and a yes puts the alias back in
+/// the same session, so `/status` and the panel read it as running.
+///
+/// Rejects: a reconnect that does not find the plugin's server after an update, one that starts it
+/// without asking, and one that reaches it and leaves it out of the session's servers.
+#[test]
+fn mcp_reconnect_after_a_plugin_update_asks_again_and_restores_the_alias() {
+    let (mut session, root, state, machine) =
+        holding_the_plugins_server("plugin-watch-update-reconnect");
+    let mut watching = None;
+    std::fs::write(
+        root.join("src-demo").join("server.sh"),
+        "#!/bin/sh\necho two\n",
+    )
+    .expect("edit the source");
+    typed(&mut session, &root, &state, &mut watching, "update demo");
+    assert!(session.servers.started.is_empty(), "control: dropped");
+    let (settings, project) = (
+        bravebot_config::Settings::layered(None, None, None),
+        root.join("project"),
+    );
+    let mut asker = Asked { asked: 0 };
+
+    crate::mcp_command::run_on(
+        &mut session,
+        &settings,
+        &project,
+        "reconnect demo_weather",
+        bravebot_agent::servers::Asking::Person,
+        &mut asker,
+        &machine,
+    );
+
+    assert_eq!(asker.asked, 1, "the server was not asked about again");
+    assert_eq!(session.servers.started, ["demo_weather"]);
+    assert!(session.servers.session.is_some());
+    assert!(
+        said(&session).contains(&t!(mcp_command_reconnected, alias = "demo_weather").to_string()),
+        "{:?}",
+        said(&session)
+    );
+}
+
+/// PLUGIN-9: `/plugin remove` drops the plugin's server from the session in words that say the
+/// plugin no longer carries it.
+///
+/// Rejects: a remove that keeps the connection of a plugin that is gone.
+#[test]
+fn remove_drops_the_plugins_server_from_the_session_and_says_so() {
+    let (mut session, root, state, _machine) =
+        holding_the_plugins_server("plugin-watch-remove-server");
+    let mut watching = None;
+
+    typed(&mut session, &root, &state, &mut watching, "remove demo");
+
+    assert!(session.servers.session.is_none());
+    assert!(session.servers.started.is_empty());
+    assert!(
+        said(&session).contains(&t!(plugin_servers_gone, aliases = "demo_weather").to_string()),
+        "{:?}",
+        said(&session)
+    );
+}
+
+/// PLUGIN-11: `/plugin disable` and `/plugin enable` keep the plugin's server in the session and
+/// say nothing about it. The record and its digest stay, so the approval is still the one that
+/// decides, and each call refuses a server of a plugin that is off.
+///
+/// Rejects: a replacement keyed on the kind of command, which drops the server of a plugin that is
+/// turned off and on again.
+#[test]
+fn disable_and_enable_keep_the_plugins_server_in_the_session() {
+    let (mut session, root, state, _machine) =
+        holding_the_plugins_server("plugin-watch-disable-server");
+    let mut watching = None;
+
+    typed(&mut session, &root, &state, &mut watching, "disable demo");
+    typed(&mut session, &root, &state, &mut watching, "enable demo");
+
+    assert_eq!(session.servers.started, ["demo_weather"]);
+    assert!(session.servers.session.is_some());
+    assert!(
+        said(&session)
+            .iter()
+            .all(|note| !note.contains("Stopped in this session")),
+        "{:?}",
+        said(&session)
+    );
+}
+
+/// A command that changed nothing leaves the session's servers as they were.
+///
+/// Rejects: a drop after a refused remove, which would stop a server the person did not touch.
+#[test]
+fn a_command_that_changed_nothing_keeps_the_plugins_server_in_the_session() {
+    let (mut session, root, state, _machine) =
+        holding_the_plugins_server("plugin-watch-nothing-server");
+    let mut watching = None;
+
+    for argument in ["remove nosuch", "update nosuch", "list"] {
+        typed(&mut session, &root, &state, &mut watching, argument);
+        assert_eq!(session.servers.started, ["demo_weather"], "{argument:?}");
+    }
+}
+
 /// A command that changed nothing leaves the watcher and the answers as they were.
 ///
 /// Rejects: a rebuild or a drop after a refused remove, a list and a usage line, which would make

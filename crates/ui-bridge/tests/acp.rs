@@ -326,6 +326,92 @@ fn additional_directories_refuses_an_entry_it_cannot_open() {
     assert_eq!(response["error"]["code"], -32602, "{response}");
 }
 
+/// A `cwd` that spells a network path is refused with invalid parameters by the adapter itself,
+/// before the request is forwarded to the bridge, since on Windows asking the file system about
+/// one connects to its host. The last spelling exists on a Unix host (`//dir` is `/dir`), so a
+/// check that waited for the file system would open a session on it. The message names the
+/// `cwd` field, which the bridge's own refusal of the same text does not, so the adapter's check
+/// is the one this reads.
+#[test]
+fn a_cwd_that_spells_a_network_path_is_refused_before_the_bridge_is_asked() {
+    let project = tempfile::tempdir().unwrap();
+    let mut spellings = vec![
+        r"\\host\share\x".to_string(),
+        "//host/share/x".to_string(),
+        r"\\?\UNC\host\share\x".to_string(),
+    ];
+    if cfg!(unix) {
+        spellings.push(format!("/{}", project.path().display()));
+    }
+    for cwd in spellings {
+        let (sent, written) = mpsc::channel();
+        let mut editor = Editor {
+            acp: Acp::new(
+                Box::new(move |message| drop(sent.send(message))),
+                Box::new(|| {}),
+                None,
+            ),
+            written,
+            seen: Vec::new(),
+            cursor: 0,
+            next: 0,
+        };
+        let id = editor.request("session/new", json!({"cwd": cwd, "mcpServers": []}));
+        let response = editor.response(id);
+        assert_eq!(response["error"]["code"], -32602, "{cwd}: {response}");
+        let message = response["error"]["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("`cwd`") && message.contains("network path"),
+            "{cwd}: {response}"
+        );
+        assert!(response.get("result").is_none(), "{cwd}: {response}");
+    }
+}
+
+/// ACP-9, TRUST-18: an entry of `additionalDirectories` that is a network path is refused from its
+/// text with invalid parameters, this machine's own share (`\\localhost\C$\work`) included, since
+/// an editor's list is not a name a person typed. Each name is asserted to be refused as a network
+/// path, because `\\host\share` is a relative name on a Unix host and `/` + `/host/share` an
+/// ordinary absolute one, and either would be refused for another reason by a later check.
+///
+/// The failure this rejects is the person-typed rule, which lets the own share through to the file
+/// system, applied to what an editor sends.
+#[test]
+fn additional_directories_refuses_a_network_path_including_this_machines_own_share() {
+    let project = std::env::temp_dir();
+    for name in [
+        r"\\attacker-host\share\x",
+        concat!("/", "/attacker-host/share/x"),
+        r"\\localhost\C$\work",
+        concat!("/", "/127.0.0.1/C$/work"),
+    ] {
+        let (sent, written) = mpsc::channel();
+        let mut editor = Editor {
+            acp: Acp::new(
+                Box::new(move |message| drop(sent.send(message))),
+                Box::new(|| {}),
+                None,
+            ),
+            written,
+            seen: Vec::new(),
+            cursor: 0,
+            next: 0,
+        };
+        let id = editor.request(
+            "session/new",
+            json!({"cwd": project, "mcpServers": [], "additionalDirectories": [name]}),
+        );
+        let response = editor.response(id);
+        assert_eq!(response["error"]["code"], -32602, "{name}: {response}");
+        let message = response["error"]["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("an entry of `additionalDirectories` was refused")
+                && message.contains("network or device path"),
+            "{name} was refused for another reason, or by the bridge and not the ACP gate: {response}"
+        );
+    }
+}
+
 /// An approval the editor selects lets the write land, which is what makes the refusals below
 /// mean something: the same script writes the file when it is approved.
 #[test]
@@ -892,6 +978,7 @@ fn a_block_that_could_only_be_carried_as_words_is_refused() {
         json!([{"type": "audio", "data": "AAAA", "mimeType": "audio/wav"}]),
         json!([{"type": "resource_link", "uri": "https://example.com/x", "name": "x"}]),
         json!([{"type": "resource_link", "uri": "file://elsewhere/etc/passwd", "name": "x"}]),
+        json!([{"type": "resource_link", "uri": "file:////host/share/x", "name": "x"}]),
     ] {
         let id = editor.prompt(&session, blocks.clone());
         let refused = editor.response(id);

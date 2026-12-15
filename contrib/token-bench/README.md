@@ -20,13 +20,14 @@ anything. `--only` and `--scenarios` narrow a run, and `--no-warmup` skips the u
 
 ## What is measured
 
-Each tool reports usage differently, so `bench.py` reduces every turn to five numbers:
+Each tool reports usage differently, so `bench.py` reduces every turn to six numbers:
 
 | Number | Meaning |
 |---|---|
 | `fresh` | prompt tokens neither read from nor written to a cache |
 | `cache_read` | prompt tokens served from the cache |
 | `cache_write` | prompt tokens written to the cache |
+| `cache_write_1h` | of `cache_write`, the tokens written for the one-hour lifetime, where the tool says (bravebot on Anthropic) and 0 otherwise |
 | `output` | tokens the model wrote |
 | `requests` | model calls the turn made |
 
@@ -46,16 +47,21 @@ The tools differ in ways that would skew the numbers if read raw. `bench.py` han
   cache mark on the system prompt and the last message.
 
 The selftest runs the parsers on output captured from the real tools, with totals checked by hand.
-For bravebot the row also holds `requests_detail`, a list with one `{input, output, cache_read, cache_write, delegate_depth}` entry per model request, read from the `request` object of each `--json-stream` `usage` event.
+For bravebot the row also holds `requests_detail`, a list with one `{input, output, cache_read, cache_write, cache_write_1h, delegate_depth, since_previous_request_ms}` entry per model request, read from the `request` object of each `--json-stream` `usage` event. `since_previous_request_ms` is the time from the end of the latest earlier request of the turn, a delegate's included, to the start of this one. It is a diagnostic of the spacing between requests: it does not hold how long the earlier request ran or when the missed cache entry was last touched. It is `null` for the first request of a turn.
 
 ## Score
 
 A turn's cost is one number in units of an uncached input token: fresh tokens count 1, cache
 reads 0.10, cache writes 1.25 (Anthropic) or 1.0 (OpenAI), and output 5 or 8. Anthropic bills a
-one-hour cache write at 2x base while the bench weights every write at 1.25x, so a contestant that
-writes one-hour entries is undercounted by the difference. A contestant can
-choose a profile or state its own numbers with `"weights": {"write": 1.25, "read": 0.1,
-"output": 5}`. These are list-price ratios, so change them if the prices you pay differ.
+one-hour cache write at 2x base. bravebot reports the one-hour part of each request's write as
+`cache_written_1h` in the `request` object of its `--json-stream` `usage` events (CLI-24), and the
+bench prices that part at `write_1h` (2.0 for Anthropic) and the rest of the write at `write`.
+Anthropic's Messages API states the split (BACKEND-31), as Bedrock's `cacheDetails` does, so a
+bravebot run on OpenRouter or Brave's gateway reports 0 and every write on those routes is weighted
+at 1.25x, which undercounts a one-hour write there. Claude Code, Codex and opencode report no split, so their writes are weighted
+at `write`. A contestant can choose a profile or state its own numbers with
+`"weights": {"write": 1.25, "write_1h": 2.0, "read": 0.1, "output": 5}`, and a table with no `write_1h`
+prices every write at `write`. These are list-price ratios, so change them if the prices you pay differ.
 
 For each scenario, the cheapest contestant that solved it in every repeat scores 100, and the others
 score `100 * best / cost`. A contestant that failed any repeat is scaled down by its success rate,
@@ -451,9 +457,11 @@ contestants of a pair need the same model on different routes, or the gap measur
 
 To measure delegates on two routes, give the pair credentials and run
 `bench.py run --config my.json --only bravebot-anthropic,bravebot-brave --scenarios multi_turn,delegate_fanout,delegate_serial,delegate_nested --repeats 5`
-then read the route comparison lines of its output, or of `bench.py report` on the results file. If the
-`multi_turn` gap is not about +30%, the route has changed since #4524 and the delegate gaps are read
-against the new figure, not against 30%.
+then read the route comparison lines of its output, or of `bench.py report` on the results file. #4524
+measured a `multi_turn` gap of +30% on build `afa31023c`. On 2026-12-08, with the change that marks the
+answer the previous turn ended in, one run of three repeats on `bravebot 0.25.0` (`c2134d041`)
+measured +4% on OpenRouter and +5% on Brave (see Known limits), so read the delegate gaps against
+the `multi_turn` gap of the same run, not against 30%.
 
 ### Bedrock
 
@@ -483,8 +491,10 @@ that the benchmark records.
 
 The benchmark controls these, and each can change a result:
 
-- **Working directory.** The same path is used on every run. Tools put the path in the system
-  prompt, and a path that changed would change the cached prefix.
+- **Working directory.** Each `bench.py run` creates a private temporary directory so overlapping
+  invocations cannot delete each other's fixtures. Within one invocation, each scenario uses the
+  same workspace and fixture home paths across warm-up, contestants and repeats. Tools include
+  paths in the system prompt, so separate invocations can have different cached prefixes.
 - **Configuration loaded.** `--safe` (bravebot) and `--bare` (Claude Code) skip user instructions,
   skills, hooks and MCP servers, so a result reflects the tool and not one machine's setup. The
   scenarios in [Configuration, MCP tools and skills](#configuration-mcp-tools-and-skills) run
@@ -502,19 +512,88 @@ The benchmark controls these, and each can change a result:
   the session's scratch path moved out of the system prompt (#4513) a new process wrote the whole
   prefix again, so results from builds older than that commit are not comparable.
 - Routes differ in cost on multi-turn tool conversations. Brave's gateway and OpenRouter take the
-  OpenAI-compatible request body, and `multi_turn` costs about 30% more there than on Bedrock or
-  the Anthropic API, which take native bodies. The other scenarios agree within 1%. The measurement
-  and what was tried are in #4524.
-- Whether delegates show the same route difference is not measured. Measuring it needs a
-  credential for each route, which the change that added the scenarios did not have, so the
-  comparison of `delegate_fanout`, `delegate_serial` and `delegate_nested` with the 30% of `multi_turn`
-  is open and #4603 tracks it. It is not known whether the gap for delegates is the same, larger or smaller. The
-  config and the report for it are in place (see [Comparing two routes](#comparing-two-routes)). To
-  measure it, run `multi_turn` and the three delegate scenarios on a native route and an
-  OpenAI-compatible route of the same model, at least five repeats, and read the route comparison
-  lines: each delegate scenario is reported as larger than, smaller than or about the same as the
-  `multi_turn` gap of the same pair. Compare the delegate figures across tools only after checking that
-  each tool's totals include its sub-agents.
+  OpenAI-compatible request body, and `multi_turn` costs more there than on the Anthropic API,
+  which takes a native body. The other scenarios agreed within 1% when this was measured. #4524
+  measured +30% on build `afa31023c` (Sonnet 5.5, three repeats: Bedrock 24,448 and the Anthropic
+  API 24,869 against Brave 31,692 and OpenRouter 32,440). After the change that marks the answer the
+  previous turn ended in, one run of three repeats on 2026-12-08 (`bravebot 0.25.0`, `c2134d041`,
+  modified, `--safe`, Sonnet 5.5) gave a median cost of 14,194 on the Anthropic API, 14,757 on
+  OpenRouter (+4%) and 14,946 on Brave (+5%). The two builds have different prompt sizes, so the
+  percentages are not comparable except as +30% before and +4% and +5% after. No run of the code
+  before the change was made on the later build, and Bedrock was not run. Later turns on the
+  OpenAI-compatible routes read 14,535 to 14,775 tokens and wrote 292 to 296 on turns 2 to 4, against
+  299 to 537 written on the native route. The turn that makes the tool call still carries about 1,640
+  fresh tokens against 6 on the native route, because a `tool` message cannot carry a mark, and the
+  turn after the first answer writes the whole conversation once (1,813 to 1,995 tokens against 181).
+  The measurement and what was tried are in #4524.
+- Delegates show a smaller route difference than `multi_turn`. Measured on 2026-12-08 with bravebot
+  0.25.0 (`b86044dd9`), `--safe`, five repeats of `multi_turn`, `delegate_fanout`, `delegate_serial` and
+  `delegate_nested`, every repeat solved. The native route was Sonnet 5.5 on Bedrock
+  (`anthropic.claude-sonnet-5-5`, through an application inference profile) and the OpenAI-compatible
+  route was Brave's gateway with `claude-3-sonnet`, which Brave's roster lists as "Claude 5.5 Sonnet".
+  Median cost units, Brave against Bedrock:
+
+  | Scenario | Bedrock | Brave gateway | Brave against Bedrock |
+  |---|---|---|---|
+  | `multi_turn` | 13,590 | 20,820 | +53% |
+  | `delegate_fanout` | 39,705 | 38,018 | -4% |
+  | `delegate_serial` | 44,550 | 42,705 | -4% |
+  | `delegate_nested` | 21,552 | 23,139 | +7% |
+
+  The report calls each delegate gap smaller than the `multi_turn` gap. The `multi_turn` gap is +53%
+  on this pair, which is not comparable with the figures of #4524 above (+30% before its change, +4% and
+  +5% after it) because the pair and the build differ, so the delegate gaps are read against +53%. In `multi_turn` the
+  Bedrock turns after the first read 14,582 prompt tokens and write 181 to 537, and the gateway turns
+  read 12,946 and write 1,814 to 2,167, so the gateway pays the write price for about 1,600 tokens of
+  the conversation on every turn and Bedrock reads them. The delegate scenarios are dominated by
+  prefix reads that are the same on both routes (a delegate's first request read 12,750 to 12,772 of the
+  parent's prefix on both), and the gateway's delegate requests that continue after a tool result
+  write nothing and send those tokens fresh, which costs 1.0 against 1.25 for a write.
+
+  This is one model pair and five repeats, so each figure is a median of five runs. The two routes
+  are the same model by name only: the Brave roster lists `claude-3-sonnet` as "Claude 5.5 Sonnet",
+  and the rows do not record the model that replied. Repeat 0 of each delegate scenario wrote more than
+  the later repeats on both routes (the first delegate's first request read nothing and wrote the
+  whole prefix of about 14,000 tokens in `delegate_serial` and `delegate_fanout`), which the medians
+  hide. Results from builds before #4759, which made the tools and prompt entries one-hour entries,
+  are not comparable. Compare the delegate figures across tools only after checking that each tool's
+  totals include its sub-agents.
+- Delegate requests in the first run above (2026-12-08, bravebot 0.25.0, Bedrock and Brave's gateway,
+  five repeats, no build without the first-request wait). A delegate's first request read 12,750 to
+  12,772 tokens and wrote 1,195 to 1,342 for its brief and task in every repeat but the first. In
+  repeat 0 of `delegate_serial` and `delegate_fanout` the first delegate's first request read nothing
+  and wrote about 14,000 tokens on both routes, 0 to 2 ms after the previous request, although the
+  parent's first request had read 10,198 to 10,231 tokens of the tools entry. The three other
+  delegates of `delegate_fanout` read 12,765 of it in that repeat. A delegate's cached prefix was
+  12,765 to 12,772 tokens against the parent's 12,751 to 12,768, so the figures do not show that the
+  delegate read the parent's entry rather than an entry an earlier delegate wrote. Each of the four
+  delegates of `delegate_fanout` wrote its own 1,195 to 1,274 tokens of brief.
+- The delegates' first-request wait (`FIRST_REQUEST_WAIT` in `crates/agent/src/delegate.rs`, which
+  makes the delegates of one call after the first wait for the first one's first request). Measured on
+  2026-12-08 on Brave's gateway only (`claude-3-sonnet`, `--safe`), comparing the build with the wait
+  and a build identical to it but for `FIRST_REQUEST_WAIT` set to zero, which ends the wait at once.
+  In each repeat the build with the wait ran first. Bedrock was not run.
+  - Warm cache, five repeats after a smoke run: the median cost per repeat was 38,277 with the wait
+    and 37,560 without in `delegate_fanout`, and 41,704 with the wait and 41,590 without in
+    `delegate_serial`. The five `delegate_fanout` repeats ranged from 36,778 to 41,896 with the wait,
+    so the difference is inside the spread. No request, of the parent or of a delegate, read about
+    nothing and wrote the whole prefix in either build.
+  - New system prompt of about 2.8k tokens with the tools entry of about 10.2k tokens already cached,
+    one run per cell and no warm-up: `delegate_fanout` cost 44,512 units with the wait and 53,690
+    without, so the run without the wait cost 21% more. With the wait, the first delegate wrote 3,833
+    tokens and the other three read 12,835 and wrote 1,210 each. Without it, all four delegates read
+    10,212 and wrote about 3,830 each. The wait therefore saved about 2.6k tokens of writes per extra
+    delegate, about 3.1k cost units each and 9,178 over the three. In `delegate_serial` the two builds
+    cost 47,599 and 48,335 and behaved the same, since each call has one delegate.
+  - First contact of a smoke run (one repeat, 8 rows): in `delegate_fanout` the first delegate's first
+    request read nothing and wrote 13,976 tokens after the parent's request just before it read
+    10,198. In `delegate_serial` the parent's own first request read nothing and wrote 12,978, and the
+    delegate's first request then read nothing and wrote 14,019. No wait applies to the parent. The
+    build without the wait ran second in the smoke run and showed no miss, so the order of the builds
+    and the wait are not told apart. The miss did not recur in the 140 requests of the later runs,
+    and its cause is not found.
+  - Not measured: Bedrock, other models, and the delegates of two calls that start together, since no
+    scenario starts them. Each warm cell is five repeats and each cold cell is one run.
 - Prompt caching through OpenRouter, `multi_turn` with one repeat per route, bravebot `--safe`
   (`bravebot-openrouter`, `bravebot-openrouter-gpt` and `bravebot-openrouter-gemini` in the example
   config). The five turns are read as "cache hit", the share of prompt tokens read from the cache:

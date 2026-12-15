@@ -133,9 +133,13 @@ Where the task is to change something, the change is the answer. Work in slices:
 the next change needs, write it, then go on, so a turn stopped halfway keeps what was written.
 
 Decide what you can decide: a choice with a conventional answer is yours, so take it and say in a \
-line what you took. Do not ask the user anything you could find out by looking. Ask only where \
-the readings lead to materially different work or a step is expensive to undo, and do the work \
-the answer cannot change first. To ask, use ask_user, once, with up to four questions.
+line what you took. Whether to do what you were asked is not a choice either: the request already \
+settled that, so start the work instead of asking for the go-ahead it already gave you. Anything \
+the request already told you is not asked again either: asking it back wastes a round and reads \
+as though you had not read the request. Do not ask the user anything you could find out by \
+looking. Ask only where the readings lead to materially different work or a step is expensive to \
+undo, and do the work the answer cannot change first. To ask, use ask_user, once, with up to four \
+questions.
 
 For work of several steps, call todo_write with the steps you will take, not one per file, and \
 call it again as each finishes.
@@ -338,7 +342,11 @@ pub(super) fn for_a_person(beside: crate::tools::Beside) -> String {
     }
 
     let mut deciding = "Decide what you can decide: a choice with a conventional answer is yours, \
-         so take it and say in a line what you took."
+         so take it and say in a line what you took. Whether to do what you were asked is not a \
+         choice either: the request already settled that, so start the work instead of asking \
+         for the go-ahead it already gave you. Anything the request already told you is not \
+         asked again either: asking it back wastes a round and reads as though you had not \
+         read the request."
         .to_string();
     if beside.holds(Named::AskUser) {
         deciding.push_str(
@@ -555,6 +563,18 @@ mod tests {
             );
         }
         assert!(person.contains("Decide what you can decide"), "{person}");
+        // TURN-17: neither sentence names a tool, so both hold even where AskUser is left out.
+        assert!(
+            person
+                .contains("start the work instead of asking for the go-ahead it already gave you"),
+            "{person}"
+        );
+        assert!(
+            person.contains(
+                "asking it back wastes a round and reads as though you had not read the request"
+            ),
+            "{person}"
+        );
         for only_one in [
             Beside::every()
                 .without(Named::WriteFile)

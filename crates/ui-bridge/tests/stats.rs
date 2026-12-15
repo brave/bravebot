@@ -328,6 +328,60 @@ fn fixture_with_one_model_on_three_services() -> (Fixture, PathBuf) {
     (fixture, c)
 }
 
+/// SESSION-41: `session.stats` carries the miss counts the records kept, added over the sessions,
+/// and the sentence `bravebot stats` prints, or `null` where no record holds a miss. One record
+/// holds a stated-zero miss of 10 uncached tokens and another a partial miss of 6, so the
+/// answer names 1 of 2 misses and 6 of 16 uncached tokens, and the records of the other project
+/// hold none. A bridge that sent no counts, or counted the unstated requests as misses, fails it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn session_stats_carries_the_cache_miss_counts_and_their_sentence() {
+    let fixture = Fixture::new("bravebot-ui-bridge-stats-misses");
+    let c = fixture.root.join("c");
+    std::fs::create_dir_all(&c).expect("project c");
+    let recent = now();
+    fixture.record(
+        &c,
+        "20260101T000000-iiii",
+        json!({"updated": recent, "turns": 1, "tokens": 11, "model": "m", "service": "gateway",
+               "split": {"read": 10, "written": 1,
+                         "cache": {"read_tokens": 0, "written_tokens": 0},
+                         "cache_misses": {"stated_zero": 1, "stated_zero_uncached": 10}}}),
+    );
+    fixture.record(
+        &c,
+        "20260101T000000-jjjj",
+        json!({"updated": recent, "turns": 1, "tokens": 11, "model": "m", "service": "gateway",
+               "split": {"read": 10, "written": 1,
+                         "cache": {"read_tokens": 4, "written_tokens": 0},
+                         "cache_misses": {"cause_not_determined": 1,
+                                          "cause_not_determined_uncached": 6,
+                                          "unstated": 3}}}),
+    );
+
+    let answer = fixture.stats(json!({"directory": c.display().to_string()}));
+    let misses = &answer["ok"]["cacheMisses"];
+    assert_eq!(misses["unstated"], 3, "{answer}");
+    assert_eq!(misses["statedZero"], 1, "{answer}");
+    assert_eq!(misses["causeNotDetermined"], 1, "{answer}");
+    assert_eq!(
+        misses["misses"], 2,
+        "unstated requests are not misses: {answer}"
+    );
+    assert_eq!(misses["uncachedTokens"], 16, "{answer}");
+    assert_eq!(misses["unexplainedMisses"], 1, "{answer}");
+    assert_eq!(misses["unexplainedUncachedTokens"], 6, "{answer}");
+    let note = misses["note"].as_str().unwrap_or_default();
+    assert!(note.contains("1 of 2"), "{answer}");
+    assert!(note.contains("50.0%"), "{answer}");
+    assert!(note.contains("6 of 16"), "{answer}");
+    assert!(note.contains("37.5%"), "{answer}");
+
+    let other = fixture.stats(json!({"directory": fixture.a.display().to_string()}));
+    assert_eq!(other["ok"]["cacheMisses"]["misses"], 0, "{other}");
+    assert_eq!(other["ok"]["cacheMisses"]["note"], Value::Null, "{other}");
+}
+
 /// The escape the server's model name carried never reaches the answer, and what is left of the
 /// name does.
 #[test]

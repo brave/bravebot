@@ -260,6 +260,12 @@ pub struct Task {
     /// not: the turn fetches it and holds it as a reference, untrusted and private, so the planner
     /// is shown a handle and never the text (MCP-11).
     pub mcp_prompt: Option<crate::mcp::PromptRequest>,
+    /// A held event of an MCP server the person asked to have read, as the server's alias and the
+    /// name of one of the fixed questions (SERVERS-29). Both are the person's own typing and are
+    /// compared whole against the session's servers and the closed set of questions, so nothing an
+    /// event holds chooses either. The turn has a processor read the oldest event and tells the
+    /// planner one sentence and a reference to a choice it is not shown.
+    pub event_read: Option<(String, bravebot_core::processor::EventQuestion)>,
     /// Whether the lines a running turn takes were sent on a channel the person vouched for with a
     /// flag they typed, rather than typed at a keyboard (CLI-36).
     ///
@@ -335,6 +341,12 @@ pub struct Task {
     /// delegate's turn: a delegate is not shown the tool and a call to it is answered as an
     /// unknown name.
     pub advisor: Option<String>,
+    /// A model for `image_generate`, when the session named one.
+    ///
+    /// `None` leaves it to the `imageModel` setting, which may name none. `Some("")` turns the
+    /// tool off for this session even when `imageModel` is set. Never offered on a delegate's
+    /// turn.
+    pub image_model: Option<String>,
     /// Where messages from other sessions wait for this session's planner (MSG-6).
     ///
     /// `None` for every session that is not a background one, and for every delegate: a delegate's
@@ -634,6 +646,15 @@ pub struct Task {
     /// the prompt in front of it, and its round bound. Nothing widens it, because the kernel
     /// built it before this turn existed and there is no method here that could.
     pub delegate: Option<bravebot_core::delegate::DelegateSpec>,
+    /// The reports of the tasks a board says this delegate's task depends on, each with its task's
+    /// id and the label its delegate's context gave it (DELEGATE-40). Presented to the delegate by
+    /// the kernel's gate after its task, so a report that read untrusted content reaches it as a
+    /// reference. Empty for every turn that is not a board task's delegate.
+    pub dependency_reports: Vec<(String, bravebot_core::value::Labelled<String>)>,
+    /// What a delegate that is a task of a team holds to send and receive messages with
+    /// (DELEGATE-42, DELEGATE-44). Set by the driver when it starts the task and `None` for every
+    /// other turn.
+    pub(crate) team: Option<crate::messages::Team>,
     /// The definition the person's line addressed, by the name they typed, where it addressed
     /// one.
     ///
@@ -665,6 +686,13 @@ pub struct Task {
     /// `None` for a caller that reached none. A delegate is handed its parent's and offered the
     /// tools of the servers its spec holds, which for a kind that holds no servers is none.
     pub mcp: Option<crate::mcp::Session>,
+    /// Whether the turn checks a trusted answer against [`QUIET_MARKER`] through
+    /// `Policy::read_trusted_content` to set [`Outcome::silent`] (SCHEDULE-9).
+    ///
+    /// Off by default so ordinary interactive, desktop, delegate and non-quiet one-shot turns never
+    /// emit a `trusted-read: quiet-marker` audit event. Only the one-shot path enables this when
+    /// running a `--quiet` scheduled entry.
+    pub check_quiet_marker: bool,
     /// How much longer than they were measured the turn and each of its delegates are read as
     /// having run, in the minutes the planner is told (DELEGATE-9). Zero for every caller but a
     /// test, which has no other way to have run three minutes without waiting them out.
@@ -766,7 +794,10 @@ impl Task {
             session_excerpts: Vec::new(),
             images: Vec::new(),
             piped: None,
+            dependency_reports: Vec::new(),
+            team: None,
             mcp_prompt: None,
+            event_read: None,
             vouched_channel: false,
             home: None,
             profile: None,
@@ -780,6 +811,7 @@ impl Task {
             // which is the caller saying there is somebody a prompt could be put to.
             remembering: None,
             advisor: None,
+            image_model: None,
             inbox: None,
             retriever: None,
             courier: None,
@@ -840,6 +872,7 @@ impl Task {
             model_outranks_a_definition: false,
             servers: Vec::new(),
             mcp: None,
+            check_quiet_marker: false,
             clocks_read_ahead: ClocksReadAhead::default(),
         }
     }
@@ -935,6 +968,17 @@ impl Task {
         self
     }
 
+    /// Have the turn read the oldest event held for an MCP server for one of the fixed questions,
+    /// the person having asked for it (SERVERS-29). The words are the person's own, parsed by
+    /// [`crate::server_events::parse_request`].
+    pub fn with_event_read(
+        mut self,
+        request: Option<(String, bravebot_core::processor::EventQuestion)>,
+    ) -> Self {
+        self.event_read = request;
+        self
+    }
+
     /// Say that the lines handed to a running turn come from a channel the person vouched for
     /// (CLI-36), so the trail records them as that.
     pub fn with_vouched_channel(mut self) -> Self {
@@ -1013,6 +1057,13 @@ impl Task {
     /// Name the model the planner may consult, or `None` to leave it to the `advisorModel` setting.
     pub fn with_advisor(mut self, model: Option<String>) -> Self {
         self.advisor = model;
+        self
+    }
+
+    /// Name the model `image_generate` uses, or `None` to leave it to the `imageModel` setting.
+    /// Pass `Some(String::new())` to turn `image_generate` off for this session.
+    pub fn with_image_model(mut self, model: Option<String>) -> Self {
+        self.image_model = model;
         self
     }
 

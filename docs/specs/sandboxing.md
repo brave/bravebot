@@ -54,7 +54,7 @@ guards:
       - crates/tui/src/editor.rs: 2
   - symbol: find_in_with
     sites:
-      - crates/sandbox/src/programs.rs: 14
+      - crates/sandbox/src/programs.rs: 21
       - crates/tui/src/clipboard.rs: 4
 documented-by:
   - docs/website/docs/security/security.md
@@ -727,6 +727,16 @@ everything beneath it:
 | macOS, also | `~/Library/Keychains` and `/Library/Keychains`; the browser profiles under `~/Library/Application Support` (`BraveSoftware`, `Google/Chrome`, `Google/Chrome Beta`, `Google/Chrome Canary`, `Google/Chrome Dev`, `Chromium`, `Firefox`, `Microsoft Edge`, `Microsoft Edge Beta`, `Microsoft Edge Dev`, `Microsoft Edge Canary`, `Arc`, `Vivaldi`), `~/Library/Cookies` and `~/Library/Safari`; `~/Library/Messages`, `~/Library/Mail` and `~/Library/Thunderbird`; 1Password's group container `~/Library/Group Containers/2BUA8C4S2C.com.1password`; under `~/Library/Application Support` also `Slack`, `discord`, `Signal`, `Code`, `Code - Insiders`, `VSCodium`, `Cursor`, `Claude`, `Insomnia`, `Bruno`, `Postman` and `sops/age`; and `~/Library/DBeaverData` |
 | Linux, also | `~/.local/share/keyrings`, `~/.local/share/kwalletd` and the X display's cookie `~/.Xauthority` (a cookie `XAUTHORITY` names elsewhere is not covered); the browser profiles `~/.config/BraveSoftware`, `~/.config/google-chrome`, `~/.config/google-chrome-beta`, `~/.config/google-chrome-unstable`, `~/.config/chromium`, `~/.config/microsoft-edge`, `~/.config/microsoft-edge-beta`, `~/.config/microsoft-edge-dev`, `~/.config/vivaldi`, `~/.mozilla`, `~/snap/firefox/common/.mozilla`, `~/snap/chromium` and `~/snap/brave`, and every Flatpak application's data, `~/.var/app`; `~/.thunderbird`; under `~/.config` also `Slack`, `discord`, `Signal`, `1Password`, `Code`, `Code - Insiders`, `VSCodium`, `Cursor`, `JetBrains`, `Insomnia`, `Bruno` and `Postman`; and `~/.local/share/DBeaverData` |
 
+**A `<` source is held to the stricter judgement of a granted request.** This process opens the
+source of a `<` on a `run` line, outside any profile, so the table above would not hold it back.
+The source is judged as a read by `bravebot_sandbox::rules::judged_request`, which reads the same
+rows. A stage may read `~/.ssh/config`, `~/.ssh/known_hosts` and the public keys, and a source may
+not: that judgement refuses everything under `~/.ssh`, as it does a request. A source at or inside
+a row, or under `~/.ssh`, is refused when the line is compiled and again when it is opened, in every
+permission mode and with or without `unconfined` ([CMDLINE-5](tools/command-line.md#CMDLINE-5)).
+
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_in_every_mode`
+
 Beside the program's own directories, the cloud and container tools' directories and the private
 keys, a row is another application's data (a browser's, a mail or chat client's, a password
 manager's, an editor's, a database or API client's, a VPN client's, a CI runner's or another
@@ -1019,7 +1029,7 @@ to it, rename another file over it or move it away. Reading it is allowed. The p
 ([PERM-9](permissions.md#PERM-9)). A stage does not start while the file has a second hard link,
 since a profile rule is by path and cannot name the inode, and the sentence refusing it names the
 file. On Linux and Windows nothing holds one file back from a stage that may write the directory it
-sits in, which is a known cost ([#2599](https://github.com/brave/bravebot/issues/2599)): the file
+sits in, which is a known cost ([#2599](https://github.com/brave/bravebot/issues/2599), the entry below): the file
 is read as a checkout's file there while it lies inside such a directory, which is
 [PERM-14](permissions.md#PERM-14)'s rule and is what the person is told.
 
@@ -1067,6 +1077,39 @@ earlier process recorded ([SANDBOX-30](#SANDBOX-30)). The temporary,
 scratch, state and cache directories a policy writes are not counted as directories a stage may
 write for this, so a named file inside one of them is not withheld on Linux and Windows although a
 stage can write it there.
+
+**Known cost: Linux and Windows hold no protected name back ([#2599](https://github.com/brave/bravebot/issues/2599)).**
+A stage on either platform may write a repository's hooks and configuration, and the other names above,
+beneath any write row, and the hold-back is not built there because neither platform can make it
+cover a name a stage creates.
+
+- *Linux.* Landlock grants rights on a directory with everything beneath it, by a path that exists
+  when the ruleset is made, and has no rule that denies a name wherever it appears. A refusal of an
+  existing `.git` would be made by listing the directory above it entry by entry, which leaves that
+  directory without the right to make an entry directly in it
+  (`SandboxPolicy::writable_by_enumeration`). That would cover the `.git` that exists and nothing else:
+  a stage still makes a `.git` beneath any other writable directory, a `below/.git/hooks/pre-commit`
+  among them, which git runs the next time anybody works in `below`, and the listed directory pays
+  for it, since no new file can be made at the top of the project, the lockfile `npm install` renames
+  into place or git's `index.lock` among them. Spreading every writable directory around the name
+  would remove creation from all of them. A read-only bind of each existing `.git` in a mount
+  namespace covers the `.git` that exists when the stage starts and no name made later.
+- *Windows.* A container is granted entries written onto objects, and the backend reports that
+  nothing can be taken from a grant (`subtracts_from_a_grant` is false, and `refusal_for` refuses a
+  policy that carries a refusal of writes). A deny entry written onto an existing `.git` with
+  inheritance refuses writes beneath that directory and no other: a `.git` made later beneath a
+  writable directory inherits that directory's entries and none of the deny, and the denied
+  directory can be renamed away by a process that may delete entries of its parent, leaving a fresh
+  `.git` at the same name with no deny on it.
+
+What would end this cost on a platform is a hold that covers a protected name made after the stage
+starts as well as one that exists: on Linux, a mount namespace that binds each existing protected
+path read-only (`netns.rs` already makes a user namespace for the network) together with a means of
+refusing the creation of the name, which is for a Linux host to build and test; on Windows, a
+means of refusing a name at any depth, which an access list does not express. Until a platform has
+one, the rule stays off there, and no per-name refusal is made in its place. The clauses that
+depend on it, [RUN-5](tools/run.md#RUN-5)'s trusted-directory road and
+[AUTO-3](auto-mode.md#AUTO-3)'s classifier, read it as off there.
 
 A person's trust of a directory lets a plain line run there without asking only where every stage of it
 is held back from a protected name by this clause, so on macOS and for a stage that is not git ([RUN-5](tools/run.md#RUN-5)).
@@ -1268,7 +1311,10 @@ interface. The prompt numbers the public keys ssh could offer, those at its defa
 those an `IdentityFile` line of the person's ssh configuration names, each judged as an entry's key
 is, outside every directory the plan may write included. It does so for a line whose `git` stages
 that carry the remote scope by their argv and are decided by nothing all name one host and owner,
-where there are two to nine such keys, and in a session that may write to its state directory. A
+where there are two to nine such keys, and in a session that may write to its state directory. It
+does not do so for a line carrying a value the person registered as private
+([CRED-27](credential-protection.md#CRED-27)), since the choice would write that line's host and owner
+to `reach.jsonl`. A
 stage is decided by nothing where no entry names its owner and no choice was made for it. `1` to the
 last number runs the line with that key offered first, and `0` runs it with the key left to ssh.
 Either writes the choice for the host and owner to `reach.jsonl` in the state directory, and it then
@@ -1651,11 +1697,14 @@ that never started did. Where the session would accept `'unconfined': true`
 ([SANDBOX-29](#SANDBOX-29)), it names that request, which the person is asked about for that one
 line every time, and the mode `off` through `/sandbox off` or `--sandbox off` where the
 administrator allows it; elsewhere it names neither. A program inside a `$(...)` that is refused
-for want of confinement, or could not be started, is not told this way: in the foreground the line
-is told that the command substitution did not produce a value and that the line may have run in
-part, in the background that the line did not start, the routes are not named, and the refusal
-earns no request for no sandbox. [#4018](https://github.com/brave/bravebot/issues/4018) tracks
-telling it as a program that was not started. The one way a program is started with no profile is
+for want of confinement is told this way too, with the `before` of the line that read the
+substitution rather than the substitution's own pipeline: what else of the line may have run is
+read off the processes that had started before the `$(...)` itself, not off anything inside it. A
+program inside a `$(...)` that could not be started at all, because it is missing or the system
+refused to start it, is not told this way: in the foreground the line is told that the command
+substitution did not produce a value and that the line may have run in part, in the background
+that the line did not start, the routes are not named, and the refusal earns no request for no
+sandbox. The one way a program is started with no profile is
 the mode `off` ([SANDBOX-22](#SANDBOX-22)), which a person chose by name in their own settings or on
 the command line, and which a window never reads.
 
@@ -2012,7 +2061,7 @@ shim that resolves to that manager. The planner is told to run git as a step of 
 stage, so `> .git/config` written on the line itself is not refused, except under `read-only`, where
 any redirection into a file is ([SANDBOX-22](#SANDBOX-22)). A `core.hooksPath` that points into the work tree makes files every stage writes into hooks,
 and a bare repository in a toolchain cache, cargo's under `~/.cargo/git/db` and Go's under its module
-cache, has a configuration every stage writes and a later fetch reads. On Linux and Windows nothing holds a `.git` back, so every stage there may
+cache, has a configuration every stage writes and a later fetch reads. On Linux and Windows nothing holds a `.git` back (the known cost in [SANDBOX-14](#SANDBOX-14)), so every stage there may
 write a repository's hooks and configuration, and the confirmation of a line with a stage whose
 program is not git says so wherever that stage writes more than the temporary directory
 ([PROMPT-2](prompting.md#PROMPT-2)). Landlock holds
@@ -2027,7 +2076,13 @@ above it, or a write grant under it, lets a stage write the account's configurat
 refuses the credential locations and the persistence locations, and keeps its checked starts from
 reading what a stage could have written ([SANDBOX-30](#SANDBOX-30)). It does not refuse a file that
 a program the person chose reads later: an editor's configuration, a program in `~/.local/bin`
-(above), or a `~/.config/<desktop>-mimeapps.list` for a desktop outside the list of this clause. A
+(above), or a `~/.config/<desktop>-mimeapps.list` for a desktop outside the list of this clause.
+The list is a fixed set of paths and is not every place under the home directory that is read as
+code or configuration later. The other places systemd's user manager reads, the unit directories
+`~/.local/share/systemd/user`, `~/.config/systemd/user.control` and
+`~/.config/systemd/user.attached`, and `~/.config/systemd/user.conf` and
+`~/.config/systemd/user.conf.d` (which can set `DefaultEnvironment=`), are not refused. A person who
+wants one of them held back names it in `denyWrite`. A
 session started in a persistence location itself, such as `~/.local/share/applications`, is not
 refused, though `/add-dir` refuses to add that directory. A person avoids these by opening sessions
 on a project directory, or narrows a wider one with `denyWrite`. What the clipboard tools,
@@ -2673,7 +2728,7 @@ suite is the state directory's `doctor-sandbox`, and the scratch root of the tes
 `target/test-scratch` for a checkout outside the system temp directory and a directory under the
 user's cache directory for a checkout inside it. Neither is under the system temp directory a
 confined stage may write while the state directory is outside it and the tests have a root
-outside it ([checks.md](../development/checks.md#before-a-commit), which says what happens when
+outside it ([checks.md](../development/checks.md#before-a-commit-and-before-a-push), which says what happens when
 none exists). The stage writes the session
 directory and not its parent, which
 `a_confined_stage_writes_a_configuration_file_in_the_session_and_nowhere_a_start_reads_one` shows,
@@ -3724,7 +3779,12 @@ added to the person's and cannot be lifted by an entry at or beneath it.
 A path is absolute, `~/`-prefixed or relative to the first directory the session was opened on. An
 entry that starts with a variable, `$` or `${` before a name or `%` before a name and a closing `%`,
 is refused: no variable is expanded, so it would be read as a relative path that is not the directory
-it names. An entry is resolved to, and compared with a row in, one spelling, so that a Windows drive path with
+it names. An entry that spells a network path (`\\host\share\x`, `//host/share/x`, `\\?\UNC\host\share\x`,
+`\??\UNC\host\share\x` or a device such as `\\.\pipe\x`) is refused from its text, on every host and
+before any path is resolved or any glob listed, since Windows connects to the host a network path
+names when it resolves the path, and the text of an entry in a checkout's settings file is chosen by
+the checkout's author. The verbatim form of a drive (`\\?\C:\work`) is a drive path and is not refused.
+An entry is resolved to, and compared with a row in, one spelling, so that a Windows drive path with
 the `\\?\` prefix the file system returns is the same path as the one without it. An entry that
 climbs out of the directory it is read from, holds `..` where it is absolute, or starts with `~` in
 a session that names no home directory is refused. Each path is judged where it leads: the
@@ -3759,6 +3819,13 @@ test in `bravebot-agent` holds the copy to `canonical_key`. A glob in `allowRead
 since an allowance that names more adds reach the
 person did not write.
 
+`denyRead` also refuses the source of a `<` on a `run` line, which this process opens outside the
+profile: the source is judged as a read by `bravebot_sandbox::rules::judged_request` against the
+resolved lists, when the line is compiled and again when it is opened, so a link an earlier part
+of the line left is judged where it leads ([CMDLINE-5](tools/command-line.md#CMDLINE-5)).
+
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_path_the_person_denies_reading_is_refused`
+
 A relative entry is read from a directory, and a name in that directory is a name and not a
 pattern, whatever characters it holds, so a `*` or `?` in it is a character. The same path written
 out as an absolute entry has no such directory, so the `*` or `?` is a wildcard there: a write list
@@ -3773,9 +3840,18 @@ was written in beneath the part that is. A volume that opens a name under every 
 equivalent form (APFS) opens a file made there later under either form, so the path of a request and
 an allowance at the path a refusal names are compared with the refusal one name at a time, as
 written or in canonical decomposition, whichever form the entry and the file are in. A name that is not
-text is compared as the bytes it is. Case is not folded, since the entry names one path and not a
-pattern, and a volume that holds the two forms apart is refused more than the entry spells and never
-less. A recorded writable directory and a `PATH` entry that do not exist, spelled in different
+text is compared as the bytes it is. The comparison also folds case as a glob does (canonical
+decomposition, then upper and lower case), so an entry for `claß.md` meets `class.md` and `CLASS.md`,
+and a `\\?\` prefix on a drive is taken off either side whatever the length, since the text is only
+compared. A volume that holds the spellings apart (NTFS holds `claß.md` and `class.md` apart) is
+refused more than the entry spells and never less: that over-refusal is a decision, taken so that
+APFS, which opens them as one file, is covered.
+
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_in_the_other_case_and_by_a_letter_whose_case_is_two_letters`
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_with_or_without_a_verbatim_prefix`
+`verified-by: bravebot_sandbox::rules::denies_meets_a_source_spelled_with_the_other_case_of_a_two_letter_name`
+
+A recorded writable directory and a `PATH` entry that do not exist, spelled in different
 forms, are compared by name only ([SANDBOX-30](#SANDBOX-30)).
 
 A glob in `denyRead` folds by the comparison above and does not ask the volume, so what a volume does
@@ -3798,8 +3874,8 @@ An entry that is refused is not in force. A refused allowance leaves reach where
 is, and the result names the key and the entry, with one exception: an entry a checkout's project or
 local file wrote is text the person did not write, and the result reaches the planner as the driver's
 own sentence, so it names the key, the reason and the file and does not repeat the spelling. The
-reason is one of five sentences the driver wrote, chosen from the spelling by the code that decides
-that the entry is refused, and which of the five the planner can learn is a Known cost
+reason is one of six sentences the driver wrote, chosen from the spelling by the code that decides
+that the entry is refused, and which of the six the planner can learn is a Known cost
 ([Known costs in labels.md](labels.md#known-costs)). The entry
 is marked as a checkout's by the layer that wrote it, never by what it says. A file `--settings`
 names is the person's own wherever it sits, as [PERM-14](permissions.md#PERM-14) says, so its entries
@@ -3855,6 +3931,8 @@ because the path it names is the one the person was protecting.
 `verified-by: bravebot_sandbox::rules::a_windows_prefix_does_not_count_as_a_name_holding_a_wildcard`
 `verified-by: bravebot_sandbox::rules::the_absolute_spelling_of_an_entry_is_read_the_same_exactly_where_the_directory_can_anchor_it`
 `verified-by: bravebot_sandbox::rules::an_entry_that_starts_with_a_variable_is_refused_in_every_list`
+`verified-by: bravebot_sandbox::rules::an_entry_that_spells_a_network_path_is_refused_in_every_list_from_its_text`
+`verified-by: bravebot_agent::tools::tests::confinement::a_checkouts_network_path_entry_is_told_by_its_reason_in_both_starts`
 `verified-by: bravebot_sandbox::rules::a_link_is_judged_by_where_it_leads`
 `verified-by: bravebot_sandbox::rules::a_write_row_over_the_home_or_the_root_is_refused`
 `verified-by: bravebot_sandbox::rules::an_entry_that_adds_reach_inside_ssh_is_refused`
@@ -4114,6 +4192,9 @@ whether or not it asked for the scope, and its output is not trusted.
   starts with an option has no operation to key on, so the line is offered neither key. The keys are
   unbound where they are not drawn, and the acting layer works the shapes out again from the plan and
   the closed scope table rather than from what was drawn.
+- Not offered, and not obeyed if a front end sends one back, for a line that carries a value the
+  person registered as private ([CRED-27](credential-protection.md#CRED-27)): remembering the scope
+  would write the line's programs and operation words to `reach.jsonl`.
 - A toolchain list, loopback and `ssh-key` are never remembered as reach, whether asked for alone or beside a scope,
   and nor is the `signing` scope, which `/reach` has no name for. The prompt says so.
 - The line that asked is still asked about every time, with the remembered scope shown on it, and
@@ -4190,7 +4271,16 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   request for writing is also refused at, inside or above a persistence location
   ([SANDBOX-18](#SANDBOX-18)); a request to read one is not. The path is judged where it leads,
   through its links. A refused request is not put to the person, and the result says that no answer
-  would change it. A path that does not exist is not asked about either.
+  would change it. A path that does not exist is not asked about either. A path that names a share
+  on another machine or a device (two separators at the start, `\\host\share\x` or `//host/share/x`,
+  the verbatim `\\?\UNC\host\share` and the device `\\.\pipe\x`) is refused from its text before the
+  file system is asked anything about it, on every platform, since Windows connects to the host when
+  it canonicalizes or checks such a path and the host would be one the planner chose. The text is
+  judged by [`is_network_path`](../../crates/filetype/src/network_path.rs), the function every other
+  refusal of a network path uses ([TRUST-18](trust-map.md#TRUST-18)). The verbatim
+  form of a drive (`\\?\C:\work`) is spelled as a drive path, as `C:\work` is, and is not refused
+  for it. The text does not say whether a drive letter is a local disk or a mapped share, so this
+  exception is about the spelling and a name under a letter is judged as every other drive path is.
 - **The person's own refusals still hold.** A `denyRead` or `denyWrite` entry covering the path
   refuses the request, and one narrower than a granted path takes its part of the grant back, since
   the person's rows are applied after the session's.
@@ -4330,6 +4420,12 @@ grant is also withheld while its name leads somewhere other than where the perso
 back.
 
 `verified-by: bravebot_sandbox::rules::a_request_is_refused_where_an_allow_write_entry_is`
+`verified-by: bravebot_sandbox::rules::a_request_naming_a_network_path_is_refused_before_the_file_system_is_asked`
+`verified-by: bravebot_sandbox::rules::a_request_for_a_local_name_asks_the_recorded_file_system`
+`verified-by: bravebot_filetype::network_path::a_name_starting_with_two_separators_is_a_network_path`
+`verified-by: bravebot_filetype::network_path::a_name_on_this_machine_is_not_a_network_path`
+`verified-by: bravebot_sandbox::rules::a_share_whose_name_is_not_text_is_refused_as_its_lossy_lookalike_is`
+`verified-by: bravebot_agent::turn::a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked`
 `verified-by: bravebot_sandbox::rules::a_request_at_inside_or_above_a_credential_location_is_refused`
 `verified-by: bravebot_sandbox::rules::a_request_for_an_existing_path_is_kept_and_a_link_is_judged_where_it_leads`
 `verified-by: bravebot_sandbox::rules::a_request_for_a_name_that_is_not_utf8_is_kept_as_those_bytes`
@@ -4426,6 +4522,12 @@ none to add to.
   of the line left ([CMDLINE-5](tools/command-line.md#CMDLINE-5)), and the file tools stay confined
   ([TRUST-10](trust-map.md#TRUST-10)). Under `off` the same holds for every line, since the mode has
   no profile to remove and so cannot accept this request.
+- **A `<` source is still refused where the table or `denyRead` covers it.** This process opens it in
+  place of a stage, and the person's yes to a line, confined or not, is not a yes to the driver
+  reading a credential location or a path the person denied reading. The source is judged as a read
+  before the person is asked and again when it is opened ([CMDLINE-5](tools/command-line.md#CMDLINE-5)).
+  `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_in_every_mode`
+  `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_however_the_line_is_run`
 - **The planner is told, where the session accepts it.** A write the file tools refuse for leaving
   the workspace, a redirection refused for the same reason, and a `request_path` for writing that
   is refused unasked each name this argument as the route, and say the person is asked. A refused
@@ -4483,10 +4585,9 @@ none to add to.
   rounds, change what the gate accepts, and the sentence tells the planner to run the same line in
   the foreground instead. A failure a delegate's line had earns nothing in the turn that started
   the delegate, since each turn keeps a count of its own. A program refused for want of
-  confinement inside a `$(...)` earns nothing either ([SANDBOX-17](#SANDBOX-17),
-  [#4018](https://github.com/brave/bravebot/issues/4018)). A line whose own redirection leaves the
-  workspace is accepted without one, since the sandbox refuses it before anything runs and so no
-  run can fail at it.
+  confinement inside a `$(...)` earns a request the same as one outside it
+  ([SANDBOX-17](#SANDBOX-17)). A line whose own redirection leaves the workspace is accepted
+  without one, since the sandbox refuses it before anything runs and so no run can fail at it.
 - **Recorded.** The `sandbox` gate's detail names `unconfined` for that run, where it names the
   session's mode for every other ([TRACE-1](trace.md#TRACE-1)).
 - The desktop window draws a card for it that says the line runs with no sandbox and that no answer
@@ -4551,6 +4652,12 @@ refuse the path.
 `verified-by: bravebot_cli::plain::a_run_asking_to_be_unconfined_is_asked_about_as_unconfined`
 `verified-by: bravebot_ui_bridge::wire::a_run_request_says_when_the_line_was_asked_to_run_with_no_sandbox`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/unconfined-run.test.mjs renders a run card for a line asked to run with no sandbox and holds that it draws the bridge's unconfinedNote verbatim in a warning the approval waits on, draws the not-sandboxed and not-remembered sentences, and offers no Trust command and output button, and that a card without the flag draws none of these; make check-ui runs it)`
+`verified-by: bravebot_agent::exec::started_before_recurses_through_a_substitution_to_the_notconfined_it_wraps`
+`verified-by: bravebot_agent::exec::started_before_recurses_through_a_substitution_nested_two_deep`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_notconfined_inside_a_substitution_is_worded_the_same_as_one_outside_it`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::not_confined_within_sees_through_a_substitution_to_the_notconfined_it_wraps`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::noted_failure_text_notes_a_confined_failure_for_a_notconfined_inside_a_substitution`
+`verified-by: bravebot_agent::tools::tests::confinement::a_background_lines_substitution_that_could_not_be_confined_earns_the_request_too`
 
 <a id="SANDBOX-32"></a>
 ### SANDBOX-32: a person may remember a reviewed prefix for an unconfined line, for programs on a hand-written list only
@@ -4771,6 +4878,10 @@ file. A new spawn that looks a name up through
   `PATH` would be read as the current directory. A program the editor, a hook, a clipboard tool,
   the browser opener, `ssh` or the AWS CLI starts by name that is found only in a directory left out
   is not found by it, such as a bare `credential_process` command in the person's `~/.aws/config`.
+  On Windows the program is also not found in the current directory, which Windows searches before
+  `PATH` for a name given without a directory: a start with a reduced `PATH` sets
+  `NoDefaultCurrentDirectoryInExePath=1`, and the AWS CLI start runs in the root of its drive, so
+  neither the process's directory nor the working directory a stage may write is searched.
   `systemd-inhibit` and `systemctl --user` are given no `DBUS_SYSTEM_BUS_ADDRESS` or
   `DBUS_SESSION_BUS_ADDRESS` at all (SANDBOX-30, "What a checked start does not cover"), so no
   `unixexec:` address reaches them from the environment.
@@ -4811,9 +4922,18 @@ file. A new spawn that looks a name up through
   | Variable | Names |
   |---|---|
   | `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`, `GCONV_PATH`, `LOCPATH`, `MUSL_LOCPATH`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, `DYLD_VERSIONED_LIBRARY_PATH`, `DYLD_VERSIONED_FRAMEWORK_PATH`, `PYTHONPATH`, `XDG_DATA_DIRS`, `PYENV_HOOK_PATH` | a list of directories (`Names::Directories`), split as `PATH` is |
-  | `LD_ORIGIN_PATH`, `PYTHONUSERBASE`, `PYTHONPYCACHEPREFIX`, `PYTHONHOME`, `DEVELOPER_DIR`, `GIT_EXEC_PATH`, `ASDF_DATA_DIR`, `PYENV_ROOT` | one directory (`Names::Directory`) |
-  | `BASH_ENV`, `ASDF_CONFIG_FILE` | one file (`Names::File`) |
+  | `LD_ORIGIN_PATH`, `PYTHONUSERBASE`, `PYTHONPYCACHEPREFIX`, `PYTHONHOME`, `DEVELOPER_DIR`, `GIT_EXEC_PATH`, `ASDF_DATA_DIR`, `PYENV_ROOT`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES`, `OPENSSL_ENGINES` | one directory (`Names::Directory`) |
+  | `BASH_ENV`, `ASDF_CONFIG_FILE`, `OPENSSL_CONF` | one file (`Names::File`) |
   | `NODE_OPTIONS`, `RUBYOPT`, `PERL5OPT`, `JAVA_TOOL_OPTIONS`, `CLOUDSDK_PYTHON_ARGS`, `NLSPATH`, `SHELLOPTS`, `PS4`, `PYENV_VERSION`, `PYTHONPLATLIBDIR`, every `GIT_CONFIG_` name, every `BASH_FUNC_` name and every `ASDF_<tool>_VERSION` name | options or configuration (`Names::Options`), which can name code whatever they hold |
+
+  The four `OPENSSL_` names are in the generic table and not in one program's list because any
+  program linked to OpenSSL reads them when its library initialises, and `ssh` and `ssh-keygen` are
+  such programs on a host whose OpenSSH is built against OpenSSL. `OPENSSL_CONF` names a
+  configuration file whose `providers` or `engines` section names a library to load,
+  `OPENSSL_CONF_INCLUDE` is where its `.include` lines are read from, and `OPENSSL_MODULES` and
+  `OPENSSL_ENGINES` are the directories provider modules and engines are loaded from. They are
+  defined once in `programs::selectors`, where the AWS CLI, `gcloud` and the usability suite take
+  them from. What was run for them is in "What a checked start does not cover".
 
   `SHELLOPTS`, `PS4`, `BASH_FUNC_` and the asdf and pyenv names are in the generic table and not in
   one program's list because an asdf or pyenv shim is a `#!/usr/bin/env bash` script that is found
@@ -4829,12 +4949,98 @@ file. A new spawn that looks a name up through
   `ASDF_DATA_DIR` or `PYENV_ROOT` names in the environment being checked (a directory name is
   compared without regard to case). The shim is recognised by the path the lookup returned, and
   nothing is read from the file. For such a program `HOME` is removed unless it is an existing
-  absolute directory outside every directory a stage may write and neither `.asdf` nor `.pyenv`
-  under it leads into one; one that does not exist is judged by the nearest existing directory above
-  it below `HOME`, as the browser opener judges its own paths. A kept start is not judged. The cost
-  is that a shim whose `HOME` is a directory a stage may write runs with no `HOME`, so the program
-  it stands for finds no configuration there. A shim found outside those directories, or one
+  absolute directory outside every directory a stage may write, neither `.asdf` nor `.pyenv`
+  under it leads into one or holds one, and no directory a stage may write lies inside `.asdf` or
+  `.pyenv` under it, at any depth, or inside the directory `ASDF_DATA_DIR` or `PYENV_ROOT` names
+  when the checked start keeps that variable. A `.asdf` or `.pyenv` that does not exist is judged
+  by the nearest existing directory above it below `HOME`, as the browser opener judges its own
+  paths. `HOME` itself may hold a directory a stage may write, since a session is opened under the
+  account's directory as a matter of course (`Names::Home`, which the `HOME`, `APPDATA`,
+  `LOCALAPPDATA` and `USERPROFILE` entries of the program lists use). When a directory a stage may
+  write lies inside the root a kept `ASDF_DATA_DIR` or `PYENV_ROOT` names, that variable is removed
+  as well as `HOME`, because asdf reads `installs/` and the plug-ins' `exec-env` from
+  `$ASDF_DATA_DIR`, and pyenv reads `versions/` and `pyenv.d/` from `$PYENV_ROOT`, and neither
+  reads them from `HOME`. A row lies inside a directory when it is the directory or lies below it,
+  compared as written and as resolved and by the directory each reaches, and the rows held where
+  the account can write count as well. A kept start is not judged. The cost is that a shim whose
+  `HOME` is a directory a stage may write, or holds a directory a stage may write below its
+  `.asdf` or `.pyenv` or below the root a kept variable names, runs with no `HOME`, and with no
+  such variable in the second case, so the program it stands for finds no configuration there. A
+  shim found outside those directories, or one
   that a person has copied elsewhere, is not recognised and is started with the `HOME` it was given.
+  An installed pyenv shim sets its own `PYENV_ROOT` (see the pyenv entry in "What a checked start
+  does not cover"), so removing the variable does not stop a pyenv shim that sits in a root a
+  stage may write inside ([#5028](https://github.com/brave/bravebot/issues/5028)). The lookup
+  therefore does not search the `shims` directory of such a root: `is_searched` leaves out a
+  `PATH` entry that is a directory called `shims` directly in a directory called `.pyenv`, or
+  directly in the directory the `PYENV_ROOT` of the process names, or directly in the directory
+  its `HOME`'s `.pyenv` reaches (the root pyenv uses when the variable is unset, so a `~/.pyenv`
+  that is a link to a root with another name is that root), when a directory a stage may
+  write lies inside that root. A row recorded for the stage counts whole. A row held where the
+  account can write counts only where the account owns or can write the row or something inside
+  it, in both directions: a row inside the root is walked as the row of a directory variable is,
+  and so is the root where it lies inside such a row, so a machine row the account cannot write,
+  or one whose only writable entry is outside the root, leaves the `shims` directory searched.
+  The started program's own `PATH` drops the entry for the same reason. The exclusion is of the
+  lookup by name and of the inherited `PATH` alone: an absolute program or file is asked only
+  whether it lies inside a row, as `may_be_run` asks of any file. A pyenv shim in such a root is
+  not found, so the program that is found is the next one on `PATH`. A `PATH` entry holding a
+  `..` is not searched at all, since a `..` after a part that does not exist is not resolved and
+  a stage that may write there can make the entry lead into such a root. The same refusal
+  applies to an absolute value written with a `..` anywhere in it, a last part included, which
+  `may_be_run` does not accept. A root that is a link is walked as the directory it leads to, and
+  only where that directory lies inside a row held where the account can write. The cost
+  is that a person whose session directory is inside their pyenv root has no pyenv shim found,
+  and runs the program an entry later on `PATH` names, and that an entry written with a `..` is
+  not searched. An asdf root is not left out of the lookup, because an asdf shim reads
+  `ASDF_DATA_DIR`, which the start removes. The names `shims` and `.pyenv` are compared without
+  regard to case, as the shim check under `HOME` compares them. On a volume that keeps case apart
+  that joins `Shims` and `.PYENV` to the lower-case directories, which are other directories
+  there. This is on purpose, since it can only leave more entries out of the lookup.
+
+  A checked start of such a shim also runs it in the root of the filesystem (`/`, or the root of the
+  drive the program is on, on Windows; for a program path with no root, the root of the current
+  drive), because asdf and pyenv choose what a shim runs from a
+  `.tool-versions` or `.python-version` in the working directory or in any directory above it, and
+  resolve a `path:` version against the working directory. A stage may write the directory this
+  process runs in, so a shim started there would run the program a file the stage wrote names,
+  outside confinement. The root has no parent, so no file above it is read, and a relative `path:`
+  value is read against it. The root is not judged against the directories a stage may write, since
+  the system temporary directory is one and every root holds it. On Windows a checked start that is
+  not a shim also runs in the root of its drive, so the directory the process runs in is not its
+  working directory, as a second guard beside `NoDefaultCurrentDirectoryInExePath=1`. A kept start
+  (the editor, a hook, the connector and the destination of a scheduled entry) keeps the directory
+  the process has on every platform, since it runs where the person is. Off Windows a start that is
+  not a shim keeps the directory the process has: `git` and `ssh` read the repository and the
+  configuration there. The starts that take the root on Windows are the AWS CLI, `gcloud`, the
+  `ssh-keygen`, `ssh` and `git` of `doctor --push-identity` (which use absolute key paths and name
+  the repository with `-C`), the clipboard and `powershell` starts, the browser opener and the
+  OpenShell start. The token, login and
+  revoke starts of `gcloud` go through the same start, so they all have it. The `git` start of
+  `doctor --push-identity` names the repository directory itself with `-C`, so a `git` found as a
+  shim reads the repository the command was run in and not the root's
+  ([SANDBOX-16](#SANDBOX-16)). The Known cost below remains.
+
+  **Known cost: a caller that sets its own working directory replaces the root.** A working
+  directory set on the command after the start replaces the root, so a shim started that way reads
+  a `.tool-versions` or `.python-version` in that directory. The usability suite sets the session
+  directory (`crates/agent/src/usability.rs`) and the plug-in `git` start sets the staging directory
+  (`crates/agent/src/plugin_git.rs`). Neither is covered by the root rule. On Windows both still
+  have `NoDefaultCurrentDirectoryInExePath=1` when their `PATH` is reduced, so a bare program name
+  they start is not found in that directory; only a shim's reading of a version file there remains.
+
+  A directory variable (`Names::Directory`, and each entry of a list, `Names::Directories`) is
+  kept only when it lies outside every directory a stage may write and holds none, links
+  followed, because a program started with it reads what a stage wrote below it: the standard
+  library under `PYTHONHOME`, a package directory under a `PYTHONPATH` entry, the helpers under
+  `GIT_EXEC_PATH`. A row held where the account can write counts only where the account can write
+  the row or something inside it, as it does for a path inside one: the row is walked, since the
+  account may own a part of a directory it cannot write as a whole, and a row that cannot be listed
+  or holds more than 10,000 entries counts. The system temporary directory is a row, so a base that
+  holds it, such as `/`, is removed. The check is one judgment in `crates/sandbox/src/programs.rs`
+  (`Judge::holds_no_row`), which `may_be_run`, the paths under `HOME` for a shim, the Python user
+  site and the browser opener's reads under `HOME` use. A file, a program and a socket cannot hold
+  a row, so they are asked only whether they lie inside one.
 
   A value is kept when `may_be_run` accepts it for what the variable names, as the last bullet of
   this list states. A list of commands, which `BROWSER` is (`Names::Commands`), is accepted when it
@@ -4897,7 +5103,7 @@ file. A new spawn that looks a name up through
   `doctor --push-identity` list `BROWSER`, the four `XDG_` directories, `XDG_RUNTIME_DIR` and
   `DBUS_SESSION_BUS_ADDRESS`, the last two as the opener judges them
   (`selectors::XDG_RUNTIME_DIR` and `selectors::DBUS_SESSION_BUS_ADDRESS` in
-  `crates/sandbox/src/programs.rs`: 18 names for the AWS CLI, 18 for gcloud and 13 for
+  `crates/sandbox/src/programs.rs`: 18 names for the AWS CLI, 20 for gcloud and 13 for
   `doctor --push-identity`),
   since `aws sso login` and `gcloud auth application-default login` open the sign-in page through
   Python's `webbrowser`, which runs each entry of `BROWSER` and then `xdg-open`, and a credential
@@ -5004,9 +5210,7 @@ file. A new spawn that looks a name up through
   `GCC_EXEC_PREFIX` of the compiler driver it starts), `cargo` (with `rustc`, `rustdoc`, `rustup`,
   the `BROWSER` and `CARGO_DOC_BROWSER` of `cargo doc --open`, the credential providers, and the
   `CROSS_COMPILE`, `RANLIB`, `NVCC`, `ARFLAGS` and `RANLIBFLAGS` the `cc` crate reads),
-  `npm` (`NODE_PATH`), `python3` (`_PYTHON_SYSCONFIGDATA_NAME`, and `OPENSSL_CONF`,
-  `OPENSSL_MODULES` and
-  `OPENSSL_ENGINES` through the constants in `programs::selectors`) and `go` (with the C
+  `npm` (`NODE_PATH`), `python3` (`_PYTHON_SYSCONFIGDATA_NAME`) and `go` (with the C
   compiler, `pkg-config`, `GOAUTH` and the linker and compiler flags a cgo build reads) read to
   choose code, and it matches by form `CARGO_TARGET_<triple>_LINKER`, `_RUNNER`, `_RUSTFLAGS` and
   `_RUSTDOCFLAGS`, `CARGO_CREDENTIAL_ALIAS_<name>`, make's `COMPILE.<suffix>`, `LINK.<suffix>`,
@@ -5232,10 +5436,38 @@ file. A new spawn that looks a name up through
   A row that says unreduced is a known gap, not a decision, and it comes out of the table when the
   start is given `SearchPath::Reduced` and a test plants an interpreter in a directory left out and
   checks it is not run.
+
+  **The current directory is left out of the lookup on Windows for each start that reduces
+  `PATH`.** Every row of the table above that says "reduced" also applies this. Windows looks in the
+  process's current directory before `PATH` when a program is named without a directory, and a stage
+  may write that directory. `programs::start_against` sets `NoDefaultCurrentDirectoryInExePath=1` on
+  every start given `SearchPath::Reduced` when it runs on Windows, after it removes the names a start
+  does not keep, so a start that keeps only named variables has it too, and it replaces a value the
+  person's own environment holds. A start given `SearchPath::Inherited` (a language server) does not
+  have it and keeps the lookup it has. Off Windows the variable is not set, since the current
+  directory is not searched. The decision is `programs::windows_exe_lookup_settings`, a function of
+  the start's `PATH`, whether it is checked and whether the host is Windows, so each rule is tested
+  on every host.
+
+  The only Windows run recorded for the variable is the `gcloud` stand-in run under the table of
+  `gcloud` variables below: a bare `helper` in the current directory ran without the variable, and
+  the one on `PATH` ran with it. The AWS CLI was not run on Windows. Two tests of
+  `crates/sandbox/src/programs.rs` run only on Windows, and CI runs them in the `sandbox-windows`
+  job. `a_reduced_start_on_windows_has_the_exe_lookup_variable_and_a_checked_one_runs_in_the_drive_root`
+  starts a child of the test binary with the variable set to `0` in its environment, and the child
+  reads the environment and working directory of the commands it builds and runs no program.
+  `a_bare_helper_in_the_current_directory_is_not_run_by_a_reduced_start_on_windows` plants a
+  `helper.cmd` in the current directory and another in the only `PATH` entry, runs a stand-in
+  `caller.cmd` that calls the bare name `helper` through a reduced start, and asserts that only
+  the one on `PATH` runs, with a control that removes the variable and shows the planted one run.
+  The AWS CLI one
+  (`the_aws_cli_start_on_windows_leaves_the_current_directory_out_of_the_search` in
+  `crates/bedrock/src/credentials.rs`) reads the environment and working directory of the command
+  and runs no program.
 - **The variables a started program reads to choose code are withheld unless they name something
   outside every directory a stage may write.** `programs::withhold_code_selectors_with` takes each
   variable of a program's `CODE_SELECTORS` list off the environment `start` built, unless its value
-  passes `programs::may_be_run`: an absolute path that exists outside every such directory, links
+  passes `programs::may_be_run`: an absolute path, written with no `..`, that exists outside every such directory, links
   followed, and for a variable that names a file ([`Names::File`](#SANDBOX-30)) a regular file. A
   variable that names a program ([`Names::Program`](#SANDBOX-30)) also keeps a bare name, since the
   program's `PATH` leaves those directories out. A relative path, a path that does not exist and a
@@ -5264,6 +5496,26 @@ file. A new spawn that looks a name up through
   | `CLOUDSDK_CONTEXT_AWARE_CERTIFICATE_CONFIG_FILE_PATH`, `CLOUDSDK_CONTEXT_AWARE_AUTO_DISCOVERY_FILE_PATH` | a file | name a binary or a certificate provider command the CLI runs when client certificates are in use |
   | `BROWSER` | a program | the command `gcloud auth login` opens the sign-in page with |
   | `OPENSSL_CONF` | a file | configuration of the OpenSSL Python loads, which can load a provider module |
+  | `APPDATA` | a directory | on Windows, where the CLI reads its configuration directory (`%APPDATA%\gcloud`) when `CLOUDSDK_CONFIG` is not set, and an `external_account` credential file there names an executable the CLI runs |
+  | `COMSPEC` | a file | on Windows, the shell the CLI starts, which a planted executable replaces |
+
+  The Windows names were run with the real Google Cloud CLI 594.0.1 (`bin\gcloud.cmd`, bundled
+  Python) on Windows 10.0.26300. `gcloud info` reported the configuration directory as
+  `%APPDATA%\gcloud` for a planted value of `APPDATA` and for an empty one, `CLOUDSDK_CONFIG`
+  overrode it, and moving only `USERPROFILE` and `HOME` did not move it. An `external_account`
+  credential file whose executable was a marker program ran that program under a planted
+  `CLOUDSDK_CONFIG` and under a planted `APPDATA` with `auth application-default
+  print-access-token`, the token start's own arguments, and not under `HOME` or `USERPROFILE`
+  alone. `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` was set for that run and the run without it
+  was not made. gcloud then failed with a type error because the marker printed no token. A planted
+  `COMSPEC` naming an executable ran it in `gcloud info` and in `print-access-token`. A marker
+  named `python.exe` or `where.exe` in the current directory or first on `PATH` did not run, and
+  `PATHEXT=.CMD;.BAT` changed nothing. A stand-in `gcloud.cmd` that calls a bare `helper` ran a
+  planted `helper.cmd` from the current directory, from `PATH` instead when
+  `NoDefaultCurrentDirectoryInExePath=1` was set, and the first `PATH` match in `PATHEXT` order
+  decided which file ran; `APPDATA` changed nothing for the stand-in. Not run on Windows:
+  `CLOUDSDK_PYTHON` and `PYTHONPATH`. `APPDATA` and `COMSPEC` are judged as the browser opener
+  judges them, as a directory and as a file.
 
   The `gcloud` start is made the same way for three fixed argument lists, each a constant in
   `crates/agent/src/gcloud.rs`: `auth application-default print-access-token`, `auth application-default login`
@@ -5285,6 +5537,7 @@ file. A new spawn that looks a name up through
   | `PAGER`, `MANPAGER` | a list of commands | the program an `aws ... help` page is piped to (`awscli/help.py`), run through a shell; `MANPAGER` is preferred |
   | `PYTHONWARNINGS` | options | the interpreter imports the module a `-W` filter names, and `PYTHONPATH` can place one |
   | `BOTOCORE_EXPERIMENTAL__PLUGINS` | options | read by version 1 of the CLI (`awscli/botocore/plugin.py`) for the modules a client loads as plug-ins. No run loaded a module through it, and it is listed because it is read |
+  | `AWS_DATA_PATH` | a list of directories | service models the CLI reads before its packaged ones. It selects no code. A `sso/2019-06-10/endpoint-rule-set-1.json` in one of them chooses the host that receives the SSO bearer token, account and role of the credential request, so an entry a stage may write removes the whole variable (see below) |
 
   The installed CLI of version 2 from AWS is a frozen executable, and a probe of 2.37.12
   (`/usr/local/bin/aws`) with `PYTHONPATH` naming a `sitecustomize.py`, and with `PYTHONSTARTUP`,
@@ -5346,9 +5599,20 @@ file. A new spawn that looks a name up through
     `MANPAGER` and then `PAGER` (lines 85 to 88) and starts the pager with `shell=True`, and
     `awscli/customizations/globalargs.py` reads `AWS_PAGER` only to warn about it.
 
+  `AWS_DATA_PATH` is listed for where a credential request goes and not for code it runs. Run, the
+  installed 2.37.12 (`/usr/local/bin/aws`) under `env -i`, a scratch `HOME` holding a synthetic SSO
+  profile and an unexpired synthetic cache entry, and a loopback HTTP server: with nothing planted
+  `aws configure export-credentials --format process` exited 255 and the server received nothing;
+  with `AWS_DATA_PATH` naming a directory that held
+  `sso/2019-06-10/endpoint-rule-set-1.json` with one `endpoint` rule whose `url` was the server,
+  it exited 0 and the server received `GET /federation/credentials?role_name=<role>&account_id=<account>`
+  with the cache entry's token in `x-amz-sso_bearer_token`. The start removes the variable when any
+  entry lies in, leads into or holds a directory a stage may write, which is judged as
+  `XDG_DATA_DIRS` is.
+
   The rest of the variables the CLI documents (`AWS_PROFILE`, `AWS_CA_BUNDLE`,
-  `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_DATA_PATH`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) name data the CLI
-  parses and does not run. This list was read from the CLI's own topic pages, the strings of the
+  `AWS_WEB_IDENTITY_TOKEN_FILE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) name data the CLI
+  parses and does not run. Whether a stage-writable `AWS_CA_BUNDLE` or `SSL_CERT_*` file matters needs a second route that sends a request elsewhere, and is not checked here. This list was read from the CLI's own topic pages, the strings of the
   executable and its bundled `libcrypto`, and the runs above, and cannot show that no other variable
   selects code ([PATH-008](../best-practices/paths.md#PATH-008)). `gcloud` is a Python program
   started without `-E` or `-I`, which is why its list holds the `PYTHON*` variables. The AWS list
@@ -5358,7 +5622,7 @@ file. A new spawn that looks a name up through
   `gcloud`, import `usercustomize.py` and the `.pth` files in the user site, which is
   `~/.local/lib/python*/site-packages` (`~/Library/Python` on a macOS framework build,
   `%APPDATA%\Python` on Windows). The start sets `PYTHONNOUSERSITE=1` when the user base, judged as
-  `HOME` is for a shim, is or lies inside a directory a stage may write, or cannot be judged because
+  `HOME` is for a shim, is, lies inside or holds a directory a stage may write, or cannot be judged because
   the environment holds no absolute account directory. A `PYTHONUSERBASE` the checked start keeps
   is the user base instead. The start does not set it otherwise, because the variable also hides
   packages installed with `pip install --user`. `PYTHONNOUSERSITE` is set after the checked start
@@ -5426,6 +5690,11 @@ file. A new spawn that looks a name up through
   | `SSH_PKCS11_HELPER` | options | the program `ssh-pkcs11-client` execs for a PKCS#11 provider |
   | `DEVELOPER_DIR` | a directory | where the macOS `/usr/bin/git` shim finds the toolchain it runs, such as `usr/bin/xcrun` |
 
+  The generic table covers the OpenSSL names for these programs: `ssh` and `ssh-keygen` read
+  `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` and `OPENSSL_ENGINES` when they are
+  linked to OpenSSL, and each is removed when it is relative, names nothing, or is in a directory a
+  stage may write.
+
   `started` also sets `SHELL` to `/bin/sh` whatever the person's is, because `ssh` runs a
   `ProxyCommand` or a `LocalCommand` with `$SHELL -c`. `SHELL` is set and not checked, since the
   person's shell has no use here. The tests in `crates/cli/src/push_identity.rs` hand `started` an
@@ -5446,6 +5715,11 @@ file. A new spawn that looks a name up through
   | `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `SSH_SK_PROVIDER`, `SSH_SK_HELPER`, `SSH_PKCS11_HELPER` | options | as in the table above, for the `ssh` that `git` starts |
   | `GIT_TEMPLATE_DIR` | a directory | a directory whose `hooks` are copied into a repository `git init` makes |
   | `XDG_CONFIG_HOME` | a directory | the directory holding the `git/config` `git` reads, which can name a program |
+
+  The generic table also applies to the four `OPENSSL_` names in this start, for the `ssh` that
+  `git` starts for an `ssh://` source ([PLUGIN-3](plugins.md#PLUGIN-3)). As in the generic rule,
+  the start removes each one only when its value fails the check, so a directory value the program
+  may be left to run stays.
 
   `GIT_SSL_*` name a certificate or a key and no program, so they are left as set. The start removes
   `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
@@ -5468,15 +5742,52 @@ file. A new spawn that looks a name up through
   | `COR_PROFILER_PATH`, `COR_PROFILER_PATH_32`, `COR_PROFILER_PATH_64` | a file | the library the .NET Framework runtime loads as the profiler, for any process or one of that width |
   | `CORECLR_PROFILER_PATH`, `CORECLR_PROFILER_PATH_32`, `CORECLR_PROFILER_PATH_64` | a file | the same for the .NET runtime |
 
-  This list was read from PowerShell's `about_PSModulePath` topic and from the .NET documentation
-  of the profiling environment variables. It was not shown by running `powershell` on Windows that
-  any of these variables changes what runs, and it cannot show that no other variable does
+  Run on Windows 10.0.26300 with Windows PowerShell 5.1.26100.9818 (64-bit), with the arguments of
+  both starts (the clipboard's `-NoProfile -Command` and `/caffeinate`'s `-NoProfile
+  -NonInteractive -EncodedCommand`, four argument sets in all), a marker that writes a file as the
+  planted code, and a control that is not the checked start, which has to run the marker before a
+  result counts:
+
+  - `PSModulePath`: a planted `.psm1` module ran in two controls, through `Import-Module` and
+    through the autoload of a command only that module exports. It did not run for either start's
+    arguments with the planted directory first, alone, last or the variable unset, because the
+    script of neither start calls a command that is not built in. The name stays listed for a
+    script that does, and `a_module_under_a_planted_module_path_does_not_run_through_the_checked_start`
+    runs the control and the checked start.
+  - `COR_ENABLE_PROFILING`, `COR_PROFILER` and `COR_PROFILER_PATH` (or `COR_PROFILER_PATH_64`) set
+    together made `powershell.exe` load a planted 64-bit library in all four argument sets, and
+    dropping any one of the three stopped it. `COR_PROFILER_PATH_32` did not load in a 64-bit
+    process. A 32-bit `powershell.exe` was not run.
+  - `CORECLR_ENABLE_PROFILING`, `CORECLR_PROFILER`, `CORECLR_PROFILER_PATH` and
+    `CORECLR_PROFILER_PATH_64` loaded nothing in any argument set. Both starts run a program named
+    `powershell`, which is Windows PowerShell 5.1 here, and PowerShell 7 is the executable `pwsh`
+    (`AssemblyName` in
+    <https://raw.githubusercontent.com/PowerShell/PowerShell/master/src/powershell-win-core/powershell-win-core.csproj>),
+    so neither start reaches a CoreCLR host. The .NET runtime reads `CORECLR_ENABLE_PROFILING`,
+    `CORECLR_PROFILER` and then `CORECLR_PROFILER_PATH_64`, `_32` or `CORECLR_PROFILER_PATH`
+    (lines 631 to 661 of `src/coreclr/vm/profilinghelper.cpp` in
+    <https://raw.githubusercontent.com/dotnet/runtime/main/src/coreclr/vm/profilinghelper.cpp>).
+    The five `CORECLR_` names stay listed as a precaution from that source. No `pwsh` and no CoreCLR
+    host was run, and `CORECLR_PROFILER_PATH_32` was not run on any host.
+  - `APPDATA`, `USERPROFILE`, `HOME` and `LOCALAPPDATA`: none moved `$env:PSModulePath` or the
+    Documents folder; a planted `USERPROFILE` moved the application data folder and emptied the
+    local one. No module planted under `APPDATA`, the Documents folder or `AppData\Roaming` ran by
+    autoload or in any of the four argument sets. None is listed in the PowerShell list.
+  - The working directory, `PATH`, `COMSPEC` and `PATHEXT`: marker executables named `csc`, `cmd`,
+    `powershell`, `conhost`, `where`, `cscript` and `regsvr32` in the current directory or first on
+    `PATH`, and a planted `COMSPEC` with `PATHEXT=.EXE;.CMD`, ran nothing in the four argument sets.
+
+  `gcloud.cmd` is not started by `powershell::start`. The `gcloud` start is `command_for` in
+  `crates/agent/src/gcloud.rs`, which is not selected by `cfg(windows)`, takes the PowerShell
+  list no part of, and whose list is in the table above with `APPDATA` and `COMSPEC` from the run
+  against the real CLI. The list cannot show that no other variable selects code
   ([PATH-008](../best-practices/paths.md#PATH-008)). Both starts pass `-NoProfile`, so no variable
-  that names a profile script is listed. `gcloud.cmd` and `APPDATA` are not listed, since nothing
-  read shows that either selects code for these starts. Windows matches the names without regard to
+  that names a profile script is listed. Windows matches the names without regard to
   case. The tests in `crates/tui/src/powershell.rs` hand the start an
   environment and read the one it gives the program, so they run on every platform and start no real
-  `powershell`. One of them reads `clipboard.rs` and `caffeinate.rs` as text and fails when either
+  `powershell`, apart from one `cfg(windows)` test that starts the real `powershell` with a
+  planted module path and prints `skipped` and passes where `powershell` is absent, and fails under
+  `CI` there. One of them reads `clipboard.rs` and `caffeinate.rs` as text and fails when either
   starts a program other than through `powershell::start`, because no test on a host without
   Windows runs those starts.
 
@@ -5586,17 +5897,34 @@ caller lists, and a name nobody listed reaches the program. Each bullet says wha
 program's documentation or launcher, what was read from source and what was run. These were not
 shown by running the program, or not entirely:
 
-- The starts classified here and not run are, by program: the Windows `powershell` starts of the
-  clipboard tool and of the inhibitor (below, #3808); `make`, `cargo`, `npm`, `go` and `python3` on
+- The starts classified here and not run are, by program: `make`, `cargo`, `npm`, `go` and `python3` on
   Windows, which the sandbox check does not start ([#3811](https://github.com/brave/bravebot/issues/3811));
   and `systemctl --user enable --now` as the scheduler runs it, which was not traced (below).
 
+- The `ssh-keygen`, `ssh` and the `ssh` that `git` starts for an `ssh://` plugin source are given
+  `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` and `OPENSSL_ENGINES` only where they pass
+  the generic table. A program that calls `EVP_Digest` and is linked to Homebrew `openssl@3`
+  (`libcrypto.3.dylib`) ran a provider constructor from a library that an `OPENSSL_CONF` with a
+  `providers` section named, and ran none without the variable. An `ssh` or `ssh-keygen` linked to
+  OpenSSL was not run, and the stock macOS `/usr/bin/ssh` links LibreSSL and was not run either, so
+  that these two programs read the four names is reasoned from the library's behaviour and was not
+  shown. The tests in `crates/cli/src/push_identity.rs` and `crates/agent/src/plugin_git.rs` hand the
+  start an environment and read the one the program gets.
+
 - The Windows `powershell` starts of the clipboard tool (`crates/tui/src/clipboard.rs`) and of the
   inhibitor (`crates/tui/src/caffeinate.rs`) are given the generic table and the list in
-  `crates/tui/src/powershell.rs`. That list was written from documentation. It has not been shown by
-  running `powershell` on Windows that any variable in it changes what runs, or that no other
-  variable does. `gcloud.cmd` and `APPDATA` are not in it, and have not been checked on Windows. It
-  is tracked by #3808.
+  `crates/tui/src/powershell.rs`. The `PSModulePath` and `COR_` names were run on Windows PowerShell
+  5.1.26100.9818 with both starts' arguments (the paragraph above lists the result per variable),
+  except that `COR_PROFILER_PATH_32` was run in a 64-bit process only. The `CORECLR_` names other
+  than `CORECLR_PROFILER_PATH_32` were set and loaded nothing, since neither start reaches a CoreCLR
+  host, and `CORECLR_PROFILER_PATH_32` was not run. Not covered: no `pwsh`
+  and no CoreCLR host was run, so the `CORECLR_` names rest on the runtime's source; a 32-bit
+  `powershell.exe` was not run; no start's own script calls a command that is not built in, so the
+  planted module ran only for the controls and for a command run through the real-run test; and
+  the run cannot show that no other variable selects code. The `gcloud.cmd` start was run against
+  the real Google Cloud CLI 594.0.1 and its list holds `APPDATA` and `COMSPEC` (the gcloud table
+  above); `CLOUDSDK_PYTHON` and `PYTHONPATH` were not run on Windows, and the `external_account`
+  run set `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` and did not run without it.
 - The dynamic-loader names (`LD_*`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `MUSL_LOCPATH`) have three
   tests in `crates/sandbox/tests/linux_loader.rs`, which is compiled only on Linux. All three pass on
   Ubuntu 25.10 (x86_64, kernel 6.17, glibc 2.42), and the file was also compiled and linted for
@@ -5906,7 +6234,7 @@ shown by running the program, or not entirely:
     `$PYENV_ROOT/versions/../../../evil/bin/python3`, which ran; an absolute path did not).
     `HOME` selects `$HOME/.pyenv` when `PYENV_ROOT` is unset, and a hook under it ran with
     `pyenv exec`. A checked start of a pyenv shim removes `HOME` when a stage may write what it
-    reaches (the paragraph after the generic table). Nothing ran under `PYENV_DIR`, `_PYENV_SHIM_PATH`, `PYENV_NATIVE_EXT` or
+    reaches or a directory inside it (the paragraph after the generic table). Nothing ran under `PYENV_DIR`, `_PYENV_SHIM_PATH`, `PYENV_NATIVE_EXT` or
     `PYTHONPATH` (the planted Python never
     started). `PYENV_DEBUG` was run only together with a `PS4` that holds a command substitution,
     which ran it, as the `PS4` row above does. A plug-in under
@@ -5917,7 +6245,12 @@ shown by running the program, or not entirely:
     ran), `ASDF_<TOOL>_VERSION=path:<dir>` (ran `<dir>/bin/<tool>`; `ASDF_FOO_VERSION=2.0.0` ran
     nothing; the name holds the tool, so it is matched by shape in `CODE_SELECTOR_PATTERNS`) and
     `HOME` (with a `.tool-versions`, `~/.asdf/installs/<tool>/<version>/bin/<tool>` ran). Nothing
-    ran under `ASDF_DIR`, `ASDF_CONCURRENCY` or `ASDF_TOOL_VERSIONS_FILENAME`. `HOME` is in
+    ran under `ASDF_DIR`, `ASDF_CONCURRENCY` or `ASDF_TOOL_VERSIONS_FILENAME`. A `.tool-versions` in
+    the working directory or a parent, and a relative `path:` value, were not run with asdf. No run
+    with a real asdf is recorded for the working directory rule. The tests of the working directory model
+    asdf's lookup with a `#!/bin/sh` script in `.asdf/shims`, which walks up from its working
+    directory and resolves a relative `path:` against it, so they show where a start runs the shim
+    and not what the real binary reads. `HOME` is in
     the AWS CLI's list and the opener's and in no other list, because gcloud, `ssh` and `git` need it,
     so a checked start judges it for an asdf or pyenv shim alone, as the paragraph after the generic
     table states.
@@ -7082,7 +7415,7 @@ shown by running the program, or not entirely:
   on macOS, which had no Fortran compiler. `GCC_EXEC_PREFIX` is listed from the gcc manual
   (`invoke.texi`), ran nothing under Apple clang and ran a helper under gcc 15.2.0 on Linux (below). `OPENSSL_ENGINES` is listed from the OpenSSL 3.0
   `openssl-env` manual and was run on Linux (below); `OPENSSL_MODULES` and `OPENSSL_CONF` are the constants
-  `crates/bedrock/src/credentials.rs` already shared. `PREPROCESS.S` was not run because the host's
+  `programs::selectors` defines for the AWS CLI, `gcloud` and this list, and the generic table holds them with `OPENSSL_CONF_INCLUDE`. `PREPROCESS.S` was not run because the host's
   file system ignores case, so `x.s` and `x.S` are one file; `PREPROCESS.r` was run in its place.
   `GOENV` and `CARGO_HOME` are removed from every start by the suite's `HOST_VARIABLES`, and
   `GOTOOLCHAIN` is set to `local`, so none of the three is handed a stage as the person set it.
@@ -7132,7 +7465,8 @@ shown by running the program, or not entirely:
   - `cargo`: the same names as on macOS, and `COMPILER_PATH` when cargo linked. `cargo doc --open`
     ran `xdg-open` first on every run, with a stub for each of `open` and `xdg-open` first on `PATH`
     (cargo 1.101.0-nightly), so `a_setup_cargo_doc_open_is_not_handed_a_browser` requires the
-    stub to have run on Linux as on macOS.
+    stub to have run on macOS, and on Linux wherever `CI` is set. Elsewhere a Linux run where the
+    stub did not run prints `skipped`, since the opener cargo used there is unknown.
   - `npm`: `npm_config_script_shell`, `NPM_CONFIG_SCRIPT_SHELL`, `npm_config_init_module`,
     `npm_config_userconfig` and `npm_config_globalconfig` (each naming a file with `script-shell` or
     `node-options`), `npm_config_node_options` and `NODE_OPTIONS`.
@@ -7719,10 +8053,14 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_bedrock::credentials::an_aws_credentials_file_a_stage_may_write_is_not_the_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::an_openssl_configuration_a_stage_may_write_is_not_the_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::an_openssl_directory_a_stage_may_write_is_not_the_one_the_cli_is_told_to_load_from`
+`verified-by: bravebot_bedrock::credentials::an_aws_model_directory_a_stage_may_write_is_not_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::a_browser_a_stage_may_write_is_not_the_one_the_sign_in_opens`
 `verified-by: bravebot_bedrock::credentials::an_aws_value_that_selects_no_code_is_left_as_set`
 `verified-by: bravebot_bedrock::credentials::the_cli_is_handed_the_files_outside_a_stage_and_none_inside_one`
 `verified-by: bravebot_bedrock::credentials::the_installed_cli_runs_a_credential_process_outside_a_stage_and_not_one_inside`
+`verified-by: bravebot_bedrock::credentials::the_aws_cli_start_on_windows_leaves_the_current_directory_out_of_the_search`
+`verified-by: bravebot_sandbox::programs::the_current_directory_is_left_out_of_the_program_search_only_for_a_reduced_path_on_windows`
+`verified-by: bravebot_sandbox::programs::a_reduced_start_on_windows_has_the_exe_lookup_variable_and_a_checked_one_runs_in_the_drive_root`
 `verified-by: bravebot_sandbox::programs::a_file_that_names_code_must_exist_as_a_file_outside_every_directory_a_stage_may_write`
 `verified-by: bravebot_sandbox::programs::a_code_selector_is_taken_off_unless_its_value_passes`
 `verified-by: bravebot_sandbox::programs::a_list_of_directories_passes_only_when_every_entry_does_and_options_never_do`
@@ -7769,6 +8107,9 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_cli::push_identity::the_start_is_given_bin_sh_for_shell_whatever_the_person_has`
 `verified-by: bravebot_cli::push_identity::a_developer_directory_a_stage_may_write_is_not_handed_to_the_start`
 `verified-by: bravebot_cli::push_identity::a_developer_directory_outside_every_directory_a_stage_may_write_still_reaches_the_start`
+`verified-by: bravebot_cli::push_identity::an_openssl_configuration_or_module_directory_a_stage_may_write_is_not_handed_to_the_start`
+`verified-by: bravebot_cli::push_identity::an_openssl_configuration_or_module_directory_outside_every_directory_a_stage_may_write_still_reaches_the_start`
+`verified-by: bravebot_agent::plugin_git::the_openssl_names_apply_to_the_ssh_git_starts`
 `verified-by: bravebot_agent::plugin_git::the_variables_that_name_a_program_for_git_or_ssh_are_removed`
 `verified-by: bravebot_agent::plugin_git::the_generic_selectors_apply_and_a_certificate_variable_is_left_alone`
 `verified-by: bravebot_agent::plugin_git::this_agents_credentials_and_the_repository_variables_are_not_passed`
@@ -7808,13 +8149,51 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::a_callers_own_names_are_judged_on_top_of_the_generic_ones`
 `verified-by: bravebot_sandbox::programs::a_checked_start_judges_a_value_against_the_directories_recorded_for_the_lookup`
 `verified-by: bravebot_sandbox::programs::the_table_holds_each_name_sandbox_30_lists`
+`verified-by: bravebot_sandbox::programs::the_openssl_names_are_judged_as_a_file_and_as_directories`
 `verified-by: bravebot_sandbox::programs::the_table_holds_each_name_that_makes_a_bash_script_or_a_shim_run_code`
 `verified-by: bravebot_sandbox::programs::an_exported_function_and_an_asdf_tool_version_are_removed_by_the_shape_of_the_name`
 `verified-by: bravebot_sandbox::programs::an_exported_function_or_tool_version_whose_name_is_not_text_is_removed`
 `verified-by: bravebot_sandbox::programs::a_bash_script_runs_the_code_in_shellopts_ps4_and_an_exported_function`
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_an_asdf_or_pyenv_shim_when_a_stage_may_write_it`
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_what_it_reads_under_home_leads_into_a_stage_directory`
+`verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_may_write_a_directory_inside_what_it_reads_under_home`
+`verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_row_held_where_the_account_can_write_is_inside_a_root`
+`verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_may_write_a_directory_inside_the_root_a_variable_names`
+`verified-by: bravebot_sandbox::programs::home_is_judged_for_a_shim_by_the_bytes_of_the_root_a_row_is_below_and_not_a_lossy_form`
 `verified-by: bravebot_sandbox::programs::home_is_kept_for_a_program_that_is_not_an_asdf_or_pyenv_shim`
+`verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_directory_is_inside_what_it_reads_under_home`
+`verified-by: bravebot_sandbox::programs::a_checked_start_of_a_shim_runs_in_the_filesystem_root_and_other_starts_keep_their_directory`
+`verified-by: bravebot_sandbox::programs::only_a_checked_start_on_windows_runs_in_the_root_of_the_drive`
+`verified-by: bravebot_sandbox::programs::a_shim_started_checked_does_not_read_a_tool_versions_a_stage_wrote`
+`verified-by: bravebot_sandbox::programs::a_tool_versions_line_holds_the_bytes_of_a_path_that_is_not_text`
+`verified-by: bravebot_cli::push_identity::the_origin_lookup_names_the_repository_directory_with_dash_c_as_the_bytes_it_has`
+`verified-by: bravebot_sandbox::programs::a_pyenv_shim_in_a_root_that_holds_a_row_is_not_found`
+`verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_the_root_pyenv_root_names`
+`verified-by: bravebot_sandbox::programs::a_pyenv_root_that_is_a_link_into_a_machine_row_is_walked_where_it_leads`
+`verified-by: bravebot_sandbox::programs::a_pyenv_root_that_is_a_link_out_of_a_machine_row_is_not_walked_where_it_leads`
+`verified-by: bravebot_sandbox::programs::an_absolute_value_ending_in_a_parent_component_is_refused_as_one_holding_it_inside_is`
+`verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_a_pyenv_root_that_is_a_link_to_its_root`
+`verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_a_default_pyenv_root_that_is_a_link_to_its_root`
+`verified-by: bravebot_sandbox::programs::a_path_entry_holding_a_parent_component_is_not_searched`
+`verified-by: bravebot_sandbox::programs::a_path_entry_holding_a_parent_component_is_refused_by_each_caller_of_the_lookup`
+`verified-by: bravebot_sandbox::programs::a_pyenv_root_and_shims_directory_are_recognised_without_regard_to_case`
+`verified-by: bravebot_sandbox::programs::a_pyenv_root_is_left_out_for_a_machine_row_only_where_the_account_can_write_inside_the_root`
+`verified-by: bravebot_sandbox::programs::an_absolute_value_in_a_pyenv_shims_directory_is_judged_by_where_it_lies_and_not_by_the_root`
+`verified-by: bravebot_sandbox::programs::the_lookup_and_the_inherited_path_read_the_pyenv_root_from_the_environment`
+`verified-by: bravebot_sandbox::programs::a_directory_that_holds_a_directory_a_stage_may_write_is_not_kept`
+`verified-by: bravebot_sandbox::programs::an_account_directory_that_holds_the_session_directory_is_kept`
+`verified-by: bravebot_sandbox::programs::every_generic_directory_name_is_removed_when_its_directory_holds_a_row`
+`verified-by: bravebot_sandbox::programs::a_row_held_where_the_account_can_write_counts_only_where_it_can`
+`verified-by: bravebot_sandbox::programs::a_row_held_where_the_account_can_write_counts_when_an_entry_inside_it_is_writable`
+`verified-by: bravebot_agent::plugin_git::the_launcher_removes_a_directory_variable_that_holds_a_directory_a_stage_may_write`
+`verified-by: bravebot_sandbox::programs::the_user_site_is_writable_when_a_stage_directory_is_inside_the_user_base`
+`verified-by: bravebot_agent::gcloud::the_gcloud_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base`
+`verified-by: bravebot_bedrock::credentials::the_aws_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base`
+`verified-by: bravebot_tui::opener::a_home_is_removed_when_a_stage_directory_is_inside_what_the_opener_reads_under_it`
+`verified-by: bravebot_tui::opener::a_directory_name_is_removed_when_its_directory_holds_a_directory_a_stage_may_write`
+`verified-by: bravebot_tui::powershell::a_module_path_entry_that_holds_a_directory_a_stage_may_write_is_removed`
+`verified-by: bravebot_cli::push_identity::a_directory_that_holds_a_directory_a_stage_may_write_is_never_handed_to_the_start`
+`verified-by: bravebot_schedule::schedule::a_directory_that_holds_a_directory_a_stage_may_write_is_removed_from_a_scheduler_start`
 `verified-by: bravebot_bedrock::credentials::a_pager_the_cli_runs_for_its_help_is_kept_only_when_it_is_an_installed_program`
 `verified-by: bravebot_bedrock::credentials::a_home_a_stage_may_write_is_not_the_one_the_cli_reads_its_configuration_from`
 `verified-by: bravebot_bedrock::credentials::a_python_warning_filter_or_botocore_plugin_is_removed_whatever_it_holds`
@@ -7869,6 +8248,8 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_tui::powershell::a_program_other_than_powershell_is_not_given_the_powershell_names`
 `verified-by: bravebot_tui::powershell::powershell_is_known_by_its_name_whatever_extension_or_case_the_lookup_found`
 `verified-by: bravebot_tui::powershell::the_clipboard_tool_and_the_inhibitor_start_powershell_through_the_checked_start`
+`verified-by: bravebot_tui::powershell::a_module_under_a_planted_module_path_does_not_run_through_the_checked_start`
+`verified-by: bravebot_agent::gcloud::a_windows_configuration_directory_or_shell_a_stage_may_write_is_not_the_one_gcloud_uses`
 `verified-by: bravebot_tui::powershell::a_unixexec_system_bus_address_runs_a_helper_through_systemd_inhibit_unless_the_start_removes_it`
 `verified-by: bravebot_tui::powershell::a_unixexec_session_bus_address_runs_a_helper_through_the_xdg_mime_wl_copy_starts_unless_the_start_removes_it`
 `verified-by: bravebot_tui::powershell::the_directories_xdg_mime_would_load_code_from_are_removed_from_wl_copy_when_a_stage_may_write_them`
@@ -7911,6 +8292,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_has_this_agents_credentials_removed`
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_has_the_generic_code_selectors_removed_as_well`
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_is_given_a_path_the_lookup_has_reduced`
+`verified-by: bravebot_agent::gcloud::the_token_login_and_revoke_starts_of_a_shim_run_in_the_filesystem_root`
 `verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so the deletion of the eighteen names before each call of electron shell is pinned instead by ui/scripts/external-open.test.mjs, which asserts that the eighteen names are the ones the opener scripts read, that each of openExternal, openPath and showItemInFolder reaches electron with them already deleted, that PATH, EDITOR and HOME are left alone, and that no other file in ui/src/main calls the opening functions of shell; make check-ui runs it)`
 `verified-by: by-construction (the same deletion is pinned against Electron itself on Linux by ui/scripts/external-open-electron.test.mjs, which asserts that openExternal, openPath and showItemInFolder each start xdg-open without the eighteen names where Electron's own shell starts it with all eighteen; its showItemInFolder case is a test case of its own, asserts a start of xdg-open and passed on Linux in CI run 43104226342; the ui job of CI runs it through make check-ui-build on ubuntu-latest and fails on Linux when Electron or xvfb-run is missing)`
 `verified-by: bravebot_agent::workspace::each_alias_in_the_table_that_spells_a_directory_is_removed_from_a_browser_or_xdg_value_unless_it_is_a_listed_gap`
@@ -8181,6 +8563,86 @@ need Linux and a kernel with Landlock or user namespaces, and say so when the ke
 `verified-by: bravebot_sandbox::alloc_probe::the_work_between_the_fork_and_the_exec_allocates_nothing`
 `verified-by: bravebot_sandbox::alloc_probe::a_refusal_between_the_fork_and_the_exec_allocates_nothing`
 `verified-by: bravebot_sandbox::alloc_probe::entering_a_namespace_allocates_nothing`
+
+<a id="SANDBOX-35"></a>
+### SANDBOX-35: a Seatbelt profile written to a file is removed once its process is known gone, or after ten minutes if nothing ever learns that
+
+On macOS the profile `sandbox-exec` is given is written to a file in `bravebot-seatbelt-profiles`,
+under the per-user cache directory, rather than put on the command line as `-p`'s argument
+([SANDBOX-17](#SANDBOX-17)): the file, like the OpenShell backend's own policy file
+([SANDBOX-33](#SANDBOX-33)), is in a directory no confined stage can write, so a stage cannot
+replace it before `sandbox-exec` opens it, and holds nothing secret a stage's own command line
+would not have held just as readably as `-p`. The directory is resolved to an absolute path: a
+relative `HOME` would still be one after joining, and the parent's own working directory need not
+be the one `sandbox-exec` resolves the `-f` argument against, which is the confined program's,
+set by `SandboxPolicy::starting_in`. A directory whose resolved path is not valid UTF-8 is refused
+outright, before anything is written and before the directory itself is created: its own row is
+rendered into the profile as the text of a `deny_write` subpath, which a path that cannot be read
+as text would only name lossily. "No confined stage can write" is a property of the profile
+`wrapping` renders and not only of the directory's own mode: whatever write access a policy grants
+elsewhere, including the near-whole-filesystem grant a bypass `run` stage's
+`writable_without_a_request` builds ([SANDBOX-28](#SANDBOX-28)), `wrapping` adds a `deny_write` row
+naming this directory to the policy it renders the profile from, so the directory is excluded from
+every policy this crate builds no matter how broadly that policy writes elsewhere. An owner-only
+mode alone would not do this: it is an account boundary, not a boundary between a confined stage
+and its same-account parent.
+
+`spawn()` owns the `ConfinedChild` the profile was written for, so it removes the file itself, once
+a confirmed exit status is in hand: `wait`'s `Ok` or `try_wait`'s `Ok(Some(_))`, either of which is
+after `sandbox-exec` has either read the file or will never run again to. Neither removes it on an
+`Err`, which reports only that this cannot ask about the process again and not that it has exited,
+nor on a mere `kill`: a signal queued is not a process stopped, and a profile `sandbox-exec` has
+not yet opened under it is still allowed to be read.
+
+`command()` hands the `Command` back to a caller that spawns it at a point this crate does not see
+(`crates/agent/src/confine.rs::wrap`), so nothing here can remove that file itself, and every write
+instead sweeps the directory first, removing a file that has sat untouched for ten minutes.
+Pending-ness is a second, empty file beside the profile, named with a `.pending` suffix, rather
+than a record this process alone keeps: the directory is the account's, shared by every same-user
+Bravebot process that sweeps it, so a sweep run by a different process honours a marker this one
+wrote the same way, and removes it together with the profile once either is swept. A profile is
+pending from the moment it is written until `crates/agent/src/exec.rs`'s `launch`, right before it
+spawns a `Command`, confirms it through
+`bravebot_sandbox::process::confined_command_about_to_spawn`, called on every `Command` this crate
+hands back whether or not it names a profile; a backend's own `spawn()` confirms its profile the
+same way as soon as it has attempted to spawn it, whether or not that succeeded. That confirmation
+reads a `Command`'s own `-f` argument, so it is only taken from a `Command` whose program is
+`sandbox-exec` itself, naming a path inside the profile directory with the suffix every profile
+gets: a plain, unconfined command `launch` spawns the same way, whose own argument happens to be
+named `-f` (`tail -f`, `make -f`), is read for nothing this looks for. A pending profile is swept
+only past one hour rather than ten minutes: `exec.rs` can spend an unbounded time opening a step's
+own redirections between `wrap` returning and `launch` reaching that confirmation, which ten
+minutes could read as abandonment of a launch still under way. The longer window is still finite,
+so a `Command` a step error keeps from ever reaching a spawn does not sit here for the life of the
+account either. Both windows are far longer than any path that does reach a spawn normally takes,
+so a profile swept under either one was never going to be read.
+
+A file a signal kills `bravebot` itself before any removal runs is left, the same known cost
+[STATE-4](state-directory.md#STATE-4) already accepts for the OpenShell policy file it does not
+sweep, for the same reason: what a profile holds is not secret, so a file this leaves behind costs
+disk and nothing else, until a later write's sweep removes it anyway.
+
+**Why.** The ten-minute window is not a bound chosen to matter to an ordinary `command()` caller,
+which has always spawned the `Command` before `launch` reaches the confirmation in every path that
+exists today; it is chosen wide enough that it never could, so a slow caller added later is not a
+reason to shorten it. The one-hour window exists only because a step opening a redirection is
+already known to take unbounded time, which the ordinary window is not wide enough to rule out as
+abandonment, so a confirmation this crate can act on, not a wider age alone, is what tells the two
+apart.
+
+`verified-by: bravebot_sandbox::macos::the_profile_reaches_sandbox_exec_through_a_file_and_not_as_one_argument`
+`verified-by: bravebot_sandbox::macos::wrapping_refuses_its_own_directory_after_a_grant_that_would_otherwise_cover_it`
+`verified-by: bravebot_sandbox::macos::a_profile_directory_that_is_not_text_is_refused_before_anything_is_written`
+`verified-by: bravebot_sandbox::macos::confirm_spawned_from_reads_the_f_argument_of_a_command_wrapping_built`
+`verified-by: bravebot_sandbox::macos::confirm_spawned_from_does_not_confuse_a_non_utf8_profile_with_its_lossy_lookalike`
+`verified-by: bravebot_sandbox::macos::confirm_spawned_from_leaves_a_plain_commands_f_argument_alone`
+`verified-by: bravebot_sandbox::macos::confirm_spawned_from_leaves_a_path_that_is_not_a_profile_alone_even_under_sandbox_exec`
+`verified-by: bravebot_sandbox::macos::a_spawned_processs_profile_file_is_removed_once_it_is_waited_for`
+`verified-by: bravebot_sandbox::macos::a_write_removes_what_is_older_than_the_retention_window_and_keeps_what_is_not`
+`verified-by: bravebot_sandbox::macos::a_pending_profile_outlives_the_ordinary_window_but_not_the_pending_one`
+`verified-by: bravebot_sandbox::macos::a_marker_left_by_a_different_process_still_protects_its_profile_here`
+`verified-by: bravebot_sandbox::macos::sweeping_a_profile_takes_its_marker_with_it_and_an_orphaned_marker_alone`
+`verified-by: bravebot_sandbox::process::try_wait_keeps_a_registered_file_while_running_and_removes_it_once_exited`
 
 ## Programs a person asked for
 
@@ -8574,7 +9036,9 @@ reported as what it is.
   `FSCTL_SET_REPARSE_POINT` and prints `junction-probe junction made` or `junction-probe junction not
   made: <error>`. A stage cannot make a junction by either route: the probe reports `Access is
   denied. (os error 5)`, and the test prints `junction not made by a stage by either route` and
-  returns before the observation. Neither `junction grant crossed` nor `junction grant did not
+  returns before the observation. A stage cannot make a junction on Windows build 10.0.26300
+  either, so the refusal is not particular to the runner image.
+  Neither `junction grant crossed` nor `junction grant did not
   cross` is printed, so whether a grant crosses a junction a stage made is unobserved, and no clause
   is claimed from it. The probe's output does not say which of its calls is refused. The case is
   recorded as refused in a stage by both routes on the Windows runner, so no stage-made junction

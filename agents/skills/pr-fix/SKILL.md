@@ -82,7 +82,7 @@ the steps for all of them at once.
 The first argument may be `fast`, as in `/pr-fix fast 12,13`. With it, CI does the checking: do not
 run `... check` (step 6) and do not run a failing command locally to reproduce it (step 3). Fix
 from what the log and the comments show, push, and let step 7 report whether CI passes. The commit
-hook still runs on each commit. Without `fast`, follow the steps as written. Do not pass `fast` to
+hook runs nothing on a commit; fmt and clippy run before a push, from `.githooks/pre-push-checks`, which a pre-push hook has to call (this repository tracks none). Without `fast`, follow the steps as written. Do not pass `fast` to
 `pr-fix.py`, which takes only the step and the pull requests.
 
 Where the `run` tool takes `scopes` and `unconfined` arguments, give each step the ones below on its
@@ -91,17 +91,21 @@ to be one that can work. `pr-fix.py` runs `gh` on every step to read the pull re
 against the remote on `start` and `push`, so its command line shows no operation for the sandbox to
 give a remote credential to, and `start` and `continue` sign the commits they rebase.
 
-- On macOS, `start`, `continue`, `check` and `push`: `unconfined: true`, and no `scopes`. The sandbox
-  there refuses a write under `.git` from any program other than `git`. `start`, `continue` and
-  `push` run `git fetch`, `worktree add`, `rebase` and `push` as children of Python, and `check`
-  opens its log in the worktree's git directory from Python, so a confined call fails with
+- On macOS, `start`, `continue` and `push`: `unconfined: true`, and no `scopes`. The sandbox
+  there refuses a write under `.git` from any program other than `git`. These steps run `git fetch`,
+  `worktree add`, `rebase` and `push` as children of Python, so a confined call fails with
   `Operation not permitted`. A scope does not lift that, `run` rejects `unconfined` and `scopes`
   together, and a line with no sandbox needs no scope to reach the remote credential, the signing key
   or a local port. The lock the script takes is in the temporary directory and does not need it. A
   link or another file that is not plain at the lock's name stops the step with `cannot take the
   lock`; tell the person, who removes it, and do not remove it yourself.
-- On macOS, `ci`, `comments`, `reply`, `review` and `rerun`: `scopes: ["remote"]`. They write
-  nothing under `.git`.
+- On macOS, `check`: `scopes: ["remote", "loopback"]`, and no `unconfined`. It writes its log in the
+  session's scratch directory, or in the temporary directory where the session names none, and
+  nothing under `.git`, and runs the pull request's build scripts and tests confined; `loopback` lets
+  a selected test that binds a port of this machine listen, which a confined macOS line cannot do
+  without it.
+- On macOS, `ci`, `comments`, `reply`, `review` and `rerun`: `scopes: ["remote"]`, and no
+  `unconfined`. They write nothing under `.git`.
 - Where nothing holds `.git` back (Linux and Windows): `scopes: ["remote", "signing"]` on `start` and
   `continue`, `scopes: ["remote"]` on every other step, and no `unconfined`.
 
@@ -176,40 +180,46 @@ of its commits unsigned than it has now.
    failing job's log. Fix what the log shows, in the worktree. To reproduce a failure, run the
    failing command with `direnv exec <worktree>` in front, since the build reads the worktree's
    `.envrc`. With `fast`, do not reproduce it; fix from the log. Checks that are pending are not
-   failures; wait for them in step 7. Each failure is one of three kinds:
+   failures; wait for them in step 7. Each failure is one of two kinds:
    - Related to the pull request: the diff causes it, or it fails in code or tests the diff
      touches. Fix it in the worktree and push it to the pull request with steps 5 to 7.
-   - Unrelated to the diff and also failing on `upstream/main`: not this pull request's to fix, and
-     the pull request gets no commit for it. Check that the same check fails on `upstream/main`, in
-     its latest CI run or, without `fast`, by running the failing command in a worktree of
-     `upstream/main`. Then look for an open issue or pull request for it, and cite that where one
-     exists. Otherwise file an issue with the [issue-poster](../../agents/issue-poster.md) definition and
-     fix it in a new pull request from `upstream/main` with the steps in "An issue with no pull
-     request" below, using that issue. Report the new pull request with this one's result.
-   - Unrelated to the diff and passes on `upstream/main`, or passes when run alone (a timing test
-     under load): report it and leave the code alone.
+   - Not related to the diff: it is a defect of `upstream/main`, and the pull request gets no commit
+     for it. A failure that passes when run alone, or that passes in one run of `upstream/main`
+     (a timing test under load), is still a defect of `upstream/main`, so a pass does not show
+     otherwise and a reproduction on `upstream/main` is not required first. Look for an open issue
+     or pull request for it, and cite that where one exists. Otherwise file an issue with the
+     [issue-poster](../../agents/issue-poster.md) definition and fix it in a new pull request from
+     `upstream/main` with the steps in "An issue with no pull request" below, using that issue. A
+     flaky test is fixed by making it deterministic, not by skipping it, retrying it or adding a
+     sleep. Report the new pull request with this one's result.
 
-   For either unrelated kind, also re-run that job on this pull request, once, with
+   For a failure not related to the diff, also re-run that job on this pull request, once, with
    `... rerun <pr> --job <job-id>`, where `<job-id>` ends the failing check's link in the `ci`
    output (`.../runs/<run>/job/<job-id>`). It refuses an id that is not a failing job of the pull
    request, and re-runs only that job, so the passing checks stay. A refusal (the account may not
    re-run CI there) is reported as the state of that check, and is not retried with another account
    unless the person asks. Step 7 waits on the re-run.
 4. `... comments <pr>` prints each unresolved review thread with its id, path and line, and the
-   latest review of each reviewer who is asking for changes. Every thread and every review ends in a
-   pushed fix or a reply, so none is left waiting. Make the change each one asks for. Where a comment
+   latest review of each reviewer who is asking for changes. Every thread still awaiting an answer gets
+   a reply, whether or not it also gets a fix. A thread awaits an answer when its last comment was not
+   written by `git config user.name`; one whose last comment is the author's own is already answered and
+   needs a reply only after the reviewer writes again, even though `comments` still prints it. A thread
+   that is fixed is answered with what changed and the commit, and one that is not is answered with the
+   reason. A pushed fix with no reply on its thread leaves the reviewer without an answer, so it is not
+   finished. The reply goes in the same thread, as an answer to it
+   (`reply --thread <id>`), never as a new pull request comment. A review with no thread is the only
+   one answered with a comment on the pull request. Make the change each one asks for. Where a comment
    is mistaken, offers a choice that is the author's to make, or asks for a change outside the pull
    request's code and tests, such as one to its description, change nothing for it. Write a reply for
    each to a file in the temporary directory, not the worktree: for a fix, what changed and the
    commit that holds it; for the others, the reason nothing changed, and for a description change the
-   text to add. Step 7 posts them. A thread whose last comment was written by `git config user.name` is already answered and
-   needs a reply only after the reviewer writes again. Never resolve a thread; the reviewer or the
+   text to add. Step 7 posts them. Never resolve a thread; the reviewer or the
    author does.
 5. Commit the fixes in the worktree as new commits on the branch, following
    [commits.md](../../../docs/development/commits.md): one change per commit with its tests, and
    a message that states what is true about the code, not that a review or a failure prompted it.
    Never amend or rewrite the pull request's own commits, and never pass `--no-verify`. If
-   the pre-commit hook fails, fix what it reports.
+   the pre-push hook of the clone fails on `.githooks/pre-push-checks`, fix what it reports.
 6. With `fast`, skip this step. Otherwise `... check <pr>` runs only what the files resolved or changed call for: for Rust, `cargo fmt
    --check`, clippy on the crates touched and any changed test binary; `check-spec`,
    `check-locales`, `check-security` or `check-versions` where a spec, catalog, workflow or
@@ -223,11 +233,17 @@ of its commits unsigned than it has now.
 7. `... push <pr>`. When GitHub refuses the push because ssh offered a key without access, it
    retries once with each other key `ssh-add -L` lists and reports the one that worked. With no
    usable key it prints GitHub's refusal. Once it has pushed, or printed `nothing to push`, post
-   each reply written in step 4, so that a reply naming a commit names one the pull request holds:
+   each reply written in step 4, one per thread awaiting an answer, so that a reply naming a commit
+   names one the pull request holds:
    `... reply <pr> --thread <id> --body-file <file>` answers under that thread, and
    `... reply <pr> --body-file <file>` comments on the pull request, for a review that has no thread.
-   Then `... review <pr>` asks netzenbot-reviewer to review the new head, since a review it already
-   gave covers the old one. Run it when the push sent commits, when a reply was posted, and when steps
+   Then `... review <pr>` asks each account whose latest review asks for changes, except the pull
+   request's author, to review the new head again (`netzenbot-reviewer` where none does, unless it
+   is the author, when no one is asked), since a
+   review already given covers the old head. An approval, a dismissal or a comment-only review does
+   not make an account one to ask, and a comment after a request for changes does not lift it. It
+   asks each account in a request of its own, prints one line for each, and exits 1
+   if GitHub refused any. Run it when the push sent commits, when a reply was posted, and when steps
    3 and 4 found nothing to change (no failing check, no open thread, no review asking for changes),
    where the pull request needs only a new review. Then `... ci <pr> --wait`
    with `deadline_seconds: 600` on the `run` call, since the default of 300 seconds stops it first.
@@ -236,17 +252,33 @@ of its commits unsigned than it has now.
    asks for a change that was not there when the wait began, and every wait ends nine minutes
    after the script started, so the call takes nine minutes at most however many pull requests it
    was given. It exits 0 when all pass, 1 when one failed, 2 when checks are still running and 3
-   when review feedback arrived and no check failed. On 3, run `... comments <pr>` and answer what
-   it prints (step 4) before waiting again, whether or not the checks have finished.
+   when review feedback arrived and no check failed. The wait prints `review feedback arrived while
+   waiting` when it ends for that reason, and `check` prints `review feedback arrived while checking`.
+   On 3, or whenever either line appears, run `... comments <pr>`, fix what it prints, and commit the
+   fixes (steps 4 and 5). Push them and wait for the push to succeed (or print `nothing to push`)
+   before posting any reply, since a reply that names a commit has to name one the pull request
+   holds. Then post every drafted reply by step 7's routing, `reply --thread <id>` for a thread awaiting
+   an answer and a pull request comment for a review with no thread. Answer a review with no thread
+   once: `comments` prints the latest review of each reviewer until that reviewer writes another, and
+   does not read pull request comments, so note which reviews were answered in this run by the id
+   `comments` prints after `review`, and draft nothing for an id already answered in a later round. A new
+   review from the same reviewer has a new id and gets its own answer, even with the same words. Then run
+   `... review <pr>`, since the push and the replies
+   leave the reviewer's earlier review on the old head, and wait again, whether or not the checks have
+   finished. A wait that ends with exit 0, 1 or 2 may have ended before a reviewer wrote, so run
+   `... comments <pr>` once more after the last wait and reply, by the same rule, to each thread whose
+   last comment was not written by `git config user.name`, including a thread the author answered
+   earlier and the reviewer then wrote in again.
    Where the `run` tool's ceiling is lower than 600, pass the ceiling as `deadline_seconds` and
    `--wait-seconds` 60 under it, so the wait ends first and prints what is still pending. A run
    stopped anyway returns the pull requests printed so far. On 1, go back to step 3 with the new
    logs; new review comments appear in step 4. Stop after three rounds and report what is left.
 
 Report the old and new head, one line per resolved conflict on how both sides were kept, each CI
-failure and what fixed it, the pull request opened for it, whether its job was re-run, or why it was
-left, each review comment with what changed or why nothing did and the reply posted on it, which
-checks ran (with `fast`, that none ran locally), and the final CI state.
+failure related to the diff and what fixed it, for each one not related to the diff the issue or
+pull request cited or opened for it and whether its job was re-run, each review comment with what
+changed or why nothing did and the reply posted on it, which checks ran (with `fast`, that none ran
+locally), and the final CI state.
 
 ## An issue with no pull request
 

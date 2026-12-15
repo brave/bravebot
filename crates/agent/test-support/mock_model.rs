@@ -96,6 +96,12 @@ pub struct Turned {
     /// Every request body the model received, in order. The first holds the system prompt and the
     /// task.
     pub bodies: Vec<String>,
+    /// What the turn did: the calls that changed a file or ran a program, and whether the last
+    /// program ended badly.
+    pub work: bravebot_agent::Work,
+    /// The conversation the turn ended with, whose quarantine holds what the planner was given a
+    /// reference to instead of text.
+    pub conversation: bravebot_agent::Conversation,
 }
 
 /// One turn in `work` with the model scripted to `replies`, where the person's trust of it is
@@ -113,6 +119,7 @@ pub fn a_scripted_turn(
     let egress = bravebot_net::Egress::new();
     let mut asked = answers::Answers::new(decision);
     let trust = trust(&workspace);
+    let mut conversation = bravebot_agent::Conversation::new();
     let completed = turn::resume(
         &config,
         &egress,
@@ -123,7 +130,7 @@ pub fn a_scripted_turn(
             ))
             .with_confined_runs(true)
             .with_sandbox_mode(SandboxMode::WorkspaceWrite),
-        &mut bravebot_agent::Conversation::new(),
+        &mut conversation,
         &mut asked,
         &mut bravebot_agent::report::RecordingReporter::default(),
         &mut RecordingSink::new(),
@@ -137,6 +144,8 @@ pub fn a_scripted_turn(
         asked: asked.runs,
         trust: completed.decisions.trust,
         bodies: received.try_iter().collect(),
+        work: completed.work,
+        conversation,
     }
 }
 

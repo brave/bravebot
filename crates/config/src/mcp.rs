@@ -38,6 +38,7 @@
 //! ```
 
 use bravebot_sandbox::hosts::HostRule;
+use bravebot_sandbox::rules::is_network_path;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -88,6 +89,54 @@ pub const STARTUP_SECS: u64 = 60;
 
 /// How long a server has to answer one call, where its declaration says nothing.
 pub const TOOL_SECS: u64 = 120;
+
+/// The longest sender name a declaration may list, in bytes.
+pub const MAX_EVENT_SENDER: usize = 128;
+
+/// The most senders a declaration may list.
+pub const MAX_EVENT_SENDERS: usize = 32;
+
+/// Whether `name` may be listed as a sender whose events a server hands over.
+///
+/// A name the person typed, compared whole and byte for byte with the one a server writes. Any
+/// text without a control character and without a character that draws as nothing or reorders
+/// text, so a name a service uses (`alice`, `ci-bot`, `@build`) is one, and two names that differ
+/// only by a zero-width or bidirectional character cannot both be listed and look alike on the
+/// approval page.
+pub fn is_event_sender(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_EVENT_SENDER
+        && !name
+            .chars()
+            .any(|c| c.is_control() || draws_as_nothing(c) || c == '\u{2800}')
+}
+
+/// Whether `c` is one of Unicode's default ignorable characters, which change how text reads without
+/// being seen: the soft hyphen, the zero-width and bidirectional controls, the variation selectors,
+/// the invisible fillers, the line and paragraph separators and the tags. The same ranges as
+/// `bravebot_core::invisible::draws_as_nothing`, which this crate does not depend on.
+fn draws_as_nothing(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
+    )
+}
 
 /// The most a declaration may give either bound, an hour.
 pub const MAX_TIMEOUT_SECS: u64 = 3600;
@@ -207,6 +256,11 @@ pub fn is_variable_name(name: &str) -> bool {
         && characters.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Whether `word` is an OAuth scope: one printable word, no space, of a length a scope has.
+pub fn is_scope(word: &str) -> bool {
+    !word.is_empty() && word.len() <= 256 && word.bytes().all(|b| b.is_ascii_graphic())
+}
+
 /// Whether `name` is a valid HTTP header token (RFC 9110).
 pub fn is_header_name(name: &str) -> bool {
     !name.is_empty()
@@ -256,9 +310,9 @@ pub enum Problem {
     Value(String),
     /// This variable is given two answers: it is in `variables` and in `env`, or given two values.
     Twice(String),
-    /// `reads` is not a list of absolute paths.
+    /// `reads` is not a list of absolute local paths (a network path is not one).
     Reads,
-    /// `directory` is not an absolute path.
+    /// `directory` is not an absolute local path (a network path is not one).
     Directory,
     /// `url` is missing, is not a string, is not `http` or `https`, names no host, or writes a
     /// port that is not a number up to 65535.
@@ -281,6 +335,8 @@ pub enum Problem {
     Hosts(String),
     /// `ask_every_call` is not `true` or `false`.
     AskEveryCall,
+    /// `oauth_scopes` is not a list of scopes: each is one printable word, with no space.
+    Scope,
     /// `choice_arguments` is not an object of tool words, each with a non-empty list of argument
     /// words.
     Choice,
@@ -296,6 +352,9 @@ pub enum Problem {
     ApplyWhileAsking,
     /// `covered_tools` is not a list of tool words, or names a tool with no `apply_arguments`.
     PlanCovers,
+    /// `event_senders` is not a list of sender names: each a non-empty string of at most
+    /// [`MAX_EVENT_SENDER`] characters with no control character in it.
+    EventSenders,
 }
 
 /// The arguments of a server's tools a declaration says take a choice, by tool (SERVERS-22). Each
@@ -445,6 +504,9 @@ pub enum Declaration {
         apply_arguments: ApplyArguments,
         /// The tools of `apply_arguments` whose calls may run on a person's approval of the plan.
         covered_tools: CoveredTools,
+        /// The senders whose events this server may hand over, each once, in the order they were
+        /// written. Empty where it hands over none. Part of what an approval binds to.
+        event_senders: Vec<String>,
     },
     /// A server somewhere else, reached over HTTP.
     Http {
@@ -464,6 +526,9 @@ pub enum Declaration {
         exclude_tools: Vec<String>,
         /// Whether every call to it is put to the person and no answer to one lasts (SERVERS-21).
         ask_every_call: bool,
+        /// The scopes the server is signed in to with OAuth, each once. Empty where the server is
+        /// not signed in to, which is where it is reached with the headers above (SERVERS-30).
+        oauth_scopes: Vec<String>,
     },
 }
 
@@ -485,6 +550,7 @@ impl std::fmt::Debug for Declaration {
                 backend,
                 apply_arguments,
                 covered_tools,
+                event_senders,
             } => f
                 .debug_struct("Stdio")
                 .field("argv", argv)
@@ -501,6 +567,7 @@ impl std::fmt::Debug for Declaration {
                 .field("backend", backend)
                 .field("apply_arguments", apply_arguments)
                 .field("covered_tools", covered_tools)
+                .field("event_senders", event_senders)
                 .finish(),
             Self::Http {
                 url,
@@ -510,6 +577,7 @@ impl std::fmt::Debug for Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call,
+                oauth_scopes,
             } => f
                 .debug_struct("Http")
                 .field("url", url)
@@ -519,6 +587,7 @@ impl std::fmt::Debug for Declaration {
                 .field("tools", tools)
                 .field("exclude_tools", exclude_tools)
                 .field("ask_every_call", ask_every_call)
+                .field("oauth_scopes", oauth_scopes)
                 .finish(),
         }
     }
@@ -543,11 +612,15 @@ pub enum Field {
     ExcludeTools,
     AllowedHosts,
     AskEveryCall,
+    /// The scopes a remote server is signed in to with OAuth for.
+    OauthScopes,
     ChoiceArguments,
     /// The backend, or the image an OpenShell backend is made from.
     Backend,
     ApplyArguments,
     CoveredTools,
+    /// The senders whose events the server may hand over.
+    EventSenders,
 }
 
 impl Field {
@@ -566,10 +639,12 @@ impl Field {
             Self::ExcludeTools => "exclude_tools",
             Self::AllowedHosts => "allowed_hosts",
             Self::AskEveryCall => "ask_every_call",
+            Self::OauthScopes => "oauth_scopes",
             Self::ChoiceArguments => "choice_arguments",
             Self::Backend => "backend",
             Self::ApplyArguments => "apply_arguments",
             Self::CoveredTools => "covered_tools",
+            Self::EventSenders => "event_senders",
         }
     }
 }
@@ -603,6 +678,7 @@ impl Declaration {
             backend: Backend::Native,
             apply_arguments: ApplyArguments::new(),
             covered_tools: CoveredTools::new(),
+            event_senders: Vec::new(),
         })
     }
 
@@ -625,6 +701,7 @@ impl Declaration {
             backend,
             apply_arguments,
             covered_tools,
+            event_senders,
             ..
         } = self
         else {
@@ -659,6 +736,7 @@ impl Declaration {
             backend,
             apply_arguments,
             covered_tools,
+            event_senders,
         })
     }
 
@@ -678,6 +756,7 @@ impl Declaration {
             backend,
             apply_arguments,
             covered_tools,
+            event_senders,
             ..
         } = self
         else {
@@ -688,7 +767,7 @@ impl Declaration {
         };
         let mut kept: Vec<String> = Vec::with_capacity(reads.len());
         for file in reads {
-            if file.contains('\0') || !Path::new(&file).is_absolute() {
+            if file.contains('\0') || !Path::new(&file).is_absolute() || is_network_path(&file) {
                 return Err(Problem::Reads);
             }
             if !kept.contains(&file) {
@@ -710,6 +789,7 @@ impl Declaration {
             backend,
             apply_arguments,
             covered_tools,
+            event_senders,
         })
     }
 
@@ -730,6 +810,7 @@ impl Declaration {
                 backend,
                 apply_arguments,
                 covered_tools,
+                event_senders,
                 ..
             } => Self::Stdio {
                 argv,
@@ -746,6 +827,7 @@ impl Declaration {
                 backend,
                 apply_arguments,
                 covered_tools,
+                event_senders,
             },
             Self::Http {
                 url,
@@ -754,6 +836,7 @@ impl Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call,
+                oauth_scopes,
                 ..
             } => Self::Http {
                 url,
@@ -763,6 +846,7 @@ impl Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call,
+                oauth_scopes,
             },
         }
     }
@@ -857,6 +941,7 @@ impl Declaration {
                 backend,
                 apply_arguments,
                 covered_tools,
+                event_senders,
                 ..
             } => Self::Stdio {
                 argv,
@@ -873,6 +958,7 @@ impl Declaration {
                 backend,
                 apply_arguments,
                 covered_tools,
+                event_senders,
             },
             Self::Http {
                 url,
@@ -880,6 +966,7 @@ impl Declaration {
                 bearer_env,
                 timeouts,
                 ask_every_call,
+                oauth_scopes,
                 ..
             } => Self::Http {
                 url,
@@ -889,6 +976,7 @@ impl Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call,
+                oauth_scopes,
             },
         })
     }
@@ -927,6 +1015,7 @@ impl Declaration {
             backend,
             apply_arguments,
             covered_tools,
+            event_senders,
             ..
         } = self
         else {
@@ -965,6 +1054,7 @@ impl Declaration {
             backend,
             apply_arguments,
             covered_tools,
+            event_senders,
         })
     }
 
@@ -1026,6 +1116,7 @@ impl Declaration {
                 backend,
                 apply_arguments,
                 covered_tools,
+                event_senders,
                 ..
             } => Self::Stdio {
                 argv,
@@ -1052,6 +1143,7 @@ impl Declaration {
                     true => CoveredTools::new(),
                     false => covered_tools,
                 },
+                event_senders,
             },
             Self::Http {
                 url,
@@ -1060,6 +1152,7 @@ impl Declaration {
                 timeouts,
                 tools,
                 exclude_tools,
+                oauth_scopes,
                 ..
             } => Self::Http {
                 url,
@@ -1069,6 +1162,7 @@ impl Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call: ask,
+                oauth_scopes,
             },
         }
     }
@@ -1107,6 +1201,7 @@ impl Declaration {
             backend,
             apply_arguments,
             covered_tools,
+            event_senders,
             ..
         } = self
         else {
@@ -1141,6 +1236,7 @@ impl Declaration {
             backend,
             apply_arguments,
             covered_tools,
+            event_senders,
         })
     }
 
@@ -1182,6 +1278,7 @@ impl Declaration {
             choice_arguments,
             backend,
             covered_tools,
+            event_senders,
             ..
         } = self
         else {
@@ -1217,6 +1314,7 @@ impl Declaration {
             backend,
             apply_arguments: applies,
             covered_tools,
+            event_senders,
         })
     }
 
@@ -1259,6 +1357,7 @@ impl Declaration {
                 choice_arguments,
                 apply_arguments,
                 backend,
+                event_senders,
                 ..
             } => Ok(Self::Stdio {
                 argv,
@@ -1275,8 +1374,77 @@ impl Declaration {
                 apply_arguments,
                 backend,
                 covered_tools: tools,
+                event_senders,
             }),
             Self::Http { .. } => Err(Problem::Remote("covered_tools")),
+        }
+    }
+
+    /// The senders whose events this server may hand over, in the order they were written. Empty
+    /// for a server that hands over none, and always for a remote one: nothing reaches this process
+    /// from a remote server between its replies (MCP-12).
+    pub fn event_senders(&self) -> &[String] {
+        match self {
+            Self::Stdio { event_senders, .. } => event_senders,
+            Self::Http { .. } => &[],
+        }
+    }
+
+    /// This declaration with `senders` as the senders whose events it may hand over, each a name
+    /// [`is_event_sender`] accepts, kept once, at most [`MAX_EVENT_SENDERS`] of them. A remote
+    /// declaration takes none. The list is part of what an approval binds to, so a declaration that
+    /// adds or changes a sender is asked about again (SERVERS-5).
+    pub fn handing_over_events_from(self, senders: Vec<String>) -> Result<Self, Problem> {
+        if senders.is_empty() {
+            return Ok(self);
+        }
+        let mut kept: Vec<String> = Vec::with_capacity(senders.len());
+        for sender in senders {
+            if !is_event_sender(&sender) {
+                return Err(Problem::EventSenders);
+            }
+            if !kept.contains(&sender) {
+                kept.push(sender);
+            }
+        }
+        if kept.len() > MAX_EVENT_SENDERS {
+            return Err(Problem::EventSenders);
+        }
+        match self {
+            Self::Stdio {
+                argv,
+                variables,
+                env,
+                reads,
+                directory,
+                timeouts,
+                tools,
+                exclude_tools,
+                allowed_hosts,
+                ask_every_call,
+                choice_arguments,
+                backend,
+                apply_arguments,
+                covered_tools,
+                ..
+            } => Ok(Self::Stdio {
+                argv,
+                variables,
+                env,
+                reads,
+                directory,
+                timeouts,
+                tools,
+                exclude_tools,
+                allowed_hosts,
+                ask_every_call,
+                choice_arguments,
+                backend,
+                apply_arguments,
+                covered_tools,
+                event_senders: kept,
+            }),
+            Self::Http { .. } => Err(Problem::Remote("event_senders")),
         }
     }
 
@@ -1291,6 +1459,7 @@ impl Declaration {
             tools: Vec::new(),
             exclude_tools: Vec::new(),
             ask_every_call: false,
+            oauth_scopes: Vec::new(),
         })
     }
 
@@ -1308,6 +1477,7 @@ impl Declaration {
             tools,
             exclude_tools,
             ask_every_call,
+            oauth_scopes,
             ..
         } = self
         else {
@@ -1322,6 +1492,7 @@ impl Declaration {
             tools,
             exclude_tools,
             ask_every_call,
+            oauth_scopes,
         })
     }
 
@@ -1340,6 +1511,7 @@ impl Declaration {
             tools,
             exclude_tools,
             ask_every_call,
+            oauth_scopes,
             ..
         } = self
         else {
@@ -1368,6 +1540,11 @@ impl Declaration {
                 return Err(Problem::Twice("Authorization".to_string()));
             }
         }
+        // A server signed in to with OAuth is sent its access token as `Authorization`, so a
+        // header or a bearer variable that says the same is two answers to one header (SERVERS-30).
+        if !oauth_scopes.is_empty() && (bearer_env.is_some() || seen.contains("authorization")) {
+            return Err(Problem::Twice("Authorization".to_string()));
+        }
         Ok(Self::Http {
             url,
             env_http_headers,
@@ -1376,7 +1553,68 @@ impl Declaration {
             tools,
             exclude_tools,
             ask_every_call,
+            oauth_scopes,
         })
+    }
+
+    /// This remote declaration signed in to with OAuth for `scopes`, each a word of printable
+    /// characters and each kept once, or with none where `scopes` is empty (SERVERS-30).
+    ///
+    /// A local server is not signed in to here, and a declaration that names a header or a bearer
+    /// variable for `Authorization` is refused, since the access token is sent as that header.
+    pub fn signing_in(self, scopes: Vec<String>) -> Result<Self, Problem> {
+        let Self::Http {
+            url,
+            env_http_headers,
+            bearer_env,
+            timeouts,
+            tools,
+            exclude_tools,
+            ask_every_call,
+            ..
+        } = self
+        else {
+            return match scopes.is_empty() {
+                true => Ok(self),
+                false => Err(Problem::Remote("oauth_scopes")),
+            };
+        };
+        let mut kept: Vec<String> = Vec::with_capacity(scopes.len());
+        for scope in scopes {
+            if !is_scope(&scope) {
+                return Err(Problem::Scope);
+            }
+            if !kept.contains(&scope) {
+                kept.push(scope);
+            }
+        }
+        if !kept.is_empty()
+            && (bearer_env.is_some()
+                || env_http_headers
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case("authorization")))
+        {
+            return Err(Problem::Twice("Authorization".to_string()));
+        }
+        Ok(Self::Http {
+            url,
+            env_http_headers,
+            bearer_env,
+            timeouts,
+            tools,
+            exclude_tools,
+            ask_every_call,
+            oauth_scopes: kept,
+        })
+    }
+
+    /// The scopes a remote server is signed in to with OAuth for, or none where it is not signed in
+    /// to (SERVERS-30).
+    pub fn oauth_scopes(&self) -> &[String] {
+        match self {
+            Self::Http { oauth_scopes, .. } => oauth_scopes,
+            Self::Stdio { .. } => &[],
+        }
     }
 
     /// The headers this remote server receives, mapping each header name to an environment
@@ -1445,6 +1683,10 @@ impl Declaration {
     /// so leaves out. Not the alias: an alias is a label a person chose, and an approval keyed on
     /// it would let an edit to the argv inherit an answer given about a different program. Not the
     /// order the names were written in either, since the set is what the server receives.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match writes the form each kind of declaration is digested from, and splitting it would separate a field from the line that names it"
+    )]
     pub fn digest(&self) -> Digest {
         let form = match self {
             Self::Stdio {
@@ -1461,6 +1703,7 @@ impl Declaration {
                 backend,
                 apply_arguments,
                 covered_tools,
+                event_senders,
                 ..
             } => {
                 let variables: BTreeSet<&String> = variables.iter().collect();
@@ -1507,6 +1750,13 @@ impl Declaration {
                 if !covered_tools.is_empty() {
                     form.push(serde_json::json!({ "covered_tools": covered_tools }));
                 }
+                // Only where there is one, so a declaration that lists none digests as it did
+                // before there was a list, and the approval given it still stands. The set is what
+                // is compared, so the order the names were written in is not part of it.
+                if !event_senders.is_empty() {
+                    let senders: BTreeSet<&String> = event_senders.iter().collect();
+                    form.push(serde_json::json!({ "event_senders": senders }));
+                }
                 serde_json::Value::Array(form)
             }
             Self::Http {
@@ -1516,6 +1766,7 @@ impl Declaration {
                 tools,
                 exclude_tools,
                 ask_every_call,
+                oauth_scopes,
                 ..
             } => {
                 let mut form = vec![DIGEST_FORM.into(), "http".into(), serde_json::json!(url)];
@@ -1542,6 +1793,13 @@ impl Declaration {
                 if *ask_every_call {
                     form.push(serde_json::json!({ "ask_every_call": true }));
                 }
+                // Only where the server is signed in to, so a declaration that is not digests as it
+                // did before there was a sign-in, and the approval given it still stands. A token
+                // is kept for this digest (SERVERS-30), so a changed scope list has none.
+                if !oauth_scopes.is_empty() {
+                    let scopes: BTreeSet<&String> = oauth_scopes.iter().collect();
+                    form.push(serde_json::json!({ "oauth_scopes": scopes }));
+                }
                 serde_json::Value::Array(form)
             }
         };
@@ -1552,17 +1810,18 @@ impl Declaration {
     ///
     /// The digest of the declaration as the plugin's reader returns it, with `${PLUGIN_ROOT}`
     /// already replaced (PLUGIN-13), and with the plugin's name, the directory it is installed in
-    /// and the digest of its tree the install recorded.
+    /// and what the install is bound to (`bound`: the digest of its tree, and the install's token
+    /// where the record has one).
     /// Two plugins declaring the same server, or one plugin installed in two places, digest apart
     /// even where the declaration never names its own directory, so an answer about one is not an
     /// answer about the other. The same declaration in `mcp.json` digests as [`Self::digest`] says,
     /// so a home approval is no answer about a plugin's server either.
-    pub fn plugin_digest(&self, plugin: &str, install_dir: &str, tree: &str) -> Digest {
+    pub fn plugin_digest(&self, plugin: &str, install_dir: &str, bound: &str) -> Digest {
         let form = serde_json::json!([
             PLUGIN_DIGEST_FORM,
             plugin,
             install_dir,
-            tree,
+            bound,
             self.digest().to_string()
         ]);
         Digest(Sha256::digest(form.to_string().as_bytes()).into())
@@ -1593,6 +1852,7 @@ impl Declaration {
                     backend,
                     apply_arguments,
                     covered_tools,
+                    event_senders,
                     ..
                 },
                 Self::Stdio {
@@ -1609,6 +1869,7 @@ impl Declaration {
                     backend: other_backend,
                     apply_arguments: other_apply_arguments,
                     covered_tools: other_covered_tools,
+                    event_senders: other_event_senders,
                     ..
                 },
             ) => {
@@ -1641,6 +1902,10 @@ impl Declaration {
                         Field::ApplyArguments,
                     ),
                     (covered_tools != other_covered_tools, Field::CoveredTools),
+                    (
+                        set(event_senders) != set(other_event_senders),
+                        Field::EventSenders,
+                    ),
                 ]
                 .into_iter()
                 .filter_map(|(changed, field)| changed.then_some(field))
@@ -1654,6 +1919,7 @@ impl Declaration {
                     tools,
                     exclude_tools,
                     ask_every_call,
+                    oauth_scopes,
                     ..
                 },
                 Self::Http {
@@ -1663,6 +1929,7 @@ impl Declaration {
                     tools: other_tools,
                     exclude_tools: other_exclude_tools,
                     ask_every_call: other_ask_every_call,
+                    oauth_scopes: other_oauth_scopes,
                     ..
                 },
             ) => {
@@ -1697,6 +1964,9 @@ impl Declaration {
                 if ask_every_call != other_ask_every_call {
                     changed.push(Field::AskEveryCall);
                 }
+                if set(oauth_scopes) != set(other_oauth_scopes) {
+                    changed.push(Field::OauthScopes);
+                }
                 changed
             }
             _ => vec![Field::Transport],
@@ -1719,6 +1989,7 @@ impl Declaration {
                 backend,
                 apply_arguments,
                 covered_tools,
+                event_senders,
                 ..
             } => {
                 entry.insert("argv".into(), argv.clone().into());
@@ -1757,14 +2028,21 @@ impl Declaration {
                 if !covered_tools.is_empty() {
                     entry.insert("covered_tools".into(), serde_json::json!(covered_tools));
                 }
+                if !event_senders.is_empty() {
+                    entry.insert("event_senders".into(), event_senders.clone().into());
+                }
             }
             Self::Http {
                 url,
                 env_http_headers,
                 bearer_env,
+                oauth_scopes,
                 ..
             } => {
                 entry.insert("url".into(), url.clone().into());
+                if !oauth_scopes.is_empty() {
+                    entry.insert("oauth_scopes".into(), oauth_scopes.clone().into());
+                }
                 if !env_http_headers.is_empty() {
                     let headers = env_http_headers
                         .iter()
@@ -1796,7 +2074,7 @@ impl Declaration {
     /// The declaration an entry states, or what is wrong with it.
     fn from_value(value: &serde_json::Value) -> Result<Self, Problem> {
         let entry = value.as_object().ok_or(Problem::NotAnObject)?;
-        const LOCAL: [&str; 10] = [
+        const LOCAL: [&str; 11] = [
             "variables",
             "env",
             "reads",
@@ -1807,6 +2085,7 @@ impl Declaration {
             "image",
             "apply_arguments",
             "covered_tools",
+            "event_senders",
         ];
         let allowed: &[&str] = match entry.get("transport").and_then(|word| word.as_str()) {
             Some("stdio") => &[
@@ -1825,6 +2104,7 @@ impl Declaration {
                 "image",
                 "apply_arguments",
                 "covered_tools",
+                "event_senders",
                 Timeouts::STARTUP_KEY,
                 Timeouts::TOOL_KEY,
             ],
@@ -1833,6 +2113,7 @@ impl Declaration {
                 "url",
                 "env_http_headers",
                 "bearer_env",
+                "oauth_scopes",
                 "tools",
                 "exclude_tools",
                 "ask_every_call",
@@ -1891,8 +2172,18 @@ impl Declaration {
                 Some(serde_json::Value::String(name)) => Some(name.clone()),
                 Some(_) => return Err(Problem::Name),
             };
+            let oauth_scopes = match entry.get("oauth_scopes") {
+                None => Vec::new(),
+                Some(serde_json::Value::Array(scopes)) => scopes
+                    .iter()
+                    .map(|scope| scope.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or(Problem::Scope)?,
+                Some(_) => return Err(Problem::Scope),
+            };
             return Ok(Self::http(url.ok_or(Problem::Url)?.to_string())?
                 .heading(env_http_headers, bearer_env)?
+                .signing_in(oauth_scopes)?
                 .filtering(tools, exclude_tools)?
                 .asking_every_call(ask_every_call)
                 .timing(timeouts));
@@ -1987,6 +2278,15 @@ impl Declaration {
                 .ok_or(Problem::PlanCovers)?,
             Some(_) => return Err(Problem::PlanCovers),
         };
+        let event_senders = match entry.get("event_senders") {
+            None => Vec::new(),
+            Some(serde_json::Value::Array(senders)) => senders
+                .iter()
+                .map(|sender| sender.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>()
+                .ok_or(Problem::EventSenders)?,
+            Some(_) => return Err(Problem::EventSenders),
+        };
         Ok(Self::stdio(argv, variables, directory)?
             .storing(env)?
             .reading(reads)?
@@ -1997,6 +2297,7 @@ impl Declaration {
             .running_in(backend)?
             .applying(applies)?
             .marking_covered(covered)?
+            .handing_over_events_from(event_senders)?
             .timing(timeouts))
     }
 }
@@ -2098,8 +2399,12 @@ fn names(variables: Vec<String>) -> Result<Vec<String>, Problem> {
 ///
 /// Absolute because a relative one would be relative to wherever a session happened to start, and
 /// the digest would then bind to a spelling rather than to a place.
+///
+/// Not a network path (`\\host\share\x`), which is absolute on Windows: resolving it makes Windows
+/// connect to the host it names and offer the person's credentials, before anyone has been asked
+/// about the server. It is judged from the text, so it is refused on every host (SERVERS-10).
 fn absolute(directory: &str) -> Result<(), Problem> {
-    match Path::new(directory).is_absolute() {
+    match Path::new(directory).is_absolute() && !is_network_path(directory) {
         true => Ok(()),
         false => Err(Problem::Directory),
     }
@@ -2910,6 +3215,155 @@ mod tests {
         );
     }
 
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn listening(senders: &[&str]) -> Declaration {
+        weather()
+            .handing_over_events_from(words(senders))
+            .expect("a declaration with event senders")
+    }
+
+    /// SERVERS-5, SERVERS-29: the senders a server may hand events over from are part of what an
+    /// approval binds to, so adding one, changing one or dropping one asks again, the order written
+    /// is not read, and a declaration that lists none digests as it did before there was a list.
+    ///
+    /// The wrong implementation this rejects is a list kept out of the digest, which would let an
+    /// edit that widens who may leave text for a session ride on the approval given before it.
+    #[test]
+    fn an_event_sender_list_is_part_of_the_digest_and_an_empty_one_is_not_one() {
+        let approved = listening(&["alice"]).digest();
+        for changed in [
+            listening(&[]),
+            listening(&["alice", "bob"]),
+            listening(&["bob"]),
+            listening(&["Alice"]),
+        ] {
+            assert_ne!(changed.digest(), approved, "{changed:?}");
+        }
+        assert_eq!(
+            listening(&["b", "a", "b"]).digest(),
+            listening(&["a", "b"]).digest()
+        );
+        assert_eq!(listening(&[]).digest(), weather().digest());
+    }
+
+    /// The field that changed is named, and the list survives the file it is written to.
+    ///
+    /// The wrong implementation is a list that `to_value` leaves out: the next session would read a
+    /// declaration that listens to nobody, and the digest would no longer be the approved one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_event_sender_list_names_the_field_that_changed_and_survives_the_file() {
+        let before = listening(&["alice"]);
+        let after = listening(&["alice", "bob"]);
+        assert_eq!(before.changes(&after), vec![Field::EventSenders]);
+        assert_eq!(before.changes(&weather()), vec![Field::EventSenders]);
+        assert_eq!(Field::EventSenders.key(), "event_senders");
+        assert!(
+            listening(&["b", "a"])
+                .changes(&listening(&["a", "b"]))
+                .is_empty()
+        );
+        for declaration in [after, listening(&["@build bot"]), weather()] {
+            let written = declaration.to_value();
+            let read = Declaration::from_value(&written).expect("what was written reads back");
+            assert_eq!(read, declaration);
+            assert_eq!(read.event_senders(), declaration.event_senders());
+        }
+        assert!(weather().to_value().get("event_senders").is_none());
+    }
+
+    /// A sender is a name with no control character, within the bounds, and the list belongs to a
+    /// local server: a remote one hears nothing between its replies (MCP-12).
+    ///
+    /// The wrong implementation is a list taken as written, which would let a name that moves the
+    /// cursor or hides text reach the question a person approves under, and a remote declaration
+    /// that lists senders would look as though events could arrive over HTTP.
+    #[test]
+    fn an_event_sender_list_holds_plain_names_and_belongs_to_a_local_server() {
+        for entry in [
+            "",
+            "a\nb",
+            "a\u{1b}[31m",
+            "\u{0}",
+            // A character that draws as nothing or reorders text: two names differing by one look alike.
+            "ali\u{200b}ce",
+            "alice\u{202e}",
+            "\u{feff}alice",
+            "al\u{ad}ice",
+            "alice\u{fe0f}",
+            "alice\u{2800}",
+            "\u{e0041}alice",
+        ] {
+            assert_eq!(
+                weather()
+                    .handing_over_events_from(words(&[entry]))
+                    .unwrap_err(),
+                Problem::EventSenders,
+                "{entry:?}"
+            );
+        }
+        let longest = "x".repeat(MAX_EVENT_SENDER);
+        assert!(listening(&[longest.as_str()]).event_senders().len() == 1);
+        assert_eq!(
+            weather()
+                .handing_over_events_from(words(&["x".repeat(MAX_EVENT_SENDER + 1).as_str()]))
+                .unwrap_err(),
+            Problem::EventSenders
+        );
+        let many: Vec<String> = (0..=MAX_EVENT_SENDERS).map(|n| format!("s{n}")).collect();
+        assert_eq!(
+            weather().handing_over_events_from(many).unwrap_err(),
+            Problem::EventSenders
+        );
+        let remote = Declaration::http("https://weather.example.com/mcp".into()).unwrap();
+        assert_eq!(
+            remote
+                .handing_over_events_from(words(&["alice"]))
+                .unwrap_err(),
+            Problem::Remote("event_senders")
+        );
+        let in_a_file = |senders: serde_json::Value| {
+            Declaration::from_value(&serde_json::json!({
+                "transport": "stdio", "argv": ["server"], "event_senders": senders
+            }))
+        };
+        assert_eq!(
+            in_a_file(serde_json::json!("alice")).unwrap_err(),
+            Problem::EventSenders
+        );
+        assert_eq!(
+            in_a_file(serde_json::json!([1])).unwrap_err(),
+            Problem::EventSenders
+        );
+        assert_eq!(
+            Declaration::from_value(&serde_json::json!({
+                "transport": "http", "url": "https://a.example/mcp", "event_senders": ["a"]
+            }))
+            .unwrap_err(),
+            Problem::Remote("event_senders")
+        );
+    }
+
+    /// Another builder step on the same declaration does not drop the list.
+    ///
+    /// The wrong implementation is a builder that rebuilds the declaration without the field, which
+    /// is how a flag typed after `--event-sender` would turn events off without a word.
+    #[test]
+    fn the_other_builders_keep_the_event_sender_list() {
+        let kept = listening(&["alice"])
+            .asking_every_call(true)
+            .timing(Timeouts::default())
+            .hosting(Some(words(&["a.example"])))
+            .unwrap()
+            .filtering(words(&["get"]), Vec::new())
+            .unwrap()
+            .reading(vec!["/etc/hosts".into()])
+            .unwrap()
+            .storing(BTreeMap::new())
+            .unwrap();
+        assert_eq!(kept.event_senders(), words(&["alice"]).as_slice());
+    }
+
     fn sandboxed(image: Option<&str>) -> Declaration {
         weather()
             .running_in(match image {
@@ -3271,6 +3725,79 @@ mod tests {
             Declaration::stdio(words(&["server"]), Vec::new(), Some("srv/weather".into())),
             Err(Problem::Directory)
         );
+    }
+
+    /// SERVERS-10: a network path is refused as a directory on every host, though Windows takes it
+    /// for absolute. Rejects a check that is `is_absolute` alone: `//host/share/x` is absolute on
+    /// Unix and `\\host\share\x` is on Windows, and each would let a plugin's declaration make
+    /// resolving the directory connect to a host it chose. A drive path and a rooted path stay.
+    #[test]
+    fn a_directory_is_not_a_network_path() {
+        for network in [
+            "//host/share/x",
+            r"\\host\share\x",
+            r"\\?\UNC\host\share\x",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share",
+            "//",
+        ] {
+            assert_eq!(
+                Declaration::stdio(words(&["server"]), Vec::new(), Some(network.into())),
+                Err(Problem::Directory),
+                "{network}"
+            );
+            let text = format!(
+                r#"{{"servers": {{"weather": {{"transport": "stdio", "argv": ["server"], "directory": {}}}}}}}"#,
+                serde_json::Value::String(network.into())
+            );
+            assert_eq!(
+                Declarations::parse(&text)
+                    .unwrap()
+                    .get("weather")
+                    .unwrap()
+                    .declaration,
+                Err(Problem::Directory),
+                "{network} written in a file"
+            );
+        }
+        for local in ["/srv/weather", "/home//me/weather"] {
+            assert!(
+                Declaration::stdio(words(&["server"]), Vec::new(), Some(local.into())).is_ok(),
+                "{local}"
+            );
+        }
+    }
+
+    /// SERVERS-10: a file to read that is a network path is refused on every host, as a directory
+    /// is. Rejects a `reads` check that is `is_absolute` alone, which lets the confinement resolve
+    /// a path on a host the declaration's author chose.
+    #[test]
+    fn a_file_to_read_is_not_a_network_path() {
+        for network in [
+            "//host/share/key",
+            r"\\host\share\key",
+            r"\\?\UNC\host\share\key",
+        ] {
+            assert_eq!(
+                weather().reading(words(&["/srv/key", network])),
+                Err(Problem::Reads),
+                "{network}"
+            );
+            let text = format!(
+                r#"{{"servers": {{"weather": {{"transport": "stdio", "argv": ["server"], "reads": [{}]}}}}}}"#,
+                serde_json::Value::String(network.into())
+            );
+            assert_eq!(
+                Declarations::parse(&text)
+                    .unwrap()
+                    .get("weather")
+                    .unwrap()
+                    .declaration,
+                Err(Problem::Reads),
+                "{network} written in a file"
+            );
+        }
+        assert!(weather().reading(words(&["/srv/key"])).is_ok());
     }
 
     #[test]
@@ -3674,6 +4201,112 @@ mod tests {
         declarations.insert("api", &configured);
         let parsed = Declarations::parse(&declarations.to_text()).unwrap();
         assert_eq!(parsed.get("api").unwrap().declaration, Ok(configured));
+    }
+
+    /// SERVERS-30: a remote declaration that is signed in to with OAuth keeps its scopes, writes
+    /// them only where there are some, and digests apart from the same address with none. The
+    /// regressions it rejects: a scope list left out of the digest, which would let an approval
+    /// and a stored token given for one list stand for another; a list written when empty, which
+    /// would change the digest of every declaration already approved; and a signed-in declaration
+    /// that also names the `Authorization` header it would send the access token in.
+    #[test]
+    fn oauth_scopes_are_checked_digested_only_where_present_and_roundtripped() {
+        let remote = Declaration::http("https://mail.example/mcp".into()).unwrap();
+        let read = "https://example/auth/mail.readonly";
+        let label = "https://example/auth/mail.labels";
+
+        let signed = remote.clone().signing_in(vec![read.into()]).unwrap();
+        assert_eq!(signed.oauth_scopes(), [read]);
+        assert_ne!(signed.digest(), remote.digest());
+        // None is as it was, so every approval given before there was a sign-in stands.
+        assert_eq!(
+            remote.clone().signing_in(vec![]).unwrap().digest(),
+            remote.digest()
+        );
+        let more = remote
+            .clone()
+            .signing_in(vec![read.into(), label.into()])
+            .unwrap();
+        assert_ne!(more.digest(), signed.digest());
+        // The order and a repeat are not a different list.
+        let again = remote
+            .clone()
+            .signing_in(vec![label.into(), read.into(), read.into()])
+            .unwrap();
+        assert_eq!(again.digest(), more.digest());
+        assert_eq!(again.oauth_scopes().len(), 2);
+        assert_eq!(signed.changes(&more), vec![Field::OauthScopes]);
+        assert_eq!(signed.changes(&remote), vec![Field::OauthScopes]);
+
+        // A scope is one printable word.
+        for refused in ["", "two words", "tab\there", "é", &"x".repeat(257)] {
+            assert_eq!(
+                remote.clone().signing_in(vec![refused.into()]),
+                Err(Problem::Scope),
+                "{refused:?}"
+            );
+        }
+        // A local server is not signed in to.
+        assert_eq!(
+            weather().signing_in(vec![read.into()]),
+            Err(Problem::Remote("oauth_scopes"))
+        );
+        // The access token is sent as `Authorization`, so a second answer to it is refused in
+        // either order.
+        let bearer = remote
+            .clone()
+            .heading(BTreeMap::new(), Some("TOKEN".into()))
+            .unwrap();
+        assert_eq!(
+            bearer.clone().signing_in(vec![read.into()]),
+            Err(Problem::Twice("Authorization".into()))
+        );
+        assert_eq!(
+            signed
+                .clone()
+                .heading(BTreeMap::new(), Some("TOKEN".into())),
+            Err(Problem::Twice("Authorization".into()))
+        );
+        assert_eq!(
+            signed.clone().heading(
+                BTreeMap::from([("authorization".into(), "VAR".into())]),
+                None
+            ),
+            Err(Problem::Twice("Authorization".into()))
+        );
+
+        // Written as a list, only where there is one, and read back the same.
+        let mut declarations = Declarations::default();
+        declarations.insert("mail", &more);
+        declarations.insert("plain", &remote);
+        let text = declarations.to_text();
+        let parsed = Declarations::parse(&text).unwrap();
+        assert_eq!(parsed.get("mail").unwrap().declaration, Ok(more));
+        assert_eq!(parsed.get("plain").unwrap().declaration, Ok(remote));
+        let written: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(written["servers"]["plain"].get("oauth_scopes").is_none());
+
+        // A list that is not one is a problem with the entry and not a missing one.
+        for bad in [
+            serde_json::json!("scope"),
+            serde_json::json!([1]),
+            serde_json::json!(["a b"]),
+        ] {
+            let entry = serde_json::json!({
+                "transport": "http",
+                "url": "https://mail.example/mcp",
+                "oauth_scopes": bad,
+            });
+            assert_eq!(Declaration::from_value(&entry), Err(Problem::Scope));
+        }
+        // A stdio entry that names one is the wrong key for its transport.
+        let local = serde_json::json!({
+            "transport": "stdio", "argv": ["/opt/srv"], "oauth_scopes": ["a"]
+        });
+        assert_eq!(
+            Declaration::from_value(&local),
+            Err(Problem::Key("oauth_scopes".into()))
+        );
     }
 
     #[test]

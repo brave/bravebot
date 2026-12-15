@@ -633,7 +633,10 @@ pub enum StartedBefore {
 }
 
 impl ExecError {
-    /// This error with `before` recorded, where it is one a program that did not start gives.
+    /// This error with `before` recorded, where it is one a program that did not start gives, or
+    /// where it is a [`SubstitutionFailure::Inside`] wrapping one. `before` is what the outer
+    /// line had started, not what the substitution's own pipeline had, since the outer line is
+    /// what reaches the planner (SANDBOX-29).
     fn started_before(self, before: StartedBefore) -> Self {
         match self {
             Self::NotStarted {
@@ -655,6 +658,13 @@ impl ExecError {
                 before,
                 network_closed,
                 entry,
+            },
+            Self::Substitution {
+                source,
+                failure: SubstitutionFailure::Inside(inner),
+            } => Self::Substitution {
+                source,
+                failure: SubstitutionFailure::Inside(Box::new(inner.started_before(before))),
             },
             other => other,
         }
@@ -766,6 +776,10 @@ impl std::error::Error for ExecError {}
 ///
 /// [`FileCapture::begin`]: bravebot_core::file_authority::FileCapture::begin
 /// [RUN-3]: ../../../docs/specs/tools/run.md
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the run's own arguments and the names every step of it is started without"
+)]
 pub fn run_plan_observed(
     plan: &Plan,
     cancel: &Cancel,
@@ -773,9 +787,10 @@ pub fn run_plan_observed(
     scratch: Option<&std::path::Path>,
     stdin: Option<&str>,
     confinement: Option<&Confinement>,
+    withheld: &[String],
     entering: &mut dyn FnMut(&std::path::Path) -> Result<(), ExecError>,
 ) -> Result<Ran, ExecError> {
-    let mut running = Running::new(&plan.directory, cancel, limit, scratch, stdin);
+    let mut running = Running::new(&plan.directory, cancel, limit, scratch, stdin, withheld);
     running.confinement = confinement;
     running.entering = Some(entering);
     running.finish(&plan.steps)
@@ -796,10 +811,11 @@ pub fn run_plan_observed_reading(
     scratch: Option<&std::path::Path>,
     stdin: Option<&str>,
     confinement: Option<&Confinement>,
+    withheld: &[String],
     entering: &mut dyn FnMut(&std::path::Path) -> Result<(), ExecError>,
     reading: &mut dyn FnMut(&std::path::Path) -> Result<(), ExecError>,
 ) -> Result<Ran, ExecError> {
-    let mut running = Running::new(&plan.directory, cancel, limit, scratch, stdin);
+    let mut running = Running::new(&plan.directory, cancel, limit, scratch, stdin, withheld);
     running.confinement = confinement;
     running.entering = Some(entering);
     running.reading = Some(reading);
@@ -811,8 +827,23 @@ pub fn run_plan_observed_reading(
 pub enum Waited {
     /// It was waited for to the end, as [`run_plan_observed`] waits.
     Ran(Ran),
-    /// A person asked for it to go on running, and it is still running.
+    /// The wait ended with it still running, because a person asked it to go on or because the
+    /// deadline was reached. Which of the two it was is [`Moved::cause`].
     Moved(Moved),
+}
+
+/// Why a line stopped being waited for, which is whose choice the move was.
+///
+/// The driver writes the planner's note, the trail entry and the person's row from this, so a line
+/// the clock moved is not described as one a person moved. Both values are the driver's own: a key
+/// somebody pressed, or the clock reaching a figure a person set. Neither is read from anything a
+/// program printed (LABEL-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveCause {
+    /// A person pressed the key that stops the wait (RUN-25).
+    ByThePerson,
+    /// The wait reached the deadline the line was given (RUN-11).
+    AtTheDeadline,
 }
 
 /// A line that stopped being waited for part way through, with every step it started.
@@ -820,8 +851,10 @@ pub enum Waited {
 pub struct Moved {
     /// The same processes and the same pipes, so what it printed before the move is still there.
     pub running: Background,
-    /// How long it had been waited for when the person asked.
+    /// How long it had been waited for when the wait ended.
     pub after: Duration,
+    /// Whether a person asked for the move or the deadline reached it.
+    pub cause: MoveCause,
 }
 
 /// [`run_plan_observed`], for a line a person may ask to go on running in the background.
@@ -837,6 +870,11 @@ pub struct Moved {
 ///
 /// No stdin is taken, because a line fed a reference is not one this is offered for: its bytes
 /// would have to be written into a job nobody waits for.
+///
+/// The wait also ends this way when it runs out of time: `limit` bounds how long the turn waits on
+/// one command, and a line of this shape is handed on rather than killed for reaching it. The
+/// processes are the same ones either way, so what the deadline moves is what the key moves, and
+/// [`Moved::cause`] says which of the two it was.
 pub fn run_plan_movable(
     plan: &Plan,
     cancel: &Cancel,
@@ -844,8 +882,9 @@ pub fn run_plan_movable(
     limit: Duration,
     scratch: Option<&std::path::Path>,
     confinement: Option<&Confinement>,
+    withheld: &[String],
 ) -> Result<Waited, ExecError> {
-    let mut running = Running::new(&plan.directory, cancel, limit, scratch, None);
+    let mut running = Running::new(&plan.directory, cancel, limit, scratch, None, withheld);
     running.confinement = confinement;
     running.handoff = plan.steps.unrouted_pipeline().map(|_| handoff);
     let ended_well = running.run(&plan.steps)?;
@@ -920,6 +959,9 @@ struct Running<'a> {
     moved: Option<Moved>,
     /// What each step is confined to, where the session asked for it.
     confinement: Option<&'a Confinement>,
+    /// The names every step of the line is started without, worked out once for the line by its
+    /// caller, so the list the policy judged the line with is the list it runs with.
+    withheld: &'a [String],
     /// Whether a program of this line, or of a `$(...)` it read, has been started.
     started_any: bool,
 }
@@ -928,9 +970,13 @@ struct Running<'a> {
 enum Ending {
     /// Every step is over, by exiting or by being stopped at the deadline.
     Over(Ends),
-    /// A person asked for the steps to go on without being waited for, and at least one is still
-    /// running.
-    Handed { ends: Ends, finished: Vec<bool> },
+    /// The steps go on without being waited for, because a person asked or the deadline was
+    /// reached, and at least one is still running.
+    Handed {
+        ends: Ends,
+        finished: Vec<bool>,
+        cause: MoveCause,
+    },
 }
 
 /// How each step of one pipeline ended: its exit code and the signal that ended it.
@@ -946,6 +992,7 @@ impl<'a> Running<'a> {
         limit: Duration,
         scratch: Option<&'a std::path::Path>,
         stdin: Option<&'a str>,
+        withheld: &'a [String],
     ) -> Self {
         Self {
             entering: None,
@@ -967,6 +1014,7 @@ impl<'a> Running<'a> {
             handoff: None,
             moved: None,
             confinement: None,
+            withheld,
             started_any: false,
         }
     }
@@ -1032,7 +1080,14 @@ impl<'a> Running<'a> {
         };
         let ended_in = |words: &str| failed(SubstitutionFailure::Ended(words.to_string()));
         let remaining = self.limit.saturating_sub(self.started.elapsed());
-        let mut inner = Running::new(self.directory, self.cancel, remaining, self.scratch, None);
+        let mut inner = Running::new(
+            self.directory,
+            self.cancel,
+            remaining,
+            self.scratch,
+            None,
+            self.withheld,
+        );
         inner.raw_stdout = Some(Vec::new());
         inner.confinement = self.confinement;
         inner.entering = self.entering.take();
@@ -1143,7 +1198,9 @@ impl<'a> Running<'a> {
         // variable that is unset or withheld, or a substitution that fails, refuses the pipeline
         // with nothing of it running. The values live in `expanded` and reach `command_for` and
         // nothing else.
-        let expanded = self.expand_all(steps)?;
+        let expanded = self
+            .expand_all(steps)
+            .map_err(|error| error.started_before(self.before_this_pipeline()))?;
 
         let mut children = ForegroundChildren(Vec::with_capacity(steps.len()));
         // Nothing is typed at a program bravebot started, so a step with nothing upstream reads an
@@ -1175,8 +1232,14 @@ impl<'a> Running<'a> {
         let last = steps.len() - 1;
 
         for (index, step) in steps.iter().enumerate() {
-            let command = command_for(step, self.directory, self.scratch, &expanded[index])
-                .map_err(|error| error.started_before(self.before_stage(&children)))?;
+            let command = command_for(
+                step,
+                self.directory,
+                self.scratch,
+                &expanded[index],
+                self.withheld,
+            )
+            .map_err(|error| error.started_before(self.before_stage(&children)))?;
             // Decided before a redirection's file is opened, so a step the platform will not
             // confine is refused ahead of every effect its line has.
             let launching = crate::confine::begin(self.confinement, command, step, self.directory)
@@ -1281,7 +1344,14 @@ impl<'a> Running<'a> {
         // Offered only with a pipe for standard output, since that is the one a job reads from.
         let handoff = self.handoff.filter(|_| tail.is_some());
         let (ends, tail) = match (self.wait(&mut children, handoff)?, tail) {
-            (Ending::Handed { ends, finished }, Some(stdout)) => {
+            (
+                Ending::Handed {
+                    ends,
+                    finished,
+                    cause,
+                },
+                Some(stdout),
+            ) => {
                 // Taken out of the guard in the one expression that hands them on, so there is
                 // no point at which its drop could kill them and nothing else holds them.
                 self.moved = Some(Moved {
@@ -1296,6 +1366,7 @@ impl<'a> Running<'a> {
                         exited: None,
                     },
                     after: self.started.elapsed(),
+                    cause,
                 });
                 return Ok(false);
             }
@@ -1340,8 +1411,8 @@ impl<'a> Running<'a> {
         Ok(self.stopped.is_none() && well)
     }
 
-    /// Wait for every child, until they are done, the user says stop, the user says to stop
-    /// waiting, or the time runs out.
+    /// Wait for every child, until they are done, the user says stop, the line is handed on by the
+    /// person or by the deadline reaching it, or the time runs out.
     fn wait(
         &mut self,
         children: &mut [Process],
@@ -1385,8 +1456,10 @@ impl<'a> Running<'a> {
                 return Ok(Ending::Over(Ends { codes, signals }));
             }
 
-            // Both of these kill. Something still running is an effect in progress, and neither a
-            // cancellation nor the deadline is served by leaving it to finish unwatched.
+            // A cancellation kills. Something still running is an effect in progress, and leaving
+            // it to finish unwatched is not what a person who asked the turn to stop asked for.
+            // The deadline below is the other thing that ends the wait, and it kills only a line
+            // no job can hold: one a job can hold is handed on instead.
             if self.cancel.is_cancelled() {
                 stop(children);
                 return Err(ExecError::Cancelled);
@@ -1397,10 +1470,22 @@ impl<'a> Running<'a> {
                 return Ok(Ending::Handed {
                     ends: Ends { codes, signals },
                     finished,
+                    cause: MoveCause::ByThePerson,
                 });
             }
             let waited = self.started.elapsed();
             if waited >= self.limit {
+                // A line that may be moved is handed on rather than killed for reaching its
+                // deadline: the deadline bounds how long the turn waits, and a build half done is
+                // worth more going on as a job than stopped. The figure compared is the one the
+                // call was given, and no byte the line printed is read here.
+                if handoff.is_some() {
+                    return Ok(Ending::Handed {
+                        ends: Ends { codes, signals },
+                        finished,
+                        cause: MoveCause::AtTheDeadline,
+                    });
+                }
                 stop(children);
                 self.stopped = Some(waited);
                 return Ok(Ending::Over(Ends { codes, signals }));
@@ -1626,6 +1711,11 @@ fn launch(
                 .stdin(Stdio::from(stdin))
                 .stdout(Stdio::from(stdout))
                 .stderr(Stdio::from(stderr));
+            // This step's own redirections, opened above before `launch` was ever called, can
+            // have taken an unbounded time: a backend that wrote a file for `sandbox-exec` alone
+            // to read must not read that wait as the file being abandoned (SANDBOX-35). A
+            // `Command` no backend wrote one for is read for nothing this looks for.
+            bravebot_sandbox::process::confined_command_about_to_spawn(&command);
             bravebot_sandbox::process::starting_a_program(|| command.spawn())
                 .map(Process::plain)
                 .map_err(|e| ExecError::NotStarted {
@@ -1938,6 +2028,7 @@ fn still_approved(steps: &[Step]) -> Result<(), ExecError> {
             started_as,
             args: _,
             matched: _,
+            hardened: _,
             environment: _,
             expansions: _,
             routes: _,
@@ -2278,6 +2369,7 @@ fn command_for(
     directory: &std::path::Path,
     scratch: Option<&std::path::Path>,
     expanded: &[(String, Secret)],
+    withheld: &[String],
 ) -> Result<Command, ExecError> {
     // Exhaustive so that a field added to `Step` stops the build here. This is where a step
     // becomes a real process, so a field this applies that no standing answer's key holds
@@ -2290,6 +2382,7 @@ fn command_for(
         started_as,
         args: _,
         matched: _,
+        hardened: _,
         environment: _,
         // Their values are `expanded`, worked out by the caller for the whole pipeline before its
         // first step starts.
@@ -2302,9 +2395,10 @@ fn command_for(
     //
     // Every step, not only the first, is started without this agent's own credentials. One
     // is as reachable from the middle of a pipeline as from the front, and one step spared
-    // would be the whole of the hole.
-    let withheld = bravebot_config::scrub::withheld();
-    let inherits = bravebot_sandbox::programs::Inherits::Without(&withheld);
+    // would be the whole of the hole. The list is the caller's, read once for the line, so a
+    // settings file changed while it runs does not start a step with names the policy judged it
+    // without.
+    let inherits = bravebot_sandbox::programs::Inherits::Without(withheld);
     // A `started_as` with no separator was not returned by a lookup, which gives an absolute path
     // ([`Step::started_as`]). It is refused rather than left to the operating system's search of
     // `PATH` (SANDBOX-30), as a program that is not there is.
@@ -2370,6 +2464,7 @@ pub fn start_steps_within(
     directory: &std::path::Path,
     scratch: Option<&std::path::Path>,
     confinement: Option<&Confinement>,
+    withheld: &[String],
     cancel: &Cancel,
     limit: Duration,
 ) -> Result<Background, ExecError> {
@@ -2380,9 +2475,11 @@ pub fn start_steps_within(
     still_approved(steps)?;
     // Worked out before the first step starts, as in the foreground, under the caller's
     // cancellation and deadline.
-    let mut resolving = Running::new(directory, cancel, limit, scratch, None);
+    let mut resolving = Running::new(directory, cancel, limit, scratch, None, withheld);
     resolving.confinement = confinement;
-    let expanded = resolving.expand_all(steps)?;
+    let expanded = resolving
+        .expand_all(steps)
+        .map_err(|error| error.started_before(resolving.before_this_pipeline()))?;
     let mut children: Vec<Process> = Vec::with_capacity(steps.len());
     let mut upstream: Option<Handle> = None;
     let mut tail: Option<Drain> = None;
@@ -2390,7 +2487,7 @@ pub fn start_steps_within(
     let last = steps.len() - 1;
 
     for (index, step) in steps.iter().enumerate() {
-        let command = match command_for(step, directory, scratch, &expanded[index]) {
+        let command = match command_for(step, directory, scratch, &expanded[index], withheld) {
             Ok(command) => command,
             Err(error) => {
                 let before = resolving.before_stage(&children);
@@ -2452,4 +2549,79 @@ pub fn start_steps_within(
         started: Instant::now(),
         exited: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ExecError, StartedBefore, SubstitutionFailure};
+
+    /// The `before` of a `NotConfined` found through zero or more `Substitution`/`Inside`
+    /// wrappers, or `None` where the shape is not that at all.
+    fn before_of_the_notconfined_within(error: &ExecError) -> Option<StartedBefore> {
+        match error {
+            ExecError::NotConfined { before, .. } => Some(*before),
+            ExecError::Substitution {
+                failure: SubstitutionFailure::Inside(inner),
+                ..
+            } => before_of_the_notconfined_within(inner),
+            _ => None,
+        }
+    }
+
+    /// SANDBOX-29: `started_before` recurses through a `Substitution`'s `Inside` cause to set the
+    /// `before` of the `NotConfined` (or `NotStarted`) it wraps, carrying the outer line's own
+    /// `before` down to it. The regression it rejects is the wrapped refusal retaining the
+    /// substitution's own `StartedBefore` instead of the outer line's: the inner error left at
+    /// whatever `before` it was given when it was made, rather than the value this call passes.
+    #[test]
+    fn started_before_recurses_through_a_substitution_to_the_notconfined_it_wraps() {
+        let not_confined = ExecError::NotConfined {
+            program: "python3".into(),
+            detail: "the network is closed for this session (run.network)".into(),
+            before: StartedBefore::Nothing,
+            network_closed: false,
+            entry: None,
+        };
+        let wrapped = ExecError::Substitution {
+            source: "python3 -c pass".into(),
+            failure: SubstitutionFailure::Inside(Box::new(not_confined)),
+        };
+
+        let after = wrapped.started_before(StartedBefore::EarlierPart);
+
+        assert_eq!(
+            before_of_the_notconfined_within(&after),
+            Some(StartedBefore::EarlierPart),
+            "{after:?}"
+        );
+    }
+
+    /// The same for a nested substitution, two `Inside` wrappers deep, so the recursion reaches a
+    /// `NotConfined` whatever its depth and not only one `Inside` down.
+    #[test]
+    fn started_before_recurses_through_a_substitution_nested_two_deep() {
+        let not_confined = ExecError::NotConfined {
+            program: "python3".into(),
+            detail: "could not be confined".into(),
+            before: StartedBefore::Nothing,
+            network_closed: false,
+            entry: None,
+        };
+        let inner_wrap = ExecError::Substitution {
+            source: "inner".into(),
+            failure: SubstitutionFailure::Inside(Box::new(not_confined)),
+        };
+        let outer_wrap = ExecError::Substitution {
+            source: "outer".into(),
+            failure: SubstitutionFailure::Inside(Box::new(inner_wrap)),
+        };
+
+        let after = outer_wrap.started_before(StartedBefore::EarlierStages);
+
+        assert_eq!(
+            before_of_the_notconfined_within(&after),
+            Some(StartedBefore::EarlierStages),
+            "{after:?}"
+        );
+    }
 }

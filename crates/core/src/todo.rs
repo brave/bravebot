@@ -81,6 +81,9 @@ impl fmt::Display for Status {
 pub struct Item {
     pub content: String,
     pub status: Status,
+    /// Optional 1-based number of the delegate this task links to. Carried for display and UI
+    /// navigation only; nothing in the driver branches on it.
+    pub delegate: Option<u32>,
 }
 
 impl Item {
@@ -88,7 +91,13 @@ impl Item {
         Self {
             content: content.into(),
             status,
+            delegate: None,
         }
+    }
+
+    pub fn with_delegate(mut self, delegate: Option<u32>) -> Self {
+        self.delegate = delegate;
+        self
     }
 }
 
@@ -175,6 +184,8 @@ pub struct Row {
     /// What the interface should draw in the margin.
     pub marker: &'static str,
     pub status: Status,
+    /// Optional 1-based delegate number linked from this task, carried for display navigation.
+    pub delegate: Option<u32>,
 }
 
 impl Row {
@@ -216,6 +227,7 @@ pub fn rows(list: &List) -> Vec<Row> {
                 Status::Pending | Status::Active => PENDING_MARKER,
             },
             status: item.status,
+            delegate: item.delegate,
         })
         .collect()
 }

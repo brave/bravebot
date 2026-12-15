@@ -57,12 +57,15 @@ its digest, so no package manager runs, and turns off everything except reading 
 
    ```
      gmail   stdio   node /Users/you/google-workspace-mcp/dist/index.js
+             runs /usr/local/bin/node
              variables: BROWSER (stored), GEMINI_CLI_WORKSPACE_FORCE_FILE_STORAGE (stored), WORKSPACE_FEATURE_OVERRIDES (stored), PATH
              directory, which it may write: /Users/you/google-workspace-mcp
-             digest: 40ec293a
+             digest: c5a5a2a7
    ```
 
    It then asks whether to use the server. Answer yes once the lines above are what you expect.
+   The `runs` line is where `node` was found on your `PATH`, and the digest covers the directory,
+   so yours differs from the one shown here.
 
    `HOME` is a directory of the server's own, so the token has to sit in the server's directory,
    and `--dir` is what makes that directory writable and the place it starts. `BROWSER=www-browser`
@@ -115,13 +118,56 @@ What you have handed over:
 ## Google's remote Gmail server
 
 Google also runs a remote Gmail MCP server at `gmailmcp.googleapis.com`, in developer preview. It
-searches mail, reads threads, lists labels, and drafts and labels messages. It has no send tool,
-and it requires membership in Google's Workspace Developer Preview Program.
+requires membership in Google's Workspace Developer Preview Program. Its `tools/list`, which it
+answers without a sign-in, had 30 tools on 2026-12-11. Seven only read: `search_threads`,
+`get_thread`, `get_message`, `list_labels`, `list_drafts`, `get_draft` and `list_filters`. The
+others change the mailbox. Three send mail: `send_message`, `reply` and `forward`. `create_filter`
+makes a filter, which can forward every message that matches.
 
-bravebot cannot use it today. It needs OAuth sign-in, and `bravebot mcp add --http` offers only
-`--bearer-env` and `--header-env`, which send a token obtained elsewhere. Google's access tokens
-expire after an hour and bravebot does not refresh one, so a header set that way stops working
-within the hour. OAuth sign-in for remote servers is proposed in
-[#1535](https://github.com/brave/bravebot/issues/1535), and this server's use of it is tracked in
-[#3457](https://github.com/brave/bravebot/issues/3457). Until then, the Workspace server above is
-the one to use.
+A declaration for it offers the seven read tools and nothing else, and these rules refuse the four
+tools above by name, so that they stay refused on the day someone widens the list. It asks for the one
+read-only scope and no other, which the server lists among its own:
+
+```sh
+bravebot mcp add gmailremote -s user \
+  --tools search_threads,get_thread,get_message,list_labels,list_drafts,get_draft,list_filters \
+  --http https://gmailmcp.googleapis.com/mcp/v1 \
+  --oauth-scope https://www.googleapis.com/auth/gmail.readonly
+```
+
+```json
+{
+  "permissions": {
+    "deny": [
+      "Mcp(gmailremote:send_message)",
+      "Mcp(gmailremote:reply)",
+      "Mcp(gmailremote:forward)",
+      "Mcp(gmailremote:create_filter)"
+    ]
+  }
+}
+```
+
+Then sign in, in a terminal and not in a session:
+
+```sh
+bravebot mcp auth gmailremote
+```
+
+The command asks the server where it signs in, and shows you the authorization server it named
+(`accounts.google.com` on 2026-12-11). That name is the server's own word, so nothing is sent to it
+until you answer `y`. It then asks that server for its endpoints, shows you both, and goes on only on a
+`y`. It asks for an OAuth client id of your own, a Desktop client you registered in your own Google Cloud
+project, and its secret, which is not shown as you type. It opens your browser at Google's page, takes
+the redirect on a loopback port, and keeps the tokens in `~/.bravebot/mcp-oauth/`, readable only by your
+account. A session renews the access token before it expires and sends it only to
+`gmailmcp.googleapis.com`. A session never starts the sign-in: where the server turns the token away, the
+session says to run the command above and sends nothing else.
+
+Changing the declaration, including its scopes, changes its digest, so the earlier sign-in is not used
+and `bravebot mcp auth` runs again. Nobody has run this against the server with a real account. The
+server is a developer preview and needs membership in Google's Workspace Developer Preview Program.
+The request for a Desktop client with these scopes, and whether Google accepts a client of your own for
+this server, are not checked here. The server's list of tools has no account behind it either: it is
+the one it gave without a sign-in. The Workspace server above is the one a person without that
+membership can use.

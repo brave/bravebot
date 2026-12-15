@@ -25,8 +25,9 @@ pub mod protocol;
 
 #[cfg(test)]
 use bravebot_aichat::ATTEMPTS;
-use bravebot_aichat::call::{CallState, Concession, Driven, Plan, drive};
+use bravebot_aichat::call::{CallState, Concession, Driven, Plan, drive_prepared};
 use bravebot_aichat::protocol::{ChatRequest, Usage};
+use bravebot_aichat::request_rate::RateKey;
 use bravebot_aichat::{
     Arrived, Completion, CutOff, OpenCall, Progress, attempts_allowed, backoff,
     pause_after_failure, rate_limit_backoff, rate_limit_without_wait, read_in_background,
@@ -42,6 +43,7 @@ use bravebot_net::{Egress, EgressError, Request};
 use eventstream::FrameDecoder;
 use protocol::StreamEvent;
 use std::fmt;
+use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
 /// The service name SigV4 signs for.
@@ -474,6 +476,7 @@ pub struct BedrockClient<'a> {
     // Tests replace signing and credentials while exercising the real HTTP and retry paths.
     #[cfg(test)]
     test_request: Option<Request>,
+    wire_model: Option<String>,
     config: &'a Bedrock,
     egress: &'a Egress,
     /// The model the refusals were loaded for, so what is learned is written back under it.
@@ -520,9 +523,15 @@ impl Driven for BedrockClient<'_> {
                     && self
                         .converse_for(request, &self.learned_for, false)
                         .states_a_lifetime()
-                    && error.may_refuse_caching()
+                    && (error.may_refuse_caching() || error.is_refused_on_contents())
             }
-            Concession::Breakpoints => error.may_refuse_caching(),
+            Concession::Breakpoints => {
+                error.may_refuse_caching()
+                    || (error.is_refused_on_contents()
+                        && self
+                            .converse_for(request, &self.learned_for, false)
+                            .carries_breakpoints())
+            }
             Concession::ThinkingShown => error.is_refused_on_contents(),
             Concession::Effort => request.effort.is_some() && error.is_refused_on_contents(),
             Concession::Ceiling => {
@@ -586,6 +595,11 @@ impl<'a> BedrockClient<'a> {
         self.call.completed_usage()
     }
 
+    /// The cache-miss counts of the attempts that completed in the last call, one request each.
+    pub fn completed_cache_misses(&self) -> bravebot_aichat::protocol::CacheMissCounts {
+        self.call.completed_cache_misses()
+    }
+
     /// The final attempt's measured prompt size, separate from the cost of earlier attempts.
     pub fn last_request_tokens(&self) -> Option<u64> {
         self.call.last_request_tokens()
@@ -596,6 +610,7 @@ impl<'a> BedrockClient<'a> {
             call: CallState::new(BACKOFF),
             #[cfg(test)]
             test_request: None,
+            wire_model: None,
             config,
             egress,
             learned_for: String::new(),
@@ -618,6 +633,30 @@ impl<'a> BedrockClient<'a> {
         self
     }
 
+    /// Send to the invocation ID selected by the driver. Only a named provider entry can set a
+    /// request cap, and the cap and its key both use this same ID.
+    pub fn for_route(
+        config: &'a Bedrock,
+        egress: &'a Egress,
+        wire_model: &str,
+        provider: Option<&str>,
+    ) -> Self {
+        let mut client = Self::new(config, egress);
+        client.wire_model = Some(wire_model.to_string());
+        if let Some(provider) = provider {
+            client.call.set_request_rate(
+                RateKey {
+                    provider,
+                    wire_model,
+                },
+                config
+                    .requests_per_minute_for(wire_model)
+                    .and_then(NonZeroU64::new),
+            );
+        }
+        client
+    }
+
     /// Send a request and wait for the whole reply.
     pub fn complete<S: Sink>(
         &mut self,
@@ -632,12 +671,15 @@ impl<'a> BedrockClient<'a> {
             key: &model,
             order: &Self::CONCESSIONS,
         };
-        let result = drive(
+        let result = drive_prepared(
             self,
             request,
             plan,
             policy,
-            |client, policy, _| client.complete_once(policy, request),
+            Self::credentials_for_attempt,
+            |client, policy, _, credentials| {
+                client.complete_once(policy, request, credentials.as_ref())
+            },
             |_, _| {},
         );
         self.settle_doubt(&model, result.is_ok());
@@ -657,16 +699,21 @@ impl<'a> BedrockClient<'a> {
 
     /// The order a refusal of a whole-reply request is answered in.
     ///
-    /// The lifetime, ahead of the breakpoints that carry it: a model that reads a breakpoint and
-    /// refuses a lifetime on it keeps its caching at its own default, where the other order would
-    /// give up the caching for the sake of a lifetime. The breakpoints, the one part of a request
-    /// nobody asked for. The level, only where the request carried one. The ceiling, only where the
-    /// one sent was the assumed one.
+    /// The level, only where the request carried one. The ceiling, only where the one sent was the
+    /// assumed one. Then the cache lifetime, ahead of the breakpoints that carry it: a model that
+    /// reads a breakpoint and refuses a lifetime on it keeps its caching at its own default, where
+    /// the other order would give up the caching for the sake of a lifetime.
+    ///
+    /// The cache fields are last because the status that refuses them is also the validation status
+    /// of every other field here. A model that reads caching and refuses the level answers 400, and
+    /// giving the cache up first would cost it the caching and still be refused. A refusal with the
+    /// status of an expired credential, 403, is answered by the cache fields alone whichever place
+    /// they hold, so the order does not change what a 403 gives up.
     const CONCESSIONS: [Concession; 4] = [
-        Concession::CacheTtl,
-        Concession::Breakpoints,
         Concession::Effort,
         Concession::Ceiling,
+        Concession::CacheTtl,
+        Concession::Breakpoints,
     ];
 
     /// The same for a streamed request, which can also be refused for the ask to show thinking as it
@@ -678,13 +725,15 @@ impl<'a> BedrockClient<'a> {
     /// the ask along with it, and none measured does. The ceiling goes before the ask for
     /// arguments: given up wrongly, the ceiling costs a model its replies longer than the fallback,
     /// and that ask costs it every long argument, written into a silence the idle bound cuts.
+    ///
+    /// The cache lifetime and the breakpoints are last, for the reason given above.
     const STREAMING_CONCESSIONS: [Concession; 6] = [
-        Concession::CacheTtl,
-        Concession::Breakpoints,
         Concession::ThinkingShown,
         Concession::Effort,
         Concession::Ceiling,
         Concession::ArgumentsAsWritten,
+        Concession::CacheTtl,
+        Concession::Breakpoints,
     ];
 
     /// The ceiling a request to `model` carries.
@@ -742,8 +791,10 @@ impl<'a> BedrockClient<'a> {
         &mut self,
         policy: &mut Policy<'_, S>,
         request: &ChatRequest,
+        credentials: Option<&credentials::Credentials>,
     ) -> Result<Completion, BedrockError> {
-        let (http, model) = self.build(request, false)?;
+        let model = self.learned_for.clone();
+        let http = self.build(request, &model, false, credentials)?;
         self.call.spent.sent();
         // The body is read in pieces so that a failure before the status, which sent nothing the
         // service could have processed, is told from a failure while the body arrives, which is
@@ -902,12 +953,15 @@ impl<'a> BedrockClient<'a> {
             key: &model,
             order: &Self::STREAMING_CONCESSIONS,
         };
-        let result = drive(
+        let result = drive_prepared(
             self,
             request,
             plan,
             &mut progress,
-            |client, progress, attempt| client.stream_once(policy, request, attempt, progress),
+            Self::credentials_for_attempt,
+            |client, progress, attempt, credentials| {
+                client.stream_once(policy, request, attempt, progress, credentials.as_ref())
+            },
             |progress, retry| {
                 // Announced before the wait rather than after it, so the pause is explained
                 // while it is happening. Reply progress resets; completed costs remain charged.
@@ -924,8 +978,10 @@ impl<'a> BedrockClient<'a> {
         request: &ChatRequest,
         attempt: u32,
         progress: &mut impl FnMut(Progress),
+        credentials: Option<&credentials::Credentials>,
     ) -> Result<Completion, BedrockError> {
-        let (http, model) = self.build(request, true)?;
+        let model = self.learned_for.clone();
+        let http = self.build(request, &model, true, credentials)?;
         self.call.spent.sent();
         let stream = self.egress.fetch_streaming(
             policy,
@@ -945,7 +1001,7 @@ impl<'a> BedrockClient<'a> {
         loop {
             let piece = match arriving.next(&self.call.pace) {
                 Arrived::Piece(piece) => piece,
-                Arrived::Ended => break,
+                Arrived::Ended { .. } => break,
                 Arrived::StoppedPartWay(cause) => {
                     return Err(self.stopped_part_way(request, cause));
                 }
@@ -1087,19 +1143,29 @@ impl<'a> BedrockClient<'a> {
         }
     }
 
-    /// The signed request for one attempt, and the model it names.
+    /// Resolve on every attempt because a session can expire during a run. The AWS CLI can
+    /// wait for a browser sign-in, so do this before reserving reply request capacity.
+    fn credentials_for_attempt(&self) -> Result<Option<credentials::Credentials>, BedrockError> {
+        #[cfg(test)]
+        if self.test_request.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(credentials::resolve(self.config.profile.as_deref())?))
+    }
+
+    /// The signed request for one attempt on the model resolved at the start of the call.
     fn build(
         &self,
         request: &ChatRequest,
+        model: &str,
         streaming: bool,
-    ) -> Result<(Request, String), BedrockError> {
-        let model = self.model_for(request)?;
-
-        let converse = self.converse_for(request, &model, streaming);
+        credentials: Option<&credentials::Credentials>,
+    ) -> Result<Request, BedrockError> {
+        let converse = self.converse_for(request, model, streaming);
         let bound = reply_bound(converse.inference_config.max_tokens);
         let body =
             serde_json::to_vec(&converse).map_err(|e| BedrockError::Encode(e.to_string()))?;
-        let http = self.signed(&model, streaming, body)?;
+        let http = self.signed(model, streaming, body, credentials);
 
         // A stream's headers come at once and the model writes after them; a reply asked for whole
         // is written before any of it is sent.
@@ -1111,22 +1177,27 @@ impl<'a> BedrockClient<'a> {
         if let Some(gap) = self.config.patience().idle_timeout {
             http = http.idle_within(gap);
         }
-        Ok((http, model))
+        Ok(http)
     }
 
-    /// `body` as a request to `model`, signed.
-    ///
-    /// Credentials are resolved here rather than held, because a session expires during a run and a
-    /// key read once at startup stops working part way through.
-    fn signed(&self, model: &str, streaming: bool, body: Vec<u8>) -> Result<Request, BedrockError> {
+    /// Sign at send time, after any wait for request capacity.
+    fn signed(
+        &self,
+        model: &str,
+        streaming: bool,
+        body: Vec<u8>,
+        credentials: Option<&credentials::Credentials>,
+    ) -> Request {
         #[cfg(test)]
         if let Some(http) = &self.test_request {
             let mut http = http.clone();
             http.body = Some(body);
-            return Ok(http);
+            return http;
         }
 
-        let resolved = credentials::resolve(self.config.profile.as_deref())?;
+        let Some(resolved) = credentials else {
+            unreachable!("credentials are prepared before signing");
+        };
 
         let url = self.config.converse_url(model, streaming);
         let host = self.config.host();
@@ -1158,16 +1229,17 @@ impl<'a> BedrockClient<'a> {
             http = http.header("x-amz-security-token", token);
         }
 
-        Ok(http)
+        http
     }
 
     /// Which model this request names.
     ///
-    /// Ordinarily the name it arrived with: the backend is selected by asking which one offers the
-    /// model, so a request reaching here names a configured tier. The fallback is for a caller that
-    /// did not ask, since Bedrock rejects an unknown model rather than substituting one, and a name
-    /// this configuration does not have is better replaced here than sent.
+    /// The driver's route, if given. Standalone callers may name an offered model and otherwise
+    /// use the configured default. They cannot set a request cap from the request's model field.
     fn model_for(&self, request: &ChatRequest) -> Result<String, BedrockError> {
+        if let Some(wire_model) = &self.wire_model {
+            return Ok(wire_model.clone());
+        }
         if self.config.offers(&request.model) {
             return Ok(request.model.clone());
         }
@@ -2104,6 +2176,7 @@ mod tests {
                 output_tokens: 42,
                 cache_read_input_tokens: Some(800),
                 cache_write_input_tokens: Some(100),
+                cache_details: None,
             }),
         });
 
@@ -2115,6 +2188,62 @@ mod tests {
         // survives the stream without it would leave the common case unable to say what it cost.
         assert_eq!(reply.usage.cached.read_tokens, 800);
         assert_eq!(reply.usage.cached.written_tokens, 100);
+    }
+
+    /// The wire states the write split by lifetime, and a reader that drops the split prices the
+    /// whole write at the five-minute rate on the one route that asks for an hour by default. The
+    /// share has to arrive with the totals: it is the part of the write, not a figure beside it.
+    #[test]
+    fn the_lifetime_split_of_a_streamed_write_reaches_the_completed_bill()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use bravebot_core::{
+            capability::{Capability, CapabilitySet},
+            event::RecordingSink,
+            policy::{ReleasePlan, Routing},
+        };
+        let mut body =
+            eventstream::tests::frame("contentBlockDelta", br#"{"delta":{"text":"reply"}}"#);
+        body.extend(eventstream::tests::frame(
+            "messageStop",
+            br#"{"stopReason":"end_turn"}"#,
+        ));
+        body.extend(eventstream::tests::frame(
+            "metadata",
+            br#"{"usage":{"inputTokens":100,"outputTokens":7,"cacheReadInputTokens":60,"cacheWriteInputTokens":100,"cacheDetails":[{"inputTokens":30,"ttl":"1h"},{"inputTokens":70,"ttl":"5m"}]}}"#,
+        ));
+        let mut response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        response.extend(body);
+        let (http, received) = scripted_responses(vec![response]);
+        let config = config();
+        let egress = Egress::new();
+        let mut client = BedrockClient::new(&config, &egress);
+        client.test_request = Some(http);
+        let mut sink = RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "test");
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            &mut sink,
+        )
+        .unwrap();
+        let request = ChatRequest::new("opus-arn", vec![]);
+        client.complete_streaming(&mut policy, &request, |_| {})?;
+
+        let usage = client.completed_usage().ok_or("a completed bill")?;
+        assert_eq!(usage.cached.written_tokens, 100);
+        assert_eq!(usage.cached.read_tokens, 60);
+        assert_eq!(
+            usage.cached.written_1h_tokens, 30,
+            "the one-hour share the reply stated did not reach the bill"
+        );
+        received.recv_timeout(Duration::from_secs(2)).unwrap();
+        Ok(())
     }
 
     /// Until the service reports a figure, a count of what arrived is shown so a reply in flight
@@ -2137,6 +2266,7 @@ mod tests {
                 output_tokens: 99,
                 cache_read_input_tokens: Some(0),
                 cache_write_input_tokens: Some(0),
+                cache_details: None,
             }),
         });
         assert_eq!(reply.usage.completion_tokens, 99);
@@ -2177,6 +2307,7 @@ mod tests {
                 output_tokens: 99,
                 cache_read_input_tokens: Some(0),
                 cache_write_input_tokens: Some(0),
+                cache_details: None,
             }),
         });
         reply.absorb(StreamEvent::ContentBlockDelta {
@@ -2324,8 +2455,9 @@ mod tests {
             sent[1]
         );
 
-        // Once only: the level and then the assumed ceiling are given up, and a third refusal has
-        // nothing left to give up, so it is the caller's and a fourth request is not sent.
+        // Once only: the level, the assumed ceiling and then the breakpoints are given up, each by
+        // one request, and the refusal after the last has nothing left to give up, so it is the
+        // caller's and no further request is sent.
         let model = "a-model-that-refuses-the-level-twice";
         let request =
             ChatRequest::new(model, vec![Message::user("hello")]).with_effort(Some(Effort::High));
@@ -2336,11 +2468,13 @@ mod tests {
                 refused_with(400),
                 refused_with(400),
                 refused_with(400),
+                refused_with(400),
                 whole_reply(),
             ],
         );
         assert!(result.is_err());
-        assert_eq!(sent.len(), 3, "a concession was offered twice");
+        assert_eq!(sent.len(), 4, "a concession was offered twice");
+        assert!(marked(&sent[2]) && !marked(&sent[3]), "{sent:?}");
         assert_eq!(refusals(model), Refusals::default());
     }
 
@@ -2435,24 +2569,33 @@ mod tests {
         assert!(!refusals("a-model-never-asked-about-the-level").effort);
     }
 
-    /// The two are told apart by status alone, so neither concession is spent on the other's
-    /// refusal: a rejected parameter must not cost the session its caching, and a model without
-    /// caching must not cost it the level it was asked for.
+    /// A 403 is what an expired credential, a throttled burst and a model without caching answer,
+    /// and only the cache fields are given up for it: a model without caching must not cost the
+    /// session the level it was asked for. A 400 could be about any field, the cache fields
+    /// included, since a model can refuse a cache field with the validation status. A request with
+    /// no breakpoint left has none for a 400 to be about.
     #[test]
     fn each_refusal_gives_up_only_its_own_part_of_the_request() {
         let config = config();
         let egress = Egress::new();
-        let client = BedrockClient::new(&config, &egress);
+        let mut client = BedrockClient::new(&config, &egress);
         let request = writing_a_file("opus-arn").with_effort(Some(Effort::High));
-        let refused = |concession, status| client.refused(&request, concession, &refusal(status));
+        let refused = |client: &BedrockClient<'_>, concession, status| {
+            client.refused(&request, concession, &refusal(status))
+        };
 
-        assert!(refused(Concession::Breakpoints, 403));
-        assert!(!refused(Concession::Effort, 403));
-        assert!(!refused(Concession::ArgumentsAsWritten, 403));
+        assert!(refused(&client, Concession::Breakpoints, 403));
+        assert!(!refused(&client, Concession::Effort, 403));
+        assert!(!refused(&client, Concession::ArgumentsAsWritten, 403));
 
-        assert!(refused(Concession::Effort, 400));
-        assert!(refused(Concession::ArgumentsAsWritten, 400));
-        assert!(!refused(Concession::Breakpoints, 400));
+        assert!(refused(&client, Concession::Effort, 400));
+        assert!(refused(&client, Concession::ArgumentsAsWritten, 400));
+        assert!(refused(&client, Concession::CacheTtl, 400));
+        assert!(refused(&client, Concession::Breakpoints, 400));
+
+        client.call.refusals.caching = true;
+        assert!(!refused(&client, Concession::Breakpoints, 400));
+        assert!(!refused(&client, Concession::CacheTtl, 400));
     }
 
     /// A request is refused on its contents for reasons that have nothing to do with the
@@ -2718,7 +2861,8 @@ mod tests {
 
     /// Both entry points count every probe, none of which advances the retry ordinal. Only a
     /// streamed request asks to show thinking and for arguments as they are written, so only it has
-    /// those two more to give up.
+    /// those two more to give up. The 403 gives up the lifetime, each 400 after it gives up one
+    /// more field with the breakpoints last, and the refusal after the last is the call's own.
     #[test]
     fn request_counts_include_capability_probes() {
         use bravebot_core::{
@@ -2727,11 +2871,11 @@ mod tests {
             policy::{ReleasePlan, Routing},
         };
         for streaming in [false, true] {
-            let sent = if streaming { 6 } else { 4 };
+            let sent = if streaming { 7 } else { 5 };
             let config = config();
             let egress = Egress::new();
             let (http, received) =
-                refused_requests(vec![403, 400, 400, 400, 400, 400][..sent].to_vec());
+                refused_requests(vec![403, 400, 400, 400, 400, 400, 400][..sent].to_vec());
             let mut client = BedrockClient::new(&config, &egress);
             client.test_request = Some(http);
             let mut sink = RecordingSink::new();
@@ -2841,6 +2985,35 @@ mod tests {
         request: &ChatRequest,
         responses: Vec<(Vec<u8>, bool)>,
     ) -> (Result<Completion, BedrockError>, Vec<serde_json::Value>) {
+        let (result, sent) = stream_against_raw_with(egress, config, request, responses);
+        let sent = sent
+            .iter()
+            .map(|body| serde_json::from_slice(body).expect("a JSON body"))
+            .collect();
+        (result, sent)
+    }
+
+    /// As [`stream_against`], with the bytes of each attempt's body as the server read them.
+    fn stream_against_raw(
+        config: &Bedrock,
+        request: &ChatRequest,
+        responses: Vec<Vec<u8>>,
+    ) -> (Result<Completion, BedrockError>, Vec<Vec<u8>>) {
+        stream_against_raw_with(
+            Egress::new(),
+            config,
+            request,
+            responses.into_iter().map(|r| (r, false)).collect(),
+        )
+    }
+
+    /// As [`stream_against_with`], with the bytes of each attempt's body as the server read them.
+    fn stream_against_raw_with(
+        egress: Egress,
+        config: &Bedrock,
+        request: &ChatRequest,
+        responses: Vec<(Vec<u8>, bool)>,
+    ) -> (Result<Completion, BedrockError>, Vec<Vec<u8>>) {
         use bravebot_core::{
             capability::{Capability, CapabilitySet},
             event::RecordingSink,
@@ -2862,13 +3035,58 @@ mod tests {
         let result = client.complete_streaming(&mut policy, request, |_| {});
         let sent = (0..client.attempts())
             .map(|_| {
-                let body = received
+                received
                     .recv_timeout(Duration::from_secs(2))
-                    .expect("an attempt the server read");
-                serde_json::from_slice(&body).expect("a JSON body")
+                    .expect("an attempt the server read")
             })
             .collect();
         (result, sent)
+    }
+
+    /// The bytes of the value of the top-level `key` in the JSON object `body`, as written, found
+    /// by scanning the text so that nothing is parsed and written again.
+    fn top_level_portion<'a>(body: &'a str, key: &str) -> Option<&'a str> {
+        let bytes = body.as_bytes();
+        let (mut depth, mut i) = (0_usize, 0_usize);
+        while i < bytes.len() {
+            match bytes[i] {
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' => depth -= 1,
+                b'"' => {
+                    let start = i;
+                    i += 1;
+                    while bytes[i] != b'"' {
+                        i += if bytes[i] == b'\\' { 2 } else { 1 };
+                    }
+                    let is_key = depth == 1
+                        && bytes.get(i + 1) == Some(&b':')
+                        && body.get(start + 1..i) == Some(key);
+                    if is_key {
+                        let value = i + 2;
+                        let (mut nesting, mut j) = (0_usize, value);
+                        loop {
+                            match bytes[j] {
+                                b'{' | b'[' => nesting += 1,
+                                b'}' | b']' if nesting == 0 => return body.get(value..j),
+                                b'}' | b']' => nesting -= 1,
+                                b',' if nesting == 0 => return body.get(value..j),
+                                b'"' => {
+                                    j += 1;
+                                    while bytes[j] != b'"' {
+                                        j += if bytes[j] == b'\\' { 2 } else { 1 };
+                                    }
+                                }
+                                _ => {}
+                            }
+                            j += 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
     }
 
     /// A whole reply that answers.
@@ -2939,6 +3157,70 @@ mod tests {
             })
             .collect();
         (result, sent)
+    }
+
+    /// An offered or stale request model cannot change the invocation ID or quota of a route.
+    #[test]
+    fn request_rate_and_invocation_use_the_selected_bedrock_route() {
+        use bravebot_aichat::request_rate::RequestRate;
+        use bravebot_config::provider::RequestsPerMinute;
+        use bravebot_core::{
+            capability::{Capability, CapabilitySet},
+            event::RecordingSink,
+            policy::{ReleasePlan, Routing},
+        };
+
+        let config = config().with_requests_per_minute(
+            Some(RequestsPerMinute::Unlimited),
+            vec![("haiku-arn".into(), RequestsPerMinute::AtMost(1))],
+        );
+        let egress = Egress::new();
+        for (provider, streaming) in [("bedrock-rate-whole", false), ("bedrock-rate-stream", true)]
+        {
+            for requested in ["opus-arn", "stale-arn"] {
+                // Use distinct buckets so neither case waits on the previous one.
+                let provider = format!("{provider}-{requested}");
+                let (http, _received) =
+                    scripted_responses(vec![if streaming { answered() } else { whole_reply() }]);
+                let mut client =
+                    BedrockClient::for_route(&config, &egress, "haiku-arn", Some(&provider));
+                client.test_request = Some(http);
+                let mut sink = RecordingSink::new();
+                let mut routing = Routing::new();
+                routing.insert_trusted("task", "test");
+                let mut policy = Policy::begin(
+                    routing,
+                    ReleasePlan::new(),
+                    CapabilitySet::from_iter([Capability::WebFetch]),
+                    &mut sink,
+                )
+                .unwrap();
+                let request = ChatRequest::new(requested, vec![Message::user("hello")]);
+                let result = if streaming {
+                    client.complete_streaming(&mut policy, &request, |_| {})
+                } else {
+                    client.complete(&mut policy, &request)
+                };
+                assert_eq!(result.unwrap().model, "haiku-arn");
+                let reserve = |wire_model| {
+                    RequestRate::process().reserve(
+                        RateKey {
+                            provider: &provider,
+                            wire_model,
+                        },
+                        NonZeroU64::MIN,
+                    )
+                };
+                assert!(
+                    reserve("haiku-arn").is_err(),
+                    "no reservation for the invocation"
+                );
+                assert!(reserve("opus-arn").is_ok(), "reservation for the default");
+                if requested != "opus-arn" {
+                    assert!(reserve(requested).is_ok(), "reservation for the stale ID");
+                }
+            }
+        }
     }
 
     fn writing_a_file(model: &str) -> ChatRequest {
@@ -3667,7 +3949,12 @@ mod tests {
             let (result, sent) = stream_against(
                 &config,
                 &request,
-                vec![refused_with(400), refused_with(400), answered()],
+                vec![
+                    refused_with(400),
+                    refused_with(400),
+                    refused_with(400),
+                    answered(),
+                ],
             );
 
             assert!(
@@ -3680,10 +3967,12 @@ mod tests {
                 ),
                 "{model}: {result:?}"
             );
-            // The second without the ask to show thinking, still with the stated ceiling.
+            // The ask to show thinking, then the breakpoints are given up, and every attempt keeps
+            // the stated ceiling. The request states no lifetime, so there is none to give up.
+            assert_eq!(sent.len(), 3, "{model}: attempts");
             assert_eq!(
                 sent.iter().map(ceiling_of).collect::<Vec<_>>(),
-                [ceiling, ceiling],
+                [ceiling; 3],
                 "{model}: the ceiling of each attempt"
             );
             assert_eq!(refusals(model), Refusals::default(), "{model}");
@@ -3712,6 +4001,8 @@ mod tests {
                 refused_with(400),
                 refused_with(400),
                 refused_with(400),
+                refused_with(400),
+                refused_with(400),
             ],
         );
 
@@ -3722,7 +4013,9 @@ mod tests {
                 (true, false, true),
                 (false, false, true),
                 (false, false, true),
-                (false, false, false)
+                (false, false, false),
+                (false, false, false),
+                (false, false, false),
             ],
             "(shown, level, ask) of each attempt"
         );
@@ -3732,9 +4025,16 @@ mod tests {
                 OUTPUT_LIMIT,
                 OUTPUT_LIMIT,
                 OUTPUT_LIMIT_FALLBACK,
-                OUTPUT_LIMIT_FALLBACK
+                OUTPUT_LIMIT_FALLBACK,
+                OUTPUT_LIMIT_FALLBACK,
+                OUTPUT_LIMIT_FALLBACK,
             ],
             "the ceiling of each attempt"
+        );
+        assert_eq!(
+            sent.iter().map(marked).collect::<Vec<_>>(),
+            [true, true, true, true, true, false],
+            "the breakpoints are given up last"
         );
         assert_eq!(
             refusals(model),
@@ -4398,9 +4698,8 @@ mod tests {
         let given = |client: &BedrockClient, model: &str| {
             let stated = |streaming| {
                 client
-                    .build(&ChatRequest::new(model, vec![]), streaming)
+                    .build(&ChatRequest::new(model, vec![]), model, streaming, None)
                     .unwrap()
-                    .0
                     .reply
             };
             match (stated(true), stated(false)) {
@@ -5558,6 +5857,143 @@ mod tests {
         assert_eq!(
             b_turns[2]["content"][1]["cachePoint"], default,
             "the breakpoint did not move to the end: {b}"
+        );
+    }
+
+    /// DELEGATE-35 on the Bedrock wire: the tools and the system prompt of a delegate's first request
+    /// are the bytes of its parent's first request, with the same breakpoints, and the messages after
+    /// them differ. The delegate holds the parent's tool list and system message with a brief and a
+    /// task after the system message. Each portion is compared as the bytes it was sent as, cut out
+    /// of the request body without parsing it.
+    ///
+    /// This pins that the wire writes equal tools and an equal system message the same way whatever
+    /// the conversation after them holds. It does not show that the agent hands a delegate the
+    /// parent's tools and system message, which the turn tests of DELEGATE-35 pin, or what the
+    /// service's cache does with them.
+    ///
+    /// Rejects a wire that writes something of the conversation into the tool list or the system
+    /// prompt (a message count, a timestamp) or that moves a tool or prompt breakpoint when the
+    /// conversation after them is longer.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegates_first_bedrock_request_starts_with_its_parents_tools_and_system_bytes() {
+        let model = "a-model-whose-prefix-is-read-back";
+        let config = config_for(model);
+        let tools = vec![
+            Tool::function("read_file", "Read a file", json!({})),
+            Tool::function("write_file", "Write a file", json!({})),
+        ];
+        let parent = ChatRequest::new(
+            model,
+            vec![
+                Message::system("be brief, the project is bravebot"),
+                Message::user("read x"),
+            ],
+        )
+        .with_tools(tools.clone());
+        let delegate = ChatRequest::new(
+            model,
+            vec![
+                Message::system("be brief, the project is bravebot"),
+                Message::user("You are a delegated agent"),
+                Message::user("look at the task words"),
+            ],
+        )
+        .with_tools(tools);
+
+        let mut raw = Vec::new();
+        for request in [&parent, &delegate] {
+            let (result, sent) = stream_against_raw(&config, request, vec![answered()]);
+            result.expect("the request answers");
+            assert_eq!(sent.len(), 1);
+            raw.extend(sent);
+        }
+        let raw: Vec<String> = raw
+            .into_iter()
+            .map(|body| String::from_utf8(body).expect("a UTF-8 body"))
+            .collect();
+        let bodies: Vec<serde_json::Value> = raw
+            .iter()
+            .map(|body| serde_json::from_str(body).expect("a JSON body"))
+            .collect();
+        let (a, b) = (&bodies[0], &bodies[1]);
+
+        for portion in ["toolConfig", "system"] {
+            // The bytes each request carries for the portion, cut out of the body as it was sent.
+            let (sent_a, sent_b) = (
+                top_level_portion(&raw[0], portion).expect("the portion is in the body"),
+                top_level_portion(&raw[1], portion).expect("the portion is in the body"),
+            );
+            assert_eq!(
+                sent_a, sent_b,
+                "the {portion} of the delegate's request differ from its parent's on the wire"
+            );
+            assert!(
+                sent_a.contains("cachePoint"),
+                "the {portion} carry no breakpoint, so the comparison does not cover one: {a}"
+            );
+            assert_eq!(
+                a[portion], b[portion],
+                "the {portion} of the delegate's request differ from its parent's"
+            );
+        }
+        assert_ne!(
+            a["messages"], b["messages"],
+            "the two requests hold the same conversation, so the portions were not compared across a difference"
+        );
+    }
+
+    /// A model that refuses a cache field with the validation status, 400, as a Bedrock-hosted
+    /// OpenAI model does for a lifetime and for a breakpoint, is still reached: the other fields
+    /// the request can do without are given up first, then the lifetime, then the breakpoints, and
+    /// the request that carries none of them answers. Measured: such a model answers 400 "Extended
+    /// TTL prompt caching is only supported for Anthropic models" to a lifetime and 400 "This model
+    /// doesn't support the cachePoint field" to a breakpoint in the tool list.
+    #[test]
+    fn a_model_that_refuses_the_cache_fields_with_a_400_is_reached_without_them() {
+        let model = "a-model-that-refuses-the-cache-fields-with-a-400";
+        let config = config_for(model).with_cache_ttl(Some(bravebot_config::CacheTtl::OneHour));
+        let request = ChatRequest::new(model, vec![Message::user("write fish.py")])
+            .with_effort(Some(Effort::High));
+        let cached = |body: &serde_json::Value| body.to_string().contains("cachePoint");
+        let lasting = |body: &serde_json::Value| body.to_string().contains("\"ttl\"");
+
+        let (result, sent) = stream_against(
+            &config,
+            &request,
+            vec![
+                refused_with(400),
+                refused_with(400),
+                refused_with(400),
+                refused_with(400),
+                refused_with(400),
+                answered(),
+            ],
+        );
+
+        assert!(
+            result.is_ok(),
+            "the request without the cache fields did not answer: {result:?}"
+        );
+        assert!(!sent.is_empty(), "no request was sent");
+        let last = sent.last().cloned().unwrap_or_default();
+        assert!(
+            !cached(&last),
+            "the answered request kept a breakpoint: {last}"
+        );
+        assert!(
+            !lasting(&last),
+            "the answered request kept a lifetime: {last}"
+        );
+        assert!(
+            sent.iter().any(lasting),
+            "no request carried the lifetime the config asked for"
+        );
+        let first_without_lifetime = sent.iter().position(|body| !lasting(body));
+        let first_without_breakpoint = sent.iter().position(|body| !cached(body));
+        assert!(
+            first_without_lifetime.is_some() && first_without_lifetime <= first_without_breakpoint,
+            "the breakpoints were given up before the lifetime"
         );
     }
 

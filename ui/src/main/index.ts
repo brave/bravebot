@@ -91,6 +91,7 @@ import { forgetSummons, noteTurnEnded, summons } from './summons'
 import { Summoning, sendSummonedTurn, type Answer, type Services } from './summon-turn'
 import { refusedAgentPick, sendAddressedTurn } from './addressing'
 import { raiseMainWindow, takeSingleInstance } from './single-instance'
+import { REQUEST_CHANNEL } from '../shared/channels'
 
 /**
  * One instance per user-data profile, taken before anything makes a window, reads state or starts
@@ -675,6 +676,8 @@ function createWindow(): void {
 const ALLOWED = new Set([
   'agent.info',
   'models.list',
+  // Asked of the session's bridge, which knows the session's recorded model and project.
+  'models.startOn',
   'session.list',
   'background.list',
   'session.open',
@@ -693,6 +696,7 @@ const ALLOWED = new Set([
   'session.agent',
   'session.rewind',
   'session.note',
+  'session.rename',
   // The folders a chat has open beside its project, and closing one (TRUST-9). Opening one is not
   // here: `session.folders.add` is called only by `bravebot:folders:add` below, with the folder the
   // native picker returned, so the window cannot name a folder for the agent to open and trust.
@@ -762,6 +766,11 @@ const ALLOWED = new Set([
   'doctor',
   'changelog.read',
   'schedule.command',
+  'schedule.list',
+  'schedule.pause',
+  'schedule.resume',
+  'schedule.clear',
+  'schedule.run',
   // A typed `/loop` line (LOOP-3), and the loops a session holds, for the row under the composer
   // (LOOP-13). Sending a due tick is `loops.poll`, which only the clock in this process calls.
   'loop.command',
@@ -787,6 +796,9 @@ const ALLOWED = new Set([
   'crash_reports.set',
   'crash_reports.notice_due',
   'crash_reports.mark_notice_shown',
+  // Tip of the Day preference and catalog, shared with the terminal.
+  'tip_of_the_day.get',
+  'tip_of_the_day.set',
   'connectors.list',
   'connectors.preview',
   'connectors.connect',
@@ -865,7 +877,7 @@ function noteOpenedRoot(method: string, params: unknown, ok: unknown): void {
 if (primary) app.whenReady().then(() => {
   if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(join(DEV_ICON_DIR, 'icon.png'))
   caffeinate = new Caffeinate(powerSaveBlocker)
-  ipcMain.handle('bravebot:request', async (_event, method: unknown, params: unknown) => {
+  ipcMain.handle(REQUEST_CHANNEL, async (_event, method: unknown, params: unknown) => {
     if (typeof method !== 'string' || !ALLOWED.has(method)) {
       return { error: { code: 'bad_request', message: `not a permitted method: ${String(method)}` } }
     }
@@ -884,6 +896,14 @@ if (primary) app.whenReady().then(() => {
     // A spend report that names no directory totals every project (CLI-37). One that names a
     // directory is held to the same folders.
     if (method === 'session.stats') {
+      const directory = (params as { directory?: unknown } | null)?.directory
+      if (directory !== undefined && directory !== null && !mayOpenSessionIn(directory)) {
+        return { error: { code: 'bad_request', message: 'that is not a folder this app offered' } }
+      }
+    }
+    // A rename by handle names no directory. One by directory and id rewrites a stored record there,
+    // so it is held to the same folders as a delete.
+    if (method === 'session.rename') {
       const directory = (params as { directory?: unknown } | null)?.directory
       if (directory !== undefined && directory !== null && !mayOpenSessionIn(directory)) {
         return { error: { code: 'bad_request', message: 'that is not a folder this app offered' } }

@@ -89,8 +89,12 @@ pub(super) fn install_answer_for(
 }
 
 /// Put the install question to the person, blocking until answered. Only a yes returns true.
-pub fn ask_install<B: Backend>(terminal: &mut Terminal<B>, request: &InstallRequest) -> bool {
-    ask_install_reading(terminal, request, next_press)
+pub fn ask_install<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &InstallRequest,
+) -> bool {
+    ask_install_reading(terminal, request, || next_press(wheel_rows))
 }
 
 /// [`ask_install`], taking each event from `next`, so a test can stand in for the terminal.

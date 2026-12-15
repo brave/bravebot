@@ -165,6 +165,9 @@ const ALLOWED_IDS = [
   // Opens a dialog for a note kept on the record. It reaches `session.note`, which sends the
   // model nothing.
   'session.note',
+  // Opens a dialog asking for a new name for the open chat. Only its Rename button reaches
+  // `session.rename`, which sends the model nothing.
+  'session.rename',
   // Session Status, Token Spend, Context Breakdown and Last Request: each draws a report from a
   // store the turn writes into (CMD-8). None of them answers a question the agent asked.
   'session.status', 'session.cost', 'session.context', 'session.request',
@@ -357,8 +360,10 @@ check(!(await about.isVisible()), 'Escape closes it — nothing here traps anybo
 // records what it was about to show. That is also the only way to see the item set at all.
 await app.evaluate(({ Menu }) => {
   globalThis.__pops = []
+  globalThis.__menus = []
   Menu.prototype.popup = function popup() {
     globalThis.__pops.push(this.items.map((i) => ({ id: i.id, label: i.label })))
+    globalThis.__menus.push(this)
   }
 })
 
@@ -369,9 +374,30 @@ if (hasSessions) {
   check(pops.length === 1, `right-clicking a session opens one menu (${pops.length})`)
   const ids = (pops[0] ?? []).map((i) => i.id)
   check(
-    ids.join() === 'context.session.open,context.session.close,context.session.copy-path',
-    `and it offers open, close and copy path (${ids.join(', ')})`,
+    ids.join() === 'context.session.open,context.session.close,context.session.copy-path,context.session.rename',
+    `and it offers open, close, copy path and rename (${ids.join(', ')})`,
   )
+  check((pops[0] ?? []).at(-1)?.label === 'Rename…', 'the rename item reads Rename…')
+
+  // Choosing Rename… goes the way a click does, through the item's own handler, and opens the
+  // rename dialog holding the chat's name. Cancel closes it and renames nothing.
+  await app.evaluate(() => globalThis.__menus[0].items.find((i) => i.id === 'context.session.rename').click())
+  const renameDialog = page.locator('.rename-dialog')
+  await renameDialog.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
+  check(await renameDialog.isVisible(), 'Rename… opens the rename dialog')
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: `${SHOTS_DIR}/11-menu-rename-context.png` })
+  await page.locator('[data-test="rename-cancel"]').click()
+  await renameDialog.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+  check(!(await renameDialog.isVisible()), 'and Cancel closes it')
+
+  // Chat > Rename Chat… opens the same dialog on the open chat.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('bravebot:command', 'session.rename', null))
+  await renameDialog.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
+  check(await renameDialog.isVisible(), 'Rename Chat… opens the rename dialog on the open chat')
+  await page.locator('[data-test="rename-cancel"]').click()
+  await renameDialog.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+  check(!(await renameDialog.isVisible()), 'and Cancel closes it again')
 
   await app.evaluate(() => { globalThis.__pops = [] })
   // A reply rather than any entry: tool lines inside a folded run carry no right-click at all,
@@ -416,4 +442,4 @@ if (problems.length > 0) {
   console.log(`\nRESULT: ${problems.length} failed`)
   process.exit(1)
 }
-console.log(`\nRESULT: ok — shot in ${SHOTS_DIR}/11-menu-about.png`)
+console.log(`\nRESULT: ok — shot in ${SHOTS_DIR}/11-menu-about.png and ${SHOTS_DIR}/11-menu-rename-context.png`)

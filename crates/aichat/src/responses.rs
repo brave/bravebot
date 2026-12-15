@@ -20,6 +20,7 @@ use crate::anthropic::protocol::Failure;
 use crate::anthropic::what_was_written;
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, Effort, SseDecoder, ToolCall, Usage};
+use crate::request_rate::RateKey;
 use crate::{
     AccountAccess, Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress,
     learned_key, pause_before_retry, read_in_background, refuses_the_body, reply_bound,
@@ -35,6 +36,7 @@ use bravebot_core::value::Labelled;
 use bravebot_net::{Egress, EgressError, Request};
 use protocol::{Decoded, Ending, Event, WireUsage};
 use serde_json::Value;
+use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
 /// Writes the end of a request by a failure the service reported and this build cannot name.
@@ -90,6 +92,8 @@ pub struct ResponsesClient<'a> {
     /// the provider's own id to say which service is meant, and that qualified form is one the
     /// service has never heard of.
     model: String,
+    /// The key the block lists the model under. The ceiling and the options are read from it.
+    key: String,
     token: Option<Secret>,
     /// Set where the service is a ChatGPT account, whose token is asked for before each request.
     account: Option<AccountRequests<'a>>,
@@ -171,15 +175,23 @@ impl<'a> ResponsesClient<'a> {
         model: impl Into<String>,
         token: Option<Secret>,
     ) -> Self {
+        let model = model.into();
         Self {
             call: CallState::new(BACKOFF),
             egress,
             provider,
-            model: model.into(),
+            key: model.clone(),
+            model,
             token,
             account: None,
             headers: Vec::new(),
         }
+    }
+
+    /// Read the ceiling and the options from `key`, the key the block lists the model under.
+    pub fn with_model_key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
     }
 
     /// A client for a ChatGPT account, whose `provider` is the one
@@ -252,6 +264,11 @@ impl<'a> ResponsesClient<'a> {
         self.call.completed_usage()
     }
 
+    /// The cache-miss counts of the attempts that completed in the last call, one request each.
+    pub fn completed_cache_misses(&self) -> crate::protocol::CacheMissCounts {
+        self.call.completed_cache_misses()
+    }
+
     /// The final attempt's measured prompt size, separate from the cost of earlier attempts.
     pub fn last_request_tokens(&self) -> Option<u64> {
         self.call.last_request_tokens()
@@ -260,6 +277,12 @@ impl<'a> ResponsesClient<'a> {
     /// Stop reading a streamed reply as soon as this says to.
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.call = self.call.with_cancel(cancel);
+        self
+    }
+
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
         self
     }
 
@@ -284,12 +307,12 @@ impl<'a> ResponsesClient<'a> {
 
     /// What a refusal is remembered against: the service, and the name the model goes out under.
     fn refusal_key(&self) -> String {
-        learned_key(&self.provider.completion_url(), &self.model)
+        learned_key(&self.provider.responses_url(), &self.model)
     }
 
     /// The ceiling somebody stated for this model, exported or in its block.
     fn stated_ceiling(&self) -> Option<u64> {
-        self.provider.stated_output_limit(&self.model)
+        self.provider.stated_output_limit(&self.key)
     }
 
     /// The body one request carries, before it is encoded.
@@ -309,20 +332,32 @@ impl<'a> ResponsesClient<'a> {
 
     /// The encoded body of one request.
     ///
-    /// The options a model's block carries are merged into the body and never interpreted. They come
-    /// from the settings file, which is the person's own configuration surface, so they are trusted
-    /// exactly as far as a variable they exported would be. A key the request already set wins,
-    /// because a configuration must not rewrite the conversation a turn built, and the fields in
-    /// [`protocol::OWNED`] are the request's whether or not the turn set them.
+    /// The options a model's block carries are merged into the body. The program reads only the
+    /// option keys, the `id` of each `plugins` entry and whether the body already holds a key. They
+    /// come from the settings file, which is the person's own configuration surface, so they are
+    /// trusted exactly as far as a variable they exported would be. A key the request already set
+    /// wins, because a configuration must not rewrite the conversation a turn built, and the fields
+    /// in [`protocol::OWNED`] are the request's whether or not the turn set them. The keys in
+    /// [`crate::protocol::RETRIEVAL_KEYS`] and the web-search entries of `plugins` are not merged
+    /// either, since a service that retrieves puts pages into the context that the reply's label
+    /// does not account for (`crate::protocol::retrieval_option` decides it,
+    /// [LABEL-8](../../../docs/specs/labels.md#LABEL-8)). Every other key reaches the body as
+    /// written, `parallel_tool_calls` included, which this protocol takes.
     fn encode(&self, request: &ChatRequest) -> Result<Vec<u8>, ChatError> {
         let mut body = serde_json::to_value(self.body_for(request))
             .map_err(|error| ChatError::Encode(error.to_string()))?;
         if let Some(options) = self
             .provider
-            .model(&self.model)
+            .model(&self.key)
             .and_then(|model| model.request_options(request.variant.as_deref()))
         {
-            crate::merge_options(&mut body, &options, &protocol::OWNED);
+            let merged: serde_json::Map<String, Value> = options
+                .iter()
+                .filter_map(|(key, value)| {
+                    crate::protocol::retrieval_option(key, value).map(|value| (key.clone(), value))
+                })
+                .collect();
+            crate::merge_options(&mut body, &merged, &protocol::OWNED);
         }
         serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))
     }
@@ -341,17 +376,20 @@ impl<'a> ResponsesClient<'a> {
 
     /// The request for one attempt, addressed and authenticated.
     fn build(&self, body: Vec<u8>, token: Option<&Secret>) -> Request {
-        let mut http = Request::post(self.provider.completion_url(), body)
+        // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
+        // gives the entry's protocol: this client is built only where `self.model`'s own is the
+        // Responses one, which a model's `npm` may state though the entry's does not.
+        let mut http = Request::post(self.provider.responses_url(), body)
             .with_client_certificate()
             .header("content-type", "application/json")
             .header("accept", "text/event-stream");
-        for (name, value) in self.provider.fixed_headers() {
+        for (name, value) in Provider::fixed_headers_for(self.provider.protocol_for(&self.key)) {
             http = http.header(*name, *value);
         }
         if let Some(token) = token.map(Secret::expose) {
             // Kept on the socket the request was addressed to, so a redirect to another host does
             // not carry the key along, which is the footing a bearer token has everywhere here.
-            let (name, value) = self.provider.credential_header(token);
+            let (name, value) = self.provider.credential_header_for(&self.key, token);
             http = http.socket_header(name, value);
         }
         if let Some(account) = &self.account {
@@ -540,7 +578,7 @@ impl<'a> ResponsesClient<'a> {
         loop {
             let piece = match arriving.next(&self.call.pace) {
                 Arrived::Piece(piece) => piece,
-                Arrived::Ended => break,
+                Arrived::Ended { .. } => break,
                 Arrived::StoppedPartWay(cause) => return Err(crate::stopped_part_way(cause)),
                 Arrived::Failed(error) => return Err(error.into()),
                 Arrived::Cancelled => return Err(ChatError::Cancelled),
@@ -821,5 +859,176 @@ impl Reply {
             .filter(|call| call.done)
             .map(|call| protocol::call_from(&call.id, &call.name, &call.arguments))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::Message;
+
+    type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
+
+    fn provider(models: &str) -> Outcome<Provider> {
+        let text = format!(
+            r#"{{"provider": {{"a-responses-gateway": {{
+                "npm": "@ai-sdk/openai",
+                "options": {{"baseURL": "https://responses.example.invalid/v1"}},
+                "models": {models}
+            }}}}}}"#
+        );
+        let Value::Object(root) = serde_json::from_str(&text)? else {
+            return Err("not an object".into());
+        };
+        Provider::all(&root)
+            .pop()
+            .ok_or_else(|| "no provider was read".into())
+    }
+
+    /// The body `encode` makes for a request to model `m` of `provider`, naming `variant`.
+    fn sent(provider: &Provider, variant: Option<&str>) -> Outcome<Value> {
+        let egress = Egress::new();
+        let request = ChatRequest::new("a-responses-gateway/m", vec![Message::user("hello")])
+            .with_variant(variant.map(str::to_string));
+        let bytes = ResponsesClient::new(&egress, provider, "m", None)
+            .encode(&request)
+            .map_err(|error| format!("{error:?}"))?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// BACKEND-15 and LABEL-8: a model's options and the variant a request names cannot turn on the
+    /// service's own web retrieval over the Responses route either. `web_search_options` is held
+    /// whole, and `plugins` loses its entries with the id `web` and keeps the others. A key that is
+    /// not a retrieval switch still reaches the body, `parallel_tool_calls` among them, and the
+    /// fields the request owns are still the request's.
+    ///
+    /// The regressions it rejects are a client that merges every option key it does not own, one
+    /// that withholds only `web_search_options`, one that withholds the whole `plugins` list and so
+    /// drops a plugin that retrieves nothing, one that lets the list through whole, one that
+    /// compares the id with case, one that lets a `plugins` value that is not a list through, one
+    /// that does not read the bare name, one that applies the chat-completions tool-key list and so
+    /// drops `parallel_tool_calls`, and one that stops withholding the fields in
+    /// [`protocol::OWNED`], which the options below name with values that differ from the request's,
+    /// so a body that takes one shows it.
+    #[test]
+    fn options_and_a_variant_cannot_switch_on_the_services_web_retrieval() -> Outcome<()> {
+        let provider = provider(
+            r#"{"m": {
+                "options": {
+                    "plugins": [{"id": "web"}, {"id": "file-parser", "pdf": {"engine": "native"}}],
+                    "web_search_options": {"search_context_size": "low"},
+                    "top_k": 5,
+                    "parallel_tool_calls": false,
+                    "tools": [{"type": "web_search"}],
+                    "instructions": "from options",
+                    "tool_choice": "required",
+                    "stream": false,
+                    "store": true,
+                    "previous_response_id": "resp_from_options",
+                    "model": "another-model"
+                },
+                "variants": {
+                    "v": {"web_search_options": {}, "seed": 7},
+                    "all-web": {"plugins": [{"id": "web", "max_results": 1}, {"id": "WEB"}]},
+                    "not-a-list": {"plugins": "web"},
+                    "bare": {"plugins": ["web", "file-parser"]},
+                    "none-web": {"plugins": [{"id": "file-parser"}]}
+                }
+            }}"#,
+        )?;
+        let kept = serde_json::json!([{"id": "file-parser", "pdf": {"engine": "native"}}]);
+
+        for variant in [None, Some("v")] {
+            let body = sent(&provider, variant)?;
+            assert!(
+                body.get("web_search_options").is_none(),
+                "web_search_options reached {body}"
+            );
+            assert_eq!(body.get("plugins"), Some(&kept), "plugins in {body}");
+            assert_eq!(body.get("top_k"), Some(&serde_json::json!(5)));
+            assert_eq!(
+                body.get("parallel_tool_calls"),
+                Some(&serde_json::json!(false)),
+                "a field of this protocol that is not a retrieval switch was withheld: {body}"
+            );
+            for owned in [
+                "tools",
+                "instructions",
+                "tool_choice",
+                "previous_response_id",
+            ] {
+                assert!(
+                    body.get(owned).is_none(),
+                    "an option supplied {owned}: {body}"
+                );
+            }
+            assert_eq!(body.get("stream"), Some(&serde_json::json!(true)), "{body}");
+            assert_eq!(body.get("store"), Some(&serde_json::json!(false)), "{body}");
+            assert_eq!(body.get("model"), Some(&serde_json::json!("m")), "{body}");
+        }
+        assert_eq!(
+            sent(&provider, Some("v"))?.get("seed"),
+            Some(&serde_json::json!(7))
+        );
+
+        for variant in ["all-web", "not-a-list"] {
+            let body = sent(&provider, Some(variant))?;
+            assert!(
+                body.get("plugins").is_none(),
+                "a web plugin reached the body through the variant {variant}: {body}"
+            );
+        }
+        assert_eq!(
+            sent(&provider, Some("bare"))?.get("plugins"),
+            Some(&serde_json::json!(["file-parser"]))
+        );
+        assert_eq!(
+            sent(&provider, Some("none-web"))?.get("plugins"),
+            Some(&serde_json::json!([{"id": "file-parser"}]))
+        );
+        Ok(())
+    }
+
+    /// BACKEND-76: a Responses request names the sent id and takes its options from the map key.
+    ///
+    /// Two keys share one sent id and carry different `top_k`. Looking the options up by the sent
+    /// id would give both the first entry's value. Leaving the key equal to the sent id would find
+    /// no entry, and the body would carry neither.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_responses_request_sends_the_sent_id_and_the_keys_options() {
+        let egress = Egress::new();
+        let provider = aliased(
+            r#"{
+                "coding-default": {"modelID": "gpt-4o", "options": {"top_k": 3}},
+                "review-default": {"id": "gpt-4o", "options": {"top_k": 9}}
+            }"#,
+        );
+        let request = ChatRequest::new("openai/coding-default", vec![Message::user("hello")]);
+        let body = |key: &str| {
+            let bytes = ResponsesClient::new(&egress, &provider, "gpt-4o", None)
+                .with_model_key(key)
+                .encode(&request)
+                .expect("encoded");
+            serde_json::from_slice::<Value>(&bytes).expect("json")
+        };
+        let coding = body("coding-default");
+        let review = body("review-default");
+        assert_eq!(coding["model"], "gpt-4o");
+        assert_eq!(review["model"], "gpt-4o");
+        assert_eq!(coding["top_k"], 3);
+        assert_eq!(review["top_k"], 9);
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn aliased(models: &str) -> Provider {
+        let text = format!(
+            r#"{{"provider": {{"openai": {{"npm": "@ai-sdk/openai", "options": {{"baseURL": "https://proxy.example.invalid/v1"}}, "models": {models}}}}}}}"#
+        );
+        let serde_json::Value::Object(root) = serde_json::from_str(&text).expect("json") else {
+            panic!("not an object");
+        };
+        Provider::all(&root).pop().expect("one provider")
     }
 }

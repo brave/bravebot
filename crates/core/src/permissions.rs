@@ -62,6 +62,10 @@ pub enum Subject {
     WebSearch,
     /// Calling a tool of an MCP server a person declared, named `alias:tool`.
     Mcp,
+    /// Having a processor read an event an MCP server handed over, asked one of the fixed
+    /// questions of [`crate::processor::EventQuestion`]: named `alias:question`. A rule matches the
+    /// server's alias and the question's name and nothing an event holds.
+    Event,
 }
 
 impl Subject {
@@ -74,6 +78,7 @@ impl Subject {
             Self::WebFetch => "WebFetch",
             Self::WebSearch => "WebSearch",
             Self::Mcp => "Mcp",
+            Self::Event => "Event",
         }
     }
 
@@ -86,6 +91,7 @@ impl Subject {
             "WebFetch" => Some(Self::WebFetch),
             "WebSearch" => Some(Self::WebSearch),
             "Mcp" => Some(Self::Mcp),
+            "Event" => Some(Self::Event),
             _ => None,
         }
     }
@@ -421,8 +427,14 @@ impl Rule {
         };
         let mut typed_unreadable = None;
         let pattern = match specifier {
-            // A bare family name, and `(*)`, are the same rule and cover every use of it.
-            None | Some("*") => Pattern::Everything,
+            // A bare family name, and `(*)`, are the same rule and cover every use of it. Not for
+            // an `Event` rule that grants: it has to name the server and the question (PERM-1).
+            None | Some("*") if subject != Subject::Event || ruling != Ruling::Allow => {
+                Pattern::Everything
+            }
+            None | Some("*") => {
+                return Err(Rejected::new(text, Unreadable::NotAnEventRule));
+            }
             Some("") => {
                 return Err(Rejected::new(text, Unreadable::EmptyBrackets));
             }
@@ -462,6 +474,8 @@ impl Rule {
             }
             Some(specifier) if subject == Subject::Mcp => tool_pattern(specifier)
                 .ok_or_else(|| Rejected::new(text, Unreadable::NotAToolRule))?,
+            Some(specifier) if subject == Subject::Event => event_pattern(specifier, ruling)
+                .ok_or_else(|| Rejected::new(text, Unreadable::NotAnEventRule))?,
             // Nothing in a search call is routing a rule could name: the host is fixed in source
             // and the query is the planner's own words. A rule that matched them would be the
             // driver deciding from content, so only the bare family is a rule.
@@ -839,6 +853,10 @@ pub enum Unreadable {
     NotAHost,
     /// An `Mcp` rule whose specifier is not `alias` or `alias:tool`.
     NotAToolRule,
+    /// An `Event` rule whose specifier is not `alias:question` with a question of the closed set,
+    /// or an `Event` rule that grants and names no question, as the bare family, `alias` or
+    /// `alias:*`. Only a rule that restricts may cover every question of a server.
+    NotAnEventRule,
     /// A `WebSearch` rule with a specifier, as `WebSearch(domain:example.com)` or
     /// `WebSearch(weather)`. A search has no host a person chooses and its query is content, so
     /// there is nothing a specifier could match.
@@ -910,12 +928,28 @@ pub struct Permissions {
     case_unknown: bool,
     /// The source of the per-directory case answer, kept from the anchors. Not read yet.
     case: CaseSource,
+    /// Values the person registered as private, which a `run` line or a fetch URL may not carry
+    /// without a question to the person (CRED-27). Empty unless a settings file the person wrote
+    /// registered some.
+    private_values: crate::private_values::PrivateValues,
 }
 
 impl Permissions {
     /// No rules.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// These permissions holding `values` as the register of private values (CRED-27).
+    #[must_use]
+    pub fn with_private_values(mut self, values: crate::private_values::PrivateValues) -> Self {
+        self.private_values = values;
+        self
+    }
+
+    /// The register of private values.
+    pub fn private_values(&self) -> &crate::private_values::PrivateValues {
+        &self.private_values
     }
 
     /// Read three lists of rule text, keeping what parsed and reporting what did not.
@@ -956,6 +990,7 @@ impl Permissions {
             folds_case: anchors.folds_case,
             case_unknown: anchors.case_unknown,
             case: anchors.case.clone(),
+            private_values: crate::private_values::PrivateValues::default(),
         };
         (permissions, rejected)
     }
@@ -1320,6 +1355,21 @@ impl Permissions {
         self.deciding(|rule, _| rule.subject == Subject::Mcp && rule.covers_tool(alias, tool))
     }
 
+    /// What the rules say about having a processor read an event held for the server declared as
+    /// `alias`, asked the question named `question`.
+    ///
+    /// The two names and nothing an event holds: a server's alias is what a person typed, and the
+    /// question's name is one of a closed set the driver wrote. A rule naming another server, or
+    /// another question, decides nothing here (PERM-1).
+    pub fn for_event(&self, alias: &str, question: &str) -> Decision {
+        decision_of(self.rule_for_event(alias, question))
+    }
+
+    /// The rule that decides [`Permissions::for_event`].
+    pub fn rule_for_event(&self, alias: &str, question: &str) -> Option<(Ruling, &Rule)> {
+        self.deciding(|rule, _| rule.subject == Subject::Event && rule.covers_tool(alias, question))
+    }
+
     /// What the rules say about running a whole pipeline.
     ///
     /// Each stage is judged on its own and the strictest answer wins, which is the same rule
@@ -1375,6 +1425,100 @@ fn ruling_of(denied: bool, asked: bool, allowed: bool) -> Option<Ruling> {
         return Some(Ruling::Allow);
     }
     None
+}
+
+/// Whether `pattern` covers `path`: it names the path, or it restricts and names one of the path's
+/// prefixes, starting from the empty prefix, which is the root the path is held under, so
+/// `Read(./)` in `deny` covers every path under the workspace (PERM-3). A pattern that grants
+/// covers the place it names and no more.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (spec_names_prefix(*pattern, path@, path@.len() as int, restricting, *case) || (
+        restricting && exists|end: int|
+            0 <= end < path@.len() && #[trigger] spec_names_prefix(
+                *pattern,
+                path@,
+                end,
+                restricting,
+                *case,
+            ))),
+))]
+fn names_it_or_above(
+    pattern: &PathPattern,
+    path: &[&str],
+    restricting: bool,
+    case: &SegmentCase,
+) -> bool {
+    if names_prefix(pattern, path, path.len(), restricting, case) {
+        return true;
+    }
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    let grants = !restricting;
+    if grants {
+        return false;
+    }
+    let mut end = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            end <= path.len(),
+            restricting,
+            forall|at: int|
+                0 <= at < end ==> !#[trigger] spec_names_prefix(
+                    *pattern,
+                    path@,
+                    at,
+                    restricting,
+                    *case,
+                ),
+        decreases path.len() - end,
+    ))]
+    while end < path.len() {
+        if names_prefix(pattern, path, end, restricting, case) {
+            return true;
+        }
+        end += 1;
+    }
+    false
+}
+
+// A path pattern and how its segments are compared, which Verus reads as opaque, and whether the
+// pattern names a path's first `end` segments. `PathPattern::names` matches wildcards and case,
+// which Verus does not read, so that is uninterpreted and `names_prefix` is assumed to answer it.
+#[cfg(verus_keep_ghost)]
+verus! {
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExPathPattern(PathPattern);
+
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExSegmentCase<'a>(SegmentCase<'a>);
+
+uninterp spec fn spec_names_prefix(
+    pattern: PathPattern,
+    path: Seq<&str>,
+    end: int,
+    restricting: bool,
+    case: SegmentCase,
+) -> bool;
+}
+
+/// Whether `pattern` names the first `end` segments of `path`, which it slices to them.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        end <= path.len(),
+    ensures
+        r == spec_names_prefix(*pattern, path@, end as int, restricting, *case),
+))]
+fn names_prefix(
+    pattern: &PathPattern,
+    path: &[&str],
+    end: usize,
+    restricting: bool,
+    case: &SegmentCase,
+) -> bool {
+    pattern.names(&path[..end], restricting, case)
 }
 
 /// What the rules say about a pipeline, from what they say about each stage.
@@ -1488,6 +1632,19 @@ fn tool_pattern(specifier: &str) -> Option<Pattern> {
         Some((server, "*")) => alias(server).then(|| Pattern::Server(server.to_string())),
         Some((server, tool)) => (alias(server) && word(tool))
             .then(|| Pattern::Tool(server.to_string(), tool.to_string())),
+    }
+}
+
+/// Read an `Event` specifier: `alias:question`, with `question` one of the closed set of
+/// [`crate::processor::EventQuestion`], and for a rule that restricts also `alias` and `alias:*`,
+/// which cover every question of the server. A rule that grants has to name the question, so no
+/// allow rule reads an event of a server for any question the driver may add later.
+fn event_pattern(specifier: &str, ruling: Ruling) -> Option<Pattern> {
+    match tool_pattern(specifier)? {
+        Pattern::Tool(server, question) => crate::processor::EventQuestion::parse(&question)
+            .map(|_| Pattern::Tool(server, question)),
+        Pattern::Server(server) => (ruling != Ruling::Allow).then_some(Pattern::Server(server)),
+        _ => None,
     }
 }
 
@@ -1732,9 +1889,7 @@ impl PathPattern {
     /// held under. A pattern with no segments names that root, so `Read(./)` and `Read(//)` cover
     /// every path under it and not the root alone.
     fn matches(&self, path: &[&str], restricting: bool, case: &SegmentCase) -> bool {
-        self.names(path, restricting, case)
-            || (restricting
-                && (0..path.len()).any(|end| self.names(&path[..end], restricting, case)))
+        names_it_or_above(self, path, restricting, case)
     }
 
     /// The patterns, spelled relative to the workspace, that cover the part of the workspace this
@@ -1942,15 +2097,54 @@ fn is_under(
                 .take(from.len())
                 .all(|(at, segment)| case.covers(segment, &names, at, false));
     }
-    if !restricting {
-        return segments.starts_with(from);
+    starts_under(segments, from, restricting, folds_case)
+}
+
+/// [`is_under`] where no source is asked: whether `segments` start with `from`, a segment that
+/// restricts compared in its canonical form as well as its bytes, and one that grants in its bytes
+/// alone.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::starts_under(segments@, from@, restricting, folds_case),
+))]
+fn starts_under(segments: &[String], from: &[String], restricting: bool, folds_case: bool) -> bool {
+    if segments.len() < from.len() {
+        return false;
     }
-    segments.len() >= from.len()
-        && segments.iter().zip(from).all(|(segment, name)| {
-            segment == name
-                || crate::trust::canonical_form(segment, folds_case)
-                    == crate::trust::canonical_form(name, folds_case)
-        })
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= from.len(),
+            from.len() <= segments.len(),
+            forall|before: int| 0 <= before < at ==> crate::spec::same_segment(
+                #[trigger] segments@[before]@,
+                from@[before]@,
+                restricting,
+                folds_case,
+            ),
+        decreases from.len() - at,
+    ))]
+    while at < from.len() {
+        let same = crate::compare::same_text(segments[at].as_str(), from[at].as_str());
+        // A line of its own, so the mutations in verify/mutations.txt can rewrite it. Asked only
+        // where the bytes differ, since the canonical form allocates and folds both spellings.
+        let equivalent = !same && restricting && same_form(&segments[at], &from[at], folds_case);
+        if !same && !equivalent {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Whether two segments share the canonical form [`crate::trust::canonical_form`] gives them.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::same_form(a@, b@, folds_case),
+))]
+fn same_form(a: &str, b: &str, folds_case: bool) -> bool {
+    crate::trust::canonical_form(a, folds_case) == crate::trust::canonical_form(b, folds_case)
 }
 
 /// How one segment of a pattern is compared with one segment of a path.
@@ -2509,6 +2703,109 @@ pub fn is_wrapper(name: &str, question: WrapperQuestion) -> bool {
     })
 }
 
+/// Where the program `env` runs starts in the words after `env`.
+///
+/// `env` runs any word with an `=` as an assignment, whatever the name. Before `--`, a word
+/// starting with `-` is an option. `-i`, `--ignore-environment`, `--unset=NAME` and `-u NAME` are
+/// read and any other leaves `env` whole, so the answer is `None` and a rule is matched against
+/// `env` itself. After an assignment, an option is still read the same way. That reads more than
+/// `env` does and stays in the safe direction. After an assignment, a word starting with `-` that
+/// has an `=` is an assignment. After `--`, no word is an option. A word with an `=` is an
+/// assignment and one without is the program, even when it starts with `-` (PERM-20).
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> crate::spec::env_reading(words@, 0, true, false) is Some,
+        r matches Some(program) ==> crate::spec::env_reading(words@, 0, true, false) == Some(
+            program as int,
+        ),
+))]
+fn env_program(words: &[&str]) -> Option<usize> {
+    let mut options = true;
+    let mut assigned = false;
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= words.len(),
+            crate::spec::env_reading(words@, at as int, options, assigned)
+                == crate::spec::env_reading(words@, 0, true, false),
+        decreases words.len() - at,
+    ))]
+    while at < words.len() {
+        let word = words[at];
+        if options && env_ends_options(word) {
+            // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+            let after_the_options = false;
+            options = after_the_options;
+            at += 1;
+        } else if options && env_flag(word) {
+            at += 1;
+        } else if options && env_takes_a_value(word) {
+            if words.len() - at < 2 {
+                return None;
+            }
+            at += 2;
+        } else if options && env_option(word) && !(assigned && env_assigns(word)) {
+            return None;
+        } else if env_assigns(word) {
+            assigned = true;
+            at += 1;
+        } else {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// Whether `word` is `--`, which ends `env`'s options.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::env_word_ends_options(word@),
+))]
+fn env_ends_options(word: &str) -> bool {
+    word == "--"
+}
+
+/// Whether `word` is an option of `env`'s that takes nothing after it.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::env_word_is_a_flag(word@),
+))]
+fn env_flag(word: &str) -> bool {
+    matches!(word, "-i" | "--ignore-environment") || word.starts_with("--unset=")
+}
+
+/// Whether `word` is an option of `env`'s that takes the next word as its value.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::env_word_takes_a_value(word@),
+))]
+fn env_takes_a_value(word: &str) -> bool {
+    matches!(word, "-u" | "--unset")
+}
+
+/// Whether `word` starts with `-`, which before `--` makes it an option.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::env_word_is_an_option(word@),
+))]
+fn env_option(word: &str) -> bool {
+    word.starts_with('-')
+}
+
+/// Whether `word` holds an `=`, which `env` runs as an assignment.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::env_word_assigns(word@),
+))]
+fn env_assigns(word: &str) -> bool {
+    word.contains('=')
+}
+
 /// How the table reads the options of the program called `name`, if it does.
 fn wrapper(name: &str) -> Option<&'static Wrapper> {
     WRAPPERS
@@ -2532,39 +2829,8 @@ fn without_wrapper<'a>(argv: &[&'a str]) -> Option<Vec<&'a str>> {
                 positional,
             } => (flags, valued, long_valued, numeric, positional),
             Wrapper::Environment => {
-                // `env` runs any word with an `=` as an assignment, whatever the name.
-                // Before `--`, a word starting with `-` is an option. `-i` and `-u NAME` are read
-                // and any other leaves `env` whole.
-                // After an assignment, an option is still read the same way. That reads more than
-                // `env` does and stays in the safe direction.
-                // After an assignment, a word starting with `-` that has an `=` is an assignment.
-                // After `--`, no word is an option. A word with an `=` is an assignment and one
-                // without is the program, even when it starts with `-`.
-                let mut options = true;
-                let mut assigned = false;
-                while let Some((word, tail)) = rest.split_first() {
-                    match *word {
-                        "--" if options => {
-                            options = false;
-                            rest = tail;
-                        }
-                        "-i" | "--ignore-environment" if options => rest = tail,
-                        "-u" | "--unset" if options => rest = tail.get(1..)?,
-                        _ if options && word.starts_with("--unset=") => rest = tail,
-                        _ if options
-                            && word.starts_with('-')
-                            && !(assigned && word.contains('=')) =>
-                        {
-                            return None;
-                        }
-                        _ if word.contains('=') => {
-                            assigned = true;
-                            rest = tail;
-                        }
-                        _ => break,
-                    }
-                }
-                return (!rest.is_empty()).then(|| rest.to_vec());
+                let program = env_program(rest)?;
+                return Some(rest[program..].to_vec());
             }
         };
     let mut options = true;
@@ -5927,6 +6193,126 @@ mod tests {
                 "{alias}:{tool} was matched"
             );
         }
+    }
+
+    /// A rule names a server and a question and matches both whole: another server, another
+    /// question and a server whose name starts the same decide nothing. Deny wins over ask and
+    /// allow for the same pair, whichever order the lists are read in (PERM-2).
+    ///
+    /// The wrong implementations it rejects: matching the server alone, so an allow for one question
+    /// reads an event for every question; matching by prefix, so `weather` covers `weather2`; and
+    /// letting an allow rule beat a deny.
+    #[test]
+    fn an_event_rule_covers_the_server_and_the_question_it_names_and_deny_comes_first() {
+        let permissions = rules(
+            &["Event(news)"],
+            &["Event(weather:urgency)"],
+            &["Event(weather:actionable)", "Event(news:kind)"],
+        );
+        assert_eq!(
+            permissions.for_event("weather", "actionable"),
+            Decision::Ruled(Ruling::Allow)
+        );
+        assert_eq!(
+            permissions.for_event("weather", "urgency"),
+            Decision::Ruled(Ruling::Ask)
+        );
+        assert_eq!(
+            permissions.for_event("news", "kind"),
+            Decision::Ruled(Ruling::Deny),
+            "an allow rule beat a deny rule for the same pair"
+        );
+        for (alias, question) in [
+            ("weather", "kind"),
+            ("weather2", "actionable"),
+            ("weathe", "actionable"),
+            ("other", "actionable"),
+            ("", ""),
+        ] {
+            assert_eq!(
+                permissions.for_event(alias, question),
+                Decision::Unmatched,
+                "{alias}:{question} was matched"
+            );
+        }
+    }
+
+    /// An allow rule has to name the question: the bare family, the server alone and `alias:*` are
+    /// unreadable as grants, so no rule reads an event for a question it does not name, and one the
+    /// driver adds later is covered by no grant already written. The same texts are readable as
+    /// `deny` and `ask` rules, which cover every question of the server. A word that is not one of
+    /// the closed set is unreadable in every list.
+    ///
+    /// The wrong implementation it rejects: reading an allow rule for the server alone as a grant
+    /// for every question.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn only_a_rule_that_restricts_may_cover_every_question_of_a_server() {
+        for text in ["Event", "Event(*)", "Event(weather)", "Event(weather:*)"] {
+            let allow = Rule::parse_in(text, &anchors(), Ruling::Allow)
+                .expect_err("an allow rule read for every question");
+            assert_eq!(allow.reason, Unreadable::NotAnEventRule, "{text}");
+            for list in [Ruling::Deny, Ruling::Ask] {
+                assert!(
+                    Rule::parse_in(text, &anchors(), list).is_ok(),
+                    "{text} in {list} was not read"
+                );
+            }
+        }
+        for text in [
+            "Event(weather:summarise)",
+            "Event(weather:Actionable)",
+            "Event(:actionable)",
+            "Event(weather:actionable:kind)",
+            "Event(weather:act*)",
+            "Event(wéather:kind)",
+        ] {
+            for list in [Ruling::Deny, Ruling::Ask, Ruling::Allow] {
+                let rejected = Rule::parse_in(text, &anchors(), list)
+                    .expect_err("a word outside the closed set was read");
+                assert_eq!(rejected.reason, Unreadable::NotAnEventRule, "{text} {list}");
+            }
+        }
+    }
+
+    /// The two families are separate: a rule about a server's tool never answers whether an event
+    /// is read, and a rule about reading an event never answers a call to a tool. The reply to an
+    /// event is an ordinary call, put as any call is (SERVERS-7), so an `Event` allow rule grants
+    /// no call and an `Mcp` allow rule grants no read.
+    ///
+    /// The wrong implementation it rejects: one shared pattern list for `Mcp` and `Event`, where an
+    /// allow rule for `weather:*` reads every event of the server, or an allow rule for
+    /// `weather:actionable` calls a tool of that name.
+    #[test]
+    fn an_event_rule_answers_no_call_and_an_mcp_rule_answers_no_read() {
+        let permissions = rules(
+            &[],
+            &[],
+            &[
+                "Event(weather:actionable)",
+                "Mcp(weather:*)",
+                "Mcp(news:kind)",
+            ],
+        );
+        assert_eq!(
+            permissions.for_event("weather", "actionable"),
+            Decision::Ruled(Ruling::Allow)
+        );
+        assert_eq!(
+            permissions.for_event("weather", "kind"),
+            Decision::Unmatched
+        );
+        assert_eq!(permissions.for_event("news", "kind"), Decision::Unmatched);
+        assert_eq!(
+            permissions.for_mcp("weather", "reply"),
+            Decision::Ruled(Ruling::Allow)
+        );
+        let only_the_event = rules(&[], &[], &["Event(weather:actionable)"]);
+        assert_eq!(
+            only_the_event.for_mcp("weather", "actionable"),
+            Decision::Unmatched,
+            "an Event rule granted a call"
+        );
     }
 
     /// A plan's call is decided by the rules about a server's tool, and a plan's other steps by none

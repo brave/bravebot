@@ -76,8 +76,8 @@ test('the labels name the pick, or the default options', async () => {
 
 test('the control reads and picks through session.variant for the composer model', () => {
   const source = readFileSync(COMPONENT, 'utf8')
-  assert.match(source, /call<SessionVariant>\('session\.variant', \{ session, model \}\)/, 'read with no variant named')
-  assert.match(source, /call<SessionVariant>\('session\.variant', \{ session, model, variant \}\)/, 'pick a name, or null for Off')
+  assert.match(source, /callSession\('session\.variant', \{ session, model \}\)/, 'read with no variant named')
+  assert.match(source, /callSession\('session\.variant', \{ session, model, variant \}\)/, 'pick a name, or null for Off')
   assert.match(source, /\}, \[session, model, running\]\)/, 'read again when the session, the model or the running flag changes')
   const composer = readFileSync('src/renderer/components/Composer.tsx', 'utf8')
   assert.match(composer, /<VariantPicker [^>]*session=\{session\} model=\{model\} running=\{running\}/)

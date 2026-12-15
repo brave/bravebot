@@ -47,6 +47,10 @@ pub struct Laid {
     /// line was wider than the transcript and wrapped, each with whether the wrap broke the line
     /// at a blank. A copy joins them without a line break, and with a space where it did.
     pub continued: Vec<(u16, bool)>,
+    /// The first transcript row of each logical line, ending with the total row count.
+    /// Used to resolve a `Unit::Line` selection's paragraph bounds even after the clicked row
+    /// has scrolled out of the viewport.
+    pub line_starts: Vec<usize>,
     /// The item the list offered under the box started at, where the room under the box held fewer
     /// rows than the list had (CMD-6).
     pub offered_first: usize,
@@ -86,6 +90,12 @@ pub struct Laid {
 }
 
 impl Laid {
+    /// The first and last transcript rows of the logical line containing `row`, when `line_starts`
+    /// was recorded for the transcript.
+    pub fn paragraph_bounds(&self, row: u16) -> Option<(u16, u16)> {
+        crate::select::paragraph_among(&self.line_starts, row)
+    }
+
     /// How many of the transcript's first rows hold text, which is all of them but the blank ones that
     /// close it.
     pub fn text_rows(&self) -> u16 {
@@ -182,6 +192,9 @@ pub enum Footer {
     CancelShell,
     /// The key that pastes the picture the clipboard holds.
     Paste,
+    /// The row above the box that says a session whose turn has ended is still active: a click
+    /// runs `/status`, which lists what is going on.
+    Standing,
 }
 
 /// Which panel a [`Popup`] is.
@@ -335,7 +348,13 @@ impl Session {
 
     /// Whether a model picker is open and its rows have yet to arrive.
     pub fn picking_is_loading(&self) -> bool {
-        matches!(&self.picking, Some(crate::picking::Picking::Model(picker)) if picker.is_loading())
+        matches!(
+            &self.picking,
+            Some(
+                crate::picking::Picking::Model(picker)
+                    | crate::picking::Picking::ImageModel(picker)
+            ) if picker.is_loading()
+        )
     }
 
     /// Take the rows of an open model picker if they have arrived, without waiting for them.
@@ -345,7 +364,10 @@ impl Session {
     /// the transcript as the rows arrive. A listing that failed closes the picker and says why, so
     /// the model stays as it was. Returns whether the screen changed.
     pub fn settle_picking(&mut self) -> bool {
-        let Some(crate::picking::Picking::Model(picker)) = &mut self.picking else {
+        let Some(
+            crate::picking::Picking::Model(picker) | crate::picking::Picking::ImageModel(picker),
+        ) = &mut self.picking
+        else {
             return false;
         };
         match picker.settle() {
@@ -946,6 +968,38 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// Transcript index of the delegate linked from task `item` of the current plan, if the task
+    /// names a delegate number and a matching delegate exists in the turn that wrote the plan
+    /// (MOUSE-31).
+    pub fn delegate_entry_for_task(&self, item: usize) -> Option<usize> {
+        let number = self.plan().get(item)?.delegate?;
+        let id = bravebot_agent::report::DelegateId::nth(number);
+        // The turn that wrote the plan begins at the prompt it recorded when it began, which is not
+        // the latest `Speaker::User` entry: an interjection the turn takes is one too.
+        let end = self.plan_entry().map_or(self.transcript.len(), |at| at + 1);
+        let start = self
+            .turn_places
+            .values()
+            .copied()
+            .filter(|&place| place < end)
+            .max()
+            .unwrap_or(0);
+        let offset = self.transcript[start..end]
+            .iter()
+            .rposition(|entry| entry.delegate.as_ref().is_some_and(|held| held.id == id))?;
+        Some(start + offset)
+    }
+
+    /// Open the view of the delegate linked from task `item` of the current plan, when the task
+    /// names one and a matching delegate exists in this session (MOUSE-31). Returns whether a
+    /// delegate view was opened.
+    pub fn open_delegate_for_task(&mut self, item: usize) -> bool {
+        let Some(index) = self.delegate_entry_for_task(item) else {
+            return false;
+        };
+        self.watch_delegate(index)
     }
 
     /// Return the view to the tail, where it follows what arrives again. The key `ctrl-end` asks for

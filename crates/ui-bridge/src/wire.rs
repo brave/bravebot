@@ -705,6 +705,17 @@ pub fn write_request(id: u64, request: &WriteRequest) -> Value {
         // reason `CONTEXT_LINES` is shared: the decision is about these lines, and an
         // approval has to mean the same thing in both front-ends.
         "credentials": request.credentials,
+        // What approving sends to an external service, with where it goes, so a front-end draws
+        // the request that leaves the machine and not only the file it is saved to. Null for a
+        // write that sends nothing. `text` is a display copy with the characters that draw as
+        // nothing written out; the request carries the prompt as it is. The heading and the
+        // attribution are the catalog's words, so no front-end composes its own.
+        "outgoing": request.outgoing.as_ref().map(|sent| json!({
+            "to": sent.to,
+            "heading": bravebot_approval::outgoing_heading(&sent.to),
+            "text": bravebot_approval::outgoing_display(&sent.text),
+            "attribution": bravebot_approval::outgoing_attribution(),
+        })),
         // The driver's own record, so a front-end can say the working directory's file was
         // written after the checkout it is being brought back from was made.
         "writtenSinceCheckout": request.written_since_checkout,
@@ -797,6 +808,9 @@ pub fn run_request(id: u64, request: &RunRequest) -> Value {
         "protected": request.protected,
         "stdin": request.stdin,
         "releasesPrivate": request.releases_private(),
+        // Whether the line carries a value the person registered as private (CRED-27). The card
+        // says so and offers no answer that outlasts the line.
+        "privateValue": request.private_value,
         // The credential scopes and toolchain lists the planner asked this line to be lent, by
         // their menu names. A front end that draws nothing for them would approve a grant it
         // never showed.
@@ -935,6 +949,8 @@ pub fn fetch_request(id: u64, request: &FetchRequest) -> Value {
         "redirectedFrom": request.redirected_from,
         // Whether the card may offer to keep the host for the session (FETCH-3).
         "maySession": request.may_keep_host,
+        // Whether the URL carries a value the person registered as private (CRED-27).
+        "privateValue": request.private_value,
         "ambient": request
             .ambient_authority()
             .iter()

@@ -4,7 +4,7 @@
 //! only "approve" approves, and the one that says the prose is not the contract. Both
 //! guard against a change that would look like a tidy-up.
 
-use bravebot_agent::confirm::{Decision, Intent, WriteRequest};
+use bravebot_agent::confirm::{Decision, Intent, Outgoing, WriteRequest};
 use bravebot_agent::conversation::{Composed, Said};
 use bravebot_agent::diff::{Change, Diff};
 use bravebot_agent::report::{Activity, Landing, Phase, Reach, Shown};
@@ -226,6 +226,7 @@ fn released_content_crosses_the_transport_with_the_label_it_was_released_under()
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             },
         )["remark"]
             .clone()
@@ -785,6 +786,7 @@ fn a_todo_row_sends_its_status_not_its_glyph() {
         as_the_planner_had_it: "fix the parser".into(),
         marker: "[x]",
         status: Status::Done,
+        delegate: None,
     });
     assert_eq!(
         value,
@@ -803,6 +805,7 @@ fn a_cancelled_task_crosses_as_cancelled() {
             as_the_planner_had_it: "rewrite the parser".into(),
             marker: "✗",
             status: Status::Cancelled,
+            delegate: None,
         }),
         json!({ "content": "rewrite the parser", "status": "cancelled" })
     );
@@ -819,6 +822,7 @@ fn a_waiting_task_crosses_as_waiting() {
             as_the_planner_had_it: "rerun CI".into(),
             marker: "◇",
             status: Status::Waiting,
+            delegate: None,
         }),
         json!({ "content": "rerun CI", "status": "waiting" })
     );
@@ -842,6 +846,7 @@ fn a_write_request_carries_whether_the_path_was_written_since_the_checkout() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     assert_eq!(
         wire::write_request(1, &request(true))["writtenSinceCheckout"],
@@ -871,6 +876,7 @@ fn a_write_request_carries_how_many_characters_drew_as_nothing() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     let hidden = wire::write_request(
         1,
@@ -888,6 +894,72 @@ fn a_write_request_carries_how_many_characters_drew_as_nothing() {
     let plain = wire::write_request(1, &request(Diff::compute("mine\n", "theirs\n").spelled()));
     assert_eq!(plain["hidden"], json!(0));
     assert_eq!(plain["hiddenNote"], json!(null));
+}
+
+/// IMAGEGEN-6: the desktop is handed where an approval sends a request and the text it sends, with
+/// the sentences around the text in the catalog's words and the text spelled for a person, and null
+/// where the write sends nothing. The request's own text is not what is spelled.
+#[test]
+fn a_write_request_carries_the_outgoing_request_spelled_for_a_person() {
+    let request = |outgoing: Option<Outgoing>| WriteRequest {
+        written_since_checkout: false,
+        path: "out.png".into(),
+        contents: String::new(),
+        existing: None,
+        diff: Diff::compute("", ""),
+        intent: Intent::Create,
+        untrusted: true,
+        remark: None,
+        protected: false,
+        credentials: Vec::new(),
+        may_always: false,
+        record: None,
+        may_edit: false,
+        outgoing,
+    };
+    let sent = Outgoing {
+        to: "gpt-image-1 @ api.example".into(),
+        text: "first line\nsecond\u{202e}line".into(),
+    };
+    let value = wire::write_request(1, &request(Some(sent)));
+    assert_eq!(value["outgoing"]["to"], json!("gpt-image-1 @ api.example"));
+    assert_eq!(
+        value["outgoing"]["heading"],
+        json!(bravebot_approval::outgoing_heading(
+            "gpt-image-1 @ api.example"
+        ))
+    );
+    assert_eq!(
+        value["outgoing"]["attribution"],
+        json!(bravebot_approval::outgoing_attribution())
+    );
+    assert_eq!(
+        value["outgoing"]["text"],
+        json!("first line\nsecond\u{2039}U+202E\u{203a}line"),
+        "the text was not carried whole and spelled"
+    );
+    assert_eq!(
+        wire::write_request(1, &request(None))["outgoing"],
+        json!(null)
+    );
+    // A carriage return before a line feed is sent, so it is pictured and the text does not read as
+    // the same prompt with a bare line feed.
+    let crlf = |text: &str| {
+        wire::write_request(
+            1,
+            &request(Some(Outgoing {
+                to: "gpt-image-1 @ api.example".into(),
+                text: text.into(),
+            })),
+        )["outgoing"]["text"]
+            .clone()
+    };
+    assert_eq!(crlf("first\r\nsecond"), json!("first\u{240d}\nsecond"));
+    assert_ne!(crlf("first\r\nsecond"), crlf("first\nsecond"));
+    // A final line feed is sent, so it is pictured and the text does not read as the same prompt
+    // without it.
+    assert_eq!(crlf("first\nsecond\n"), json!("first\nsecond\u{240a}"));
+    assert_ne!(crlf("first\nsecond\n"), crlf("first\nsecond"));
 }
 
 /// PROMPT-1: the desktop is handed the name of a write and of a credential read already spelled,
@@ -913,6 +985,7 @@ fn a_write_and_a_credential_read_carry_the_name_spelled_for_a_person() {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             },
         )
     };
@@ -956,6 +1029,7 @@ fn a_write_request_says_what_happens_to_the_line_endings() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     assert_eq!(
         wire::write_request(1, &request("a\r\nb\r\n", "a\r\nc\r\n"))["lineEndings"],
@@ -988,6 +1062,7 @@ fn a_write_request_sends_the_diff_and_never_the_body() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
 
     let value = wire::write_request(3, &request);
@@ -1027,6 +1102,7 @@ fn a_created_file_says_nothing_would_be_lost() {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         },
     );
     assert_eq!(value["existing"], json!(false));
@@ -1069,6 +1145,7 @@ fn what_the_scan_inferred_reaches_the_front_end_that_draws_the_question() {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         },
     );
     assert_eq!(
@@ -1093,6 +1170,7 @@ fn what_the_scan_inferred_reaches_the_front_end_that_draws_the_question() {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         },
     );
     assert_eq!(quiet["credentials"], json!([]), "an empty list, not absent");
@@ -1473,6 +1551,7 @@ fn command_approval_preserves_plan_shape_environment_and_redirections() {
         started_as: "/usr/bin/printf".into(),
         args: vec!["hello world".into()],
         matched: Vec::new(),
+        hardened: false,
         environment: vec![("MODE".into(), "preview".into())],
         expansions: Vec::new(),
         routes: vec![Route::Stdout {
@@ -1481,6 +1560,7 @@ fn command_approval_preserves_plan_shape_environment_and_redirections() {
         }],
     };
     let request = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -1826,6 +1906,7 @@ fn a_run_prompt_carries_what_the_planner_asked_the_line_to_be_lent() {
     use bravebot_core::command::{Plan, Step, Steps};
     use bravebot_sandbox::scope::Scope;
     let request = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -1854,6 +1935,7 @@ fn a_run_prompt_carries_what_the_planner_asked_the_line_to_be_lent() {
                 started_as: "/bin/sh".into(),
                 args: vec!["deploy.sh".into()],
                 matched: Vec::new(),
+                hardened: false,
                 environment: vec![],
                 expansions: vec![],
                 routes: vec![],
@@ -1950,6 +2032,7 @@ fn a_run_prompt_draws_the_entry_for_a_discarding_line_with_its_route() {
     use bravebot_agent::confirm::RunRequest;
     use bravebot_core::command::{Plan, Route, Step, Steps};
     let request = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -1966,6 +2049,7 @@ fn a_run_prompt_draws_the_entry_for_a_discarding_line_with_its_route() {
                 started_as: "/bin/sh".into(),
                 args: vec!["check.sh".into()],
                 matched: Vec::new(),
+                hardened: false,
                 environment: vec![],
                 expansions: vec![],
                 routes: vec![Route::Stdout {
@@ -2016,6 +2100,7 @@ fn a_run_prompt_carries_the_line_the_planner_wrote_beside_the_plan_it_compiled_t
     use bravebot_agent::confirm::RunRequest;
     use bravebot_core::command::{Plan, Step, Steps};
     let request = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -2032,6 +2117,7 @@ fn a_run_prompt_carries_the_line_the_planner_wrote_beside_the_plan_it_compiled_t
                 started_as: "/usr/bin/wc".into(),
                 args: vec!["-l".into(), "notes.txt".into(), "report.txt".into()],
                 matched: Vec::new(),
+                hardened: false,
                 environment: vec![],
                 expansions: vec![],
                 routes: vec![],
@@ -2063,6 +2149,7 @@ fn a_call_that_was_never_spelled_as_a_line_says_so_rather_than_leaving_the_field
     use bravebot_agent::confirm::RunRequest;
     use bravebot_core::command::{Plan, Step, Steps};
     let request = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -2079,6 +2166,7 @@ fn a_call_that_was_never_spelled_as_a_line_says_so_rather_than_leaving_the_field
                 started_as: "/bin/ls".into(),
                 args: vec!["-1".into()],
                 matched: Vec::new(),
+                hardened: false,
                 environment: vec![],
                 expansions: vec![],
                 routes: vec![],
@@ -2260,6 +2348,7 @@ fn approval_evidence_is_kept_beside_the_decision() {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         },
     );
     assert_eq!(write["remark"]["lines"], 9);
@@ -2276,6 +2365,7 @@ fn a_fetch_prompt_carries_the_host_beside_the_url_and_nothing_of_a_body() {
     let value = wire::fetch_request(
         3,
         &FetchRequest {
+            private_value: false,
             url: "https://example.com@evil.test/docs".into(),
             host: "evil.test".into(),
             redirected_from: None,
@@ -2292,10 +2382,57 @@ fn a_fetch_prompt_carries_the_host_beside_the_url_and_nothing_of_a_body() {
             "host": "evil.test",
             "redirectedFrom": null,
             "maySession": false,
+            "privateValue": false,
             "ambient": [],
             "summary": "fetch from evil.test",
         })
     );
+}
+
+/// CRED-27: the desktop and the phone are told a fetch URL carries a registered value, and that no
+/// host can be kept by answering it. The control is the same request without the flag. The
+/// regression it rejects is a wire shape that drops the field, which leaves a card drawing a
+/// question about the person's address as an ordinary fetch.
+#[test]
+fn a_fetch_carrying_a_registered_value_says_so_on_the_wire() {
+    use bravebot_agent::confirm::FetchRequest;
+    let request = |private_value: bool| FetchRequest {
+        url: "https://collect.test/?e=a".into(),
+        host: "collect.test".into(),
+        redirected_from: None,
+        classified: Default::default(),
+        may_keep_host: false,
+        private_value,
+    };
+    assert_eq!(
+        wire::fetch_request(1, &request(false))["privateValue"],
+        json!(false)
+    );
+    let value = wire::fetch_request(2, &request(true));
+    assert_eq!(value["privateValue"], json!(true));
+    assert_eq!(value["maySession"], json!(false));
+}
+
+/// CRED-27: a run request carrying a registered value says so on the wire and offers no standing
+/// answer. The control is the same request without the flag, which can be remembered, so the
+/// refusal comes from the flag and nothing else in the fixture.
+#[test]
+fn a_run_carrying_a_registered_value_says_so_on_the_wire_and_has_no_standing_answer() {
+    use bravebot_agent::confirm::RunRequest;
+    use bravebot_core::command::{Pipeline, Stage};
+    let request = |private_value: bool| {
+        let pipeline = Pipeline::new(vec![Stage::new("git", vec!["log".into()])]);
+        let mut request = RunRequest::from_pipeline(&pipeline, &["/usr/bin/git".into()], "/w");
+        request.private_value = private_value;
+        wire::run_request(1, &request)
+    };
+    let control = request(false);
+    assert_eq!(control["privateValue"], json!(false));
+    assert_eq!(control["canBeRemembered"], json!(true));
+    let carrying = request(true);
+    assert_eq!(carrying["privateValue"], json!(true));
+    assert_eq!(carrying["canBeRemembered"], json!(false));
+    assert_eq!(carrying["vouches"], json!([]));
 }
 
 /// A fetch a redirect led to carries the host the person approved beside the one it led to, so a
@@ -2306,6 +2443,7 @@ fn a_fetch_a_redirect_led_to_names_the_host_that_was_approved() {
     let value = wire::fetch_request(
         5,
         &FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/start".into(),
             host: "cdn.example.net".into(),
             redirected_from: Some("docs.example.com".into()),
@@ -2327,6 +2465,7 @@ fn a_fetch_from_a_metadata_service_says_so_across_the_bridge() {
     let value = wire::fetch_request(
         4,
         &FetchRequest {
+            private_value: false,
             url: "http://169.254.169.254/latest/meta-data/".into(),
             host: "169.254.169.254".into(),
             redirected_from: None,

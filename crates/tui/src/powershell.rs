@@ -8,10 +8,14 @@
 //! ([`SYSTEMD_INHIBIT_CODE_SELECTORS`], [`WL_COPY_CODE_SELECTORS`]). Any other program started
 //! through it, such as `xclip`, `xsel`, `pbcopy` and `clip`, is given the generic table alone.
 //!
-//! [`CODE_SELECTORS`] was written from documentation. It has not been shown by running `powershell`
-//! on Windows that any variable in it changes what runs (#3808). The Linux lists were written from
-//! source and then run on Linux (glibc 2.42, systemd 257, xdg-utils 1.2.1): the bus-address names
-//! have a test that starts the real program, and SANDBOX-30 records what each program did.
+//! [`CODE_SELECTORS`] was run against Windows PowerShell 5.1.26100.9818 on Windows 10.0.26300, with
+//! the arguments of both starts, and SANDBOX-30 records the result for each variable. The three
+//! `COR_` names that switch on and place a profiler made `powershell.exe` load a library, and a
+//! planted `PSModulePath` made it load a module for a script that calls a command that is not built
+//! in. No `pwsh` and no CoreCLR host was run, so the `CORECLR_` names are listed from the runtime's
+//! source and not from a run. The Linux lists were written from source and then run on Linux
+//! (glibc 2.42, systemd 257, xdg-utils 1.2.1): the bus-address names have a test that starts the
+//! real program, and SANDBOX-30 records what each program did.
 
 use bravebot_sandbox::programs::{CodeSelectors, Inherits, Names, Resolved, SearchPath, selectors};
 use std::ffi::OsString;
@@ -22,9 +26,25 @@ use std::process::Command;
 /// what each names. They are judged on top of the generic names
 /// ([`bravebot_sandbox::programs::CODE_SELECTORS`]) every checked start removes.
 ///
-/// The list was read from PowerShell's `about_PSModulePath` topic and from the .NET documentation of
-/// the profiling environment variables. It was not shown by running `powershell` on Windows that
-/// any of these changes what runs, and it cannot show that no other variable does (#3808).
+/// What was run, on Windows PowerShell 5.1.26100.9818 (SANDBOX-30 has the detail):
+///
+/// - A module planted in a `PSModulePath` directory ran when a script imported it or called a
+///   command only it exports. The script of neither start calls a command that is not built in, so
+///   no start's own arguments ran a planted module with `PSModulePath` set four ways. The name
+///   stays listed for a script that does call one.
+/// - `COR_ENABLE_PROFILING`, `COR_PROFILER` and `COR_PROFILER_PATH` (or `COR_PROFILER_PATH_64`)
+///   set together made a 64-bit `powershell.exe` load a library in all four start argument sets,
+///   and dropping any one of the three stopped it. `COR_PROFILER_PATH_32` did not load in a 64-bit
+///   process, and no 32-bit `powershell.exe` was run.
+/// - The four `CORECLR_` names that were set loaded nothing. Both starts run a program named
+///   `powershell`, which is 5.1 here, and PowerShell 7 is `pwsh`, so neither start reaches the
+///   .NET runtime they belong to. They stay listed as a precaution from the runtime's source
+///   (dotnet/runtime `src/coreclr/vm/profilinghelper.cpp`); no CoreCLR host was run.
+/// - `APPDATA`, `USERPROFILE`, `HOME` and `LOCALAPPDATA` moved no module lookup, and no module
+///   planted under them ran. The working directory, `PATH`, `COMSPEC` and `PATHEXT` made neither
+///   start run a planted program. None of them is listed.
+///
+/// The list cannot show that no other variable selects code. What each name is:
 ///
 /// - `PSModulePath` is the list of directories PowerShell searches for modules, which it loads and
 ///   runs when a command or `Import-Module` names a module found in one of them.
@@ -159,7 +179,7 @@ pub(crate) fn start(program: PathBuf) -> Option<Command> {
     Some(start_against(
         &Resolved::found_earlier(program)?,
         std::env::vars_os(),
-        &bravebot_sandbox::programs::outside_stage_writable,
+        &bravebot_sandbox::programs::Judge::recorded(),
     ))
 }
 
@@ -168,7 +188,7 @@ pub(crate) fn start(program: PathBuf) -> Option<Command> {
 fn start_against(
     program: &Resolved,
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> Command {
     if is_powershell(program.as_path()) {
         bravebot_sandbox::programs::start_against(
@@ -275,9 +295,7 @@ mod tests {
         start_against(
             &Resolved::found_earlier(program).expect("an absolute path"),
             [(OsString::from(name), value.as_ref().to_os_string())],
-            &|file: &Path| {
-                bravebot_sandbox::programs::outside_stage_writable_with(file, &writable, &[])
-            },
+            &bravebot_sandbox::programs::Judge::given(&writable, &[]),
         )
     }
 
@@ -295,6 +313,33 @@ mod tests {
         started(program, name, value, fixture)
             .get_envs()
             .any(|(set, now)| set == OsStr::new(name) && now.is_none())
+    }
+
+    /// SANDBOX-30. The regression it rejects: `PSModulePath` or `PERL5LIB` judged only by whether an
+    /// entry lies inside a directory a stage may write, so an entry that holds one is kept and
+    /// PowerShell or Perl loads the module a stage wrote below it. The entry beside the row is the
+    /// control, and one entry that holds the row among good ones takes the whole list off.
+    #[cfg(unix)]
+    #[test]
+    fn a_module_path_entry_that_holds_a_directory_a_stage_may_write_is_removed() {
+        let fixture = Fixture::new("holds-row");
+        let holder = fixture.session.parent().unwrap().to_path_buf();
+        let holding = std::env::join_paths([&fixture.safe, &holder]).unwrap();
+        let beside = std::env::join_paths([&fixture.safe]).unwrap();
+
+        assert!(withheld("PSModulePath", &holder, &fixture));
+        assert!(withheld("PSModulePath", &holding, &fixture));
+        assert!(!withheld("PSModulePath", &beside, &fixture));
+        for name in ["PERL5LIB", "PERLLIB"] {
+            assert!(
+                removed_by("/usr/bin/wl-copy", name, &holding, &fixture),
+                "{name}: an entry holding a row"
+            );
+            assert!(
+                !removed_by("/usr/bin/wl-copy", name, &beside, &fixture),
+                "{name}: a list beside the row"
+            );
+        }
     }
 
     /// SANDBOX-30. `systemd-inhibit` connects to the system bus with sd-bus, which runs the
@@ -494,11 +539,11 @@ mod tests {
         }
     }
 
-    /// SANDBOX-30. The list is from documentation and not from running `powershell`. The regression
-    /// it rejects: `PSModulePath` not listed, so PowerShell loads a module from a directory a stage
-    /// wrote; `PSModulePath` judged by its first entry or as one path, so a list with a
-    /// stage-writable entry among safe ones is kept; or classed as options, so a safe list is
-    /// removed.
+    /// SANDBOX-30. What the name does when PowerShell is run is in the real-run test below. The
+    /// regression it rejects: `PSModulePath` not listed, so PowerShell loads a module from a
+    /// directory a stage wrote; `PSModulePath` judged by its first entry or as one path, so a list
+    /// with a stage-writable entry among safe ones is kept; or classed as options, so a safe list
+    /// is removed.
     #[test]
     fn a_module_path_with_a_directory_a_stage_may_write_is_removed_whole_and_a_safe_one_is_kept() {
         let fixture = Fixture::new("module-path");
@@ -533,10 +578,12 @@ mod tests {
         ));
     }
 
-    /// SANDBOX-30. The list is from documentation and not from running `powershell`. The regression
-    /// it rejects: a profiler library name left out of the list, so the runtime loads a library a
-    /// stage wrote; a name classed as a directory, so a directory passes for a file; or classed as
-    /// options, so a library outside every directory a stage may write is removed.
+    /// SANDBOX-30. The three `COR_` names that place a profiler were run on Windows PowerShell 5.1,
+    /// where each of the three that must be set together made `powershell.exe` load a library; the
+    /// `CORECLR_` names were not run. The regression it rejects: a profiler library name left out
+    /// of the list, so the runtime loads a library a stage wrote; a name classed as a directory, so
+    /// a directory passes for a file; or classed as options, so a library outside every directory a
+    /// stage may write is removed.
     #[test]
     fn a_profiler_library_a_stage_may_write_is_removed_and_a_safe_file_is_kept() {
         let fixture = Fixture::new("profiler-path");
@@ -575,10 +622,11 @@ mod tests {
         }
     }
 
-    /// SANDBOX-30. The list is from documentation and not from running `powershell`. The switches
-    /// and class ids name no path, and the starts have no use for a profiler, so they are removed
-    /// whatever they hold. The regression it rejects: one of them classed as a program or a file
-    /// and kept for a value that reads as a bare name or a safe path.
+    /// SANDBOX-30. The switches and class ids name no path (`COR_ENABLE_PROFILING` and
+    /// `COR_PROFILER` were each required for a profiler to load on Windows PowerShell 5.1), and the
+    /// starts have no use for a profiler, so they are removed whatever they hold. The regression it
+    /// rejects: one of them classed as a program or a file and kept for a value that reads as a bare
+    /// name or a safe path.
     #[test]
     fn a_profiler_switch_or_class_id_is_removed_whatever_it_holds() {
         let fixture = Fixture::new("profiler-switch");
@@ -749,9 +797,7 @@ mod tests {
                 OsString::from("CFFIXED_USER_HOME"),
                 home.clone().into_os_string(),
             )],
-            &|file: &Path| {
-                bravebot_sandbox::programs::outside_stage_writable_with(file, &writable, &[])
-            },
+            &bravebot_sandbox::programs::Judge::given(&writable, &[]),
         );
         let removed = start
             .get_envs()
@@ -764,6 +810,107 @@ mod tests {
             "the library ran through the checked start"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// How long one run of `powershell` may take in the real-run test. Starting Windows PowerShell
+    /// takes seconds on a loaded runner, so the bound is far above that and still ends a run that
+    /// never exits.
+    #[cfg(windows)]
+    const POWERSHELL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
+
+    /// SANDBOX-30, run on Windows PowerShell 5.1: a module a stage wrote in a `PSModulePath`
+    /// directory runs when a script calls a command only that module exports, and the checked start
+    /// does not let that happen. The control (the name set, the start not applied) must run the
+    /// module, so the check cannot pass because the module never loads. The arguments are those of
+    /// the clipboard start's `-NoProfile -Command`, with `-NonInteractive` and the execution policy
+    /// set for the process so that a host policy does not decide the result. Prints `skipped` and
+    /// passes where `powershell` is absent, and fails under `CI` on Windows. The regression it
+    /// rejects: `PSModulePath` left out of [`CODE_SELECTORS`], so the start keeps a module path a
+    /// stage wrote and the planted module runs.
+    #[cfg(windows)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_module_under_a_planted_module_path_does_not_run_through_the_checked_start() {
+        let Some(powershell) = bravebot_sandbox::programs::find(OsStr::new("powershell")) else {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "powershell is absent under CI"
+            );
+            eprintln!("skipped: powershell is absent");
+            return;
+        };
+        // One directory for this invocation, removed when the guard drops, so two runs from the
+        // same checkout do not remove each other's module or marker.
+        let root = crate::testutil::scratch_root::scratch_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let guard = tempfile::Builder::new()
+            .prefix("powershell-real-run-")
+            .tempdir_in(&root)
+            .unwrap();
+        let base = guard.path().to_path_buf();
+        let modules = base.join("modules");
+        let module = modules.join("Marker3808");
+        std::fs::create_dir_all(&module).unwrap();
+        let marker = base.join("marker");
+        // The script is constant and reads the marker's path from the environment, so a checkout
+        // path holding a quote or any other character is not spliced into PowerShell source.
+        std::fs::write(
+            module.join("Marker3808.psm1"),
+            "function Invoke-Marker3808 { [System.IO.File]::AppendAllText($env:BRAVEBOT_MARKER_PATH, 'ran') }\n",
+        )
+        .unwrap();
+        let args = [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Invoke-Marker3808",
+        ];
+        let held_path = match std::env::var_os("PSModulePath") {
+            Some(held) => {
+                let mut entries = vec![modules.clone()];
+                entries.extend(std::env::split_paths(&held));
+                std::env::join_paths(entries).unwrap()
+            }
+            None => modules.clone().into_os_string(),
+        };
+
+        // Control: the name set as the person would set it, with no start applied.
+        let mut control_command = Command::new(&powershell);
+        control_command
+            .args(args)
+            .env("PSExecutionPolicyPreference", "Bypass")
+            .env("BRAVEBOT_MARKER_PATH", &marker)
+            .env("PSModulePath", &held_path);
+        let control = crate::testutil::output_within(
+            &mut control_command,
+            POWERSHELL_DEADLINE,
+            "the control run of powershell (no start applied)",
+        );
+        assert!(control.status.success(), "{control:?}");
+        assert!(marker.exists(), "the control did not run the module");
+        std::fs::remove_file(&marker).unwrap();
+
+        // The checked start, with the base the one directory a stage may write.
+        let writable = vec![base.clone()];
+        let mut start = start_against(
+            &Resolved::found_earlier(&powershell).expect("an absolute path"),
+            [(OsString::from("PSModulePath"), held_path)],
+            &bravebot_sandbox::programs::Judge::given(&writable, &[]),
+        );
+        let removed = start
+            .get_envs()
+            .any(|(set, now)| set == OsStr::new("PSModulePath") && now.is_none());
+        assert!(removed, "the start kept PSModulePath");
+        let checked = crate::testutil::output_within(
+            start
+                .args(args)
+                .env("PSExecutionPolicyPreference", "Bypass")
+                .env("BRAVEBOT_MARKER_PATH", &marker),
+            POWERSHELL_DEADLINE,
+            "the checked run of powershell",
+        );
+        assert!(!checked.status.success(), "{checked:?}");
+        assert!(!marker.exists(), "the module ran through the checked start");
     }
 
     /// SANDBOX-30. The list is given to the program the lookup resolved to, which on Windows keeps
@@ -863,9 +1010,7 @@ mod tests {
             let mut command = start_against(
                 &Resolved::found_earlier(&program).expect("an absolute path"),
                 [(OsString::from(name), address.clone())],
-                &|file: &Path| {
-                    bravebot_sandbox::programs::outside_stage_writable_with(file, &writable, &[])
-                },
+                &bravebot_sandbox::programs::Judge::given(&writable, &[]),
             );
             // The start settles what a program inherits from this process, which holds no such
             // variable, so the variable reaches the program unless the start removed it.

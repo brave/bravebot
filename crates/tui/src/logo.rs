@@ -373,6 +373,72 @@ pub fn invitation() -> Line<'static> {
     ])
 }
 
+/// The Tip of the Day block drawn on the opening screen when enabled.
+///
+/// Word-wraps `body` to fit `width` with [`INDENT`] on the left, and includes the optional
+/// documentation URL on its own line when present.
+pub fn tip_of_the_day(
+    title: &str,
+    body: &str,
+    doc_url: Option<&str>,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    lines.push(Line::from(vec![
+        Span::raw(INDENT),
+        Span::styled(
+            t!(opening_tip_of_the_day),
+            Style::default().fg(theme::accent()),
+        ),
+        Span::styled(" · ", Style::default().fg(theme::muted())),
+        Span::styled(
+            title.to_string(),
+            Style::default()
+                .fg(theme::text())
+                .add_modifier(ratatui::style::Modifier::BOLD),
+        ),
+    ]));
+
+    let wrap_width = usize::from(width)
+        .saturating_sub(INDENT.len() + 2)
+        .clamp(24, 76);
+    for wrapped in wrap_words(body, wrap_width) {
+        lines.push(Line::from(vec![
+            Span::raw(INDENT),
+            Span::styled(wrapped, Style::default().fg(theme::muted())),
+        ]));
+    }
+
+    if let Some(url) = doc_url {
+        lines.push(Line::from(vec![
+            Span::raw(INDENT),
+            Span::styled(url.to_string(), Style::default().fg(theme::accent())),
+        ]));
+    }
+
+    lines
+}
+
+fn wrap_words(text: &str, max_width: usize) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        if current.is_empty() {
+            current.push_str(word);
+        } else if current.len() + 1 + word.len() <= max_width {
+            current.push(' ');
+            current.push_str(word);
+        } else {
+            rows.push(std::mem::take(&mut current));
+            current.push_str(word);
+        }
+    }
+    if !current.is_empty() {
+        rows.push(current);
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -964,5 +1030,35 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    /// A tip with a documentation link must show it so the person can follow it, and a tip without
+    /// one must draw no link row, so the test pins exactly two rows (title and body) at this width.
+    #[test]
+    fn tip_of_the_day_renders_title_body_and_optional_doc_url() {
+        let rendered: Vec<String> = tip_of_the_day(
+            "Run shell commands",
+            "Prefix a line with ! or !! to run a command directly.",
+            Some("https://brave.github.io/bravebot/using/shell-mode"),
+            WIDE,
+        )
+        .into_iter()
+        .map(|l| l.to_string())
+        .collect();
+        let joined = rendered.join("\n");
+        assert!(joined.contains("Run shell commands"), "{joined}");
+        assert!(joined.contains("Prefix a line with ! or !!"), "{joined}");
+        assert!(
+            joined.contains("https://brave.github.io/bravebot/using/shell-mode"),
+            "{joined}"
+        );
+
+        let rendered_without: Vec<String> =
+            tip_of_the_day("Plain tip", "No external link here.", None, WIDE)
+                .into_iter()
+                .map(|l| l.to_string())
+                .collect();
+        assert_eq!(rendered_without.len(), 2, "{rendered_without:?}");
+        assert!(!rendered_without.join("\n").contains("https://"));
     }
 }

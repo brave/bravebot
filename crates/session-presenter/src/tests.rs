@@ -66,6 +66,7 @@ fn changelog() -> Value {
         "lineEndings": null,
         "hidden": 0,
         "hiddenNote": null,
+        "outgoing": null,
         "existing": true,
         "added": 3,
         "removed": 0,
@@ -113,6 +114,7 @@ fn run_tests() -> Value {
         "protected": false,
         "stdin": null,
         "releasesPrivate": false,
+        "privateValue": false,
         "requestedScopes": [],
         "canBeRemembered": true,
         "ambient": [],
@@ -138,6 +140,7 @@ fn fetch_notes() -> Value {
         "host": "releases.example.net",
         "redirectedFrom": null,
         "maySession": true,
+        "privateValue": false,
         "ambient": [],
         "summary": "Fetch one page to summarize it",
     })
@@ -310,6 +313,7 @@ fn a_missing_or_mistyped_field_leaves_the_question_unanswerable() {
         "credentials",
         "writtenSinceCheckout",
         "hidden",
+        "outgoing",
     ] {
         assert!(
             card("confirm", &without(&changelog(), key)).is_none(),
@@ -326,6 +330,7 @@ fn a_missing_or_mistyped_field_leaves_the_question_unanswerable() {
         "ambient",
         "vouches",
         "releasesPrivate",
+        "privateValue",
         "canBeRemembered",
         "protected",
         "summary",
@@ -336,6 +341,7 @@ fn a_missing_or_mistyped_field_leaves_the_question_unanswerable() {
         );
     }
     assert!(card("fetch", &without(&fetch_notes(), "ambient")).is_none());
+    assert!(card("fetch", &without(&fetch_notes(), "privateValue")).is_none());
     assert!(card("confirm", &with(&changelog(), "intent", json!("delete"))).is_none());
     assert!(
         card(
@@ -582,6 +588,20 @@ fn a_command_confined_and_said_not_to_be_or_neither_is_unanswerable() {
         json!("Nothing confines this command."),
     );
     assert!(card("run", &both).is_none());
+}
+
+/// A command the planner asked to run with no sandbox comes with the sentence saying so, or it does
+/// not read.
+#[test]
+fn an_unconfined_command_without_its_sentence_is_unanswerable() {
+    let unconfined = with(&run_tests(), "unconfined", json!(true));
+    assert!(card("run", &unconfined).is_none());
+    let said = with(
+        &unconfined,
+        "unconfinedNote",
+        json!("This command runs with no sandbox."),
+    );
+    assert!(card("run", &said).is_some());
 }
 
 /// The view's request decides where an answer goes. A payload that names another request is

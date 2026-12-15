@@ -39,10 +39,10 @@ terminal, stops the bump, and `make bump-version BUMP=bugfix YES=1` goes on with
 ledger's commit date is only a lower bound on when the advisory check last ran, because a run that
 finds nothing new commits nothing, which is why the comment is preferred.
 
-`bump-version` rewrites the version in `Cargo.toml`, `Cargo.lock`, `package.json`,
-and `ui/package.json`, commits exactly those four as
+`bump-version` rewrites the version in `Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock`, `package.json`,
+`ui/package.json` and `packages/sdk/package.json`, commits exactly those as
 `Bump version to <version>`, and stops there: nothing is pushed and nothing is tagged. It refuses
-if any of the four is already modified, rather than committing changes it did not write, and it
+if any of them is already modified, rather than committing changes it did not write, and it
 runs `make check-versions` before committing, so a bump that misses one fails there rather than
 at the tag. `github-release` refuses to tag unless the tree is clean, every file that states the
 version agrees, and HEAD is `main` at the release remote's `main`, then pushes `v<version>` there.
@@ -65,7 +65,11 @@ git config bravebot.releaseRemote upstream
 
 `github-release` fails before tagging if no remote by that name exists.
 
-The tag push does not publish binaries. GitHub Actions still builds and tests on the tag.
+The tag push does not publish binaries. GitHub Actions still builds and tests on the tag, and the
+tag is the only push that runs the `Verus` job, which takes over an hour (see
+[verification.md](verification.md#what-the-checks-hold)). A release pipeline run does not wait for
+it, so before tagging confirm that the latest `Verus nightly` run on `main` passed, or dispatch the
+`CI` workflow on `main` and wait for its `Verus` job.
 Signed, configured assets are built, notarised, and uploaded by the release pipeline with
 `UPLOAD` and `RELEASE` enabled. It builds the tip of the branch it is given. A RELEASE run refuses unless tag `v<version>` from `Cargo.toml` already exists and
 points at that commit, then creates a GitHub release of that name and attaches the signed
@@ -177,6 +181,20 @@ that signs them. A bundle built off a Mac differs in two ways. Its Electron fram
 signature, because setting the fuses breaks the one Electron ships it with and only `codesign`
 restores it, so an arm64 bundle does not start until it is signed. And it has no asar integrity
 digest, which the packager writes only on a Mac. `app-dmg` needs a Mac for `hdiutil`.
+
+`app-bundles` downloads what it builds from: the packages in `ui/pnpm-lock.yaml`, and an Electron
+zip per architecture. To build without network, first run
+`contrib/download-mac-app-dependencies.sh` with network. Then pass the directory it filled to
+`app-bundles`, or to `app-tars` below:
+
+```sh
+mkdir ui-files && cp ui/package.json ui/pnpm-lock.yaml ui/pnpm-workspace.yaml ui-files/
+contrib/download-mac-app-dependencies.sh ui-files downloads   # with network
+make app-tars APP_DOWNLOADS=downloads                         # without
+```
+
+The release build works this way, so that it never runs bravebot's code with network. The
+comment at the top of the script explains the rules the script must follow for that.
 
 The two executables in `Contents/Resources/` have to be signed on their own before the app is:
 `codesign --deep` does not look there, and notarisation rejects an unsigned one.

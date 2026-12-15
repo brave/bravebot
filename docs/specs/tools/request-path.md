@@ -59,7 +59,8 @@ name whoever made the link chose, and the sentence is the driver's own words, as
 ### PATHREQ-3: a path an `allowWrite` row refuses is refused, and not asked about
 
 `~`, `/`, a drive root, the home directory and any directory above it, `~/.ssh`, `~/.bravebot` (or the directory `BRAVEBOT_HOME` puts elsewhere), a
-credential location and any path holding a wildcard are refused whatever the person would answer;
+credential location, any path holding a wildcard and any path that is a network or device path
+([TRUST-18](../trust-map.md#TRUST-18)) are refused whatever the person would answer;
 a request to read `~/.bravebot/sessions` or a path inside it is the one exception, and a request to
 write there is refused like the rest of `~/.bravebot`. The result says so without asking, says what is true of the path that made it refuse (it holds
 credentials, a write there could leave code that runs later, it is too broad, or the person's own
@@ -68,7 +69,11 @@ deny list covers it) and not which setting decided it, and for a request to writ
 where the session would accept it.
 
 **Why.** Asking about a path no answer can grant teaches the person to say no to a question the
-program should not have put.
+program should not have put. A network or device path is decided from its text before the sandbox
+judges the path, since judging a name resolves it and on Windows resolving `\\host\share` connects to
+the host it names. This machine's own share is refused with the rest, as it is for a name a settings
+file gave: the planner writes the drive letter. The sentence is fixed wording and holds no part of the
+name, whatever the catalog language is.
 
 `verified-by: bravebot_sandbox::rules::a_request_is_refused_where_an_allow_write_entry_is`
 `verified-by: bravebot_sandbox::rules::only_a_read_of_the_session_records_is_granted_in_the_state_directory`
@@ -76,6 +81,7 @@ program should not have put.
 `verified-by: bravebot_sandbox::rules::a_directory_added_inside_or_above_the_state_directory_that_is_moved_is_refused`
 `verified-by: bravebot_agent::turn::a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked`
 `verified-by: bravebot_agent::turn::a_refused_path_request_says_why_and_points_a_write_at_the_unconfined_line`
+`verified-by: bravebot_agent::tools::tests::confinement::request_path_refuses_a_network_path_before_the_sandbox_resolves_it`
 
 <a id="PATHREQ-4"></a>
 ### PATHREQ-4: a person's yes is reach and not trust, and it is recorded
@@ -210,6 +216,13 @@ named the path, and `/status` lists the directories. The decision reads the path
 routing, the live mode, the sandbox mode, the person's rules and facts about the path. It reads no
 byte of a file and no program output.
 
+The source of a redirection (`<`) is judged as a read by the same refusals in every permission mode,
+where the path leads, and bypass does not lift them. Where `permissions.readsStayInWorkspace` is set,
+a source outside the workspace and the directories opened beside it is refused for leaving it
+([PERM-16](../permissions.md#PERM-16)). Where it is not set, leaving the workspace does not refuse a
+source ([CMDLINE-5](command-line.md#CMDLINE-5)). A file tool can name a path outside the workspace
+only through the reach above.
+
 A redirection into a reachable directory needs no `unconfined` argument. `unconfined` is unchanged:
 it is asked about every time, since the permission mode does not widen the sandbox mode
 ([SANDBOX-22](../sandboxing.md#SANDBOX-22), [SANDBOX-29](../sandboxing.md#SANDBOX-29)).
@@ -267,6 +280,8 @@ delegate, which has a workspace of its own under `isolation: checkout`.
 `verified-by: bravebot_agent::workspace::the_refusals_hold_for_a_file_a_reference_stands_for`
 `verified-by: bravebot_agent::workspace::reading_under_the_reach_judges_a_read_and_gives_the_call_its_own_reach_back`
 `verified-by: bravebot_agent::tools::tests::confinement::a_redirection_outside_the_workspace_is_recorded_as_a_refusal`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_in_every_mode`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_place_no_request_is_granted_for_is_refused`
 `verified-by: bravebot_agent::turn::leaving_bypass_with_the_key_ends_the_reach_to_a_sibling_directory`
 `verified-by: bravebot_agent::turn::under_bypass_a_path_in_each_refusal_category_is_still_refused_and_reaches_nothing`
 `verified-by: bravebot_agent::turn::under_bypass_with_read_only_a_sibling_directory_is_read_and_not_written`

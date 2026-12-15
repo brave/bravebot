@@ -64,10 +64,35 @@ about that choice rather than making it.
 Confidentiality stays the value's own. A private name is refused, since a name derived from the
 user's data is that data.
 
+The argument vector of a command line is routing, and the line the planner submits meets this clause
+like any other routing field: it is derived only from trusted input, and a line written in a context
+that has met untrusted content is refused. The compile then expands each unquoted pattern that is an
+argument of a step, a relative one from the directory the line runs in and an absolute one, or one
+that begins with the home directory, from the root of the file system
+([CMDLINE-4](tools/command-line.md#CMDLINE-4)). It expands no glob in program position and no pattern in
+a redirection target, which [CMDLINE-2](tools/command-line.md#CMDLINE-2) refuses, and no option's
+value, which [CMDLINE-4](tools/command-line.md#CMDLINE-4) leaves as written. The operands it yields are
+names read out of a directory that nobody may have vouched for. Those operands are the expansion of a
+pattern the submitted line holds, so they are not a second routing input: the line is still the only
+thing the planner chose, and the compiled plan is the routing field a person endorses and the one
+the existing checks (deny, ask and allow rules, the trust map, the proof of
+[CMDLINE-8](tools/command-line.md#CMDLINE-8)) are applied to. A command rule is matched against the
+complete expanded argv ([PERM-1](permissions.md#PERM-1)). The compile also refuses an expanded
+operand that names a terminal device ([CMDLINE-15](tools/command-line.md#CMDLINE-15)), and a
+read-proven plan classifies an expanded file operand through the trust map
+([CMDLINE-4](tools/command-line.md#CMDLINE-4)). What is said to the planner about the line is said in
+the words it wrote ([CMDLINE-4](tools/command-line.md#CMDLINE-4)). This holds for operands a pattern
+expanded to and for nothing else. A word the planner did not write, a name taken from a file's
+contents or a program's output, and a reference used as a word of the command's argv are still
+untrusted routing and are refused as this clause says. This sentence is about the argv alone: the
+context a reference was named in is still checked as above, and a file-backed reference that names a
+write destination still reaches a person for approval as [ROUTE-6](#ROUTE-6) says.
+
 `verified-by: bravebot_core::policy::routing_refuses_untrusted_values`
 `verified-by: bravebot_core::policy::routing_refuses_private_values`
 `verified-by: bravebot_core::policy::a_reference_cannot_be_named_once_the_context_has_met_something_untrusted`
 `verified-by: bravebot_core::value::trusted_private_values_are_not_routing_safe`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none`
 
 <a id="ROUTE-3"></a>
 ### ROUTE-3: content may be untrusted, but must not be private at release
@@ -391,10 +416,15 @@ reference of its own kind. A choice names no file, so it is not a destination
 
 **One argument of one tool.** A choice may fill an argument only where a person's declaration of the
 server names that tool and that argument as taking one ([SERVERS-22](mcp-servers.md#SERVERS-22)).
-`bravebot-browser install --groups` prints the declaration of `input` with `element_number` of
-`click_element`, `type_text` and `select_option`. The planner names the choice as `<argument>_ref`,
+`bravebot-browser install --groups` prints the declaration of `input` with `chosen_number` of
+`click_element`, `type_text` and `select_option`, the argument each takes in place of
+`element_number`, the one a person's own number fills, so the window can say which kind of number
+it is asking the person to allow ([BROWSER-29](browser.md#BROWSER-29),
+[BROWSER-34](browser.md#BROWSER-34)). The planner names the choice as `<argument>_ref`,
 from a context that has met nothing untrusted ([LABEL-5](labels.md#LABEL-5),
-[MCP-14](mcp.md#MCP-14)).
+[MCP-14](mcp.md#MCP-14)). A declaration naming `element_number` from before that split is read as
+naming `chosen_number` too, where the live schema already lists `chosen_number`
+([SERVERS-22](mcp-servers.md#SERVERS-22)).
 
 **What authorises it.** The choice reaches the call at the label it has, untrusted and private. What
 authorises it is the person's answer to the call, which draws the number and which reference it
@@ -419,8 +449,9 @@ happens or what a 0 means.
 round, so it decides which element the person is asked about. The person can allow or deny and is
 given no list to choose from in the question, which shows the number and that a processor chose it
 and not the line the number stands for. A person who allows without comparing the element with what
-they asked has let the page choose. The window shows the element, and the extension does not know
-who supplied the number. What the page's own script does when the click arrives is not shown
+they asked has let the page choose. The window shows the element, and says that a processor chose
+the number, distinct from a number the person gave ([BROWSER-29](browser.md#BROWSER-29)). What the
+page's own script does when the click arrives is not shown
 ([BROWSER-34](browser.md#BROWSER-34)). A call whose other arguments are private is asked about and
 refused after the answer. The read of the answer is the ninth of the
 [Known costs](labels.md#known-costs). A page can also make the processor's request fail, and the
@@ -437,6 +468,11 @@ the effect at the label it arrived with, and a single-use answer for the exact c
 `verified-by: bravebot_core::slot::a_choice_is_read_without_being_used_and_used_once`
 `verified-by: bravebot_agent::browser_group_servers::a_choice_fills_only_the_argument_the_declaration_named`
 `verified-by: bravebot_agent::browser_group_servers::an_undeclared_tool_sends_a_ref_argument_as_written`
+`verified-by: bravebot_agent::browser_group_servers::an_old_declarations_element_number_choice_still_fills_chosen_number_ref`
+`verified-by: bravebot_agent::browser_group_servers::an_old_schemas_chosen_number_ref_is_sent_as_written_and_not_filled`
+`verified-by: bravebot_agent::browser_group_servers::a_server_under_another_alias_sends_chosen_number_ref_as_written`
+`verified-by: bravebot_agent::browser_group_servers::a_declared_tool_outside_the_legacy_table_sends_chosen_number_ref_as_written`
+`verified-by: bravebot_agent::browser_group_servers::a_server_that_lists_chosen_number_ref_itself_keeps_that_argument`
 `verified-by: bravebot_agent::browser_group_servers::a_free_text_answer_cannot_be_named_as_a_choice`
 `verified-by: bravebot_agent::browser_group_servers::a_choice_call_is_refused_and_sends_nothing_where_the_argument_is_also_written_out`
 `verified-by: bravebot_agent::browser_group_servers::a_choice_call_is_refused_and_sends_nothing_where_another_argument_is_private`
@@ -475,7 +511,7 @@ runs code is built without them.
    ([ROUTE-9](#ROUTE-9)). The one number a processor's answer can supply is the integer of
    [ROUTE-10](#ROUTE-10), which a declaration names for an argument of one tool, and the table the
    relay prints its declarations from (`CHOICES` in `crates/browser/src/install.rs`) names
-   `element_number` of the three `input` tools and no argument of `scripts`. This process carries `code`
+   `chosen_number` of the three `input` tools and no argument of `scripts`. This process carries `code`
    to the server and compares it with nothing and branches on none of it. The one reading of it is the
    drawing of the question (condition 2), which splits it into lines and writes out the characters a
    person cannot tell from another or from nothing, as a command or a file name is drawn, and nothing

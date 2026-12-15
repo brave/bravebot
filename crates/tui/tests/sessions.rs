@@ -923,6 +923,7 @@ fn a_resumed_session_holds_the_directory_it_reopened_to_the_directory_it_reopene
         started_as: "/bin/cat".into(),
         args: Vec::new(),
         matched: Vec::new(),
+        hardened: false,
         environment: Vec::new(),
         expansions: Vec::new(),
         routes: Vec::new(),
@@ -1021,6 +1022,7 @@ fn a_directory_relinked_since_is_reported_on_resume_and_not_reopened() {
         started_as: "/bin/cat".into(),
         args: Vec::new(),
         matched: Vec::new(),
+        hardened: false,
         environment: Vec::new(),
         expansions: Vec::new(),
         routes: Vec::new(),
@@ -2646,6 +2648,7 @@ fn backup_capture_trust_overrides_a_stale_pre_turn_grant() {
         None,
         None,
         None,
+        &bravebot_config::scrub::withheld(),
         &mut |path| {
             let _capture = authority.capture();
             effects.push(_capture.begin(path.to_str().unwrap()).unwrap());
@@ -2875,6 +2878,7 @@ fn a_rewind_point_keeps_no_cache_figure_in_the_record() {
 
     let mut snapshot = a_point_before_turn_two(&conversation);
     snapshot.cached = Some(bravebot_aichat::protocol::Cached {
+        written_1h_tokens: 0,
         read_tokens: 800,
         written_tokens: 100,
         stated: true,

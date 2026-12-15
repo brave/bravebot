@@ -62,10 +62,26 @@ hold:
   stdin, and the session it leads to draws on stdout.
 
 If a source holds something [IMPORT-3](#IMPORT-3) accepts, the start asks whether to import it
-before it says anything else. If none does, the start is refused as it was before this spec.
+before it says anything else. If none does, or if the import is declined, the interactive terminal
+start presents a guided first-run setup list so the person can sign in, add an API key, or run
+import without leaving the program. After each way runs, the start reads the configuration again:
 
-The interface that draws and `--plain` ask in the same way, one line at a time, because the
-question comes before anything is drawn.
+- a service that serves the model in force opens the session;
+- a service that is configured and names no model asks which of its models to use, as
+  [BACKEND-39](backends.md#BACKEND-39) describes, and opens the session on a pick that is put in
+  force. Where no model is put in force, a Bedrock account with no tier model ends the start with
+  the refusal that names the tier variables, which [BACKEND-39](backends.md#BACKEND-39) describes,
+  and any other such service ends the start with the configuration ending of
+  [CLI-6](cli.md#CLI-6) that names the `model` key;
+- a pick the model store does not read back as the one just recorded ends the start with the same
+  ending, and the session does not open on whatever the store holds;
+- where no service is configured, including after a sign-in or the gateway list was cancelled, the
+  list is shown again with a line saying to choose another option.
+
+Cancelling the setup list ends the start with the refusal of [BACKEND-39](backends.md#BACKEND-39),
+the configuration ending of [CLI-6](cli.md#CLI-6), preceded by any [IMPORT-4](#IMPORT-4)
+skipped-source lines. A `--plain` or dumb-terminal start asks one line at a time without escape
+sequences, and ends with that same refusal when nothing is importable or the import is declined.
 
 The case where a service is configured and names no model gets no offer: what is missing there is
 one key, which the refusal already names.
@@ -85,6 +101,11 @@ should not open with a question about another program.
 `verified-by: bravebot_cli::running::a_first_run_with_nothing_importable_refuses_as_before`
 `verified-by: bravebot_cli::running::a_configured_service_with_a_brave_model_is_not_offered_an_import`
 `verified-by: bravebot_cli::running::nothing_is_asked_where_stdin_or_stdout_is_not_a_terminal`
+`verified-by: bravebot_cli::running::a_first_run_with_nothing_configured_shows_the_welcome_setup_list`
+`verified-by: bravebot_cli::running::first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_session_open`
+`verified-by: bravebot_cli::running::the_welcome_list_add_an_api_key_entry_stores_the_key_under_the_selected_gateway`
+`verified-by: bravebot_cli::running::cancelling_the_gateway_list_from_the_welcome_list_returns_to_the_welcome_list`
+`verified-by: bravebot_cli::running::a_welcome_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it`
 
 <a id="IMPORT-2"></a>
 ### IMPORT-2: only a person's own user-level configuration is read, never a checkout's
@@ -115,9 +136,10 @@ read nowhere, because the person pointed the tool somewhere other than the defau
 profile directory reads nothing.
 
 **Exported keys.** The process environment is read for the variable [IMPORT-3](#IMPORT-3) names for
-each service whose endpoint is compiled in (`OPENROUTER_API_KEY`, `OPENAI_API_KEY` and
-`ANTHROPIC_API_KEY`), and for the variables that service's own tools read a host from
-(`OPENAI_BASE_URL`, `OPENAI_API_BASE` and `ANTHROPIC_BASE_URL`). Only whether one is set is read. The
+each id in the compiled endpoint table (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`,
+`ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `FIREWORKS_API_KEY`, `MOONSHOT_API_KEY`, `HF_TOKEN`,
+`ZHIPU_API_KEY`, `NEBIUS_API_KEY` and `BASETEN_API_KEY`), and for the variables that service's own
+tools read a host from (`OPENAI_BASE_URL`, `OPENAI_API_BASE` and `ANTHROPIC_BASE_URL`). Only whether one is set is read. The
 value is held as a secret for that check, cleared, and never kept, shown or written. A variable that
 is set and blank is not set. No file is opened for this source.
 
@@ -180,10 +202,10 @@ A proxy the environment names carries this request as it carries every other
 | Claude Code | `env.ANTHROPIC_API_KEY` in the settings file, with no `ANTHROPIC_BASE_URL` stated beside it or exported | `provider.anthropic`, at the endpoint compiled in, with the credential as [IMPORT-6](#IMPORT-6) says |
 | Claude Code | `apiKeyHelper` in the settings file, where none of the cases of the next paragraph holds | `provider.anthropic`, at the endpoint compiled in: `{"env": ["ANTHROPIC_API_KEY"]}` |
 | Claude Code | `env.ANTHROPIC_MODEL` or `model` is a name of the form `claude-…`, beside the `anthropic` entry this import writes | `model: "anthropic/<name>"` |
-| opencode | a `provider` entry bravebot's own reading keeps, whose `npm` is absent, `@ai-sdk/openai-compatible`, `@openrouter/ai-sdk-provider` for `openrouter`, `@ai-sdk/amazon-bedrock` for `amazon-bedrock`, `@ai-sdk/google-vertex` for `google-vertex`, `@ai-sdk/anthropic` for `anthropic`, or `@ai-sdk/openai` for `openai` where it states no `baseURL` or OpenAI's | that entry under `provider`, holding only the fields bravebot reads: `name`, `env`, `models`, `options.baseURL`, `options.region`, `options.profile`, `options.project`, `options.location`, and the credential as [IMPORT-6](#IMPORT-6) says |
+| opencode | a `provider` entry bravebot's own reading keeps, whose `npm` is absent, `@ai-sdk/openai-compatible`, `@openrouter/ai-sdk-provider` for `openrouter`, `@ai-sdk/amazon-bedrock` for `amazon-bedrock`, `@ai-sdk/google-vertex` for `google-vertex`, `@ai-sdk/anthropic` under any id but `amazon-bedrock` or `google-vertex` and with a `baseURL` of its own if the id already reaches somewhere without one, or `@ai-sdk/openai` for `openai` where it states no `baseURL` or OpenAI's | that entry under `provider`, holding only the fields bravebot reads: `name`, `npm` where the entry names `@ai-sdk/anthropic` under an id other than `anthropic`, `env`, `models`, `options.baseURL`, `options.region`, `options.profile`, `options.project`, `options.location`, and the credential as [IMPORT-6](#IMPORT-6) says |
 | opencode | an `auth.json` entry of `type: "api"` for an id whose endpoint is compiled in, with no config entry for that id | a `provider` entry for that id, with the credential as [IMPORT-6](#IMPORT-6) says |
 | opencode | a top-level `model` of the form `provider/model`, where the import writes that provider's entry | `model`, in the form that names the gateway; for `amazon-bedrock`, the model's own id, added to that entry's `models` |
-| Environment | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` exported and not blank, with none of that service's host variables exported ([IMPORT-2](#IMPORT-2)) | `provider.<id>`, at the endpoint compiled in: `{"env": ["<variable>"]}` |
+| Environment | the variable the compiled endpoint table names for an id (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `FIREWORKS_API_KEY`, `MOONSHOT_API_KEY`, `HF_TOKEN`, `ZHIPU_API_KEY`, `NEBIUS_API_KEY` or `BASETEN_API_KEY`) exported and not blank, with none of that service's host variables exported ([IMPORT-2](#IMPORT-2)) | `provider.<id>`, at the endpoint compiled in: `{"env": ["<variable>"]}` |
 | Ollama | a server answering [IMPORT-10](#IMPORT-10)'s request with a model it can serve | `provider.ollama`: `{"name": "Ollama (local)", "npm": "ollama-ai-provider-v2", "options": {"baseURL": "<address>/api"}}`, reached in Ollama's own protocol ([BACKEND-72](backends.md#BACKEND-72)), and `model: "ollama/<name>"` for the model [IMPORT-10](#IMPORT-10) chooses |
 | LM Studio | a server answering [IMPORT-12](#IMPORT-12)'s request with a language model trained for tool use | `provider.lmstudio`: `{"name": "LM Studio (local)", "options": {"baseURL": "<address>/v1"}}`, with `"contextWindow": <tokens>` added to `options` where [IMPORT-5](#IMPORT-5) says, and `model: "lmstudio/<key>"` for the model [IMPORT-12](#IMPORT-12) chooses |
 | llama-server | a server answering [IMPORT-12](#IMPORT-12)'s request with a listing it owns | `provider.llama-server`: `{"name": "llama-server (local)", "options": {"baseURL": "<address>/v1"}}`, and `model: "llama-server/<id>"` for the entry [IMPORT-12](#IMPORT-12) chooses |
@@ -199,10 +221,9 @@ SDK ([IMPORT-4](#IMPORT-4)). Any other id with no `npm` is OpenAI-compatible, ex
 
 **An `anthropic` entry is reached through the Messages API** ([BACKEND-57](backends.md#BACKEND-57)),
 whether it names no `npm` or `@ai-sdk/anthropic`, and is offered at `https://api.anthropic.com/v1`
-where it states no `baseURL`. An entry that names `@ai-sdk/anthropic` under any other id is left as
-naming another SDK, since only the `anthropic` id is reached in that protocol, and so is an
-`anthropic` entry that names `@ai-sdk/openai-compatible`, which is a gateway under that name and
-would be read as Anthropic's once written without the field. An entry that names no
+where it states no `baseURL`. An `anthropic` entry that names `@ai-sdk/openai-compatible` is left as
+naming another SDK, since it is a gateway under that name and would be read as Anthropic's once
+written without the field. An entry that names no
 variable is written with `ANTHROPIC_API_KEY`, the variable opencode reads for this id, and an
 `auth.json` key of `type: "api"` for the id is offered as an entry of its own. An `oauth` sign-in for
 the id is still left ([IMPORT-4](#IMPORT-4)). The key Claude Code states as `env.ANTHROPIC_API_KEY` is
@@ -210,6 +231,23 @@ offered the same way, as an entry of its own at that endpoint, where the setting
 `env.ANTHROPIC_BASE_URL`. A key stated beside a host was issued for that host, and an entry written
 from it would send it to Anthropic's, so the key and the host are both left
 ([IMPORT-4](#IMPORT-4)).
+
+**An entry naming `@ai-sdk/anthropic` under any other id but `amazon-bedrock` and `google-vertex` is
+reached through the Messages API too, where it states a `baseURL` of its own or the id has no
+address of its own to keep** ([BACKEND-57](backends.md#BACKEND-57)), at the `baseURL` it states,
+with the entry written out keeping `npm`: an id of someone's choosing has no endpoint compiled in,
+so there is nothing else to say which protocol it is read in once the entry no longer names the
+SDK, and an entry that states no `baseURL` there is left as having no endpoint
+([IMPORT-4](#IMPORT-4)), there being no address to fall back to. A known id whose own compiled
+address, or a Cloudflare id whose own generated one, speaks another protocol keeps reaching that
+address in that protocol where the entry states no `baseURL` of its own: naming the Anthropic SDK
+there does not move it, since that address does not speak Messages either, so such an entry is left
+as naming another SDK rather than offered ([IMPORT-4](#IMPORT-4)). `amazon-bedrock` is always read
+as a signed Bedrock service and `google-vertex` keeps its own protocols
+([BACKEND-58](backends.md#BACKEND-58)) regardless of this field, whether or not it states a
+`baseURL`, so an entry under either id naming the Anthropic SDK is left as naming another SDK
+instead. The key named as `env` or `apiKey` is offered the same way any other gateway's is
+([IMPORT-6](#IMPORT-6)).
 
 **A key command is not run.** A person who signs Claude Code in to Anthropic's API with a command
 writes it as `apiKeyHelper`, and the key it prints is for that API unless the settings send it
@@ -303,8 +341,8 @@ there at run time, so it is not written to the file.
 **Why.** Checking against what bravebot's own reading of a `provider` block keeps gives one
 definition of "supported", so a gateway added to the compiled-in endpoints widens the import with no
 change here. The `npm` check is on top, because that reading ignores the field: an
-`@ai-sdk/anthropic` entry under another id, with a `baseURL`, would be kept and then sent requests in
-a protocol that id is not reached by. Only the fields bravebot reads are written, so the question shows everything that
+`@ai-sdk/google-vertex` entry under another id, with a `baseURL`, would be kept and then sent
+requests in a protocol that id is not reached by. Only the fields bravebot reads are written, so the question shows everything that
 is written, and an unknown field copied today cannot come to mean something unapproved once a later
 build reads it.
 
@@ -320,7 +358,10 @@ build reads it.
 `verified-by: bravebot_config::import::an_anthropic_entry_naming_no_sdk_is_offered_at_anthropics_endpoint`
 `verified-by: bravebot_config::import::an_anthropic_entry_naming_its_own_sdk_keeps_the_endpoint_it_states`
 `verified-by: bravebot_config::import::an_anthropic_entry_naming_the_openai_compatible_sdk_is_left_as_another_sdk`
-`verified-by: bravebot_config::import::an_anthropic_sdk_entry_under_another_id_is_left_as_another_sdk`
+`verified-by: bravebot_config::import::an_anthropic_sdk_entry_under_another_id_is_offered_in_the_messages_protocol`
+`verified-by: bravebot_config::import::an_ai_sdk_anthropic_entry_under_a_chosen_id_is_offered`
+`verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
+`verified-by: bravebot_config::import::the_anthropic_sdk_does_not_move_a_cloudflare_ids_generated_endpoint_to_messages`
 `verified-by: bravebot_config::import::an_auth_json_key_for_anthropic_is_a_provider_and_its_sign_in_is_not`
 `verified-by: bravebot_config::import::a_claude_code_anthropic_key_is_an_anthropic_provider`
 `verified-by: bravebot_config::import::a_claude_code_anthropic_key_for_another_host_or_a_bearer_token_is_left`
@@ -625,14 +666,29 @@ After an approved write, the configuration is read again from disk, exactly as a
 it, every settings layer and `managed.json` included. Then the decision whether to refuse is taken
 again.
 
+- Where the settings read back configure a service, nothing serves the model in force, no model was
+  named on the command line and a person can be asked, the start asks which of the configured
+  models to use, under the conditions [BACKEND-39](backends.md#BACKEND-39) gives for a start with a
+  Bedrock or gateway block already configured, including that the configured service lists at least
+  one model the machine-level layer allows. The pick is recorded as a `/model` pick is, and what it
+  puts in force is read for everything below. A service whose roster cannot be listed, because its
+  key is not exported, offers nothing to choose from, so nothing is asked.
 - If the model the session would run on is served by a written entry whose variable is not set in
-  this environment, the start ends before the session opens and names the variable to export.
+  this environment, the start ends before the session opens and names the variable to export. A
+  pick served by such an entry ends the start the same way.
 - If a service now answers, the session opens, after one line saying what was imported and where
-  from. A written entry that serves another model and whose variable is not set gets a line naming
-  the variable, and does not stop the session: its models answer once the variable is exported,
-  since a gateway's credential is read when a request needs it ([backends.md](backends.md)).
-- Otherwise the refusal for that case is shown. Where the source named no default model, that is
-  the one naming the `model` key.
+  from, and the lines the question above put where it was asked. A written entry that serves
+  another model and whose variable is not set gets a line naming the variable, and does not stop the
+  session: its models answer once the variable is exported, since a gateway's credential is read
+  when a request needs it ([backends.md](backends.md)).
+- Otherwise the refusal for that case is shown: a decline, where the question above was put and
+  answered with neither a row nor nothing to run on; a service that lists no model, where the
+  source named no default model and the question above had nothing to list either; or a pick the
+  start does not read back, which [BACKEND-39](backends.md#BACKEND-39) says is not said to be
+  remembered and ends the start as a decline does. Either way it is the refusal naming the `model`
+  key. The exception is an import that turns Bedrock on with a valid region and no tier model: the
+  account then holds no model, and the refusal is the one for that case, which names the tier
+  variables and the import remedy.
 
 **Why.** It re-reads rather than using what it just built, because the file on disk is what every
 later start reads. The first session then runs on the same configuration as the ones after it, and
@@ -640,10 +696,20 @@ a write that did not produce a working configuration is found now rather than ne
 session's own model decides whether it ends: an entry the session does not use cannot stop it
 working, and ending over one would refuse a service that answers.
 
+Asking which model to use is the same question [BACKEND-39](backends.md#BACKEND-39) puts to a start
+that already has a Bedrock or gateway block configured, reused rather than restated: a service this
+write just configured is no different from one configured before this start, once the write is on
+disk and read back. Put before the unset-variable check, so a pick served by an entry whose
+variable is not set is named the same way a model named any other way would be.
+
 `verified-by: bravebot_cli::running::an_approved_import_opens_the_session_on_the_file_it_wrote`
 `verified-by: bravebot_cli::running::an_unset_variable_after_an_import_is_named_before_the_session_opens`
 `verified-by: bravebot_cli::running::an_unset_variable_for_another_entry_is_said_and_the_session_opens`
+`verified-by: bravebot_cli::running::a_pick_served_by_an_entry_whose_variable_is_not_set_ends_the_start_naming_it`
 `verified-by: bravebot_cli::running::an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case`
+`verified-by: bravebot_cli::running::an_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it`
+`verified-by: bravebot_cli::running::a_pick_after_an_approved_import_opens_the_session_on_it`
+`verified-by: bravebot_cli::running::an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_that_case`
 
 <a id="IMPORT-10"></a>
 ### IMPORT-10: a running Ollama is asked on this machine, within a bound, and says nothing where it does not answer
@@ -847,10 +913,6 @@ the owner's decision.
   exported under a known variable name as it offers any other, after showing the variable and the
   host. A key exported beside its service's host variable is left. A key restricted to a project or a
   model that this program does not use is offered all the same, and its requests fail.
-- **A start that imports an exported key ends in the refusal for a missing model.** The key names no
-  model, so the start that wrote the entry ends as [IMPORT-9](#IMPORT-9) says, and so does every start after it until `model` is set,
-  since nothing yet asks which model to use ([#3440](https://github.com/brave/bravebot/issues/3440)).
-
 - **Two copies of the configuration.** After an import the two tools drift apart, and bravebot does
   not follow later edits to the other tool's files. The alternative, reading them at every start,
   is a fallback to another program's configuration under another name.

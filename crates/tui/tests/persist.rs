@@ -860,6 +860,128 @@ fn a_pick_the_managed_layer_refuses_is_set_aside_and_names_the_file() {
     });
 }
 
+/// BACKEND-11, BACKEND-47. A project pick nothing serves is set aside for the configured model and
+/// the global pick does not answer in its place; the global pick still answers in a project that
+/// has no record, and a servable project pick answers over the global one. Both records are left as
+/// they are, and the transcript names the pick set aside.
+///
+/// Rejects: a session that falls through to the global pick when the project's is set aside, which
+/// the one-shot run does not do, and a clear that drops the mark where the record could not be
+/// removed, which lets the global pick answer for the rest of a session that reads the record again
+/// at its next start.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_project_pick_nothing_serves_is_set_aside_for_the_configured_model_not_the_global_pick() {
+    with_temp_home("model-project-set-aside", || {
+        let serde_json::Value::Object(block) = serde_json::json!({"provider": {"openrouter": {
+            "env": ["A_TOKEN_VARIABLE"],
+            "options": {"baseURL": "https://openrouter.example.invalid/api/v1"},
+            "models": {"configured-default": {}, "global-pick": {}, "served-project-pick": {}}
+        }}}) else {
+            panic!("not an object");
+        };
+        let mut config = a_config(|key| match key {
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://ai-chat.bsg.brave.com"),
+            _ => None,
+        });
+        config.providers = bravebot_config::provider::Provider::all(&block);
+        config.default_model = "configured-default".to_string();
+        let project = std::env::temp_dir().join(format!(
+            "bravebot-persist-project-set-aside-{}",
+            std::process::id()
+        ));
+        let other = std::env::temp_dir().join(format!(
+            "bravebot-persist-project-without-a-record-{}",
+            std::process::id()
+        ));
+        store::save_model("openrouter/global-pick");
+        store::save_project_model(&project, "a-project-pick-nothing-offers");
+        let opened_in = |directory: &std::path::Path| {
+            let mut session = bravebot_tui::state::Session::new("test")
+                .in_workspace(directory)
+                .with_stored_history();
+            session.adopt_model(&settings("{}", "{}"), &config);
+            session
+        };
+
+        let set_aside = opened_in(&project);
+        assert_eq!(
+            set_aside.model(),
+            None,
+            "the global pick answered where the project's was set aside"
+        );
+        let said = set_aside.transcript.last().map(|entry| entry.text.as_str());
+        assert!(
+            said.is_some_and(|text| text.contains("a-project-pick-nothing-offers")),
+            "{said:?}"
+        );
+        assert_eq!(
+            store::load_project_model(&project).as_deref(),
+            Some("a-project-pick-nothing-offers")
+        );
+
+        assert_eq!(
+            opened_in(&other).model(),
+            Some("openrouter/global-pick"),
+            "a project with no record is answered by the global pick"
+        );
+
+        // Clearing the set-aside project pick removes its record and lets the global pick answer.
+        let mut clearing = opened_in(&project);
+        assert_eq!(clearing.model(), None);
+        clearing.clear_model_for_this_project();
+        assert_eq!(store::load_project_model(&project), None);
+        assert_eq!(
+            clearing.model(),
+            Some("openrouter/global-pick"),
+            "the global pick stayed hidden after the set-aside project pick was cleared"
+        );
+
+        store::save_project_model(&project, "openrouter/served-project-pick");
+        assert_eq!(
+            opened_in(&project).model(),
+            Some("openrouter/served-project-pick")
+        );
+
+        // A record that cannot be removed is read again at the next start, so the session keeps
+        // the mark and the global pick stays hidden. A non-empty directory stands where the record
+        // is, after the open, since a directory at that path is not read at start.
+        let stuck = std::env::temp_dir().join(format!(
+            "bravebot-persist-project-set-aside-unremovable-{}",
+            std::process::id()
+        ));
+        let Ok(()) = std::fs::create_dir_all(&stuck) else {
+            panic!("a project directory");
+        };
+        store::save_project_model(&stuck, "a-project-pick-nothing-offers");
+        let mut kept = opened_in(&stuck);
+        assert_eq!(kept.model(), None);
+        let Some(state) = store::directory() else {
+            panic!("a state directory");
+        };
+        let record = state
+            .join("project-model")
+            .join(bravebot_agent::home::exact_key_for(
+                &stuck.canonicalize().unwrap_or(stuck.clone()),
+            ));
+        let Ok(()) = std::fs::remove_file(&record) else {
+            panic!("the record to replace");
+        };
+        let Ok(()) = std::fs::create_dir_all(record.join("inside")) else {
+            panic!("a directory at the record");
+        };
+        assert_eq!(
+            kept.clear_model_for_this_project(),
+            bravebot_tui::state::ProjectClear::SavedRecordKept
+        );
+        assert_eq!(
+            kept.model(),
+            None,
+            "the global pick answered while the record that sets the project's aside is still saved"
+        );
+    });
+}
+
 /// CLI-31. A model and a level the command line named are in force over a recorded pick and both
 /// files, and record nothing: the next session opens on the pick it would have without that line.
 /// A session that went through `choose_model` or `choose_effort` would put the line's choice where
@@ -1356,5 +1478,100 @@ fn a_caffeinate_file_that_does_not_say_confirmed_still_explains() {
                 "{contents:?} counted as an agreement"
             );
         }
+    });
+}
+
+/// What the opening screen draws for `session`, as one string.
+fn opening_screen(session: &bravebot_tui::state::Session) -> String {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(90, 32))
+        .expect("a test terminal");
+    terminal
+        .draw(|frame| {
+            bravebot_tui::render::draw(frame, session);
+        })
+        .expect("a drawn frame");
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect()
+}
+
+/// INPUT-55: `/config` Tip of the Day on a session that persists writes `tipOfTheDay` to the
+/// person's settings file, says the choice was kept, and the opening screen follows it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn picking_tip_of_the_day_in_config_writes_the_settings_file() {
+    with_temp_home("tip-of-the-day-saved", || {
+        let file = bravebot_config::user_settings_file(&store::directory().expect("a home"));
+
+        let mut session = bravebot_tui::state::Session::new("test").with_stored_history();
+        assert!(session.tip_of_the_day());
+        bravebot_tui::app::config_picked(
+            &mut session,
+            bravebot_tui::config_prompt::Row::TipOfTheDay(false),
+        );
+
+        assert!(!session.tip_of_the_day());
+        assert_eq!(
+            last_note(&session),
+            bravebot_i18n::t!(session_tip_of_the_day_off)
+        );
+        let written = std::fs::read_to_string(&file).expect("a settings file");
+        assert!(
+            written.contains("\"tipOfTheDay\": false"),
+            "settings file does not hold the choice: {written}"
+        );
+        assert!(!opening_screen(&session).contains(bravebot_i18n::t!(opening_tip_of_the_day)));
+    });
+}
+
+/// INPUT-55: when the settings file cannot be replaced, `/config` still applies the choice to this
+/// session, hides or shows the tip on the opening screen to match, and says the choice was not
+/// kept. The failure comes from the file system under `save_tip_of_the_day`, so the error the
+/// production setter returns is the one the handler turns into the note.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn picking_tip_of_the_day_when_the_settings_file_cannot_be_written_applies_to_this_session_only() {
+    with_temp_home("tip-of-the-day-unwritable", || {
+        let file = bravebot_config::user_settings_file(&store::directory().expect("a home"));
+        // A directory where the file belongs: opening it as the settings file fails.
+        std::fs::create_dir_all(&file).expect("a directory in place of the file");
+
+        let mut session = bravebot_tui::state::Session::new("test").with_stored_history();
+        assert!(session.tip_of_the_day());
+        assert!(opening_screen(&session).contains(bravebot_i18n::t!(opening_tip_of_the_day)));
+
+        bravebot_tui::app::config_picked(
+            &mut session,
+            bravebot_tui::config_prompt::Row::TipOfTheDay(false),
+        );
+        assert!(
+            !session.tip_of_the_day(),
+            "the choice was not applied to the session"
+        );
+        assert_eq!(
+            last_note(&session),
+            bravebot_i18n::t!(session_tip_of_the_day_unsaved_off)
+        );
+        let screen = opening_screen(&session);
+        assert!(
+            !screen.contains(bravebot_i18n::t!(opening_tip_of_the_day)),
+            "tip heading still drawn after the choice: {screen}"
+        );
+        assert!(file.is_dir(), "the failed save replaced the file");
+
+        bravebot_tui::app::config_picked(
+            &mut session,
+            bravebot_tui::config_prompt::Row::TipOfTheDay(true),
+        );
+        assert!(session.tip_of_the_day());
+        assert_eq!(
+            last_note(&session),
+            bravebot_i18n::t!(session_tip_of_the_day_unsaved_on)
+        );
+        assert!(opening_screen(&session).contains(bravebot_i18n::t!(opening_tip_of_the_day)));
     });
 }

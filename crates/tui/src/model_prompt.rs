@@ -51,25 +51,37 @@ pub enum Arrival {
     Failed(String),
 }
 
-/// How long a pick lasts: the models every later session opens on, or the one session it is made in.
+/// How long a pick lasts: every later session, this project, or the one session it is made in.
 ///
 /// Chosen by the word the person typed after `/model` and by Tab in the picker, and by nothing
 /// else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Scope {
-    /// The pick is recorded, so the next session opens on it. What `/model` does.
+    /// The pick is recorded globally, so the next session opens on it. What `/model` does.
     #[default]
     EverySession,
+    /// The pick is recorded for this project. What `/model project` does.
+    ThisProject,
     /// The pick is in force here and recorded nowhere. What `/model session` does.
     ThisSession,
 }
 
 impl Scope {
-    /// The other scope, which is what Tab moves to from this one.
-    pub fn other(self) -> Self {
+    /// The next scope in Tab order: every session, then this project, then this session only.
+    pub fn next(self) -> Self {
+        match self {
+            Scope::EverySession => Scope::ThisProject,
+            Scope::ThisProject => Scope::ThisSession,
+            Scope::ThisSession => Scope::EverySession,
+        }
+    }
+
+    /// The previous scope in Shift-Tab order.
+    pub fn prev(self) -> Self {
         match self {
             Scope::EverySession => Scope::ThisSession,
-            Scope::ThisSession => Scope::EverySession,
+            Scope::ThisProject => Scope::EverySession,
+            Scope::ThisSession => Scope::ThisProject,
         }
     }
 }
@@ -103,6 +115,9 @@ pub struct Picker {
     page: Cell<usize>,
     /// How long the pick lasts, which Enter takes along with the row.
     scope: Scope,
+    /// Whether the picker is selecting the image-generation model (`/image-model`) rather than
+    /// the main conversation model (`/model`).
+    image: bool,
 }
 
 impl Picker {
@@ -119,6 +134,7 @@ impl Picker {
             folded: Vec::new(),
             page: Cell::new(0),
             scope: Scope::EverySession,
+            image: false,
         };
         picker.select_current();
         picker
@@ -127,6 +143,12 @@ impl Picker {
     /// Open in `scope`, which Tab changes while the picker is open.
     pub fn starting_in(mut self, scope: Scope) -> Self {
         self.scope = scope;
+        self
+    }
+
+    /// Label the panel for `/image-model` rather than `/model`.
+    pub fn for_image_models(mut self) -> Self {
+        self.image = true;
         self
     }
 
@@ -531,11 +553,11 @@ impl Picker {
 
     /// Whether this row is the model already in use.
     ///
-    /// Nothing chosen is `automatic` in use, since that is what a request with no choice sends.
+    /// Nothing chosen is the default model in use, since that is what a request with no choice sends.
     pub(crate) fn is_current(&self, model: &Model) -> bool {
         match &self.current {
             Some(name) => model.key == *name,
-            None => model.is_automatic(),
+            None => model.key == bravebot_config::DEFAULT_MODEL,
         }
     }
 }
@@ -587,9 +609,19 @@ pub fn handle_key(picker: &mut Picker, code: KeyCode, modifiers: KeyModifiers) -
 
     match code {
         KeyCode::Esc => Outcome::Cancel,
-        // Either direction, since there are two scopes and the picker has no other use for Tab.
-        KeyCode::Tab | KeyCode::BackTab => {
-            picker.scope = picker.scope.other();
+        KeyCode::Tab => {
+            picker.scope = picker.scope.next();
+            // `/image-model` has no project scope, so Tab goes past it.
+            if picker.image && picker.scope == Scope::ThisProject {
+                picker.scope = picker.scope.next();
+            }
+            Outcome::Continue
+        }
+        KeyCode::BackTab => {
+            picker.scope = picker.scope.prev();
+            if picker.image && picker.scope == Scope::ThisProject {
+                picker.scope = picker.scope.prev();
+            }
             Outcome::Continue
         }
         // The cursor is in a section folded away, so there is no model drawn to take, and leaving
@@ -740,7 +772,7 @@ pub fn placed(frame: Rect, picker: &Picker) -> Placed {
     let inside = Block::default().borders(Borders::ALL).inner(area);
     Placed {
         area,
-        list: split(inside, footer_height(picker.scope, area.width))[2],
+        list: split(inside, footer_height(picker, area.width))[2],
     }
 }
 
@@ -775,7 +807,7 @@ pub fn draw(frame: &mut Frame, picker: &Picker) {
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(theme::brand_primary()))
         .title(Span::styled(
-            format!(" {} ", heading(picker.scope)),
+            format!(" {} ", heading(picker)),
             Style::default()
                 .fg(theme::brand_primary())
                 .add_modifier(Modifier::BOLD),
@@ -784,7 +816,7 @@ pub fn draw(frame: &mut Frame, picker: &Picker) {
     let inside = block.inner(area);
     frame.render_widget(block, area);
 
-    let layout = split(inside, footer_height(picker.scope, area.width));
+    let layout = split(inside, footer_height(picker, area.width));
 
     let search = match picker.search.is_empty() {
         true => Span::styled(
@@ -812,7 +844,7 @@ pub fn draw(frame: &mut Frame, picker: &Picker) {
     // on it. The scope has its own row because both of them with the keys are wider than the widest
     // panel, and it takes a second row where the panel is too narrow for the scope alone.
     let mut footer: Vec<Line> = list_picker::scope_rows(
-        &scope_keys(picker.scope),
+        &picker_scope_keys(picker),
         list_picker::scope_room(area.width),
     )
     .into_iter()
@@ -831,26 +863,42 @@ pub fn draw(frame: &mut Frame, picker: &Picker) {
 }
 
 /// The panel's title, which names how long a pick lasts.
-fn heading(scope: Scope) -> String {
-    match scope {
-        Scope::EverySession => t!(model_picker_heading_every_session),
-        Scope::ThisSession => t!(model_picker_heading_this_session),
+fn heading(picker: &Picker) -> String {
+    match (picker.image, picker.scope) {
+        (true, Scope::EverySession) => t!(image_model_picker_heading_every_session),
+        // `/image-model` has no project scope, so the image picker never rests here.
+        (true, Scope::ThisProject | Scope::ThisSession) => {
+            t!(image_model_picker_heading_this_session)
+        }
+        (false, Scope::EverySession) => t!(model_picker_heading_every_session),
+        (false, Scope::ThisProject) => t!(model_picker_heading_this_project),
+        (false, Scope::ThisSession) => t!(model_picker_heading_this_session),
     }
     .to_string()
 }
 
-/// What Enter does in `scope`, and the Tab that switches to the other.
+/// What Enter does in `scope`, and the Tab that switches to the next scope.
 fn scope_keys(scope: Scope) -> String {
     match scope {
         Scope::EverySession => t!(model_picker_scope_every_session),
+        Scope::ThisProject => t!(model_picker_scope_this_project),
         Scope::ThisSession => t!(model_picker_scope_this_session),
     }
     .to_string()
 }
 
+/// What Enter and Tab do in the scope `picker` is in: the image picker has no project scope, so
+/// its first line names the session as the one Tab goes to.
+fn picker_scope_keys(picker: &Picker) -> String {
+    match (picker.image, picker.scope) {
+        (true, Scope::EverySession) => t!(image_model_picker_scope_every_session).to_string(),
+        (_, scope) => scope_keys(scope),
+    }
+}
+
 /// How many rows the footer takes in a panel `panel_width` wide: the scope rows and the keys row.
-fn footer_height(scope: Scope, panel_width: u16) -> u16 {
-    list_picker::footer_height(Some(scope_keys(scope).as_str()), panel_width)
+fn footer_height(picker: &Picker, panel_width: u16) -> u16 {
+    list_picker::footer_height(Some(picker_scope_keys(picker).as_str()), panel_width)
 }
 
 /// One drawn row of the list.
@@ -1164,7 +1212,7 @@ fn centred(area: Rect, picker: &Picker) -> Rect {
     let width = available.min(76).max(available.min(28));
     // Borders, the search box and the blank under it, and the footer rows under their own blank.
     let outside = area.height.saturating_sub(2).max(1);
-    let around = 5 + footer_height(picker.scope, width);
+    let around = 5 + footer_height(picker, width);
     let height = (picker.rows_needed() as u16)
         .saturating_add(around)
         .min(outside)
@@ -1205,9 +1253,18 @@ mod tests {
         }
     }
 
+    /// The row of the model a request names when nobody has picked one.
+    fn the_default() -> Model {
+        model(bravebot_config::DEFAULT_MODEL, "Claude Haiku", false)
+    }
+
+    fn is_the_default(model: &Model) -> bool {
+        model.key == bravebot_config::DEFAULT_MODEL
+    }
+
     fn offered() -> Vec<Model> {
         vec![
-            Model::automatic(),
+            the_default(),
             model("claude-3-sonnet", "Claude 4 Sonnet", true),
             model("llama-3-8b-instruct", "Llama 3 8B", false),
         ]
@@ -1223,7 +1280,7 @@ mod tests {
                 "openrouter/moonshot/kimi-k2",
                 "moonshot/kimi-k2",
             ),
-            Model::automatic(),
+            the_default(),
             model("claude-3-sonnet", "Claude 4 Sonnet", true),
         ]
     }
@@ -1244,7 +1301,7 @@ mod tests {
     /// held heading exists for: a cursor scrolled into this section has left the section's own
     /// heading far above the window.
     fn a_roster_longer_than_the_panel() -> Vec<Model> {
-        let mut roster = vec![Model::automatic()];
+        let mut roster = vec![the_default()];
         for index in 0..40 {
             roster.push(served_by(
                 "OpenRouter",
@@ -1307,18 +1364,39 @@ mod tests {
         assert_eq!(picker.chosen().expect("a model").key, "llama-3-8b-instruct");
     }
 
-    /// Nothing chosen means the request sends "automatic", so that is what is in use.
+    /// Nothing chosen means the request sends the default model, so that is what is in use.
     #[test]
-    fn with_no_choice_the_picker_opens_on_automatic() {
+    fn with_no_choice_the_picker_opens_on_the_default() {
         let picker = Picker::new(offered(), None);
-        assert!(picker.chosen().expect("a model").is_automatic());
+        assert!(is_the_default(picker.chosen().expect("a model")));
+    }
+
+    /// A listing without the default, or without any model, must not break the picker.
+    #[test]
+    fn a_listing_without_the_default_or_without_models_still_opens() {
+        let without_default: Vec<Model> = offered()
+            .into_iter()
+            .filter(|row| !is_the_default(row))
+            .collect();
+        let picker = Picker::new(without_default, None);
+        assert!(picker.chosen().is_some());
+        assert!(
+            picker
+                .matching()
+                .into_iter()
+                .all(|row| !picker.is_current(row)),
+            "a row was marked current though the model in force is not listed"
+        );
+
+        let empty = Picker::new(Vec::new(), None);
+        assert!(empty.chosen().is_none());
     }
 
     /// A model that has stopped being offered must not leave the cursor pointing past the end.
     #[test]
     fn a_current_model_no_longer_offered_opens_at_the_top() {
         let picker = Picker::new(offered(), Some("withdrawn-model"));
-        assert!(picker.chosen().expect("a model").is_automatic());
+        assert!(is_the_default(picker.chosen().expect("a model")));
     }
 
     #[test]
@@ -1326,7 +1404,7 @@ mod tests {
         let mut picker = Picker::new(offered(), None);
         handle_key(&mut picker, KeyCode::Up, KeyModifiers::NONE);
         assert!(
-            picker.chosen().expect("a model").is_automatic(),
+            is_the_default(picker.chosen().expect("a model")),
             "walked past the top"
         );
 
@@ -1359,9 +1437,10 @@ mod tests {
     /// rejects are a Tab that only goes one way, one that does nothing, and one that takes the row.
     #[test]
     fn tab_switches_the_scope_in_both_directions_and_touches_nothing_else() {
-        for (start, other) in [
-            (Scope::EverySession, Scope::ThisSession),
-            (Scope::ThisSession, Scope::EverySession),
+        for (start, next, third) in [
+            (Scope::EverySession, Scope::ThisProject, Scope::ThisSession),
+            (Scope::ThisProject, Scope::ThisSession, Scope::EverySession),
+            (Scope::ThisSession, Scope::EverySession, Scope::ThisProject),
         ] {
             let mut picker = Picker::new(offered(), None).starting_in(start);
             assert_eq!(picker.scope(), start);
@@ -1371,8 +1450,14 @@ mod tests {
                 handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE),
                 Outcome::Continue
             );
-            assert_eq!(picker.scope(), other, "Tab did not switch from {start:?}");
+            assert_eq!(picker.scope(), next, "Tab did not switch from {start:?}");
             assert_eq!(named(&picker).map(str::to_string), before);
+
+            assert_eq!(
+                handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE),
+                Outcome::Continue
+            );
+            assert_eq!(picker.scope(), third, "second Tab did not switch");
 
             assert_eq!(
                 handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE),
@@ -1381,7 +1466,9 @@ mod tests {
             assert_eq!(picker.scope(), start, "Tab did not switch back");
 
             handle_key(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
-            assert_eq!(picker.scope(), other, "Shift-Tab did not switch");
+            assert_eq!(picker.scope(), third, "Shift-Tab did not switch");
+            handle_key(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
+            assert_eq!(picker.scope(), next, "second Shift-Tab did not switch");
             handle_key(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
             assert_eq!(picker.scope(), start, "Shift-Tab did not switch back");
         }
@@ -1909,7 +1996,7 @@ mod tests {
     #[test]
     fn the_list_shows_names_a_person_reads() {
         let output = rendered(&Picker::new(offered(), None));
-        assert!(output.contains("Automatic"), "{output}");
+        assert!(output.contains("Claude Haiku"), "{output}");
         assert!(output.contains("Llama 3 8B"), "{output}");
         assert!(!output.contains("llama-3-8b-instruct"), "{output}");
     }
@@ -2430,9 +2517,9 @@ mod tests {
             assert_eq!(outcome, Outcome::Continue, "{kind:?}");
             named(picker).map(str::to_string)
         };
-        // The models in the order drawn: two under OpenRouter, then automatic and Claude, with the
-        // cursor opening on automatic.
-        let automatic = Model::automatic().display_name;
+        // The models in the order drawn: two under OpenRouter, then the default and Claude, with the
+        // cursor opening on the default.
+        let default = the_default().display_name;
         assert_eq!(
             turn(&mut picker, MouseEventKind::ScrollUp, 9).as_deref(),
             Some("z-ai/glm-4.6"),
@@ -2440,7 +2527,7 @@ mod tests {
         );
         assert_eq!(
             turn(&mut picker, MouseEventKind::ScrollDown, 2).as_deref(),
-            Some(automatic.as_str()),
+            Some(default.as_str()),
             "the gap and the heading between the sections were counted as rows"
         );
         assert_eq!(
@@ -2454,7 +2541,7 @@ mod tests {
         );
         assert_eq!(
             turn(&mut picker, MouseEventKind::ScrollUp, 1).as_deref(),
-            Some(automatic.as_str())
+            Some(default.as_str())
         );
     }
 
@@ -2545,7 +2632,7 @@ mod tests {
     #[test]
     fn a_double_click_in_place_takes_the_model_pointed_at_on_every_row_of_a_list_scrolled_or_not() {
         let short = || {
-            let mut roster = vec![Model::automatic()];
+            let mut roster = vec![the_default()];
             for index in 0..3 {
                 roster.push(served_by(
                     "OpenRouter",
@@ -2692,7 +2779,7 @@ mod tests {
     }
 
     /// Three sections of two models, so a section can be folded with one either side of it, and
-    /// none of them is the automatic model the cursor would open on: it opens on `alpha-one`.
+    /// none of them is the default model the cursor would open on: it opens on `alpha-one`.
     fn three_services() -> Vec<Model> {
         vec![
             served_by("Alpha", "alpha/one", "alpha-one"),
@@ -3043,7 +3130,7 @@ mod tests {
 
     /// VIEW-41. Rejects: a page counted in models, which carries the cursor further than the list
     /// shows wherever a heading or a gap is in the way and leaves models that were never on the
-    /// screen. At 60 by 15 the list is six rows and a page is five: from the automatic model on
+    /// screen. At 60 by 15 the list is six rows and a page is five: from the default model on
     /// the second row, past the gap and OpenRouter's heading, to the third of its models. Counting
     /// five models lands two models further on, and counting six rows lands on the fourth.
     #[test]
@@ -3051,12 +3138,16 @@ mod tests {
         let mut picker = Picker::new(a_roster_longer_than_the_panel(), None);
         let (shown, _) = shown_in(&picker, 60, 15);
         assert_eq!(shown.list.height, 6, "the arithmetic below is for six rows");
-        assert_eq!(named(&picker), Some("Automatic"));
+        assert_eq!(named(&picker), Some("Claude Haiku"));
 
         pressed(&mut picker, &[KeyCode::PageDown]);
         assert_eq!(named(&picker), Some("model-2"));
         pressed(&mut picker, &[KeyCode::PageUp]);
-        assert_eq!(named(&picker), Some("Automatic"), "back to where it began");
+        assert_eq!(
+            named(&picker),
+            Some("Claude Haiku"),
+            "back to where it began"
+        );
     }
 
     /// VIEW-41. Rejects: pages that skip models, stop short of the end, move the cursor against the
@@ -3126,7 +3217,7 @@ mod tests {
             }
             assert_eq!(
                 named(&picker),
-                Some("Automatic"),
+                Some("Claude Haiku"),
                 "{height} rows: did not reach the top"
             );
             for model in &roster {
@@ -3141,7 +3232,7 @@ mod tests {
 
     /// VIEW-41. Rejects: a page counted over the models of a section folded away, which lands the
     /// cursor on a model that is not drawn. A page lands on the heading of the folded section where
-    /// that is the last row within reach: from the automatic model it reaches the first Ollama
+    /// that is the last row within reach: from the default model it reaches the first Ollama
     /// model, and back from the end it stops on OpenRouter's heading.
     #[test]
     fn paging_goes_over_a_folded_section() {
@@ -3150,7 +3241,7 @@ mod tests {
         pressed(&mut picker, &[KeyCode::Down, KeyCode::Left]);
         assert_eq!(on_heading(&picker).as_deref(), Some("OpenRouter"));
         pressed(&mut picker, &[KeyCode::Up]);
-        assert_eq!(named(&picker), Some("Automatic"));
+        assert_eq!(named(&picker), Some("Claude Haiku"));
 
         let (shown, _) = shown_in(&picker, 60, 15);
         assert_eq!(shown.list.height, 6);
@@ -3289,7 +3380,7 @@ mod tests {
         );
         let footer = &screen[row_holding(&screen, t!(model_picker_scope_every_session))];
         assert!(footer.contains("Enter: every session"), "{footer}");
-        assert!(footer.contains("Tab: this session only"), "{footer}");
+        assert!(footer.contains("Tab: this project"), "{footer}");
     }
 
     /// R12, R13, R14, R15, R16. Rejects: a picker opened in the session-only scope that still draws
@@ -3322,15 +3413,26 @@ mod tests {
         pressed(&mut picker, &[KeyCode::Tab]);
         let output = rendered_at(&picker, 80, 24);
         assert!(
+            output.contains(t!(model_picker_heading_this_project)),
+            "{output}"
+        );
+        assert!(
+            output.contains(t!(model_picker_scope_this_project)),
+            "{output}"
+        );
+        assert!(
+            !output.contains(t!(model_picker_scope_every_session)),
+            "{output}"
+        );
+
+        pressed(&mut picker, &[KeyCode::Tab]);
+        let output = rendered_at(&picker, 80, 24);
+        assert!(
             output.contains(t!(model_picker_heading_this_session)),
             "{output}"
         );
         assert!(
             output.contains(t!(model_picker_scope_this_session)),
-            "{output}"
-        );
-        assert!(
-            !output.contains(t!(model_picker_scope_every_session)),
             "{output}"
         );
 
@@ -3393,7 +3495,7 @@ mod tests {
                 tab + 1,
                 "the keys are not under the scope: {screen:#?}"
             );
-            for name in ["Automatic", "Claude 4 Sonnet", "Llama 3 8B"] {
+            for name in ["Claude Haiku", "Claude 4 Sonnet", "Llama 3 8B"] {
                 row_holding(&screen, name);
             }
         }
@@ -3420,8 +3522,72 @@ mod tests {
     fn the_second_footer_row_takes_no_row_from_a_list_that_fits() {
         let picker = Picker::new(offered(), None);
         let screen = screen_at(&picker, 80, 24);
-        for name in ["Automatic", "Claude 4 Sonnet", "Llama 3 8B"] {
+        for name in ["Claude Haiku", "Claude 4 Sonnet", "Llama 3 8B"] {
             row_holding(&screen, name);
         }
+    }
+
+    #[test]
+    fn image_picker_renders_image_specific_heading_and_updates_on_tab() {
+        let mut picker = Picker::new(offered(), None).for_image_models();
+        let before = rendered_at(&picker, 80, 20);
+        assert!(
+            before.contains(t!(image_model_picker_heading_every_session)),
+            "expected image every-session heading before Tab, got:\n{before}"
+        );
+        assert!(
+            !before.contains(t!(model_picker_heading_every_session)),
+            "image picker must not render the ordinary model heading:\n{before}"
+        );
+
+        let outcome = handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(outcome, Outcome::Continue);
+        let after = rendered_at(&picker, 80, 20);
+        assert!(
+            after.contains(t!(image_model_picker_heading_this_session)),
+            "expected image this-session heading after Tab, got:\n{after}"
+        );
+        assert!(
+            !after.contains(t!(image_model_picker_heading_every_session)),
+            "stale every-session heading remained after Tab:\n{after}"
+        );
+        assert!(
+            !after.contains(t!(model_picker_heading_this_session)),
+            "image picker must not render the ordinary this-session heading:\n{after}"
+        );
+    }
+
+    /// `/image-model` has no project scope, so Tab and Shift-Tab take its picker between every
+    /// session and this session only and never rest in the project scope, and its first footer line
+    /// names the session as the one Tab goes to.
+    ///
+    /// Rejects: a Tab that stops the image picker in the project scope, where its pick would be
+    /// kept for this session only under a heading that says so, and a footer that offers a project.
+    #[test]
+    fn the_image_picker_skips_the_project_scope_on_tab_and_shift_tab() {
+        let mut picker = Picker::new(offered(), None).for_image_models();
+        assert_eq!(picker.scope(), Scope::EverySession);
+        let footer = rendered_at(&picker, 80, 20);
+        assert!(
+            footer.contains(t!(image_model_picker_scope_every_session)),
+            "the footer did not name the session as Tab's target:\n{footer}"
+        );
+        assert!(
+            !footer.contains(t!(model_picker_scope_every_session)),
+            "the footer offered a project:\n{footer}"
+        );
+
+        for expected in [Scope::ThisSession, Scope::EverySession, Scope::ThisSession] {
+            handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE);
+            assert_eq!(picker.scope(), expected, "Tab");
+        }
+        for expected in [Scope::EverySession, Scope::ThisSession] {
+            handle_key(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
+            assert_eq!(picker.scope(), expected, "Shift-Tab");
+        }
+
+        let mut ordinary = Picker::new(offered(), None);
+        handle_key(&mut ordinary, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(ordinary.scope(), Scope::ThisProject);
     }
 }

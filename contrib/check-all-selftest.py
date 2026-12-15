@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 GATES = (
     "check-scripts", "check", "check-spec", "check-security", "check-locales", "check-versions",
     "check-narration", "check-docs", "check-npm", "check-deps", "check-msrv", "check-windows",
-    "check-linux", "check-ui", "check-agent-client", "check-mobile", "check-reviewdog",
+    "check-linux", "check-ui", "check-agent-client", "check-sdk", "check-mobile", "check-reviewdog",
 )
 
 
@@ -38,17 +38,20 @@ class CheckTargets(unittest.TestCase):
         (self.root / "extension-trusted/tests/fixture.test.mjs").touch()
         (self.root / "packages/agent-client/test-fixtures/scenarios").mkdir(parents=True)
         (self.root / "packages/agent-client/test-fixtures/scenarios/fixture.json").touch()
+        (self.root / "packages/sdk/tests").mkdir(parents=True)
+        (self.root / "packages/sdk/tests/fixture.test.ts").touch()
         (self.root / "npm/tests").mkdir(parents=True)
         (self.root / "npm/tests/fixture.test.mjs").touch()
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.log = self.root / "calls"
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
-                        CALL_LOG=str(self.log), FAIL_COMMAND="", TEST_PLATFORM="Darwin")
+                        CALL_LOG=str(self.log), CWD_LOG=str(self.root / "cwds"), FAIL_COMMAND="", TEST_PLATFORM="Darwin")
         for name in ("pnpm", "node", "xvfb-run", "python3", "cargo", "rustup"):
             tool = self.bin / name
             tool.write_text('#!/bin/sh\ncommand="$(basename "$0") $*"\n'
                             'printf "%s\\n" "$command" >> "$CALL_LOG"\n'
+                            '[ "$(basename "$0")" != xvfb-run ] || printf "%s\\n" "$(basename "$PWD")" >> "$CWD_LOG"\n'
                             'if [ "$command" = "pnpm --dir ui run build" ]; then\n'
                             '  [ "$BRAVEBOT_BUILD_UNCONFIGURED" = 1 ] || exit 9\nfi\n'
                             '[ "$command" != "$FAIL_COMMAND" ]\n')
@@ -59,6 +62,7 @@ class CheckTargets(unittest.TestCase):
 
     def run_make(self, *args, **env):
         self.log.write_text("")
+        (self.root / "cwds").write_text("")
         return subprocess.run(["make", "--no-print-directory", *args], cwd=self.root,
                               env=dict(self.env, **env), capture_output=True, text=True, timeout=20)
 
@@ -204,6 +208,59 @@ class CheckTargets(unittest.TestCase):
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
 
+    def test_the_sdk_gate_builds_the_binary_before_its_tests_and_preserves_each_failure(self):
+        """The SDK's tests run a built bravebot and never build it, so a binary that fails to build
+        must stop the gate before they run, and the tests are given the path Cargo reports for the
+        binary it built, whatever target directory Cargo is configured to use."""
+        commands = ["cargo build -p bravebot-cli --bin bravebot",
+                    "pnpm --dir packages/sdk install --frozen-lockfile --ignore-scripts",
+                    "node packages/sdk/scripts/built-binary.mjs",
+                    "pnpm --dir packages/sdk run check"]
+        node = self.bin / "node"
+        node.write_text('#!/bin/sh\ncommand="$(basename "$0") $*"\n'
+                        'printf "%s\\n" "$command" >> "$CALL_LOG"\n'
+                        '[ "$command" = "node packages/sdk/scripts/built-binary.mjs" ] && '
+                        'printf "%s\\n" "$REPORTED_BINARY"\n'
+                        '[ "$command" != "$FAIL_COMMAND" ]\n')
+        pnpm = self.bin / "pnpm"
+        pnpm.write_text('#!/bin/sh\ncommand="$(basename "$0") $*"\n'
+                        'printf "%s\\n" "$command" >> "$CALL_LOG"\n'
+                        'if [ "$command" = "pnpm --dir packages/sdk run check" ]; then\n'
+                        '  printf "%s\\n" "$BRAVEBOT_BIN" > "$HANDED_BINARY"\nfi\n'
+                        '[ "$command" != "$FAIL_COMMAND" ]\n')
+        node.chmod(0o755)
+        pnpm.chmod(0o755)
+        handed = self.root / "handed"
+        for failing in ("", *commands):
+            with self.subTest(failing=failing):
+                handed.write_text("")
+                result = self.run_make("check-sdk", FAIL_COMMAND=failing,
+                                       REPORTED_BINARY="/elsewhere/target/debug/bravebot",
+                                       HANDED_BINARY=str(handed))
+                self.assertEqual(result.returncode != 0, bool(failing), result.stderr)
+                expected = commands[:commands.index(failing) + 1] if failing else commands
+                self.assertEqual(self.log.read_text().splitlines(), expected)
+                if not failing:
+                    self.assertEqual(handed.read_text().strip(), "/elsewhere/target/debug/bravebot")
+
+    def test_an_sdk_binary_path_that_cannot_be_found_stops_the_gate_before_its_tests(self):
+        """A failure to report the built binary must not run the tests against a default path."""
+        failing = "node packages/sdk/scripts/built-binary.mjs"
+        node = self.bin / "node"
+        node.write_text('#!/bin/sh\nprintf "%s\\n" "node $*" >> "$CALL_LOG"\nexit 1\n')
+        node.chmod(0o755)
+        result = self.run_make("check-sdk")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("pnpm --dir packages/sdk run check", self.log.read_text().splitlines())
+        self.assertIn(failing, self.log.read_text().splitlines())
+
+    def test_sdk_tests_that_are_no_longer_there_fail_the_gate(self):
+        """A tests directory emptied or renamed must not leave the gate green on nothing."""
+        (self.root / "packages/sdk/tests/fixture.test.ts").unlink()
+        result = self.run_make("check-sdk")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.log.read_text().splitlines(), [])
+
     def test_the_mobile_gate_tests_its_script_then_checks_every_phone_target_and_stops_at_a_failure(self):
         """The script that decides which targets this machine can check is tested before it runs,
         UniFFI's generator is formatted, linted and run after it, and a step that fails must fail
@@ -259,6 +316,20 @@ class CheckTargets(unittest.TestCase):
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
 
+    def test_linux_drivers_run_under_a_virtual_display_in_order_and_preserve_their_failure(self):
+        """CI has no desktop display, so the two drivers that seed the bridge run under a virtual
+        display, from `ui/` where their scripts are. A failed project-actions driver must be reported
+        as that failure, which the open-loops driver would hide by running after it and passing."""
+        commands = ["xvfb-run -a node scripts/drive-project-actions.mjs",
+                    "xvfb-run -a node scripts/drive-open-loops.mjs"]
+        for failing in ("", *commands):
+            with self.subTest(failing=failing):
+                result = self.run_make("check-ui-linux-drivers", FAIL_COMMAND=failing)
+                self.assertEqual(result.returncode != 0, bool(failing), result.stderr)
+                expected = commands[:commands.index(failing) + 1] if failing else commands
+                self.assertEqual(self.log.read_text().splitlines(), expected)
+                self.assertEqual((self.root / "cwds").read_text().splitlines(), ["ui"] * len(expected))
+
     def test_the_installer_test_precedes_the_lockfile_checks_and_each_failure_stops_the_gate(self):
         """Every project's lockfile gets the same gate, and the installer test and the lint's own
         cases must run before a lockfile is read."""
@@ -267,6 +338,7 @@ class CheckTargets(unittest.TestCase):
                     "pnpm --dir ui install --frozen-lockfile --lockfile-only",
                     "pnpm --dir docs/website install --frozen-lockfile --lockfile-only",
                     "pnpm --dir packages/agent-client install --frozen-lockfile --lockfile-only",
+                    "pnpm --dir packages/sdk install --frozen-lockfile --lockfile-only",
                     "python3 contrib/check-pnpm-lockfiles.py"]
         for failing in ("", *commands):
             with self.subTest(failing=failing):

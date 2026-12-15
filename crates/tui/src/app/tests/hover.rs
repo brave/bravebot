@@ -417,6 +417,7 @@ fn said_of(name: &str) -> Option<&'static str> {
         "the hint that returns a held view to its end" => t!(hover_footer_held),
         "the hint that leaves shell mode" => t!(hover_footer_cancel_shell),
         "the hint that pastes a picture" => t!(hover_footer_paste),
+        "the row that says the session is still active" => t!(hover_standing),
         "the scrollbar beside the transcript" => t!(hover_scrollbar),
         "the prompt drawn above the view" => t!(hover_pinned),
         "the button that returns a held view to its tail" => t!(hover_to_tail),

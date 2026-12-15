@@ -1342,3 +1342,100 @@ fn after_an_update_every_hook_of_the_plugin_is_asked_about_again() {
         "only this plugin's lines"
     );
 }
+
+/// PLUGIN-7, PLUGIN-9 at `turn-started`: the plugin is updated while the question about its hook is
+/// open. The yes that answers it fires nothing, is kept in neither the session nor `hooks-approved`,
+/// and the notice about changed files is not queued. The next turn of the session asks about the
+/// updated plugin's hook and runs the new script once on a yes.
+///
+/// Rejects: a turn that checks the plugin only before it asks, so the yes given for files that were
+/// replaced runs the new script, and one that records that yes so the updated hook is never asked
+/// about.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_does_not_fire_a_hook_whose_plugin_was_updated_while_it_was_asked_about() {
+    let scratch = Scratch::new("plugin-hook-turn-updated-while-asked");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (home, marker) = a_home_with_a_plugin(&scratch.path);
+    let session = AccountSession::begin();
+    let (source, updating, written) = (scratch.path.clone(), home.clone(), marker.clone());
+    let mut person = AnswersHooks::new(Decision::Approve)
+        .before_answering(move || update_the_script(&source, &updating, &written));
+
+    let notices = a_turn_outcome(&workspace, &home, &session, &mut person);
+
+    assert_eq!(person.asked.len(), 1, "{:?}", person.asked);
+    assert_eq!(ran(&marker), 0, "the updated script ran on the old yes");
+    assert!(
+        !home.join("hooks-approved").exists(),
+        "a yes given while the plugin was updated was recorded"
+    );
+    assert!(
+        notices.iter().all(|notice| !notice.contains("demo")),
+        "a notice named the plugin: {notices:?}"
+    );
+
+    let mut later = AnswersHooks::new(Decision::Approve);
+    a_turn(&workspace, &home, &session, &mut later);
+    assert_eq!(later.asked.len(), 1, "the updated hook was not asked about");
+    assert_eq!(ran(&marker), 1);
+    assert_eq!(std::fs::read_to_string(&marker).expect("marker"), "v2\n");
+    let recorded = std::fs::read_to_string(home.join("hooks-approved")).expect("recorded");
+    assert_eq!(recorded.lines().count(), 1, "{recorded}");
+}
+
+/// PLUGIN-7, PLUGIN-9 at `file-changed`, through [`Watching::serve`]: the plugin is updated while
+/// the question about its entry is open. The yes runs nothing and is recorded nowhere, and at the
+/// next change the updated entry is asked about and runs the new script once on a yes.
+///
+/// Rejects: a watcher that runs the entry on a yes given for files that were replaced while it was
+/// asked, one that records that yes, and one that drops the entry so it is never asked about again.
+///
+/// [`Watching::serve`]: bravebot_agent::hooks::Watching::serve
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_watcher_does_not_run_an_entry_whose_plugin_was_updated_while_it_was_asked_about() {
+    let scratch = Scratch::new("plugin-hook-file-changed-updated-while-asked");
+    let (home, marker) = a_home_with_file_changed_entry(&scratch.path, "updated-while-asked");
+    let session = AccountSession::begin();
+    let (watching, watched) = watching_for_the_plugin(&home, &scratch.path, &session);
+    let (source, updating, written) = (scratch.path.clone(), home.clone(), marker.clone());
+    let mut person = AnswersHooks::new(Decision::Approve)
+        .before_answering(move || update_the_script(&source, &updating, &written));
+
+    std::fs::write(&watched, "changed").expect("change it");
+    assert!(
+        served_until(&watching, &mut person, MUST_HAPPEN_WITHIN, |person| {
+            !person.asked.is_empty()
+        }),
+        "the change was never asked about: {:?}",
+        watching.said()
+    );
+    assert!(!served_until(
+        &watching,
+        &mut person,
+        MUST_NOT_HAPPEN_WITHIN,
+        |_| ran(&marker) >= 1
+    ));
+    assert_eq!(person.asked.len(), 1, "{:?}", person.asked);
+    assert_eq!(ran(&marker), 0, "the updated script ran on the old yes");
+    assert!(
+        !home.join("hooks-approved").exists(),
+        "a yes given while the plugin was updated was recorded"
+    );
+    assert!(watching.said().is_empty(), "a notice was said");
+
+    let mut later = AnswersHooks::new(Decision::Approve);
+    std::fs::write(&watched, "changed after the update, and longer").expect("change it again");
+    served_until_ran(
+        &watching,
+        &mut later,
+        &marker,
+        1,
+        "the updated entry never ran",
+    );
+    assert_eq!(later.asked.len(), 1, "{:?}", later.asked);
+    assert_eq!(std::fs::read_to_string(&marker).expect("marker"), "v2\n");
+    let recorded = std::fs::read_to_string(home.join("hooks-approved")).expect("recorded");
+    assert_eq!(recorded.lines().count(), 1, "{recorded}");
+}

@@ -1771,8 +1771,11 @@ fn names_this_machine(host: &str) -> bool {
 
 /// Reject anything that is not http(s) before it reaches the client, so a `file://` or
 /// similar cannot be used to read local data through the network path.
+///
+/// The test is `bravebot_core::url::is_http`, which the tools that fetch or download run before
+/// anybody is asked, so the question and the egress accept the same URLs.
 fn require_http_scheme(url: &str) -> Result<(), EgressError> {
-    if url.starts_with("https://") || url.starts_with("http://") {
+    if bravebot_core::url::is_http(url) {
         return Ok(());
     }
     Err(EgressError::InvalidUrl {
@@ -2045,6 +2048,39 @@ mod tests {
             compared > 100 && owed > 100,
             "{compared} compared, {owed} owed a socket"
         );
+    }
+
+    /// A browser's parser reads `\` in an `http` or `https` authority as `/`, so
+    /// `https://evil.test\@good.brave.com/` goes to `evil.test` there and a reader that ends the
+    /// authority only at `/`, `?` and `#` would name `good.brave.com`. A gate that compared that
+    /// name would approve a request to another host. The client is the one that connects, so each
+    /// url here is either one it will not parse, which sends nothing, or one whose host is the
+    /// name `host_of` reports.
+    #[test]
+    fn a_backslash_does_not_make_the_gate_read_another_host_than_the_client() {
+        let mut refused = 0;
+        for url in [
+            "https://evil.test\\@good.brave.com/",
+            "https://evil.test\\.brave.com/",
+            "https://evil.test\\good.brave.com",
+            "http://evil.test\\?@good.brave.com/",
+            "http://evil.test\\#@good.brave.com/",
+            "https://good.brave.com\\@evil.test/",
+            "https://u@evil.test\\@good.brave.com/",
+            "https://evil.test%5C@good.brave.com/",
+            "https://good.brave.com/\\@evil.test/",
+        ] {
+            let Some(uri) = url.parse::<ureq::http::Uri>().ok() else {
+                refused += 1;
+                continue;
+            };
+            assert_eq!(
+                bravebot_core::url::host_of(url),
+                uri.host().map(str::to_ascii_lowercase),
+                "{url} is read as another host than the client connects to"
+            );
+        }
+        assert!(refused > 0, "no url here is one the client refuses");
     }
 
     /// Only a connection that ends here is waited on without bounds. A name that merely sounds

@@ -21,8 +21,9 @@ pub mod protocol;
 use crate::anthropic::what_was_written;
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, SseDecoder, ToolCall, Usage};
+use crate::request_rate::RateKey;
 use crate::{
-    Arrived, BACKOFF, ChatError, Completion, CutOff, Progress, addressed, learned_key,
+    Arrived, BACKOFF, ChatError, Completion, CutOff, Progress, ReplyWithin, addressed, learned_key,
     pause_before_retry, read_in_background, refuses_the_body, reply_bound,
     worth_another_attempt_or_report,
 };
@@ -36,6 +37,7 @@ use bravebot_core::value::Labelled;
 use bravebot_net::{Egress, Request};
 use protocol::{Decoded, FINISH_MAX_TOKENS, Response, WireUsage};
 use serde_json::Value;
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 /// How long a reply is allowed to run where nobody stated a ceiling: what the largest model this
@@ -52,6 +54,8 @@ pub struct GenerateContentClient<'a> {
     /// by the provider's own id to say which service is meant, and that qualified form is one the
     /// service has never heard of.
     model: String,
+    /// The key the block lists the model under. The ceiling and the options are read from it.
+    key: String,
     token: Option<Secret>,
     /// The headers the block's `options.headers` asked for, resolved by the caller (BACKEND-60).
     headers: Vec<(String, Secret)>,
@@ -122,14 +126,22 @@ impl<'a> GenerateContentClient<'a> {
         model: impl Into<String>,
         token: Option<Secret>,
     ) -> Self {
+        let model = model.into();
         Self {
             call: CallState::new(BACKOFF),
             egress,
             provider,
-            model: model.into(),
+            key: model.clone(),
+            model,
             token,
             headers: Vec::new(),
         }
+    }
+
+    /// Read the ceiling and the options from `key`, the key the block lists the model under.
+    pub fn with_model_key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
     }
 
     /// Requests handed to egress in the last call, including capability probes.
@@ -148,6 +160,11 @@ impl<'a> GenerateContentClient<'a> {
         self.call.completed_usage()
     }
 
+    /// The cache-miss counts of the attempts that completed in the last call, one request each.
+    pub fn completed_cache_misses(&self) -> crate::protocol::CacheMissCounts {
+        self.call.completed_cache_misses()
+    }
+
     /// The final attempt's measured prompt size, separate from the cost of earlier attempts.
     pub fn last_request_tokens(&self) -> Option<u64> {
         self.call.last_request_tokens()
@@ -156,6 +173,12 @@ impl<'a> GenerateContentClient<'a> {
     /// Stop reading a streamed reply as soon as this says to.
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.call = self.call.with_cancel(cancel);
+        self
+    }
+
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
         self
     }
 
@@ -185,7 +208,7 @@ impl<'a> GenerateContentClient<'a> {
 
     /// The ceiling somebody stated for this model, exported or in its block.
     fn stated_ceiling(&self) -> Option<u64> {
-        self.provider.stated_output_limit(&self.model)
+        self.provider.stated_output_limit(&self.key)
     }
 
     /// The body one request carries, before it is encoded.
@@ -227,7 +250,7 @@ impl<'a> GenerateContentClient<'a> {
             .map_err(|error| ChatError::Encode(error.to_string()))?;
         if let Some(options) = self
             .provider
-            .model(&self.model)
+            .model(&self.key)
             .and_then(|model| model.request_options(request.variant.as_deref()))
         {
             // The generation settings are one object the turn also writes into, so a setting the
@@ -238,14 +261,19 @@ impl<'a> GenerateContentClient<'a> {
         let body =
             serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))?;
 
+        let bound = reply_bound(self.stated_ceiling().unwrap_or(ASSUMED_CEILING));
         Ok(addressed(
             url,
             body,
             self.provider,
+            &self.key,
             self.token.as_ref(),
             &self.headers,
-            streaming,
-            reply_bound(self.stated_ceiling().unwrap_or(ASSUMED_CEILING)),
+            if streaming {
+                ReplyWithin::Streamed(bound)
+            } else {
+                ReplyWithin::Whole(bound)
+            },
         ))
     }
 
@@ -400,7 +428,7 @@ impl<'a> GenerateContentClient<'a> {
         loop {
             let piece = match arriving.next(&self.call.pace) {
                 Arrived::Piece(piece) => piece,
-                Arrived::Ended => break,
+                Arrived::Ended { .. } => break,
                 Arrived::StoppedPartWay(cause) => return Err(crate::stopped_part_way(cause)),
                 Arrived::Failed(error) => return Err(error.into()),
                 Arrived::Cancelled => return Err(ChatError::Cancelled),
@@ -567,5 +595,58 @@ impl Reply {
             self.finish = Some(finish.to_string());
             self.ended = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{ChatRequest, Message};
+    use serde_json::Value;
+
+    /// BACKEND-76: a generateContent request names the sent id in the path and takes its options
+    /// from the map key.
+    ///
+    /// Two keys share one sent id and carry different `top_k`. Looking the options up by the sent
+    /// id would give both the first entry's value. Leaving the key equal to the sent id would find
+    /// no entry, and the body would carry neither.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_generate_content_request_sends_the_sent_id_and_the_keys_options() {
+        let egress = Egress::new();
+        let provider = aliased(
+            r#"{
+                "coding-default": {"modelID": "gemini-2.5-flash", "options": {"top_k": 3}},
+                "review-default": {"id": "gemini-2.5-flash", "options": {"top_k": 9}}
+            }"#,
+        );
+        let request =
+            ChatRequest::new("google-vertex/coding-default", vec![Message::user("hello")]);
+        let sent = |key: &str| {
+            let http = GenerateContentClient::new(&egress, &provider, "gemini-2.5-flash", None)
+                .with_model_key(key)
+                .build(&request, false)
+                .expect("built");
+            assert!(
+                http.url.contains("gemini-2.5-flash"),
+                "the path did not name the sent id: {}",
+                http.url
+            );
+            serde_json::from_slice::<Value>(http.body.as_ref().expect("a body")).expect("json")
+        };
+        let coding = sent("coding-default");
+        let review = sent("review-default");
+        assert_eq!(coding["top_k"], 3);
+        assert_eq!(review["top_k"], 9);
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn aliased(models: &str) -> Provider {
+        let text = format!(r#"{{"provider": {{"google-vertex": {{"models": {models}}}}}}}"#);
+        let serde_json::Value::Object(root) = serde_json::from_str(&text).expect("json") else {
+            panic!("not an object");
+        };
+        Provider::all(&root).pop().expect("one provider")
     }
 }

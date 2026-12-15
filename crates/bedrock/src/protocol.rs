@@ -23,6 +23,10 @@ use bravebot_aichat::protocol::{Cached, Effort};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// The lifetime word this API states for a cache write it will keep for an hour. A write it keeps
+/// for five minutes is stated as `5m`, and only the hour is charged above the five-minute rate.
+pub const ONE_HOUR_TTL: &str = "1h";
+
 /// The stop reason meaning the reply hit the ceiling rather than finishing.
 pub const STOP_REASON_MAX_TOKENS: &str = "max_tokens";
 
@@ -296,7 +300,7 @@ impl ReplyBlock {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BedrockUsage {
     #[serde(default)]
@@ -311,6 +315,24 @@ pub struct BedrockUsage {
     /// Tokens written into the cache on the way past, reported apart for the same reason.
     #[serde(default)]
     pub cache_write_input_tokens: Option<u64>,
+    /// The write split by lifetime, which this API states beside the total: one entry for each
+    /// lifetime it wrote part of the write for. `None` where the reply leaves it out, which is
+    /// every reply of a service that does not split a write.
+    #[serde(default)]
+    pub cache_details: Option<Vec<CacheDetail>>,
+}
+
+/// One lifetime's share of a cache write, as this API states it.
+///
+/// The lifetime is the word `5m` or `1h`, and only the one-hour share is charged above the
+/// five-minute rate. A field the reply leaves out or states as `null` carries nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheDetail {
+    #[serde(default)]
+    pub input_tokens: Option<u64>,
+    #[serde(default)]
+    pub ttl: Option<String>,
 }
 
 /// One frame of a streamed reply.
@@ -555,6 +577,25 @@ impl ConverseRequest {
         self
     }
 
+    /// Whether this request carries a cache breakpoint anywhere, which is what a refusal of the
+    /// breakpoints could be about.
+    pub fn carries_breakpoints(&self) -> bool {
+        self.tool_config
+            .iter()
+            .flat_map(|c| &c.tools)
+            .any(|entry| matches!(entry, ToolEntry::CachePoint(_)))
+            || self
+                .system
+                .iter()
+                .flatten()
+                .any(|block| matches!(block, SystemBlock::CachePoint(_)))
+            || self
+                .messages
+                .iter()
+                .flat_map(|message| &message.content)
+                .any(|block| matches!(block, Block::CachePoint(_)))
+    }
+
     /// Whether any breakpoint this request carries states a lifetime, which is what a refusal of a
     /// lifetime could be about.
     pub fn states_a_lifetime(&self) -> bool {
@@ -764,6 +805,20 @@ impl From<BedrockUsage> for bravebot_aichat::protocol::Usage {
     fn from(usage: BedrockUsage) -> Self {
         let read = usage.cache_read_input_tokens.unwrap_or(0);
         let written = usage.cache_write_input_tokens.unwrap_or(0);
+        // A share is part of the write, so a figure past the total is cut to it. The service
+        // states one entry for each lifetime it wrote part of the write for, so the one-hour
+        // share is what the entries naming that lifetime hold, added. An entry that states no
+        // figure, and a reply that states no split, leave the share at zero, which reads the
+        // write as the shorter one. The sum saturates, since the figures are the service's.
+        let written_1h = usage
+            .cache_details
+            .as_deref()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry.ttl.as_deref() == Some(ONE_HOUR_TTL))
+            .filter_map(|entry| entry.input_tokens)
+            .fold(0u64, u64::saturating_add)
+            .min(written);
         Self {
             // Everything the request carried, whoever read it. This API states `inputTokens`
             // net of the cache, so a round that hit it reports a fraction of the prompt it
@@ -783,6 +838,7 @@ impl From<BedrockUsage> for bravebot_aichat::protocol::Usage {
             cached: Cached {
                 read_tokens: read,
                 written_tokens: written,
+                written_1h_tokens: written_1h,
                 stated: usage.cache_read_input_tokens.is_some()
                     || usage.cache_write_input_tokens.is_some(),
             },
@@ -1250,6 +1306,7 @@ mod tests {
             output_tokens: 40,
             cache_read_input_tokens: Some(900),
             cache_write_input_tokens: Some(88),
+            cache_details: None,
         }
         .into();
         assert_eq!(
@@ -1270,6 +1327,7 @@ mod tests {
             output_tokens: 40,
             cache_read_input_tokens: Some(900),
             cache_write_input_tokens: Some(88),
+            cache_details: None,
         }
         .into();
         assert_eq!(
@@ -1281,6 +1339,7 @@ mod tests {
             output_tokens: 40,
             cache_read_input_tokens: Some(largest),
             cache_write_input_tokens: Some(88),
+            cache_details: None,
         }
         .into();
         assert_eq!(
@@ -1292,6 +1351,7 @@ mod tests {
             output_tokens: 40,
             cache_read_input_tokens: Some(900),
             cache_write_input_tokens: Some(largest),
+            cache_details: None,
         }
         .into();
         assert_eq!(
@@ -1319,6 +1379,7 @@ mod tests {
             output_tokens: 40,
             cache_read_input_tokens: Some(900),
             cache_write_input_tokens: Some(88),
+            cache_details: None,
         }
         .into();
         let fresh: bravebot_aichat::protocol::Usage = BedrockUsage {
@@ -1326,6 +1387,7 @@ mod tests {
             output_tokens: 40,
             cache_read_input_tokens: Some(0),
             cache_write_input_tokens: Some(0),
+            cache_details: None,
         }
         .into();
 
@@ -1361,6 +1423,159 @@ mod tests {
             !silent.cached.stated,
             "a round that stated no cache figure read as a miss"
         );
+    }
+
+    /// The service splits a write by lifetime, and only the one-hour part of it is charged above
+    /// the five-minute rate, so a reader that takes the write whole prices every Bedrock write as
+    /// a five-minute one.
+    #[test]
+    fn the_one_hour_share_of_a_write_is_read_from_the_lifetime_split() {
+        fn detail(tokens: Option<u64>, ttl: Option<&str>) -> CacheDetail {
+            CacheDetail {
+                input_tokens: tokens,
+                ttl: ttl.map(str::to_string),
+            }
+        }
+        let share = |details: Option<Vec<CacheDetail>>| {
+            let usage: bravebot_aichat::protocol::Usage = BedrockUsage {
+                input_tokens: 12,
+                output_tokens: 40,
+                cache_read_input_tokens: Some(0),
+                cache_write_input_tokens: Some(100),
+                cache_details: details,
+            }
+            .into();
+            usage.cached.written_1h_tokens
+        };
+
+        assert_eq!(share(None), 0, "a reply that split nothing");
+        assert_eq!(
+            share(Some(vec![detail(Some(100), Some("5m"))])),
+            0,
+            "a five-minute write read as a one-hour one"
+        );
+        assert_eq!(
+            share(Some(vec![detail(Some(40), Some("1h"))])),
+            40,
+            "the one-hour entry was not read"
+        );
+        assert_eq!(
+            share(Some(vec![
+                detail(Some(30), Some("1h")),
+                detail(Some(52), Some("5m")),
+                detail(Some(18), Some("1h")),
+            ])),
+            48,
+            "the one-hour entries were not summed across lifetimes"
+        );
+        assert_eq!(
+            share(Some(vec![detail(None, Some("1h"))])),
+            0,
+            "an entry stating no figure was counted"
+        );
+        assert_eq!(
+            share(Some(vec![
+                detail(Some(100), None),
+                detail(Some(100), Some(""))
+            ])),
+            0,
+            "an entry naming no one-hour lifetime was counted"
+        );
+        assert_eq!(
+            share(Some(vec![detail(Some(500), Some("1h"))])),
+            100,
+            "a one-hour share above the write was not cut to it"
+        );
+        assert_eq!(
+            share(Some(vec![
+                detail(Some(u64::MAX), Some("1h")),
+                detail(Some(u64::MAX), Some("1h")),
+            ])),
+            100,
+            "a sum of two figures at the largest number wrapped"
+        );
+        assert_eq!(
+            (share(Some(vec![detail(Some(40), Some("1h"))])), {
+                let usage: bravebot_aichat::protocol::Usage = BedrockUsage {
+                    input_tokens: 12,
+                    output_tokens: 40,
+                    cache_read_input_tokens: Some(0),
+                    cache_write_input_tokens: Some(100),
+                    cache_details: Some(vec![detail(Some(40), Some("1h"))]),
+                }
+                .into();
+                (
+                    usage.cached.read_tokens,
+                    usage.cached.written_tokens,
+                    usage.prompt_tokens,
+                )
+            }),
+            (40, (0, 100, 112)),
+            "the aggregate the reply stated was changed by reading its split"
+        );
+    }
+
+    /// BACKEND-31's shape rules: a split that is absent or `null`, and an entry naming no one-hour
+    /// lifetime, all give 0, so a write the reply does not split is read as the shorter one.
+    #[test]
+    fn a_split_the_reply_leaves_out_reads_as_the_shorter_write()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let share = |usage: Value| -> Result<u64, serde_json::Error> {
+            let parsed: BedrockUsage = serde_json::from_value(usage)?;
+            let usage: bravebot_aichat::protocol::Usage = parsed.into();
+            Ok(usage.cached.written_1h_tokens)
+        };
+        let write = |added: Value| {
+            let mut usage = json!({
+                "inputTokens": 100,
+                "outputTokens": 7,
+                "cacheWriteInputTokens": 100,
+            });
+            if let Some(added) = added.as_object() {
+                for (key, value) in added {
+                    usage[key.as_str()] = value.clone();
+                }
+            }
+            usage
+        };
+
+        assert_eq!(
+            share(write(Value::Null))?,
+            0,
+            "a reply that stated no split"
+        );
+        assert_eq!(
+            share(write(json!({"cacheDetails": null})))?,
+            0,
+            "a split stated as null"
+        );
+        assert_eq!(
+            share(write(json!({"cacheDetails": []})))?,
+            0,
+            "a split holding no entry"
+        );
+        assert_eq!(
+            share(write(
+                json!({"cacheDetails": [{"inputTokens": 100, "ttl": "5m"}]})
+            ))?,
+            0,
+            "a split of five-minute entries alone"
+        );
+        assert_eq!(
+            share(write(
+                json!({"cacheDetails": [{"inputTokens": null, "ttl": "1h"}]})
+            ))?,
+            0,
+            "a one-hour entry stating no figure"
+        );
+        assert_eq!(
+            share(write(
+                json!({"cacheDetails": [{"inputTokens": 40, "ttl": "1h"}]})
+            ))?,
+            40,
+            "the one-hour share the reply stated"
+        );
+        Ok(())
     }
 
     /// The prompt and the schemas are the same bytes every round, so the request says so.
@@ -1738,6 +1953,7 @@ mod tests {
             output_tokens: 20,
             cache_read_input_tokens: Some(0),
             cache_write_input_tokens: Some(0),
+            cache_details: None,
         }
         .into();
         assert_eq!(usage.prompt_tokens, 100);

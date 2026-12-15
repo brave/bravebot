@@ -11,13 +11,20 @@ Run `make check-spec` before committing changes to spec clauses, their reference
 symbols or call sites, or `agents/unverified-clauses.txt`. This catches stale verification metadata while
 the change is still local. The broader before-push requirements below still apply.
 
-## Before a commit
+## Before a commit and before a push
 
 **fmt and clippy.** Both take seconds and have no exemption for a change that only touched a
-comment or a name: they fail on those as readily as on anything else, and `make init` installs a
-pre-commit hook that refuses a commit failing either. The hook skips a commit that stages nothing
-but files under `docs/` or `agents/`, Markdown, `LICENSE` or `CODEOWNERS`, which nothing compiled
-reads; a commit that stages anything else, or nothing, runs both.
+comment or a name: they fail on those as readily as on anything else. Run them before a push. The
+commit hook runs neither, so a commit costs no build. The checks are in
+[.githooks/pre-push-checks](../../.githooks/pre-push-checks), which a pre-push hook has to call with
+the hook's standard input and arguments (`"$(dirname "$0")/pre-push-checks" "$@"`). This repository tracks no pre-push
+hook, so `make hooks` installs the script beside the other hooks and nothing runs it until the
+pre-push hook of your clone calls it. Without that call, only CI runs fmt and clippy. The script
+reads the refs being pushed and skips both checks when the push changes nothing but files under
+`docs/` or `agents/`, Markdown, `LICENSE` or `CODEOWNERS`, which nothing compiled reads; a push that
+changes anything else, or names no ref, runs both. For a new branch, the script scans the commits
+that no remote-tracking ref of the remote being pushed to has, including a root commit and what a
+merge changes, and runs both checks when it is given no remote name or a git command fails.
 
 The workspace manifest holds a `[workspace.lints.clippy]` table of lints that code in this tree has no
 violation of: `unwrap_used`, `todo`, `unimplemented`, `dbg_macro`, `unused_async`, `large_futures`,
@@ -74,8 +81,9 @@ Adding one means adding a clippy target for it to CI and to this page, then list
 `make check` and `make check-scripts` also fail when a Verus contract or assumption in `crates/`
 differs from `verify/contracts.txt`.
 `make check-verus` runs Verus, which brings its own toolchain, so `make check` leaves it to CI's
-`Verus` job, as it leaves `make check-fuzz` to the fuzz job. [verification.md](verification.md)
-says when that job runs and how to run it here.
+`Verus` job, which runs on a version tag, and to the daily Verus nightly workflow, as it leaves
+`make check-fuzz` to the fuzz job. [verification.md](verification.md) says when those run and how
+to run it here.
 
 Clippy also refuses every call the tree starts a program with (`clippy.toml`,
 [SANDBOX-30](../specs/sandboxing.md#SANDBOX-30)), whatever names the program. A program is started
@@ -249,7 +257,11 @@ surface this workspace does not compile, so no Rust test can observe them and `m
 did. Run this for a change under `ui/`. On macOS it needs a logged-in
 desktop session. On Linux it needs `xvfb-run` and Electron's runtime libraries; CI
 installs `xvfb`, `libgtk-3-0`, `libnss3` and `libasound2t64`. CI uses the same build
-and walkthrough targets, with a separate timeout for the walkthrough.
+and walkthrough targets, with a separate timeout for the walkthrough. After the walkthrough the
+Front end job runs `make check-ui-linux-drivers`, which drives `ui/scripts/drive-project-actions.mjs`
+and `ui/scripts/drive-open-loops.mjs` under `xvfb-run`. Both use a disposable home and a model
+service of their own, so they need no credentials. `make check-ui` does not run them, because
+they need `xvfb-run`, which exists only on Linux.
 The check build leaves out backend credentials, even when your development build has
 them, so the walkthrough can test the unconfigured app without using your account.
 Run `pnpm --dir ui run build` afterwards to restore a configured development build.
@@ -261,6 +273,13 @@ job runs it, and the classifier gives it to any change under `packages/agent-cli
 Run it for a change to the session view or the client.
 
 `make check-mobile` runs `cargo check` of the crates the phone apps link for `aarch64-linux-android`, `x86_64-linux-android`, `aarch64-apple-ios` and `aarch64-apple-ios-sim`, failing on any warning, with `contrib/check-mobile.py` deciding what this machine can check. A pure Rust crate (today `bravebot-view-wire` and `bravebot-session-presenter`) needs only each target's standard library, which the target installs with `rustup`, and is checked for every target on any machine. A crate whose build compiles C (today `bravebot-session-client`, whose `bravebot-listener` brings in `ring`, and `bravebot-session-bindings`, which links it) needs Apple's SDK for the iOS targets, which only macOS has, and the Android NDK's clang for the Android targets, found from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT` or `ANDROID_NDK_LATEST_HOME`; it is checked for the targets the machine has, and the script names the ones it left out, so `make check-all-local` passes on a machine with neither. `MOBILE_REQUIRED` names targets a run must check, and the run fails if it skipped one. The Mobile app CI job runs on macOS, which has both, with all four required, for any change the classifier gives to the Rust jobs. Add a crate to `MOBILE_PURE_CRATES` or `MOBILE_NATIVE_CRATES` in the Makefile when the phone first links it. The same target formats, lints with warnings failing, and runs UniFFI's generator, `bravebot-uniffi-bindgen` under `uniffi-bindgen/`, the build tool that writes the phone apps' Kotlin and Swift code. It is a workspace of its own with its own lockfile, so no build of the root workspace compiles it, a release included, and `make check-deps` checks its graph as it checks the fuzz package's. Last, `contrib/check-bindings.py` fails where the root lockfile and the generator's hold different releases of a UniFFI crate, builds `bravebot-session-bindings` for the machine it runs on, generates the Kotlin bindings from that library with Cargo offline, and fails where the Kotlin does not declare each object and interface the crate exports, or holds a pattern known not to compile: a method named `close`, which every generated class already has, or a field named `message` in an error. Compiling that Kotlin waits for the Android app's Gradle build.
+
+`make check-android` builds the Android app in `apps/android` with Gradle: its three modules (`contrib/check-android-modules.py` holds the shape: `:core` is plain Kotlin and nothing depends on `:app`), the Kotlin and its generated bindings, Android lint, the JVM tests of both build types, and a debug and a release APK. Gradle runs `contrib/android-rust.py`, which builds the session client for each Android ABI with the NDK's linker, has UniFFI write the Kotlin, so nothing generated is committed. Then `contrib/check-android-apk.py` reads both APKs and fails where the release one holds the recorded session that only the debug build carries, or a Rust library that is not stripped. It needs the Android SDK (`ANDROID_HOME`), JDK 21 and NDK 27.1, and no device. The Android app CI job runs it, and the classifier gives it to any change under `apps/android/`, to the crates the app builds, and to the scripts above. It is not part of `make check-affected` or `make check-all`, which stay usable without the SDK; the classifier says so when the job is needed. `make check-android-deps` checks the libraries the release app ships against OSV-Scanner's advisories and `apps/android/licences.txt`, and runs in the dependency policy job. `make check-android-device` installs the debug build and then the release build on one attached device or emulator, and checks that each shows the phone's words and that a screenshot of the debug window shows them while one of the release window does not, which is the only check that the activity sets `FLAG_SECURE`. It changes that device, so no job runs it and a person or an agent runs it on a device they have authorised.
+
+`make check-sdk` builds `bravebot`, then installs, type-checks, builds and tests `packages/sdk`. Its
+tests run that binary against a model service of their own, an empty home and a scratch project, so
+they need no credentials and no desktop session. The SDK CI job runs it, and the classifier gives it
+to any change under `packages/sdk/` or under `crates/`.
 
 `make check-scripts` checks that every required gate runs, that UI, installer and lockfile
 failures reach the caller, and that scanner failures cannot pass as empty scans. The installer
@@ -422,7 +441,7 @@ binary (from cargo-nextest's JUnit output, or from `cargo test -- --report-time`
 installed), the median of a cold `bravebot --version` and of the terminal client's first screen, the
 slowest compile units of a cold `cargo build --release --timings` and the ones on its critical path, the
 size of each release binary and, where cargo-bloat is installed, the crates behind it, and the wall time
-of each script `check-scripts` and the commit hook run. A lane whose tool is missing says so and has no
+of each script `check-scripts` and CI run. A lane whose tool is missing says so and has no
 candidates. It then samples the tests and starts that came out over their threshold with `perf` (the
 `functions` lane), and ranks the functions in them by the samples they hold themselves and by the samples
 they are on the stack for, with the file and line of each. On a machine where `perf` is missing or the
@@ -465,7 +484,7 @@ gap makes fail, and is the one to read while translating. Run the check before a
 `crates/i18n/locales`.
 
 `make check-versions` holds every file that states the version to the workspace manifest: the
-published wrapper and the desktop application, each of which states it in its own
+published wrapper, the desktop application and the unpublished SDK, each of which states it in its own
 `package.json`; a pnpm lockfile records no version for the project it locks. `make
 check` runs it and so does CI, because the tagging path's own refusal fires on release day, which
 is long after the pull request that moved one file and not the others. It carries a `--selftest`,
@@ -533,6 +552,24 @@ Locally it reads this branch's commits, uncommitted edits and untracked files ag
 base with `upstream/main`, or `origin/main` without one, or `BASE=<ref>`, and reads a title and body
 only where `PR_TITLE` and `PR_BODY` are set. It carries a `--selftest`, which `make check-narration`
 runs first.
+
+`make check-stale-issue-marks` fails on a spec under `docs/specs/` that names a closed issue as the
+reason a case is missing: a PROMPT-11 cell in [prompting.md](../specs/prompting.md#PROMPT-11) that
+says an untested transition is open as an issue, or a `**Not built:**` paragraph elsewhere that
+cites one for the same reason ([plugins.md](../specs/plugins.md) describes that convention). It
+reads narrower than any issue number in a spec: an ordinary citation, or a Known cost a spec
+already accepts, names an issue too, and closing that issue does not make the text wrong, so only a
+mark using one of a fixed set of phrases near the link counts. The list is in
+[../../contrib/check-stale-issue-marks.py](../../contrib/check-stale-issue-marks.py). Deciding
+whether a cited issue is closed needs the network and a token, which `make check-spec` and `make
+check-security` do not use, so neither runs it and `check-all` does not either. CI runs it in its
+own workflow, `.github/workflows/stale-issue-marks.yml`, on a schedule rather than on every pull
+request: an issue closes on a day nobody touches this repository, and a check that only ran on a
+pull request would never see it. The pull request trigger there runs only the script's selftest.
+`TRACKER=<file>` reads the JSON `gh issue list --json number,title,state` prints from a file
+instead of calling `gh`, for a run with no network or against an older tree, the same convention
+`agents/skills/security-audit/security-audit.py --tracker FILE` already uses. It carries a
+`--selftest`, which `make check-stale-issue-marks` runs first.
 
 `make check-npm` lints the pnpm lockfiles, as CI does, and runs the tests under `npm/tests`. They
 hold the release origin the script that builds the platform packages downloads from to this

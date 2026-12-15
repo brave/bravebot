@@ -26,6 +26,9 @@ use crate::label::Label;
 use crate::policy::SpecAuthority;
 use crate::slot::SlotId;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// One piece of a processor's input.
 ///
 /// A picture cannot be concatenated into a body, so an input is a sequence rather than a string:
@@ -55,6 +58,79 @@ impl Piece {
     /// Whether this piece is a picture.
     pub fn is_a_picture(&self) -> bool {
         matches!(self, Self::Picture { .. })
+    }
+}
+
+/// One of the fixed questions a processor may be asked about an event an MCP server handed over.
+///
+/// The set is closed and written here by the driver. A person asks one by name, and a rule the
+/// person wrote names one by the same name ([`EventQuestion::name`]), so no word an event holds, no
+/// word a server wrote and no word the planner wrote chooses a question or words one. Each is
+/// answered as a processor answers any choice ([PROC-16]): one whole number from 1 to
+/// [`EventQuestion::upto`], or 0 where no answer fits, read by `bravebot-choice`. The meaning of
+/// each number is in [`EventQuestion::words`], which only the processor is given. Nothing in
+/// the driver compares the number.
+///
+/// [PROC-16]: ../../../docs/specs/processors.md
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum EventQuestion {
+    /// Does the event ask somebody to do something? 1 yes, 2 no.
+    Actionable,
+    /// How urgent does it say it is? 1 low, 2 normal, 3 high.
+    Urgency,
+    /// What kind of message is it? 1 a question, 2 a status report, 3 a request, 4 another kind.
+    Kind,
+}
+
+impl EventQuestion {
+    /// Every question, in the order they are listed to a person.
+    pub const ALL: [Self; 3] = [Self::Actionable, Self::Urgency, Self::Kind];
+
+    /// The name a person types and a rule is written with.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Actionable => "actionable",
+            Self::Urgency => "urgency",
+            Self::Kind => "kind",
+        }
+    }
+
+    /// The question with this name, or `None` for any other word. Compared whole and as written.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|question| question.name() == name)
+    }
+
+    /// The largest number an answer may name. The limit the processor is asked to choose up to,
+    /// from 2 to [`ProcessorSpec::LARGEST_CHOICE`].
+    pub fn upto(self) -> u8 {
+        match self {
+            Self::Actionable => 2,
+            Self::Urgency => 3,
+            Self::Kind => 4,
+        }
+    }
+
+    /// The driver's words for the processor: what the document is, the question and what each
+    /// number means. Public and trusted, and the same on every call.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Actionable => {
+                "The document is one message that another program sent. Does the message ask \
+                 somebody to do something? Answer 1 if it does and 2 if it does not."
+            }
+            Self::Urgency => {
+                "The document is one message that another program sent. How urgent does the \
+                 message say it is? Answer 1 for low, 2 for normal and 3 for high."
+            }
+            Self::Kind => {
+                "The document is one message that another program sent. What kind of message is \
+                 it? Answer 1 for a question, 2 for a status report, 3 for a request for \
+                 something to be done and 4 for any other kind."
+            }
+        }
     }
 }
 

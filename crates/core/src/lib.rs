@@ -30,9 +30,12 @@ use vstd::prelude::*;
 pub mod ambient;
 pub mod apply;
 pub mod ask;
+pub mod board;
 pub mod cancel;
 mod canonical;
 pub mod capability;
+#[path = "../../sandbox-rules/src/carried_ipv4.rs"]
+mod carried_ipv4;
 pub mod colour_codes;
 pub mod command;
 mod compare;
@@ -52,6 +55,7 @@ pub mod message;
 pub mod paging;
 pub mod permissions;
 pub mod policy;
+pub mod private_values;
 pub mod processor;
 pub mod programs;
 pub mod protected;
@@ -80,6 +84,7 @@ pub use ask::{Answer, Choice, Prompt, Question};
 pub use cancel::Cancel;
 pub use capability::{Capability, CapabilitySet, ConnectorName, ServerAlias};
 pub use command::{Pipeline, Stage};
+pub use compare::same_variable;
 pub use counts::saturating_token_sum;
 pub use delegate::{DelegateSpec, Kind as DelegateKind};
 pub use event::{Event, NullSink, Principle, RecordingSink, Role, Sink};
@@ -90,7 +95,7 @@ pub use policy::{
     Declassification, Denial, PathObserved, PathsObserved, PlanLabelled, Policy, ReleasePlan,
     Routing,
 };
-pub use processor::ProcessorSpec;
+pub use processor::{EventQuestion, ProcessorSpec};
 pub use programs::TrustedPrograms;
 pub use pure::Filter;
 pub use reference::{Presentation, Reference};

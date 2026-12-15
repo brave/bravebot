@@ -192,6 +192,11 @@ pub(super) fn targets() -> Vec<Target> {
             hints::paste_acted,
         ),
         Target::plain(
+            "the row that says the session is still active",
+            || hints::located(hints::with_the_session_still_active),
+            |_, action| *action == Action::Status,
+        ),
+        Target::plain(
             "the scrollbar beside the transcript",
             scrollbar::located_in_the_track,
             scrollbar::bar_acted,

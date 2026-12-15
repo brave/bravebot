@@ -563,6 +563,8 @@ impl Session {
             | Footer::Outputs
             | Footer::Background
             | Footer::Paste => true,
+            // Drawn only while something is going on, and `/status` answers whatever the box holds.
+            Footer::Standing => self.is_standing(),
             Footer::Shortcuts => self.can_ask_for_shortcuts(),
             Footer::CancelShell => {
                 self.shell

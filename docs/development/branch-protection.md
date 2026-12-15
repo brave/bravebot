@@ -23,6 +23,12 @@ context whose workflow does not start at all never reports and holds every merge
 that holds a required check has no `paths:` filter on its `on:` triggers. A context matches the
 job's display name exactly, and one saved with a leading space matches nothing.
 
+The `Verus` job in `ci.yml` runs only on a `v*` tag and on a manual run of CI, so on every pull
+request and every merge queue run it reports as skipped and the required `Verus` context passes
+without Verus having run. The context holds a merge only if the job reports, which it does. The
+daily `Verus nightly` workflow names its job `Verus` as well and does not run on a pull request or
+the merge queue.
+
 ## The merge queue
 
 The ruleset has a merge queue with the squash method. The queue builds a branch holding the pull
@@ -70,10 +76,10 @@ Two alternatives keep a stale approval from counting and were not taken:
 
 The setting applies to every pull request and every reviewer, so a human approval also survives
 later pushes. A push that changes what a person approved still merges on the old approval. Nothing
-requires a re-review after such a push. What exists is the pr-fix skill, which asks
-netzenbot-reviewer to review the new head after each push it makes
-([../../agents/skills/pr-fix/SKILL.md](../../agents/skills/pr-fix/SKILL.md)). Whoever merges
-compares the head they are merging against the head that was approved.
+requires a re-review after such a push. What exists is the pr-fix skill, which asks each account whose
+latest review requests changes (netzenbot-reviewer where none does) to review the new head after each push it makes
+([../../agents/skills/pr-fix/SKILL.md](../../agents/skills/pr-fix/SKILL.md)). An approval given before
+a push is not re-requested. Whoever merges compares the head they are merging against the head that was approved.
 
 Whether a substantive push after an approval should require a re-review is open. Answering it means
 changing the setting or adding a check, and both change this page.

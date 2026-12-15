@@ -109,7 +109,7 @@ use std::process::Stdio;
 /// command in the run above. The opener does not start PowerShell.
 const CODE_SELECTORS: [(&str, Names); 32] = [
     selectors::BROWSER,
-    ("HOME", Names::Directory),
+    ("HOME", Names::Home),
     ("XDG_DATA_HOME", Names::Directory),
     ("XDG_DATA_DIRS", Names::Directories),
     ("XDG_CONFIG_HOME", Names::Directory),
@@ -136,9 +136,9 @@ const CODE_SELECTORS: [(&str, Names); 32] = [
     ("ProgramFiles", Names::Directory),
     ("ProgramW6432", Names::Directory),
     ("ProgramFiles(x86)", Names::Directory),
-    ("LOCALAPPDATA", Names::Directory),
-    ("APPDATA", Names::Directory),
-    ("USERPROFILE", Names::Directory),
+    ("LOCALAPPDATA", Names::Home),
+    ("APPDATA", Names::Home),
+    ("USERPROFILE", Names::Home),
     ("PSModulePath", Names::Directories),
 ];
 
@@ -235,7 +235,7 @@ fn opening(program: &Resolved, arguments: &[String]) -> std::process::Command {
         program,
         arguments,
         std::env::vars_os(),
-        &bravebot_sandbox::programs::outside_stage_writable,
+        &bravebot_sandbox::programs::Judge::recorded(),
     )
 }
 
@@ -245,7 +245,7 @@ fn opening_against(
     program: &Resolved,
     arguments: &[String],
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> std::process::Command {
     let held: Vec<(OsString, OsString)> = held.into_iter().collect();
     let prefixes_with_a_slash: Vec<&str> = FILE_NAME_PREFIXES
@@ -295,25 +295,19 @@ const READ_UNDER_HOME: [&str; 2] = [".config", ".local/share/applications"];
 /// where `HOME` names a directory other than the account's home, since the program then reads the
 /// account's home instead. Where `HOME` is the account's home, the persistence locations refuse the
 /// stage the writes (SANDBOX-18). Each path in [`READ_UNDER_HOME`] is judged
-/// as it is when it exists (a link counts and is followed by the judgment). One that does not exist
+/// as it is when it exists (a link counts and is followed by the judgment), and is accepted only
+/// when no directory a stage may write lies inside it. One that does not exist
 /// is judged by the nearest existing directory above it below `home`, since whoever may write that
 /// directory can make the path. `home` itself is judged by [`CODE_SELECTORS`].
 fn home_reads_outside_stage_writable(
     home: &Path,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> bool {
-    READ_UNDER_HOME.iter().all(|under| {
-        let mut path = home.join(under);
-        while path != home {
-            if path.symlink_metadata().is_ok() {
-                return outside_stage_writable(&path);
-            }
-            if !path.pop() {
-                break;
-            }
-        }
-        true
-    })
+    bravebot_sandbox::programs::under_home_outside_stage_writable(
+        home,
+        &READ_UNDER_HOME,
+        outside_stage_writable,
+    )
 }
 
 #[cfg(test)]
@@ -1705,6 +1699,170 @@ mod tests {
         );
     }
 
+    /// The same bound on Windows, where only the program the command started is ended. The
+    /// regression it rejects: the deadline path of [`crate::testutil::wait_within`] not
+    /// returning on Windows, so a `powershell` that never exits stalls the run, not naming the
+    /// run that timed out, or leaving the program it started running. A deadline that only
+    /// reports the timeout while the program keeps running would pass a check on the message
+    /// alone, so the test also checks that the exact process it started is gone. A command that
+    /// ends in time returns its exit code.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_command_that_does_not_end_is_killed_at_the_deadline_and_one_that_ends_is_not() {
+        // The quick command is waited on from a thread, so a helper that does not return for it
+        // fails this test at a deadline of its own, named for this check, and does not stall the
+        // run before the second check starts.
+        let (quick_sender, quick_receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut quick = std::process::Command::new("cmd");
+            quick.args(["/D", "/C", "exit 3"]);
+            let status = crate::testutil::status_within(
+                &mut quick,
+                std::time::Duration::from_secs(60),
+                "a quick command",
+            );
+            let _ = quick_sender.send(status);
+        });
+        let status = quick_receiver
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .unwrap_or_else(|error| panic!("no status for the quick command in 120s: {error}"));
+        assert_eq!(status.code(), Some(3));
+
+        // The test starts the program that never ends and keeps its id, so that the test thread
+        // can end exactly that program if the thread that waits on it stalls.
+        let mut never = std::process::Command::new("ping");
+        never
+            .args(["-n", "600", "127.0.0.1"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let mut child = never.spawn().expect("ping started");
+        let id = child.id();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let entered = std::time::Instant::now();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::testutil::wait_within(
+                    &mut child,
+                    std::time::Duration::from_millis(500),
+                    "a command that never ends",
+                )
+            }));
+            let waited = entered.elapsed();
+            // `child` is still held here, so the same handle that started the program reports
+            // whether it ended. Only `Ok(Some(_))` is proof that it ended: a program still
+            // running (`Ok(None)`) and a failed query (`Err`) both fail the test, and the
+            // program is killed and waited on so that neither leaves it running.
+            let ended = match child.try_wait() {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => Err("the program was still running after the deadline".to_string()),
+                Err(error) => Err(format!("the state of the program was not read: {error}")),
+            };
+            if ended.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let _ = sender.send((result, waited, ended));
+        });
+        let (failed, waited, ended) = receiver
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap_or_else(|_| {
+                // The thread that waits on the program is stuck and still owns the handle, so
+                // the program is ended by its id from here before the test fails. The cleanup
+                // has a deadline of its own, so a `taskkill` that stalls cannot keep the test
+                // from reporting the timeout, and a cleanup that fails is named in the report.
+                let cleanup = (|| -> Result<(), String> {
+                    let mut killer = std::process::Command::new("taskkill")
+                        .args(["/F", "/T", "/PID", &id.to_string()])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .map_err(|error| format!("taskkill was not started: {error}"))?;
+                    let cleanup_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    // Ends `killer` and confirms its exit within a deadline, so that a
+                    // `taskkill` that cannot be ended does not block the report either. What
+                    // is returned says what was not confirmed, or is empty.
+                    let end = |killer: &mut std::process::Child| -> String {
+                        let kill_error = killer
+                            .kill()
+                            .err()
+                            .map(|error| format!("; taskkill was not ended: {error}"))
+                            .unwrap_or_default();
+                        let until =
+                            std::time::Instant::now() + std::time::Duration::from_secs(5);
+                        loop {
+                            match killer.try_wait() {
+                                Ok(Some(_)) => return kill_error,
+                                Ok(None) if std::time::Instant::now() < until => {
+                                    std::thread::sleep(std::time::Duration::from_millis(50));
+                                }
+                                Ok(None) => {
+                                    return format!(
+                                        "{kill_error}; the exit of taskkill was not confirmed within 5s"
+                                    );
+                                }
+                                Err(error) => {
+                                    return format!(
+                                        "{kill_error}; the exit of taskkill was not read: {error}"
+                                    );
+                                }
+                            }
+                        }
+                    };
+                    loop {
+                        match killer.try_wait() {
+                            Ok(Some(status)) if status.success() => return Ok(()),
+                            Ok(Some(status)) => {
+                                return Err(format!("taskkill exited with {status}"));
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                let unconfirmed = end(&mut killer);
+                                return Err(format!("taskkill was not polled: {error}{unconfirmed}"));
+                            }
+                        }
+                        if std::time::Instant::now() >= cleanup_deadline {
+                            let unconfirmed = end(&mut killer);
+                            return Err(format!("taskkill did not end within 5s{unconfirmed}"));
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                })();
+                match cleanup {
+                    Ok(()) => {
+                        panic!("a command with a deadline of 500ms was waited on for 60s")
+                    }
+                    Err(problem) => panic!(
+                        "a command with a deadline of 500ms was waited on for 60s; the cleanup of process {id} failed: {problem}"
+                    ),
+                }
+            });
+        if let Err(problem) = ended {
+            panic!("{problem}");
+        }
+        let message = match failed {
+            Ok(status) => panic!("a command that never ends returned {status:?}"),
+            Err(payload) => payload
+                .downcast_ref::<String>()
+                .cloned()
+                .unwrap_or_default(),
+        };
+        // The wait is timed from the thread's entry to the call, so the 60 second bound above is
+        // only the failsafe. A deadline of 500ms is enforced late if it takes more than the
+        // deadline plus 10 seconds of scheduling.
+        let late = std::time::Duration::from_millis(500) + std::time::Duration::from_secs(10);
+        assert!(
+            waited >= std::time::Duration::from_millis(500) && waited < late,
+            "a deadline of 500ms ended the wait after {waited:?}"
+        );
+        assert!(
+            message.contains("a command that never ends did not end within 500ms"),
+            "{message}"
+        );
+    }
+
     /// SANDBOX-30, through the installed `xdg-open` under KDE (`XDG_CURRENT_DESKTOP=KDE` and
     /// `KDE_FULL_SESSION=true`), which hands the address to `kde-open` (package `kde-cli-tools`),
     /// or to `kde-open5` when `KDE_SESSION_VERSION` is `5`. The regression it rejects: the opener
@@ -2658,7 +2816,7 @@ mod tests {
             &Resolved::found_earlier(rundll32).expect("an absolute path"),
             &arguments,
             [],
-            &|_| true,
+            &|_: &Path| true,
         );
 
         assert_eq!(program, "rundll32");
@@ -3033,7 +3191,7 @@ mod tests {
             &cmd,
             &["/c".to_string(), helper.to_string_lossy().into_owned()],
             environment,
-            &|_| true,
+            &|_: &Path| true,
         )
         .status()
         .unwrap();
@@ -3096,7 +3254,7 @@ mod tests {
             .iter()
             .map(|argument| (*argument).to_string())
             .collect();
-        opening_against(&program, &arguments, std::env::vars_os(), &|_| true)
+        opening_against(&program, &arguments, std::env::vars_os(), &|_: &Path| true)
             .status()
             .is_ok_and(|status| status.success())
     }
@@ -3491,9 +3649,7 @@ mod tests {
                 &Resolved::found_earlier("/usr/bin/open").expect("an absolute path"),
                 &[],
                 [(OsString::from(name), OsString::from(value))],
-                &|path: &Path| {
-                    bravebot_sandbox::programs::outside_stage_writable_with(path, &writable, &[])
-                },
+                &bravebot_sandbox::programs::Judge::given(&writable, &[]),
             )
             .get_envs()
             .any(|(set, now)| set == OsStr::new(name) && now.is_none())
@@ -3554,9 +3710,7 @@ mod tests {
         let linked_home = safe.join("to-planted");
         std::os::unix::fs::symlink(&planted, &linked_home).unwrap();
         let writable = vec![session.clone()];
-        let outside = |path: &Path| {
-            bravebot_sandbox::programs::outside_stage_writable_with(path, &writable, &[])
-        };
+        let outside = bravebot_sandbox::programs::Judge::given(&writable, &[]);
         let removed = |value: &Path| {
             opening_against(
                 &Resolved::found_earlier("/usr/bin/open").expect("an absolute path"),
@@ -3577,6 +3731,97 @@ mod tests {
         assert!(removed(&linked_share));
         let _ = std::fs::remove_dir_all(&session);
         let _ = std::fs::remove_dir_all(&safe);
+    }
+
+    /// SANDBOX-30, on the disk. The regression it rejects: a name of the opener's list that is
+    /// judged as a file, a program or the account's directory instead of as a directory, so a
+    /// directory that holds one a stage may write is kept and the program reads what the stage wrote
+    /// below it. The directory beside the row, which holds none, is the control for each name.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_name_is_removed_when_its_directory_holds_a_directory_a_stage_may_write() {
+        let root = crate::testutil::scratch_dir("opener-holds-row");
+        std::fs::remove_dir_all(&root).unwrap_or_default();
+        let row = root.join("holder").join("stage");
+        let beside = root.join("beside");
+        std::fs::create_dir_all(&row).unwrap();
+        std::fs::create_dir_all(&beside).unwrap();
+        let holder = root.join("holder").canonicalize().unwrap();
+        let beside = beside.canonicalize().unwrap();
+        let writable = vec![row.canonicalize().unwrap()];
+        let removed = |name: &str, value: &OsStr| {
+            opening_against(
+                &Resolved::found_earlier("/usr/bin/open").expect("an absolute path"),
+                &[],
+                [(OsString::from(name), value.to_os_string())],
+                &bravebot_sandbox::programs::Judge::given(&writable, &[]),
+            )
+            .get_envs()
+            .any(|(set, now)| set == OsStr::new(name) && now.is_none())
+        };
+
+        for name in [
+            "XDG_DATA_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "GVFS_MOUNTABLE_DIR",
+            "QT_QPA_PLATFORM_PLUGIN_PATH",
+            "SystemRoot",
+            "windir",
+            "ProgramFiles",
+            "ProgramW6432",
+            "ProgramFiles(x86)",
+        ] {
+            assert!(removed(name, holder.as_os_str()), "{name} holding a row");
+            assert!(!removed(name, beside.as_os_str()), "{name} beside the row");
+        }
+        let holding = std::env::join_paths([&beside, &holder]).unwrap();
+        for name in ["XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "PSModulePath"] {
+            assert!(removed(name, &holding), "{name}: an entry holding a row");
+            assert!(
+                !removed(name, beside.as_os_str()),
+                "{name}: a list beside the row"
+            );
+        }
+        std::fs::remove_dir_all(&root).unwrap_or_default();
+    }
+
+    /// SANDBOX-30, on the disk. The regression it rejects: the paths the opener reads under `HOME`
+    /// judged only by whether they lie inside a stage directory, so a session opened on
+    /// `~/.config/mimeapps` or on `~/.local/share/applications/stage` leaves `HOME` set and `gio
+    /// open` reads the handler a stage wrote there. A row beside what the opener reads, and the
+    /// directory a session is opened on under `HOME`, do not remove it.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_home_is_removed_when_a_stage_directory_is_inside_what_the_opener_reads_under_it() {
+        let root = crate::testutil::scratch_dir("opener-home-inside");
+        std::fs::remove_dir_all(&root).unwrap_or_default();
+        let home = root.join("home");
+        let config_row = home.join(".config").join("mimeapps");
+        let applications_row = home.join(".local/share/applications").join("stage");
+        let unrelated = home.join("work");
+        for directory in [&config_row, &applications_row, &unrelated] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let removed = |row: &Path| {
+            let writable = vec![row.to_path_buf()];
+            opening_against(
+                &Resolved::found_earlier("/usr/bin/open").expect("an absolute path"),
+                &[],
+                [(OsString::from("HOME"), home.as_os_str().to_os_string())],
+                &bravebot_sandbox::programs::Judge::given(&writable, &[]),
+            )
+            .get_envs()
+            .any(|(set, now)| set == OsStr::new("HOME") && now.is_none())
+        };
+
+        assert!(removed(&config_row));
+        assert!(removed(&home.join(".config")));
+        assert!(removed(&applications_row));
+        assert!(!removed(&unrelated));
+        std::fs::remove_dir_all(&root).unwrap_or_default();
     }
 
     /// SANDBOX-30, `gio open` and `kde-open`. The regression it rejects: the opener's list left at
@@ -3692,9 +3937,7 @@ mod tests {
         let link = safe.join("to-planted");
         std::os::unix::fs::symlink(&planted, &link).unwrap();
         let writable = vec![session.clone()];
-        let outside = |path: &Path| {
-            bravebot_sandbox::programs::outside_stage_writable_with(path, &writable, &[])
-        };
+        let outside = bravebot_sandbox::programs::Judge::given(&writable, &[]);
         let removed_for = |name: &str, value: &OsStr| {
             opening_against(
                 &Resolved::found_earlier("/usr/bin/open").expect("an absolute path"),
@@ -3747,9 +3990,7 @@ mod tests {
         let link = safe.join("to-planted");
         std::os::unix::fs::symlink(&planted, &link).unwrap();
         let writable = vec![session.clone()];
-        let outside = |path: &Path| {
-            bravebot_sandbox::programs::outside_stage_writable_with(path, &writable, &[])
-        };
+        let outside = bravebot_sandbox::programs::Judge::given(&writable, &[]);
         // Shadows the helper above, which judges by the name `/safe` and cannot see a file on disk.
         let withheld = |name: &str, value: &Path| {
             opening_against(

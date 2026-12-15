@@ -282,6 +282,10 @@ pub struct Write {
     pub hidden: u64,
     #[serde(deserialize_with = "crate::questions::sent")]
     pub hidden_note: Option<String>,
+    /// Left out: a write that sends a request to an external service is never put to a device
+    /// (IMAGEGEN-6), so no card draws it. Read so that the payload the bridge writes still reads.
+    #[serde(deserialize_with = "crate::questions::sent")]
+    outgoing: LeftOut,
     pub existing: bool,
     pub added: u64,
     pub removed: u64,
@@ -353,6 +357,8 @@ pub struct Run {
     #[serde(deserialize_with = "crate::questions::sent")]
     pub stdin: Option<String>,
     pub releases_private: bool,
+    /// Whether the line carries a value the person registered as private (CRED-27).
+    pub private_value: bool,
     pub requested_scopes: Vec<String>,
     pub can_be_remembered: bool,
     pub ambient: Vec<Ambient>,
@@ -371,9 +377,11 @@ pub struct Run {
 
 impl Run {
     /// A command is either confined or comes with the sentence saying it is not, and never both,
-    /// which would be a card that says two things about it.
+    /// which would be a card that says two things about it. One the planner asked to run with no
+    /// sandbox comes with the sentence saying so.
     fn complete(&self) -> bool {
         self.confinement.is_some() != self.not_sandboxed.is_some()
+            && (!self.unconfined || self.unconfined_note.is_some())
     }
 }
 
@@ -389,6 +397,8 @@ pub struct Fetch {
     pub redirected_from: Option<String>,
     /// Whether the card may offer to keep the host for the rest of the session.
     pub may_session: bool,
+    /// Whether the URL carries a value the person registered as private (CRED-27).
+    pub private_value: bool,
     pub ambient: Vec<Ambient>,
     pub summary: String,
 }

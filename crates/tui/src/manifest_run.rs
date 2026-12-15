@@ -111,6 +111,7 @@ mod tests {
                     tokens,
                     output_tokens: written,
                     cached: bravebot_aichat::protocol::Cached {
+                        written_1h_tokens: 0,
                         read_tokens: cached,
                         written_tokens: 0,
                         stated: true,
@@ -139,10 +140,12 @@ mod tests {
                 read: 65,
                 written: 25,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 30,
                     written_tokens: 0,
                     stated: true,
                 },
+                cache_misses: Default::default(),
             },
             "the split was not the latest report's"
         );

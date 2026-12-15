@@ -113,21 +113,25 @@ A run that changed files ends by opening a pull request, without being asked. Do
 2. Copy the changed files into the worktree, including `docs/docs-updated-to-sha` and `docs/docs-deferred`. Leave out files the run did not write, such as `docs/maintenance-reviewed`.
 3. Commit in the worktree with the person's own git configuration, following [commits.md](../../../docs/development/commits.md). The commit title is `docs: bring the site up to the specs through #<number>`.
 4. Push the branch to `origin` with `git push -u origin <branch>`. Never push to `upstream`.
-5. Open the pull request with `gh pr create --repo brave/bravebot --base main --title <title> --body-file <file>` from the worktree, so `gh` takes the head from the branch's remote. The body lists the pages changed, the commits deferred with their reasons, and that `make -C docs/website check` passed. It does not describe how the run went.
+5. Open the pull request with `gh pr create --repo brave/bravebot --base main --title <title> --body-file <file>` from the worktree, so `gh` takes the head from the branch's remote. The body lists the pages changed, the commits deferred with their reasons, and that `make -C docs/website check` passed. It does not describe how the run went. Then run `gh pr view <number> --repo brave/bravebot` with the number `gh` printed, so the session takes the pull request as its link ([commits.md](../../../docs/development/commits.md#opening-the-pull-request)).
 
 A change to this skill is a separate pull request from its own worktree, never part of a documentation pull request.
 
 ### Waiting for the checks and the review
 
-The pull request is not finished when it is opened. It is finished when its checks have passed and netzenbot-reviewer has reviewed the current head and asks for nothing, or one of the limits below ends the wait. Use [pr-fix](../pr-fix/SKILL.md) for each step, from the worktree. Below, `...` stands for `python3 <clone>/agents/skills/pr-fix/pr-fix.py`, where `<clone>` is the main clone, as pr-fix says. The `run` arguments are the ones pr-fix gives for each step.
+The pull request is not finished when it is opened. It is finished when its checks have passed and a reviewer has reviewed the current head and asks for nothing, or one of the limits below ends the wait. Use [pr-fix](../pr-fix/SKILL.md) for each step, from the worktree. Below, `...` stands for `python3 <clone>/agents/skills/pr-fix/pr-fix.py`, where `<clone>` is the main clone, as pr-fix says. The `run` arguments are the ones pr-fix gives for each step.
 
-1. `... review <pr>` asks netzenbot-reviewer for a review of the head.
+1. `... review <pr>` asks each account that has reviewed the pull request, else netzenbot-reviewer, for a review of the head.
 2. `... ci <pr> --wait` with `deadline_seconds: 600`. Repeat it until no check is pending. Exit 3 means a reviewer wrote feedback while it waited: run `... comments <pr>` and do a fix round before waiting again.
-3. Read the verdict with `gh pr view <pr> --repo brave/bravebot --json state,isDraft,headRefOid,reviews,reviewRequests`. Only a review by netzenbot-reviewer made at `headRefOid` counts, since a push makes every earlier review a review of different code. A `PENDING` or `DISMISSED` review is ignored. The verdict is:
-   - approved: `APPROVED`, or `COMMENTED` with none of the reviewer's threads open in `... comments <pr>`. The wait is over.
-   - changes: `CHANGES_REQUESTED`, or `COMMENTED` with a thread of the reviewer's open. Do a fix round.
-   - pending: no counted review at the head. Poll in one `run` call that reads the verdict and sleeps 10 seconds in a loop until a counted review exists or 590 seconds have passed, then read it and call again.
+3. Read the verdict with `gh pr view <pr> --repo brave/bravebot --json state,isDraft,headRefOid,author,reviews,reviewRequests`. A review counts when it was submitted at `headRefOid` by an account that is not the pull request's `author` and is not a bot (a login ending in `[bot]`). A push makes every earlier review a review of different code. A `PENDING` or `DISMISSED` review is ignored. The reviewers are the accounts, other than the author and bots, that have submitted a review of any head; `... review <pr>` asks each of them again after a push. A reviewer has answered when it has a counted review at `headRefOid` and is not a user in `reviewRequests`. Take each answered reviewer's latest review. The verdict is the first of these that matches, so a request for changes from one account decides it whatever another account approved, and an approval waits for every reviewer:
    - closed: the state is not `OPEN`. Stop and report.
+   - changes: an answered reviewer's latest review is `CHANGES_REQUESTED`, or `COMMENTED` with a thread of that account's open in `... comments <pr>`. Do a fix round.
+   - pending: some reviewer has not answered, or no account has reviewed yet. Poll in one `run` call that reads the verdict and sleeps 10 seconds in a loop, recomputing the verdict on each pass, until the verdict is no longer pending or 590 seconds have passed, then read it and call again.
+   - approved: every reviewer has answered, and each one's latest review is `APPROVED`, or `COMMENTED` with none of that account's threads open. The wait is over.
+
+   `... comments <pr>` reads every page of review threads. Where it prints
+   `the list of review threads is partial: GitHub gave no cursor for its next page`, do not give the
+   verdict approved: the verdict is undetermined, so report that and stop waiting.
 4. A fix round follows pr-fix steps 3 to 7 with `... start <pr>`: fix each failing check and make the change each open comment asks for and nothing beside it, commit the fixes as one new commit and never amend, `... push <pr>`, post a reply under each thread with `... reply`, and never resolve a thread. A comment that is mistaken, or that asks for something outside the pull request's changes, gets a reply and no change. Then go back to step 1.
 
 Stop and report what is left when:
@@ -135,7 +139,7 @@ Stop and report what is left when:
 - the checks have failed three times in a row;
 - the reviewer has asked for changes five times;
 - a fix round pushed nothing because every comment was answered with a reply;
-- 120 minutes have passed since the last push with no review of the head, in which case report that the review is still pending at that head;
+- 120 minutes have passed since the last push and the verdict is still pending, whether no account has reviewed the head or only some reviewers have answered it, in which case report that the review is still pending at that head and name each reviewer that has not answered;
 - the pull request was merged or closed.
 
-A failing check that does not touch the diff and also fails on the base is not this pull request's to fix: report it and leave it.
+A failing check that is not related to the diff is a defect of the base, not this pull request's to fix: follow pr-fix step 3 for it (cite an open issue or pull request, or file an issue and fix it in a new pull request from `upstream/main`, and re-run its job once on this pull request).

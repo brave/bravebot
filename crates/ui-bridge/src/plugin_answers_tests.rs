@@ -101,7 +101,7 @@ fn the_plugins_page_drops_every_open_sessions_answers_on_a_remove_an_enable_and_
 /// Dispatch `method`, which starts an add or update job, answer each `plugins.question` it puts
 /// with a `plugins.reply` yes, and return the outcome `plugins.ended` carries. Each wait has a
 /// deadline, so a job that never asks or never ends fails the test.
-fn run_job(
+pub(super) fn run_job(
     bridge: &mut Bridge,
     events: &mpsc::Receiver<Event>,
     method: &str,
@@ -215,7 +215,7 @@ fn the_plugins_page_drops_every_open_sessions_answers_on_an_add_and_on_a_replaci
     }
 }
 
-fn dispatch(bridge: &mut Bridge, method: &str, params: Value) -> Value {
+pub(super) fn dispatch(bridge: &mut Bridge, method: &str, params: Value) -> Value {
     let line = json!({"id": 1, "method": method, "params": params}).to_string();
     bridge
         .dispatch(&Request::parse(&line).expect("a request"))

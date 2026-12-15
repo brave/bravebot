@@ -1506,10 +1506,29 @@ function wholeNumber(params, name, least, most, fallback) {
 
 // The element a call names: a role from the list and an accessible name. A tool
 // that acts on an element (`numbered`) may name it instead by element_number,
-// the number it has in the last list_page_elements, and takes one form and not
-// both. The number is checked against the list when the page is reached
-// (resolveElement).
+// the number it has in the last list_page_elements, or by chosen_number, the
+// number a processor chose from that list (ROUTE-10), and takes exactly one of
+// the three forms. The number is checked against the list when the page is
+// reached (resolveElement). A target named by chosen_number carries `chosen`,
+// so the window can say that a processor chose the number and not the person
+// (BROWSER-29, BROWSER-34).
 function elementNamed(params, numbered = false) {
+  if (numbered && params?.chosen_number !== undefined) {
+    if (
+      params.role !== undefined ||
+      params.name !== undefined ||
+      params.element_number !== undefined
+    ) {
+      throw new ToolError(
+        "name the element by chosen_number, by element_number, or by role and name, and not more than one of them",
+        INVALID_PARAMS,
+      );
+    }
+    return {
+      number: wholeNumber(params, "chosen_number", 1, MAX_LISTED),
+      chosen: true,
+    };
+  }
   if (numbered && params?.element_number !== undefined) {
     if (params.role !== undefined || params.name !== undefined) {
       throw new ToolError(
@@ -1608,20 +1627,23 @@ async function inTab(chrome, tabId, func, request) {
 }
 
 // What the window is given when an element was named by its number: the number
-// the call gave and which of the displayed elements with the same role and name
-// the element is, as whole numbers the extension made. Nothing is added for an
-// element named by its role and name, or when the page does not answer a place
-// that is a number from 1 to the count.
-function numberShown(number, position) {
+// the call gave, whether it was chosen_number, a number a processor chose and
+// not the person (BROWSER-29, ROUTE-10), and which of the displayed elements
+// with the same role and name the element is, as whole numbers the extension
+// made. Nothing is added for an element named by its role and name, or when the
+// page does not answer a place that is a number from 1 to the count.
+function numberShown(number, chosen, position) {
   const whole = (value) => Number.isSafeInteger(value) && value >= 1;
   if (number === undefined || !whole(number)) {
     return {};
   }
+  const marked = chosen === true ? { chosen: true } : {};
   if (!whole(position?.index) || !whole(position?.of) || position.index > position.of) {
-    return { number };
+    return { number, ...marked };
   }
   return {
     number,
+    ...marked,
     position: Object.freeze({ index: position.index, of: position.of }),
   };
 }
@@ -1687,7 +1709,7 @@ export async function resolveElement(
       excerpt: found.excerpt,
       goes: found.goes,
       ...(found.goesUnknown === true ? { goesUnknown: true } : {}),
-      ...numberShown(target?.number, found.position),
+      ...numberShown(target?.number, target?.chosen, found.position),
       rect: Object.freeze({ ...found.rect }),
     }),
   });

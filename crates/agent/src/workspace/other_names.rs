@@ -7,6 +7,33 @@ use super::Workspace;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// The names found for a regular file with a link count above one, and whether they are all it has
+/// (see [`Workspace::names_of_a_linked_file`]).
+pub(crate) struct LinkedNames {
+    /// Each name found, absolute and text, the file's own landing included.
+    pub(crate) found: Vec<PathBuf>,
+    /// Whether the names found are every name the file has, so that none is left that a rule
+    /// could be about.
+    pub(crate) all_found: bool,
+}
+
+impl LinkedNames {
+    fn complete(found: Vec<PathBuf>) -> Self {
+        Self {
+            found,
+            all_found: true,
+        }
+    }
+
+    #[cfg(unix)]
+    fn incomplete(found: Vec<PathBuf>) -> Self {
+        Self {
+            found,
+            all_found: false,
+        }
+    }
+}
+
 /// The names a file has under the open directories, for a file with more than one.
 #[cfg(unix)]
 #[derive(Default)]
@@ -417,6 +444,61 @@ impl Workspace {
         Some(Vec::new())
     }
 
+    /// Every name the open directories give the regular file at `landing`, which is where a path
+    /// lands once every link is followed, and whether those are all the names it has (CMDLINE-5).
+    ///
+    /// The link count says how many names the file has. The names are found by walking the open
+    /// directories for the same device and inode, as [`Workspace::hard_links`] does, and the set
+    /// is complete where as many different names were found as the link count says and the walk did
+    /// not stop. A name met under more than one open directory is one name. A
+    /// file with a link in a directory that is not open, or one that the walk could not finish
+    /// looking for, is not complete, and the caller does not read that as "no other name". A name
+    /// found that is not UTF-8 is left out and the set is not complete, since no rule can be
+    /// written about it. Only metadata is read: no byte of a file. Complete and empty where the
+    /// path is not a regular file, has one link or is not there, and always off Unix.
+    #[cfg(unix)]
+    pub(crate) fn names_of_a_linked_file(&self, landing: &Path) -> LinkedNames {
+        use std::os::unix::fs::MetadataExt;
+
+        let found = match std::fs::metadata(landing) {
+            Ok(found) => found,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return LinkedNames::complete(Vec::new());
+            }
+            Err(_) => return LinkedNames::incomplete(Vec::new()),
+        };
+        if !found.is_file() || found.nlink() < 2 {
+            return LinkedNames::complete(Vec::new());
+        }
+        let mut names = Vec::new();
+        let mut spellable = true;
+        let walked = self.each_regular_file(|path, other| {
+            if other.dev() == found.dev() && other.ino() == found.ino() {
+                if path.to_str().is_some() {
+                    names.push(path.to_path_buf());
+                } else {
+                    spellable = false;
+                }
+            }
+            Some(())
+        });
+        // An open directory can hold the working directory or lie inside another, and the walk
+        // meets a file under each. The paths are canonical, so a file met twice has one path, and
+        // it is one name of the file.
+        names.sort();
+        names.dedup();
+        let counted = u64::try_from(names.len()).ok() == Some(found.nlink());
+        LinkedNames {
+            all_found: walked.is_some() && spellable && counted,
+            found: names,
+        }
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn names_of_a_linked_file(&self, _landing: &Path) -> LinkedNames {
+        LinkedNames::complete(Vec::new())
+    }
+
     /// Every name of each file under the open directories that has more than one, by device and
     /// inode (PERM-7), for a walk that asks the rules about the other names of each entry it meets.
     ///
@@ -581,6 +663,31 @@ impl Workspace {
         self.displayed_if_utf8(&Self::names_in_the_same_directories(
             resolved, &opened, identity,
         ))
+    }
+
+    /// The absolute names `landing` has beneath another path to the working directory or to an
+    /// open directory, found by device and inode as [`Workspace::same_tree_names`] finds them, and
+    /// whether they are all of them: false where one is not UTF-8, which no rule can be written
+    /// about. Asked even where no directory was added, since the working directory itself has a
+    /// second path on a volume that gives one (CMDLINE-5). Only metadata is read.
+    #[cfg(unix)]
+    pub(crate) fn second_paths_of_a_landing(&self, landing: &Path) -> (Vec<PathBuf>, bool) {
+        let roots: Vec<PathBuf> = std::iter::once(self.root.clone())
+            .chain(self.added_directories())
+            .collect();
+        let opened: Vec<_> = roots
+            .iter()
+            .filter_map(|root| Some((root, (self.identity)(root)?)))
+            .collect();
+        let mut names = Self::names_in_the_same_directories(landing, &opened, self.identity);
+        let spellable = names.iter().all(|name| name.to_str().is_some());
+        names.retain(|name| name.to_str().is_some());
+        (names, spellable)
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn second_paths_of_a_landing(&self, _landing: &Path) -> (Vec<PathBuf>, bool) {
+        (Vec::new(), true)
     }
 
     #[cfg(not(unix))]

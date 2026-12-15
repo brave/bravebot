@@ -12,7 +12,9 @@
 
 #![forbid(unsafe_code)]
 
-use bravebot_agent::confirm::{hidden_in, printable, printable_spelled, shown_argument};
+use bravebot_agent::confirm::{
+    hidden_in, printable, printable_spelled, sent_lines, shown_argument,
+};
 use bravebot_agent::diff::Change;
 use bravebot_i18n::t;
 
@@ -103,6 +105,9 @@ pub struct Write<'a> {
     pub removed: usize,
     /// The change, already condensed to the context the caller wants around each run.
     pub changes: &'a [Change],
+    /// Where approving sends a request, and the text it sends, for a write that spends an account
+    /// at an external service.
+    pub outgoing: Option<(&'a str, &'a str)>,
 }
 
 /// The lines a proposed write is read before approving: the note on where the body came from,
@@ -111,6 +116,15 @@ pub fn write_lines(write: &Write<'_>) -> Vec<String> {
     let mut lines = Vec::new();
     if write.untrusted {
         lines.push(t!(write_untrusted).to_string());
+    }
+    // What approving sends out, before anything about the file: the person answers for the
+    // request that leaves the machine as much as for the path it is saved to. The text is the
+    // planner's, so it goes behind the margin and is not drawn as the driver's own words. Every
+    // line of it, because a yes sends all of it, and with the characters that draw as nothing
+    // written out, since a prompt is read here before it is sent as it is.
+    if let Some((to, text)) = write.outgoing {
+        lines.push(outgoing_heading(to));
+        lines.extend(outgoing_rows(text));
     }
     // What the isolated processor that produced the body said about it, beside the diff rather than
     // somewhere up the scrollback: a remark saying a typo was fixed is only a claim worth anything
@@ -218,6 +232,10 @@ pub struct Confinement {
 }
 
 /// A run, as the lines a person reads before approving it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact about the line that run_lines words on its own"
+)]
 pub struct Run<'a> {
     /// The agent's one-line description of the run.
     pub summary: &'a str,
@@ -240,6 +258,9 @@ pub struct Run<'a> {
     pub ambient: &'a [String],
     /// Bytes going into a program are released somewhere this policy stops governing.
     pub releases_private: bool,
+    /// The line carries a value the person registered as private (CRED-27), so `run_lines` says so
+    /// and does not repeat the value.
+    pub private_value: bool,
     /// Whether a front end is offering a standing "allow and remember" answer beside this
     /// question, so `run_lines` can say what it would grant. `false` where a front end has no
     /// such answer to offer (the plain CLI's run question is only ever approve or reject) or
@@ -320,6 +341,9 @@ pub fn run_lines(run: &Run<'_>) -> Vec<String> {
     if run.releases_private {
         lines.push(t!(run_releases_private).to_string());
     }
+    if run.private_value {
+        lines.push(t!(run_private_value).to_string());
+    }
     if run.unconfined {
         lines.push(unconfined_not_remembered());
     }
@@ -336,11 +360,15 @@ pub fn run_lines(run: &Run<'_>) -> Vec<String> {
 ///
 /// `redirected_from` is the host the person approved, where `host` is the one a redirect led to: the
 /// row after the host says so, so the question is read as a hop and not as a fresh fetch (FETCH-4).
+///
+/// `private_value` is whether the URL carries a value the person registered as private (CRED-27):
+/// the question says so, and does not repeat the value.
 pub fn fetch_lines(
     host: &str,
     url: &str,
     metadata_service: bool,
     redirected_from: Option<&str>,
+    private_value: bool,
 ) -> Vec<String> {
     let mut lines = vec![t!(fetch_host, host = printable(host))];
     if let Some(from) = redirected_from {
@@ -352,6 +380,9 @@ pub fn fetch_lines(
     // the address alone does not say what the request reaches.
     if metadata_service {
         lines.push(t!(fetch_authority_metadata).to_string());
+    }
+    if private_value {
+        lines.push(t!(fetch_private_value).to_string());
     }
     lines.push(t!(fetch_explained).to_string());
     lines
@@ -380,6 +411,46 @@ pub fn output_lines(summary: &str, check: Check, output: &str, hidden: usize) ->
 /// the catalog's words so a front end that draws it carries no copy of its own (SHARE-001).
 pub fn hidden_note(hidden: usize) -> Option<String> {
     (hidden > 0).then(|| t!(hidden_characters, count = hidden))
+}
+
+/// The sentence over the text a write's approval sends to an external service, saying where it goes,
+/// in the catalog's words so no front end carries a copy of its own (SHARE-001).
+pub fn outgoing_heading(to: &str) -> String {
+    t!(write_outgoing, to = printable_spelled(to)).to_string()
+}
+
+/// The sentence under the text a write's approval sends, saying it is the model's own and is sent as
+/// it is, in the catalog's words (SHARE-001).
+pub fn outgoing_attribution() -> String {
+    t!(write_outgoing_attribution).to_string()
+}
+
+/// The text a write's approval sends, as the person reads it: each line behind the margin with its
+/// control characters pictured and the characters that draw as nothing (a bidirectional control, a
+/// zero-width character, a tag character) written out as `‹U+XXXX›`. None of it is left out, because
+/// a yes sends all of it.
+///
+/// A display copy: the request carries the text as it is.
+pub fn outgoing_rows(text: &str) -> Vec<String> {
+    sent_lines(text)
+        .iter()
+        .map(|line| spelled_behind_the_margin_plain(line))
+        .collect()
+}
+
+/// The text a write's approval sends as the lines a front end draws in its own box: the same
+/// lines and spelling [`outgoing_rows`] gives, without the margin that front end draws itself. A
+/// final line feed is pictured at the end of the last line, as [`sent_lines`] gives it.
+pub fn outgoing_display(text: &str) -> String {
+    sent_lines(text)
+        .iter()
+        .map(|line| printable_spelled(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn spelled_behind_the_margin_plain(line: &str) -> String {
+    format!("{QUARANTINE_BAR} {}", printable_spelled(line))
 }
 
 /// The sentence over a write's rows in which `hidden` characters draw as nothing, or none where none
@@ -1071,6 +1142,7 @@ mod tests {
             "https://docs.example.com/x",
             false,
             Some("docs.example.com"),
+            false,
         );
         assert!(hop[0].contains("cdn.example.net"), "{hop:?}");
         assert!(
@@ -1082,12 +1154,66 @@ mod tests {
             "https://docs.example.com/x",
             false,
             None,
+            false,
         );
         assert!(
             plain.iter().all(|line| !line.contains("redirected")),
             "{plain:?}"
         );
         assert_eq!(hop.len(), plain.len() + 1);
+    }
+
+    /// CRED-27: a fetch or a run carrying a registered value says so in the lines every text
+    /// surface draws, once, and a question without the flag has no such line. The regression it
+    /// rejects is the sentence being drawn by one front end only, which leaves the plain prompt and
+    /// the editor bridge asking about the value with no mention of it, and the sentence drawn for
+    /// every question.
+    #[test]
+    fn the_lines_say_when_a_fetch_or_a_run_carries_a_registered_value() {
+        let said_fetch = t!(fetch_private_value).to_string();
+        let said_run = t!(run_private_value).to_string();
+        let fetch = |private_value| {
+            fetch_lines(
+                "docs.example.com",
+                "https://docs.example.com/x?e=person%40example.test",
+                false,
+                None,
+                private_value,
+            )
+        };
+        let marked = fetch(true);
+        let unmarked = fetch(false);
+        assert_eq!(marked.len(), unmarked.len() + 1, "{marked:?}");
+        assert!(marked.contains(&said_fetch), "{marked:?}");
+        assert!(!unmarked.contains(&said_fetch), "{unmarked:?}");
+
+        let steps = [RunStep {
+            written: "curl https://docs.example.com".to_string(),
+            binary: "/usr/bin/curl".to_string(),
+        }];
+        let run = |private_value| {
+            run_lines(&Run {
+                summary: "fetch a page",
+                steps: &steps,
+                writes: &[],
+                stdin: None,
+                confinement: None,
+                ambient: &[],
+                releases_private: false,
+                private_value,
+                offers_remember: false,
+                unconfined: false,
+            })
+        };
+        let marked = run(true);
+        let unmarked = run(false);
+        assert_eq!(marked.len(), unmarked.len() + 1, "{marked:?}");
+        assert_eq!(
+            marked.iter().filter(|line| **line == said_run).count(),
+            1,
+            "{marked:?}"
+        );
+        assert!(!unmarked.contains(&said_run), "{unmarked:?}");
     }
 
     /// PROMPT-1, PROMPT-2: the plain prompt names the file so a blank name is visible, and says
@@ -1316,6 +1442,7 @@ mod tests {
             confinement: Some(&confinement),
             ambient: &["it reaches the container daemon".to_string()],
             releases_private: false,
+            private_value: false,
             offers_remember: false,
             unconfined: false,
         })
@@ -1354,6 +1481,7 @@ mod tests {
                 confinement: None,
                 ambient: &[],
                 releases_private: false,
+                private_value: false,
                 offers_remember: false,
                 unconfined: false,
             })
@@ -1392,6 +1520,7 @@ mod tests {
                 confinement: None,
                 ambient: &[],
                 releases_private: false,
+                private_value: false,
                 offers_remember,
                 unconfined: false,
             })
@@ -1428,6 +1557,7 @@ mod tests {
                 confinement: None,
                 ambient: &[],
                 releases_private: false,
+                private_value: false,
                 offers_remember: false,
                 unconfined,
             })
@@ -1638,6 +1768,7 @@ mod tests {
                 confinement: Some(&confinement),
                 ambient: &[],
                 releases_private: false,
+                private_value: false,
                 offers_remember: false,
                 unconfined: false,
             })
@@ -1686,6 +1817,7 @@ mod tests {
             added: 0,
             removed: 0,
             changes,
+            outgoing: None,
         }
     }
 
@@ -1725,6 +1857,89 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(!write_lines(&write(&changes)).contains(&said));
         assert_eq!(write_hidden_note(0), None);
+    }
+
+    /// IMAGEGEN-6, PROMPT-1: a write that sends a request out draws where it goes and every line of
+    /// the text, ahead of the rows about the file, with the characters that draw as nothing written
+    /// out and a control character pictured. A prompt past the forty-line preview is not counted in
+    /// place of shown, since a yes sends all of it, and the display copy keeps the line breaks.
+    #[test]
+    fn a_write_that_sends_a_request_draws_where_and_all_of_what_it_sends_before_the_change() {
+        let mut text: String = (1..=MOST_CONTENT_LINES + 7)
+            .map(|n| format!("prompt {n}\n"))
+            .collect();
+        text.push_str("tail\u{202e}end\u{1b}[2J");
+        let changes = [Change::Added("body".to_string())];
+        let lines = write_lines(&Write {
+            outgoing: Some(("gpt-image-1 @ api.example", &text)),
+            ..write(&changes)
+        });
+        assert_eq!(
+            lines[0],
+            outgoing_heading("gpt-image-1 @ api.example"),
+            "{lines:?}"
+        );
+        assert_eq!(lines.len(), 1 + MOST_CONTENT_LINES + 7 + 1 + 1, "{lines:?}");
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("+ body"),
+            "the outgoing rows were not ahead of the change: {lines:?}"
+        );
+        let last = &lines[lines.len() - 2];
+        assert_eq!(
+            last,
+            &format!("{QUARANTINE_BAR} tail\u{2039}U+202E\u{203a}end\u{241b}[2J"),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.contains(&t!(transcript_more_lines, count = 8).to_string()),
+            "{lines:?}"
+        );
+        let display = outgoing_display(&text);
+        assert_eq!(display.lines().count(), MOST_CONTENT_LINES + 8);
+        assert!(display.ends_with("tail\u{2039}U+202E\u{203a}end\u{241b}[2J"));
+        assert_ne!(outgoing_attribution(), String::new());
+    }
+
+    /// A prompt with `\r\n` and one with `\n` are sent as different bytes, so they are drawn
+    /// differently: the carriage return is pictured, in the rows and in the display copy. A line
+    /// splitter that drops it makes the two indistinguishable.
+    #[test]
+    fn a_carriage_return_before_a_line_feed_in_the_text_a_write_sends_is_pictured() {
+        let changes = [Change::Added("body".to_string())];
+        let with_cr = write_lines(&Write {
+            outgoing: Some(("gpt-image-1 @ api.example", "first\r\nsecond")),
+            ..write(&changes)
+        });
+        let without = write_lines(&Write {
+            outgoing: Some(("gpt-image-1 @ api.example", "first\nsecond")),
+            ..write(&changes)
+        });
+        assert_ne!(with_cr, without, "{with_cr:?}");
+        assert_eq!(
+            with_cr[1],
+            format!("{QUARANTINE_BAR} first\u{240d}"),
+            "{with_cr:?}"
+        );
+        assert_eq!(outgoing_display("first\r\nsecond"), "first\u{240d}\nsecond");
+        assert_ne!(
+            outgoing_display("first\r\nsecond"),
+            outgoing_display("first\nsecond")
+        );
+        assert_eq!(outgoing_display("one\ntwo\n"), "one\ntwo\u{240a}");
+        // A prompt that ends in a line feed is sent as different bytes from one that does not, so
+        // the rows and the display copy differ, and a lone line feed is not drawn as nothing.
+        assert_ne!(outgoing_display("one\ntwo\n"), outgoing_display("one\ntwo"));
+        assert_ne!(outgoing_rows("one\ntwo\n"), outgoing_rows("one\ntwo"));
+        assert_eq!(
+            outgoing_rows("one\n"),
+            vec![format!("{QUARANTINE_BAR} one\u{240a}")]
+        );
+        assert_eq!(
+            outgoing_rows("\n"),
+            vec![format!("{QUARANTINE_BAR} \u{240a}")]
+        );
+        assert!(outgoing_rows("").is_empty());
     }
 
     #[test]

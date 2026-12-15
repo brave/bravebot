@@ -139,6 +139,10 @@ fn panel(scope: Scope) -> Panel {
             t!(effort_picker_heading_every_session),
             t!(effort_picker_scope_every_session),
         ),
+        Scope::ThisProject => (
+            t!(effort_picker_heading_this_project),
+            t!(effort_picker_scope_this_project),
+        ),
         Scope::ThisSession => (
             t!(effort_picker_heading_this_session),
             t!(effort_picker_scope_this_session),
@@ -289,9 +293,10 @@ mod tests {
     /// also moves the cursor, and one that changes the row marked `current` or the rows.
     #[test]
     fn tab_switches_the_scope_in_both_directions_and_touches_nothing_else() {
-        for (start, other) in [
-            (Scope::EverySession, Scope::ThisSession),
-            (Scope::ThisSession, Scope::EverySession),
+        for (start, next, third) in [
+            (Scope::EverySession, Scope::ThisProject, Scope::ThisSession),
+            (Scope::ThisProject, Scope::ThisSession, Scope::EverySession),
+            (Scope::ThisSession, Scope::EverySession, Scope::ThisProject),
         ] {
             let mut picker = Picker::new(Some(Effort::High)).starting_in(start);
             press(&mut picker, KeyCode::Down, KeyModifiers::NONE);
@@ -305,13 +310,23 @@ mod tests {
             untouched(&picker);
 
             press(&mut picker, KeyCode::Tab, KeyModifiers::NONE);
-            assert_eq!(picker.scope(), Some(other), "Tab from {start:?}");
+            assert_eq!(picker.scope(), Some(next), "Tab from {start:?}");
+            untouched(&picker);
+            press(&mut picker, KeyCode::Tab, KeyModifiers::NONE);
+            assert_eq!(picker.scope(), Some(third), "second Tab from {start:?}");
             untouched(&picker);
             press(&mut picker, KeyCode::Tab, KeyModifiers::NONE);
             assert_eq!(picker.scope(), Some(start), "Tab back to {start:?}");
             untouched(&picker);
             press(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
-            assert_eq!(picker.scope(), Some(other), "Shift-Tab from {start:?}");
+            assert_eq!(picker.scope(), Some(third), "Shift-Tab from {start:?}");
+            untouched(&picker);
+            press(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
+            assert_eq!(
+                picker.scope(),
+                Some(next),
+                "second Shift-Tab from {start:?}"
+            );
             untouched(&picker);
             press(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
             assert_eq!(picker.scope(), Some(start), "Shift-Tab back");
@@ -362,7 +377,7 @@ mod tests {
         assert!(title.contains("effort · every session"), "{title}");
         let footer = &screen[row_holding(&screen, t!(effort_picker_scope_every_session))];
         assert!(
-            footer.contains("Enter: every session  ·  Tab: this session only"),
+            footer.contains("Enter: every session  ·  Tab: this project"),
             "{footer}"
         );
     }
@@ -400,6 +415,21 @@ mod tests {
         press(&mut picker, KeyCode::Tab, KeyModifiers::NONE);
         let output = rendered(&picker);
         assert!(
+            output.contains(t!(effort_picker_heading_this_project)),
+            "{output}"
+        );
+        assert!(
+            output.contains(t!(effort_picker_scope_this_project)),
+            "{output}"
+        );
+        assert!(
+            !output.contains(t!(effort_picker_scope_every_session)),
+            "{output}"
+        );
+
+        press(&mut picker, KeyCode::Tab, KeyModifiers::NONE);
+        let output = rendered(&picker);
+        assert!(
             output.contains(t!(effort_picker_heading_this_session)),
             "{output}"
         );
@@ -407,8 +437,11 @@ mod tests {
             output.contains(t!(effort_picker_scope_this_session)),
             "{output}"
         );
+
+        press(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
+        let output = rendered(&picker);
         assert!(
-            !output.contains(t!(effort_picker_scope_every_session)),
+            output.contains(t!(effort_picker_heading_this_project)),
             "{output}"
         );
 
@@ -451,6 +484,7 @@ mod tests {
     fn halves_of(scope: Scope) -> Vec<String> {
         let line = match scope {
             Scope::EverySession => t!(effort_picker_scope_every_session),
+            Scope::ThisProject => t!(effort_picker_scope_this_project),
             Scope::ThisSession => t!(effort_picker_scope_this_session),
         };
         line.split('·')

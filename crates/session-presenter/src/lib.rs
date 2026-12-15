@@ -16,9 +16,17 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cards;
+pub mod drawer;
+pub mod fixtures;
+pub mod local;
+pub mod messages;
 pub mod questions;
 pub mod rows;
+pub mod screens;
 pub mod text;
 
+#[cfg(test)]
+mod screen_tests;
 #[cfg(test)]
 mod tests;

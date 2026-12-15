@@ -40,6 +40,7 @@ def load(name):
 
 ROOT = Path.cwd()
 audit = load("security-audit")
+audit_run = audit.audit_run
 verifying = load("verify-findings")
 collect = load("collect-findings")
 drafts = load("draft-issues")
@@ -104,6 +105,35 @@ REVIEW_TWO = "Two places in the kernel do branch on untrusted bytes, deliberatel
 REVIEW_THREE = "Three places in the kernel do branch on untrusted bytes, deliberately.\n"
 SPEC_THREE = "- **Three places in the policy layer do look at untrusted bytes to decide.**\n"
 PAGE_PATH = "docs/website/docs/security/security.md"
+
+# A document whose heading counts them and whose entries name a number of their own. The scan of
+# count sentences stops at the first line of each document, so a count written inside an entry is
+# compared only when the entry is read as well as the sentence.
+SPEC_THREE_ENTRY_TWO = (
+    "- **Three places in the policy layer do look at untrusted bytes to decide.**\n"
+    "\n"
+    "- **A scheduled run reads one boolean, and is not one of the two.**\n"
+)
+SPEC_THREE_ENTRY_THREE = (
+    "- **Three places in the policy layer do look at untrusted bytes to decide.**\n"
+    "\n"
+    "- **A scheduled run reads one boolean, and is not one of the three.**\n"
+)
+REVIEW_THREE_ENTRY_TWO = (
+    "Three places in the kernel do branch on untrusted bytes, deliberately.\n"
+    "\n"
+    "The quiet-run bit is not counted among the two either.\n"
+)
+REVIEW_THREE_ENTRY_THREE = (
+    "Three places in the kernel do branch on untrusted bytes, deliberately.\n"
+    "\n"
+    "The quiet-run bit is not counted among the three either.\n"
+)
+REVIEW_THREE_NAMED_FOUR = (
+    "Three places in the kernel do branch on untrusted bytes, deliberately.\n"
+    "\n"
+    "All four are named under Known costs.\n"
+)
 
 
 def security_page(heading, sentence):
@@ -228,6 +258,57 @@ def test_exception_counts():
             kinds(found) == ["exception-count-unstated"]
             and found[0]["severity"] == audit.WARNING
             and PAGE_PATH in found[0]["summary"],
+            str(found),
+        )
+
+    # A checker that reads only the first count sentence misses a stale count inside an entry.
+    stale_spec_entry = in_tree(
+        {
+            "docs/development/reviewing-for-the-rule.md": REVIEW_THREE,
+            "docs/specs/labels.md": SPEC_THREE_ENTRY_TWO,
+            PAGE_PATH: security_page("Three", "three"),
+        }
+    )
+    found = with_cwd(stale_spec_entry, lambda: list(audit.check_exception_counts()))
+    check(
+        "a count inside an entry of the spec that disagrees with its heading is an error",
+        kinds(found) == ["exception-count-disagreement"]
+        and found[0]["severity"] == audit.ERROR
+        and any("is not one of the two" in line for line in found[0]["evidence"]),
+        str(found),
+    )
+
+    agreeing_entries = in_tree(
+        {
+            "docs/development/reviewing-for-the-rule.md": REVIEW_THREE_ENTRY_THREE,
+            "docs/specs/labels.md": SPEC_THREE_ENTRY_THREE,
+            PAGE_PATH: security_page("Three", "three"),
+        }
+    )
+    found = with_cwd(agreeing_entries, lambda: list(audit.check_exception_counts()))
+    check(
+        "documents whose entries name the heading's number are clean",
+        found == [],
+        str(kinds(found)),
+    )
+
+    for what, review in (
+        ("an entry that says it is not counted among them", REVIEW_THREE_ENTRY_TWO),
+        ("a sentence naming them all", REVIEW_THREE_NAMED_FOUR),
+    ):
+        stale_review_entry = in_tree(
+            {
+                "docs/development/reviewing-for-the-rule.md": review,
+                "docs/specs/labels.md": SPEC_THREE_ENTRY_THREE,
+                PAGE_PATH: security_page("Three", "three"),
+            }
+        )
+        found = with_cwd(stale_review_entry, lambda: list(audit.check_exception_counts()))
+        check(
+            f"a stale count in {what} of the review document is an error",
+            kinds(found) == ["exception-count-disagreement"]
+            and found[0]["severity"] == audit.ERROR
+            and "reviewing-for-the-rule.md" in found[0]["evidence"][0],
             str(found),
         )
 
@@ -4185,9 +4266,9 @@ def test_the_stop_hook():
     broken = audit.finding(audit.ERROR, "answer-unregistered", "t", "a set nobody listed", "trust", "low")
     only_warned = audit.finding(audit.WARNING, "kept-in-stale", "t", "an entry outliving its member", "trust", "low")
 
-    check("a tree the pass finds nothing in is let stop", audit.stop_response({}, []) is None)
-    check("a warning alone is let stop", audit.stop_response({}, [only_warned]) is None)
-    blocked = audit.stop_response({}, [only_warned, broken])
+    check("a tree the pass finds nothing in is let stop", audit_run.stop_response({}, []) is None)
+    check("a warning alone is let stop", audit_run.stop_response({}, [only_warned]) is None)
+    blocked = audit_run.stop_response({}, [only_warned, broken])
     check(
         "an error blocks the stop and hands the session the finding to fix",
         blocked is not None
@@ -4196,7 +4277,7 @@ def test_the_stop_hook():
         and "an entry outliving its member" not in blocked["reason"],
         str(blocked),
     )
-    again = audit.stop_response({"stop_hook_active": True}, [broken])
+    again = audit_run.stop_response({"stop_hook_active": True}, [broken])
     check(
         "a stop after a block is let through with the finding shown, so a session that cannot fix it ends",
         again is not None and "decision" not in again and "a set nobody listed" in again["systemMessage"],
@@ -4236,7 +4317,7 @@ def test_the_stop_hook():
             (Path(tmp) / name).write_text("before\n", encoding="utf-8")
         git("add", ".")
         git("commit", "-q", "-m", "start")
-        none_yet = sorted(with_cwd(tmp, audit.branch_files))
+        none_yet = sorted(with_cwd(tmp, audit_run.branch_files))
         check(
             "a clean tree with no default branch to measure from has changed nothing",
             none_yet == [],
@@ -4252,13 +4333,13 @@ def test_the_stop_hook():
         git("add", "staged.txt")
         (Path(tmp) / "deep").mkdir()
         (Path(tmp) / "deep" / "untracked.txt").write_text("new\n", encoding="utf-8")
-        got = sorted(with_cwd(tmp, audit.uncommitted_files))
+        got = sorted(with_cwd(tmp, audit_run.uncommitted_files))
         check(
             "the working tree's diff is the edited, staged, untracked and both ends of a renamed path",
             got == sorted(["edited.txt", "moved.txt", "renamed.txt", "staged.txt", "deep/untracked.txt"]),
             str(got),
         )
-        whole = sorted(with_cwd(tmp, audit.branch_files))
+        whole = sorted(with_cwd(tmp, audit_run.branch_files))
         check(
             "the branch's changes are those and what it has already committed since the default branch",
             whole == sorted(got + ["committed.txt"]),
@@ -4297,16 +4378,16 @@ def run_stop_hook(payload, touched, findings):
         runs.append(1)
         return findings
 
-    kept = (audit.branch_files, audit.mechanical_findings, sys.stdin)
-    audit.branch_files = lambda: set(touched)
+    kept = (audit_run.branch_files, audit.mechanical_findings, sys.stdin)
+    audit_run.branch_files = lambda: set(touched)
     audit.mechanical_findings = pass_over
     sys.stdin = io.StringIO(json.dumps(payload))
     written = io.StringIO()
     try:
         with redirect_stdout(written):
-            status = with_cwd(ROOT, audit.stop_hook)
+            status = with_cwd(ROOT, lambda: audit_run.stop_hook(audit.Checks()))
     finally:
-        audit.branch_files, audit.mechanical_findings, sys.stdin = kept
+        audit_run.branch_files, audit.mechanical_findings, sys.stdin = kept
     return status, written.getvalue(), len(runs)
 
 
@@ -4529,6 +4610,25 @@ def test_labels():
         "an area the tracker does not have is left off rather than invented",
         drafts.label_set({"kind": "violation", "impact": "low", "area": "kernel"})
         == ["bug", "needs-security-review", "security", "severity/low"],
+    )
+    pipeline_spec = importlib.util.spec_from_file_location("review_pipeline", HERE.parents[1] / "review_pipeline.py")
+    pipeline = importlib.util.module_from_spec(pipeline_spec)
+    pipeline_spec.loader.exec_module(pipeline)
+    check(
+        "the bare area names are the pipeline's area labels without the prefix",
+        {label.removeprefix("area/") for label in pipeline.AREAS} == set(drafts.AREAS)
+        and len(drafts.AREAS) == len(set(drafts.AREAS)),
+    )
+    check(
+        "every area name gives its own area label",
+        all(
+            drafts.label_set({"kind": "violation", "impact": "low", "area": area}).count(f"area/{area}") == 1
+            for area in drafts.AREAS
+        ),
+    )
+    check(
+        "infrastructure is a separate label and not an area name",
+        "infrastructure" not in drafts.AREAS and drafts.INFRASTRUCTURE == pipeline.INFRASTRUCTURE,
     )
 
 
@@ -4843,6 +4943,69 @@ def test_a_run_writes_a_manifest_and_posts_nothing():
     check(
         "a mechanical-only run, which CI makes, never asks the tracker for anything",
         with_cwd(ROOT, mechanical) == [],
+    )
+
+
+def test_a_run_calls_the_checks_it_is_given():
+    """`audit_run.run` reaches every check through the object it is given, and imports none of them.
+
+    A name imported into `audit_run.py` stays bound to the function it had at import, so a fixture
+    that replaces `mechanical_findings` on `security-audit.py` would stop changing what a run calls
+    and the fixtures built on that would pass without testing anything.
+    """
+    called = []
+
+    class Sources:
+        def load_sources(self):
+            called.append("load_sources")
+            return "sources"
+
+    class Fake:
+        LANES = ("one",)
+        TRACKER_REPO = "owner/name"
+        mechanics = Sources()
+
+        def load_specs(self):
+            called.append("load_specs")
+            return "specs"
+
+        def mechanical_findings(self, specs, sources):
+            called.append("mechanical_findings")
+            return []
+
+        def surface(self, sources, specs):
+            called.append("surface")
+            return {"construction": [], "releases": []}
+
+        def tracker_entries(self, repo, since):
+            called.append("tracker_entries")
+            return [], None
+
+        def write_tracker(self, work_dir, entries, problem):
+            called.append("write_tracker")
+            return work_dir / "tracker.txt"
+
+        def build_lane(self, name, found, specs, results_file, surface_file, tracker_file):
+            called.append("build_lane")
+            return "a prompt"
+
+    def run():
+        work = tempfile.mkdtemp(prefix="security-audit-selftest-")
+        argv = sys.argv
+        sys.argv = ["security-audit.py", "--work-dir", work]
+        try:
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                return audit_run.run(Fake(), "a description")
+        finally:
+            sys.argv = argv
+
+    status = with_cwd(ROOT, run)
+    check("a run with nothing wrong in what it was given exits 0", status == 0, str(status))
+    check(
+        "a run calls the mechanical pass, the surface, the tracker and the lane builder it was given",
+        called
+        == ["load_specs", "load_sources", "mechanical_findings", "surface", "tracker_entries", "write_tracker", "build_lane"],
+        str(called),
     )
 
 
@@ -5640,7 +5803,8 @@ def test_the_tooling_lane_starts_from_the_scripts():
     files = set(found["tool_files"])
     check(
         "the scripts, the contrib checks and the hooks are listed",
-        {"agents/pr_worktree.py", "contrib/affected-checks.py", ".githooks/pre-commit"} <= files
+        {"agents/pr_worktree.py", "contrib/affected-checks.py", ".githooks/pre-commit",
+         ".githooks/pre-push-checks"} <= files
         and "agents/skills/pr-fix/pr-fix.py" in files,
         str(sorted(files)[:6]),
     )
@@ -5897,7 +6061,7 @@ def test_no_name_in_the_enumerator_is_bound_twice():
     import ast
 
     seen, twice = {}, []
-    for file in ("security-audit.py", "findings.py", "workflow_checks.py"):
+    for file in ("security-audit.py", "audit_run.py", "findings.py", "workflow_checks.py"):
         tree = ast.parse((HERE / file).read_text(encoding="utf-8"))
         for node in tree.body:
             bound = (
@@ -5912,7 +6076,7 @@ def test_no_name_in_the_enumerator_is_bound_twice():
                     twice.append(f"{name} ({seen[name]} and {file}:{node.lineno})")
                 seen.setdefault(name, f"{file}:{node.lineno}")
     check(
-        "every module-level name in security-audit.py, findings.py and workflow_checks.py is bound once",
+        "every module-level name in security-audit.py, audit_run.py, findings.py and workflow_checks.py is bound once",
         not twice,
         ", ".join(twice),
     )
@@ -6942,6 +7106,7 @@ TESTS = (
     test_bodies_say_where_and_why,
     test_a_draft_key_is_one_its_title_keeps,
     test_a_run_writes_a_manifest_and_posts_nothing,
+    test_a_run_calls_the_checks_it_is_given,
     test_the_manifest_is_read_from_the_work_directory,
     test_verifying_saves_the_candidates_the_collector_reads,
     test_a_test_attribute_covers_only_what_it_is_attached_to,

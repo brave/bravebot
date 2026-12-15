@@ -88,7 +88,10 @@ to the binary it resolved to, through the same process plumbing as today. So:
 - **The routing field exists again.** It is the compiled plan: a list of stages with resolved
   binaries and literal argv, plus every file the plan would write. That is a thing a person can
   read and endorse, which is the property [run.md](run.md) protects by having a person endorse
-  argv, and the property a raw string lacked.
+  argv, and the property a raw string lacked. The submitted line is derived only from trusted input
+  ([ROUTE-2](../routing.md#ROUTE-2)). The operands that an unquoted pattern in it expands to are
+  names read out of a directory, and the checks on the plan, including a command rule's match against
+  the expanded argv, are applied to them ([CMDLINE-4](#CMDLINE-4), [PERM-1](../permissions.md#PERM-1)).
 - **The parser is not racing anything.** It is not predicting what a shell will do with a string,
   because no shell will ever see the string. It is the only thing that reads it, and its output is
   the whole of what happens.
@@ -257,14 +260,24 @@ approval covers without the text changing at all.
 <a id="CMDLINE-4"></a>
 ### CMDLINE-4: globs are expanded by the harness, before the prompt, and bounded
 
-Expansion happens against the workspace at compile time, so the person sees the file list rather
-than the pattern. A pattern matching no file is passed to the program as written, as a shell
+Expansion happens at compile time, so the person sees the file list rather than the pattern. A
+relative pattern is expanded from the directory the line runs in. An absolute pattern, including one
+that begins with the home directory, is expanded from the root of the file system, so the workspace
+does not bound which directory names a pattern can read. A pattern matching no file is passed to the program as written, as a shell
 without `failglob` does, so `find . -name *.md` gives `find` the pattern `*.md` when no `.md` file
 is where it runs, and the plan shows `*.md`. A pattern that matches is replaced by the files it
 matches, so a pattern meant for the program is written quoted, as in `find . -name '*.md'`. The
 word a pattern left as written is still a word an unquoted pattern produced. Where the program does
 not read it as a file, the proof of [CMDLINE-8](#CMDLINE-8) is refused for it as it is for a name
 that matched, as the paragraph on a word a pattern produced below says.
+
+**Operands from a pattern are the one argv content read from a directory.** The line the planner
+submits is routing derived only from trusted input ([ROUTE-2](../routing.md#ROUTE-2)). The names a
+pattern in it matched are read from a directory at compile time, and they may be names a person
+never vouched for. They enter the plan only as the expansion of a pattern the line holds, and every
+check on the plan is applied to the expanded argv, a command rule's match included
+([PERM-1](../permissions.md#PERM-1)). This allows no other argv content to come from a directory, a
+file's contents or a program's output.
 
 **An option carrying a value is not a file pattern.** A word that starts with a dash and names the
 option before an `=` that comes ahead of any pattern, such as `--include=*.md`, stands for itself.
@@ -280,15 +293,71 @@ counted from a directory nobody may have vouched for, so those refusals state th
 count taken from the directory's entries. Whether a line is refused for either is still one bit
 about the tree per call, which is listed under [Known costs](../labels.md#known-costs).
 
+An operand is text, so a name that is not valid UTF-8 cannot be one. The walk does not render such
+a name lossily, since the rendering is also the spelling of another file's name and the two would
+become one operand. A name that is not UTF-8 that a pattern would match, or a directory whose name
+is not UTF-8 that the walk would enter, refuses the line with a sentence that names no file and no
+count and tells the planner to write a pattern that does not match it. The name is never dropped,
+and no other file stands in for it. A name that is not UTF-8 that no part of the pattern reaches,
+including a name beginning with a dot that the pattern does not write the dot of and a directory
+that `**` does not enter, refuses nothing. Whether a line is refused for this is one more bit about
+the tree per call, of the same kind as the two above, and is listed under the same Known costs
+entry. This paragraph is about a name an operand would take from a directory. A `~` whose home is not
+valid UTF-8 is refused for the same reason, that an operand is text, although the home is a fact of
+the session's own environment rather than a name a directory holds, and the paragraph on a leading
+`~` below states it.
+
 **The names a pattern matched are for the person, not the planner.** What is said to the planner
 about a line is said in the words the planner wrote: the result of a run, the account of a job that
 started, moved or ended, an error that the line did not start or run, and a refusal by a deny rule,
 which names the program and not its operands. The expanded plan is what the person is shown and
 endorses, so a file name read out of a directory nobody vouched for is never spelled into a
 sentence the driver writes to the planner, and neither is a count taken from the directory's
-entries. The names are drawn with a control character, a character
-that draws as nothing and the other characters [PROMPT-1](../prompting.md#PROMPT-1) lists written
-as `\u{..}`, so a name holding one does not draw as another name.
+entries. A deny rule's refusal is also made or not made according to the names, because the rule is
+matched against each stage's program word and its complete expanded argv
+([PERM-1](../permissions.md#PERM-1), [PERM-5](../permissions.md#PERM-5)): a line is refused when a
+stage's expanded argv is one the rule covers, and is not otherwise, so the names a pattern matched
+decide the result of that match. A `deny` rule is also matched against what is left of the stage
+after each leading wrapper ([PERM-20](../permissions.md#PERM-20)), so a line is also refused when
+the expanded argv under a wrapper is one the rule covers, and the names decide that match too. The compile checks the command rules after each stage's operands
+are expanded and stops at the first stage the compiler checks that a deny rule covers, and the refusal names that stage's
+program. The compiler checks a stage before it compiles the substitutions of that stage's assignments,
+so where both are covered the refusal names the enclosing stage, although the compiled plan lists a
+substitution's steps first. On a line of several stages the names also decide which of the line's programs the
+refusal names. The planner wrote every program word and the number of stages, so no operand, name
+or count is spelled, and a single-stage line gives one bit. A refusal that names no program for the
+whole line would remove the choice among stages and is not done, because the refusal names the
+program. An `ask` rule that covers a stage's expanded argv, or what is left of it under a wrapper,
+makes the line require approval, so the
+names decide whether the rule requires it. The run then goes to the permission mode and the
+confirmer: where the mode answers the run without asking, the person is not asked and the run is
+approved; otherwise the person is shown the expanded plan and the planner is told what follows their
+answer. A person can decline the run, and their optional note ([PROMPT-12](../prompting.md#PROMPT-12))
+changes how the refusal ends, so that sentence follows their answer and not a name. Where the
+request needs an interactive answer and nobody can be asked ([PROMPT-9](../prompting.md#PROMPT-9)),
+the line is declined automatically with no note and the planner is told so. That decline names no
+program and no operand and carries nothing from the directory, so whether it is made is one bit per
+call. What the planner observes therefore depends on the permission mode as well as on the names.
+An ordinary `ask` match does not refuse the line at compile time. The 8.3 short-name check is
+a separate guard that [PERM-5](../permissions.md#PERM-5) describes and can refuse at compile time
+while a `deny` or `ask` command rule is in force, and this paragraph does not widen it.
+A configured `allow` rule is matched against the same expanded argv as written, with no wrapper
+looked through, so the names also decide
+whether an `allow` rule supplies approval. A line is granted only when every stage is granted
+([PERM-6](../permissions.md#PERM-6)), and private input, a requested scope, a write, a line that
+runs outside the workspace root without every stage vouched for, and an assignment come before an
+`allow` rule in the choice of the approval reason, so they prevent an `allow` rule from answering the
+approval question, and a `deny` rule is applied at compile time, before any approval question
+([MODE-6](../permission-modes.md#MODE-6)). Where an `allow` rule grants the line, no question is put,
+so the names decide whether the question is put, with the same limits. Where an `allow` rule takes
+precedence over directory-trust approval, both run the line unasked, but only directory-trust approval
+applies the per-line closed network profile to an otherwise open session ([RUN-5](run.md#RUN-5)), and a
+line granted by a rule keeps the network the session had. The names that decide whether a rule matches
+therefore also decide which network profile the line runs with.
+The information in a refusal and in a decline is listed under
+[Known costs](../labels.md#known-costs). The names are drawn with a control character,
+a character that draws as nothing and the other characters [PROMPT-1](../prompting.md#PROMPT-1)
+lists written as `\u{..}`, so a name holding one does not draw as another name.
 
 The directory the line ran in and the file each redirection names are told in the words the planner
 wrote, with a `..` that lands in an added directory told as the workspace spells it for the file
@@ -334,7 +403,15 @@ person's own: resolved against the state directory, every one of them would inst
 the directory holding this program's settings, credentials and session records. A delegate resolves
 a `~` against the directory its parent did, and the interface expands a `~` somebody types against
 the same answer, so the two spellings cannot name different files. A machine naming no home
-directory refuses the `~` rather than inventing one.
+directory refuses the `~` rather than inventing one. A home directory whose path is not valid UTF-8
+refuses the `~` for the reason an operand is text: the path cannot be put in the plan, and its lossy
+rendering is the spelling of another directory, so `~` under it would name a directory that is not
+the home on disk. The refusal is one fixed sentence that spells no byte of the home and no count,
+and it is raised for a word whatever the word holds after the `~`, so neither a command rule nor a
+walk is asked about the home. A word with no `~` in it is not judged against the home and is
+unaffected. The home is a fact of the session read from the person's own environment rather than a
+name read out of a directory, so whether it can be an operand is not a Known cost of a directory
+nobody vouched for: it is one bit about the session, the same kind as having no home at all.
 
 **Why bounded.** An approval prompt long enough that nobody reads it is a prompt that grants
 everything and asks nothing.
@@ -352,6 +429,15 @@ everything and asks nothing.
 `verified-by: bravebot_agent::cmdline::names_past_the_bound_are_refused_without_a_count`
 `verified-by: bravebot_agent::cmdline::names_up_to_the_bound_still_expand`
 `verified-by: bravebot_agent::cmdline::a_walk_past_the_directory_ceiling_is_refused_with_the_cap_only`
+`verified-by: bravebot_agent::cmdline::a_pattern_matching_a_name_that_is_not_text_and_its_lookalike_is_refused`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_text_does_not_refuse_a_pattern_that_does_not_match_it`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_text_is_reached_by_a_star_and_not_by_a_literal`
+`verified-by: bravebot_agent::cmdline::a_directory_that_is_not_text_is_refused_where_the_walk_would_enter_it`
+`verified-by: bravebot_agent::cmdline::a_name_that_is_not_utf8_is_not_held_as_its_lossy_lookalike`
+`verified-by: bravebot_agent::cmdline::a_walk_refuses_a_name_that_is_not_text_and_does_not_merge_it_with_its_lookalike`
+`verified-by: bravebot_agent::cmdline::a_hidden_directory_that_is_not_text_is_stepped_over_by_a_tree_pattern`
+`verified-by: bravebot_agent::cmdline::the_refusal_of_a_name_that_is_not_text_spells_no_name_and_no_count`
+`verified-by: bravebot_agent::turn::a_glob_matching_a_name_that_is_not_utf8_refuses_the_line_before_anyone_is_asked`
 `verified-by: bravebot_agent::turn::the_refusal_of_too_many_matched_names_does_not_state_how_many_matched`
 `verified-by: bravebot_agent::cmdline::a_tree_pattern_does_not_descend_into_an_ignored_directory`
 `verified-by: bravebot_agent::cmdline::a_dot_file_is_matched_only_by_a_pattern_that_writes_the_dot`
@@ -365,6 +451,8 @@ everything and asks nothing.
 `verified-by: bravebot_agent::turn::a_run_result_does_not_spell_the_names_a_glob_matched_to_the_planner`
 `verified-by: bravebot_agent::turn::a_finished_jobs_account_does_not_spell_the_names_a_glob_matched_to_the_planner`
 `verified-by: bravebot_agent::turn::a_deny_rule_refusal_does_not_spell_the_names_a_glob_matched_to_the_planner`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_it_cover`
 `verified-by: bravebot_agent::cmdline::a_redirection_is_told_to_the_planner_with_its_file_as_it_was_written`
 `verified-by: bravebot_core::command::what_the_planner_is_told_names_a_program_by_its_link_alone`
 `verified-by: bravebot_agent::turn::a_run_result_names_the_directory_as_typed_and_not_where_a_link_led`
@@ -382,6 +470,9 @@ everything and asks nothing.
 `verified-by: bravebot_agent::cmdline::a_range_counts_and_keeps_the_padding_it_was_written_with`
 `verified-by: bravebot_agent::cmdline::a_leading_tilde_becomes_the_home_directory`
 `verified-by: bravebot_agent::cmdline::a_tilde_with_no_home_to_stand_for_is_refused`
+`verified-by: bravebot_agent::cmdline::a_tilde_under_a_home_that_is_not_text_is_refused_rather_than_rendered`
+`verified-by: bravebot_agent::cmdline::a_word_with_no_tilde_is_not_refused_for_a_home_that_is_not_text`
+`verified-by: bravebot_agent::cmdline::a_tilde_under_a_home_that_is_not_text_reaches_no_operand_of_the_rules`
 `verified-by: bravebot_agent::home::the_profile_directory_is_the_home_itself_rather_than_the_state_directory`
 `verified-by: bravebot_agent::home::an_absent_home_names_no_profile_directory_for_a_tilde`
 `verified-by: bravebot_agent::turn::a_tilde_in_a_command_line_stands_for_the_home_directory_and_not_the_state_directory`
@@ -511,6 +602,82 @@ names, settings and file-system identity, never the bytes of a file.
 file's bytes go into a program, so the plan reports it as private input and it takes the
 standard-input gate of [run.md](run.md#RUN-6) whichever file it names. `2>&1` renames a
 descriptor and touches no file.
+
+**A `<` source is judged as a read.** This process opens the source in place of the stage, so the
+profile that holds a stage out of the credential table ([SANDBOX-12](../sandboxing.md#SANDBOX-12))
+and out of the person's `denyRead` ([SANDBOX-25](../sandboxing.md#SANDBOX-25)) does not see it. The
+source is therefore judged by `bravebot_sandbox::rules::judged_request` as a read, where the file
+lands, when the line is compiled and again immediately before each open, so a link an earlier part
+of the line left is judged by the file it reaches. A source at or inside a credential location, a
+path [PATHREQ-3](request-path.md#PATHREQ-3) refuses, or a path `denyRead` covers is refused in every
+permission mode and with every sandbox mode, a line run with `unconfined` and a line under `off`
+included, and the refusal gives no remedy, since `/add-dir` and `request_path` do not lift these. A
+`<` inside a command substitution is opened by the same run and takes the same check. Where
+`permissions.readsStayInWorkspace` holds, a source outside the workspace and the directories opened
+beside it is refused ([PERM-16](../permissions.md#PERM-16)). Any other source outside the workspace is
+not refused for leaving it, in any mode: a stage reads such a file under the profile, so requiring
+`/add-dir` for `cat < /etc/hosts` would refuse a read the sandbox allows. A prompt, where there is
+one, shows the line and so the source; a mode that asks about nothing shows it to nobody, and the
+refusals here are what holds. A source is judged by `judged_request` as a read is for the file
+tools, so a source under `~/.ssh` is refused where a stage may read `~/.ssh/config`
+([SANDBOX-12](../sandboxing.md#SANDBOX-12)). A source that cannot be followed to where it lands (a
+link that loops, a directory that cannot be searched) is refused, as a destination is. A source
+that nothing is at yet, because an earlier part of the line makes it, is judged by its own name: a
+refusal of the place it names (a credential location, a `denyRead` entry that names it, a name
+holding a wildcard) applies to it, a refusal of a directory alone (the home directory, a directory
+above it) does not apply to a file made in that directory, and the check is made again when the
+source is opened. A name holds a wildcard where one of its own names holds `*` or `?`, and a Windows
+prefix such as `\\?\C:` is not a name. A session with no home directory has no credential table to
+judge a path against, and the table is not applied there; a name that holds a wildcard and the
+person's `denyRead` entries that are absolute paths are still refused.
+
+A link swapped in between the check made immediately before the open and the open itself is the
+window a destination has, and is not closed here.
+
+A hard link to a credential file, or to a file the person's `denyRead` covers, is judged under
+each other name the file has. The file system gives the link count of the file the source lands on,
+and the open directories are walked for the names with the same device and inode. Each name found
+is judged as the landing is. Where fewer names are found than the link count says, or the walk did
+not finish, the source is refused when the session has a home directory or the person denies
+something, since a rule may be about a name that was not found. A name of a file in a directory
+that is not open is such a name, so a file with a second link outside the open directories is
+refused in a session with a home directory.
+
+A second absolute path to the working directory or to an open directory (a macOS firmlink, a Linux
+bind mount) gives the file a name that no entry about the first path matches, and the landing of
+that name is itself. The directory identities (device and inode) of the working directory and of
+the open directories are compared with the directories the landing is beneath, and the file is
+judged under its spelling beneath each open directory that is the same directory. A spelling that
+is not UTF-8 is a name that cannot be found, as above.
+
+Only the path, the file system and the person's settings decide; no byte of a file is read. The
+credential table `judged_request` reads is the table the stage profile is built
+from (`CREDENTIAL_DIRECTORIES` and the platform tables of `bravebot_sandbox::base`). It holds every
+platform's rows, where a stage's profile holds the running platform's.
+
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_in_every_mode`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_path_the_person_denies_reading_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_an_allowed_path_still_runs`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_inside_a_substitution_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_place_no_request_is_granted_for_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_outside_the_workspace_is_refused_where_reads_stay_inside`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_however_the_line_is_run`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_source_that_cannot_be_placed_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_session_with_no_home_is_judged_by_the_deny_list_alone`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_a_file_the_line_makes_in_a_workspace_at_the_home_directory_runs`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_a_file_not_made_yet_is_refused_where_its_own_name_is`
+`verified-by: bravebot_sandbox::rules::a_name_holds_a_wildcard_only_in_a_name_of_the_path`
+`verified-by: bravebot_sandbox::rules::a_source_too_long_for_the_ordinary_spelling_is_refused_beneath_a_short_protected_place`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_path_alone_reaches`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_spelled_with_dotdot_is_refused_and_one_with_a_trailing_space_is_not`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_on_this_machines_own_share_of_a_drive_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_the_other_spelling_of_a_letter_whose_case_is_two_letters`
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_with_or_without_a_verbatim_prefix`
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_in_the_other_case_and_by_a_letter_whose_case_is_two_letters`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_hard_link_to_a_file_that_is_refused_by_its_path_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_a_denied_name_found_among_its_other_names`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_file_whose_every_name_is_found_and_allowed_still_runs`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_whose_other_names_cannot_all_be_found_is_refused_where_a_rule_could_apply`
 
 Neither does an output redirection to `/dev/null`, spelled exactly so. It discards the stream: the
 route stays in the plan and at the prompt, but the path joins no write set, takes none of the write
@@ -681,7 +848,8 @@ options to reject fails open, because an option nobody thought of reads as harml
 makes a walk follow symlinks out of the tree it was pointed at. Spellings are matched whole, so an
 abbreviation of a long option is not that option: deciding what `--recursi` abbreviates is the
 parsing this road exists to avoid. An option that takes a value says so, and its value is skipped
-whether it is attached or is the next word, so it is never counted as an operand. An option is
+whether it is attached or is the next word, so it is never counted as an operand. A call that ends
+where the value should be proves nothing. An option is
 listed only where the GNU and the BSD implementation both give it a value or both do not: where one
 makes the value optional, a separate word after it is the value to one and an operand to the other.
 Such an option may be listed with the fixed words it takes, read only attached with `=`: `grep`'s
@@ -713,11 +881,36 @@ it reads and takes no option. `comm` and `cmp` compare two paths and admit no th
 fourth operands are byte offsets, and its `-i` and `-n`, whose values the two implementations read
 differently, are refused. `readlink` reads a link's own metadata and never `-f`, `-e` or `-m`, which
 follow every link on the way to a file the read set does not name. `comm`, `cmp` and `readlink` must
-name a path.
+name a path. `od` dumps the bytes it reads, and either implementation may read an operand as an
+offset into the input. The audit does not parse an operand to decide whether it is one: a call
+with any operand that begins with `+`, or any operand after the first that begins with an ASCII
+digit, proves nothing. `xxd` admits one operand,
+because the second is the file it writes, and never `-r`, which writes bytes back, `-i` or `-n`. Its
+options are read only as the whole words its entry lists, since its own parser reads `-pu` as `-p`
+and ignores the rest, and the value of one that takes a value is read only as the next word: an
+attached value, as in `-l4`, proves nothing. `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`,
+`sha384sum` and `sha512sum` share one entry and never take `-c`, which opens every file a list of
+digests names.
 
 A stage whose program resolves to a file inside the workspace, or inside any directory that is not
 the system's, is not read-proven, and neither is one whose line named a path rather than a program, one carrying an environment assignment, or one opening
-a file for a stream. The table's entries are claims about the programs a system provides under those
+a file for a stream. Nor is a stage whose program inherits a variable its entry names. An entry is a
+claim about the arguments on the line, and a program may take options from the environment as
+well: BSD grep puts `GREP_OPTIONS` in front of its arguments, so `GREP_OPTIONS=-S` makes
+`grep -r TODO src` follow a link out of `src`. Grep's entry names `GREP_OPTIONS` and no other entry
+names a variable. GNU tools stop reading options at the first operand under `POSIXLY_CORRECT`, and
+an option after an operand already proves nothing, so that variable is not named.
+The agent tells the policy the names of the variables a stage is started with, after what every
+stage is started without ([RUN-12](run.md#RUN-12)), and never a value: that a variable is set decides.
+What is withheld is read once for the line, and the same list starts every step of it.
+Until it has, no stage is read-proven, even one whose entry names no variable, since a name nobody
+reported is not a name known to be absent. A name is compared without regard to ASCII case on
+Windows, which compares names so, and as written elsewhere, where `grep_options` is another
+variable than `GREP_OPTIONS`. A name that is not text is left out rather than rendered, since no
+entry names one. The table is asked about the name of the file the program resolved to, taken from
+the path before it is rendered, so a directory whose name is not text does not cost a program its
+entry, and a file whose own name is not text has none. A variable that only changes
+how output is drawn, such as a locale or a colour, is not named. The table's entries are claims about the programs a system provides under those
 names and are matched on the name a program resolved to, which identifies no file: so a file called
 `wc` in the tree being inspected would answer as the audited one, and it reaches that answer whether
 the line pointed at it or a name did. The name is compared as written, with no fold of case or of
@@ -818,7 +1011,12 @@ decide routing, and that is the thing that is never allowed. History is read wit
 the trust map vouches for all of it.
 
 `sed` and `awk` never enter the table, for the reason they are excluded today: they are
-interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
+interpreters, and `awk`'s `system()` reaches the shell this repository excludes. `jq` is an
+interpreter as well, and `env` reads every variable it inherits, so what it prints can hold a
+credential. `rg` never enters either: it reads `.gitignore`, `.ignore` and `.rgignore` in each
+directory it walks, so which files it searches is decided by files the line does not name, and
+`--pre` runs a program on each file. The `search` tool is the road for a regular expression over a
+tree.
 
 `verified-by: bravebot_core::pure::a_named_file_is_the_answer_rather_than_a_refusal`
 `verified-by: bravebot_core::pure::a_recursive_search_answers_with_the_trees_it_walks`
@@ -836,6 +1034,9 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::an_option_after_an_operand_proves_nothing`
 `verified-by: bravebot_core::pure::an_option_bundled_with_others_is_still_looked_up`
 `verified-by: bravebot_core::pure::an_excluded_option_is_refused`
+`verified-by: bravebot_core::pure::a_listed_option_in_the_refused_shape_is_accepted`
+`verified-by: bravebot_core::pure::an_option_missing_its_value_is_refused`
+`verified-by: bravebot_core::policy::a_line_missing_an_option_value_is_asked_about`
 `verified-by: bravebot_core::pure::no_option_is_both_listed_and_excluded`
 `verified-by: bravebot_core::pure::a_flag_that_supplies_the_pattern_makes_every_operand_a_path`
 `verified-by: bravebot_core::pure::a_colour_option_is_read_only_with_a_listed_word_attached`
@@ -845,6 +1046,7 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::a_lone_dash_is_a_path_where_bsd_opens_a_file_by_that_name`
 `verified-by: bravebot_core::pure::an_operand_a_program_has_no_reading_for_proves_nothing`
 `verified-by: bravebot_core::pure::interpreters_never_qualify_however_harmless_they_look`
+`verified-by: bravebot_core::pure::jq_and_rg_never_qualify`
 `verified-by: bravebot_core::pure::a_sort_or_uniq_call_that_names_an_output_file_proves_nothing`
 `verified-by: bravebot_core::pure::sort_and_uniq_reading_one_input_answer_with_it`
 `verified-by: bravebot_core::pure::diff_compares_two_paths_and_never_walks_a_tree`
@@ -853,6 +1055,8 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::cat_answers_with_the_files_it_reads`
 `verified-by: bravebot_core::pure::the_comparing_and_reversing_programs_answer_with_the_paths_they_read`
 `verified-by: bravebot_core::policy::the_comparing_and_reversing_programs_are_judged_by_what_they_read`
+`verified-by: bravebot_core::pure::the_dumping_and_digest_programs_answer_with_the_paths_they_read`
+`verified-by: bravebot_core::policy::the_dumping_and_digest_programs_are_judged_by_what_they_read`
 `verified-by: bravebot_core::pure::a_program_spelled_with_a_folded_letter_is_not_in_the_table`
 `verified-by: bravebot_core::pure::a_windows_path_is_not_in_the_table`
 `verified-by: bravebot_core::policy::a_step_resolved_to_a_windows_path_is_not_read_proven`
@@ -873,6 +1077,10 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::policy::a_recursive_search_takes_its_label_from_the_whole_subtree`
 `verified-by: bravebot_core::policy::one_step_nothing_can_account_for_makes_the_whole_line_opaque`
 `verified-by: bravebot_core::policy::an_environment_assignment_leaves_a_step_unproven`
+`verified-by: bravebot_core::policy::an_audited_program_inheriting_a_variable_its_entry_names_is_not_proven`
+`verified-by: bravebot_core::pure::grep_names_grep_options_and_no_other_entry_names_a_variable`
+`verified-by: bravebot_agent::audited_environment::an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about`
+`verified-by: bravebot_agent::tools::tests::run_arguments::a_name_that_is_not_text_is_not_read_as_the_variable_it_resembles`
 `verified-by: bravebot_core::policy::a_redirection_leaves_a_step_unproven_and_a_descriptor_rename_does_not`
 `verified-by: bravebot_agent::turn::a_read_proven_line_discarding_a_stream_needs_no_prompt`
 `verified-by: bravebot_core::policy::a_program_named_by_path_is_not_proven`
@@ -1115,22 +1323,26 @@ Neither figure is fixed at what was compiled in. A settings file may name both, 
 ones in force, since a ceiling it was not told about is one it never asks for. The floor is not among
 them.
 
-Reaching the deadline ends the run rather than failing it, exactly as the fixed limit does today:
-the stages are stopped as [RUN-11](run.md#RUN-11) says, what they printed is collected and returned
-under whatever label it had earned, and the stop is reported as structure so a caller can tell the
-two apart without reading a byte. Collection after a stop stays abandonable, because a stage can
-leave a child holding the write end of the pipe.
+Reaching the deadline ends the run rather than failing it, as [RUN-11](run.md#RUN-11) says.
+A line a job can hold is handed to the background unless it is run by a delegate or supplied with
+`stdin_ref`. The same processes go on, the call returns at once, and the result says the line reached
+its deadline. Every other line is stopped. What it printed is returned under the label it had earned,
+and the stop is reported as structure so a caller can tell the outcomes apart without reading the
+output. Collection after a stop stays abandonable because a stage can leave a child holding the write
+end of the pipe.
 
 Not a safety property. A program that finishes in time is no safer than one that does not.
 
 A run stopped at a deadline equal to the ceiling in force is reported separately from one stopped
-below it. A longer deadline cannot be asked for there, so the sentence says so and says to start the
-line again with `background: true`, which a deadline does not stop. The choice compares the
+below it. The sentence says a longer deadline cannot be asked for. It suggests `background: true`
+if the work can run as one pipeline without redirections or supplied input. The choice compares the
 deadline the run was given with the ceiling in force, two figures a person set, and reads nothing the
 program printed. The description of `run` also says that a build or test gate that may outlast the
 ceiling starts in the background.
 
 `verified-by: bravebot_agent::turn::a_run_is_stopped_at_the_deadline_its_call_named`
+`verified-by: bravebot_agent::turn::a_run_handed_on_at_its_deadline_is_read_by_a_look`
+`verified-by: bravebot_agent::turn::a_deadline_created_job_is_stopped_by_a_look_in_the_same_turn`
 `verified-by: bravebot_agent::turn::a_run_stopped_at_the_ceiling_in_force_is_told_so_and_one_below_it_is_not`
 `verified-by: bravebot_agent::report::a_run_stopped_at_the_ceiling_is_sent_to_the_background_and_one_below_it_is_not`
 `verified-by: bravebot_agent::tools::tests::run_arguments::the_run_tool_says_a_gate_that_may_outlast_the_ceiling_starts_in_the_background`
@@ -1402,6 +1614,73 @@ is `(U,priv)` under an expansion, and the planner reads it only where it may rea
 `verified-by: bravebot_agent::exec::a_program_that_prints_an_expanded_value_puts_it_in_its_own_output_only`
 `verified-by: bravebot_core::policy::output_of_a_vouched_line_carrying_an_expansion_is_untrusted`
 
+<a id="CMDLINE-18"></a>
+### CMDLINE-18: a step that runs Python starts with `-P`
+
+When the file a step's program resolved to is a Python interpreter, the compiler puts `-P` in front of
+the arguments the line wrote. Python then leaves the script's directory, or the working directory for
+`-c` and `-m`, off its module search path, so a file in that directory named like a module the
+program imports does not run in place of the module. The option is in the step's argument vector, so
+the prompt, the key of a vouched or remembered entry, the trail, the text the planner is told and the
+execution path all hold the vector that runs ([RUN-2](run.md#RUN-2), [RUN-8](run.md#RUN-8)).
+A vouched or remembered entry made for the argument vector without `-P` does not cover the line, and
+the person is asked again.
+
+The interpreter is identified from the name of the resolved file and the first argument the line
+wrote, and from no byte of any file ([LABEL-4](../labels.md#LABEL-4)):
+
+- The name is `python` followed by a version of 3.11 or later and an optional `t` or `d`
+  (`python3.12`, `python3.13t`, `python4`). `.exe` and `.com` are read as
+  [SANDBOX-30](../sandboxing.md#SANDBOX-30) reads them. `pypy3`, `pythonw3`, `python3-config` and a
+  name that merely contains `python` are not Python. A program started through a link is identified
+  by the file the link leads to, so a virtual environment's `python` is hardened when it leads to a
+  `python3.12`.
+- A name that spells a version before 3.11 is left as written, since those interpreters reject
+  `-P` and the line would fail where it ran before.
+- A name that spells no version, or Python 3 with no minor version (`python`, `python3`), is left as
+  written. A file with that
+  name is the interpreter itself, a stub or a shim (macOS's `/usr/bin/python3`, a pyenv or asdf
+  shim, a virtual environment made with `--copies`), and which version it runs is not in the name,
+  so `-P` could make a line that ran fail with `Unknown option: -P`. Such a line keeps Python's
+  default module search path, which is recorded under Known costs.
+- A line whose first argument is `-P` or `-I`, which implies it, is left as written.
+
+The rules a person wrote ([permissions.md](../permissions.md)) are matched against the words the line
+wrote, without the inserted option, in both places they are asked ([PERM-7](../permissions.md#PERM-7)),
+so a rule for `python3 build.py` still covers the line. The text the planner is told names the
+vector that runs. A step records that the first argument was inserted by the compiler
+(`Step::hardened`), set from the name and the line's own words only.
+
+A line that needs a sibling module of its script, or of the working directory, names it with an
+explicit module path (`PYTHONPATH=. python3 ...` is an assignment and is asked about as
+[RUN-8](run.md#RUN-8) says, `env PYTHONPATH=. python3 ...` shows the assignment in the argv) or
+packages it.
+
+**Why.** [RUN-2](run.md#RUN-2) has a person endorse the program, its arguments and its directory.
+Python also reads modules from the script's directory or the working directory without naming them, so
+a file an earlier step or a checkout wrote there runs under an endorsement that never showed it.
+Closing that at the compiler keeps the decision on the resolved file's name and the line's words, and
+the endorsement is for the vector that runs.
+
+**What it covers.** Only a step whose resolved file is a Python interpreter. A Python started by
+another program (`env python3`, `sh -c 'python3 ...'`, `uv run`, `make`) is not identified, as the
+other tables here identify a program by its own file only. `-P` does not remove a path named by
+`PYTHONPATH`, a `.pth` file or a `usercustomize` in the user site, which
+[SANDBOX-30](../sandboxing.md#SANDBOX-30) checks as variables that choose code. `-I` is not used,
+because it also ignores `PYTHON*` variables and the user site, which a person's virtual environment
+and installed packages may rely on.
+
+`verified-by: bravebot_agent::cmdline::a_python_step_starts_with_the_safe_path_option`
+`verified-by: bravebot_agent::cmdline::only_a_python_that_takes_the_option_is_hardened`
+`verified-by: bravebot_agent::cmdline::a_python_line_that_already_isolates_its_path_is_not_changed`
+`verified-by: bravebot_agent::cmdline::a_link_is_hardened_by_the_file_it_leads_to`
+`verified-by: bravebot_agent::cmdline::the_marks_of_a_hardened_step_stay_with_their_arguments`
+`verified-by: bravebot_agent::cmdline::the_rules_are_asked_about_the_words_the_line_wrote`
+`verified-by: bravebot_agent::cmdline::the_vector_that_is_shown_and_told_is_the_hardened_one`
+`verified-by: bravebot_core::command::a_hardened_step_hides_its_inserted_option_from_the_rules_and_not_from_its_key`
+`verified-by: bravebot_core::policy::a_rule_written_for_the_line_still_decides_a_plan_the_compiler_hardened`
+`verified-by: bravebot_agent::exec::a_python_line_does_not_import_a_module_planted_in_its_directory`
+
 ## Amendments to existing specs
 
 This spec cannot land without these. Each is a real change to a normative clause and none should be
@@ -1451,6 +1730,17 @@ nothing until you have opened that file.
 
 ## Known costs
 
+- **A Python started by another program, or by a file with no version in its name, keeps its module
+  search path ([CMDLINE-18](#CMDLINE-18)).**
+  The compiler identifies an interpreter by the file a step's program resolved to, so `env python3`,
+  `sh -c 'python3 ...'`, `uv run`, `make` and a script whose shebang names Python run with Python's
+  default path, and a file beside the script or in the working directory can still be imported. So
+  does a step whose resolved file is named `python` or `python3`, which is a stub, a shim or a copy
+  of an interpreter of any version; only a link to a `python3.N` file, which resolves to that name,
+  is hardened. Finding a Python inside another program's arguments or a script's first line, or
+  asking an interpreter for its version, would read an argument's meaning or a file's bytes or
+  start a program, which the compiler does not do. The pinned part is that an unversioned name is
+  left as written (`bravebot_agent::cmdline::only_a_python_that_takes_the_option_is_hardened`).
 - **A compiler is a thing that can be wrong.** It is smaller than a shell and it is the only reader
   of the line, so a bug is a wrong plan rather than a divergence between two interpreters, but a
   wrong plan is still shown to a person as if it were right. The mitigation is that the plan, not

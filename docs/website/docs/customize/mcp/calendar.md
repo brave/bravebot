@@ -59,12 +59,13 @@ checking its digest, so no package manager runs, and turns off everything except
 
    ```
      calendar   stdio   node /Users/you/google-workspace-calendar-mcp/dist/index.js
+                runs /usr/local/bin/node
                 variables: BROWSER (stored), GEMINI_CLI_WORKSPACE_FORCE_FILE_STORAGE (stored), WORKSPACE_FEATURE_OVERRIDES (stored), PATH
                 directory, which it may write: /Users/you/google-workspace-calendar-mcp
    ```
 
    It then asks whether to use the server, and shows a digest line under these. Answer yes once
-   the lines above are what you expect.
+   the lines above are what you expect. The `runs` line is where `node` was found on your `PATH`.
 
    `--dir` makes the server's directory writable and the place it starts, which is where the token
    has to sit. `BROWSER=www-browser` stops the server opening a browser of its own when the token

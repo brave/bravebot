@@ -28,6 +28,73 @@ use crate::ffi::{
     address, hash, unsupported,
 };
 
+mod drawer;
+mod presenter;
+pub use drawer::*;
+pub use presenter::*;
+
+/// A phone's link over the recorded session, for a debug build of the app: the link the real
+/// connection is held by, which connects once the app is in the foreground, to a recording in
+/// place of a host, with the recording's unasked lines played when the app says. Only a build with
+/// the `replay` feature, which the client refuses to compile outside a debug build, has it, so a
+/// release library holds no recording and has no way to show a session no host sent.
+#[cfg(feature = "replay")]
+#[derive(uniffi::Object)]
+pub struct ReplayHost {
+    host: core::replay::ReplayHost,
+}
+
+#[cfg(feature = "replay")]
+#[uniffi::export]
+impl ReplayHost {
+    /// A link over the recorded session, which holds a connection once `foreground` is called on
+    /// it. It is told to `listener`, and its waits run on `queue`, as a real link's do.
+    #[uniffi::constructor]
+    pub fn new(
+        queue: Arc<dyn ReadQueue>,
+        listener: Arc<dyn LinkListener>,
+        settings: ClientSettings,
+        backoff: Backoff,
+    ) -> Result<Arc<Self>, BindingError> {
+        let options = link_options(queue, listener, &settings, backoff);
+        let host = core::replay::link(core::replay::ONE_TURN, options)
+            .map_err(|bad| BindingError::Unsupported { detail: bad.0 })?;
+        Ok(Arc::new(Self { host }))
+    }
+
+    pub fn link(&self) -> Arc<Link> {
+        Arc::new(Link {
+            link: self.host.link.clone(),
+        })
+    }
+
+    /// Play the recording's next unasked lines, if the next step is one. Returns whether it
+    /// played.
+    pub fn advance(&self) -> bool {
+        self.host.advance()
+    }
+}
+
+/// What a link is made with: the client's options, the timer that runs its waits on the platform's
+/// read queue, the backoff, and the listener told of each event.
+fn link_options(
+    queue: Arc<dyn ReadQueue>,
+    listener: Arc<dyn LinkListener>,
+    settings: &ClientSettings,
+    backoff: Backoff,
+) -> link::LinkOptions {
+    let timer = Arc::new(QueueTimer::new(queue));
+    let told = listener.clone();
+    link::LinkOptions {
+        client: client_options(settings, &timer, Some(listener)),
+        timer,
+        backoff: backoff.into(),
+        on_event: Some(Arc::new(move |event| {
+            told.on_event(LinkEvent::from_core(event));
+        })),
+    }
+}
+
 /// The platform's connection. `write_line` throws when the line was not written.
 /// `close_connection` asks the connection to close and returns at once: it may be called from the
 /// thread that reads, from inside `receive` or `transport_closed`, and for a connection that has
@@ -398,16 +465,7 @@ impl Link {
         settings: ClientSettings,
         backoff: Backoff,
     ) -> Arc<Self> {
-        let timer = Arc::new(QueueTimer::new(queue));
-        let told = listener.clone();
-        let options = link::LinkOptions {
-            client: client_options(&settings, &timer, Some(listener)),
-            timer,
-            backoff: backoff.into(),
-            on_event: Some(Arc::new(move |event| {
-                told.on_event(LinkEvent::from_core(event));
-            })),
-        };
+        let options = link_options(queue, listener, &settings, backoff);
         Arc::new(Self {
             link: link::Link::new(
                 Arc::new(Bridged(connector)),

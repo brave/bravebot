@@ -46,9 +46,9 @@ could name a place for a result to go. The only things that come back are one wo
 free text for you to read.
 
 The content is enclosed as a single JSON string literal, so it occupies one physical line whatever it
-holds and a newline inside it is written as an escape. That encoding is the containment: the content
-may spell the block markers, but it cannot put one at the start of a line, because it cannot produce a
-line.
+holds and every line break inside it, including U+0085, U+2028 and U+2029, is written as an escape.
+That encoding is the containment: the content may spell the block markers, but it cannot put one at
+the start of a line, because it cannot produce a line.
 
 Unlike a processor, which is asked to leave an injection attempt out of its output, a check exists to
 say so. Where it cannot tell, it warns.

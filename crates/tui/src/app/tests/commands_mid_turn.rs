@@ -1770,6 +1770,50 @@ fn a_session_only_model_picked_mid_turn_applies_from_the_next_turn() {
     assert_eq!(session.model_of_the_turn(), Some("sonnet-arn"));
 }
 
+/// CMD-8, CMD-17. `/model session clear` typed mid-turn clears the session-only model at once, so
+/// the next turn runs on the model held under it, and the running turn keeps its own, is not
+/// handed the words and is not queued.
+/// Rejects: a clear that waits for the turn to end, one that moves the model of the turn in flight,
+/// and one that reaches the running turn as a prompt.
+#[test]
+fn a_session_only_model_cleared_mid_turn_applies_from_the_next_turn() {
+    let mut config = a_config_offering_three_tiers();
+    let mut session = a_turn_running_on("first");
+    session.choose_model_for_this_session("sonnet-arn");
+    assert!(session.model_is_for_this_session());
+    let before = session.model_of_the_turn().map(str::to_string);
+
+    beside_holding(&mut config, |beside| {
+        typed_during_a_turn(
+            &mut session,
+            "/model session clear",
+            key(KeyCode::Enter),
+            beside,
+        );
+    });
+
+    assert!(
+        !session.model_is_for_this_session(),
+        "the clear waited for the turn"
+    );
+    assert_eq!(session.model(), None, "the session model stayed in force");
+    assert_eq!(
+        session.model_of_the_turn().map(str::to_string),
+        before,
+        "the running turn was moved to another model"
+    );
+    assert!(session.queued.is_empty(), "the clear waited as a prompt");
+    assert_eq!(
+        session.interjections().take(),
+        None,
+        "the running turn was handed the clear"
+    );
+    assert_eq!(session.input(), "", "the clear was left in the box");
+    assert!(crate::command_table::runs_while_working(
+        "/model session clear"
+    ));
+}
+
 /// CMD-8. `/effort session` typed mid-turn opens its list in the this-session scope,
 /// and the bare `/effort` in the every-session one, and neither is queued or handed to the turn.
 /// Rejects: the words read as a prompt while a turn runs, which queues them or hands them to
@@ -1850,16 +1894,34 @@ fn a_session_only_level_picked_mid_turn_applies_from_the_next_turn() {
     assert_eq!(session.transcript.len(), transcript + 1);
     assert!(!cancel.is_cancelled());
 
-    // A pick from the bare `/effort` picker mid-turn is recorded, and ends the mark.
+    // The bare `/effort` is refused under the session-only level, as at rest, and opens no picker.
     nothing_beside(|beside| {
         typed_during_a_turn(&mut session, "/effort", key(KeyCode::Enter), beside);
-        for code in [KeyCode::Char('j'), KeyCode::Enter] {
+    });
+    assert!(session.picking().is_none(), "the bare word opened a picker");
+    assert_eq!(session.effort(), Some(Effort::Medium));
+
+    // Clearing the session-only level mid-turn puts back the level held under it, and a pick from
+    // the bare `/effort` picker after that is recorded.
+    nothing_beside(|beside| {
+        typed_during_a_turn(
+            &mut session,
+            "/effort session clear",
+            key(KeyCode::Enter),
+            beside,
+        );
+    });
+    assert!(!session.effort_is_for_this_session());
+    assert_eq!(session.effort(), None);
+    nothing_beside(|beside| {
+        typed_during_a_turn(&mut session, "/effort", key(KeyCode::Enter), beside);
+        for code in [KeyCode::Char('j'), KeyCode::Char('j'), KeyCode::Enter] {
             turn_key(&mut session, key(code), &cancel, beside);
         }
     });
-    assert_eq!(session.effort(), Some(Effort::High));
+    assert_eq!(session.effort(), Some(Effort::Medium));
     assert!(!session.effort_is_for_this_session());
-    assert_eq!(bravebot_session::store::load_effort(), Some(Effort::High));
+    assert_eq!(bravebot_session::store::load_effort(), Some(Effort::Medium));
 }
 
 /// CMD-8, CMD-35. A level set while a turn runs, with the bare word's form or with
@@ -2325,6 +2387,7 @@ fn every_command_carried_out_mid_turn_answers_in_the_transcript() {
             // say nothing. `/redraw` answers by drawing the screen again, so it says nothing either.
             _ if [
                 CONFIG_COMMAND,
+                IMAGE_MODEL_COMMAND,
                 MODEL_COMMAND,
                 REDRAW_COMMAND,
                 SANDBOX_COMMAND,

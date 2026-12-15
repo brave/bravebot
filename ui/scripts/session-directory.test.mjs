@@ -58,12 +58,14 @@ test('the request handler makes a bot home again for session.new and session.ope
 
 const GATE_ARGUMENT = '(params as { directory?: unknown } | null)?.directory'
 
-// The text of the bravebot:request handler from its opening line up to `at`. A forward in this
-// stretch would reach the bridge before the check at `at` runs, so a test that the first forward
-// after the check exists is not enough on its own: none may come before it either.
+// The text of the request handler from its first statement, the allow-list check, up to `at`. A
+// forward in this stretch would reach the bridge before the check at `at` runs, so a test that the
+// first forward after the check exists is not enough on its own: none may come before it either.
+// The start is found by that statement and not by the registration, so the channel's name is not
+// repeated here.
 function beforeGate(index, at) {
-  const opening = index.indexOf("ipcMain.handle('bravebot:request'")
-  assert.ok(opening >= 0 && opening < at, 'the gate is inside the bravebot:request handler')
+  const opening = index.indexOf("if (typeof method !== 'string' || !ALLOWED.has(method))")
+  assert.ok(opening >= 0 && opening < at, 'the gate is inside the request handler')
   return index.slice(opening, at)
 }
 
@@ -90,6 +92,7 @@ const NO_GATE = {
   'plugins.add': 'a plugin source the person typed or picked, which the agent stages and lists before it installs anything, and opens no session',
   'session.folders.close': 'names a folder only to take it away from the session, which the agent refuses unless it is open there',
   'session.stats': 'reads records and opens no session; a directory it names is held to mayOpenSessionIn by a check of its own, since it may name none',
+  'session.rename': 'a rename by handle names no directory; one by directory and id is held to mayOpenSessionIn by a check of its own',
 }
 const TAKES_NO_DIRECTORY = [
   'agent.info', 'session.fork', 'session.close', 'session.mode', 'session.sandbox', 'session.limit', 'session.variant', 'session.agent', 'session.rewind',
@@ -103,14 +106,16 @@ const TAKES_NO_DIRECTORY = [
   // window names only the question it answers.
   'folder.reply',
   'permissions.list', 'permissions.check', 'permissions.revoke', 'memory.list',
-  'doctor', 'changelog.read', 'window.title', 'schedule.command', 'loop.command', 'after.command', 'loops.list', 'hooks.inspect', 'language.get', 'language.set', 'usage_ping.get', 'usage_ping.set',
+  'doctor', 'changelog.read', 'window.title', 'schedule.command', 'schedule.list', 'schedule.pause', 'schedule.resume', 'schedule.clear', 'schedule.run', 'loop.command', 'after.command', 'loops.list', 'hooks.inspect', 'language.get', 'language.set', 'usage_ping.get', 'usage_ping.set',
   'usage_ping.notice_due', 'usage_ping.mark_notice_shown', 'crash_reports.get', 'crash_reports.set',
-  'crash_reports.notice_due', 'crash_reports.mark_notice_shown', 'connectors.list', 'connectors.disconnect',
+  'crash_reports.notice_due', 'crash_reports.mark_notice_shown', 'tip_of_the_day.get', 'tip_of_the_day.set', 'connectors.list', 'connectors.disconnect',
   'connectors.remove',
   // Name an installed plugin, or the job and question an answer is for.
   'plugins.list', 'plugins.enable', 'plugins.disable', 'plugins.remove', 'plugins.update', 'plugins.reply', 'plugins.cancel',
   'settings.inspect', 'watches.list', 'watches.add', 'watches.stop', 'update.status',
   'accounts.list', 'accounts.signOut', 'effort.set',
+  // Names the open session, whose project the bridge reads the settings of, and a model.
+  'models.startOn',
   // Reads the roster of every project and opens nothing; the bridge takes no parameter for it.
   'background.list',
   // Takes a record's whole id and stops the process holding it; the session record is not touched.
@@ -130,6 +135,14 @@ test('every method the window may send is classified by whether it carries a dir
 test('the request handler refuses a session.stats directory the app did not offer, and lets one with no directory through', () => {
   const index = readFileSync('src/main/index.ts', 'utf8')
   const gate = /if \(method === 'session\.stats'\) \{\s*const directory = ([^\n]*)\n\s*if \(directory !== undefined && directory !== null && !mayOpenSessionIn\(directory\)\) \{\s*return \{ error/.exec(index)
+  assert.ok(gate, 'a named folder the app did not offer is answered with an error')
+  assert.equal(gate[1], GATE_ARGUMENT, 'and what it checks is the directory the window named')
+  assert.ok(index.indexOf('bridge.request(method', gate.index) > gate.index, 'and the check comes before the request is forwarded')
+  assert.doesNotMatch(beforeGate(index, gate.index), /bridge\??\.request\(/, 'and nothing above the check forwards a request')
+})
+test('the request handler refuses a session.rename directory the app did not offer, and lets a rename by handle through', () => {
+  const index = readFileSync('src/main/index.ts', 'utf8')
+  const gate = /if \(method === 'session\.rename'\) \{\s*const directory = ([^\n]*)\n\s*if \(directory !== undefined && directory !== null && !mayOpenSessionIn\(directory\)\) \{\s*return \{ error/.exec(index)
   assert.ok(gate, 'a named folder the app did not offer is answered with an error')
   assert.equal(gate[1], GATE_ARGUMENT, 'and what it checks is the directory the window named')
   assert.ok(index.indexOf('bridge.request(method', gate.index) > gate.index, 'and the check comes before the request is forwarded')

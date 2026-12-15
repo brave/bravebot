@@ -135,7 +135,7 @@ fn configured_tiers_are_offered_alongside_the_brave_roster() {
     let roster = combined(
         configured,
         Ok(vec![
-            bravebot_aichat::models::Model::automatic(),
+            listed(bravebot_config::DEFAULT_MODEL, None),
             listed("claude-sonnet", Some(102_400)),
         ]),
     )
@@ -220,20 +220,6 @@ fn an_unreachable_listing_with_no_tiers_configured_is_still_a_failure() {
     assert!(combined(vec![], Err("the endpoint is unreachable".into())).is_err());
 }
 
-/// `automatic` means "let the server choose", which Bedrock does not offer: a request names one
-/// model and gets it or an error. It reaches the picker from the Brave half instead.
-#[test]
-fn the_bedrock_picker_does_not_offer_automatic() {
-    use bravebot_config::env_var;
-
-    let models = bedrock_models(&bedrock_configured(&[
-        (env_var::USE_BEDROCK, "1"),
-        (env_var::AWS_REGION, "us-west-2"),
-        (env_var::BEDROCK_OPUS_MODEL, "opus-arn"),
-    ]));
-    assert!(!models.iter().any(|model| model.is_automatic()));
-}
-
 /// Premium means the premium key. Reaching a model through somebody's own AWS account does
 /// not involve one, and marking it premium would ask them to import a subscription to use what
 /// they already pay for.
@@ -289,6 +275,27 @@ fn a_gateway_row_says_which_service_answers_it() {
     let models = provider_models(&gateway(r#"{"anthropic/claude-sonnet-4.5": {}}"#));
     assert_eq!(models[0].display_name, "anthropic/claude-sonnet-4.5");
     assert_eq!(models[0].provider.as_deref(), Some("OpenRouter"));
+}
+
+/// BACKEND-76: the row is labelled with `name` and keyed by the map key, not by the id a request
+/// sends. An entry that sets no `name` is labelled with the key.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key() {
+    let models = provider_models(&gateway(
+        r#"{"coding-default": {"modelID": "gpt-4o", "name": "Coding"}, "plain": {}}"#,
+    ));
+    let coding = models
+        .iter()
+        .find(|model| model.key == "openrouter/coding-default")
+        .expect("the named row");
+    assert_eq!(coding.display_name, "Coding");
+    let plain = models
+        .iter()
+        .find(|model| model.key == "openrouter/plain")
+        .expect("the plain row");
+    assert_eq!(plain.display_name, "plain");
+    assert!(models.iter().all(|model| !model.key.ends_with("gpt-4o")));
 }
 
 /// The note left when a model is chosen names the service that answers it, because the row that
@@ -375,7 +382,7 @@ fn gateway_models_are_offered_alongside_the_other_rosters() {
 
     let roster = combined(
         configured,
-        Ok(vec![bravebot_aichat::models::Model::automatic()]),
+        Ok(vec![listed(bravebot_config::DEFAULT_MODEL, None)]),
     )
     .expect("a roster");
     let keys: Vec<&str> = roster.iter().map(|m| m.key.as_str()).collect();
@@ -553,10 +560,7 @@ fn the_brave_roster_is_offered_only_where_this_build_can_sign_for_it() {
         assert_eq!(offered(&unsigned), ["opus-arn"], "{state}");
         assert!(!unsigned.serves_aichat(), "{state}");
     }
-    assert_eq!(
-        offered(&holding(true, true)),
-        ["opus-arn", bravebot_config::DEFAULT_MODEL, "brave-model"]
-    );
+    assert_eq!(offered(&holding(true, true)), ["opus-arn", "brave-model"]);
     assert_eq!(asked.try_iter().collect::<Vec<_>>(), ["/v1/models"]);
 }
 
@@ -679,10 +683,7 @@ fn a_lookup_asks_brave_only_for_a_model_brave_answers() {
     let rows = |chosen: Option<&str>| keys_of(list_models(&config, chosen).expect("a roster"));
     let requests = || (asked_brave.try_iter().count(), asked_one.try_iter().count());
 
-    assert_eq!(
-        rows(Some("brave-model")),
-        ["opus-arn", bravebot_config::DEFAULT_MODEL, "brave-model"]
-    );
+    assert_eq!(rows(Some("brave-model")), ["opus-arn", "brave-model"]);
     assert_eq!(requests(), (1, 0), "a Brave model asked a gateway");
     assert_eq!(rows(Some("one/llama3")), ["opus-arn", "one/llama3"]);
     assert_eq!(requests(), (0, 1), "a gateway's model asked Brave");
@@ -786,7 +787,7 @@ fn asking_for_the_window_at_start_adopts_it_only_when_the_answer_is_taken() {
     let mut session = Session::new("none");
     session.choose_model("one/llama3".to_string(), &config);
 
-    ask_for_the_budget_of_the_model_in_force(&mut session, &config);
+    ask_for_the_budget_of_the_model_in_force(&mut session, &mut config);
     assert_eq!(
         config.context_budget,
         bravebot_config::DEFAULT_CONTEXT_BUDGET,
@@ -1341,7 +1342,7 @@ fn a_turn_addressed_to_a_model_whose_listing_fails_does_not_keep_the_session_win
 /// BACKEND-11: the list `/model` opens marks the model in force, and picking a row puts that
 /// model in force. Run with the model set by settings and nothing picked, with a pick, and where
 /// a row is typed to and chosen. The regressions it rejects are the pick alone read as the model
-/// in force, which marks Brave's `automatic` for a session on the settings model, a default that
+/// in force, which marks Brave's default for a session on the settings model, a default that
 /// outranks a pick, and a row chosen that is not put in force.
 #[test]
 fn the_list_the_model_command_opens_marks_the_model_in_force_and_a_row_picked_is_put_in_force() {
@@ -1349,7 +1350,7 @@ fn the_list_the_model_command_opens_marks_the_model_in_force_and_a_row_picked_is
     let mut config = a_config_with_a_named_roster();
     config.default_model = "chatgpt/gpt-5.5".to_string();
     offer(vec![
-        bravebot_aichat::models::Model::automatic(),
+        listed(bravebot_config::DEFAULT_MODEL, None),
         listed("chatgpt/gpt-5.5", Some(65_536)),
     ]);
 
@@ -1962,11 +1963,13 @@ fn a_resumed_rewind_reports_no_cache_figure_while_a_live_one_puts_it_back() {
     // replaced as well as from nothing at all.
     let figures = [
         Cached {
+            written_1h_tokens: 0,
             read_tokens: 400,
             written_tokens: 50,
             stated: true,
         },
         Cached {
+            written_1h_tokens: 0,
             read_tokens: 900,
             written_tokens: 100,
             stated: true,
@@ -2223,6 +2226,7 @@ fn a_rejected_request_is_said_with_the_configured_model_in_the_transcript() {
     session.submit().unwrap();
     let error = bravebot_agent::backend::BackendError::Attempted {
         usage: None,
+        cache_misses: Default::default(),
         context_tokens: None,
         conceded: Default::default(),
         backend: None,

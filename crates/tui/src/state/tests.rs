@@ -2804,6 +2804,18 @@ fn a_model_answered_by_a_different_one_is_reported_as_substituted() {
     assert_eq!(session.substituted_model(), Some("claude-opus"));
 }
 
+/// The default is a model like any other: answered by a different one, it is reported.
+#[test]
+fn the_default_answered_by_a_different_model_is_reported_as_substituted() {
+    let mut session = Session::new("none");
+    session.choose_model(bravebot_config::DEFAULT_MODEL.to_string(), &a_config());
+    session.served(bravebot_config::DEFAULT_MODEL, "qwen-14b", false, true);
+    assert_eq!(
+        session.substituted_model(),
+        Some(bravebot_config::DEFAULT_MODEL)
+    );
+}
+
 /// A request may name a handle standing for a model rather than a model, and then the reply names
 /// something different every single time. Reported, that is a warning on every turn about nothing
 /// being wrong, which is how a real substitution stops being noticeable.
@@ -2819,23 +2831,6 @@ fn a_request_whose_name_was_never_comparable_reports_no_substitution() {
         "claude-sonnet-5",
         false,
         false,
-    );
-    assert_eq!(session.substituted_model(), None);
-}
-
-/// The automatic entry asks the server to choose per request, so a concrete name coming back is
-/// that entry working. Called a substitution, it puts a warning about nothing on every session
-/// that picked it from the picker, and says the opposite of what the panel says about the same
-/// turn.
-#[test]
-fn picking_automatic_and_being_answered_by_a_model_is_not_a_substitution() {
-    let mut session = Session::new("none");
-    session.choose_model(bravebot_config::DEFAULT_MODEL.to_string(), &a_config());
-    session.served(
-        bravebot_config::DEFAULT_MODEL,
-        "claude-3-haiku",
-        false,
-        true,
     );
     assert_eq!(session.substituted_model(), None);
 }
@@ -8219,6 +8214,7 @@ fn clearing_forgets_what_the_last_turn_read_out_of_the_cache() {
     let mut s = session();
     s.served_from_cache(
         bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 900,
             written_tokens: 100,
             stated: true,
@@ -8243,6 +8239,7 @@ fn clearing_forgets_what_the_last_turn_read_out_of_the_cache() {
 fn the_cache_figure_follows_which_turn_is_the_last_one() {
     let mut s = session();
     let first = bravebot_aichat::protocol::Cached {
+        written_1h_tokens: 0,
         read_tokens: 400,
         written_tokens: 50,
         stated: true,
@@ -8250,6 +8247,7 @@ fn the_cache_figure_follows_which_turn_is_the_last_one() {
     s.served_from_cache(first, 500);
     s.served_from_cache(
         bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 900,
             written_tokens: 100,
             stated: true,
@@ -8616,6 +8614,40 @@ fn a_session_that_has_spent_nothing_says_so() {
         row(&lines, "This session").contains("nothing spent yet"),
         "{lines:?}"
     );
+}
+
+/// SESSION-27: a session with cache misses gets one more line with the unexplained share, and a
+/// session without any gets none. A stated zero and a partial miss are two misses and one has no
+/// local cause. Drawing the line for a session with no misses would put a share of nothing on
+/// screen, and leaving it out for one with misses would hide how many of them have no cause the
+/// program can name.
+#[test]
+fn cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses() {
+    use bravebot_aichat::protocol::{Cached, Usage};
+    let miss = |read| Usage {
+        prompt_tokens: 1000,
+        completion_tokens: 0,
+        cached: Cached {
+            written_1h_tokens: 0,
+            read_tokens: read,
+            written_tokens: 0,
+            stated: true,
+        },
+    };
+    let mut s = session();
+    s.restore_spend(2_000, std::collections::BTreeMap::from([(1, 2_000)]));
+    let lines = spending(&mut s);
+    assert!(
+        !lines.iter().any(|line| line.contains("Cache misses")),
+        "a session with no misses drew the line: {lines:?}"
+    );
+
+    s.charged_split(bravebot_session::sessions::Split::of_usage(miss(0)));
+    s.charged_split(bravebot_session::sessions::Split::of_usage(miss(400)));
+    let lines = spending(&mut s);
+    let line = row(&lines, "Cache misses");
+    assert!(line.contains("1 of 2"), "{lines:?}");
+    assert!(line.contains("50.0%"), "{lines:?}");
 }
 
 #[test]
@@ -9038,6 +9070,66 @@ fn a_stopped_prompt_comes_back_where_nothing_is_waiting() {
     );
 
     assert_eq!(s.input(), "first");
+}
+
+/// MOUSE-32. Tab after `/panel task ` completes from the finished tasks of the plan the session
+/// holds, by their one-based place in it.
+#[test]
+fn tab_after_panel_task_completes_the_number_of_the_one_finished_task() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut s = session();
+    s.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new("Still working on this task", Status::Active),
+        Item::new("Finished task", Status::Done),
+    ])));
+    for c in "/panel task ".chars() {
+        s.type_char(c);
+    }
+    assert_eq!(s.argument_completion().as_deref(), Some("/panel task 2"));
+}
+
+/// MOUSE-31. A plan task is linked to the delegate its own turn started, also where the turn took an
+/// interjection after starting that delegate, both while the plan is the one the turn in flight
+/// reported and once the turn ended and wrote it into the transcript.
+#[test]
+#[expect(clippy::expect_used, reason = "test fixture setup")]
+fn an_interjection_after_a_delegate_started_does_not_unlink_its_task() {
+    use bravebot_agent::report::{DelegateId, Delegation};
+    use bravebot_core::todo::{Item, List, Status};
+
+    let rows = || {
+        bravebot_core::todo::rows(&List::new(vec![
+            Item::new("Inspect parser", Status::Active).with_delegate(Some(1)),
+        ]))
+    };
+    let mut s = session();
+    for c in "first".chars() {
+        s.type_char(c);
+    }
+    s.submit().expect("submitted");
+    s.delegate_started(Delegation {
+        stop: Default::default(),
+        id: DelegateId::nth(1),
+        kind: "reader".to_string(),
+        task: "inspect the parser".to_string(),
+    });
+    for c in "second".chars() {
+        s.type_char(c);
+    }
+    s.queue();
+    s.interjected();
+    s.set_todos(rows());
+    assert!(
+        s.delegate_entry_for_task(0).is_some(),
+        "a task of the turn in flight lost its delegate to an interjection"
+    );
+
+    s.complete("done", Vec::new(), 0);
+    assert!(
+        s.delegate_entry_for_task(0).is_some(),
+        "a task of the turn that ended lost its delegate to an interjection"
+    );
 }
 
 /// An interjection the turn took is in the conversation the planner was given, so it is work
@@ -11923,6 +12015,7 @@ mod replay {
             prompt_tokens: 200,
             completion_tokens: 50,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 120,
                 written_tokens: 30,
                 stated: true,
@@ -11936,9 +12029,16 @@ mod replay {
                 read: 200,
                 written: 50,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 120,
                     written_tokens: 30,
                     stated: true,
+                },
+                // One request that read 120 of 200 prompt tokens: a miss with no local cause.
+                cache_misses: bravebot_aichat::protocol::CacheMissCounts {
+                    cause_not_determined: 1,
+                    cause_not_determined_uncached: 80,
+                    ..Default::default()
                 },
             }
         );
@@ -11981,6 +12081,7 @@ mod replay {
             prompt_tokens: 200,
             completion_tokens: 50,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 120,
                 written_tokens: 30,
                 stated: true,
@@ -11999,9 +12100,16 @@ mod replay {
                 read: 200,
                 written: 50,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 120,
                     written_tokens: 30,
                     stated: true,
+                },
+                // One request that read 120 of 200 prompt tokens: a miss with no local cause.
+                cache_misses: bravebot_aichat::protocol::CacheMissCounts {
+                    cause_not_determined: 1,
+                    cause_not_determined_uncached: 80,
+                    ..Default::default()
                 },
             }
         );
@@ -12028,6 +12136,7 @@ mod replay {
             prompt_tokens: 200,
             completion_tokens: 50,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 120,
                 written_tokens: 30,
                 stated: true,
@@ -12049,6 +12158,7 @@ mod replay {
         s.complete("reply", Vec::new(), 400);
         s.charged_split(bravebot_session::sessions::Split::of(400, 100).with_cache(
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 250,
                 written_tokens: 20,
                 stated: true,
@@ -12070,10 +12180,12 @@ mod replay {
             read: 700,
             written: 300,
             cache: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 500,
                 written_tokens: 40,
                 stated: true,
             },
+            cache_misses: Default::default(),
         });
 
         s.type_char('a');
@@ -12081,6 +12193,7 @@ mod replay {
         s.complete("reply", Vec::new(), 100);
         s.charged_split(bravebot_session::sessions::Split::of(100, 40).with_cache(
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 30,
                 written_tokens: 5,
                 stated: true,
@@ -12093,10 +12206,12 @@ mod replay {
                 read: 760,
                 written: 340,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 530,
                     written_tokens: 45,
                     stated: true,
                 },
+                cache_misses: Default::default(),
             }
         );
     }
@@ -12137,6 +12252,7 @@ mod replay {
         assert_eq!(
             s.split().cache,
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 50,
                 written_tokens: 10,
                 stated: true,

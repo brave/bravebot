@@ -13,6 +13,7 @@ use crate::base::{Prelude, credential_locations, state_directories};
 use crate::policy::{
     SandboxPolicy, names_a_filesystem_root, spread_around, with_their_resolved_spelling,
 };
+pub use bravebot_filetype::network_path::is_network_path;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -154,6 +155,10 @@ pub enum Reason {
     /// It starts with a variable, `$HOME/x` or `%USERPROFILE%\x`. No variable is expanded, so the
     /// entry would be read as a relative path that is not the directory the person meant.
     NamesAVariable,
+    /// It spells a network path, `\\host\share\x`, which Windows connects to the host of when the
+    /// path is resolved. It is refused from its text, on every host, before the file system is
+    /// asked about it ([`is_network_path`]).
+    NamesANetworkPath,
     /// Another entry decides the path: a refusal at the same path, or one the managed layer wrote.
     Overridden,
 }
@@ -456,6 +461,10 @@ pub enum RequestRefusal {
     NotAbsolute,
     /// The path holds a wildcard. A request names one path.
     Wildcard,
+    /// The path names a share on another machine or a device ([`is_network_path`]). Windows
+    /// connects to the host when the file system is asked about such a path, so it is refused from
+    /// its text before anything is.
+    NetworkPath,
     /// Nothing is at the path, so a grant would read as a grant of whatever is made there later.
     Missing,
     /// The path is at or inside a credential location the base refuses.
@@ -476,8 +485,9 @@ pub enum RequestRefusal {
 /// climbing, and a link is judged where it leads. A request is also refused at or inside any
 /// credential location the base refuses, which a row would otherwise lift, for writing at, inside
 /// or above a persistence location, and where the person's own deny lists cover it. The path must
-/// exist and must not hold a wildcard. `moved` is the state directory in force where it is not
-/// under `home`, and it is refused as `~/.bravebot` is.
+/// exist and must not hold a wildcard. A network path is refused from its text, before the file
+/// system is asked about it. `moved` is the state directory in force where it is not under `home`,
+/// and it is refused as `~/.bravebot` is.
 pub fn judged_request(
     named: &Path,
     write: bool,
@@ -485,8 +495,35 @@ pub fn judged_request(
     moved: Option<&Path>,
     person: &Rules,
 ) -> Result<PathBuf, RequestRefusal> {
-    let home = resolved(home.ok_or(RequestRefusal::NoHome)?);
-    if named.to_string_lossy().contains(['*', '?']) {
+    judged_request_through(
+        named,
+        write,
+        home,
+        moved,
+        person,
+        |here| fs::canonicalize(here),
+        Path::exists,
+    )
+}
+
+/// [`judged_request`] with the two calls it makes to ask the file system about the path a request
+/// names a parameter (`canonicalize` and `exists`), so a test can record whether it was asked
+/// anything before a refusal. The helpers it calls after the network-path check read the file
+/// system themselves and are not covered by the parameters.
+fn judged_request_through(
+    named: &Path,
+    write: bool,
+    home: Option<&Path>,
+    moved: Option<&Path>,
+    person: &Rules,
+    canonicalize: impl Fn(&Path) -> io::Result<PathBuf>,
+    exists: impl Fn(&Path) -> bool,
+) -> Result<PathBuf, RequestRefusal> {
+    if is_network_path(named) {
+        return Err(RequestRefusal::NetworkPath);
+    }
+    let home = resolved_through(home.ok_or(RequestRefusal::NoHome)?, &canonicalize);
+    if names_a_wildcard(named) {
         return Err(RequestRefusal::Wildcard);
     }
     let mut parts = named.components();
@@ -503,36 +540,77 @@ pub fn judged_request(
     {
         return Err(RequestRefusal::Rule(Reason::Climbs));
     }
-    let path = resolved(&spelled);
+    let path = resolved_through(&spelled, &canonicalize);
     if let Some(reason) = refused_for_adding_reach(&path, Some(&home), moved, write) {
         return Err(RequestRefusal::Rule(reason));
     }
     if confines_nothing(&path, Some(&home)) {
         return Err(RequestRefusal::Rule(Reason::ConfinesNothing));
     }
-    // A location is compared where it stands and where its links lead: a credential directory
-    // that is a link into a dotfiles repository resolves there, and so does `path`.
-    if credential_spellings_for(
-        &home,
-        moved,
-        reads_readable_state(&path, &home, moved, write),
-    )
-    .iter()
-    .any(|location| path.starts_with(location) || location.starts_with(&path))
-    {
-        return Err(RequestRefusal::CredentialLocation);
+    match meets_a_refused_location(&path, &home, moved, write) {
+        Some(Place::Credential) => return Err(RequestRefusal::CredentialLocation),
+        Some(Place::Persistence) => return Err(RequestRefusal::PersistenceLocation),
+        None => {}
     }
-    if write
-        && persistence_spellings(&home)
-            .iter()
-            .any(|location| path.starts_with(location) || location.starts_with(&path))
-    {
-        return Err(RequestRefusal::PersistenceLocation);
-    }
-    if !path.exists() {
+    if !exists(&path) {
         return Err(RequestRefusal::Missing);
     }
-    let denied = person.in_force().any(|item| {
+    match denies(person, &path, write) {
+        true => Err(RequestRefusal::Denied),
+        false => Ok(path),
+    }
+}
+
+/// Whether `path` is at or inside `location`, or `location` is inside `path`, whichever spelling
+/// each is in ([`under`]): a resolved path keeps the `\\?\` prefix where it is too long for the
+/// ordinary spelling, and a location the same length as its ancestor does not.
+fn meets(path: &Path, location: &Path) -> bool {
+    under(path, location) || under(location, path)
+}
+
+/// The kind of refused place a request meets.
+#[derive(Debug, PartialEq, Eq)]
+enum Place {
+    Credential,
+    Persistence,
+}
+
+/// The refused place the resolved `path` meets, in the spelling it has under `home` and where its
+/// links lead: a credential directory that is a link into a dotfiles repository resolves there, and
+/// so does `path`. A credential location is refused for a read and a write. A persistence location
+/// is refused for a write only.
+fn meets_a_refused_location(
+    path: &Path,
+    home: &Path,
+    moved: Option<&Path>,
+    write: bool,
+) -> Option<Place> {
+    if credential_spellings_for(home, moved, reads_readable_state(path, home, moved, write))
+        .iter()
+        .any(|location| meets(path, location))
+    {
+        return Some(Place::Credential);
+    }
+    (write
+        && persistence_spellings(home)
+            .iter()
+            .any(|location| meets(path, location)))
+    .then_some(Place::Persistence)
+}
+
+/// Whether a name of `path` holds `*` or `?`. Only a name counts (`Component::Normal`): the root and
+/// a Windows prefix such as `\\?\C:`, which a resolved path carries and which holds a `?`, are not
+/// names. A pure function of the path: nothing is read from the file system.
+pub fn names_a_wildcard(path: &Path) -> bool {
+    path.components()
+        .any(|part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(['*', '?'])))
+}
+
+/// Whether the person's own `denyRead` covers `path`, or `denyWrite` too where `write` is set. The
+/// comparison `judged_request` makes, for a caller with no home directory to judge the rest of a
+/// request against: an entry that is an absolute path needs none.
+pub fn denies(person: &Rules, path: &Path, write: bool) -> bool {
+    person.in_force().any(|item| {
         let covers = match item.list {
             List::DenyRead => true,
             List::DenyWrite => write,
@@ -540,12 +618,8 @@ pub fn judged_request(
         };
         covers
             && matches!(&item.state, State::InForce(paths)
-                if paths.iter().any(|denied| starts_with_folded(&path, denied)))
-    });
-    match denied {
-        true => Err(RequestRefusal::Denied),
-        false => Ok(path),
-    }
+                if paths.iter().any(|denied| starts_with_folded(path, denied)))
+    })
 }
 
 /// The rows that reach every path a request for writing would be granted for, which is every path
@@ -860,7 +934,8 @@ impl EntryRead {
 /// session prints on the way out writes a relative `--sandbox-*` entry as the path this returns, so
 /// what that line says is what the sandbox reads.
 ///
-/// The spelling is trimmed. One that starts with a variable is [`Reason::NamesAVariable`]. One
+/// The spelling is trimmed. One that starts with a variable is [`Reason::NamesAVariable`], and one
+/// that spells a network path is [`Reason::NamesANetworkPath`]. One
 /// that starts with `~` alone, or with `~/` or `~\`, is read from `home`, which is whatever the
 /// caller names: `None` is [`Reason::NoHome`], and no home directory is looked up here. An absolute
 /// one is read as it is, and any other, a name such as `~user` included, from `base`. A `..` of
@@ -871,6 +946,9 @@ pub fn read_entry(spelled: &str, home: Option<&Path>, base: &Path) -> Result<Ent
     let spelled = spelled.trim();
     if starts_with_a_variable(spelled) {
         return Err(Reason::NamesAVariable);
+    }
+    if is_network_path(spelled) {
+        return Err(Reason::NamesANetworkPath);
     }
     let (anchor, rest, absolute) = match spelled.strip_prefix('~') {
         Some("") => (home.ok_or(Reason::NoHome)?.to_path_buf(), "", true),
@@ -930,9 +1008,7 @@ pub fn read_entry(spelled: &str, home: Option<&Path>, base: &Path) -> Result<Ent
 /// the root and a Windows prefix such as `\\?\C:` are not names. A pure function of the path:
 /// nothing is read from the file system.
 pub fn can_anchor_an_absolute_entry(directory: &Path) -> bool {
-    !directory.components().any(
-        |part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(['*', '?'])),
-    )
+    !names_a_wildcard(directory)
 }
 
 /// The paths one entry names, or why it names none.
@@ -1014,11 +1090,11 @@ fn refused_for_adding_reach(
     write: bool,
 ) -> Option<Reason> {
     home.and_then(|home| {
-        if path.starts_with(home.join(".ssh")) || path.starts_with(resolved(&home.join(".ssh"))) {
+        if under(path, &home.join(".ssh")) || under(path, &resolved(&home.join(".ssh"))) {
             Some(Reason::PrivateKey)
         } else if state_directories(home, moved)
             .iter()
-            .any(|state| path.starts_with(state) || path.starts_with(resolved(state)))
+            .any(|state| under(path, state) || under(path, &resolved(state)))
             && !reads_readable_state(path, home, moved, write)
         {
             Some(Reason::StateDirectory)
@@ -1128,17 +1204,21 @@ pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
     comparable(left) == comparable(right)
 }
 
-/// Whether `path` is at or beneath `denied`, each name compared as written or in canonical
-/// decomposition.
+/// Whether `path` is at or beneath `denied`, each name compared as written or as the volume that
+/// folds case and Unicode form opens it, and a `\\?\` prefix on a drive taken off either whatever
+/// the length ([`comparable`]).
 ///
 /// An entry for a path that is not on disk keeps the spelling it was typed in beneath the part that
 /// is ([`resolved`]), and a volume such as APFS opens a name made later under every canonically
-/// equivalent form of it, so a byte comparison misses the file once it exists in the other form.
-/// The path of a request is on disk and carries the form the volume stored. A volume that holds
-/// the two forms apart is refused more than the entry spells and never less, as for a glob
-/// ([`matches_folded`]). Case is not folded, and a name that is not text is compared as the bytes it
-/// is, so it is not taken for its lossy lookalike.
+/// equivalent form of it and in either case, so a byte comparison misses the file once it exists
+/// in the other form. The fold is the one a glob is met in ([`matches_folded`]): canonical
+/// decomposition, then upper and lower case, which joins `claß` and `class`. A volume that holds
+/// the spellings apart (NTFS holds those two apart) is refused more than the entry spells and never
+/// less. A name that is not text is compared as the bytes it is, so it is not taken for its lossy
+/// lookalike. The prefix is text compared and never handed to the system, so the limit that keeps
+/// a long path nameable does not apply to it.
 fn starts_with_folded(path: &Path, denied: &Path) -> bool {
+    let (path, denied) = (comparable(path), comparable(denied));
     let mut path = path.components();
     denied.components().all(|want| {
         path.next()
@@ -1156,10 +1236,18 @@ fn same_component_folded(left: Component, right: Component) -> bool {
         (Component::Normal(left), Component::Normal(right)) => {
             left == right
                 || matches!((left.to_str(), right.to_str()), (Some(left), Some(right))
-                    if crate::canonical::decompose(left) == crate::canonical::decompose(right))
+                    if folded(left) == folded(right))
         }
         (left, right) => left == right,
     }
+}
+
+/// `name` in the fold a volume that folds case and Unicode form opens it under ([`units`] joined),
+/// so a letter whose case is two letters is the two letters it folds to. The capital sharp s folds
+/// to the small one in the first pass and the small one to `ss` in the second, so the fold is
+/// taken twice.
+fn folded(name: &str) -> String {
+    units(&units(name).concat()).concat()
 }
 
 /// Every path a pattern names.
@@ -1637,11 +1725,50 @@ mod tests {
         }
     }
 
+    /// A name of a path holds a wildcard where one of its own names holds `*` or `?`, in whichever
+    /// name it stands. The root and a Windows prefix are not names, so a resolved drive path such as
+    /// `\\?\C:\work\file`, which holds a `?` in its prefix, holds none. A request for a path holding
+    /// a wildcard is refused as one, and an ordinary path is not. The regression it rejects is only
+    /// the last name read (a wildcard in a directory would be missed). It cannot tell the check from a
+    /// scan of the whole text of the path, since the two agree on every path a unix host can build;
+    /// `a_windows_prefix_does_not_count_as_a_name_holding_a_wildcard` is the test that does, and it
+    /// builds only on Windows.
+    #[test]
+    fn a_name_holds_a_wildcard_only_in_a_name_of_the_path() {
+        for (path, expected) in [
+            ("/", false),
+            ("/work/file.txt", false),
+            ("/work/*", true),
+            ("/work/a?b/file", true),
+            ("/*/file", true),
+            ("/work/dir/*.txt", true),
+            ("relative/a?", true),
+        ] {
+            assert_eq!(names_a_wildcard(Path::new(path)), expected, "{path}");
+        }
+        let home = fresh("wildcard-names-home");
+        let rules = Rules::none();
+        for starred in ["*", "a?b", "*/x"] {
+            assert_eq!(
+                judged_request(&home.join(starred), false, Some(&home), None, &rules),
+                Err(RequestRefusal::Wildcard),
+                "{starred}"
+            );
+        }
+    }
+
     /// A Windows prefix is not a name: `\\?\C:` holds a `?` and is not a wildcard component, and a
     /// name after it that holds one is. A path with a prefix cannot be built on another platform.
     #[cfg(windows)]
     #[test]
     fn a_windows_prefix_does_not_count_as_a_name_holding_a_wildcard() {
+        for (path, expected) in [
+            (r"\\?\C:\work\file.txt", false),
+            (r"\\?\C:\work\a?b", true),
+            (r"\\?\UNC\server\share\a*\work", true),
+        ] {
+            assert_eq!(names_a_wildcard(Path::new(path)), expected, "{path}");
+        }
         for (directory, expected) in [
             (r"\\?\C:\work", true),
             (r"\\?\C:\work\ok\sub", true),
@@ -1766,6 +1893,89 @@ mod tests {
             &base,
         );
         assert!(rules.unapplied_denial().is_some());
+    }
+
+    /// SANDBOX-25, #5063: an entry that spells a network path is refused from its text, in every
+    /// list, before the file system is asked about it, because Windows connects to the host a
+    /// network path names when it resolves the path and a checkout's settings file chooses the
+    /// text. On this host `resolved` would turn `//host/share/x` into an ordinary path that is in
+    /// force, so a refusal here is the check made from the text and not an answer from the volume.
+    ///
+    /// The table is the spellings of one path that Windows reads as a share or a device: the two
+    /// separators in each mix, the verbatim and native forms of a share, a device, a share with
+    /// nothing after the host, a glob beneath a share, and white space before it. The controls are
+    /// the spellings that are drive or local paths: the verbatim and native forms of a drive, a
+    /// drive path, a path with one separator, and a name that holds two separators further in. The
+    /// regressions it rejects: a check that tests only `\\`, one that leaves the `/` spelling or
+    /// the verbatim form to the file system, one that refuses the verbatim drive form a resolved
+    /// local path is returned in, and one made after `resolved`.
+    #[test]
+    fn an_entry_that_spells_a_network_path_is_refused_in_every_list_from_its_text() {
+        let home = fresh("rules-network-home");
+        let base = fresh("rules-network-base");
+        let network = [
+            r"\\host\share\x",
+            "//host/share/x",
+            r"\/host/share\x",
+            r"/\host\share/x",
+            r"\\?\UNC\host\share\x",
+            r"//?/UNC/host/share/x",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share\x",
+            r"\\host",
+            r"\\host\share\*",
+            r"  \\host\share\x",
+        ];
+        let local = [
+            r"\\?\C:\work",
+            r"\??\C:\work",
+            r"C:\work",
+            r"C:/work",
+            "/etc/x",
+            r"\x",
+            r"a\\b",
+            "a//b",
+            "~/x",
+            "x",
+        ];
+        for list in [
+            List::AllowRead,
+            List::DenyRead,
+            List::AllowWrite,
+            List::DenyWrite,
+        ] {
+            for spelled in network {
+                assert_eq!(
+                    read_entry(spelled, Some(&home), &base),
+                    Err(Reason::NamesANetworkPath),
+                    "{spelled} read by name"
+                );
+                let rules = resolve(&only(list, spelled), Some(&home), None, &base);
+                assert_eq!(
+                    refusal_of(&rules),
+                    Some(Reason::NamesANetworkPath),
+                    "{spelled} in {list:?}"
+                );
+            }
+            for spelled in local {
+                assert_ne!(
+                    read_entry(spelled, Some(&home), &base),
+                    Err(Reason::NamesANetworkPath),
+                    "{spelled} read by name"
+                );
+                let rules = resolve(&only(list, spelled), Some(&home), None, &base);
+                assert_ne!(
+                    refusal_of(&rules),
+                    Some(Reason::NamesANetworkPath),
+                    "{spelled} in {list:?}"
+                );
+            }
+        }
+        // A refused refusal holds back nothing, so a caller starting a stage has to know.
+        for list in [List::DenyRead, List::DenyWrite] {
+            let rules = resolve(&only(list, r"\\host\share\x"), Some(&home), None, &base);
+            assert!(rules.unapplied_denial().is_some(), "{list:?}");
+        }
     }
 
     /// A glob that cannot be listed within the bound is refused whole, so a `denyRead` over a tree
@@ -2060,13 +2270,14 @@ mod tests {
     /// back to decide what runs or what is allowed, and a name the product may start to write
     /// later. None is among the entries a stage reads.
     #[cfg(unix)]
-    const STATE_FILES: [&str; 17] = [
+    const STATE_FILES: [&str; 18] = [
         "gateway-keys.json",
         "brave-key.json",
         "leo-premium.json",
         "chatgpt-account.json",
         "xai-account.json",
         "google-account.json",
+        "mcp-oauth",
         "mcp.json",
         "hooks-approved",
         "settings.json",
@@ -2919,6 +3130,159 @@ mod tests {
         );
     }
 
+    /// A request naming a share or a device is refused from its text, so Windows is never asked to
+    /// connect to the host. Rejects a check made after `resolved` and `exists`, which on this host
+    /// answers `Missing` or `NotAbsolute` for these names and on Windows has already connected, and
+    /// a check that refuses the verbatim form of a drive, which is spelled as a drive path.
+    #[test]
+    fn a_request_naming_a_network_path_is_refused_before_the_file_system_is_asked() {
+        let home = fresh("request-network-home");
+        let rules = Rules::none();
+        for write in [false, true] {
+            for named in [
+                "//host/share/x",
+                r"\\host\share\x",
+                r"\/host/share",
+                r"/\host/share",
+                r"\\?\UNC\host\share\x",
+                r"\\.\UNC\host\share",
+                r"\\.\pipe\x",
+                r"\??\UNC\host\share",
+                "//",
+            ] {
+                let asked = std::cell::RefCell::new(Vec::<PathBuf>::new());
+                let refused = judged_request_through(
+                    Path::new(named),
+                    write,
+                    Some(&home),
+                    None,
+                    &rules,
+                    |here| {
+                        asked.borrow_mut().push(here.to_path_buf());
+                        fs::canonicalize(here)
+                    },
+                    |here| {
+                        asked.borrow_mut().push(here.to_path_buf());
+                        here.exists()
+                    },
+                );
+                assert_eq!(
+                    refused,
+                    Err(RequestRefusal::NetworkPath),
+                    "{named} (write {write})"
+                );
+                assert_eq!(
+                    asked.borrow().as_slice(),
+                    &[] as &[PathBuf],
+                    "{named} (write {write}) asked the file system before it was refused"
+                );
+                assert_eq!(
+                    judged_request(Path::new(named), write, Some(&home), None, &rules),
+                    Err(RequestRefusal::NetworkPath),
+                    "{named} (write {write}) through judged_request"
+                );
+            }
+            for named in [
+                r"\\?\C:\work\x",
+                r"\??\C:\work\x",
+                "/home//me/x",
+                r"C:\work\x",
+                r"\work\x",
+            ] {
+                assert_ne!(
+                    judged_request(Path::new(named), write, Some(&home), None, &rules),
+                    Err(RequestRefusal::NetworkPath),
+                    "{named} (write {write}) is spelled as a path on this machine"
+                );
+            }
+        }
+    }
+
+    /// A share whose name holds bytes that are not text is still a share: the text of a name is
+    /// judged without losing the bytes, so a name that is not UTF-8 is refused before the file
+    /// system is asked, as the name spelling its replacement character is. A name that is not text
+    /// and has the separators later than its start is not one. Rejects a classifier that reads
+    /// `to_str()` and answers `false` for a name that is not text, which lets
+    /// `//host/share/<invalid byte>` reach `canonicalize`.
+    #[cfg(unix)]
+    #[test]
+    fn a_share_whose_name_is_not_text_is_refused_as_its_lossy_lookalike_is() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let home = fresh("request-network-not-text-home");
+        let rules = Rules::none();
+        let invalid = PathBuf::from(OsStr::from_bytes(b"//host/share/\xff"));
+        let lookalike = PathBuf::from("//host/share/\u{FFFD}");
+        let invalid_backslashes = PathBuf::from(OsStr::from_bytes(b"\\\\host\\share\\\xff"));
+        let later = PathBuf::from(OsStr::from_bytes(b"\xff//host"));
+
+        for named in [&invalid, &lookalike, &invalid_backslashes] {
+            assert!(is_network_path(named), "{named:?}");
+            for write in [false, true] {
+                let asked = std::cell::RefCell::new(Vec::<PathBuf>::new());
+                let refused = judged_request_through(
+                    named,
+                    write,
+                    Some(&home),
+                    None,
+                    &rules,
+                    |here| {
+                        asked.borrow_mut().push(here.to_path_buf());
+                        fs::canonicalize(here)
+                    },
+                    |here| {
+                        asked.borrow_mut().push(here.to_path_buf());
+                        here.exists()
+                    },
+                );
+                assert_eq!(
+                    refused,
+                    Err(RequestRefusal::NetworkPath),
+                    "{named:?} (write {write})"
+                );
+                assert_eq!(
+                    asked.borrow().as_slice(),
+                    &[] as &[PathBuf],
+                    "{named:?} (write {write}) asked the file system before it was refused"
+                );
+            }
+        }
+        assert!(!is_network_path(&later), "{later:?}");
+    }
+
+    /// The control for the network-path request test above: a name that is not a network path
+    /// does reach the recorded file system calls, so an empty record there means the refusal came
+    /// first and not that the record sees nothing.
+    #[test]
+    fn a_request_for_a_local_name_asks_the_recorded_file_system() {
+        let home = fresh("request-local-home");
+        let local = home.join("project");
+        fs::create_dir_all(&local).unwrap();
+        let asked = std::cell::RefCell::new(Vec::<PathBuf>::new());
+        let judged = judged_request_through(
+            &local,
+            false,
+            Some(&home),
+            None,
+            &Rules::none(),
+            |here| {
+                asked.borrow_mut().push(here.to_path_buf());
+                fs::canonicalize(here)
+            },
+            |here| {
+                asked.borrow_mut().push(here.to_path_buf());
+                here.exists()
+            },
+        );
+        assert_eq!(judged, Ok(resolved(&local)));
+        assert!(
+            asked.borrow().iter().any(|here| here.ends_with("project")),
+            "the record saw {:?}",
+            asked.borrow()
+        );
+    }
+
     /// A state directory `BRAVEBOT_HOME` puts outside the home directory is refused to a request
     /// as `~/.bravebot` is, for reading and writing, with the same read of its `sessions` and no
     /// write of it (SANDBOX-12, SANDBOX-28, #2917). The regression it rejects: a request judged
@@ -3582,6 +3946,53 @@ mod tests {
         );
     }
 
+    /// An allowance and a refusal that name one file in the two spellings of a letter whose case is
+    /// two letters (`claß` and `class`) are the same path, in either direction, and a refusal
+    /// pinned for a directory decides a file beneath it spelled the other way. An allowance for an
+    /// unrelated name stays in force. Rejects an override that compares names by Unicode form only.
+    #[test]
+    fn an_allowance_is_overridden_by_a_refusal_spelled_with_the_other_case_of_a_two_letter_name() {
+        let home = fresh("overridden-fold-home");
+        let base = fresh("overridden-fold-base");
+        let at = |name: &str| home.join(name).to_str().unwrap().to_owned();
+        for (allowed, denied) in [("class.md", "cla\u{df}.md"), ("cla\u{df}.md", "class.md")] {
+            let lists = Lists {
+                allow_read: vec![entry(&at(allowed)), entry(&at("other.md"))],
+                deny_read: vec![entry(&at(denied))],
+                ..Lists::default()
+            };
+            let rules = resolve(&lists, Some(&home), None, &base);
+            let states: Vec<_> = rules
+                .items()
+                .iter()
+                .filter(|item| item.list == List::AllowRead)
+                .map(|item| item.state.clone())
+                .collect();
+            assert_eq!(states.len(), 2, "{allowed:?} against {denied:?}");
+            assert_eq!(
+                states[0],
+                State::Refused(Reason::Overridden),
+                "an allowance for {allowed:?} beside a refusal of {denied:?}"
+            );
+            assert!(
+                matches!(states[1], State::InForce(_)),
+                "an allowance for an unrelated name was dropped: {:?}",
+                states[1]
+            );
+        }
+        let lists = Lists {
+            deny_read: vec![pinned(&at("cla\u{df}"))],
+            allow_read: vec![entry(home.join("CLASS").join("inner").to_str().unwrap())],
+            ..Lists::default()
+        };
+        let rules = resolve(&lists, Some(&home), None, &base);
+        assert_eq!(
+            refusal_of(&rules),
+            Some(Reason::Overridden),
+            "an allowance beneath a pinned refusal spelled the other way"
+        );
+    }
+
     /// The comparison joins the two Unicode forms of a name and nothing else: a different name, a
     /// longer name that starts with the same letters, the same name in another case and a name that
     /// is not text beside the one its lossy rendering spells each stay apart.
@@ -3600,13 +4011,133 @@ mod tests {
         assert!(!starts_with_folded(&at("caf\u{e9}s"), &at(nfc)));
         assert!(!starts_with_folded(&Path::new("/d").join(nfd), &at(nfc)));
         assert!(!same_path_folded(&Path::new("/d").join(nfd), &at(nfc)));
-        // Another case is another name here, as it is for an entry without a wildcard.
-        assert!(!starts_with_folded(&at("CAF\u{c9}"), &at(nfc)));
         // The directory above is not the entry.
         assert!(!starts_with_folded(
             &Path::new("/e").join(nfd).join("key"),
             &at(nfc)
         ));
+    }
+
+    /// A denied path is met in the other case as well, and by a letter whose case is two letters
+    /// in its other spelling, since a volume such as APFS opens `class.md` as the file stored as
+    /// `claß.md` and the person's entry names one of them (permissions.md says a deny rule covers
+    /// `claß` and `class`). A name that differs by more than case, a longer name and a name above
+    /// the entry stay apart. Rejects a comparison that folds Unicode form only, and one that folds
+    /// the letter in one direction (the entry's spelling into the path's) only.
+    #[test]
+    fn a_denied_path_is_met_in_the_other_case_and_by_a_letter_whose_case_is_two_letters() {
+        let at = |name: &str| Path::new("/d").join(name);
+        let pairs: [(&str, &str); 8] = [
+            ("cla\u{df}.md", "class.md"),
+            ("class.md", "cla\u{df}.md"),
+            ("class.md", "CLASS.MD"),
+            ("cla\u{df}.md", "CLA\u{1e9e}.md"),
+            ("cla\u{df}.md", "CLASS.md"),
+            ("caf\u{e9}.md", "CAF\u{c9}.md"),
+            ("src", "\u{17f}rc"),
+            ("cafe\u{301}.md", "CAF\u{c9}.MD"),
+        ];
+        for (entry, path) in pairs {
+            assert!(
+                starts_with_folded(&at(path), &at(entry)),
+                "{path:?} is not met by an entry for {entry:?}"
+            );
+            assert!(
+                same_path_folded(&at(path), &at(entry)) && same_path_folded(&at(entry), &at(path)),
+                "{path:?} and {entry:?} are not the same path"
+            );
+            // Beneath the entry, and the entry spelled for a directory above the name.
+            assert!(starts_with_folded(&at(path).join("key"), &at(entry)));
+            assert!(!starts_with_folded(&at(entry), &at(path).join("key")));
+        }
+        for (entry, path) in [
+            ("cla\u{df}.md", "clas.md"),
+            ("cla\u{df}.md", "classes.md"),
+            ("cla\u{df}.md", "xclass.md"),
+            ("class.md", "classe.md"),
+            ("cafe", "caf\u{e9}"),
+        ] {
+            assert!(
+                !starts_with_folded(&at(path), &at(entry)),
+                "{path:?} is met by an entry for {entry:?}"
+            );
+        }
+        assert!(!starts_with_folded(
+            &Path::new("/e").join("class.md"),
+            &at("cla\u{df}.md")
+        ));
+    }
+
+    /// A `\\?\` prefix on a drive path is the same path as the path without it, in an entry and in
+    /// the path judged, whatever the length: the text is only compared, and the limit that keeps a
+    /// long path nameable ([`without_verbatim_prefix`]) is about handing it to the system. A
+    /// different drive, a longer name and a share are not it. Rejects a comparison that compares
+    /// the prefix as part of the name, as `under` does not.
+    #[test]
+    fn a_denied_path_is_met_with_or_without_a_verbatim_prefix() {
+        for (plain, verbatim) in [
+            (r"C:\work\key".to_string(), r"\\?\C:\work\key".to_string()),
+            (r"c:\work\key".to_string(), r"\\?\c:\work\key".to_string()),
+            (
+                format!(r"C:\{}\key", "d".repeat(300)),
+                format!(r"\\?\C:\{}\key", "d".repeat(300)),
+            ),
+        ] {
+            let (plain, verbatim) = (Path::new(&plain), Path::new(&verbatim));
+            assert!(starts_with_folded(plain, verbatim), "{verbatim:?} entry");
+            assert!(starts_with_folded(verbatim, plain), "{plain:?} entry");
+            assert!(same_path_folded(plain, verbatim));
+            assert!(same_path_folded(verbatim, plain));
+        }
+        assert!(!starts_with_folded(
+            Path::new(r"\\?\D:\work\key"),
+            Path::new(r"C:\work\key")
+        ));
+        assert!(!starts_with_folded(
+            Path::new(r"C:\work\key"),
+            Path::new(r"\\?\C:\work\keys")
+        ));
+        assert!(!starts_with_folded(
+            Path::new(r"\\?\C:\work"),
+            Path::new(r"C:\work\key")
+        ));
+        assert!(!starts_with_folded(
+            Path::new(r"\\?\UNC\host\share\key"),
+            Path::new(r"C:\work\key")
+        ));
+    }
+
+    /// On a Windows host the prefix is a component of its own and the entry and the path are
+    /// compared beneath it, so an entry for a directory meets a file inside it in either spelling.
+    #[cfg(windows)]
+    #[test]
+    fn a_denied_directory_is_met_beneath_a_verbatim_prefix_and_without_it() {
+        let plain = Path::new(r"C:\work\dir");
+        let verbatim = Path::new(r"\\?\C:\work\dir");
+        let inside_plain = Path::new(r"C:\work\dir\key");
+        let inside_verbatim = Path::new(r"\\?\C:\work\dir\key");
+        assert!(starts_with_folded(inside_verbatim, plain));
+        assert!(starts_with_folded(inside_plain, verbatim));
+        assert!(same_path_folded(plain, verbatim));
+        assert!(!starts_with_folded(verbatim, inside_plain));
+    }
+
+    /// The person's `denyRead` entry for a file that is not on disk keeps the spelling it was typed
+    /// in, and `denies` meets the file under the other spelling of its name, as the volume opens it
+    /// (CMDLINE-5). A file under another name is not met.
+    #[test]
+    fn denies_meets_a_source_spelled_with_the_other_case_of_a_two_letter_name() {
+        let dir = fresh("denies-two-letter-case");
+        let base = fresh("denies-two-letter-case-base");
+        let lists = only(List::DenyRead, dir.join("cla\u{df}.md").to_str().unwrap());
+        let rules = resolve(&lists, Some(&base), None, &base);
+        let dir = resolved(&dir);
+        for named in ["cla\u{df}.md", "class.md", "CLASS.md", "CLA\u{1e9e}.md"] {
+            assert!(denies(&rules, &dir.join(named), false), "{named}");
+        }
+        for named in ["clas.md", "classes.md", "other.md"] {
+            assert!(!denies(&rules, &dir.join(named), false), "{named}");
+        }
     }
 
     /// A name that is not text is compared as the bytes it is, and is not the name its lossy
@@ -3728,6 +4259,51 @@ mod tests {
         assert!(!same_path(&long, location));
         assert!(!under(&long, Path::new(r"C:\us")));
         assert!(!under(&long, Path::new(r"D:\u")));
+    }
+
+    /// A source of `MAX_PATH` characters or more beneath a protected place that is short. The long
+    /// path keeps its `\\?\` prefix when it is resolved and the short place has none, so a
+    /// comparison of the components as they stand finds neither beneath the other. The refusals of a
+    /// request ([`judged_request`] and the rows a list adds) compare as [`under`] does, so the long
+    /// path is found at a credential location, in `~/.ssh`, in the state directory and at a
+    /// persistence location, and a sibling whose name starts the same way is not. The names are built
+    /// with `join`, so they nest on any host.
+    #[test]
+    fn a_source_too_long_for_the_ordinary_spelling_is_refused_beneath_a_short_protected_place() {
+        let home = PathBuf::from(r"C:\u");
+        let long_home = PathBuf::from(r"\\?\C:\u");
+        let long = "a".repeat(MAX_PATH);
+        for (place, credential, persistence) in [
+            (".aws", true, false),
+            (".aws-other", false, false),
+            (".config/fish", false, true),
+            (".config/fish-other", false, false),
+        ] {
+            let path = long_home.join(place).join(&long).join("x");
+            assert_eq!(
+                meets_a_refused_location(&path, &home, None, false) == Some(Place::Credential),
+                credential,
+                "credential: {place}"
+            );
+            assert_eq!(
+                meets_a_refused_location(&path, &home, None, true) == Some(Place::Persistence),
+                persistence,
+                "persistence: {place}"
+            );
+        }
+        for (place, expected) in [
+            (".ssh", Some(Reason::PrivateKey)),
+            (".bravebot", Some(Reason::StateDirectory)),
+            (".ssh-other", None),
+            (".bravebot-other", None),
+        ] {
+            let path = long_home.join(place).join(&long).join("x");
+            assert_eq!(
+                refused_for_adding_reach(&path, Some(&home), None, false),
+                expected,
+                "{place}"
+            );
+        }
     }
 
     /// A name that is not text has no ordinary spelling to be given: reading it lossily and taking

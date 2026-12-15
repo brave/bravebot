@@ -541,9 +541,12 @@ as well as a relative one. `read_file` adds it, and only for a `path` the planne
 space in its last component gets the error it got before. The touched-file list records the
 spelling that was opened.
 
-Only `read_file` respells. `edit_file` and `write_file` name a file to change and a name that
-matches no file there may be a new file, so a respelling would write somewhere other than the
-planner asked. `list_files`, `search` and `repo_map` take directories, which are not respelled.
+`edit_file` respells too ([EDIT-9](edit-file.md#EDIT-9)): it always reads a file that is already
+there before it writes one, so a miss is never read as the start of a new file the way it is for
+`write_file`. `list_files` and `search` respell the directory they are given
+([LIST-8](list-files.md#LIST-8), [SEARCH-15](search.md#SEARCH-15)). `write_file` does not: a name
+that matches no file there may be a new file, so a respelling would write somewhere other than the
+planner asked. `repo_map` takes a directory and is not respelled.
 
 **Why.** A model types the space it sees, and the file holds another. The failure was a bare "No
 such file or directory" for two names that look identical, followed by a search and a clarifying
@@ -562,3 +565,25 @@ only that a respelling was read, never what the file is called.
 `verified-by: bravebot_agent::workspace::a_missing_typed_name_with_a_space_says_the_kind_of_space_may_differ`
 `verified-by: bravebot_agent::turn::a_respelled_read_records_the_spelling_opened_as_touched`
 `verified-by: bravebot_agent::tools::tests::editing::a_read_by_reference_to_a_removed_file_with_a_space_carries_no_space_hint`
+
+## Known costs
+
+[READ-9](#READ-9) omits saved outputs from the cells view, and [READ-10](#READ-10) returns them by
+reference. These safeguards are specific to notebook-aware reads. Other routes can include saved
+outputs under their ordinary trust and release rules:
+
+- [`search`](search.md) matches the notebook's JSON lines. Both matching lines and requested context
+  can contain saved outputs. The result still takes its label from the paths the search reaches.
+- A program started through [`run`](run.md#RUN-4) can print saved outputs. The ordinary output rules
+  apply; approval to execute a command does not by itself release its output to the planner.
+- [`read_git`](read-git.md) reads committed notebook content as ordinary Git content. Its results
+  can include saved outputs, subject to the same release rules as other committed files.
+- A [plan's `read_file` step](../manifest.md#MANIFEST-8) fills its slot with the file's contents,
+  including saved outputs, under the path's label. Later steps still have to honor that label.
+- A read under a name the tool does not recognize as a notebook can return its JSON as ordinary
+  text. Notebook recognition uses the supplied name's extension. This applies to alternate names
+  and copies, including where the filesystem accepts a spelling the notebook check does not
+  recognize. The ordinary path and trust checks still apply.
+
+Use the cells view to inspect source without displaying saved outputs. Keep notebooks with
+unreviewed saved outputs outside trusted directories unless those outputs have been removed.

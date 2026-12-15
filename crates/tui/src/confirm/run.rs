@@ -282,11 +282,15 @@ impl RowsShown {
 /// Standalone as well as available through [`TerminalConfirmer`], for the same reason the write
 /// prompt is: a turn on a worker thread cannot hold the terminal, so the main thread calls this on
 /// its behalf.
-pub fn ask_run<B: Backend>(terminal: &mut Terminal<B>, request: &RunRequest) -> Noted<RunAnswer> {
+pub fn ask_run<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &RunRequest,
+) -> Noted<RunAnswer> {
     ask_run_reading(
         terminal,
         request,
-        next_press,
+        || next_press(wheel_rows),
         crate::input::the_last_event_arrived_alone,
     )
 }
@@ -739,6 +743,13 @@ fn effect_rows(request: &RunRequest, width: usize) -> Vec<Line<'static>> {
 
     // The second and independent reason to be careful, on confidentiality rather than integrity.
     // Only said when it applies, so it does not become noise that hides the case it is for.
+    if request.private_value {
+        lines.extend(indented(
+            t!(run_private_value),
+            Style::default().fg(theme::fail()),
+            width,
+        ));
+    }
     if request.releases_private() {
         lines.push(Line::from(Span::styled(
             format!("  {}", t!(run_releases_private)),
@@ -1220,6 +1231,7 @@ mod tests {
             started_as: std::path::PathBuf::from(format!("/usr/bin/{program}")),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
             matched: Vec::new(),
+            hardened: false,
             environment: Vec::new(),
             expansions: Vec::new(),
             routes: Vec::new(),
@@ -1230,6 +1242,7 @@ mod tests {
             append: false,
         }];
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,
@@ -1330,6 +1343,23 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    /// CRED-27: a run line carrying a registered value says so in the terminal prompt, and the same
+    /// request without the value does not. The regression it rejects is the sentence dropped from
+    /// the drawing, which leaves the person asked about a value with no mention of it, or drawn on
+    /// every run prompt.
+    #[test]
+    fn a_run_prompt_says_a_registered_value_is_in_the_line_only_when_it_is() {
+        let marked = RunRequest {
+            private_value: true,
+            ..a_compiled_run()
+        };
+        let sentence = words(t!(run_private_value));
+        let (marked, _) = run_screen(&marked, (160, 90), 0, &mut RowsShown::default());
+        let (unmarked, _) = run_screen(&a_compiled_run(), (160, 90), 0, &mut RowsShown::default());
+        assert!(box_words(&marked).contains(&sentence), "{marked:?}");
+        assert!(!box_words(&unmarked).contains(&sentence), "{unmarked:?}");
     }
 
     /// A reviewer has to see the argv, the binary behind each name, and where it will run. All
@@ -2029,6 +2059,7 @@ mod tests {
             started_as: std::path::PathBuf::from("/bin/cat"),
             args: Vec::new(),
             matched: Vec::new(),
+            hardened: false,
             environment: Vec::new(),
             expansions: Vec::new(),
             routes: vec![bravebot_core::command::Route::Stdin {
@@ -2036,6 +2067,7 @@ mod tests {
             }],
         };
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,
@@ -2153,11 +2185,13 @@ mod tests {
             started_as: std::path::PathBuf::from("/usr/bin/git"),
             args: vec!["log".to_string()],
             matched: Vec::new(),
+            hardened: false,
             environment: vec![("LD_PRELOAD".to_string(), "./evil.so".to_string())],
             expansions: Vec::new(),
             routes: Vec::new(),
         };
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,
@@ -2543,6 +2577,7 @@ mod tests {
             started_as: std::path::PathBuf::from("/bin/sh"),
             args: vec!["check.sh".to_string()],
             matched: Vec::new(),
+            hardened: false,
             environment: Vec::new(),
             expansions: Vec::new(),
             routes: vec![bravebot_core::command::Route::Stdout {
@@ -2551,6 +2586,7 @@ mod tests {
             }],
         };
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,
@@ -2882,6 +2918,7 @@ mod tests {
                 started_as: "/usr/bin/gh".into(),
                 args: vec!["-R".to_string(), "a/b".to_string(), "pr".to_string()],
                 matched: Vec::new(),
+                hardened: false,
                 environment: Vec::new(),
                 expansions: Vec::new(),
                 routes: Vec::new(),

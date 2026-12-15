@@ -98,6 +98,7 @@ fn space_variants(named: &str) -> Vec<String> {
     found
 }
 
+mod backups;
 mod bypass;
 mod carry;
 mod checkouts;
@@ -113,6 +114,7 @@ mod touched;
 mod tree_mark;
 mod volume;
 
+pub(crate) use error::NETWORK_PATH_REASON;
 use error::{ENDS_CHECKOUTS, io_detail, read_failure};
 pub use error::{Remedy, WorkspaceError};
 use named_settings::{
@@ -128,10 +130,10 @@ pub(crate) use other_names::{Aimed, OtherKeys};
 /// be read.
 #[cfg(unix)]
 type DirectoryIdentity = fn(&Path) -> Option<(u64, u64)>;
-pub(crate) use resolve::destination;
 pub use resolve::expand_home;
 #[cfg(all(test, unix))]
 pub(crate) use resolve::landing_is_not_text_for;
+pub(crate) use resolve::{destination, leads_to_a_network_path};
 use resolve::{named_home, refuse_unkeyable, written_below};
 pub use results::{
     ContextLine, FileTally, Listing, MAX_SEARCH_CONTEXT, MAX_SEARCH_FILES, Match, Matches, Page,
@@ -162,7 +164,10 @@ pub use checkouts::{
 };
 use checkouts::{Made, TemporaryCheckouts, WorkingWrites};
 use reach::HostGrants;
-pub use reach::{Moved, PathReach, ReferenceProblem, Referenced, named_directory};
+pub use reach::{
+    Moved, PathReach, ReferenceProblem, Referenced, is_refused_as_a_typed_network_path,
+    named_directory, refuse_network_path_from_settings,
+};
 
 /// What a write was prepared against: the path's stamp when the write was drawn, and whether a
 /// person was asked about it in between (TRUST-4).
@@ -990,7 +995,8 @@ impl Workspace {
         locked(&self.fetch_hosts).contains(host)
     }
 
-    /// The hosts kept for fetching, in name order.
+    /// The hosts kept for fetching, in name order. Only tests read the whole list.
+    #[cfg(test)]
     pub fn kept_fetch_hosts(&self) -> Vec<String> {
         locked(&self.fetch_hosts).iter().cloned().collect()
     }
@@ -1013,11 +1019,13 @@ impl Workspace {
         // form it spells the root. A drop is read where it lands (`resolve_attachment`), which
         // canonicalizes an absolute name and no other, so the name an absolute one lands on is asked
         // about the same way. A relative name is never resolved against the process's directory:
-        // it names a file below the root, and the process may be somewhere else.
+        // it names a file below the root, and the process may be somewhere else. On Windows
+        // `canonicalize` on a network path connects to its host, so such a name, and one that goes
+        // through a link to one, is not asked about the file system. The read of it is refused
+        // from its text (`resolve_attachment`).
         asked(named)
             || self.below_root(named).is_some_and(|inside| asked(&inside))
-            || Path::new(named)
-                .is_absolute()
+            || (Path::new(named).is_absolute() && !leads_to_a_network_path(Path::new(named)))
                 .then(|| Path::new(named).canonicalize().ok())
                 .flatten()
                 .is_some_and(|landed| self.landed_name_is_denied(policy, &landed))
@@ -1071,6 +1079,14 @@ impl Workspace {
     fn resolve_attachment(&self, named: &str, reach: Reach) -> Result<PathBuf, WorkspaceError> {
         let candidate = Path::new(named);
         let resolved = if matches!(reach, Reach::Dropped) && candidate.is_absolute() {
+            // On Windows `canonicalize` on a network path connects to its host, so it is refused
+            // from its text, and a link on the way to one from its target, before the call.
+            if leads_to_a_network_path(candidate) {
+                return Err(WorkspaceError::Invalid {
+                    path: named.to_string(),
+                    reason: "is a network path, which a drop does not reach",
+                });
+            }
             candidate.canonicalize().map_err(|e| WorkspaceError::Io {
                 path: named.to_string(),
                 detail: e.to_string(),
@@ -1351,29 +1367,7 @@ impl Workspace {
         // Exclusive: `before_capability` and `observe_path` emit trail lines inside this closure,
         // and a shared capture must emit nothing while it is held.
         policy.capture_files(|policy, _capture| {
-            policy.before_capability(Capability::FileRead)?;
-            policy.before_action("file_read", "path", Role::Routing, path)?;
-
-            // Safe to read: before_action just proved this is (T,pub).
-            let relative = path
-                .clone()
-                .into_trusted()
-                .map_err(|_| WorkspaceError::Invalid {
-                    path: "<untrusted>".into(),
-                    reason: "the path was not trusted",
-                })?;
-
-            // The reach is the caller's, from the shape of the gesture that produced the path, and
-            // never from anything the file holds.
-            let resolved = self.resolve_attachment(&relative, reach)?;
-            let others = self.other_trust_keys(&relative);
-            let measured = policy.measure_path_under_names(
-                &Capability::FileRead,
-                &self.trust_key(&relative),
-                &others.keys,
-                others.complete,
-            )?;
-            let label = policy.record_path(Capability::FileRead, measured);
+            let (relative, resolved, label) = self.gated_attachment_path(policy, path, reach)?;
 
             // Only a picture a gesture dropped is scaled (DROP-4), and only where the kernel
             // labelled the file trusted, which a drop's grant does (DROP-2). The same bytes read by
@@ -1386,6 +1380,106 @@ impl Workspace {
                 policy.record_reduced_picture(&relative, from, to);
             }
             Ok((Labelled::new(encoded.uri, label), encoded.bytes))
+        })
+    }
+
+    /// The gates every attachment read passes, in order: the capability, the routing label of the
+    /// path, where the path leads, and the label the trust map gives the file. Run inside a
+    /// [`Policy::capture_files`] closure, since it emits trail lines.
+    ///
+    /// The reach is the caller's, from the shape of the gesture that produced the path, and never
+    /// from anything the file holds.
+    fn gated_attachment_path<S: Sink>(
+        &self,
+        policy: &mut Policy<'_, S>,
+        path: &Labelled<String>,
+        reach: Reach,
+    ) -> Result<(String, PathBuf, Label), WorkspaceError> {
+        policy.before_capability(Capability::FileRead)?;
+        policy.before_action("file_read", "path", Role::Routing, path)?;
+
+        // Safe to read: before_action just proved this is (T,pub).
+        let relative = path
+            .clone()
+            .into_trusted()
+            .map_err(|_| WorkspaceError::Invalid {
+                path: "<untrusted>".into(),
+                reason: "the path was not trusted",
+            })?;
+
+        let resolved = self.resolve_attachment(&relative, reach)?;
+        let others = self.other_trust_keys(&relative);
+        let measured = policy.measure_path_under_names(
+            &Capability::FileRead,
+            &self.trust_key(&relative),
+            &others.keys,
+            others.complete,
+        )?;
+        let label = policy.record_path(Capability::FileRead, measured);
+        Ok((relative, resolved, label))
+    }
+
+    /// How many bytes a reference image for `image_generate` holds, for the checks made before the
+    /// person is asked (IMAGEGEN-12).
+    ///
+    /// Resolved as a confined read is, so a path outside the workspace, a directory and a file that
+    /// is not there are refused here, and a file over `limit` is refused without being read. Nothing
+    /// is opened for its bytes and no label is measured: the bytes are read, and labelled, by
+    /// [`Workspace::read_reference_image`] once the person has answered.
+    pub(crate) fn reference_image_len(
+        &self,
+        named: &str,
+        limit: usize,
+    ) -> Result<usize, WorkspaceError> {
+        let resolved = self.resolve_attachment(named, Reach::Confined)?;
+        let declared = std::fs::metadata(&resolved)
+            .map_err(|e| WorkspaceError::Io {
+                path: named.to_string(),
+                detail: io_detail(&e, named, &self.root),
+            })?
+            .len();
+        match usize::try_from(declared) {
+            Ok(len) if len <= limit => Ok(len),
+            _ => Err(WorkspaceError::TooLarge {
+                path: named.to_string(),
+                limit,
+            }),
+        }
+    }
+
+    /// The bytes of a reference image, under the label the trust map gives the file, for
+    /// `image_generate` to send to an image-editing endpoint (IMAGEGEN-12).
+    ///
+    /// Every gate [`Workspace::read_attachment`] passes, confinement included, and capped at
+    /// `limit`, checked on the declared length before the read and on what was read after it. The
+    /// bytes come back labelled, and a read of a workspace file is private, so they leave the
+    /// driver only through [`Policy::release_reference_image`].
+    pub(crate) fn read_reference_image<S: Sink>(
+        &self,
+        policy: &mut Policy<'_, S>,
+        path: &Labelled<String>,
+        limit: usize,
+    ) -> Result<Labelled<Vec<u8>>, WorkspaceError> {
+        policy.capture_files(|policy, _capture| {
+            let (relative, resolved, label) =
+                self.gated_attachment_path(policy, path, Reach::Confined)?;
+            let io = |e: std::io::Error| WorkspaceError::Io {
+                path: relative.clone(),
+                detail: io_detail(&e, &relative, &self.root),
+            };
+            let too_large = || WorkspaceError::TooLarge {
+                path: relative.clone(),
+                limit,
+            };
+            let declared = std::fs::metadata(&resolved).map_err(io)?.len();
+            if usize::try_from(declared).map_or(true, |declared| declared > limit) {
+                return Err(too_large());
+            }
+            let raw = std::fs::read(&resolved).map_err(io)?;
+            if raw.len() > limit {
+                return Err(too_large());
+            }
+            Ok(Labelled::new(raw, label))
         })
     }
 
@@ -1778,6 +1872,23 @@ impl Workspace {
             .is_some_and(|meta| meta.is_file())
     }
 
+    /// Whether the path names a directory, on the same footing as [`Workspace::names_a_file`]: from
+    /// the path and from `stat` alone, so this may gate a listing or a search the same way a file
+    /// tool's prompt is gated.
+    pub fn names_a_directory(&self, relative: &str) -> bool {
+        self.resolve(relative)
+            .ok()
+            .and_then(|resolved| std::fs::metadata(resolved).ok())
+            .is_some_and(|meta| meta.is_dir())
+    }
+
+    /// The READ-7 token for a regular file with a modification time, without reading its bytes.
+    pub(crate) fn file_change_token(&self, relative: &str) -> Option<String> {
+        let resolved = self.resolve(relative).ok()?;
+        let metadata = std::fs::metadata(resolved).ok()?;
+        (metadata.is_file() && metadata.modified().is_ok()).then(|| change_token(&metadata))
+    }
+
     /// The name of the file that `named` stands for, where nothing is at `named` and a file is at
     /// the same name spelled with another kind of space in its last component (U+0020, U+00A0 or
     /// U+202F).
@@ -1789,6 +1900,25 @@ impl Workspace {
     /// containment as any other name. `None` where `named` is there already, or no candidate is a
     /// file, or the caller has to keep the name it was given.
     pub(crate) fn respelled_when_missing(&self, named: &str) -> Option<String> {
+        self.respelled_entry_when_missing(named, Self::names_a_file)
+    }
+
+    /// [`Workspace::respelled_when_missing`] for a directory `list_files` or `search` is given,
+    /// probed with [`Workspace::names_a_directory`] in place of [`Workspace::names_a_file`]. The
+    /// candidates are made the same way and nothing read from the disk decides anything here
+    /// either.
+    pub(crate) fn respelled_directory_when_missing(&self, named: &str) -> Option<String> {
+        self.respelled_entry_when_missing(named, Self::names_a_directory)
+    }
+
+    /// The shared search behind [`Workspace::respelled_when_missing`] and
+    /// [`Workspace::respelled_directory_when_missing`]: the candidates are the same either way, and
+    /// only which kind of entry a candidate must be differs.
+    fn respelled_entry_when_missing(
+        &self,
+        named: &str,
+        is_the_kind: impl Fn(&Self, &str) -> bool,
+    ) -> Option<String> {
         // A name that resolves and is there is read as it is, whatever it is.
         let resolved = self.resolve(named).ok()?;
         if std::fs::symlink_metadata(resolved).is_ok() {
@@ -1796,18 +1926,23 @@ impl Workspace {
         }
         space_variants(named)
             .into_iter()
-            .find(|candidate| self.names_a_file(candidate))
+            .find(|candidate| is_the_kind(self, candidate))
     }
 
-    /// What `read_file` adds to a failure to read `typed`, a name the planner wrote (READ-11): the
-    /// file may be named with another kind of space than the one given. Empty unless `error` is a
-    /// path that is not there, nothing is at `typed`, and the last component of `typed` holds a
-    /// space.
+    /// What `read_file`, `edit_file`, `list_files` and `search` add to a failure on `typed`, a name
+    /// the planner wrote (READ-11): the `noun` (`"file"` or `"directory"`) may be named with
+    /// another kind of space than the one given. Empty unless `error` is a path that is not there,
+    /// nothing is at `typed`, and the last component of `typed` holds a space.
     ///
     /// Decided from the name the planner typed and from `stat` of it, never from a filename read
     /// from the disk. A caller that reads through a reference does not ask: the name it read is
     /// an entry of a directory listing, which may not pick a sentence (LIST-2).
-    pub(crate) fn kind_of_space_hint(&self, error: &WorkspaceError, typed: &str) -> &'static str {
+    pub(crate) fn kind_of_space_hint(
+        &self,
+        error: &WorkspaceError,
+        typed: &str,
+        noun: &str,
+    ) -> String {
         let last = typed
             .rsplit(|c| c == '/' || (BACKSLASH_SEPARATES && c == '\\'))
             .next()
@@ -1819,10 +1954,12 @@ impl Workspace {
             })
         };
         if matches!(error, WorkspaceError::Io { .. }) && holds_a_space && nothing_there() {
-            "; a space in a name can be U+0020, U+00A0 or U+202F, which look the same, so the \
-             file may be named with another kind of space than the one given"
+            format!(
+                "; a space in a name can be U+0020, U+00A0 or U+202F, which look the same, so \
+                 the {noun} may be named with another kind of space than the one given"
+            )
         } else {
-            ""
+            String::new()
         }
     }
 
@@ -2507,42 +2644,30 @@ impl Workspace {
             self.mark_rewind_gap(CoverageGap::Scratch);
             return;
         }
-        // The guard is held to look and to push, and not across the read: a read that waits
-        // would keep `take_backups` waiting with it.
-        let room = {
-            let Ok(backups) = self.backups.lock() else {
+        // The journal is locked to look and to insert, and not across the read: a read that
+        // waits would keep `take_backups` waiting with it.
+        let room = match backups::room_for(&self.backups, resolved) {
+            Ok(Some(room)) => room,
+            Ok(None) => return,
+            Err(backups::Unavailable) => {
                 self.mark_rewind_gap(CoverageGap::BackupUnavailable);
                 return;
-            };
-            if backups.iter().any(|backup| backup.path == resolved) {
-                return;
             }
-            MAX_REWIND_BYTES.saturating_sub(bytes_held(&backups))
         };
 
         #[cfg(test)]
         self.hold_while_backing_up(resolved);
-        let mut was = kept(resolved, room);
+        let was = kept(resolved, room);
 
-        let Ok(mut backups) = self.backups.lock() else {
-            self.mark_rewind_gap(CoverageGap::BackupUnavailable);
-            return;
-        };
-        if backups.iter().any(|backup| backup.path == resolved) {
-            return;
-        }
-        // Another backup may have been taken while this one was read, so the room it was read
-        // for may be gone.
-        let room = MAX_REWIND_BYTES.saturating_sub(bytes_held(&backups));
-        if matches!(&was, Before::Bytes(bytes) if bytes.len() > room) {
-            was = Before::NotKept;
-        }
-        backups.push(Backup {
+        let backup = Backup {
             captured_trust,
             path: resolved.to_path_buf(),
             was,
             kept: kept_store,
-        });
+        };
+        if backups::insert(&self.backups, backup).is_err() {
+            self.mark_rewind_gap(CoverageGap::BackupUnavailable);
+        }
     }
 
     /// Record an effect that file backups do not fully cover.
@@ -2569,11 +2694,10 @@ impl Workspace {
 
     /// What this turn has written so far, clearing it so the next turn starts with none.
     pub fn take_backups(&self) -> Vec<Backup> {
-        let Ok(mut guard) = self.backups.lock() else {
+        backups::drain(&self.backups).unwrap_or_else(|backups::Unavailable| {
             self.mark_rewind_gap(CoverageGap::BackupUnavailable);
-            return Vec::new();
-        };
-        std::mem::take(&mut *guard)
+            Vec::new()
+        })
     }
 
     /// Put one path back as it stood, or say it could not be.
@@ -2666,6 +2790,7 @@ impl Workspace {
             record: None,
             written_since_checkout: false,
             may_edit: false,
+            outgoing: None,
         };
         if confirmer.confirm_write(&request).approved() {
             Ok(())
@@ -2803,17 +2928,6 @@ fn read_regular(path: &Path, most: usize) -> Option<Vec<u8>> {
         .read_to_end(&mut bytes)
         .ok()?;
     (bytes.len() <= most).then_some(bytes)
-}
-
-/// The bytes the backups taken so far hold, which is what the budget is spent on.
-fn bytes_held(backups: &[Backup]) -> usize {
-    backups
-        .iter()
-        .map(|backup| match &backup.was {
-            Before::Bytes(bytes) => bytes.len(),
-            Before::Nothing | Before::NotKept => 0,
-        })
-        .sum()
 }
 
 /// What a line left at a destination it opened, as text, up to `room` bytes.
@@ -5578,6 +5692,50 @@ impl Drop for Staged {
 #[cfg(test)]
 mod tests {
     use super::resolve::refuse_misleading_names;
+
+    /// A link whose target is a network path is not followed by `destination`, wherever on the way
+    /// to a path it is, and the same layout with a local target is. The target here is `//<a real
+    /// directory>`, which a Unix host reads as that directory, so an implementation that follows the
+    /// link before reading its target finds it and answers where it lands, where one that reads the
+    /// target first answers nothing. Where the link is followed on Windows the host is connected to.
+    #[cfg(unix)]
+    #[test]
+    fn destination_does_not_follow_a_link_whose_target_is_a_network_path() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().canonicalize().unwrap().join("real");
+        std::fs::create_dir_all(real.join("inner")).unwrap();
+        std::fs::write(real.join("inner/file.md"), "x").unwrap();
+        let plain = base.path().join("plain");
+        let doubled = base.path().join("doubled");
+        let chained = base.path().join("chained");
+        std::os::unix::fs::symlink(&real, &plain).unwrap();
+        let mut doubled_target = std::ffi::OsString::from("/");
+        doubled_target.push(&real);
+        std::os::unix::fs::symlink(&doubled_target, &doubled).unwrap();
+        // A relative link to the one above: the second link is the one that holds the share.
+        std::os::unix::fs::symlink("doubled", &chained).unwrap();
+
+        assert_eq!(
+            super::destination(&plain.join("inner/file.md")),
+            Some(real.join("inner/file.md")),
+            "a link to a local directory was refused"
+        );
+        for path in [
+            doubled.clone(),
+            doubled.join("inner"),
+            doubled.join("inner/file.md"),
+            doubled.join("inner/missing.md"),
+            chained.clone(),
+            chained.join("inner/file.md"),
+        ] {
+            assert_eq!(
+                super::destination(&path),
+                None,
+                "{} was followed through a link to a network path",
+                path.display()
+            );
+        }
+    }
     use super::volume::{FileId, folds_case_by};
     use super::*;
     #[cfg(unix)]
@@ -7108,6 +7266,81 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// A backup that is recorded while another is read can spend the room the other was read
+    /// for, and the bytes that no longer fit are not kept: the path is recorded as `NotKept`.
+    #[test]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    fn a_backup_read_that_loses_its_room_to_another_backup_is_not_kept() {
+        let root = crate::testutil::scratch_dir("rewind-budget-shrinks");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (first, big) = (root.join("first.txt"), root.join("big.bin"));
+        std::fs::write(&first, "ten bytes!").unwrap();
+        std::fs::write(&big, vec![0_u8; MAX_REWIND_BYTES - 5]).unwrap();
+        let workspace = Workspace::new(&root).unwrap();
+        {
+            let (inner, big) = (workspace.clone(), big.clone());
+            let spent = std::sync::atomic::AtomicBool::new(false);
+            workspace.hold_backup_reads(move |_| {
+                if !spent.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    inner.record_backup(&big, bravebot_core::label::Integrity::Trusted);
+                }
+            });
+        }
+
+        workspace.record_backup(&first, bravebot_core::label::Integrity::Trusted);
+
+        let backups = workspace.take_backups();
+        let was = |path: &Path| {
+            backups
+                .iter()
+                .find(|backup| backup.path == path)
+                .map(|backup| backup.was.clone())
+        };
+        assert_eq!(backups.len(), 2);
+        assert_eq!(was(&first), Some(Before::NotKept));
+        assert!(
+            matches!(was(&big), Some(Before::Bytes(bytes)) if bytes.len() == MAX_REWIND_BYTES - 5)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A path recorded while its own preimage is read keeps the first preimage, and the one read
+    /// afterwards is dropped.
+    #[test]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    fn a_path_recorded_during_its_own_read_keeps_the_first_preimage() {
+        let root = crate::testutil::scratch_dir("rewind-first-preimage");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("shared.txt");
+        std::fs::write(&path, "original").unwrap();
+        let workspace = Workspace::new(&root).unwrap();
+        {
+            let (inner, path) = (workspace.clone(), path.clone());
+            let recorded = std::sync::atomic::AtomicBool::new(false);
+            workspace.hold_backup_reads(move |_| {
+                if !recorded.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    inner.record_backup(&path, bravebot_core::label::Integrity::Trusted);
+                    std::fs::write(&path, "changed").unwrap();
+                }
+            });
+        }
+
+        workspace.record_backup(&path, bravebot_core::label::Integrity::Trusted);
+
+        let backups = workspace.take_backups();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].was, Before::Bytes(b"original".to_vec()));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// A write reads the file it replaces for the session's undo after it has reserved the path,
     /// and not while it holds the exclusive file-authority boundary (TRUST-4). A large file
     /// would otherwise keep every other capture waiting for the read. The hook runs where the
@@ -7532,6 +7765,139 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
+    /// A directory named through a network path is refused from its text before the file system is
+    /// asked about it, by every door that opens or moves to a directory by name (TRUST-18). The
+    /// resolver is the real one here: a test that supplies its own replaces the function that does
+    /// the refusing.
+    ///
+    /// The directory exists and is named `//<its path>`, which a Unix host reads as an ordinary
+    /// absolute path to it, so a door that resolved the name first would admit it. Where a backslash
+    /// is the first separator the name is relative on Unix and a refusal after resolution reports
+    /// another reason, so each is checked for the reason it is given.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn every_door_refuses_a_network_path_before_the_file_system_is_asked() {
+        let base = crate::testutil::scratch_dir("bravebot-network-path-doors");
+        std::fs::remove_dir_all(&base).ok();
+        let project = base.join("project");
+        let beside = base.join("beside");
+        std::fs::create_dir_all(&project).expect("create the project");
+        std::fs::create_dir_all(&beside).expect("create a directory beside it");
+        let beside = beside.canonicalize().expect("canonical name");
+        let doubled = format!("/{}", beside.to_str().expect("utf-8 path"));
+        #[cfg(unix)]
+        assert!(
+            Path::new(&doubled).is_dir(),
+            "the fixture must name a directory that exists on a Unix host"
+        );
+
+        let refused_for_its_kind = |error: &WorkspaceError, name: &str| {
+            assert!(
+                matches!(error, WorkspaceError::NetworkPath { path } if path == name),
+                "{name}: {error:?}"
+            );
+        };
+        let mut workspace = Workspace::new(&project).expect("workspace");
+        let root = workspace.root().to_path_buf();
+        for name in [
+            doubled.as_str(),
+            r"\\host\share\x",
+            "//host/share/x",
+            r"\\?\UNC\host\share\x",
+            r"\\.\C:\other",
+            r"\/host\share",
+        ] {
+            refused_for_its_kind(&workspace.resolve_directory(name).expect_err(name), name);
+            refused_for_its_kind(&workspace.add_directory(name).expect_err(name), name);
+            refused_for_its_kind(&workspace.open_directory(name).expect_err(name), name);
+            refused_for_its_kind(
+                &workspace.reopen_directory(name, None).expect_err(name),
+                name,
+            );
+            refused_for_its_kind(&workspace.change_root(name).expect_err(name), name);
+        }
+        assert_eq!(workspace.root(), root, "a refused move changed the root");
+        assert!(workspace.added_directories().is_empty());
+
+        // The same directory named plainly is admitted, so the refusals above are the name's.
+        assert_eq!(
+            workspace
+                .add_directory(beside.to_str().expect("utf-8 path"))
+                .expect("an ordinary directory was refused"),
+            beside
+        );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A name this machine's own share gives, `\\localhost\C$\work`, is keyed as the drive path it
+    /// names (TRUST-18), so a person who types it is not refused as a network path: it goes on to the
+    /// checks that follow. A share on another host and a device path are refused whoever typed them.
+    /// On a host where such a name is relative the next check is "must be an absolute path", which
+    /// is the reason this test looks for.
+    #[test]
+    fn a_typed_name_on_this_machines_own_share_is_not_refused_as_a_network_path() {
+        for own in [
+            r"\\localhost\C$\work",
+            r"\\LOCALHOST.\c$\work",
+            r"\\?\UNC\localhost\C$\work",
+            r"\\127.0.0.1\C$\work",
+            "//localhost/C$/work",
+        ] {
+            let error = reach::existing_directory(own);
+            assert!(
+                !matches!(&error, Err(WorkspaceError::NetworkPath { .. })),
+                "{own} was refused as a network path: {error:?}"
+            );
+        }
+        for other in [
+            r"\\server\C$\work",
+            r"\\localhost\share\work",
+            r"\\.\C:\work",
+        ] {
+            assert!(
+                matches!(
+                    reach::existing_directory(other),
+                    Err(WorkspaceError::NetworkPath { .. })
+                ),
+                "{other} was not refused as a network path"
+            );
+        }
+    }
+
+    /// A name a settings file gave is refused whole when it is a network path, this machine's own
+    /// share included, since a checkout supplies it and a person who wants a drive writes the drive
+    /// letter (TRUST-18, PERM-13). The text alone decides, and an ordinary name is left to the
+    /// door.
+    #[test]
+    fn a_network_path_named_by_settings_is_refused_whatever_share_it_names() {
+        for name in [
+            r"\\host\share\x",
+            "//host/share/x",
+            r"\\localhost\C$\work",
+            r"\\?\UNC\localhost\C$\work",
+            r"\\.\pipe\x",
+        ] {
+            assert!(
+                matches!(refuse_network_path_from_settings(name), Err(WorkspaceError::NetworkPath { path })
+                    if path == name),
+                "{name} was not refused"
+            );
+        }
+        for name in [
+            "../shared",
+            "/opt/other",
+            r"C:\work",
+            r"\\?\C:\work",
+            "~/notes",
+            "",
+        ] {
+            assert!(
+                refuse_network_path_from_settings(name).is_ok(),
+                "{name} was refused as a network path"
+            );
+        }
+    }
+
     /// Windows hands back a directory it canonicalised as `\\?\C:\...`, and a planner names one as
     /// `C:\...`, so both have to reach the one key a rule about the directory is held under, and
     /// that key has to read as a root rather than as a name under the project. The same name is a
@@ -7707,6 +8073,38 @@ mod tests {
             "a name that exists is never respelled"
         );
         assert_eq!(workspace.respelled_when_missing("absent file.txt"), None);
+    }
+
+    /// [`Workspace::respelled_directory_when_missing`] on the same terms as the file search, for
+    /// `list_files` and `search`: a directory, not a file, and a file at the other spelling does
+    /// not count.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_missing_directory_is_respelled_to_the_directory_that_differs_in_its_spaces() {
+        let root = crate::testutil::scratch_dir("respelled-directory-when-missing");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Screen Shots\u{202f}2026")).unwrap();
+        std::fs::write(root.join("Here today.txt"), b"x").unwrap();
+        let workspace = Workspace::new(&root).unwrap();
+
+        assert_eq!(
+            workspace
+                .respelled_directory_when_missing("Screen Shots 2026")
+                .as_deref(),
+            Some("Screen Shots\u{202f}2026")
+        );
+        assert_eq!(
+            workspace.respelled_directory_when_missing("Here\u{a0}today.txt"),
+            None,
+            "a file is not a directory, so it is not offered as one"
+        );
+        assert_eq!(
+            workspace.respelled_directory_when_missing("absent directory"),
+            None
+        );
     }
 
     /// A file in the project named the way a person types it on Windows, `C:\work\project\x`, is
@@ -7918,6 +8316,46 @@ mod tests {
         assert!(
             !workspace.rule_denies_reading(&policy, &spelled("main.rs").to_string_lossy()),
             "a link from outside the root to an uncovered file was covered"
+        );
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// A dropped name that spells a network path is not canonicalized to find the file a rule is
+    /// written about, since on Windows that call connects to the host (DROP-7). A Unix host reads
+    /// `//dir/x` as the local `/dir/x`, so the link under it that lands on a covered file shows that
+    /// only the text decides. The control is the single-separator spelling of the same link, which
+    /// is covered.
+    #[cfg(unix)]
+    #[test]
+    fn a_dropped_name_that_spells_a_network_path_is_not_landed_when_a_deny_rule_is_in_force() {
+        let scratch = crate::testutil::scratch_dir("deny-network-name");
+        std::fs::remove_dir_all(&scratch).ok();
+        let project = scratch.join("project");
+        std::fs::create_dir_all(project.join("held/src")).unwrap();
+        std::fs::write(project.join("held/src/lib.rs"), "x").unwrap();
+        let outside = scratch.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(project.join("held/src/lib.rs"), outside.join("held.rs"))
+            .unwrap();
+        let workspace = Workspace::new(&project).unwrap();
+        let mut sink = bravebot_core::RecordingSink::new();
+        let policy = denying_reads(&mut sink, "held/src/lib.rs");
+
+        let single = workspace
+            .root()
+            .parent()
+            .unwrap()
+            .join("outside")
+            .join("held.rs")
+            .to_string_lossy()
+            .to_string();
+        assert!(
+            workspace.rule_denies_reading(&policy, &single),
+            "the control, the link spelled with one separator, was not covered"
+        );
+        assert!(
+            !workspace.rule_denies_reading(&policy, &format!("/{single}")),
+            "a name that spells a network path was canonicalized"
         );
         std::fs::remove_dir_all(&scratch).ok();
     }
@@ -10610,8 +11048,9 @@ mod tests {
             "Shot\u{202f}PM.png",
         ] {
             let error = io_error(named);
-            let hint = workspace.kind_of_space_hint(&error, named);
+            let hint = workspace.kind_of_space_hint(&error, named, "file");
             assert!(hint.contains("another kind of space"), "{named}: {hint}");
+            assert!(hint.contains("the file may be"), "{named}: {hint}");
             assert!(!hint.contains("Shot"), "{named}: {hint}");
             assert!(
                 !error.describe(named).contains("kind of space"),
@@ -10620,7 +11059,7 @@ mod tests {
         }
         for named in ["todo.txt", "with space/todo.txt", "here today.txt"] {
             let error = io_error(named);
-            let hint = workspace.kind_of_space_hint(&error, named);
+            let hint = workspace.kind_of_space_hint(&error, named, "file");
             assert!(hint.is_empty(), "{named}: {hint}");
         }
         let denied = WorkspaceError::Unreadable {
@@ -10629,9 +11068,34 @@ mod tests {
         };
         assert!(
             workspace
-                .kind_of_space_hint(&denied, "Shot PM.png")
+                .kind_of_space_hint(&denied, "Shot PM.png", "file")
                 .is_empty()
         );
+    }
+
+    /// [`Workspace::kind_of_space_hint`] worded for a directory, as `list_files` and `search` give
+    /// it: the same hint, with `directory` in place of `file`.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_missing_typed_directory_with_a_space_says_the_kind_of_space_may_differ() {
+        let scratch = crate::testutil::scratch_dir("kind-of-space-hint-directory");
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).expect("directory");
+        let workspace = Workspace::new(&scratch).expect("workspace");
+        let root = workspace.root().to_path_buf();
+        let missing = io::Error::from(io::ErrorKind::NotFound);
+        let named = "Screen Shots 2026";
+        let error = WorkspaceError::Io {
+            path: named.to_string(),
+            detail: io_detail(&missing, named, &root),
+        };
+        let hint = workspace.kind_of_space_hint(&error, named, "directory");
+        assert!(hint.contains("another kind of space"), "{hint}");
+        assert!(hint.contains("the directory may be"), "{hint}");
     }
 
     /// A `~` reference whose home directory is not text is refused. The directory its lossy
@@ -11131,5 +11595,124 @@ mod tests {
             Remedy::Kept
         );
         let _ = std::fs::remove_dir_all(home.parent().expect("base"));
+    }
+
+    /// TRUST-10: on Windows, asking the file system about a network path connects to the host it
+    /// names, so a file tool refuses one from its text before it asks anything. Every spelling
+    /// of one is refused on every host, including one with a `..` after the share.
+    ///
+    /// The regression it rejects: a name that is refused after `symlink_metadata` or `canonicalize`
+    /// has been called on it. On a host that reads `\\host\share\x` as one file name, such a name
+    /// resolves under the root, so the test fails there unless the text is judged first.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_network_path_is_refused_by_resolve_from_its_text() {
+        let (home, project) = home_and_project("resolve-network-path");
+        let workspace = Workspace::new(&project)
+            .expect("workspace")
+            .with_home(Some(home.clone()));
+        for named in [
+            r"\\host\share\x",
+            "//host/share/x",
+            r"\/host\share",
+            r"\\host\share\..\x",
+            r"\\?\UNC\host\share\x",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share\x",
+        ] {
+            assert!(
+                matches!(
+                    workspace.resolve(named),
+                    Err(WorkspaceError::Escapes {
+                        remedy: Remedy::Nothing,
+                        ..
+                    })
+                ),
+                "'{named}' was not refused as a path that leaves the workspace: {:?}",
+                workspace.resolve(named)
+            );
+        }
+    }
+
+    /// TRUST-10: the verbatim form of a drive, and a name that holds two separators after a name,
+    /// are not network paths, so a directory on this machine is still reached by them.
+    ///
+    /// The regression it rejects: a refusal of every name with a `\\` or a `\\?\` in it, which
+    /// would end the use of a drive path the platform spells that way.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_name_that_is_not_a_network_path_is_still_resolved() {
+        let (_, project) = home_and_project("resolve-not-network-path");
+        let workspace = Workspace::new(&project).expect("workspace");
+        for named in [r"\\?\C:\work\x", r"a\\b", "work//repo", r"x\\y"] {
+            assert!(
+                workspace.resolve(named).is_ok(),
+                "'{named}' was refused: {:?}",
+                workspace.resolve(named)
+            );
+        }
+    }
+
+    /// TRUST-10: where a path lands is not asked of the file system for a network path, so
+    /// `destination` names none, whether or not a prefix of the path exists on this host.
+    ///
+    /// The regression it rejects: `destination` walking up from the name to the deepest entry that
+    /// exists, which is a `symlink_metadata` call on the name itself. On a Unix host `//host/share/x`
+    /// walks up to `/` and lands on `/host/share/x`, so the test fails there unless the text is
+    /// judged first. It reaches `confines`, `paths_reached` and the redirection of a `run` as well.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn where_a_network_path_lands_is_not_asked_of_the_file_system() {
+        for named in [
+            "//host/share/x",
+            r"\\host\share\x",
+            r"\\?\UNC\host\share\x",
+            r"\??\UNC\host\share\x",
+        ] {
+            assert_eq!(destination(Path::new(named)), None, "{named}");
+        }
+        let (_, project) = home_and_project("destination-network-path");
+        let workspace = Workspace::new(&project).expect("workspace");
+        assert!(
+            matches!(
+                workspace.confines(Path::new("//host/share/x")),
+                Err(WorkspaceError::Escapes { .. })
+            ),
+            "a destination on a network path was confined"
+        );
+        assert!(
+            workspace
+                .paths_reached(Path::new("//host/share/x"))
+                .is_empty(),
+            "a network path was given another name by asking the file system"
+        );
+    }
+
+    /// TRUST-10: a network path with a `..` after the share is not climbed, so the file system is
+    /// not asked about the share it names, and `expanded`, `climbed_to` and `paths_reached` leave
+    /// it unresolved.
+    ///
+    /// The regression it rejects: the check living in `resolve` alone. `//host/share/../x` is
+    /// taken out as `/host/x` on a Unix host by any of these callers unless `climbed` judges the
+    /// text first, and on Windows the same walk calls `symlink_metadata` on the share.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_network_path_with_a_parent_is_not_climbed() {
+        let (_, project) = home_and_project("climb-network-path");
+        let workspace = Workspace::new(&project).expect("workspace");
+        for named in [
+            r"\\host\share\..\x",
+            "//host/share/../x",
+            r"\/host\share\..\x",
+        ] {
+            assert_eq!(workspace.expanded(named), named, "expanded '{named}'");
+            assert_eq!(workspace.climbed_to(named), None, "climbed_to '{named}'");
+            assert!(
+                workspace.paths_reached(Path::new(named)).is_empty(),
+                "paths_reached '{named}': {:?}",
+                workspace.paths_reached(Path::new(named))
+            );
+        }
     }
 }

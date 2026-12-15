@@ -274,7 +274,8 @@ there was nothing for a prompt to decide.
 
 That holds where every step of the plan is one of the audited programs (`wc`, `head`, `tail`, `cut`,
 `tr`, `grep`, `basename`, `dirname`, `pwd`, `ls`, `cat`, `sort`, `uniq`, `diff`, `stat`, `du`, `rev`,
-`comm`, `cmp`, `readlink`), called with options that program's entry lists, and the
+`comm`, `cmp`, `readlink`, `od`, `xxd`, and `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`, `sha384sum`
+and `sha512sum`), called with options that program's entry lists, and the
 plan writes nothing and reads only paths the trust map answers for. The output's label is the map's
 answer about what the line read. Where any path is one nobody vouched for, the output is untrusted and
 private and the prompt stands, exactly as for every other run.
@@ -322,12 +323,14 @@ differently: BSD opens it as a file, GNU takes it as an option. A word spelled l
 operand therefore leaves the step unproven, so `grep -r TODO src -n` is asked about, and
 `grep -r -n TODO src` is not.
 
-Five other things leave a step unproven. Naming the program by path rather than by name, since a file
+Six other things leave a step unproven. Naming the program by path rather than by name, since a file
 called `wc` in the directory the line runs in would otherwise answer as the audited one. A name that
 resolves to a file inside the workspace, the checkout holding it, a directory you added or left
 with `/cd`, or a directory a stage was granted to write, or one an earlier process recorded (and, for a delegate working in a checkout,
 the directory the checkout was made from), for the same reason: a `PATH` entry in the project can
-put one there. An environment assignment, which decides what a program loads before its own arguments are read. A
+put one there. An environment assignment, which decides what a program loads before its own arguments are read,
+and for the same reason `GREP_OPTIONS` inherited by `grep` from the environment `bravebot` was
+started in, since grep reads options from it. A
 redirection, which opens a file the argument list does not name; `2>&1` and a stream sent to `/dev/null`
 (spelled exactly so) open no file, so `ls src 2>/dev/null` is still proven. And running anywhere but the
 directory the trust map's rules are written against.
@@ -335,8 +338,10 @@ directory the trust map's rules are written against.
 **`git` is not audited and will not be.** A repository's own config can define an alias that runs a
 command and a pager that runs a command, so `git log` is an interpreter whose program is a file in the
 tree being inspected. `sed` and `awk` are out for the same reason: their program is an argument, and
-`awk` can reach the shell this design excludes. All three stay on the vouching road, where a person
-answers for them.
+`awk` can reach the shell this design excludes. `jq` is an interpreter too, and can print any
+environment variable. `rg` is out because the ignore files in the tree it walks decide what it reads;
+use the `search` tool for that. All of these stay on the vouching road, where a person answers for
+them.
 
 **This is not an allowlist.** A program that is not audited is asked about, never refused. A `deny` or
 `ask` rule you wrote still decides, because proof removes the default prompt and does not overrule a
@@ -359,7 +364,7 @@ A line runs unasked only where all of these hold:
   operation, `curl`, `ssh` or a credential scope), and the platform holds a repository's `.git` back
   from every stage, which today is macOS;
 - no stage is `git`, and the line asks for no scope, toolchain list or `unconfined`, reads no private
-  input, redirects nothing and starts with no `NAME=value`;
+  input, redirects nothing into a file (`2>/dev/null` and `2>&1` are fine) and starts with no `NAME=value`;
 - no stage starts a file under a directory the session may write, and no stage is handed one as an
   argument where it is executable or the stage is an interpreter or wrapper (`sh`, `python3`, `node`, `env`
   and the like), including inside a `sh -c` string or an option's value. An argument is looked up whole,
@@ -378,7 +383,12 @@ A line runs unasked only where all of these hold:
   is checked under every name it matched. A line the audited table proves read-only, such as
   `cat /etc/hosts`, is not asked about under this condition, and its output keeps the label it had.
   A path inside a `sh -c` or `python3 -c` string, or a file `make` opens by itself, is not a word of the
-  arguments, so a line that copies an untrusted file that way is not asked about. A line that fails this
+  arguments, so a line that copies an untrusted file that way is not asked about. The same holds for a
+  word a program decodes into a path by its own rule, such as `@fetched.tar` for `tar -cf`,
+  `file:///root/fetched.xml` for `xmllint` and `@fetched.rsp` for `cc`: the word is looked up as written, so
+  the path it decodes to does not make this condition fail, and the line can write the file's content into
+  `AGENTS.md`. Another word naming an untrusted path, another condition above or a rule that says ask still
+  makes the line a question. A line that fails this
   condition is asked about as the file tools are, and a refusal leaves the file and the map as they were.
 
 Its output is untrusted and private, as for any line nobody vouched for. Such a line runs with the network
@@ -415,8 +425,10 @@ nothing of the line had started, it says the line was not run. Otherwise it says
 program that was not started, and that the part before it may have run. For a program that could not be
 confined, it also says that running the same line again is refused the same way until one of the routes it
 names is taken: `unconfined: true`, and the sandbox mode `off`, each named only where the session would accept
-it. A line left running in the background is told the same. A program inside a `$(...)` that is refused
-this way is told in the older words, that the command substitution produced no value and the line may have
+it. A line left running in the background is told the same. A program inside a `$(...)` that is refused for
+want of confinement is told this same way too: not started, the routes named, and the request earned. Only a
+program inside a `$(...)` that could not be started at all, because it is missing or the system refused to
+start it, is told in the older words: that the command substitution produced no value and the line may have
 run in part, with no routes named, and the refusal earns no request for no sandbox.
 
 A line stopped at its deadline or by you, a line that already ran with no sandbox, a line started
@@ -523,6 +535,20 @@ remembered. Vouching is keyed on a program and its arguments, and a destination 
 remembered command cannot pick one up unseen. Both redirections are among the prompts that
 [offer no `a`](#a-is-withheld-where-an-entry-would-cover-a-line-you-did-not-read).
 
+## Python does not import from the directory it runs in
+
+When the program a line starts is a Python interpreter (`python`, `python3`, `python3.12` and the
+file a link such as a virtual environment's `python` leads to), the plan starts its arguments with
+`-P`. Python then leaves the script's directory, or the working directory for `-c` and `-m`, off its
+module search path, so a file there named like a module the program imports does not run in place of
+the module. The prompt, the trail and the text the agent is told show the arguments with `-P`, and an
+answer you kept for the same line without it does not cover it, so you are asked once more.
+
+A line that already starts with `-P` or `-I` is left as written, and so is a Python older than 3.11,
+which does not take the option. A script that imports a module from its own directory needs
+`env PYTHONPATH=. python3 script.py`, or the module packaged. A Python started by another program,
+such as `sh -c 'python3 ...'` or `uv run`, is not changed.
+
 ## Something that wants a terminal is refused before it starts
 
 `git rebase -i`, `git add -i`, an editor, a pager without `--no-pager`: refused when the line is
@@ -585,8 +611,9 @@ is asked and nothing is released for output that holds no bytes, and the result 
 printed nothing.
 
 **Every result says how the run ended**, in front of what the program printed: that every step
-exited zero, which step did not and with what code, or that the line outstayed
-[its deadline](#a-line-has-a-deadline) and was stopped. This holds for lines joined with `;` or `||`
+exited zero, which step did not and with what code, or that the line reached
+[its deadline](#a-line-has-a-deadline) and either went on in the background or was stopped. This
+holds for lines joined with `;` or `||`
 too: a later step that succeeds does not hide an earlier failure. A step that `SIGPIPE` ended because
 a later step of the same pipeline closed its input and exited zero, as `producer | head` does, is
 not a failure: the result says the run exited 0 and that the step stopped because the next step
@@ -739,10 +766,19 @@ cache again, and the agent is told so, so it starts such a command in the backgr
 shorter waits. The agent is told whichever figures are in force, so a ceiling you
 raise is one it knows it may ask for.
 
-When the deadline runs out the steps are stopped, and **what they printed before that comes back exactly
-as it would from a line that ended on its own**, under the same label. Reaching the deadline ends a run
-rather than failing it, so a program that never exits, like a server told to serve a page, still gives
-you everything it printed. The result says it was stopped, which is how you tell the two apart. A line stopped at the longest deadline a call may name is told so: a longer deadline cannot be asked for, and the agent is told to start the line again with `background: true`. A build or test that may outlast the ceiling is started in the background from the first.
+When the deadline runs out, what happens depends on the shape of the line. A line a job can hold, which
+is one pipeline with no redirection, is **handed to the background** rather than stopped: the same
+programs go on running, the call returns at once, and the agent reads what they printed with
+[`job_output`](tools.md#job_output). A line no job can hold, because it is joined with `&&` or `||` or
+sends a stream where a job would not read it, is **stopped**, and what it printed before that comes back
+exactly as it would from a line that ended on its own, under the same label. Reaching the deadline ends a
+run rather than failing it either way, so a program that never exits, like a server told to serve a page,
+still gives you everything it printed. The result says which of the two happened.
+
+If a line is stopped at the longest deadline a call may name, the result says that a longer deadline
+is unavailable. If the work can run as one pipeline without redirections or supplied input, the agent
+can use `background: true` for that pipeline. A build or test that may outlast the ceiling can start
+in the background from the first if it meets those conditions.
 
 On Linux and macOS each step leads a process group of its own. A stop asks the group to end first, so
 the programs the step started are asked with it, and gives it two seconds to finish what it holds, such
@@ -821,8 +857,19 @@ asked for its output with `read: true` can be moved: the result for the call is 
 **The deadline goes with the wait.** A moved line is not killed when its `deadline_seconds` would
 have run out, because a deadline is how long the turn will wait and the turn is no longer waiting.
 
-**The turn still owns it.** Ending the turn kills it, as it kills every job. Stopping the turn with
-Ctrl-C at the moment of the press stops the command: a stop always wins over a move.
+**The turn still owns it in one-shot mode and an incognito session.** Ending the turn
+kills it, as it kills every job. In the terminal interface the session owns it instead, so it
+outlives the turn exactly as one started with `background: true` does. Stopping the turn with Ctrl-C
+at the moment of the press stops the command: a stop always wins over a move.
 
-The audit trail records the move as a `handoff` entry naming the job and when it happened, so a
-command that went on without a deadline is shown to be your choice and not the agent's.
+**The deadline moves a line without anybody pressing the key.** A line the key is offered for is
+handed to the background when its `deadline_seconds` runs out, rather than stopped by it, so a build
+nobody pressed the key for still finishes and can be read with [`job_output`](tools.md#job_output).
+The key is the terminal client's; the deadline hands a line on wherever the line is one a job can
+hold. A line fed with `stdin_ref` and a delegate's line are stopped at their deadline, because neither
+is offered the handoff.
+
+The audit trail records the move as a `handoff` entry naming the job and when it happened. A person's
+move says the user moved the line, and the deadline's says it was handed to the background at the
+deadline, so a command that went on without a deadline is told apart from an agent that decided not to
+wait for one.
