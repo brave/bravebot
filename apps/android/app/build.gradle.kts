@@ -12,8 +12,8 @@ plugins {
 android {
     namespace = "com.brave.bravebot"
     compileSdk = 35
-    // The NDK that strips the native libraries the app packages, as it did before they were built in
-    // another module.
+    // The NDK that strips the native libraries :session builds. The module that packages them is the
+    // one that strips them, so this matches :session's.
     ndkVersion = "27.1.12297006"
 
     defaultConfig {
