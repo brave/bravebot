@@ -590,6 +590,25 @@ impl BackendError {
         }
     }
 
+    /// Whether the service answered 413, the status it uses to say the body is larger than it will
+    /// take (COMPACT-20).
+    ///
+    /// Decided from the status alone, never from what the reply wrote, and apart from
+    /// [`BackendError::refused_the_body`] on purpose: a 413 is answered with fewer pictures and
+    /// PDFs, and where the request carries none there is nothing a summary of the conversation is
+    /// known to cure, so it is not a reason to compact (COMPACT-14).
+    pub fn refused_as_too_large(&self) -> bool {
+        use bravebot_net::EgressError;
+        match self {
+            Self::Aichat(ChatError::Egress(EgressError::Status { status, .. }))
+            | Self::Bedrock(BedrockError::Egress(EgressError::Status { status, .. })) => {
+                *status == 413
+            }
+            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.refused_as_too_large(),
+            _ => false,
+        }
+    }
+
     /// Whether the model finished its reply and said nothing in it: no text and no calls.
     ///
     /// Apart from every other unreadable reply because the conversation, not the connection, is
@@ -8317,6 +8336,40 @@ mod tests {
             assert!(
                 !BackendError::from(BedrockError::Egress(status(other))).refused_the_body(),
                 "{other} from Bedrock was read as a refused body"
+            );
+        }
+    }
+
+    /// COMPACT-20: a 413 is the one status the media drop answers beside the refusal of the body,
+    /// from the chat backend and from Bedrock, and a 413 is still not a refusal of the body.
+    #[test]
+    fn only_a_413_is_a_refusal_as_too_large() {
+        let status = |status: u16| bravebot_net::EgressError::Status {
+            url: "https://service.example/v1".to_string(),
+            status,
+            retry_after: None,
+            body: None,
+        };
+        assert!(BackendError::from(ChatError::Egress(status(413))).refused_as_too_large());
+        assert!(BackendError::from(BedrockError::Egress(status(413))).refused_as_too_large());
+        assert!(
+            BackendError::from(ChatError::Egress(status(413)))
+                .counted(2, None, None)
+                .refused_as_too_large(),
+            "413 after attempts were counted"
+        );
+        assert!(
+            !BackendError::from(ChatError::Egress(status(413))).refused_the_body(),
+            "413 was widened into a refusal of the body, which compacts"
+        );
+        for other in [200, 400, 401, 403, 404, 422, 429, 500, 502, 503] {
+            assert!(
+                !BackendError::from(ChatError::Egress(status(other))).refused_as_too_large(),
+                "{other} from the chat backend was read as too large"
+            );
+            assert!(
+                !BackendError::from(BedrockError::Egress(status(other))).refused_as_too_large(),
+                "{other} from Bedrock was read as too large"
             );
         }
     }
