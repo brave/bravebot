@@ -475,6 +475,7 @@ dependencies = [
 name = "bravebot-session-bindings"
 version = "0.26.0"
 dependencies = [
+ "bravebot-i18n",
  "bravebot-listener",
  "bravebot-session-client",
  "bravebot-session-presenter",
