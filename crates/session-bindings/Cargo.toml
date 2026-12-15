@@ -14,6 +14,12 @@ crate-type = ["lib", "cdylib", "staticlib"]
 [lints]
 workspace = true
 
+[features]
+# The replay transport of the client, which plays a recorded session with no host. The Android
+# app's debug build turns it on; a release build cannot, because the client refuses to compile with
+# it outside a debug build.
+replay = ["bravebot-session-client/replay"]
+
 [dependencies]
 bravebot-session-client = { path = "../session-client" }
 # What each screen shows, worked out from the view and the app's own state.

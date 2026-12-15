@@ -116,10 +116,20 @@ The bindings export the presenter's screens as the platform sees them, each valu
 `verified-by: bravebot_session_bindings::tests::a_presenter_left_mid_call_or_mid_telling_tells_nothing_more`
 `verified-by: bravebot_session_bindings::tests::the_drawer_follows_the_session_on_screen_from_the_start`
 
+<a id="BIND-8"></a>
+### BIND-8: only a debug build carries the recorded session
+
+The library the Android app calls is built with the `replay` feature in a debug build and without it in a release build. With it the library exports the recorded session the replay transport plays, and the debug app's Kotlin, written from a host build with the same feature, can call it, so a developer or an agent can see the app run with no host. The release app's Kotlin is written from a host build without the feature, as the release library is built, and names nothing that library lacks. Without the feature the library holds no recording and no transport that plays one, and the client refuses to compile the feature outside a debug build at all, so a release build cannot be made to carry them. The Android build's check reads the debug and the release APK and fails where the release one holds the recording.
+
+**Why.** A release build that could play a session no host sent would show a person words and an approval card nothing real asked for.
+
+`verified-by: bravebot_session_bindings::tests::the_replay_build_carries_the_recorded_session`
+`verified-by: by-construction (crates/session-client/src/lib.rs stops the build with compile_error! when the replay feature is asked for without debug assertions, and contrib/check-android-apk.py, which make check-android runs, reads the release APK for the recording)`
+
 ## Known costs
 
 - **A trust answer given up is not held.** The client keeps no record of a trust reply in flight, so a second tap on the trust card sends a second reply. The host takes the first answer to a question and refuses a later one, so the second is refused and said, and decides nothing.
-- **The Kotlin is generated, not compiled.** `make check-mobile` rejects the patterns known not to compile, and compiling it waits for the Android app's Gradle build, so another pattern UniFFI writes that Kotlin refuses is found then.
+- **The Kotlin is compiled only by the Android build.** `make check-mobile` rejects the patterns known not to compile, and compiling it is the Android app's Gradle build, which `make check-android` runs, so another pattern UniFFI writes that Kotlin refuses is found then.
 - **A release build aborts on a panic.** The workspace's release profile sets `panic = "abort"`, so in a library built with it, a throw in one of the platform's interfaces that returns no error, which UniFFI makes a panic, ends the app where a test build catches it. The app's own build of the library decides its profile, with the Android app's Gradle build.
 - **A drawer keeps each session it opens watched.** The list shows a held session as its live view says, so every session the drawer opens or is given stays subscribed, with its handle, until the drawer is dropped. A drawer kept for a long time with many sessions opened holds that many.
 - **Each timer starts a thread.** The core keeps no timer of its own, so the bindings keep one thread per timer, the link's and each pairing's, which waits for the next wait to fall due and stops when the timer is dropped.

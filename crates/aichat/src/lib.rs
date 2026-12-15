@@ -28,6 +28,7 @@ pub mod models;
 pub mod ollama;
 pub mod ollama_chat;
 pub mod protocol;
+pub mod request_rate;
 pub mod responses;
 pub mod roster;
 
@@ -46,7 +47,9 @@ use bravebot_core::value::Labelled;
 use bravebot_net::{Egress, EgressError, Request};
 use call::{CallState, Concession, Driven, Pace, Plan, drive};
 use protocol::{ChatChunk, ChatRequest, ChatResponse, STREAM_DONE, SseDecoder, StreamAccumulator};
+use request_rate::RateKey;
 use std::fmt;
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 /// Header that tells Brave's endpoint which product is calling.
@@ -683,6 +686,12 @@ impl<'a> AichatClient<'a> {
     /// stop. A caller that offers no way to say so is never stopped.
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.call = self.call.with_cancel(cancel);
+        self
+    }
+
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
         self
     }
 

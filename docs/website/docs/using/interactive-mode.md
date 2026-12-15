@@ -596,9 +596,14 @@ While the turn waits on a command, the hint line beneath the box says `ctrl-b to
 and the turn stops waiting: the command goes on running as a job, the model is told you moved it and
 the job's name, and the turn carries on. The model reads what it printed with `job_output` when it
 needs to. The command is not restarted and keeps everything it printed. It has no deadline once
-moved, and it still ends when the turn does. See
+moved, and it ends with the session rather than with the turn. See
 [background jobs](../reference/run-tool.md#moving-a-running-command-to-the-background) for which
 lines can be moved.
+
+**A line that reaches its deadline is moved the same way.** A line the key is offered for is handed
+to the background when its deadline runs out, rather than stopped by it, so a long build nobody
+pressed the key for still finishes. The hint names the key before that, and the model is told the
+deadline handed the line on rather than that you moved it.
 
 The hint is there only while a press would move something. A command joined to another with `&&`
 or `||`, one with a redirection such as `2>&1`, and one a delegate is running cannot be moved, and
