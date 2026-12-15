@@ -106,28 +106,17 @@ pub(crate) fn how_to_configure_a_model(
 }
 
 /// The accounts whose models a start that asks which to use would list, each a stored sign-in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Accounts {
-    chatgpt: bool,
-    xai: bool,
-}
+pub(crate) use bravebot_agent::backend::StoredAccounts as Accounts;
 
 /// The accounts a start asks about, where `serving` is a start that asks which of the accounts' models
-/// to use (BACKEND-39): nothing serves the model in force, no model was named on the command line, and
-/// a stored sign-in, ChatGPT's or xAI's or both, is the way out. A person who can be asked, and an
+/// to use (BACKEND-39), decided by [`bravebot_agent::backend::accounts_to_ask`], which the desktop
+/// window shares. `named` is the model named on the command line. A person who can be asked, and an
 /// account that lists a model, are the further conditions [`ask_which_of_the_accounts_models`] puts.
 pub(crate) fn asks_which_of_the_accounts_models(
     serving: &bravebot_agent::backend::Serving,
     named: Option<&str>,
 ) -> Option<Accounts> {
-    let bravebot_agent::backend::Serving::NothingConfigured { chatgpt, xai, .. } = serving else {
-        return None;
-    };
-    let accounts = Accounts {
-        chatgpt: *chatgpt == AccountFile::Stored,
-        xai: *xai == AccountFile::Stored,
-    };
-    (named.is_none() && (accounts.chatgpt || accounts.xai)).then_some(accounts)
+    bravebot_agent::backend::accounts_to_ask(serving, named)
 }
 
 /// What a start that asks which of the account's models to use came to.
@@ -164,41 +153,42 @@ pub(crate) fn ask_which_of_the_accounts_models(config: &Config, accounts: Accoun
     if !import::a_person_can_be_asked() {
         return Asked::Nobody;
     }
-    let mut models = Vec::new();
-    let mut offered = Accounts {
-        chatgpt: false,
-        xai: false,
+    let start = bravebot_agent::backend::ToStartOn {
+        chatgpt: accounts
+            .chatgpt
+            .then(|| bravebot_tui::app::account_models_to_start_on(config)),
+        xai: accounts
+            .xai
+            .then(|| bravebot_tui::app::xai_models_to_start_on(config)),
     };
+    let heading = start.heading();
+    let mut models = Vec::new();
     // What each account that gave no row said, in the order the accounts are asked.
     let mut said = Vec::new();
-    if accounts.chatgpt {
-        match bravebot_tui::app::account_models_to_start_on(config) {
-            Ok(rows) => {
-                offered.chatgpt = true;
-                models.extend(rows);
-            }
-            Err(listing) => said.push(why_no_model_was_offered(&listing)),
-        }
+    match start.chatgpt {
+        Some(Ok(rows)) => models.extend(rows),
+        Some(Err(listing)) => said.push(why_no_model_was_offered(&listing)),
+        None => {}
     }
-    if accounts.xai {
-        match bravebot_tui::app::xai_models_to_start_on(config) {
-            Ok(rows) => {
-                offered.xai = true;
-                models.extend(rows);
-            }
-            Err(listing) => said.push(why_no_xai_model_was_offered(&listing)),
-        }
+    match start.xai {
+        Some(Ok(rows)) => models.extend(rows),
+        Some(Err(listing)) => said.push(why_no_xai_model_was_offered(&listing)),
+        None => {}
     }
-    if models.is_empty() {
+    let Some(heading) = heading else {
         return Asked::NothingOffered(said.join("\n"));
-    }
-    ask_among(config, &models, heading_of(offered), &said)
+    };
+    ask_among(config, &models, heading, &said)
 }
 
 /// Whether `serving` is a start that asks which of a configured service's models to use
 /// (BACKEND-39): nothing serves the model in force, no model was named on the command line, a
 /// Bedrock or gateway block is configured, and no account is stored, since the question over the
 /// accounts' models is asked where one is.
+///
+/// A Bedrock account that holds no tier model asks too: a named AWS account beside it may list
+/// models, and the question offers those. Where none is listed the question offers nothing and the
+/// start goes on to the refusal that names the missing tier model.
 pub(crate) fn asks_which_of_the_configured_models(
     serving: &bravebot_agent::backend::Serving,
     named: Option<&str>,
@@ -206,12 +196,13 @@ pub(crate) fn asks_which_of_the_configured_models(
     named.is_none()
         && matches!(
             serving,
-            bravebot_agent::backend::Serving::NothingConfigured {
-                a_service_is_configured: true,
-                chatgpt: AccountFile::NotStored,
-                xai: AccountFile::NotStored,
-                ..
-            }
+            bravebot_agent::backend::Serving::BedrockWithoutAModel
+                | bravebot_agent::backend::Serving::NothingConfigured {
+                    a_service_is_configured: true,
+                    chatgpt: AccountFile::NotStored,
+                    xai: AccountFile::NotStored,
+                    ..
+                }
         )
 }
 
@@ -248,7 +239,15 @@ fn ask_among(
     let Some(chosen) = which_of(&mut asking, models, heading.as_ref()) else {
         return Asked::Declined;
     };
-    bravebot_session::store::record_model(config, &chosen.key);
+    // The scope that decides this start, so a project's record that nothing serves is replaced by
+    // the choice and the read-back below sees it, instead of the choice landing under a record that
+    // masks it.
+    bravebot_session::store::record_model_where_it_decides(
+        config,
+        std::env::current_dir().ok().as_deref(),
+        &bravebot_config::Settings::load(),
+        &chosen.key,
+    );
     let name = printable(&chosen.display_name);
     let read_back = model_for_this_run(None, config) == chosen.key;
     asking.say(&match read_back {
@@ -258,15 +257,6 @@ fn ask_among(
     match read_back {
         true => Asked::InForce,
         false => Asked::Declined,
-    }
-}
-
-/// What is said above the rows, which names the accounts that offered them.
-fn heading_of(offered: Accounts) -> &'static str {
-    match (offered.chatgpt, offered.xai) {
-        (true, true) => t!(accounts_start_heading),
-        (true, false) => t!(chatgpt_start_heading),
-        (false, _) => t!(xai_start_heading),
     }
 }
 
@@ -353,6 +343,9 @@ pub(crate) fn nothing_serves(config: &Config, model: &str) -> Option<String> {
             &import::looked(a_service_is_configured),
             None,
         )),
+        bravebot_agent::backend::Serving::BedrockWithoutAModel => {
+            Some(crate::auth::no_bedrock_model())
+        }
         bravebot_agent::backend::Serving::Refused { file, why } => {
             Some(managed_refusal(model, file.as_deref(), why))
         }
@@ -397,17 +390,11 @@ pub(crate) fn put_processor_model_in_force(
             bravebot_agent::backend::Serving::Refused { file, why } => {
                 return Err(managed_refusal(&model, file.as_deref(), why));
             }
-            bravebot_agent::backend::Serving::NothingConfigured { .. } => {
-                return Err(bravebot_agent::report::processor_model_refusal(
-                    &bravebot_agent::compact::SideModelRefusal::NotServed(model),
-                ));
+            other => {
+                if let Some(refusal) = bravebot_agent::compact::side_model_refusal(other, &model) {
+                    return Err(bravebot_agent::report::processor_model_refusal(&refusal));
+                }
             }
-            bravebot_agent::backend::Serving::Unconfigured { id } => {
-                return Err(bravebot_agent::report::processor_model_refusal(
-                    &bravebot_agent::compact::SideModelRefusal::Unconfigured { model, id },
-                ));
-            }
-            bravebot_agent::backend::Serving::Configured => {}
         }
     }
     config.processor_model = named;
@@ -475,13 +462,16 @@ pub(crate) fn model_asked_for(named: Option<String>, stored: Option<String>) -> 
 pub(crate) fn model_for_this_run(named: Option<&str>, config: &Config) -> String {
     model_asked_for(
         named.map(|name| config.model_named(name)),
-        bravebot_agent::backend::pick(
+        bravebot_session::store::model_picks(
             config,
-            bravebot_session::store::model(
-                bravebot_session::store::load_model(),
-                &bravebot_config::Settings::load(),
-            ),
+            std::env::current_dir()
+                .ok()
+                .as_deref()
+                .and_then(bravebot_session::store::load_project_model),
+            bravebot_session::store::load_model(),
+            &bravebot_config::Settings::load(),
         )
+        .into_deciding()
         .into_model(),
     )
     .unwrap_or_else(|| config.default_model.clone())
@@ -493,12 +483,10 @@ pub(crate) fn model_for_this_run(named: Option<&str>, config: &Config) -> String
 /// About the model in force whatever named it: the flag, a remembered choice and the settings key
 /// all pin a model somebody expects to be answered by.
 ///
-/// Nothing where the name asks for whichever model the server picks rather than for a particular
-/// one, because resolving to a model is what that name is for. Nothing where the backend does not
-/// report the name it was asked for either, where a reply that says something else is the
-/// indirection working rather than a different model answering.
+/// Nothing where the backend does not report the name it was asked for, where a reply that says
+/// something else is the indirection working rather than a different model answering.
 pub(crate) fn model_not_served(asked: &str, comparable: bool, served: &str) -> Option<String> {
-    if !comparable || asked == bravebot_config::DEFAULT_MODEL || asked == served {
+    if !comparable || asked == served {
         return None;
     }
     Some(t!(
@@ -545,11 +533,15 @@ mod tests {
 
     /// A row of the account as the picker shows it, with the fields the question reads.
     fn an_account_row(key: &str, name: &str) -> Model {
-        let mut row = Model::automatic();
-        row.key = key.to_string();
-        row.display_name = name.to_string();
-        row.provider = Some("ChatGPT".to_string());
-        row
+        Model {
+            key: key.to_string(),
+            display_name: name.to_string(),
+            premium: false,
+            provider: Some("ChatGPT".to_string()),
+            conversation_tokens: None,
+            reads_effort: true,
+            advertised: Default::default(),
+        }
     }
 
     /// What the question put and which row an answer typed picked.
@@ -560,6 +552,20 @@ mod tests {
             which_of(&mut asking, rows, t!(chatgpt_start_heading)).map(|row| row.key.clone())
         };
         (picked, String::from_utf8(shown).expect("text"))
+    }
+
+    /// The default is a model like any other: answered by a different one, it is reported.
+    #[test]
+    fn the_default_answered_by_a_different_model_is_reported() {
+        assert!(model_not_served(bravebot_config::DEFAULT_MODEL, true, "other").is_some());
+        assert_eq!(
+            model_not_served(
+                bravebot_config::DEFAULT_MODEL,
+                true,
+                bravebot_config::DEFAULT_MODEL
+            ),
+            None
+        );
     }
 
     /// BACKEND-39: the rows are numbered from one in the order they are given, each with the name a
@@ -888,9 +894,22 @@ mod tests {
         all.sort();
         assert!(all.windows(2).all(|pair| pair[0] != pair[1]), "{all:?}");
 
-        let heading = |chatgpt, xai| heading_of(Accounts { chatgpt, xai });
-        assert_eq!(heading(true, false), t!(chatgpt_start_heading));
-        assert_eq!(heading(false, true), t!(xai_start_heading));
-        assert_eq!(heading(true, true), t!(accounts_start_heading));
+        let heading = |chatgpt: bool, xai: bool| {
+            bravebot_agent::backend::ToStartOn {
+                chatgpt: Some(match chatgpt {
+                    true => Ok(Vec::new()),
+                    false => Err(bravebot_agent::chatgpt::AccountModels::Unreadable),
+                }),
+                xai: Some(match xai {
+                    true => Ok(Vec::new()),
+                    false => Err(AccountModels::Unlisted),
+                }),
+            }
+            .heading()
+        };
+        assert_eq!(heading(true, false), Some(t!(chatgpt_start_heading)));
+        assert_eq!(heading(false, true), Some(t!(xai_start_heading)));
+        assert_eq!(heading(true, true), Some(t!(accounts_start_heading)));
+        assert_eq!(heading(false, false), None);
     }
 }

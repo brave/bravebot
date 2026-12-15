@@ -1055,7 +1055,7 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
     .chain(panel.map(|rect| (crate::select::Pane::Panel, rect)))
     .filter(|(_, rect)| !rect.is_empty())
     .collect();
-    draw_status(frame, areas[1], session);
+    laid.targets.extend(draw_status(frame, areas[1], session));
     laid.targets.extend(draw_input(frame, areas[2], session));
     draw_previews(frame, areas[3], &thumbs);
     frame.render_widget(Paragraph::new(beneath), areas[4]);
@@ -1168,7 +1168,13 @@ fn highlight_selection(frame: &mut Frame, session: &Session, laid: &Laid) {
     {
         return;
     }
-    crate::select::highlight(frame.buffer_mut(), &selection, &laid.chrome);
+    crate::select::highlight(
+        frame.buffer_mut(),
+        &selection,
+        &laid.chrome,
+        &laid.continued,
+        |row| laid.paragraph_bounds(row),
+    );
 }
 
 /// Draw the thumbnails side by side, leftmost first, each only where it fits whole.

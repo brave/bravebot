@@ -5,6 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildSync } from 'esbuild'
 import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
 
 const require = createRequire(import.meta.url)
 function load(path) {
@@ -100,4 +101,27 @@ test('a connector declared to ask about every call says so, and says this window
   assert.match(asking, /Each is asked about, and no answer to one is remembered\./)
   assert.match(asking, /This window cannot ask/)
   for (const connector of [base, { ...base, asks_every_call: false }]) assert.ok(!draw(connector).includes('asked about'), JSON.stringify(connector))
+})
+
+test('a connector that lists event senders names each in a row of its own with its spaces kept, and one that lists none says nothing of events', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const source = buildSync({ entryPoints: ['src/renderer/components/Connectors.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react', 'react-dom', 'react/jsx-runtime'] }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  const draw = (connector) => renderToStaticMarkup(React.createElement(module.exports.Declared, { connector }))
+  const base = { alias: 'chat', transport: 'stdio', command: ['chat-server'], requested: true, connected: true, problem: null }
+  const listed = draw({ ...base, event_senders: ['alice', 'bob'] })
+  assert.match(listed, /May leave events from/)
+  assert.match(listed, /<div><code class="connector-sender">alice<\/code><\/div><div><code class="connector-sender">bob<\/code><\/div>/)
+  // Two names that differ only in a space are two rows, each holding its own bytes.
+  const spaced = draw({ ...base, event_senders: ['a b', 'a  b', ' a b'] })
+  assert.match(spaced, /<div><code class="connector-sender">a b<\/code><\/div><div><code class="connector-sender">a  b<\/code><\/div><div><code class="connector-sender"> a b<\/code><\/div>/)
+  // HTML collapses runs of spaces unless the style keeps them, and a sunken box shows each end.
+  const css = readFileSync('src/renderer/styles/settings.css', 'utf8')
+  const rule = css.match(/\.connector-declaration \.connector-sender \{([^}]*)\}/)
+  assert.ok(rule, 'the sender style is missing')
+  assert.match(rule[1], /white-space:\s*pre-wrap/)
+  assert.match(rule[1], /background:\s*var\(--surface-sunken\)/)
+  for (const connector of [base, { ...base, event_senders: [] }]) assert.ok(!draw(connector).includes('leave events'), JSON.stringify(connector))
 })

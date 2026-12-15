@@ -179,6 +179,158 @@ fn a_refused_closed_network_says_a_line_with_no_sandbox_has_the_network_open() {
     assert!(!unoffered.contains("network open"), "{unoffered}");
 }
 
+/// SANDBOX-29: a program that could not be confined inside a `$(...)` a line read is worded
+/// and counted the same as one that is the whole of the line, since either way the sandbox
+/// refused it. The regression it rejects is a refusal inside a `$(...)` told as a line that
+/// may have run in part and names no route.
+#[test]
+fn a_notconfined_inside_a_substitution_is_worded_the_same_as_one_outside_it() {
+    use crate::exec::{ExecError, StartedBefore, SubstitutionFailure};
+    let not_confined = |before| ExecError::NotConfined {
+        program: "python3".into(),
+        detail: "the network is closed for this session (run.network)".into(),
+        before,
+        network_closed: false,
+        entry: None,
+    };
+    let wrapped = |before| ExecError::Substitution {
+        source: "python3 -c pass".into(),
+        failure: SubstitutionFailure::Inside(Box::new(not_confined(before))),
+    };
+
+    let direct = failed_line_text(
+        "cat $(python3 -c pass)",
+        &not_confined(StartedBefore::Nothing),
+        true,
+    );
+    let inside = failed_line_text(
+        "cat $(python3 -c pass)",
+        &wrapped(StartedBefore::Nothing),
+        true,
+    );
+    // The error's own text differs, since the wrapped one correctly says it happened inside
+    // the substitution; everything `failed_line_text` adds around it is the same.
+    assert!(inside.contains("did not produce a value"), "{inside}");
+    assert!(!inside.contains("may have run in part"), "{inside}");
+    assert!(inside.contains("was not run"), "{inside}");
+    assert!(direct.contains("was not run"), "{direct}");
+    assert!(inside.contains("Nothing of the line started"), "{inside}");
+    assert!(inside.contains("'unconfined': true"), "{inside}");
+    assert!(
+        inside.contains(
+            "Running the same line again is refused the same way until the person makes \
+             one of the changes that follow."
+        ),
+        "{inside}"
+    );
+    assert!(
+        direct.contains(
+            "Running the same line again is refused the same way until the person makes \
+             one of the changes that follow."
+        ),
+        "{direct}"
+    );
+
+    // The outer line's own StartedBefore is what is said, not the substitution's: a part of
+    // the outer line before it had started even though the substitution's own pipeline
+    // started nothing of its own.
+    let joined = failed_line_text(
+        "make && cat $(python3 -c pass)",
+        &wrapped(StartedBefore::EarlierPart),
+        true,
+    );
+    assert!(
+        joined.contains("stopped at a program that was not started"),
+        "{joined}"
+    );
+    assert!(
+        joined.contains("No stage of its pipeline started"),
+        "{joined}"
+    );
+    assert!(!joined.contains("Nothing of the line started"), "{joined}");
+}
+
+/// SANDBOX-29: a `NotConfined` found inside a `$(...)` earns the one request for no sandbox
+/// the same way one that is the whole of the line does. The regression it rejects is a
+/// refusal inside a `$(...)` that leaves the request count at zero.
+#[test]
+fn not_confined_within_sees_through_a_substitution_to_the_notconfined_it_wraps() {
+    use crate::exec::{ExecError, StartedBefore, SubstitutionFailure};
+    let not_confined = ExecError::NotConfined {
+        program: "python3".into(),
+        detail: "could not be confined".into(),
+        before: StartedBefore::EarlierPart,
+        network_closed: true,
+        entry: None,
+    };
+    let wrapped = ExecError::Substitution {
+        source: "python3 -c pass".into(),
+        failure: SubstitutionFailure::Inside(Box::new(not_confined)),
+    };
+    let found = not_confined_within(&wrapped);
+    assert!(found.is_some(), "{wrapped:?}");
+    let (before, network_closed) = found.unwrap();
+    assert_eq!(*before, StartedBefore::EarlierPart);
+    assert!(network_closed);
+
+    assert!(not_confined_within(&ExecError::Cancelled).is_none());
+    let unrelated_inside = ExecError::Substitution {
+        source: "id".into(),
+        failure: SubstitutionFailure::Inside(Box::new(ExecError::Cancelled)),
+    };
+    assert!(not_confined_within(&unrelated_inside).is_none());
+}
+
+/// SANDBOX-29, #4018: a `NotConfined` found inside a `$(...)` is noted as a confined failure
+/// through `noted_failure_text`, the same as one that is the whole of the line, and so earns
+/// the one request for no sandbox. The regression it rejects is a refusal inside a `$(...)`
+/// that is not noted as a confined failure and leaves the request count at zero.
+#[test]
+fn noted_failure_text_notes_a_confined_failure_for_a_notconfined_inside_a_substitution() {
+    use crate::exec::{ExecError, StartedBefore, SubstitutionFailure};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = super::arguments::Scratch::new("noted-failure-text-substitution");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "run a command");
+    let mut sink = RecordingSink::new();
+    let policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::ShellExec]),
+        &mut sink,
+    )
+    .unwrap();
+
+    let wrapped = ExecError::Substitution {
+        source: "python3 -c pass".into(),
+        failure: SubstitutionFailure::Inside(Box::new(ExecError::NotConfined {
+            program: "python3".into(),
+            detail: "could not be confined".into(),
+            before: StartedBefore::Nothing,
+            network_closed: false,
+            entry: None,
+        })),
+    };
+
+    let text = super::arguments::with_tools(&workspace, |tools| {
+        assert!(
+            !tools.confined_failures.has_one(),
+            "a failure was noted before the call"
+        );
+        let text = noted_failure_text(&policy, tools, "cat $(python3 -c pass)", &wrapped);
+        assert!(
+            tools.confined_failures.has_one(),
+            "a NotConfined inside a Substitution was not noted as a confined failure"
+        );
+        text
+    });
+    assert!(text.contains("was not run"), "{text}");
+    assert!(text.contains("could not be confined"), "{text}");
+}
+
 /// CMDLINE-17, PATH-001: a file a substitution could not open is told under the directory as
 /// typed, one level or two down, and an error that is not an open failure comes back as it
 /// was. The regression it rejects is respelling only the top-level error, which leaves the

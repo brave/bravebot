@@ -53,7 +53,7 @@ A line beginning with `/` is acted on by the interface itself, in place of being
 | `/jobs` | `[stop <name> [<delegate>]]` | List this turn's background jobs, and stop one by its name |
 | `/outputs` | | Open what the commands this session ran printed, background jobs included. Alt-L does the same |
 | `/sessions` | | Open the Sessions screen: every session on this machine and what each is doing. Left over an empty box does the same |
-| `/panel` | | Show or hide the info panel beside the transcript |
+| `/panel` | `[width <cols> \| width reset \| task <n>]` | Show or hide the info panel, set or reset its width, or expand or fold a finished task in the plan |
 | `/sidebar` | | Open a checklist that turns each section of the info panel on or off |
 | `/diff` | | List the files the session wrote and show every edit to the highlighted one |
 | `/todos` | | Print the whole plan, every task with its status. Alt-A does the same |
@@ -72,6 +72,7 @@ A line beginning with `/` is acted on by the interface itself, in place of being
 | `/memory` | | List each definition's memory, where it is kept and whether it is withheld |
 | `/mcp` | `[list \| reconnect [alias] \| disable <alias> \| remove <alias>]` | List the MCP servers, start one that is not running, turn one off for the session, or remove one for good |
 | `/plugin` | `[add <path or git url[#ref]> \| list \| update <name> \| remove <name> \| enable <name> \| disable <name>]` | Install a plugin from a folder on this machine or from a git URL after you confirm it, list the installed ones, fetch an installed one's source again and update it after you confirm what changed, or remove, enable or disable one |
+| `/event` | `[<server> <question>]` | List the MCP servers that left events waiting, or have the oldest event of one read in your next message for one of three fixed questions |
 | `/lsp` | | Say which language servers this session has started |
 | `/open` | `[edit] [n \| address \| path]` | List the links in the latest reply, and open one by its number, or open an address or a file you type |
 | `/init` | | Have the planner draft an `AGENTS.md` for this project |
@@ -924,6 +925,14 @@ the plan. It needs a terminal at least 100 columns wide, and says so on a narrow
 open is kept for the next session. [Telling sessions apart](../using/sessions.md#telling-sessions-apart)
 has the rest. [`/sidebar`](#sidebar) chooses which sections it draws.
 
+Subcommands:
+
+- `/panel width <cols>` sets the panel width in columns, clamped to the allowed bounds for the terminal, and saves it for future sessions.
+- `/panel width reset` restores the default panel width and saves it.
+- `/panel task <n>` (with `n` counted from 1) expands or folds the full words of finished task `n` in the current plan, and opens the panel when it is closed and the terminal has room. Tab after `/panel task ` completes `n` from the numbers of the finished tasks, and pressed again on a finished number steps to the next one.
+
+All forms work both at rest and while a turn runs.
+
 ## `/sidebar`
 
 Opens a checklist titled `info panel` with a row for each section of the info panel: Session, Worktree, Model,
@@ -1049,6 +1058,16 @@ plugin's recorded source again, and where the files differ shows what was added,
 replaces the plugin only after you answer `y`. It asks about the host first for a git source, asks
 nothing when the files are the same, and withdraws the answers for the plugin's hooks and servers so
 each asks again. Every form waits for a running turn to end. See [Plugins](../customize/plugins.md).
+
+## `/event [<server> <question>]`
+
+An [MCP server](../customize/mcp-servers.md#when-a-server-leaves-events) you gave a list of senders may
+leave events for you. Bare, `/event` says which servers have events waiting, as the name you gave the
+server and a count, and how many were dropped. Nothing an event says is shown. With a server and a
+question it has the oldest event of that server read in your next message, for one of `actionable`,
+`urgency` and `kind`. The question is typed as written here. A processor reads the event, and the model is
+told one sentence that a read happened, whatever the answer was. The plain interface (`--plain`) takes
+the same line. The desktop application and an editor do not. Every form waits for a running turn to end.
 
 ## `/caffeinate`
 

@@ -14,7 +14,9 @@ mod environment_tests;
 mod planted_source_tests;
 mod support_tests;
 
-use support_tests::{Markers, as_if_held, clone_as_if_held, home_with, planted};
+use support_tests::{
+    Markers, as_if_held, clone_as_if_held, clone_with_only_held, home_with, planted,
+};
 
 fn real_git() -> Resolved {
     locate().expect("git must be on PATH for this test")

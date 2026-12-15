@@ -27,12 +27,17 @@ use super::{
 /// The one prompt whose body is the thing being decided about rather than a description of it. It
 /// reuses the write prompt's keys and scrolling, because the answer is the same shape: yes, no, or
 /// stop.
-pub fn ask_output<B: Backend>(terminal: &mut Terminal<B>, request: &OutputRequest) -> VetAnswer {
+pub fn ask_output<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &OutputRequest,
+) -> VetAnswer {
     // A terminal that cannot be drawn to cannot show the output, and approving output nobody
     // was shown is the one thing this question cannot mean. The verdict does not rescue it: a
     // word from a model is not a person having read something.
     ask_scrolled(
         terminal,
+        wheel_rows,
         VetAnswer::Reject,
         |frame, scroll, seen| draw_output(frame, request, scroll, seen),
         |key, drawn| output_answer_for(key, request, drawn).map(Step::from),
@@ -313,7 +318,11 @@ fn vetting_answer_for(
 /// bytes. It is advice and never an answer, so the three answers to the question are live whatever
 /// the verdict was. The fourth key does not answer the question: it turns off the asking, and it
 /// is offered only where the check completed and found nothing.
-pub fn ask_vet<B: Backend>(terminal: &mut Terminal<B>, request: &VetRequest) -> VetAnswer {
+pub fn ask_vet<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &VetRequest,
+) -> VetAnswer {
     let mut scroll = 0u16;
     let mut seen = Seen::default();
     let mut picture = vetting_preview(terminal, request);
@@ -344,7 +353,7 @@ pub fn ask_vet<B: Backend>(terminal: &mut Terminal<B>, request: &VetRequest) -> 
             }
         }
 
-        match next_press() {
+        match next_press(wheel_rows) {
             Next::Ignored => ignored = true,
             Next::Skip => continue,
             Next::Lost => return VetAnswer::Reject,
@@ -629,9 +638,14 @@ pub(super) fn draw_vet(
 }
 
 /// Draw the offer to vouch for a quarantined file, and wait for an answer.
-pub fn ask_vouch<B: Backend>(terminal: &mut Terminal<B>, request: &VouchRequest) -> Answer {
+pub fn ask_vouch<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &VouchRequest,
+) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_vouch(frame, request, scroll, seen),
         answer_for,
     )

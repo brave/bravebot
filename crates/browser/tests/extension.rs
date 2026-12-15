@@ -1894,10 +1894,11 @@ fn the_input_tools_offer_the_lists_of_words_the_extension_accepts() {
     }
 }
 
-/// The relay states the bounds of the list the extension makes: an `element_number` goes up to
-/// the most elements a list holds, and the description of `list_page_elements` gives the length
-/// of a listed name and how long a list is good for. A bound that drifted would offer a number
-/// the extension refuses or promise a list that has been forgotten.
+/// The relay states the bounds of the list the extension makes: an `element_number` or a
+/// `chosen_number` goes up to the most elements a list holds, and the description of
+/// `list_page_elements` gives the length of a listed name and how long a list is good for. A
+/// bound that drifted would offer a number the extension refuses or promise a list that has been
+/// forgotten.
 #[test]
 fn the_relay_states_the_bounds_of_the_list_the_extension_makes() {
     let source = extension_file("numbering.js");
@@ -1906,12 +1907,14 @@ fn the_relay_states_the_bounds_of_the_list_the_extension_makes() {
     let minutes = exported_number(&source, "MAX_AGE_MS") / 60_000;
     for tool in TOOLS.iter().filter(|tool| tool.group == "input") {
         let schema = tool.listed()["inputSchema"].clone();
-        let number = &schema["properties"]["element_number"];
-        if number.is_null() {
-            continue;
+        for argument in ["element_number", "chosen_number"] {
+            let number = &schema["properties"][argument];
+            if number.is_null() {
+                continue;
+            }
+            assert_eq!(number["minimum"], 1, "{}: {argument}", tool.name);
+            assert_eq!(number["maximum"], most, "{}: {argument}", tool.name);
         }
-        assert_eq!(number["minimum"], 1, "{}", tool.name);
-        assert_eq!(number["maximum"], most, "{}", tool.name);
     }
     let listing = TOOLS
         .iter()

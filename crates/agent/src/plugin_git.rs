@@ -19,7 +19,7 @@
 use crate::plugin_source::{Commit, GitSource, Source};
 use crate::plugins::{Refusal, Staged, stage_directory};
 use bravebot_sandbox::programs::{
-    CodeSelectors, Inherits, Names, Resolved, SearchPath, outside_stage_writable, start_against,
+    CodeSelectors, Inherits, Judge, Names, Resolved, SearchPath, StageWritable, start_against,
 };
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -117,7 +117,7 @@ pub(crate) fn locate() -> Option<Resolved> {
 fn command_against(
     git: &Resolved,
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside: &impl Fn(&Path) -> bool,
+    outside: &impl StageWritable,
 ) -> Command {
     let mut command = start_against(
         git,
@@ -135,7 +135,14 @@ fn command_against(
 }
 
 fn command(git: &Resolved) -> Command {
-    command_against(git, std::env::vars_os(), &outside_stage_writable)
+    command_held(git, std::env::vars_os())
+}
+
+/// [`command`] against a given environment to check. The judgment is the production one, the
+/// directories this process has recorded, so a test of this function fails when the launcher stops
+/// asking whether a directory holds one.
+fn command_held(git: &Resolved, held: impl IntoIterator<Item = (OsString, OsString)>) -> Command {
+    command_against(git, held, &Judge::recorded())
 }
 
 /// A step's command: `base`, the pinned configuration, then the protocols `allow` names, then
@@ -389,6 +396,53 @@ mod tests {
             .any(|(held, set)| held == OsStr::new(name) && set.is_none())
     }
 
+    /// SANDBOX-30, PLUGIN-3: the launcher's own judgment removes a directory variable that holds a
+    /// directory a stage may write, and keeps one that does not. The start is the one `command`
+    /// makes, which passes the directories this process has recorded.
+    ///
+    /// The directory kept is `/usr/bin` and not `/usr`. Tests of a stage that is given every path
+    /// the account can write record the entries of `/` as rows held where the account can write,
+    /// and such a row counts as held when the account owns or can write something inside it, so on a
+    /// host where the account can write a directory under `/usr` the judgment removes `/usr` once
+    /// one of them has run in this process. `/usr/bin` is no entry of `/`, so no row is inside it.
+    ///
+    /// Rejects: a launcher that passes a judgment answering only whether a directory lies inside a
+    /// row, such as the plain function `outside_stage_writable`, which keeps `XDG_CONFIG_HOME` when
+    /// it is the parent of the session directory.
+    #[cfg(unix)]
+    #[test]
+    fn the_launcher_removes_a_directory_variable_that_holds_a_directory_a_stage_may_write() {
+        let scratch = crate::testutil::scratch_dir("plugin-git-selector-holds-row");
+        std::fs::remove_dir_all(&scratch).ok();
+        let session = scratch.join("session");
+        std::fs::create_dir_all(&session).unwrap();
+        bravebot_sandbox::programs::keep_out(&session.canonicalize().unwrap());
+        let removed = |value: &Path| {
+            let command = command_held(
+                &Resolved::written_in_source("/usr/bin/git"),
+                [(
+                    OsString::from("XDG_CONFIG_HOME"),
+                    value.as_os_str().to_owned(),
+                )],
+            );
+            command
+                .get_envs()
+                .any(|(held, set)| held == OsStr::new("XDG_CONFIG_HOME") && set.is_none())
+        };
+        assert!(
+            removed(&scratch.canonicalize().unwrap()),
+            "a directory holding the session directory was kept"
+        );
+        assert!(
+            removed(&session.canonicalize().unwrap()),
+            "the session directory itself was kept"
+        );
+        assert!(
+            !removed(Path::new("/usr/bin")),
+            "a directory no stage may write was removed"
+        );
+    }
+
     /// SANDBOX-30, PLUGIN-3: each variable that names a program for `git` or `ssh` to run is taken
     /// off whatever it holds, and a directory it names is kept only outside the directories a
     /// stage may write.
@@ -434,6 +488,26 @@ mod tests {
         assert!(!withheld_value("GIT_EXEC_PATH", "/safe/exec"));
         assert!(withheld_value("LD_PRELOAD", "/stage/lib.so"));
         assert!(!withheld_value("GIT_SSL_CAINFO", "/safe/ca.pem"));
+    }
+
+    /// SANDBOX-30: the OpenSSL configuration and module names apply to the `ssh` git starts for an
+    /// `ssh://` source, and each is kept only outside the directories a stage may write.
+    ///
+    /// Rejects: a start that leaves `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` or
+    /// `OPENSSL_ENGINES` as the person set it, so an OpenSSL-linked `ssh` loads a provider a stage
+    /// wrote, and one that removes a directory outside every one. `OPENSSL_CONF` names a file that
+    /// does not exist here, so it has no keep case in this test. The fixtures are Unix paths, which
+    /// have no drive prefix on Windows and so are not absolute there.
+    #[cfg(unix)]
+    #[test]
+    fn the_openssl_names_apply_to_the_ssh_git_starts() {
+        assert!(withheld_value("OPENSSL_CONF", "/stage/openssl.cnf"));
+        assert!(withheld_value("OPENSSL_CONF", "openssl.cnf"));
+        for name in ["OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES", "OPENSSL_ENGINES"] {
+            assert!(withheld_value(name, "/stage/modules"), "{name}");
+            assert!(withheld_value(name, "modules"), "{name}: relative");
+            assert!(!withheld_value(name, "/safe/modules"), "{name}");
+        }
     }
 
     /// CRED-14: this agent's own credentials, and the variables that move the repository a step

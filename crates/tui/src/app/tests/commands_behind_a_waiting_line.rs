@@ -351,6 +351,7 @@ fn only_the_commands_that_touch_nothing_the_turn_holds_skip_the_queue() {
             EXPORT_COMMAND,
             FORGET_TRUST_COMMAND,
             GOAL_COMMAND,
+            IMAGE_MODEL_COMMAND,
             ISSUE_COMMAND,
             ISSUES_COMMAND,
             JOBS_COMMAND,

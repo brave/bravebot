@@ -1,0 +1,125 @@
+#!/bin/sh
+# Refuse a push that the fast half of `make check` would fail: formatting and clippy.
+#
+# This repository tracks no pre-push hook. A pre-push hook, the one brave-dev-loop installs or a
+# person's own, has to call this script with the hook's standard input, which names what is being
+# pushed:
+#
+#     "$(dirname "$0")/pre-push-checks" "$@"
+#
+# The arguments are the remote's name and URL, which the hook is given. Without a remote name the
+# script cannot tell which commits the destination already has, so a new ref runs the checks.
+#
+# `make hooks` copies `.githooks/*` into the directory the installed hooks run from, so the script
+# sits beside the hook that calls it. Run with no input, as `.githooks/pre-push-checks </dev/null`,
+# it runs both checks.
+#
+# Not the tests: those are slow enough that running them on every push would make people reach
+# for --no-verify, and a hook everyone bypasses guards nothing. Formatting and clippy are seconds,
+# and they are what a branch most often lands broken on, since there is no change small enough to
+# be exempt from them: a comment or a rename fails these as readily as anything else.
+#
+# `make check` is still the thing that has to pass before a push. This only catches the half of it
+# that is cheap enough to check here, and it reads the working tree, so a change that was committed
+# and then edited is checked as edited.
+
+# Standard input holds one line per ref being pushed:
+#   <local ref> <local sha> <remote ref> <remote sha>
+# A push that sends only documents and agent files has nothing for fmt or clippy to read: no build
+# script or include! in crates/ names a path under docs/ or agents/. Anything else runs the checks,
+# so a path this list does not know about is never skipped. A ref that is deleted sends nothing.
+# When the remote has the ref, the paths are the difference between its tip and the pushed tip.
+# When it does not (an all-zero remote sha), they are the paths of each commit that no remote-
+# tracking ref of the destination remote (the name in the first argument) has, including a root
+# commit and what a merge changes against each of its parents. A diff that cannot be made, because
+# the remote tip is not in this clone, or a new ref with no remote name to find the baseline from,
+# runs the checks.
+#
+# Paths are read NUL-delimited, so a name with non-ASCII bytes or a newline is classified as it is
+# spelled and is never held in a shell variable.
+remote="$1"
+
+# Reads NUL-delimited paths on standard input and exits 1 at the first one that is not prose.
+only_prose_paths() {
+    xargs -0 sh -c '
+        for path; do
+            case "$path" in
+                docs/*|agents/*|*.md|LICENSE|.github/CODEOWNERS) ;;
+                *) exit 1 ;;
+            esac
+        done
+    ' sh
+}
+
+# Stands in for the paths of a diff that failed: a name that is not prose.
+diff_failed() {
+    printf 'pre-push-checks: git failed\0'
+}
+
+only_prose=1
+saw_ref=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    saw_ref=1
+    case "$local_sha" in
+        *[!0]*) ;;
+        *) continue ;;
+    esac
+    case "$remote_sha" in
+        *[!0]*)
+            if ! {
+                git diff --name-only -z --no-renames "$remote_sha" "$local_sha" </dev/null ||
+                    diff_failed
+            } | only_prose_paths; then
+                only_prose=0
+            fi
+            ;;
+        *)
+            if [ -z "$remote" ]; then
+                only_prose=0
+            elif ! {
+                commits="$(git rev-list "$local_sha" --not --remotes="$remote" </dev/null)" ||
+                    diff_failed
+                for commit in $commits; do
+                    git diff-tree --root -m --no-commit-id --name-only -r -z --no-renames \
+                        "$commit" </dev/null || diff_failed
+                done
+            } | only_prose_paths; then
+                only_prose=0
+            fi
+            ;;
+    esac
+done
+
+if [ "$saw_ref" = 0 ]; then
+    only_prose=0
+fi
+if [ "$only_prose" = 1 ]; then
+    exit 0
+fi
+
+# Git hooks do not inherit direnv. Without this, `cargo clippy` rebuilds `bravebot-config`
+# with no SERVICES_KEY_* and the build script refuses, which looks like a clippy failure.
+if command -v direnv >/dev/null 2>&1; then
+    eval "$(direnv export bash)"
+fi
+
+# A push made through bravebot's own `run` has these withheld (RUN-12), and direnv, having
+# loaded this directory already, does not put them back. Clippy lints the same code without them.
+# Set only when one is missing: a change to this switch rebuilds every crate above the config.
+if [ -z "$SERVICES_KEY_AICHAT" ] || [ -z "$BRAVE_SERVICES_KEY_ID" ] ||
+    [ -z "$BRAVE_AI_CHAT_ENDPOINT" ]; then
+    BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1
+    export BRAVEBOT_ALLOW_UNCONFIGURED_BUILD
+fi
+
+if ! cargo fmt --all -- --check; then
+    echo >&2
+    echo "pre-push-checks: formatting. Run 'make fmt', commit the result and push again." >&2
+    exit 1
+fi
+
+if ! cargo clippy --all-targets --all-features -- -D warnings; then
+    echo >&2
+    echo "pre-push-checks: clippy. Fix the warnings above." >&2
+    exit 1
+fi

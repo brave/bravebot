@@ -273,9 +273,8 @@ answering it with whatever was configured is the substitution this flag exists t
 **Where the server answers with a model other than the one in force, both names go to stderr**,
 whether the flag, your recorded choice or a settings file named it. Where `--model` named it, the run
 also **exits non-zero**, which is the part a script is certain to read. A run that named no model
-takes whatever was recorded or configured and does not fail over it. Two cases are neither reported
-nor failed: an entry that resolves per request, such as `automatic-bravebot`, and a backend asked by
-an opaque handle, which never reports back the name it was given.
+takes whatever was recorded or configured and does not fail over it. One case is neither reported
+nor failed: a backend asked by an opaque handle, which never reports back the name it was given.
 
 ## `--advisor <name>`
 
@@ -729,6 +728,8 @@ without `--input-format lines`. `--approve-input-lines` is also refused with `--
 Under `--incognito` no record is written, so each turn is carried on from the conversation held in
 memory for as long as the process runs. Every result names no session.
 
+A Node program can start this process and read the stream through [the TypeScript SDK](../using/sdk.md).
+
 ## Continuing a session from a one-shot run
 
 ```sh
@@ -801,6 +802,9 @@ opening such a link in a browser starts a terminal with this command. You do not
 A link carries two optional parameters, percent-encoded: `dir`, an absolute path, and `prompt`.
 Anything else in a link, a mode, a tool, a model or `dangerously-skip-permissions` among them,
 refuses the whole link with the argument status, since a link has no say in how the session runs.
+A `dir` that is a network or device path (`\\host\share\x`, `//host/share/x`, `\\?\UNC\host\share`,
+`\\.\pipe\x`) refuses the link as well, before the path is looked at, so opening the link does not
+make the computer connect to the host the path names.
 
 - **Where it starts.** In `dir` only if you already answered yes to trusting that directory in an
   earlier session. Otherwise in your home directory, and the first line of the session says so. The
@@ -1084,7 +1088,7 @@ which to run. It needs a terminal for that. A script names the way instead:
 | `brave` | asks for a premium key with nothing shown as it is typed, and keeps it in `~/.bravebot/brave-key.json`, asking first before it replaces one already stored ([Brave's premium service](../customize/premium.md)) |
 | `bedrock` | the AWS sign-in a session would make on its first turn, for every account the configuration names, then sets `BRAVEBOT_USE_BEDROCK` to `1` in `~/.bravebot/settings.json` once the `AWS_PROFILE` account signs in, unless that file names it, something turns Bedrock off, or the session is incognito |
 | `import` | what `import-providers` runs |
-| `gateway [id]` | asks for a key for `openrouter`, `openai`, `anthropic`, `google-vertex` (Gemini on Google Vertex AI) or a gateway a provider block names, with nothing shown as it is typed, and keeps it in `~/.bravebot/gateway-keys.json`. For one of those that no block names it then adds `"provider": {"<id>": {}}` to `~/.bravebot/settings.json`. `google-vertex` first asks for a Google Cloud project and, with one, a location; no project is express mode and the entry then states `options.project` and `options.location` (`global` where none was typed) ([Signing in](../customize/signing-in.md#gemini-on-google-vertex-ai)) |
+| `gateway [id]` | asks for a key for `openrouter`, `openai`, `anthropic`, `deepseek`, `fireworks-ai`, `moonshotai`, `huggingface`, `zai`, `nebius`, `baseten`, `google-vertex` (Gemini on Google Vertex AI) or a gateway a provider block names, with nothing shown as it is typed, and keeps it in `~/.bravebot/gateway-keys.json`. For one of those that no block names it then adds `"provider": {"<id>": {}}` to `~/.bravebot/settings.json`. `google-vertex` first asks for a Google Cloud project and, with one, a location; no project is express mode and the entry then states `options.project` and `options.location` (`global` where none was typed) ([Signing in](../customize/signing-in.md#gemini-on-google-vertex-ai)) |
 | `chatgpt` | prints an address on `auth.openai.com` and opens it in a browser, waits five minutes for the browser to return to a port on `127.0.0.1`, and keeps the sign-in in `chatgpt-account.json` ([ChatGPT](../customize/providers/chatgpt.md)) |
 | `xai` | asks `auth.x.ai` for a code, prints an address and the code on standard error, waits for them to be used on any device, and keeps the sign-in in `xai-account.json` ([Signing in](../customize/signing-in.md#xai)) |
 | `google` | asks for an OAuth client id of your own where `gcloud` is not installed, and refuses nothing typed there. Where `gcloud` is installed and no sign-in is stored it asks no client id and signs in with the Google Cloud CLI. Where a sign-in is stored it names the client it was made under and asks for an id to use instead, and nothing typed signs in again under the stored client. With a client id it asks for the client secret (nothing shown as it is typed, and nothing typed means none) and a Google Cloud project, no location, prints an address on `accounts.google.com`, opens it in a browser, waits five minutes for the browser to return to a port on `127.0.0.1`, and keeps the sign-in and the client in `google-account.json`. With the Google Cloud CLI it asks for a Google Cloud project, runs `gcloud auth application-default login` and shows each line it writes. Both add `"provider": {"google-vertex": {"options": {"project": "<project>", "location": "global"}}}` to `~/.bravebot/settings.json` and store no key ([Signing in](../customize/signing-in.md#google)) |
@@ -1141,7 +1145,7 @@ usable. Otherwise it prints a `BB1001` line and exits 1, or exits 3 when the con
 be read. `auth status import` is refused, since an import keeps no sign-in. `auth status gateway`
 asks about each gateway a provider block names and about a service whose key is stored with no block
 naming it, and `auth status gateway openai` asks about that id whether or not a block names it. A
-key stored for `openai`, `openrouter` or `anthropic` with no block naming it is reported as not
+key stored for a known name (`openai`, `openrouter`, `anthropic`, `deepseek`, `fireworks-ai`, `moonshotai`, `huggingface`, `zai`, `nebius` or `baseten`) with no block naming it is reported as not
 signed in, since no session sends it, and `auth login gateway <id>` records the block. `google-vertex`
 is asked about the same way, and an express entry of it with no key stored is reported as not signed in,
 since Vertex AI refuses a request with no key. A project the environment names alone, or a block whose
@@ -1175,10 +1179,11 @@ Studio and llama-server on this machine what each serves, shows what it would ad
 
 ```sh
 bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--choice <tool>:<argument>]... [--openshell <image>] [--stdio] -- <program> [args...]
-bravebot mcp add <alias> [-s <scope>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--bearer-env <name>] [--header-env <header>=<name>...] --http <url>
+bravebot mcp add <alias> [-s <scope>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--bearer-env <name>] [--header-env <header>=<name>...] [--oauth-scope <scope>...] --http <url>
 bravebot mcp get <alias>
 bravebot mcp list
 bravebot mcp approve <alias>
+bravebot mcp auth <alias>
 bravebot mcp enable <alias> [-s <scope>]
 bravebot mcp disable <alias> [-s <scope>]
 bravebot mcp remove <alias>
@@ -1196,9 +1201,15 @@ each of the three. The question is put only where stdin and stdout are both a te
 `y` approves. `approve` and `enable` with nobody to ask, or answered with anything else, exit 4.
 `list` exits 3 where a declaration in the file cannot be used. `list` and `get` name the
 machine-level file beside a server it
-[refuses](../customize/mcp-servers.md#refused-by-an-administrator), and why. `forget` drops the
+[refuses](../customize/mcp-servers.md#refused-by-an-administrator), and why. `--oauth-scope` with
+`--http` declares a remote server that signs in with OAuth for the scopes named, in place of
+`--bearer-env`, and `auth` is the sign-in: it asks the server where it signs in, shows you the
+authorization server and the endpoints it named, goes on only on a `y`, and keeps the tokens in
+`~/.bravebot/mcp-oauth/`. It needs a terminal on both ends, is refused in an incognito session, and
+no session, plugin or model starts it. `remove` also removes the stored sign-ins of the alias. See
+[Signing in to a remote server](../customize/mcp-servers.md#signing-in-to-a-remote-server). `forget` drops the
 standing answers recorded for a project, the current directory unless a path is given, so its
-servers and tools are asked about again. `add`, `approve`, `enable`, `disable`, `remove` and
+servers and tools are asked about again. `add`, `approve`, `auth`, `enable`, `disable`, `remove` and
 `forget` are refused in an incognito session. See [MCP servers](../customize/mcp-servers.md).
 
 ## `permissions check`
@@ -1286,7 +1297,7 @@ too large or not a number, a repeated option and any other word are refused with
 ## `schedule`
 
 ```sh
-bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler crontab|launchd|systemd] [--deliver-to <program>] [--accept-edits | --dangerously-skip-permissions]
+bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler crontab|launchd|systemd] [--deliver-to <program>] [--quiet] [--accept-edits | --dangerously-skip-permissions]
 bravebot schedule list
 bravebot schedule remove <id>
 bravebot schedule run-now <id>
@@ -1316,9 +1327,10 @@ for each entry. `add` must be typed at a terminal, so a command a session runs c
 session, [`/schedule`](commands.md#schedule-subcommand) runs the same subcommands for a line you
 type and stores read mode only. Cron
 starts a job with almost none of your environment, so a run that needs a credential reads it from
-the sign-in kept in `~/.bravebot`. `history` lists each recorded run with its exit status, the
-session it recorded and the tokens that session spent. A run that ended before it recorded a
-session shows `-`.
+the sign-in kept in `~/.bravebot`. `history` lists each recorded run newest first with its outcome
+(`reported`, `quiet`, `failed`, `refused` or `skipped`), exit status (`-` when skipped), duration,
+the session it recorded and the tokens that session spent, keeping the newest 20 non-skipped runs
+per entry. A run that ended before it recorded a session shows `-`.
 
 `--scheduler` chooses what starts the runs: `crontab` (one line of your crontab, the default except
 on macOS), `launchd` (a job in `~/Library/LaunchAgents`, loaded with `launchctl`, the default on
@@ -1340,11 +1352,22 @@ fails, cannot be started or is stopped is named in one line on standard error, a
 recorded history and the exit status are what they would be without it. A paused entry and a
 skipped firing deliver nothing. The program only receives: nothing is sent back to a run.
 
+`--quiet` is opt-in and instructs the scheduled run to reply with `[SILENT]` when nothing is worth
+reporting. Delivery is skipped and the run is recorded as `quiet` only when the run exits 0 and its
+kernel-trusted answer trims to `[SILENT]` (the driver computes the `silent` boolean on the `--json`
+result through `Policy::read_trusted_content`). Untrusted answers—such as a manifest answer taken
+from an unvouched file—are never suppressed and always deliver as usual, so untrusted content cannot
+silence a check.
+
 `pause <id>` stops an entry from running and keeps its line and its prompt. `resume <id>` lets it
-run again, and `list` shows `paused` or `active` for each entry. A run started for an entry stops at
-the first question it is asked, since nobody is there to answer, and exits with status 4 after
-keeping the question. `pending` shows it and `clear <id>` deletes it. A firing that finds the previous
-firing of the same entry still running is skipped. The behaviour is in
+run again, and `list` shows `paused`, `failing (<n> consecutive failures)` (once the last three or
+more non-skipped runs are `failed` or `refused`, cleared immediately by the next `reported` or
+`quiet` run), or `active` for each entry. A run started for an entry stops at the first question it
+is asked, since nobody is there to answer, and exits with status 4 after keeping the question.
+`pending` shows it and `clear <id>` deletes it. A firing that finds the previous firing of the same
+entry still running is skipped. In the desktop app, Settings > Schedules shows the same entries,
+health standing, pending questions, recent outcome pills, and Pause/Resume and Run now actions. The
+behaviour is in
 [schedule.md](https://github.com/brave/bravebot/blob/main/docs/specs/schedule.md).
 
 ## `skill eval`

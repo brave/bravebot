@@ -21,12 +21,14 @@ pub mod call;
 pub mod conversation;
 pub mod embeddings;
 pub mod generate_content;
+pub mod images;
 pub mod llama_server;
 pub mod lm_studio;
 pub mod models;
 pub mod ollama;
 pub mod ollama_chat;
 pub mod protocol;
+pub mod request_rate;
 pub mod responses;
 pub mod roster;
 
@@ -45,7 +47,9 @@ use bravebot_core::value::Labelled;
 use bravebot_net::{Egress, EgressError, Request};
 use call::{CallState, Concession, Driven, Pace, Plan, drive};
 use protocol::{ChatChunk, ChatRequest, ChatResponse, STREAM_DONE, SseDecoder, StreamAccumulator};
+use request_rate::RateKey;
 use std::fmt;
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 /// Header that tells Brave's endpoint which product is calling.
@@ -201,8 +205,8 @@ pub struct Completion {
     /// an injected instruction put there.
     pub content: Labelled<String>,
     /// The model reported by the server, which may differ from the one requested:
-    /// unrecognised names are reset to [`bravebot_config::DEFAULT_MODEL`], and some entries resolve randomly
-    /// within a weighted ensemble.
+    /// unrecognised names may be reset by the server, and some entries resolve randomly within a
+    /// weighted ensemble.
     pub model: String,
     /// Tools the model asked to call. Empty when it answered directly.
     ///
@@ -519,6 +523,8 @@ struct Gateway<'a> {
     /// qualified by the provider's own id to say which service was meant, and that qualified form is
     /// one the gateway has never heard of.
     model: String,
+    /// The key the block lists the model under. Options are read from it.
+    key: String,
     token: Option<Secret>,
     /// Whether the token is an OAuth access token, sent as a bearer whatever header the provider
     /// puts its own key in ([`AichatClient::with_access_token`]).
@@ -556,6 +562,11 @@ impl<'a> AichatClient<'a> {
     /// Incomplete attempts add nothing. Returns `None` if no completed usage was reported.
     pub fn completed_usage(&self) -> Option<protocol::Usage> {
         self.call.completed_usage()
+    }
+
+    /// The cache-miss counts of the attempts that completed in the last call, one request each.
+    pub fn completed_cache_misses(&self) -> protocol::CacheMissCounts {
+        self.call.completed_cache_misses()
     }
 
     /// The final attempt's measured prompt size, separate from the cost of earlier attempts.
@@ -601,14 +612,28 @@ impl<'a> AichatClient<'a> {
         model: impl Into<String>,
         token: Option<Secret>,
     ) -> Self {
+        let model = model.into();
         self.gateway = Some(Gateway {
             provider,
-            model: model.into(),
+            key: model.clone(),
+            model,
             token,
             access_token: false,
             redirects_refused: false,
             headers: Vec::new(),
         });
+        self
+    }
+
+    /// Read this gateway model's options, variants and stated limits from `key`, the key the block
+    /// lists it under, rather than from the id the request names.
+    ///
+    /// Does nothing where no gateway is set. A caller that does not set one leaves the key equal to
+    /// the sent id, which is the reading of an entry that names neither `modelID` nor `id`.
+    pub fn with_model_key(mut self, key: impl Into<String>) -> Self {
+        if let Some(gateway) = self.gateway.as_mut() {
+            gateway.key = key.into();
+        }
         self
     }
 
@@ -661,6 +686,12 @@ impl<'a> AichatClient<'a> {
     /// stop. A caller that offers no way to say so is never stopped.
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.call = self.call.with_cancel(cancel);
+        self
+    }
+
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
         self
     }
 
@@ -825,7 +856,7 @@ impl<'a> AichatClient<'a> {
             }
             if let Some(options) = gateway
                 .provider
-                .model(&gateway.model)
+                .model(&gateway.key)
                 .and_then(|model| model.request_options(request.variant.as_deref()))
             {
                 let merged: serde_json::Map<String, serde_json::Value> = options
@@ -849,7 +880,7 @@ impl<'a> AichatClient<'a> {
                 let (name, value) = if gateway.access_token {
                     bravebot_config::provider::Provider::bearer_header(token)
                 } else {
-                    gateway.provider.credential_header(token)
+                    gateway.provider.credential_header_for(&gateway.key, token)
                 };
                 http = if gateway.redirects_refused {
                     http.socket_header(name, value)
@@ -1047,7 +1078,7 @@ impl<'a> AichatClient<'a> {
         loop {
             let piece = match arriving.next(&self.call.pace) {
                 Arrived::Piece(piece) => piece,
-                Arrived::Ended => break,
+                Arrived::Ended { .. } => break,
                 Arrived::StoppedPartWay(cause) => return Err(stopped_part_way(cause)),
                 Arrived::Failed(e) => return Err(e.into()),
                 Arrived::Cancelled => return Err(ChatError::Cancelled),
@@ -1381,31 +1412,55 @@ pub(crate) fn merge_options_one_level_down(
     }
 }
 
+/// How long [`addressed`] waits for a reply, and whether it reads it as it arrives: a stream's
+/// headers come at once and the model writes after them, where a reply asked for whole is
+/// written before any of it is sent.
+pub(crate) enum ReplyWithin {
+    Whole(Duration),
+    Streamed(Duration),
+}
+
+impl ReplyWithin {
+    fn apply(self, http: Request) -> Request {
+        match self {
+            Self::Whole(bound) => http.reply_within(bound),
+            Self::Streamed(bound) => http.stream_within(bound),
+        }
+    }
+}
+
 /// A model request to `url` carrying `body`, addressed, authenticated and bounded.
 ///
 /// The one place the Anthropic, generateContent and Ollama clients attach the service's fixed
 /// headers, the key the entry names (`token`), the headers the block's `options.headers` asked for
 /// and the bound on the reply, so a change to any of them is made once.
+///
+/// `key` is the block's own key for the model this request is for, read for
+/// [`Provider::protocol_for`](bravebot_config::provider::Provider::protocol_for) so the headers
+/// attached are the ones that model's own protocol fixes where its `npm` moved it to another one
+/// than the entry's.
 pub(crate) fn addressed(
     url: String,
     body: Vec<u8>,
     provider: &bravebot_config::provider::Provider,
+    key: &str,
     token: Option<&Secret>,
     headers: &[(String, Secret)],
-    streaming: bool,
-    bound: Duration,
+    within: ReplyWithin,
 ) -> Request {
     let mut http = Request::post(url, body)
         .with_client_certificate()
         .header("content-type", "application/json");
-    for (name, value) in provider.fixed_headers() {
+    for (name, value) in
+        bravebot_config::provider::Provider::fixed_headers_for(provider.protocol_for(key))
+    {
         http = http.header(*name, *value);
     }
     if let Some(token) = token.map(Secret::expose) {
         // Attached to the socket the request was addressed to and to no other, so a hop to
         // another host does not carry the key along. `authorization` gets that from the egress
         // layer, which does not know this header is a credential.
-        let (name, value) = provider.credential_header(token);
+        let (name, value) = provider.credential_header_for(key, token);
         http = http.socket_header(name, value);
     }
     // After the credential, and never over it: a name this request already set is refused
@@ -1414,13 +1469,7 @@ pub(crate) fn addressed(
     for (name, value) in headers {
         http = http.header(name.clone(), value.expose());
     }
-    // A stream's headers come at once and the model writes after them; a reply asked for whole
-    // is written before any of it is sent.
-    let mut http = if streaming {
-        http.stream_within(bound)
-    } else {
-        http.reply_within(bound)
-    };
+    let mut http = within.apply(http);
     if let Some(gap) = provider.patience.idle_timeout {
         http = http.idle_within(gap);
     }
@@ -1453,6 +1502,8 @@ pub fn read_in_background(stream: bravebot_net::Streamed<'static>) -> Arriving {
     const CHUNKS_AHEAD: usize = 16;
 
     let (chunks, arriving) = std::sync::mpsc::sync_channel(CHUNKS_AHEAD);
+    let cut = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cut_by_the_cap = std::sync::Arc::clone(&cut);
     std::thread::spawn(move || {
         let mut stream = stream;
         loop {
@@ -1465,6 +1516,9 @@ pub fn read_in_background(stream: bravebot_net::Streamed<'static>) -> Arriving {
                     }
                 }
                 end => {
+                    // Recorded before the end is sent, so a caller that has received the end
+                    // reads the answer to whether the cap cut the body.
+                    cut_by_the_cap.store(stream.truncated(), std::sync::atomic::Ordering::SeqCst);
                     let _ = chunks.send(end);
                     return;
                 }
@@ -1474,6 +1528,7 @@ pub fn read_in_background(stream: bravebot_net::Streamed<'static>) -> Arriving {
     Arriving {
         receiver: arriving,
         began: false,
+        cut,
     }
 }
 
@@ -1482,7 +1537,10 @@ pub enum Arrived {
     /// A piece of the body, unopened and under the label it arrived with.
     Piece(Labelled<Vec<u8>>),
     /// The body ended, or the reader is gone without saying so.
-    Ended,
+    ///
+    /// `cut` is whether the cap on the body stopped it before the server did, which a reader that
+    /// is gone without saying so reports as `false`.
+    Ended { cut: bool },
     /// A read failed after some of the body had arrived, and which part of the request the
     /// transport said it ended, where it named one.
     StoppedPartWay(Option<bravebot_net::TransportCause>),
@@ -1500,6 +1558,8 @@ pub struct Arriving {
     /// Whether any of the body has arrived, which is a fact about the connection and not about
     /// what the body said.
     began: bool,
+    /// Whether the cap on the body cut it, set by the reading thread before it sends the end.
+    cut: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Arriving {
@@ -1520,7 +1580,11 @@ impl Arriving {
                     }
                     return Arrived::Piece(piece);
                 }
-                Ok(Ok(None)) => return Arrived::Ended,
+                Ok(Ok(None)) => {
+                    return Arrived::Ended {
+                        cut: self.cut.load(std::sync::atomic::Ordering::SeqCst),
+                    };
+                }
                 // A read that fails once the reply has begun is the reply stopping, whatever the
                 // socket reported: the request got through and part of the answer is here.
                 // Reported as a connection failure, the turn said so to a person whose model had
@@ -1539,7 +1603,9 @@ impl Arriving {
                 }
                 // The reader is gone without having said the body ended, which is the silence a
                 // connection that died leaves, and the caller answers it as one.
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Arrived::Ended,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Arrived::Ended { cut: false };
+                }
             }
         }
     }
@@ -2101,6 +2167,65 @@ mod tests {
             body(&http).get("provider"),
             Some(&serde_json::json!({"order": ["amazon-bedrock"]}))
         );
+    }
+
+    /// BACKEND-76: two keys may name one sent id and still send different option bodies. The request
+    /// names the parsed sent id, from `modelID` or from `id` alone. An entry that sets neither sends
+    /// the key. Looking the options up by the sent id would give both keys the first entry's body.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn two_keys_sharing_one_sent_id_send_it_and_each_keys_options() {
+        let provider = provider(
+            r#"{
+                "coding-default": {"modelID": "gpt-4o", "name": "Coding", "options": {"provider": {"order": ["a"]}}},
+                "review-default": {"id": "gpt-4o", "options": {"provider": {"order": ["b"]}}},
+                "plain": {}
+            }"#,
+        );
+        let coding = provider.model("coding-default").expect("the key");
+        let review = provider.model("review-default").expect("the key");
+        let plain = provider.model("plain").expect("the key");
+        assert_ne!(coding.key, coding.id);
+        assert_eq!(coding.id, "gpt-4o");
+        assert_ne!(review.key, review.id);
+        assert_eq!(review.id, "gpt-4o");
+        assert_eq!(plain.key, plain.id);
+        assert_eq!(plain.name, "plain");
+
+        let config = config();
+        let egress = Egress::new();
+        let sent = |model: &bravebot_config::provider::Model| {
+            let http = AichatClient::new(&config, &egress)
+                .for_gateway(&provider, model.id.as_str(), Some(Secret::new("a-token")))
+                .with_model_key(model.key.as_str())
+                .prepare(&request(&format!("openrouter/{}", model.key)))
+                .expect("prepared");
+            body(&http)
+        };
+        let coding_body = sent(coding);
+        let review_body = sent(review);
+        let plain_body = sent(plain);
+        assert_eq!(
+            coding_body.get("model"),
+            Some(&serde_json::Value::String(coding.id.clone()))
+        );
+        assert_eq!(
+            review_body.get("model"),
+            Some(&serde_json::Value::String(review.id.clone()))
+        );
+        assert_eq!(
+            plain_body.get("model"),
+            Some(&serde_json::Value::String(plain.key.clone()))
+        );
+        assert_eq!(
+            coding_body.get("provider"),
+            Some(&serde_json::json!({"order": ["a"]}))
+        );
+        assert_eq!(
+            review_body.get("provider"),
+            Some(&serde_json::json!({"order": ["b"]}))
+        );
+        assert!(plain_body.get("provider").is_none());
     }
 
     /// A gateway is reached at its own host with its own credential. Signing it as though it were
@@ -3117,6 +3242,7 @@ mod tests {
             let arriving = Arriving {
                 receiver,
                 began: false,
+                cut: std::sync::Arc::default(),
             };
             // The sender is kept for as long as the caller holds it, so an empty channel is a
             // reader still waiting rather than one that is gone.
@@ -3211,11 +3337,11 @@ mod tests {
 
         let (mut ended, _keep) = arriving(vec![piece(), Ok(None)], false);
         assert!(matches!(ended.next(&going), Arrived::Piece(_)));
-        assert!(matches!(ended.next(&going), Arrived::Ended));
+        assert!(matches!(ended.next(&going), Arrived::Ended { cut: false }));
 
         let (mut gone, _gone) = arriving(vec![], true);
         assert!(
-            matches!(gone.next(&going), Arrived::Ended),
+            matches!(gone.next(&going), Arrived::Ended { cut: false }),
             "a reader gone without a word is an end the caller answers"
         );
 

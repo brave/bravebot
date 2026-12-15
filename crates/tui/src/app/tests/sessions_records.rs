@@ -1224,6 +1224,7 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
         prompt_tokens: 70,
         completion_tokens: 30,
         cached: bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 50,
             written_tokens: 10,
             stated: true,
@@ -1236,9 +1237,16 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
             read: 70,
             written: 30,
             cache: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 50,
                 written_tokens: 10,
                 stated: true,
+            },
+            // One request that read 50 of 70 prompt tokens: a miss with no local cause.
+            cache_misses: bravebot_aichat::protocol::CacheMissCounts {
+                cause_not_determined: 1,
+                cause_not_determined_uncached: 20,
+                ..Default::default()
             },
         },
     );
@@ -1310,9 +1318,10 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
 fn a_finished_turn_is_charged_with_what_it_read_and_wrote() {
     let mut session = Session::new("none");
 
-    for (prompt, tokens, written, cached) in
-        [("first", 100, 30, (60, 10)), ("second", 250, 40, (100, 0))]
-    {
+    for (prompt, tokens, written, cached, uncached) in [
+        ("first", 100, 30, (60, 10), 10),
+        ("second", 250, 40, (100, 0), 110),
+    ] {
         type_line(&mut session, prompt);
         handle_key(&mut session, key(KeyCode::Enter));
         complete_turn(
@@ -1322,9 +1331,16 @@ fn a_finished_turn_is_charged_with_what_it_read_and_wrote() {
             tokens,
             written,
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: cached.0,
                 written_tokens: cached.1,
                 stated: true,
+            },
+            // One request each, counted as it completed: a stated read short of the prompt.
+            bravebot_aichat::protocol::CacheMissCounts {
+                cause_not_determined: 1,
+                cause_not_determined_uncached: uncached,
+                ..Default::default()
             },
             None,
         );
@@ -1337,9 +1353,17 @@ fn a_finished_turn_is_charged_with_what_it_read_and_wrote() {
             read: 280,
             written: 70,
             cache: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 160,
                 written_tokens: 10,
                 stated: true,
+            },
+            // The counts each turn carried, added. A fold that dropped them would leave zeros, and
+            // one that classified the summed cache figure would count one miss, not two.
+            cache_misses: bravebot_aichat::protocol::CacheMissCounts {
+                cause_not_determined: 2,
+                cause_not_determined_uncached: 120,
+                ..Default::default()
             },
         },
         "a finished turn was not charged with how its tokens divide"
@@ -1357,6 +1381,7 @@ fn a_record_built_from_the_session_holds_the_split_it_has_counted() {
         prompt_tokens: 70,
         completion_tokens: 30,
         cached: bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 50,
             written_tokens: 10,
             stated: true,
@@ -1380,9 +1405,16 @@ fn a_record_built_from_the_session_holds_the_split_it_has_counted() {
                 read: 70,
                 written: 30,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 50,
                     written_tokens: 10,
                     stated: true,
+                },
+                // One request that read 50 of 70 prompt tokens: a miss with no local cause.
+                cache_misses: bravebot_aichat::protocol::CacheMissCounts {
+                    cause_not_determined: 1,
+                    cause_not_determined_uncached: 20,
+                    ..Default::default()
                 },
             }
         )
@@ -1638,10 +1670,12 @@ fn the_cancellation_path_charges_progress_before_restoring_or_quitting() {
                 read: 25,
                 written: 12,
                 cache: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 5,
                     written_tokens: 0,
                     stated: true,
                 },
+                cache_misses: Default::default(),
             },
             "the split was charged more than once, or not at all"
         );
@@ -1786,10 +1820,12 @@ fn a_failed_outcome_charges_only_the_latest_progress() {
             read: 33,
             written: 10,
             cache: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 7,
                 written_tokens: 0,
                 stated: true,
             },
+            cache_misses: Default::default(),
         },
         "a failed turn's split was not the latest report's"
     );

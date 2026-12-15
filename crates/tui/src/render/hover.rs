@@ -159,6 +159,9 @@ fn says(session: &Session, laid: &Laid, hit: Hit) -> Option<Says> {
         Hit::Panel(Target::PreviousEdit) => said(t!(hover_panel_edit_previous)),
         Hit::Panel(Target::NextEdit) => said(t!(hover_panel_edit_next)),
         Hit::Panel(Target::Name) => said(t!(hover_panel_name)),
+        Hit::Panel(Target::Task(task)) if session.delegate_entry_for_task(task).is_some() => {
+            said(t!(hover_panel_task_delegate))
+        }
         Hit::Panel(Target::Task(_)) => said(t!(hover_panel_task)),
         Hit::Panel(Target::Detail(_)) => said(t!(hover_panel_detail)),
         // The address that opens, which is the one that was set, or the one the reference builds,
@@ -177,6 +180,7 @@ fn says(session: &Session, laid: &Laid, hit: Hit) -> Option<Says> {
         Hit::Footer(Footer::Held) => said(t!(hover_footer_held)),
         Hit::Footer(Footer::CancelShell) => said(t!(hover_footer_cancel_shell)),
         Hit::Footer(Footer::Paste) => said(t!(hover_footer_paste)),
+        Hit::Footer(Footer::Standing) => said(t!(hover_standing)),
         Hit::Item(_) => said(t!(hover_item)),
         Hit::Scrollbar => said(t!(hover_scrollbar)),
         Hit::Pinned(_) => said(t!(hover_pinned)),

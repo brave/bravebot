@@ -116,8 +116,8 @@ QUESTION = {
         "was installed, compared with the size in the ledger."
     ),
     "scripts": (
-        "Each of these is a `make` target that the pre-commit hook or CI runs, timed alone. A slow "
-        "one slows every commit or every pull request."
+        "Each of these is a `make` target that CI runs, timed alone. A slow "
+        "one slows every pull request."
     ),
     "functions": (
         "Each of these is a function that holds a large share of the CPU samples `perf` took while a "

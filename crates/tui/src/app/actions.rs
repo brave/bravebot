@@ -176,7 +176,8 @@ impl Held<'_> {
     ) -> R {
         let permission_mode = self.session.live_permission_mode();
         let auto_vetting = self.session.auto_vetting();
-        let mut asking = crate::confirm::TerminalConfirmer::new(terminal);
+        let mut asking =
+            crate::confirm::TerminalConfirmer::new(terminal, self.session.wheel_rows());
         let mut confirmer =
             bravebot_agent::Confining::new(&mut asking, permission_mode, auto_vetting);
         ask(self, &mut confirmer)
@@ -287,6 +288,7 @@ impl Held<'_> {
     pub(super) fn change_directory_command(
         &mut self,
         terminal: &mut Tty,
+        config: &mut Config,
         directory: &str,
     ) -> Option<Ended> {
         // The record moves with the working directory, so the snapshot describes a
@@ -301,6 +303,15 @@ impl Held<'_> {
             |asking, carried| crate::trust_prompt::ask_granted(terminal, asking, carried),
         );
         if changed != Changed::Stayed {
+            // The project's saved model and level are read again for the new directory, by the rules
+            // the session's start applied to the first one. A model that changes with them brings
+            // its own window and level support, so the roster is asked about it.
+            let model_before =
+                super::models::model_in_force(self.session.model(), config).to_string();
+            self.session.reload_project_overrides(self.settings, config);
+            if super::models::model_in_force(self.session.model(), config) != model_before {
+                super::models::ask_again_about_the_model_in_force(self.session, config);
+            }
             with_standing(
                 self.session,
                 self.conversation,
@@ -438,6 +449,7 @@ impl Held<'_> {
     }
 
     pub(super) fn mcp(&mut self, terminal: &mut Tty, argument: &str, skip_permissions: bool) {
+        let wheel_rows = self.session.wheel_rows();
         crate::mcp_command::run(
             self.session,
             self.settings,
@@ -447,7 +459,10 @@ impl Held<'_> {
                 true => bravebot_agent::servers::Asking::Bypass,
                 false => bravebot_agent::servers::Asking::Person,
             },
-            &mut crate::mcp_command::TerminalAsker { terminal },
+            &mut crate::mcp_command::TerminalAsker {
+                terminal,
+                wheel_rows,
+            },
         );
     }
 
@@ -476,6 +491,7 @@ impl Held<'_> {
             self.answers.rules.permissions.clone(),
             &mut Trail::new(),
         );
+        let wheel_rows = self.session.wheel_rows();
         super::plugin_command(
             self.session,
             home.as_deref(),
@@ -484,6 +500,7 @@ impl Held<'_> {
             argument,
             &mut crate::plugin_command::TerminalAsker {
                 terminal,
+                wheel_rows,
                 catalogue: &catalogue,
                 definitions: &definitions,
             },
@@ -560,11 +577,12 @@ impl Held<'_> {
     pub(super) fn remove_checkout_command(&mut self, terminal: &mut Tty, id: &str) {
         let kept = self.workspace.session_checkouts();
         let named = kept.iter().find(|listed| listed.id == id).cloned();
+        let wheel_rows = self.session.wheel_rows();
         remove_checkout(
             self.session,
             kept,
             id,
-            |listed| crate::confirm::ask_remove_checkout(terminal, listed),
+            |listed| crate::confirm::ask_remove_checkout(terminal, wheel_rows, listed),
             |id| {
                 self.workspace
                     .remove_session_checkout(id, &mut self.answers.trust)
@@ -601,7 +619,8 @@ impl Held<'_> {
                 self.settings,
             ));
         let mut trail = Trail::new();
-        let mut asking = crate::confirm::TerminalConfirmer::new(terminal);
+        let mut asking =
+            crate::confirm::TerminalConfirmer::new(terminal, self.session.wheel_rows());
         let mut confirmer =
             bravebot_agent::Confining::new(&mut asking, permission_mode, task.auto_vetting);
         match turn::apply_checkout_asked_for(

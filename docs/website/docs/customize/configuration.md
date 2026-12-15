@@ -56,7 +56,7 @@ configuration OK
   endpoint  https://ai-chat.bsg.brave.com/v1/chat/completions
   premium   https://ai-gateway-api.bsg.brave.com/v1/chat/completions, without a premium key, so requests go to the endpoint above
   key id    …
-  model     automatic-bravebot (default)
+  model     claude-3-haiku (default)
   key       … (never transmitted)
   settings  no settings.json
 
@@ -97,6 +97,7 @@ Everything that should outlive a session lives here:
 | `~/.bravebot/trusted/<directory>.jsonl` | the yes to the startup question, one file per directory ([remembering the answer](../security/trust.md#remembering-the-answer)) |
 | `~/.bravebot/untrusted/<directory>.jsonl` | the [delegate definitions' memories](agents.md#memory) a write left untrusted, one per directory |
 | `~/.bravebot/bedrock-refusals.json` | the AWS Bedrock models that refused the request for their thinking to be shown as it happens, each kept for 30 days so the first request of a later session leaves it out; delete the file to ask again |
+| `~/.bravebot/model-windows.json` | the window last reported per model, each kept for 30 days; delete the file to start from the default again |
 | `~/.bravebot/stage-writes` | the directories a confined program may write, one per line, which later sessions leave out of the search for the programs Brave Bot starts itself; delete the file to clear it |
 | `~/.bravebot/history` | prompts you have sent |
 | `~/.bravebot/model` | the model chosen with `/model` |
@@ -161,7 +162,7 @@ history somewhere with none of that behind it.
 :::note
 Nothing recalled from `~/.bravebot` is fed straight to a turn. A recalled prompt is placed in the
 input box, where you read it and press Enter. That keystroke is what makes it trusted, exactly as
-typing it would have. A model name the server does not recognise is reset to the automatic entry
+typing it would have. A model name the server does not recognise is refused or reset by it
 rather than obeyed.
 :::
 
@@ -331,7 +332,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.denyRead`, `sandbox.filesystem.denyWrite` | every file's entries are kept |
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `imageGif`, `swarm` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -402,6 +403,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `sharedSkillDirectories` | the directories of skills kept for other agents to read: `~/.agents/skills`, `~/.claude/skills`, or both. Neither is read until named. Read from your own file and the file `--settings` names only ([details](skills.md#trust)) |
 | `limit` | the most tokens or premium requests a session may spend before it asks ([below](#limit)) |
 | `maxRunningDelegates` | the most delegates one turn may have running at once ([below](#maxrunningdelegates)) |
+| `swarm` | `true` turns on swarm mode, off by default ([below](#swarm)) |
 | `env` | variables, in Claude Code's own shape |
 | `permissions` | which actions to refuse, and which to ask about ([below](#permissions)); `permissions.startInAuto` opens sessions in the auto mode ([below](#permissionsstartinauto)) |
 | `provider` | an OpenAI-compatible gateway, with any extra request headers it carries ([below](#reaching-an-openai-compatible-gateway)), or an AWS account ([below](providers/bedrock.md#naming-more-than-three-models)). A gateway's token can be named in `env`, stored with `bravebot auth login gateway`, held in a file `options.keyFile` names, or written as `options.apiKey` ([the credential](providers/openai-compatible.md#the-credential)) |
@@ -457,7 +459,7 @@ uses is `BRAVEBOT_USE_BEDROCK`.
 file or a profile still setting it falls back to the Brave backend without an error. Rename it.
 
 `BRAVEBOT_DEFAULT_MODEL` was called `BRAVE_AI_CHAT_DEFAULT_MODEL`. The old name also reads as unset, so
-a run asks for the model the build was made with (or `automatic-bravebot`) until you rename it.
+a run asks for the model the build was made with (`claude-3-haiku`) until you rename it.
 :::
 
 **The environment wins over all three files.** A variable exported in your shell overrides the same
@@ -534,8 +536,8 @@ answers.
 written for another tool puts here. Each resolves to something reachable: the model your AWS account
 named for that tier, and otherwise that tier's name on the Brave roster. A tier word is never sent as
 written, because a service has never heard of it. Any other name is used exactly as you wrote it.
-Bedrock refuses a model it does not recognise, and the aichat endpoint silently resets one to
-`automatic-bravebot`, which is the key appearing to work while changing nothing.
+Bedrock refuses a model it does not recognise, and the aichat endpoint may refuse or silently reset one, which is the key appearing to work while
+changing nothing.
 
 ### `advisorModel`
 
@@ -923,6 +925,30 @@ running holds a context of its own and may have a model request in flight, so a 
 the most a turn can spend at once, and a smaller one lowers how many requests reach your gateway at
 the same moment. The planner and the delegates cannot change it.
 
+### `swarm`
+
+```json
+{ "swarm": true }
+```
+
+Turns on swarm mode, a team of delegates that share a task board and may send each other text. It
+is off unless a settings file says `true`: a string, a number, `null` and a list leave it off, and
+with it off nothing about delegates changes. Only your own file (`~/.bravebot/settings.json`) and
+the file `--settings` names are read for it. A settings file in a repository, or the managed file,
+cannot turn it on, since a file that arrives with a clone is not yours. A project or local file
+that names it is ignored and reported, and `bravebot doctor` names it. A change takes effect at the
+start of the next turn, and the planner and the delegates cannot change it.
+
+With it on, the planner is offered `team_board`, which writes a board of tasks, each with the ids of
+the tasks it depends on. The driver starts each task's delegate when every task it depends on has
+finished, within the limit on running delegates ([`maxRunningDelegates`](#maxrunningdelegates)), and
+hands it the reports of those tasks. A task that cannot start for a reason that does not lift when a
+delegate ends, such as a checkout refused under the `read-only` sandbox mode, is marked failed and
+the planner is told why; the tasks that do not depend on it still start. The delegates of a board can
+send text to each other's tasks with `message_session`, nothing is asked for each message, and a
+delegate that has read content nobody vouched for cannot send. With it off, `team_board` is not
+offered and delegates cannot message each other.
+
 ### `deferMcpToolsAbove`
 
 ```json
@@ -1156,21 +1182,25 @@ documents show:
   no other, so where it is used, assume the wheel and a click arrive, and that a drag, the target
   under the pointer and a column past 223 may not.
 
-Run with tmux 3.8 and GNU screen 4.00.03 (FAU) on macOS, a single pane filling the whole window, no
-splits: the wheel scrolled the transcript, and a right click opened the session's own menu, through
-both, byte-identical to running outside either. A drag that selected text and a release that followed
-copied the selection to the system clipboard through tmux, by the platform's own clipboard command
-rather than by OSC 52 (the session is local, not reached over `ssh`, so OSC 52 is not the path either
-takes here). tmux forwarded the wheel and the click whether its own `mouse` option was on or off, for
-this one pane filling the window: the option is what tmux needs to tell a click on its own status
-line or a pane's border from a click meant for the pane, and there is neither here. Screen forwarded
-both with no multiplexer setting of its own, asked or not: an SGR report matches none of the escape
-sequences screen reads for itself, so it passes through a window the way a byte sequence screen does
-not recognize at all does.
+Verified with tmux 3.8 and GNU screen 4.00.03 (FAU) on macOS in a 260 by 40 PTY:
 
-Not run: a drag held past the bottom edge, and the scrollbar, the footer naming what the pointer is
-over, copying through GNU screen specifically (only tmux's copy was checked against the clipboard),
-a column past 223 behind either multiplexer, and more than one pane or window open at once in either.
+- **tmux 3.8** (with `mouse` both off and on): a single wide pane forwards SGR reports at column 250
+  (`ESC[<0;250;10M`, release, wheel and right click) verbatim. With two horizontal panes
+  (`split-window -h`) and the right pane focused, tmux translates outer column 250 to pane-local SGR
+  column 119 (`ESC[<0;119;10M`, release, wheel and right click) for both `mouse` off and on. With
+  two windows (`new-window -d`), tmux forwards SGR reports at column 250 verbatim to the active
+  window. A drag's copy reaches the system clipboard through the local platform clipboard command
+  (`pbcopy`) rather than OSC 52 (the session is local, not over `ssh`).
+- **GNU screen 4.00.03 (FAU)**: screen requests only mode 1000 (`?1000h`) from the outer terminal
+  and never asks for SGR mode 1006 (`?1006h`), so an outer terminal following screen's request sends
+  plain X10/1000 reports capped at column and row 223. When SGR reports past column 223
+  (`ESC[<0;250;10M`, release, wheel and right click) arrive from the outer terminal, screen passes
+  those unrecognized bytes verbatim to the active window in a single window, with two windows open,
+  and with two split regions (without translating a split region's origin). Clipboard copy inside
+  screen succeeds through the local platform clipboard command (`pbcopy`) and writes to the system
+  clipboard, while raw OSC 52 (`ESC]52;c;...BEL`) is swallowed by screen and does not reach the
+  outer terminal.
+
 Where the wheel and a drag do nothing, check what the multiplexer forwards first. Hold the modifier
 above to select with the terminal in the meantime, or set `tui.mouse` to `false`, which stops the
 session asking for the mouse at all.
@@ -1201,7 +1231,8 @@ How many rows of the transcript one mouse wheel notch scrolls, in the session vi
 [the scroller](../using/transcript.md) alike, and how many rows of the list and of the edits it
 scrolls in [the files view](../using/sessions.md#the-files-the-session-wrote). It is also how many
 rows or items a notch moves the cursor in a picker, in the search over earlier prompts, in the lists of
-sessions, in the list offered under the box and in the right-click menu. Without this key it is 3,
+sessions, in the list offered under the box and in the right-click menu, and how many rows a notch
+scrolls an approval or other question whose body scrolls. Without this key it is 3,
 which is what a terminal's own scrollback moves.
 
 Terminals disagree about how many events a notch sends, and a trackpad swipe sends a stream of them,
@@ -1457,9 +1488,10 @@ for is not a default. Write both and the ceiling you wrote is the bound.
 A command is never given less than one second, and that figure is not configurable: below it a command
 would end at the moment it began.
 
-**Reaching the deadline is not a failure.** The command is stopped and whatever it printed comes back,
-which is why a server or a watcher is better started with `background: true` instead: see
-[the tools reference](../reference/run-tool.md#a-line-has-a-deadline).
+**Reaching the deadline is not a failure.** A command a job can hold is handed to the background at its
+deadline and goes on running, and any other command is stopped and whatever it printed comes back. A
+server or a watcher is better started with `background: true` from the first, so nothing waits on it at
+all: see [the tools reference](../reference/run-tool.md#a-line-has-a-deadline).
 
 A figure of `0` leaves the built-in one in force rather than meaning "no limit": so does anything that
 is not a whole number of seconds. The agent is told both figures, so a ceiling you raise is one it
@@ -1624,7 +1656,11 @@ whichever tool got there.
 **`additionalDirectories` asks before it opens.** Each name is put to you as its own question when the
 session opens, and one you accept is opened by the route [`/add-dir`](../reference/commands.md) takes
 and trusted for the session on the same terms. One you decline is neither reachable nor trusted. A
-relative name means a path under the workspace. See
+relative name means a path under the workspace. A name that starts with two slashes or two
+backslashes, such as `//srv/shared`, is refused and reported rather than put to you, on every system:
+it is a network path on Windows, and a name from a project file is refused the same way wherever it is
+read. Releases up to 0.25.0 opened `//srv/shared` as `/srv/shared` on macOS and Linux, so after
+upgrading, write the entry with one leading slash. See
 [Trusted directories](../security/trust.md#every-way-a-rule-gets-written).
 
 `defaultMode` is parsed so that a file carrying it is not rejected, and **acted on by nothing**: if
@@ -1905,8 +1941,7 @@ a summary, in the request only.
 that figure is the budget for whichever model you chose. You do not normally set this at all.
 
 A budget you set by hand outranks the advertised one. The built-in default of 24,000 prompt tokens
-only stands in for two cases: the automatic entry, whose model is resolved per request so no single
-window describes it, and a model that advertises nothing.
+only stands in for a model that advertises nothing.
 
 An advertised figure is believed even where it is small, and never raised. A budget that makes no
 sense falls back to the default rather than disabling compaction, so a misconfiguration cannot

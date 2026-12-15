@@ -857,7 +857,7 @@ const MAY_ASK_FOR_ALL_FEATURES: [(&str, &str, usize, &str); 14] = [
         "a lint run",
     ),
     (
-        ".githooks/pre-commit",
+        ".githooks/pre-push-checks",
         "cargo clippy --all-targets --all-features -- -D warnings",
         1,
         "a lint run",
@@ -943,6 +943,7 @@ fn no_build_or_release_command_passes_a_seam_or_all_features_but_the_lint_runs_b
         "README.md",
         ".github/workflows/ci.yml",
         ".githooks/pre-commit",
+        ".githooks/pre-push-checks",
         "ui/scripts/build-bridge.sh",
         "ui/package.json",
         "ui/README.md",
@@ -1959,8 +1960,10 @@ fn the_bodies_that_make_a_host_and_every_reader_of_the_stand_in_variable_and_the
         release_callers(".access_token()"),
         [
             ("crates/agent/src/chatgpt.rs".to_string(), 1),
+            ("crates/agent/src/mcp_oauth.rs".to_string(), 1),
             ("crates/agent/src/xai.rs".to_string(), 1),
             ("crates/aichat/src/responses.rs".to_string(), 1),
+            ("crates/skus/src/mcp_oauth/mod.rs".to_string(), 1),
         ]
     );
     assert_eq!(
@@ -1969,6 +1972,7 @@ fn the_bodies_that_make_a_host_and_every_reader_of_the_stand_in_variable_and_the
             ("crates/agent/src/chatgpt.rs".to_string(), 1),
             ("crates/agent/src/xai.rs".to_string(), 2),
             ("crates/aichat/src/lib.rs".to_string(), 1),
+            ("crates/skus/src/mcp_oauth/mod.rs".to_string(), 1),
             ("crates/skus/src/oauth/renew.rs".to_string(), 1),
         ]
     );

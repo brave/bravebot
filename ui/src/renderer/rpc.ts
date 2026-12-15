@@ -1,5 +1,6 @@
 import { RequestFailed } from './rewind'
 import * as t from './transcript'
+import type { SessionRequests } from '../shared/protocol'
 
 /** Raised for the one failure that needs its own screen rather than a line of text. */
 export class Unconfigurable extends Error {}
@@ -21,6 +22,17 @@ export async function call<T>(method: string, params?: Record<string, unknown>):
   const answer = await window.bravebot.request<T>(method, params)
   unwrap(answer)
   return answer.ok as T
+}
+
+/**
+ * [`call`] for a method `SessionRequests` lists: the parameters are checked against that method's
+ * declaration, and the answer is the one it names. The request sent is the same as `call`'s.
+ */
+export function callSession<M extends keyof SessionRequests>(
+  method: M,
+  params: SessionRequests[M]['params'],
+): Promise<SessionRequests[M]['answer']> {
+  return call<SessionRequests[M]['answer']>(method, params as unknown as Record<string, unknown>)
 }
 
 /**

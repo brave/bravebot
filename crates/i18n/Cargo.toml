@@ -10,4 +10,16 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["terminal"]
+# The messages the terminal, the desktop window and the agent say, and the `t!` that reaches them.
+# The phone links the crate without it, so its library holds the phone's words and not those.
+terminal = []
+
 [dependencies]
+
+[dev-dependencies]
+# The messages each state of a phone screen names, which the catalogs are held to from the other
+# side (crates/i18n/src/phone.rs). Nothing else here reaches the presenter, and the presenter
+# links no catalog.
+bravebot-session-presenter = { path = "../session-presenter" }

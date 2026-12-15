@@ -1778,6 +1778,72 @@ fn a_request_refused_on_its_contents_is_asked_again_without_the_breakpoints() {
     assert!(second.body.contains(r#""content":"hi""#), "{}", second.body);
 }
 
+/// The answer in front of the last user turn carries a breakpoint of its own, which makes its
+/// content a block list. A service that refuses the request over the breakpoint is asked again
+/// with no breakpoint anywhere, and the answer goes back as the bare string it was stored as, so
+/// the retry is the conversation and not a rewritten copy of it.
+///
+/// Rejects a retry that keeps the mark on the answer, and one that leaves the answer's content as
+/// a block list.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_refused_request_carrying_the_answers_mark_is_asked_again_with_the_answer_unmarked() {
+    let (endpoint, received) = serve_attempts(vec![
+        Attempt::Status(400),
+        Attempt::Frames(vec![
+            frame(r#"{"model":"served-model","choices":[{"delta":{"content":"ok"}}]}"#),
+            frame("[DONE]"),
+        ]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::WebFetch]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let mut client = AichatClient::new(&config, &egress);
+    let request = ChatRequest::new(
+        "a-model-that-refuses-the-answers-breakpoint",
+        vec![
+            Message::user("hi"),
+            Message::assistant("hello"),
+            Message::user("and again"),
+        ],
+    );
+    client
+        .complete_streaming(&mut policy, &request, |_| {})
+        .expect("the turn survives the refusal");
+    assert_eq!(client.attempts(), 2);
+
+    let first = received.recv().expect("a first request");
+    let second = received.recv().expect("a second request");
+    let first_body: serde_json::Value = serde_json::from_str(&first.body).expect("json body");
+    let second_body: serde_json::Value = serde_json::from_str(&second.body).expect("json body");
+
+    assert_eq!(
+        first_body["messages"][1]["content"],
+        serde_json::json!([{"type": "text", "text": "hello", "cache_control": {"type": "ephemeral"}}]),
+        "the first request did not mark the answer: {}",
+        first.body
+    );
+    assert!(
+        !second.body.contains("cache_control"),
+        "the retry still carries a breakpoint: {}",
+        second.body
+    );
+    assert_eq!(
+        second_body["messages"][1]["content"],
+        serde_json::json!("hello"),
+        "the retry did not restore the answer's content: {}",
+        second.body
+    );
+}
+
 /// What a service refused outlives the client that found out. A client is built per request, so a
 /// refusal remembered only by that client would be re-learned every turn, and the round trip this
 /// spends once would be spent on every request instead.
@@ -2749,8 +2815,8 @@ fn the_model_listing_is_fetched_from_the_models_path() {
     let models =
         bravebot_aichat::models::list(&mut policy, &config, &egress).expect("the list arrives");
 
-    assert_eq!(models[0].key, DEFAULT_MODEL);
-    assert_eq!(models[1].key, "claude-3-sonnet");
+    assert_eq!(models.len(), 1, "{models:?}");
+    assert_eq!(models[0].key, "claude-3-sonnet");
 
     let captured = received.recv().expect("request captured");
     assert!(
@@ -6495,6 +6561,76 @@ fn both_requests_of_an_anthropic_turn_send_the_same_tools_and_prompt_with_the_sa
     );
 }
 
+/// DELEGATE-35 on the `anthropic` wire: the tool definitions and the system prompt of a delegate's
+/// first request are the bytes of its parent's first request, with the same breakpoints on them, and
+/// the messages after them differ. The delegate holds the parent's tool list and system message with
+/// a brief and a task after the system message, so the portions a service's cache matches first are
+/// the parent's. Each portion is compared as the bytes it was sent as, since the prefix runs tools,
+/// system, messages whatever order the JSON keys are written in.
+///
+/// This pins that the wire writes equal tools and an equal system message the same way whatever the
+/// conversation after them holds. It does not show that the agent hands a delegate the parent's
+/// tools and system message, which the turn tests of DELEGATE-35 pin, or what a service's cache
+/// does with them.
+///
+/// Rejects a wire that writes something of the conversation into the tool list or the system prompt
+/// (a message count, a timestamp) or that moves a tool or prompt breakpoint when the conversation
+/// after them is longer, which ends the shared prefix at the first byte that differs.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_first_anthropic_request_starts_with_its_parents_tools_and_system_bytes() {
+    let (endpoint, received) = serve_attempts(vec![
+        Attempt::Json(MESSAGES_REPLY.into()),
+        Attempt::Json(MESSAGES_REPLY.into()),
+    ]);
+    let config = config_for(&endpoint);
+    let provider = anthropic_at(&endpoint);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = open_policy(&mut sink);
+    let (parent, _) = the_two_requests_of_a_turn("anthropic/claude-prefix");
+    let tools = parent.tools.clone().expect("the parent offers tools");
+    let delegate = ChatRequest::new(
+        "anthropic/claude-prefix",
+        vec![
+            Message::system("be brief, the project is bravebot"),
+            Message::user("You are a delegated agent"),
+            Message::user("look at the task words"),
+        ],
+    )
+    .with_tools(tools);
+
+    for request in [&parent, &delegate] {
+        AnthropicClient::new(&config, &egress, &provider, "claude-prefix", None)
+            .complete(&mut policy, request)
+            .expect("the reply was read");
+    }
+
+    let sent: Vec<Captured> = received.try_iter().collect();
+    assert_eq!(sent.len(), 2);
+    let (a, b) = (json_of(&sent[0]), json_of(&sent[1]));
+    for portion in ["tools", "system"] {
+        let bytes = a[portion].to_string();
+        assert_eq!(b[portion].to_string(), bytes, "the {portion} changed");
+        for request in &sent {
+            assert!(
+                request.body.contains(&bytes),
+                "the {portion} are not on the wire as one run of bytes: {}",
+                request.body
+            );
+        }
+    }
+    assert!(
+        a["tools"].to_string().contains("cache_control")
+            && a["system"].to_string().contains("cache_control"),
+        "the portions carry no breakpoint, so the comparison does not cover one: {a}"
+    );
+    assert_ne!(
+        a["messages"], b["messages"],
+        "the two requests hold the same conversation, so the portions were not compared across a difference"
+    );
+}
+
 /// BACKEND-32 on a gateway wire: the tool definitions and the messages the first request sent are
 /// the bytes the second request starts with, the breakpoints and the default hour on the tools and
 /// the system prompt among them, and the second adds only the call and its result. The breakpoint
@@ -8816,6 +8952,47 @@ fn a_chosen_variant_reaches_the_responses_body_and_cannot_overwrite_what_the_tur
     );
     assert_eq!(body["store"], false);
     assert_eq!(body["stream"], true);
+}
+
+/// LABEL-8 and BACKEND-15 over the wire: a model's options and the variant a request names do not
+/// put the service's own web retrieval switches in the Responses body a client sends, and the
+/// plugin that retrieves nothing and the option that names no retrieval still arrive. The
+/// regression it rejects is a `complete` path that merges options without the retrieval filter.
+#[test]
+fn options_and_a_variant_cannot_switch_on_retrieval_in_the_responses_body()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (endpoint, received) = serve_stream(text_reply(&["ok"]));
+    let text = format!(
+        r#"{{"provider": {{"a-responses-gateway": {{"npm": "@ai-sdk/openai",
+            "options": {{"baseURL": "{endpoint}/v1"}},
+            "models": {{"a-model": {{
+                "options": {{"plugins": [{{"id": "web"}}, {{"id": "file-parser"}}], "top_k": 5}},
+                "variants": {{"v": {{"web_search_options": {{}}}}}}
+            }}}}}}}}}}"#
+    );
+    let serde_json::Value::Object(root) = serde_json::from_str(&text)? else {
+        return Err("not an object".into());
+    };
+    let provider = bravebot_config::provider::Provider::all(&root)
+        .pop()
+        .ok_or("no provider was read")?;
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = open_policy(&mut sink);
+
+    responses_client(&egress, &provider, "a-model")
+        .complete(
+            &mut policy,
+            &ChatRequest::new("a-responses-gateway/a-model", vec![Message::user("hi")])
+                .with_variant(Some("v".to_string())),
+        )
+        .map_err(|error| format!("the reply was not read: {error:?}"))?;
+
+    let body = json_of(&received.recv()?);
+    assert!(body.get("web_search_options").is_none(), "{body}");
+    assert_eq!(body["plugins"], serde_json::json!([{"id": "file-parser"}]));
+    assert_eq!(body["top_k"], 5);
+    Ok(())
 }
 
 /// A final event this cannot read is an unreadable reply, which a second request would only repeat,

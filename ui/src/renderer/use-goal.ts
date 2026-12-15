@@ -1,9 +1,9 @@
 import { useCallback, useEffect, type MutableRefObject, type SetStateAction } from 'react'
-import { answerTone, verdictTone, type GoalAnswer, type GoalContinued, type GoalJudged, type GoalSnapshot } from '../shared/goal'
+import { answerTone, verdictTone, type GoalJudged, type GoalSnapshot } from '../shared/goal'
 import { askingFirst } from './can-send'
 import { markersOf } from './interjecting'
 import type { Live } from './live'
-import { call } from './rpc'
+import { callSession } from './rpc'
 import { RequestFailed } from './rewind'
 import type { Staged } from './staging'
 import * as t from './transcript'
@@ -81,7 +81,7 @@ export function useGoal({ openedLives, updateSession, dequeuing, live, livesRevi
    */
   const command = useCallback(async (handle: string, argument: string, staged: Staged[]) => {
     try {
-      const answer = await call<GoalAnswer>('session.goal', { session: handle, argument, ...markersOf(staged) })
+      const answer = await callSession('session.goal', { session: handle, argument, ...markersOf(staged) })
       updateSession(handle, (old) => old ? { ...old, goal: answer.goal, entries: [...old.entries, t.goalNoticed(answer.lines.join('\n'), answerTone(answer))] } : old)
     } catch (error) {
       updateSession(handle, (old) => old ? { ...old, entries: [...old.entries, t.errored(error instanceof RequestFailed ? error.reason : String(error))] } : old)
@@ -115,7 +115,7 @@ export function useGoal({ openedLives, updateSession, dequeuing, live, livesRevi
       if (!mayContinue(item, dequeuing.current.has(item.handle))) continue
       const handle = item.handle
       updateSession(handle, (old) => old ? { ...old, goalNext: false } : old)
-      void call<GoalContinued>('session.goal.continue', { session: handle })
+      void callSession('session.goal.continue', { session: handle })
         .catch((error) => {
           updateSession(handle, (old) => old ? { ...old, entries: [...old.entries, t.errored(error instanceof RequestFailed ? error.reason : String(error))] } : old)
         })

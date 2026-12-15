@@ -348,6 +348,11 @@ class Work(unittest.TestCase):
                     sr.labels_for(dict(PROBLEM, kind="bug", area=area)), [f"area/{area}", "bug", "session-analysis"]
                 )
 
+    def test_infrastructure_is_not_an_area_here_and_gets_no_label(self):
+        self.assertEqual(
+            sr.labels_for(dict(PROBLEM, kind="bug", area="infrastructure")), ["bug", "session-analysis"]
+        )
+
     def test_a_session_is_marked_only_once_every_problem_in_it_is_settled(self):
         self.analysis("a", [PROBLEM, PROBLEM])
         self.check("a-p1", verdict="confirmed")

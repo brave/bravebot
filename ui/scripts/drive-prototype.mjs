@@ -21,7 +21,7 @@ import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, re
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { askedPlan, makeWorld, startModelService } from './drive-world.mjs'
+import { askedPlan, attachHostWindow, makeWorld, startModelService } from './drive-world.mjs'
 import { SHOTS_DIR, trustQuestion } from './drive-support.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -134,22 +134,7 @@ let page
 const errors = []
 mkdirSync(SHOTS_DIR, { recursive: true })
 try {
-  const { chromium } = await import('playwright-core')
-  const started = Date.now()
-  while (!page) {
-    if (Date.now() - started > 40_000) throw new Error(`the window never came up. The host said:\n${said}`)
-    try {
-      browser ??= await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`)
-      page = browser.contexts().flatMap((context) => context.pages()).find((candidate) => candidate.url().includes('prototype.html'))
-    } catch {
-      browser = undefined
-    }
-    if (!page) await sleep(300)
-  }
-  page.setDefaultTimeout(20_000)
-  page.on('pageerror', (error) => errors.push(error.message))
-  page.on('requestfailed', (request) => errors.push(`${request.url()} failed`))
-  page.on('console', (message) => message.type() === 'error' && !/Failed to load resource/.test(message.text()) && errors.push(message.text()))
+  ;({ browser, page } = await attachHostWindow({ port: debugPort, said: () => said, errors, failedRequests: true }))
   const text = (selector) => page.locator(selector).first().innerText()
   /** A picture of the window at a step, kept beside the others so a person can see what was checked. */
   const shot = (name) => page.screenshot({ path: `${SHOTS_DIR}/prototype-${name}.png` })

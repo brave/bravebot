@@ -1,7 +1,9 @@
 """The selftest of bench.py: `bench.py --selftest` imports this module and calls `selftest()`."""
 
+import contextlib
 import http.client
 import http.server
+import io
 import json
 import math
 import os
@@ -13,6 +15,8 @@ import sys
 import tempfile
 import threading
 import urllib.request
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import bench
 
@@ -91,6 +95,65 @@ print(json.dumps({"schema": 1, "ok": True, "status": 0, "reply": reply, "session
 '''
 
 
+# Seconds the selftest lets the stand-in server take for its whole exchange.
+STUB_DEADLINE = 30
+
+
+def selftest_overlapping_runs_keep_private_fixtures():
+    """A second invocation can finish while the first still needs its workspace and home."""
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = pathlib.Path(tmp)
+        config = scratch / "config.json"
+        config.write_text(json.dumps({"contestants": [
+            {"name": name, "tool": "bravebot", "configured": True} for name in ("a", "b")]}))
+        outer, inner = [], []
+
+        def invoke(name, seen):
+            args = SimpleNamespace(config=config, only=None, scenarios="configured_hello",
+                                   out=scratch / name, no_warmup=False, repeats=2)
+
+            def turn(contestant, workdir, *args, **kwargs):
+                home = pathlib.Path(contestant["env"]["BRAVEBOT_HOME"])
+                seen.append((workdir, home))
+                marker = workdir / "marker"
+                assert not marker.exists()
+                marker.write_text(name)
+                if seen is outer and len(seen) == 1:
+                    invoke("inner", inner)
+                    assert marker.read_text() == name
+                    assert (home / "settings.json").is_file()
+                    assert all(not path.parent.exists() for path in inner[0])
+                if name == "failed":
+                    raise RuntimeError("interrupted turn")
+                return bench.TurnResult(bench.Usage(fresh=1), "8 ledger_probe")
+
+            with patch.object(bench, "run_turn", turn), contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                bench.cmd_run(args)
+            # Two contestants each run one warm-up and two scored repeats at the same paths.
+            assert len(seen) == 6 and len(set(seen)) == 1, seen
+            assert len(bench.load_records(args.out)) == 4
+
+        invoke("outer", outer)
+        assert set(outer[0]).isdisjoint(inner[0])
+        failed = []
+        try:
+            invoke("failed", failed)
+            raise AssertionError("the interrupted turn did not propagate")
+        except RuntimeError as error:
+            assert str(error) == "interrupted turn"
+        for workdir, home in (outer[0], inner[0], failed[0]):
+            assert workdir != home and workdir.parent == home.parent
+            assert not workdir.parent.exists()
+
+
+def run_and_check_cleanup(contestant, scenario, records):
+    """Standalone scenarios must leave neither a workspace nor a fixture home behind."""
+    with tempfile.TemporaryDirectory() as tmp, patch.object(tempfile, "tempdir", tmp):
+        bench.run_scenario(contestant, scenario, 0, records.append)
+        assert not list(pathlib.Path(tmp).iterdir())
+
+
 def selftest_configuration():
     """The scenarios that load skills and MCP servers: their fixtures, checks and report."""
     by_name = {s.name: s for s in bench.scenarios()}
@@ -124,7 +187,7 @@ def selftest_configuration():
                               stdout=subprocess.PIPE, text=True)
     # A server that stops answering ends the selftest: the timer kills it, `readline` then returns
     # an empty line and the JSON read fails.
-    watchdog = threading.Timer(bench.STUB_DEADLINE, server.kill)
+    watchdog = threading.Timer(STUB_DEADLINE, server.kill)
     watchdog.start()
     try:
         def ask(method, params=None):
@@ -233,12 +296,11 @@ def selftest_configuration():
         for loads, passes in ("1", True), ("0", False):
             contestant = dict(real, bin=str(fake), env={"FAKE_LOADS": loads})
             records = []
-            bench.run_scenario(contestant, load, 0, records.append)
+            run_and_check_cleanup(contestant, load, records)
             assert [r["turn"] for r in records] == [0, 1], records
             assert [r["ok"] for r in records] == [passes, True], records
             assert records[0]["loaded"] == ([bench.SKILL_NAME] if passes else []), records
             assert records[0]["baseline"] == "s" and records[0]["cache_read"] == 500
-            assert not bench.home_path(load).exists()
     finally:
         shutil.rmtree(scratch)
 
@@ -689,11 +751,10 @@ def _selftest_retries(slept):
     # run with no cost, and the run is not left half started.
     for scenario in (rate, stream):
         records = []
-        bench.run_scenario(dict(reference, retries=0), scenario, 0, records.append)
+        run_and_check_cleanup(dict(reference, retries=0), scenario, records)
         assert [r["ok"] for r in records] == [False] and "error" in records[0], records
         assert records[0]["endpoint"]["chat_requests"] == 2
         assert "  ref: %s did not finish in 1 of 1 runs" % scenario.name in bench.render_retries(records)
-    assert not bench.home_path(rate).exists()
 
     # bravebot: a stand-in for it gets the endpoint through what the real one reads, a provider entry
     # in the settings file of its own state directory and the endpoint variable, with `--safe`, the
@@ -707,12 +768,11 @@ def _selftest_retries(slept):
                  "args": ["--settings", "x.json"]}
         for scenario in (baseline, rate, stream):
             records = []
-            bench.run_scenario(brave, scenario, 0, records.append)
+            run_and_check_cleanup(brave, scenario, records)
             assert [r["ok"] for r in records] == [True], (scenario.name, records)
             stats = records[0]["endpoint"]
             assert stats["chat_requests"] == (2 if scenario is baseline else 3), stats
             assert records[0]["reads"] == [bench.RETRY_FILE]
-            assert not bench.home_path(scenario).exists()
         # The endpoint is part of the contestant, so a contestant that was left as the config wrote it
         # is not changed by a run.
         assert brave["args"] == ["--settings", "x.json"] and "env" not in brave
@@ -905,6 +965,16 @@ def _selftest_long_runs():
     compact, large, warm, cold, nested = (by_name[n] for n in (
         "compaction_recall", "large_output", "resume_warm", "resume_after_gap", "delegate_nested"))
 
+    # The digest is the first eight hex characters of the SHA-256 of the label. The literals were
+    # computed with hashlib outside bench.py ("" and "abc" are the published SHA-256 test vectors), so
+    # a different hash or a different length fails here, and so does a fixture key that stops using it.
+    assert bench._digest("") == "e3b0c442" and bench._digest("abc") == "ba7816bf"
+    assert bench._digest("abc") != bench.hashlib.md5(b"abc").hexdigest()[:8]
+    assert bench._digest("skill-word") == "40ac32fb" and bench.SKILL_WORD == "40ac32fb"
+    assert bench.SKILL_STEP == "R-fc143efc"
+    assert bench._big_key(1) == "2abcf193" and bench.NESTED_KEY == "5c0564f7"
+    assert bench.RETRY_KEY == "86df9ac2" and bench.LARGE_KEY == "74a1f29d"
+
     # compaction_recall: COMPACT_FILES files, each with its own key once among filler and a known line
     # count, and no prompt gives a key away. The first turns ask for a line count, which a reply can
     # only give after reading, and the last asks for the first file's key, so a tool that dropped
@@ -921,6 +991,9 @@ def _selftest_long_runs():
     assert len({bench._big_key(n) for n in range(1, bench.COMPACT_FILES + 1)}) == bench.COMPACT_FILES
     assert len(compact.turns) == bench.COMPACT_FILES + 1 and compact.tools == ("bravebot",)
     assert compact.env == {"BRAVEBOT_CONTEXT_BUDGET": str(bench.COMPACT_BUDGET)} and bench.COMPACT_BUDGET > 0
+    # The budget is the 12,000 tokens the README and the description state, and it reaches the command
+    # as the environment variable the scenario sets.
+    assert bench.COMPACT_BUDGET == 12000 and compact.env["BRAVEBOT_CONTEXT_BUDGET"] == "12000"
     assert not any(bench._big_key(n) in t.prompt for t in compact.turns for n in range(1, bench.COMPACT_FILES + 1))
     for turn in compact.turns[:-1]:
         assert turn.check(None, f"{bench.BIG_LINES} lines") and not turn.check(None, str(bench.BIG_LINES - 1))
@@ -1014,7 +1087,7 @@ def _selftest_long_runs():
         records, seen = run(compact, FAKE_RECALL="1", FAKE_COMPACT="1", BRAVEBOT_CONTEXT_BUDGET="999999")
         assert [r["ok"] for r in records] == [True] * (bench.COMPACT_FILES + 1), records
         assert all("--trace" in s["args"] for s in seen), seen
-        assert {s["budget"] for s in seen} == {str(bench.COMPACT_BUDGET)}, seen
+        assert {s["budget"] for s in seen} == {str(bench.COMPACT_BUDGET)} == {"12000"}, seen
         assert "--resume" not in seen[0]["args"] and "--incognito" not in seen[0]["args"]
         assert all(s["args"][s["args"].index("--resume") + 1] == "s-1" for s in seen[1:]), seen
         assert [r["reads"] for r in records] == [[f"big_{n}.txt"] for n in range(1, bench.COMPACT_FILES + 1)] + [[]]
@@ -1209,18 +1282,38 @@ def selftest():
 
     # A `--json-stream` run writes a `usage` event per request before the result object. Each
     # event's `request` is that request's own figures, in order, with `delegate_depth` where a
-    # delegate made it. Events without `request` leave the detail None.
+    # delegate made it and `since_previous_request_ms` for every request but the first. Events
+    # without `request` leave the detail None.
     stream = "\n".join([
         json.dumps({"event": "usage", "request": {"input": 10, "output": 5, "cache_read": 0,
-                                                  "cache_written": 900}}),
+                                                  "cache_written": 900, "cache_written_1h": 600}}),
         json.dumps({"event": "usage", "request": {"input": 20, "output": 7, "cache_read": 900,
-                                                  "cache_written": 100, "delegate_depth": 1}}),
+                                                  "cache_written": 100, "delegate_depth": 1,
+                                                  "since_previous_request_ms": 2500}}),
         BRAVEBOT_SAMPLE])
     brave, _ = bench.parse_bravebot(stream)
     assert brave.requests_detail == [
-        {"input": 10, "output": 5, "cache_read": 0, "cache_write": 900, "delegate_depth": None},
-        {"input": 20, "output": 7, "cache_read": 900, "cache_write": 100, "delegate_depth": 1},
+        {"input": 10, "output": 5, "cache_read": 0, "cache_write": 900, "cache_write_1h": 600,
+         "delegate_depth": None, "since_previous_request_ms": None},
+        {"input": 20, "output": 7, "cache_read": 900, "cache_write": 100, "cache_write_1h": 0,
+         "delegate_depth": 1, "since_previous_request_ms": 2500},
     ], brave.requests_detail
+    # The turn's one-hour write is the sum of its requests' own, since the result object's totals hold
+    # none. Only the first request wrote one, so the second's plain write stays at the five-minute rate.
+    assert brave.usage.cache_write_1h == 600, brave.usage
+    # A figure above the turn's write is cut to it, so one wrong event cannot price a token twice.
+    over = "\n".join([
+        json.dumps({"event": "usage", "request": {"input": 1, "output": 1, "cache_read": 0,
+                                                  "cache_written": 5, "cache_written_1h": 10 ** 9}}),
+        BRAVEBOT_SAMPLE])
+    assert bench.parse_bravebot(over)[0].usage.cache_write_1h == brave.usage.cache_write, over
+    # A bravebot that does not write the field is read as writing none for the one-hour lifetime.
+    older = "\n".join([
+        json.dumps({"event": "usage", "request": {"input": 10, "output": 5, "cache_read": 0,
+                                                  "cache_written": 900}}),
+        BRAVEBOT_SAMPLE])
+    assert bench.parse_bravebot(older)[0].usage.cache_write_1h == 0
+    assert bench.parse_bravebot(older)[0].requests_detail[0]["cache_write_1h"] == 0
     bare = "\n".join([json.dumps({"event": "usage", "total": 1}), BRAVEBOT_SAMPLE])
     assert bench.parse_bravebot(bare)[0].requests_detail is None
     assert bench.parse_bravebot(BRAVEBOT_SAMPLE)[0].requests_detail is None
@@ -1330,6 +1423,15 @@ def selftest():
     assert bench.Usage(fresh=100).cost(w) == 100
     assert bench.Usage(cache_read=100).cost(w) == 10 and bench.Usage(cache_write=100).cost(w) == 125
     assert bench.Usage(output=10).cost(w) == 50
+    # A one-hour write costs twice a fresh token on Anthropic and the rest of the write 1.25 times, so
+    # 100 written of which 60 are one-hour cost 40 * 1.25 + 60 * 2. A one-hour share above the write is
+    # cut to it. A weights table without `write_1h`, and OpenAI's, price every write the same.
+    assert bench.Usage(cache_write=100, cache_write_1h=60).cost(w) == 40 * 1.25 + 60 * 2.0
+    assert bench.Usage(cache_write=100, cache_write_1h=900).cost(w) == 100 * 2.0
+    assert bench.Usage(cache_write=100, cache_write_1h=60).cost({"write": 1.25, "read": 0.1, "output": 5}) == 125
+    assert bench.Usage(cache_write=100, cache_write_1h=60).cost(bench.WEIGHT_PROFILES["openai"]) == 100
+    assert (bench.Usage(cache_write=3, cache_write_1h=1) + bench.Usage(cache_write=4, cache_write_1h=2)
+            ).cache_write_1h == 3
 
     # Scoring: the cheapest solver scores 100, a pricier one proportionally less, and a contestant
     # that failed scores 0 however cheap it was.
@@ -1420,6 +1522,7 @@ def selftest():
     finally:
         server.shutdown()
         shutil.rmtree(work)
+    selftest_overlapping_runs_keep_private_fixtures()
     selftest_configuration()
     selftest_modes()
     selftest_retries()

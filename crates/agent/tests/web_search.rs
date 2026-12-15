@@ -207,10 +207,13 @@ fn a_turn_reporting<C: Confirmer + Send, R: bravebot_agent::report::Reporter + S
     received: &mpsc::Receiver<String>,
 ) -> Vec<String> {
     // One directory for each turn: tests run in parallel, and a shared name has one test remove the
-    // directory another is using.
+    // directory another is using. The counter separates turns within a process and the process id
+    // separates processes, since nextest runs each test in a process of its own and the counter
+    // starts at 0 in every one.
     static TURNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let scratch = Scratch::new(&format!(
-        "web-search-workspace-{}",
+        "web-search-workspace-{}-{}",
+        std::process::id(),
         TURNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let workspace = Workspace::new(&scratch.path).expect("workspace");

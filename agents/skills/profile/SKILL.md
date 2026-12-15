@@ -3,7 +3,7 @@ name: profile
 description:
   'Measure bravebot and find what is slow or large: the wall time of each test and test binary, the
   cold start of each built binary, the slowest compile units and the ones on the critical path, the
-  size of each release binary and the crates behind it, the scripts the commit hook and CI run, and
+  size of each release binary and the crates behind it, the scripts CI runs, and
   the functions that hold the CPU time of the slowest tests and starts. Each measurement is ranked by
   how far it is over a stated threshold or over the value recorded at
   an earlier commit. Reviewers read the code behind each candidate and decide which are worth an

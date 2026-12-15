@@ -356,6 +356,8 @@
   align-items: flex-start;
   padding-block: calc((var(--hit) - var(--icon-control)) / 2);
 }
+/* Over `.open-loops leo-icon`, which centres the icon on the row for the line under a turn. */
+.session-notice.open-loops > leo-icon { align-self: flex-start; }
 
 /* ---- messages */
 

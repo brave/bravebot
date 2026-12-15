@@ -9,6 +9,8 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use bravebot_sandbox_rules::carried_ipv4::carried_octets;
+
 /// Whether a connection to `address` leaves for the public internet, as opposed to ending on this
 /// machine or on a network the machine sits inside.
 pub fn is_public(address: IpAddr) -> bool {
@@ -23,15 +25,14 @@ pub fn is_public(address: IpAddr) -> bool {
 /// other address as it is. `64:ff9b::/96` is what a resolver on a NAT64 network answers with for an
 /// IPv4-only name. The deprecated IPv4-compatible form `::a.b.c.d` stays an IPv6 address.
 ///
-/// `carried_ipv4` in `bravebot_core::ambient` computes the same form; neither crate may depend on
-/// the other, so a change here is made there too.
+/// `carried_ipv4` in `bravebot_core::ambient` calls the same function, which the kernel includes by
+/// path since it depends on no crate.
 pub(crate) fn ipv4_form(address: IpAddr) -> IpAddr {
-    match address.to_canonical() {
-        IpAddr::V6(v6) if v6.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] => {
-            let [.., a, b, c, d] = v6.octets();
-            IpAddr::V4(Ipv4Addr::new(a, b, c, d))
+    match address {
+        IpAddr::V6(v6) => {
+            carried_octets(v6.octets()).map_or(address, |v4| Ipv4Addr::from(v4).into())
         }
-        address => address,
+        IpAddr::V4(_) => address,
     }
 }
 

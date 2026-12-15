@@ -105,7 +105,7 @@ pub(super) fn add_directory(
         Err(error) => session.note_refused(t!(
             session_directory_not_added,
             directory = directory,
-            problem = error
+            problem = error.for_a_person()
         )),
     }
 }
@@ -208,7 +208,7 @@ pub(super) fn change_directory(
             session.note_refused(t!(
                 session_directory_not_changed,
                 directory = directory,
-                problem = problem
+                problem = problem.for_a_person()
             ));
             return Changed::Stayed;
         }
@@ -329,7 +329,7 @@ pub(super) fn named_to_open(
         session.note_refused(t!(
             session_directory_not_added,
             directory = directory,
-            problem = problem
+            problem = problem.for_a_person()
         ));
     }
     resolved.paths

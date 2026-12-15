@@ -34,7 +34,7 @@ RPM_IMAGE = fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e51
 # ui/ are the desktop application's: it is packaged from its own manifest, so a version left
 # behind there is an app bundle naming a release that does not exist. The lock under fuzz/ records
 # the version of every bravebot crate the fuzz targets build, so `check-fuzz` fails on a stale one.
-VERSION_FILES = Cargo.toml Cargo.lock fuzz/Cargo.lock package.json ui/package.json
+VERSION_FILES = Cargo.toml Cargo.lock fuzz/Cargo.lock package.json ui/package.json packages/sdk/package.json
 
 # Forwarded into the cross-build container, which does not inherit the host environment.
 BUILD_ENV = SERVICES_KEY_AICHAT BRAVE_SERVICES_KEY_ID BRAVE_AI_CHAT_ENDPOINT \
@@ -64,6 +64,7 @@ help:
 	@echo "  make check-refused-locations Whether each judge of a path that refuses credential locations also refuses persistence locations"
 	@echo "  make check-lint-increase   Whether this branch adds sites of the clippy lints held to the base"
 	@echo "  make check-narration       Whether this branch's commits and lines narrate their writer's process [BASE=ref]"
+	@echo "  make check-stale-issue-marks  Whether a spec names a closed issue as the reason a case is missing; needs the network and a gh token, or TRACKER=<file> of the JSON gh issue list --json number,title,state prints"
 	@echo "  make check-docs            Build the documentation website under docs/website"
 	@echo "  make docs-changes          What has landed in the specs since the site was updated"
 	@echo "  make docs-updated-to-sha   The commit the documentation site is current as of"
@@ -82,11 +83,15 @@ help:
 	@echo "  make check-ui              Build the desktop UI, run the tests pinning what it marks, drive it"
 	@echo "  make check-extension       Test the two Brave extensions against a fake browser and a fake debugger"
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
+	@echo "  make check-sdk             Build and test the TypeScript SDK against a real bravebot"
 	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
+	@echo "  make check-android         Build the Android app (Kotlin, lint, JVM tests, both build types) and check the release APK holds no recorded session; needs the Android SDK, JDK 21 and NDK 27.1, and no device"
+	@echo "  make check-android-deps    Check the libraries the Android app ships against advisories and the licence list"
+	@echo "  make check-android-device  Install the debug and the release build on the one attached device or emulator, or SERIAL=..., and check the debug window can be screenshotted and the release one cannot"
 	@echo "  make check-all             All local checks, including Linux, UI and the security scan"
 	@echo "  make locales               What each translation has, and what it is missing"
 	@echo "  make check-linux           The same checks on Linux, current stable toolchain"
-	@echo "  make review-ready          Open PRs that are mergeable, not draft, with passing checks, approved by the reviewer, longest waiting first; waits up to WAIT seconds for ones GitHub reports UNKNOWN [REPO=owner/name REVIEWER=login LIMIT=n WAIT=$(REVIEW_WAIT)] [ELIGIBLE_FILE=path] [ENQUEUE=1 to add the ones with two approvals and no unresolved thread to the merge queue]"
+	@echo "  make review-ready          Open PRs that are mergeable, not draft, with passing checks, approved by every reviewer, longest waiting first; waits up to WAIT seconds for ones GitHub reports UNKNOWN [REPO=owner/name REVIEWER=\"login ...\" LIMIT=n WAIT=$(REVIEW_WAIT)] [ELIGIBLE_FILE=path] [ENQUEUE=1 to add the ones with two approvals and no unresolved thread to the merge queue]"
 	@echo "  make implement-issues ISSUES=\"<issues or search>\"  Open the implement-issues skill in the terminal client, after refusing an issue assigned to someone else or developed only on another platform, assigning you, and labelling bot/in-progress for the session and telling the session when it did [NOTES=\"<instructions for the run>\"] [FORCE=1 to work issues assigned to someone else or labelled develop-on for another platform too] [BYPASS=1 to skip permission prompts and the sandbox] [BRAVEBOT=path]"
 	@echo "  make clean-worktrees       Remove every linked git worktree but the one this runs in, including ones with uncommitted changes; exits 1 if any is kept"
 	@echo "  make fmt                   Apply formatting"
@@ -317,7 +322,7 @@ check-maintenance: check-maintenance-selftest
 
 # The measurement half of the profile skill. It runs the real programs in a scratch home directory:
 # the tests, a cold start of each built binary, a cold release build with cargo's timings, the size
-# of each release binary, the scripts the commit hook and CI run, and a perf sample of the slow tests
+# of each release binary, the scripts CI runs, and a perf sample of the slow tests
 # and starts, which ranks the functions in them. It builds the workspace in release mode, so it takes as long as that does, and nothing runs it in CI. A candidate is a
 # measurement over a stated threshold or well over docs/profile-reviewed, which holds the value of
 # an earlier run; it prints them and exits zero. A lane whose tool is missing says so and has no
@@ -367,8 +372,8 @@ check-reviewdog-full: check-reviewdog-selftest
 
 # The npm-lockfile job. The published package is a thin wrapper that downloads the
 # release binary, and it has no dependencies, so that download is the whole supply chain surface
-# it has. The three projects with dependencies are ui/ (Electron's tree), docs/website and
-# packages/agent-client. Each has a pnpm lockfile of its own and none is a workspace
+# it has. The four projects with dependencies are ui/ (Electron's tree), docs/website,
+# packages/agent-client and packages/sdk. Each has a pnpm lockfile of its own and none is a workspace
 # of another deliberately, so nothing else reaches them.
 #
 # `install --frozen-lockfile --lockfile-only` fails when a lockfile does not satisfy its
@@ -389,6 +394,7 @@ check-npm:
 	pnpm --dir ui install --frozen-lockfile --lockfile-only
 	pnpm --dir docs/website install --frozen-lockfile --lockfile-only
 	pnpm --dir packages/agent-client install --frozen-lockfile --lockfile-only
+	pnpm --dir packages/sdk install --frozen-lockfile --lockfile-only
 	python3 contrib/check-pnpm-lockfiles.py
 
 # The dependency policy in .config/deny.toml. CI runs this target rather than cargo-deny's action,
@@ -566,13 +572,14 @@ check-fuzz: fuzz-prerequisites check-fuzz-lints
 # on a change Verus still verifies that verify/survivors.txt does not list.
 # verify/history.rs holds the fixes from the history that are not yet contracts in their crates,
 # each refused under the `before_<commit>` cfg that restores the code before the fix. Verus brings
-# its own toolchain, so `check` does not run this; the Verus job in ci.yml does.
+# its own toolchain, so `check` does not run this; the Verus job in ci.yml runs it on a version tag
+# and verus-nightly.yml runs it every day.
 VERUS_VERSION = 0.2026.11.02.8bf68ee
 # The Rust toolchain this release of Verus runs on, which `verus --version` reports and rustup has to
 # hold. Bumped with VERUS_VERSION, never on its own.
 VERUS_TOOLCHAIN = 1.99.1
 # The x86_64 Linux release CI installs, checked against this digest before it is unpacked, since the
-# job runs what it downloads on every pull request that reaches it.
+# job runs what it downloads on every tag and every night.
 VERUS_SHA256 = f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c
 VERUS_HOME = $(HOME)/.cache/bravebot-verus/$(VERUS_VERSION)
 VERUS ?= verus
@@ -598,8 +605,8 @@ check-verus: check-verus-contracts
 		echo "verus: verify/history.rs --cfg $$cfg refused, as it must be"; \
 	done
 
-# The release and the toolchain it runs on, for the Verus job in ci.yml to read without writing
-# either twice.
+# The release and the toolchain it runs on, for the Verus job in ci.yml and verus-nightly.yml to read
+# without writing either twice.
 .PHONY: verus-version verus-toolchain
 verus-version:
 	@echo $(VERUS_VERSION)
@@ -715,26 +722,27 @@ docs-updated-to-sha:
 	@python3 agents/skills/update-docs/docs-ref.py show
 
 # The pull requests a reviewer can pick up now: mergeable, not a draft, with every check passed
-# or skipped, whose latest review by REVIEWER is an approval, with no latest review by anyone that
-# requests changes, and that is not in the merge queue. REPO names another repository, REVIEWER
-# another account and LIMIT raises how many are read. GitHub reports mergeable as UNKNOWN for every
+# or skipped, whose latest review by each of REVIEWERS is an approval, with no latest review by
+# anyone that requests changes, and that is not in the merge queue. REPO names another repository,
+# REVIEWER other accounts (a space-separated list, each of which has to approve) and LIMIT raises how
+# many are read. GitHub reports mergeable as UNKNOWN for every
 # open pull request after main moves, until each has been read, so contrib/review-ready.py reads the
 # list again every few seconds while an approved, passing, non-draft pull request is UNKNOWN, for
 # WAIT seconds in total, and
 # names on stderr any still UNKNOWN at the end. The ready pull requests are printed after the last
 # read, the one that has waited longest first and the most recent last. A pull request waits from the
-# reviewer's latest approval, or from when it was opened if that has no time.
+# reviewers' last approval, or from when it was opened if that has no time.
 #
 # ELIGIBLE_FILE=path also writes the listed pull requests that have at least two approvals and no
 # unresolved review thread to that file. ENQUEUE=1 prints no list and adds each such pull request to the
 # merge queue, pinned to the head commit that was read.
 REVIEW_REPO = brave/bravebot
-REVIEW_REVIEWER = netzenbot-reviewer
+REVIEW_REVIEWERS = netzenbot-reviewer netzenbot-reviewer-2
 REVIEW_LIMIT = 500
 REVIEW_WAIT = 30
 .PHONY: review-ready
 review-ready:
-	@python3 contrib/review-ready.py --repo '$(or $(REPO),$(REVIEW_REPO))' --reviewer '$(or $(REVIEWER),$(REVIEW_REVIEWER))' \
+	@python3 contrib/review-ready.py --repo '$(or $(REPO),$(REVIEW_REPO))' $(foreach reviewer,$(or $(REVIEWER),$(REVIEW_REVIEWERS)),--reviewer '$(reviewer)') \
 	  --limit '$(or $(LIMIT),$(REVIEW_LIMIT))' --wait '$(or $(WAIT),$(REVIEW_WAIT))' \
 	  $(if $(ELIGIBLE_FILE),--eligible-file '$(ELIGIBLE_FILE)') $(if $(ENQUEUE),--enqueue)
 
@@ -773,7 +781,7 @@ clean-worktrees:
 # All local checks before pushing, including the UI and Linux code paths.
 # Requires Docker and the desktop runtime dependencies described in checks.md.
 .PHONY: check-all-local check-all
-check-all-local: check-scripts check check-spec check-security check-locales check-versions check-narration check-docs check-npm check-deps check-ui check-agent-client check-mobile check-reviewdog
+check-all-local: check-scripts check check-spec check-security check-locales check-versions check-narration check-docs check-npm check-deps check-ui check-agent-client check-sdk check-mobile check-reviewdog
 check-all: check-all-local check-msrv check-windows check-linux
 
 # The gates this branch's changes need, against its merge base with BASE, which check-reviewdog
@@ -898,6 +906,18 @@ check-agent-client:
 	pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts
 	pnpm --dir packages/agent-client run check
 
+# The TypeScript SDK under packages/sdk: its types, its build, and its tests, which run the real
+# bravebot binary against a model service of their own. The binary is built here because the tests
+# never build it themselves, and the path Cargo wrote it to is passed on as BRAVEBOT_BIN, so a target
+# directory configured elsewhere cannot make the tests run a different or older binary. The package
+# has its own lockfile and is not a pnpm workspace.
+.PHONY: check-sdk
+check-sdk:
+	ls packages/sdk/tests/*.test.ts >/dev/null
+	BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1 cargo build -p bravebot-cli --bin bravebot
+	pnpm --dir packages/sdk install --frozen-lockfile --ignore-scripts
+	bin="$$(node packages/sdk/scripts/built-binary.mjs)" && BRAVEBOT_BIN="$$bin" pnpm --dir packages/sdk run check
+
 # The crates the phone apps link, checked for the phone targets: the Android device and emulator
 # ABIs and the iPhone and its simulator, failing on a warning, so a crate the phone links stays clean
 # for those targets as well as the host's. A pure Rust crate needs only each target's standard
@@ -927,6 +947,40 @@ check-mobile:
 	python3 contrib/check-bindings.py --selftest
 	python3 contrib/check-bindings.py
 
+# The Android app (apps/android), built by Gradle, which runs contrib/android-rust.py for the
+# Rust half. `check-android` needs the Android SDK (ANDROID_HOME), JDK 21 and NDK 27.1, and no
+# device. It builds both build types: the debug one carries the replay transport and the release
+# one cannot, which contrib/check-android-apk.py reads from the two APKs.
+ANDROID_BUILD = apps/android/app/build/outputs/apk
+.PHONY: check-android
+check-android:
+	python3 contrib/android-rust.py --selftest
+	python3 contrib/check-android-apk.py --selftest
+	python3 contrib/check-android-deps.py --selftest
+	python3 contrib/check-android-device.py --selftest
+	python3 contrib/check-android-modules.py --selftest
+	python3 contrib/check-android-modules.py
+	rustup target add aarch64-linux-android x86_64-linux-android
+	cargo test --locked -q -p bravebot-session-bindings --features replay -- --list | grep -qx 'tests::the_replay_build_carries_the_recorded_session: test'
+	cargo test --locked -q -p bravebot-session-bindings --features replay -- --exact tests::the_replay_build_carries_the_recorded_session
+	cd apps/android && ./gradlew --no-daemon --console=plain --dependency-verification=strict :core:test :session:lintDebug :session:lintRelease :session:testDebugUnitTest :session:testReleaseUnitTest :app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease
+	python3 contrib/check-android-apk.py --debug $(ANDROID_BUILD)/debug/app-debug.apk --release $(ANDROID_BUILD)/release/app-release.apk
+
+# The libraries the release app ships: advisories (OSV-Scanner, a pinned release) and the list of
+# licences in apps/android/licences.txt. Needs network, for the advisories.
+.PHONY: check-android-deps
+check-android-deps:
+	python3 contrib/check-android-deps.py --selftest
+	python3 contrib/check-android-deps.py
+
+# Installs the debug build on one device or emulator, which changes it, and so is not part of
+# check-android or check-all. Run `make check-android` first, which builds the APK.
+.PHONY: check-android-device
+check-android-device:
+	python3 contrib/check-android-device.py --selftest
+	python3 contrib/check-android-device.py --build debug $(if $(SERIAL),--serial $(SERIAL))
+	python3 contrib/check-android-device.py --build release $(if $(SERIAL),--serial $(SERIAL))
+
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
 # steps below.
 UI_INSTALL ?= pnpm --dir ui install --frozen-lockfile
@@ -945,6 +999,16 @@ check-ui-walkthrough:
 		node scripts/drive-reports.mjs; \
 	fi
 
+# The two drivers that take turns through the built bridge before the window opens, and so share
+# drive-world.mjs's `bridge`. Both use a disposable HOME and a model service the script serves, so
+# they need no credentials. They run after check-ui-build, which builds the bridge and the app they
+# launch. Linux only: they run under `xvfb-run`, so `make check-ui`, which also runs on a macOS
+# desktop, does not run this target.
+.PHONY: check-ui-linux-drivers
+check-ui-linux-drivers:
+	cd ui && xvfb-run -a node scripts/drive-project-actions.mjs && \
+		xvfb-run -a node scripts/drive-open-loops.mjs
+
 # What each catalog has of the reference, and what it is missing. The build says so too, in a
 # warning, but a warning is only printed when the build script actually runs, so a translator
 # working through a file learns nothing from a cached build. This always answers, and no gap it
@@ -962,6 +1026,19 @@ locales:
 check-narration:
 	python3 contrib/check-narration.py --selftest
 	python3 contrib/check-narration.py $(if $(BASE),--base '$(BASE)')
+
+# Whether a spec under docs/specs/ names a closed issue as the reason a case is missing, such as a
+# PROMPT-11 cell or a Not built paragraph. Reading an issue's state needs the network and a token
+# `gh` already holds, which check-spec and check-security cannot use and so leave out
+# (docs/development/checks.md), so this is not part of either and not part of check-all: it runs
+# on its own schedule, in .github/workflows/stale-issue-marks.yml, which calls the script by path
+# rather than this target, so .github/CODEOWNERS owns it directly, the way it owns
+# contrib/measure-flakes.py and contrib/measure-mutants.py for their own scheduled workflows.
+# TRACKER=<file> reads that file's JSON instead of calling gh, for a run with no network.
+.PHONY: check-stale-issue-marks
+check-stale-issue-marks:
+	python3 contrib/check-stale-issue-marks.py --selftest
+	python3 contrib/check-stale-issue-marks.py $(if $(TRACKER),--tracker '$(TRACKER)')
 
 # Whether every catalog matches contrib/untranslated-messages.txt, which records the messages each
 # translation is knowingly missing. A gap is allowed and silence about one is not: falling back to
@@ -1091,6 +1168,20 @@ app-bundle:
 # list too; the Linux packages then have a third spelling each, which
 # ui/scripts/linux-package.mjs holds.
 APP_ARCHES = arm64:arm64 amd64:x64
+
+# `make app-tars APP_DOWNLOADS=<dir>` builds the Mac app without network, from what
+# contrib/download-mac-app-dependencies.sh downloaded into <dir>. That script also writes
+# <dir>/env.mk, which tells corepack, pnpm and Electron's downloader where in <dir> it put their
+# files. The variables below keep the tools offline, so that anything missing is an error rather
+# than a download.
+ifdef APP_DOWNLOADS
+# make cannot handle spaces in these paths, and working around that would be hard.
+$(if $(word 2,$(APP_DOWNLOADS)),$(error APP_DOWNLOADS must not contain spaces))
+include $(APP_DOWNLOADS)/env.mk
+app-bundles: export COREPACK_ENABLE_NETWORK = 0
+app-bundles: export pnpm_config_offline = true
+app-bundles: export ELECTRON_SKIP_BINARY_DOWNLOAD = 1
+endif
 
 .PHONY: app-release
 app-release: app-bundles
@@ -1490,11 +1581,11 @@ checksums:
 	done
 	@echo "wrote dist/SHA256SUMS"
 
-# Edits the four files that state the version and commits exactly those, so no lockfile is
+# Edits the files that state the version and commits exactly those, so no lockfile is
 # left behind still naming the old one. It stops there: nothing is pushed and nothing is
 # tagged, and the commit is still reviewed before `github-release` will tag it.
 #
-# The four JSON files are written by contrib/check-versions.py, which is also what reads them, so
+# The JSON files are written by contrib/check-versions.py, which is also what reads them, so
 # the bump and the check cannot disagree about where a version is stated. It replaced a node
 # program embedded in this recipe that could not run at all: a recipe's line continuations are
 # literal backslashes inside the single quotes holding the program, so node was handed a source

@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Lists the open pull requests a reviewer can pick up now, waiting for GitHub to compute mergeability.
 
-    review-ready.py [--repo OWNER/NAME] [--reviewer LOGIN] [--limit N] [--wait SECONDS]
+    review-ready.py [--repo OWNER/NAME] [--reviewer LOGIN]... [--limit N] [--wait SECONDS]
                     [--eligible-file PATH | --enqueue]
 
 A pull request is ready when it is mergeable, is not a draft, has every check passed or skipped,
-has an approval as the latest review by the reviewer, has no latest review, by anyone, that
-requests changes and is not in the merge queue. Each is printed to stdout as `<url>  <title>`, once,
-after the last read, with the pull request that has waited longest first and the most recent last.
-A pull request has waited since the reviewer's latest approval, or since it was opened where that
-has no time.
+has an approval as the latest review by every reviewer, has no latest review, by anyone, that
+requests changes and is not in the merge queue. `--reviewer` can be given more than once, and without
+it the reviewers are netzenbot-reviewer and netzenbot-reviewer-2. Each is printed to stdout as
+`<url>  <title>`, once, after the last read, with the pull request that has waited longest first and
+the most recent last.
+A pull request has waited since the latest of the reviewers' approvals, or since it was opened where
+that has no time.
 
 A check counts by its latest run. GitHub keeps every run of a check on the commit, including one
 cancelled because a newer run of the workflow started, and the pull request page shows only the
@@ -46,7 +48,7 @@ import time
 import subprocess  # nosemgrep: gitlab.bandit.B404
 
 REPO = "brave/bravebot"
-REVIEWER = "netzenbot-reviewer"
+REVIEWERS = ("netzenbot-reviewer", "netzenbot-reviewer-2")
 LIMIT = 500
 WAIT = 30.0
 INTERVAL = 3.0
@@ -98,17 +100,23 @@ def latest_runs(checks):
             or check["startedAt"] == newest[check_key(check)]]
 
 
-def classify(pr, reviewer):
+def approved_by(pr, reviewer):
+    """The latest reviews of the pull request that are approvals by `reviewer`."""
+    return [review for review in pr.get("latestReviews") or []
+            if (review.get("author") or {}).get("login") == reviewer and review.get("state") == "APPROVED"]
+
+
+def classify(pr, reviewers):
     """READY when mergeable, PENDING when GitHub has not said, None when the pull request is not one
-    the reviewer can pick up whatever mergeable turns out to be, or conflicts."""
+    the reviewers can pick up whatever mergeable turns out to be, or conflicts. Every one of the
+    reviewers has to have approved it."""
     mergeable = pr.get("mergeable")
     if mergeable not in ("MERGEABLE", "UNKNOWN"):
         return None
     if pr.get("isDraft") is not False:
         return None
     reviews = pr.get("latestReviews") or []
-    approved = any((review.get("author") or {}).get("login") == reviewer and review.get("state") == "APPROVED"
-                   for review in reviews)
+    approved = all(approved_by(pr, reviewer) for reviewer in reviewers)
     if not approved or any(review.get("state") == "CHANGES_REQUESTED" for review in reviews):
         return None
     if any(check_result(check) not in PASSED for check in latest_runs(pr.get("statusCheckRollup") or [])):
@@ -116,11 +124,11 @@ def classify(pr, reviewer):
     return READY if mergeable == "MERGEABLE" else PENDING
 
 
-def waiting_since(pr, reviewer):
-    """When the pull request began waiting for a person: the time of the reviewer's approval, else the
-    time it was opened, else the empty string. Both are UTC timestamps, which order as text."""
-    approvals = [review.get("submittedAt") or "" for review in pr.get("latestReviews") or []
-                 if (review.get("author") or {}).get("login") == reviewer and review.get("state") == "APPROVED"]
+def waiting_since(pr, reviewers):
+    """When the pull request began waiting for a person: the time of the last approval by one of the
+    reviewers, else the time it was opened, else the empty string. Both are UTC timestamps, which
+    order as text."""
+    approvals = [review.get("submittedAt") or "" for reviewer in reviewers for review in approved_by(pr, reviewer)]
     return max(approvals, default="") or pr.get("createdAt") or ""
 
 
@@ -213,7 +221,7 @@ def write_list(path, prs):
     os.replace(temporary, path)
 
 
-def watch(fetch, reviewer, wait, interval, out, err, clock=time.monotonic, sleep=time.sleep):
+def watch(fetch, reviewers, wait, interval, out, err, clock=time.monotonic, sleep=time.sleep):
     """Reads again while any pull request is pending until `wait` seconds have gone by, then prints each
     ready one once, the one that has waited longest first. Nothing is printed before the last read,
     since a pull request seen later can have waited longer than one seen earlier. `fetch` returns one
@@ -222,7 +230,7 @@ def watch(fetch, reviewer, wait, interval, out, err, clock=time.monotonic, sleep
     ready = {}
 
     def emit():
-        ordered = sorted(ready.values(), key=lambda pr: (waiting_since(pr, reviewer), pr["number"]))
+        ordered = sorted(ready.values(), key=lambda pr: (waiting_since(pr, reviewers), pr["number"]))
         for pr in ordered:
             print(f"{pr['url']}  {pr['title']}", file=out, flush=True)
         return ordered
@@ -232,7 +240,7 @@ def watch(fetch, reviewer, wait, interval, out, err, clock=time.monotonic, sleep
         for pr in fetch():
             if pr["number"] in ready:
                 continue
-            verdict = classify(pr, reviewer)
+            verdict = classify(pr, reviewers)
             if verdict == READY:
                 ready[pr["number"]] = pr
             elif verdict == PENDING:
@@ -254,7 +262,9 @@ def watch(fetch, reviewer, wait, interval, out, err, clock=time.monotonic, sleep
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--repo", default=REPO)
-    parser.add_argument("--reviewer", default=REVIEWER)
+    parser.add_argument("--reviewer", action="append",
+                        help="a login that has to approve; repeat it to require several (default: "
+                             + ", ".join(REVIEWERS) + ")")
     parser.add_argument("--limit", type=int, default=LIMIT)
     parser.add_argument("--wait", type=float, default=WAIT, help="seconds to wait in total for UNKNOWN")
     parser.add_argument("--interval", type=float, default=INTERVAL, help="seconds between reads")
@@ -264,7 +274,8 @@ def main(argv):
                        help="add the pull requests eligible for the merge queue to it")
     args = parser.parse_args(argv)
     try:
-        ready = watch(lambda: read(args.repo, args.limit), args.reviewer, args.wait, args.interval,
+        reviewers = args.reviewer or list(REVIEWERS)
+        ready = watch(lambda: read(args.repo, args.limit), reviewers, args.wait, args.interval,
                       io.StringIO() if args.enqueue else sys.stdout, sys.stderr)
         if args.eligible_file:
             write_list(args.eligible_file, queue_eligible(args.repo, ready))

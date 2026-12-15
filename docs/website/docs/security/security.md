@@ -172,12 +172,13 @@ Stated plainly, because an unlisted exception is indistinguishable from a violat
   that searches and is not on the list is not detected. Which models search on every request is taken
   from OpenAI's documentation and was not exercised against the service.
 
-## Eleven deliberate exceptions
+## Twelve deliberate exceptions
 
-Brave Bot looks at untrusted bytes to decide something in eleven places, three in the policy layer,
+Brave Bot looks at untrusted bytes to decide something in twelve places, three in the policy layer,
 four in the agent, the search, the diagnostics sentence, reading a repository's history and telling
-a text file from a binary one, one in the MCP client, the choice of which parts of a tool
-result are taken, one in the crate that reads a processor's answer for the number it chose, one
+a text file from a binary one, two in the MCP client, the choice of which parts of a tool
+result are taken and the comparison of the sender of a server's event with the senders the person
+listed, one in the crate that reads a processor's answer for the number it chose, one
 in the listener `bravebot trigger serve` starts, which decides from a request's line and headers
 and never from its body, and one in the listener a paired phone connects to, which decides from the
 key a connection shows, its first line, a proof and a code, and gives a phone no way to a session,
@@ -547,8 +548,18 @@ Every other variable reaches the opener unchanged. If your own `BROWSER` or `XDG
 into a directory a stage may write, the opener ignores it and uses the system default. `HOME` is
 removed for the AWS CLI and the opener, and also for an asdf or pyenv shim (a file directly in a
 `shims` directory inside `.asdf` or `.pyenv`, or in the one `ASDF_DATA_DIR` or `PYENV_ROOT` names) when
-`HOME` is a directory a stage may write or holds an `.asdf` or `.pyenv` that leads into one. The program
-the shim stands for then runs with no `HOME` and finds no configuration there.
+`HOME` is a directory a stage may write, holds an `.asdf` or `.pyenv` that leads into one, or holds a
+directory a stage may write below either of them or below the root the variable names. For the
+last case the variable itself is removed as well. The program the shim stands for then runs with no
+`HOME` (and no such variable) and finds no configuration there. A pyenv shim that is inside such a
+root sets its own `PYENV_ROOT`, so removing the variable does not stop it. Brave Bot does not look
+for a program in the `shims` directory of such a pyenv root (`.pyenv`, or the directory `PYENV_ROOT`
+names), so a pyenv shim there is not found and the next program on `PATH` is used
+([#5028](https://github.com/brave/bravebot/issues/5028)). A checked start of a shim
+also runs in the root of the filesystem, so a `.tool-versions` that a stage wrote in the directory
+Brave Bot runs in or above it does not choose what the shim runs. The `git` that `bravebot doctor
+--push-identity` runs for the remote of your repository is given the repository directory with
+`-C`, so it reads your repository when it is a shim.
 
 The AWS CLI that Brave Bot starts for a Bedrock sign-in has `AWS_CONFIG_FILE`,
 `AWS_SHARED_CREDENTIALS_FILE`, `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_ENGINES`,
@@ -557,7 +568,9 @@ stage may write (an existing file, or for the last three, an existing directory;
 a bare program name). `gcloud` is held to the same rule for its own list, which is on the
 [Google Vertex page](../customize/providers/google-vertex.md). `bravebot doctor --push-identity` starts
 `ssh-keygen`, `ssh` and `git` without `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `SSH_SK_PROVIDER` and
-`SSH_SK_HELPER`, with `SHELL` set to `/bin/sh`, and with `DEVELOPER_DIR` kept only if it passes that rule.
+`SSH_SK_HELPER`, with `SHELL` set to `/bin/sh`, and with `DEVELOPER_DIR`, `OPENSSL_CONF`,
+`OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` and `OPENSSL_ENGINES` kept only if they pass that rule. The
+`ssh` that `git` starts for an `ssh://` plugin source has the four `OPENSSL_` names removed unless they pass the same rule.
 
 ## Signing, write grants and Windows
 

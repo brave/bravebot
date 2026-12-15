@@ -237,13 +237,18 @@ asked for is opened and vouched for without being put either, and so is a direct
 ([PATHREQ-7](tools/request-path.md#PATHREQ-7)). A path outside the workspace that a tool names is
 reachable to the file tools, to `run`'s `directory` and to a redirection with no call and no
 directory opened, wherever the account can reach it and outside the refusals a granted request
-has ([PATHREQ-7](tools/request-path.md#PATHREQ-7)). The file a reference to a listed or searched
+has ([PATHREQ-7](tools/request-path.md#PATHREQ-7)). The source of a `<` in a `run` line is judged as a read
+by the same refusals in every mode, bypass included, so a line that reads from `~/.ssh` or from a path
+the person's `denyRead` covers is refused when it is approved or answered unasked
+([CMDLINE-5](tools/command-line.md#CMDLINE-5)). The file a reference to a listed or searched
 file stands for is opened under the same reach, so `vet_content` and `spawn_processor`
 are given the file where a call of `read_file` for its path would be. So are the three questions about a
 server a checkout asks for: whether to start it, whether to offer its list of tools, and whether to
 make a call to one of them ([SERVERS-13](mcp-servers.md#SERVERS-13)), except a call to a server
 whose declaration says every call is asked about, which is put to the person in this mode as in every
-other ([SERVERS-21](mcp-servers.md#SERVERS-21)). Whether a remote server moved
+other ([SERVERS-21](mcp-servers.md#SERVERS-21)). A request for input a server makes while a call
+waits is not answered either: the server is sent `cancel`, nobody is asked, and the person is told in a
+notice ([SERVERS-28](mcp-servers.md#SERVERS-28)). Whether a remote server moved
 where its reply pointed is not answered: a yes would rewrite the person's declaration to a url the
 server wrote, so the hop is refused unasked ([SERVERS-11](mcp-servers.md#SERVERS-11)).
 Whether programs may reach a host the allowed-hosts list does not cover is not answered either: the
@@ -357,6 +362,7 @@ the wrong mode everywhere else, and it is named `--dangerously-skip-permissions`
 `verified-by: bravebot_agent::servers::plugin_tests::nothing_but_a_yes_to_that_server_approves_it`
 `verified-by: bravebot_agent::turn::under_bypass_the_file_tools_reach_a_sibling_directory_with_no_request`
 `verified-by: bravebot_agent::turn::outside_bypass_a_sibling_directory_is_refused_and_no_refusal_names_request_path`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_in_every_mode`
 `verified-by: bravebot_agent::turn::under_bypass_a_reference_to_a_listed_file_beside_the_session_is_opened`
 `verified-by: bravebot_agent::turn::outside_bypass_a_reference_to_a_listed_file_beside_the_session_is_refused`
 `verified-by: bravebot_agent::turn::a_reference_made_under_bypass_is_refused_once_the_mode_leaves_bypass`
@@ -530,6 +536,9 @@ them keystrokes, and the file they wrote it in is the place they would go to che
 
 A question the planner posed, and a line the person typed unprompted, reach the person in every mode.
 Neither asks for consent: the first asks for information, and the second is the person speaking.
+A request for input an MCP server makes while a call waits is a request for information too, so
+bypassing does not answer it: the server is sent `cancel` with nobody asked, and the person is told
+([SERVERS-28](mcp-servers.md#SERVERS-28)).
 
 **Why.** An answer invented on somebody's behalf is reported to the planner as their own words, so a
 mode that answered these would be putting words in the mouth of a person sitting in front of the
@@ -617,9 +626,9 @@ would be granted ([SANDBOX-28](sandboxing.md#SANDBOX-28)), and a `checker` or `w
 restriction it was started with: its kind (a `reader` holds no `run` and writes nothing), a `tools:`
 line (a call to a tool the line leaves out is refused at dispatch with a text that names the tool
 and says the kind may not call it ([DELEGATE-35](delegation.md#DELEGATE-35),
-[DELEGATE-19](delegation.md#DELEGATE-19)); `write_file` and `edit_file`, left out of the line
-where the delegate holds file-write, are answered `error: no such tool '<name>'` instead, as the
-known cost of [DELEGATE-35](delegation.md#DELEGATE-35) says), a `writes:` limit
+[DELEGATE-19](delegation.md#DELEGATE-19)); that holds for `write_file` and `edit_file` too where the
+delegate holds file-write, while a kind that holds none is told it writes nothing
+([DELEGATE-31](delegation.md#DELEGATE-31))), a `writes:` limit
 ([DELEGATE-28](delegation.md#DELEGATE-28)) that refuses a file its patterns do
 not cover wherever the file is, a checkout that keeps it out of the working directory and every other
 checkout ([CHECKOUT-7](checkouts.md#CHECKOUT-7)), the sandbox mode, and any `denyRead`, `denyWrite` or
@@ -812,7 +821,7 @@ transcript, and the trail records the change `because the sandbox mode left off`
 
 In it a write is answered as in accepting edits (MODE-2), and a run's question is answered where the
 sandbox does not confine the line, which under `off` is every line. Three lines are put to the person
-as in asking:
+as in asking, and a fourth case with it:
 
 - a line a profile holds, which is none under `off` but is what is left where the sandbox mode moved
   while a question was on the screen;
@@ -820,6 +829,9 @@ as in asking:
   redirection ([RUN-6](tools/run.md#RUN-6)), since that asks in every mode but bypass;
 - a line whose `>` or `>>` lands on a protected path, since the file runs code later with the
   person's rights (MODE-2, [PERM-9](permissions.md#PERM-9)).
+
+A line carrying a value the person registered as private is put to the person as well, in every mode
+but bypassing, the sandbox mode `off` included ([CRED-27](credential-protection.md#CRED-27)).
 
 A line that asks to start with no sandbox is answered as any other line where the request is accepted
 and dropped, which under `off` is in a workspace the person trusted. In a workspace the person has not
@@ -863,6 +875,7 @@ most of what it runs is asked about output in place of about runs.
 `verified-by: bravebot_tui::mode_trail_tests::leaving_accepting_runs_for_a_sandbox_that_confines_names_the_sandbox_in_the_trail`
 `verified-by: bravebot_agent::permission_mode::accepting_runs_answers_a_run_the_sandbox_does_not_confine_and_only_that`
 `verified-by: bravebot_agent::permission_mode::accepting_runs_puts_three_kinds_of_line_to_the_person`
+`verified-by: bravebot_agent::permission_mode::no_mode_but_bypassing_answers_a_question_carrying_a_registered_value`
 `verified-by: bravebot_agent::permission_mode::accepting_runs_answers_a_write_as_accepting_edits_does`
 `verified-by: bravebot_agent::permission_mode::accepting_runs_answers_no_question_but_a_run_and_a_write`
 `verified-by: bravebot_agent::turn::accepting_runs_starts_an_unconfined_line_unasked_and_keeps_its_output_quarantined`

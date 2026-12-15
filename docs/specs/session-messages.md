@@ -182,12 +182,34 @@ roster gains no field for a message and nothing about one.
 The call answers that the message was queued in the receiver's process. It does not say the receiver
 has read it.
 
+The answer to a delivery is read under one deadline of five seconds, counted from just
+before the message is written, and the deadline covers the whole first line of the answer. A process
+that sends bytes and never ends the line is cut off at the same time as one that sends nothing. The
+read is the one `bravebot attach` and `bravebot reply` make ([BG-9](background-sessions.md#BG-9),
+[BG-10](background-sessions.md#BG-10)), and the socket is not put back to waiting afterwards, so a
+refusal of that change by a process that answered and closed cannot turn a queued message into one
+that was not reached. A process that stays silent, one that trickles bytes without ending the line,
+one that closes with no whole line, and a socket that cannot be made to read without waiting or to
+write within the five seconds are each `not reached`. A socket that cannot
+be made to read without waiting is not read, and one whose write wait cannot be set is not written
+to. The sender is told the process did not answer and that it is not known whether the message was
+queued.
+
+The receiving process reads the secret, the word `message` and the three lines after it under one
+deadline of five seconds from the connection, so a sender that stops part of the way through, or
+sends a byte at a time, is closed at that time with no answer and nothing queued
+([BG-15](background-sessions.md#BG-15)).
+
 **Why.** Starting a session is a thing only a person does. A message that could start one would give a
 planner the power the roster reserves to a typed line. A roster that held a message would hold the
 planner's words in a place the list is drawn from.
 
 `verified-by: bravebot_agent::tools::tests::session_messages::what_became_of_a_message_is_told_and_recorded_without_the_text`
 `verified-by: bravebot_cli::host::a_courier_offers_a_message_to_the_process_and_says_what_it_answered`
+`verified-by: bravebot_cli::host::a_process_that_accepts_a_message_and_says_nothing_is_not_reached_at_the_deadline`
+`verified-by: bravebot_cli::host::a_process_that_sends_a_byte_at_a_time_is_not_reached_at_the_same_deadline`
+`verified-by: bravebot_cli::host::a_stream_that_cannot_be_made_to_return_at_once_is_not_read_and_is_not_reached`
+`verified-by: bravebot_cli::host::a_client_that_sends_a_byte_at_a_time_or_none_is_let_go_at_the_same_deadline`
 `verified-by: bravebot_cli::host::a_name_finds_one_live_session_other_than_the_sender_and_says_why_it_found_none`
 `verified-by: bravebot_agent::turn::an_approved_message_is_delivered_queued_and_drawn_and_the_planner_is_not_told_it_was_read`
 
@@ -335,18 +357,35 @@ content.
 `verified-by: bravebot_ui_bridge::wire::a_message_between_sessions_crosses_as_its_own_kind_without_the_frame`
 
 <a id="MSG-12"></a>
-### MSG-12: a delegate and a processor may not send a `message_session`
+### MSG-12: a delegate and a processor may not send a `message_session`, except a delegate of a swarm
 
 Only a session's own planner may call the tool. A delegate is sent it in its parent's list, and a
 call to it by name is refused at dispatch ([DELEGATE-35](delegation.md#DELEGATE-35)). A processor,
 which has no tools, has none to call.
 
+The one exception is a delegate of a swarm ([DELEGATE-36](delegation.md#DELEGATE-36)), which may
+send text to a task on its own team's board and to nothing else
+([DELEGATE-42](delegation.md#DELEGATE-42)). It is refused where its context has met untrusted
+content ([DELEGATE-43](delegation.md#DELEGATE-43)), and a person is not asked for each message
+([DELEGATE-48](delegation.md#DELEGATE-48)), which departs from [MSG-3](#MSG-3). With `swarm` off,
+and for every delegate not started from a board, the refusal above holds unchanged.
+`a_call_to_message_session_nobody_was_offered_is_answered_as_an_unknown_name`,
+`a_delegate_is_sent_message_session_and_its_call_is_refused_at_dispatch` and
+`a_message_from_a_delegate_is_refused_where_swarm_is_off` pin that refusal.
+`a_message_to_an_undeclared_task_from_an_untrusted_context_or_from_outside_a_team_is_refused` pins
+the limits of the exception, and `a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
+pins the message it allows.
+
 **Why.** A delegate's task came from a planner, so a prompt about a message it wants to send asks a
 person to arbitrate something they never set up. What a delegate has to say goes in its report, and its
-parent decides whether to say it to another session.
+parent decides whether to say it to another session. A person who turns `swarm` on has agreed to
+the team's messages, and the board fixes the targets.
 
 `verified-by: bravebot_agent::tools::tests::session_messages::a_call_to_message_session_nobody_was_offered_is_answered_as_an_unknown_name`
 `verified-by: bravebot_agent::turn::a_delegate_is_sent_message_session_and_its_call_is_refused_at_dispatch`
+`verified-by: bravebot_agent::tools::tests::team_board::a_message_from_a_delegate_is_refused_where_swarm_is_off`
+`verified-by: bravebot_agent::tools::tests::team_board::a_message_to_an_undeclared_task_from_an_untrusted_context_or_from_outside_a_team_is_refused`
+`verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
 
 ## What this changes in other specs
 

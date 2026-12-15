@@ -413,6 +413,29 @@ fn section(body: &mut Vec<Line<'static>>, title: String, rows: Vec<Line<'static>
     body.extend(rows);
 }
 
+/// Whether a frame `columns` by `lines` draws the row of task `task` of the plan in the panel, from
+/// the layout of the ordinary state [`draw`] uses, so the answer is what the next frame shows once
+/// the files or peek state, if one is open, has ended.
+///
+/// Property a contract would state (VER-001; `bravebot-tui` is not set up for Verus): the height
+/// given to the layout is `max(lines - 1, 0)`, computed with a saturating subtraction so a frame of
+/// zero rows does not underflow, and it reserves the one hint row the frame layout takes below the
+/// body (`Constraint::Min(1)` above `Constraint::Length(1)` in `render.rs`). A height of 0 draws no
+/// task, so the answer is `false` before the layout is asked.
+pub fn draws_task(session: &Session, columns: u16, lines: u16, task: usize) -> bool {
+    // The panel takes every row above the hint line. A files or peek state laid over the panel is
+    // asked about the ordinary state it returns to, since that is what a command queued behind it
+    // leaves the person looking at.
+    let height = usize::from(lines.saturating_sub(1));
+    if height == 0 {
+        return false;
+    }
+    ordinary_laid_out(session, session.ordinary_panel_columns(columns), height)
+        .3
+        .iter()
+        .any(|place| place.target == Target::Task(task))
+}
+
 /// The panel's rows, `height` of them, the last naming the key that hides it.
 ///
 /// Each section is left out where it has nothing to say, but for the context, which always has a
@@ -677,6 +700,12 @@ fn laid_out(session: &Session, width: u16, height: u16) -> Body {
         );
         return (rows, Vec::new(), Vec::new(), targets);
     }
+    ordinary_laid_out(session, width, height)
+}
+
+/// The rows of the ordinary state of the panel, which the files and peek states are drawn over and
+/// which comes back when they end.
+fn ordinary_laid_out(session: &Session, width: u16, height: usize) -> Body {
     let text = text_width(width);
     let shown = session.panel_sections();
     let refs_room = if wants_references(session) {
@@ -863,6 +892,10 @@ fn text_width(width: u16) -> usize {
 ///
 /// The two sections of references take at most `refs_room` rows between them, pull requests first,
 /// and are left out where it is 0.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the panel's sections, each a short block that shares the rows built so far"
+)]
 fn head(session: &Session, text: usize, refs_room: usize) -> Body {
     let mut targets = Vec::new();
     let mut body: Vec<Line<'static>> = Vec::new();
@@ -946,20 +979,25 @@ fn head(session: &Session, text: usize, refs_room: usize) -> Body {
             ending(&crate::render::printable(chosen), text),
             Style::default(),
         ));
-        // A pick made with `/model session` is not the one the next session opens on, and nothing
-        // else on the screen says so (PANEL-9).
+        // A pick made with `/model session` or `/model project` is not what the next session in
+        // this directory, or one in another directory, opens on, and nothing else on the screen says
+        // so (PANEL-9).
         if session.model_is_for_this_session() {
             model.push(row(t!(panel_model_this_session).to_string(), dim()));
+        } else if session.model_is_for_this_project() {
+            model.push(row(t!(panel_model_this_project).to_string(), dim()));
         }
     }
     if let Some(level) = session.effort_in_force() {
         model_targets.push((model.len(), Target::Effort));
         model.push(row(t!(panel_effort, level = level.as_str()), dim()));
-        // The row says the level drawn is the one `/effort session` chose. A level the ChatGPT
-        // account is sent instead of it is not that level, so it has no such row (PANEL-9). The
-        // row is not a click target: a click on the level opens the every-session picker.
+        // The row says the level drawn is the one `/effort session` or `/effort project` chose.
+        // A level the ChatGPT account is sent instead of it is not that level, so it has no such
+        // row (PANEL-9).
         if session.effort_in_force_is_for_this_session() {
             model.push(row(t!(panel_model_this_session).to_string(), dim()));
+        } else if session.effort_in_force_is_for_this_project() {
+            model.push(row(t!(panel_model_this_project).to_string(), dim()));
         }
     }
     if !model.is_empty() && shown.shows(Section::Model) {
@@ -1501,10 +1539,77 @@ mod tests {
         );
         assert_eq!(drawn.iter().filter(|row| **row == marker).count(), 1);
 
-        session.choose_model("claude-sonnet".to_string(), &model_config());
+        assert!(session.clear_model_for_this_session());
         assert!(
             !rows(&session).contains(&marker),
-            "the marker outlived the pick"
+            "the marker outlived the cleared session pick"
+        );
+
+        let project_marker = t!(panel_model_this_project).to_string();
+        session.choose_model_for_this_project("claude-opus", &model_config());
+        let drawn = rows(&session);
+        assert_eq!(
+            drawn
+                .windows(2)
+                .find(|pair| pair[0] == "claude-opus")
+                .map(|pair| pair[1].as_str()),
+            Some(project_marker.as_str()),
+            "the project model marker is not drawn under claude-opus: {drawn:?}"
+        );
+        assert_eq!(
+            session.clear_model_for_this_project(),
+            crate::state::ProjectClear::Cleared
+        );
+        assert!(!rows(&session).contains(&project_marker));
+    }
+
+    /// PANEL-9. A model chosen with `/model project` has a row under it saying `this project`, the
+    /// model is named either way, a pick made for this session only above it takes the row's place
+    /// with the session-only marker, and the row goes when the project pick is cleared. Rejects: no
+    /// marker for a project pick, the project marker replacing the model's name, both markers
+    /// drawn together, a project marker under a session-only pick, and one that outlives the
+    /// cleared pick.
+    #[test]
+    fn the_info_panel_marks_a_project_model_and_names_it_either_way() {
+        let project_marker = t!(panel_model_this_project).to_string();
+        let session_marker = t!(panel_model_this_session).to_string();
+        let rows = |session: &Session| texts(&lines(session, WIDTH, 40));
+        let under = |drawn: &[String], row: &str| {
+            drawn
+                .windows(2)
+                .find(|pair| pair[0] == row)
+                .map(|pair| pair[1].clone())
+        };
+
+        let mut session = Session::new("none");
+        session.choose_model_for_this_project("claude-opus", &model_config());
+        let drawn = rows(&session);
+        assert_eq!(
+            under(&drawn, "claude-opus"),
+            Some(project_marker.clone()),
+            "no project marker under the model: {drawn:?}"
+        );
+        assert!(!drawn.contains(&session_marker), "{drawn:?}");
+
+        session.choose_model_for_this_session("claude-haiku");
+        let drawn = rows(&session);
+        assert_eq!(under(&drawn, "claude-haiku"), Some(session_marker.clone()));
+        assert!(
+            !drawn.contains(&project_marker),
+            "the project marker was drawn under a session-only pick: {drawn:?}"
+        );
+
+        assert!(session.clear_model_for_this_session());
+        let drawn = rows(&session);
+        assert_eq!(under(&drawn, "claude-opus"), Some(project_marker.clone()));
+
+        assert_eq!(
+            session.clear_model_for_this_project(),
+            crate::state::ProjectClear::Cleared
+        );
+        assert!(
+            !rows(&session).contains(&project_marker),
+            "the marker outlived the cleared project pick"
         );
     }
 
@@ -1616,10 +1721,43 @@ mod tests {
         assert_eq!(after(&drawn, &effort("low")), Some(marker.clone()));
 
         session.choose_effort_for_this_session(Some(Effort::Max));
+        assert!(session.clear_effort_for_this_session());
         session.choose_effort(Some(Effort::High));
         let drawn = rows(&session);
         assert!(drawn.contains(&effort("high")), "{drawn:?}");
-        assert_eq!(markers(&drawn), 0, "the marker outlived the recorded level");
+        assert_eq!(
+            markers(&drawn),
+            0,
+            "the marker outlived the cleared session level"
+        );
+    }
+
+    /// PANEL-9. A level chosen with `/effort project` has a row under it saying `this project`, and
+    /// the row goes when the project level is cleared. Rejects: no marker for a project level, a
+    /// marker that is the session-only one, and one that stays after `/effort project clear`.
+    #[test]
+    fn the_info_panel_marks_a_project_level() {
+        use bravebot_aichat::protocol::Effort;
+        let project_marker = t!(panel_model_this_project).to_string();
+        let effort = t!(panel_effort, level = "xhigh").to_string();
+        let rows = |session: &Session| texts(&lines(session, WIDTH, 40));
+
+        let mut session = Session::new("none");
+        session.choose_effort_for_this_project(Some(Effort::Xhigh));
+        let drawn = rows(&session);
+        assert_eq!(
+            drawn
+                .windows(2)
+                .find(|pair| pair[0] == effort)
+                .map(|pair| pair[1].as_str()),
+            Some(project_marker.as_str()),
+            "no project marker under the level: {drawn:?}"
+        );
+        assert_eq!(
+            session.clear_effort_for_this_project(),
+            crate::state::ProjectClear::Cleared
+        );
+        assert!(!rows(&session).contains(&project_marker));
     }
 
     /// PANEL-9. The Sandbox section is drawn right after Model, as one row holding the name of the
@@ -2215,6 +2353,16 @@ mod tests {
         }
     }
 
+    /// Press and release the left button on one cell with Ctrl held.
+    fn ctrl_clicked(session: &mut Session, row: u16, column: u16) {
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton::Left, MouseEventKind::*};
+        for kind in [Down(Left), Up(Left)] {
+            let mut event = mouse(kind, row, column);
+            event.modifiers = KeyModifiers::CONTROL;
+            crate::app::handle_mouse(session, event);
+        }
+    }
+
     /// The screen row the last frame drew the first row of the view on, which is under the prompt
     /// drawn above the view where one is (VIEW-44).
     fn first_row_of_the_view(session: &Session) -> usize {
@@ -2353,6 +2501,305 @@ mod tests {
             (session.top_row(), session.rows_below()),
             before,
             "a click over the scroller moved the view"
+        );
+    }
+
+    /// MOUSE-31. A Ctrl-click on a task carrying a delegate number that matches a delegate in the
+    /// session opens that delegate's view, and Escape returns directly to the plain view.
+    #[test]
+    #[expect(clippy::expect_used, reason = "test fixture setup")]
+    fn a_ctrl_click_on_a_task_linked_to_a_delegate_opens_that_delegates_view_and_escape_closes_it()
+    {
+        use bravebot_agent::report::{DelegateId, Delegation};
+        use bravebot_core::todo::{Item, List};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut session = Session::new("kernel-enforced");
+        session.type_char('a');
+        session.submit();
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(1),
+            kind: "reader".to_string(),
+            task: "inspect the parser".to_string(),
+        });
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(2),
+            kind: "writer".to_string(),
+            task: "write the docs".to_string(),
+        });
+        let rows = bravebot_core::todo::rows(&List::new(vec![
+            Item::new("Inspect parser", Status::Active).with_delegate(Some(1)),
+            Item::new("Write docs", Status::Pending).with_delegate(Some(2)),
+        ]));
+        session.set_todos(rows);
+        session.complete("done", Vec::new(), 0);
+        screen(&mut session, 120, 30);
+        session.toggle_panel();
+        assert!(session.panel_open(), "the panel did not open");
+
+        let drawn = screen(&mut session, 120, 30);
+        let inside = 120 - WIDTH + 4;
+        ctrl_clicked(
+            &mut session,
+            panel_row(&drawn, 120, "Inspect parser"),
+            inside,
+        );
+
+        let watched = session
+            .watched_delegate()
+            .expect("ctrl-clicking a linked task opened no delegate view");
+        assert_eq!(watched.id, DelegateId::nth(1));
+        assert_eq!(watched.task, "inspect the parser");
+        assert!(session.watching_a_delegate());
+
+        crate::app::handle_key(
+            &mut session,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        );
+        assert!(
+            session.watching().is_none(),
+            "Escape did not return to the plain view"
+        );
+
+        let drawn = screen(&mut session, 120, 30);
+        ctrl_clicked(&mut session, panel_row(&drawn, 120, "Write docs"), inside);
+        let watched = session
+            .watched_delegate()
+            .expect("ctrl-clicking the second linked task opened no delegate view");
+        assert_eq!(watched.id, DelegateId::nth(2));
+        assert_eq!(watched.task, "write the docs");
+    }
+
+    /// MOUSE-31. A task with no delegate link, or one naming a delegate number not present in the
+    /// session, falls back to moving the transcript to the turn that wrote the plan.
+    #[test]
+    fn a_click_on_a_task_with_no_matching_delegate_falls_back_to_the_turn_that_wrote_it() {
+        use bravebot_core::todo::{Item, List};
+
+        let make_rows = || {
+            bravebot_core::todo::rows(&List::new(vec![
+                Item::new("Unlinked task", Status::Done),
+                Item::new("Missing delegate task", Status::Active).with_delegate(Some(99)),
+            ]))
+        };
+
+        for needle in ["Unlinked task", "Missing delegate task"] {
+            let mut session = a_plan_a_long_way_up(make_rows());
+            let drawn = screen(&mut session, 120, 30);
+            clicked(
+                &mut session,
+                panel_row(&drawn, 120, needle),
+                120 - WIDTH + 4,
+            );
+
+            assert!(
+                session.watching().is_none(),
+                "{needle}: opened a delegate view unexpectedly"
+            );
+            let after = screen(&mut session, 120, 30);
+            let top = transcript_part(&after[first_row_of_the_view(&session)], 120);
+            assert!(
+                top.contains(needle),
+                "{needle}: did not jump to the task row, top was {top:?}"
+            );
+        }
+    }
+
+    /// MOUSE-31 and MOUSE-51. Hovering a task linked to an existing delegate shows the hint that
+    /// names the Ctrl-click as well, while an unlinked task or one naming a missing delegate shows
+    /// the plan-task hint alone.
+    #[test]
+    #[expect(clippy::expect_used, reason = "test fixture setup")]
+    fn hovering_a_task_linked_to_a_delegate_says_it_opens_the_delegate_view() {
+        use bravebot_agent::report::{DelegateId, Delegation};
+        use bravebot_core::todo::{Item, List};
+        use ratatui::crossterm::event::MouseEventKind;
+
+        let mut session = Session::new("kernel-enforced");
+        session.type_char('a');
+        session.submit();
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(1),
+            kind: "reader".to_string(),
+            task: "inspect the parser".to_string(),
+        });
+        let rows = bravebot_core::todo::rows(&List::new(vec![
+            Item::new("Linked task", Status::Active).with_delegate(Some(1)),
+            Item::new("Plain task", Status::Pending),
+            Item::new("Stale link", Status::Pending).with_delegate(Some(99)),
+        ]));
+        session.set_todos(rows);
+        session.complete("done", Vec::new(), 0);
+        screen(&mut session, 140, 30);
+        session.toggle_panel();
+        assert!(session.panel_open(), "the panel did not open");
+
+        let drawn = screen(&mut session, 140, 30);
+        let inside = 140 - WIDTH + 4;
+
+        let hover_hint = |session: &mut Session, needle: &str| {
+            let row = panel_row(&drawn, 140, needle);
+            crate::app::handle_mouse(session, mouse(MouseEventKind::Moved, row, inside));
+            let after = screen(session, 140, 30);
+            let hint_y = usize::from(session.laid.hint_row.expect("hint row").area.y);
+            after[hint_y].clone()
+        };
+
+        let linked_hint = hover_hint(&mut session, "Linked task");
+        assert!(
+            linked_hint.contains(t!(hover_panel_task_delegate)),
+            "linked task hint was {linked_hint:?}, expected {:?}",
+            t!(hover_panel_task_delegate)
+        );
+
+        for needle in ["Plain task", "Stale link"] {
+            let hint = hover_hint(&mut session, needle);
+            assert!(
+                hint.contains(t!(hover_panel_task)),
+                "{needle} hint was {hint:?}, expected {:?}",
+                t!(hover_panel_task)
+            );
+            assert!(
+                !hint.contains(t!(hover_panel_task_delegate)),
+                "{needle} showed delegate hint: {hint:?}"
+            );
+        }
+    }
+
+    /// MOUSE-31. Delegate lookup for a plan task is scoped to the turn that wrote the plan: when a
+    /// later turn starts its own delegates without replacing the plan, Ctrl-clicking a task from the
+    /// earlier turn opens that turn's matching delegate (never the later turn's) and falls back to
+    /// scrolling to the task row when the earlier turn has no matching delegate.
+    #[test]
+    #[expect(clippy::expect_used, reason = "test fixture setup")]
+    fn a_click_on_a_linked_task_scopes_delegate_lookup_to_the_turn_that_wrote_the_plan() {
+        use bravebot_agent::report::{DelegateId, Delegation};
+        use bravebot_core::todo::{Item, List};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut session = Session::new("kernel-enforced");
+        // Turn A writes a plan linking task 1 to delegate 1 (which exists in turn A) and task 2 to
+        // delegate 2 (which does not exist in turn A).
+        session.type_char('a');
+        session.submit();
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(1),
+            kind: "reader".to_string(),
+            task: "turn A delegate 1".to_string(),
+        });
+        let rows = bravebot_core::todo::rows(&List::new(vec![
+            Item::new("Turn A task one", Status::Done).with_delegate(Some(1)),
+            Item::new("Turn A task two", Status::Active).with_delegate(Some(2)),
+        ]));
+        session.set_todos(rows);
+        session.complete("turn A done", Vec::new(), 0);
+
+        // Turn B starts its own delegate 1 and delegate 2 without replacing turn A's plan, plus
+        // enough filler to scroll turn A's plan off the top of the viewport.
+        session.type_char('b');
+        session.submit();
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(1),
+            kind: "writer".to_string(),
+            task: "turn B delegate 1".to_string(),
+        });
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(2),
+            kind: "tester".to_string(),
+            task: "turn B delegate 2".to_string(),
+        });
+        let filler: String = (0..40).map(|i| format!("filler line {i}\n")).collect();
+        session.complete(filler, Vec::new(), 0);
+
+        screen(&mut session, 120, 30);
+        session.toggle_panel();
+        assert!(session.panel_open(), "the panel did not open");
+
+        let drawn = screen(&mut session, 120, 30);
+        let inside = 120 - WIDTH + 4;
+        ctrl_clicked(
+            &mut session,
+            panel_row(&drawn, 120, "Turn A task one"),
+            inside,
+        );
+        let watched = session
+            .watched_delegate()
+            .expect("ctrl-clicking turn A task 1 opened no delegate view");
+        assert_eq!(watched.id, DelegateId::nth(1));
+        assert_eq!(watched.task, "turn A delegate 1");
+
+        crate::app::handle_key(
+            &mut session,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        );
+        assert!(session.watching().is_none());
+
+        let drawn = screen(&mut session, 120, 30);
+        ctrl_clicked(
+            &mut session,
+            panel_row(&drawn, 120, "Turn A task two"),
+            inside,
+        );
+        assert!(
+            session.watching().is_none(),
+            "task 2 must not open turn B's delegate 2"
+        );
+        let after = screen(&mut session, 120, 30);
+        let top = transcript_part(&after[first_row_of_the_view(&session)], 120);
+        assert!(
+            top.contains("Turn A task two"),
+            "task 2 did not fall back to scrolling to turn A's task row, top was {top:?}"
+        );
+    }
+
+    /// MOUSE-31 and PANEL-10. A plain click on a delegate-linked task jumps to the task's transcript
+    /// row and opens no delegate view.
+    #[test]
+    fn a_plain_click_on_a_delegate_linked_task_jumps_to_its_transcript_row() {
+        use bravebot_agent::report::{DelegateId, Delegation};
+        use bravebot_core::todo::{Item, List};
+
+        let mut session = Session::new("kernel-enforced");
+        session.type_char('a');
+        session.submit();
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(1),
+            kind: "reader".to_string(),
+            task: "inspect the parser".to_string(),
+        });
+        let rows = bravebot_core::todo::rows(&List::new(vec![
+            Item::new("Linked parser task", Status::Active).with_delegate(Some(1)),
+        ]));
+        session.set_todos(rows);
+        session.complete("done", Vec::new(), 0);
+        let filler: String = (0..40).map(|i| format!("filler line {i}\n")).collect();
+        session.complete(filler, Vec::new(), 0);
+
+        screen(&mut session, 120, 30);
+        session.toggle_panel();
+        assert!(session.panel_open(), "the panel did not open");
+
+        let drawn = screen(&mut session, 120, 30);
+        let row = panel_row(&drawn, 120, "Linked parser task");
+        let column = 120 - WIDTH + 4;
+        clicked(&mut session, row, column);
+
+        assert!(
+            session.watching().is_none(),
+            "a plain click opened a delegate view instead of jumping to the task row"
+        );
+        let after = screen(&mut session, 120, 30);
+        let top = transcript_part(&after[first_row_of_the_view(&session)], 120);
+        assert!(
+            top.contains("Linked parser task"),
+            "a plain click did not scroll to the task row, top was {top:?}"
         );
     }
 
@@ -3124,6 +3571,7 @@ mod tests {
         let mut session = Session::new("none");
         session.served_from_cache(
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 12_000,
                 written_tokens: 3_000,
                 stated: true,
@@ -3205,6 +3653,7 @@ mod tests {
 
         session.served_from_cache(
             Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 3_000,
                 stated: true,
@@ -3222,6 +3671,7 @@ mod tests {
     #[test]
     fn a_turn_ended_before_any_request_reports_no_cache_figures() {
         let figures = Cached {
+            written_1h_tokens: 0,
             read_tokens: 12_000,
             written_tokens: 3_000,
             stated: true,
@@ -6882,6 +7332,7 @@ mod tests {
         session.measured(50_000, 200_000, false);
         session.served_from_cache(
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 12_000,
                 written_tokens: 3_000,
                 stated: true,

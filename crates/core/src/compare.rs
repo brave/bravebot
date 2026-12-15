@@ -197,3 +197,152 @@ pub(crate) fn same_routes(a: &[Route], b: &[Route]) -> bool {
     }
     true
 }
+
+/// A character with an ASCII capital read as its small letter, as a number.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads a comparison and not a range, and this function's contract is proved"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r as int == crate::spec::ascii_folded(c),
+))]
+fn ascii_folded(c: char) -> u32 {
+    if c >= 'A' && c <= 'Z' {
+        c as u32 + 32
+    } else {
+        c as u32
+    }
+}
+
+/// Whether variable names are compared without regard to ASCII case, as Windows compares them.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const FOLD_CASE: bool = cfg!(windows);
+
+/// Whether two variable names are one name, as `str::eq_ignore_ascii_case` answers where `fold`
+/// and as `==` answers where not.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::same_variable(a@, b@, fold),
+))]
+pub fn same_variable(a: &str, b: &str, fold: bool) -> bool {
+    if !fold {
+        return same_text(a, b);
+    }
+    let left = crate::trust::chars_of(a);
+    let right = crate::trust::chars_of(b);
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            left@ == a@,
+            right@ == b@,
+            left.len() == right.len(),
+            at <= left.len(),
+            forall|i: int| 0 <= i < at ==> crate::spec::ascii_folded(#[trigger] left@[i])
+                == crate::spec::ascii_folded(right@[i]),
+        decreases left.len() - at,
+    ))]
+    while at < left.len() {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let differs = ascii_folded(left[at]) != ascii_folded(right[at]);
+        if differs {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(crate::spec::ascii_folded(a@[at as int])
+                    != crate::spec::ascii_folded(b@[at as int]));
+            }
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Whether some name in `held` is `name`, as [`same_variable`] compares them.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::inherits(held@, name@, fold),
+))]
+fn inherits(held: &[String], name: &str, fold: bool) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= held.len(),
+            forall|i: int|
+                0 <= i < at ==> !crate::spec::same_variable(#[trigger] held@[i]@, name@, fold),
+        decreases held.len() - at,
+    ))]
+    while at < held.len() {
+        if same_variable(&held[at], name, fold) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// Whether no name in `held` is any of `names`, as [`same_variable`] compares them.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::inherits_none(held@, names@, fold),
+))]
+pub(crate) fn inherits_none(held: &[String], names: &[&str], fold: bool) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= names.len(),
+            forall|j: int| 0 <= j < at ==> !crate::spec::inherits(held@, #[trigger] names@[j]@, fold),
+        decreases names.len() - at,
+    ))]
+    while at < names.len() {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let inherited = inherits(held, names[at], fold);
+        if inherited {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host that compares variable names without regard to case gives a program
+    /// `grep_options` as `GREP_OPTIONS`, so a spelling in another case has to count as the listed
+    /// variable there, and as `eq_ignore_ascii_case` folds, since that is how Windows folds. A
+    /// host that tells them apart gives the program only the name as written, so there a spelling
+    /// in another case is another variable.
+    #[test]
+    fn a_variable_name_is_folded_only_where_the_host_folds_it() {
+        for (a, b) in [
+            ("GREP_OPTIONS", "grep_options"),
+            ("GREP_OPTIONS", "GREP_OPTIONS"),
+            ("GREP_OPTIONS", "GREP_OPTION"),
+            ("GREP_OPTIONS", "GREP_OPTIONT"),
+            ("\u{c9}", "\u{e9}"),
+            ("[", "{"),
+            ("@", "`"),
+            ("", ""),
+        ] {
+            assert_eq!(
+                same_variable(a, b, true),
+                a.eq_ignore_ascii_case(b),
+                "{a} and {b} folded"
+            );
+            assert_eq!(same_variable(a, b, false), a == b, "{a} and {b} as written");
+        }
+        let held = ["HOME".to_owned(), "grep_options".to_owned()];
+        assert!(!inherits_none(&held, &["GREP_OPTIONS"], true));
+        assert!(inherits_none(&held, &["GREP_OPTIONS"], false));
+        assert!(!inherits_none(&held, &["grep_options"], false));
+        assert!(inherits_none(&held, &["POSIXLY_CORRECT"], true));
+        assert!(inherits_none(&held, &[], true));
+        assert!(inherits_none(&[], &["GREP_OPTIONS"], true));
+        assert_eq!(FOLD_CASE, cfg!(windows));
+    }
+}

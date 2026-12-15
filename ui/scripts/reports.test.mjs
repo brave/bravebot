@@ -124,6 +124,17 @@ async function requestDialog() {
 }
 const drawn = async (report) => renderToStaticMarkup(React.createElement(await requestDialog(), { report, onClose() {} }))
 
+function spendNotes() {
+  const built = buildSync({
+    entryPoints: ['src/renderer/components/SpendNotes.tsx'],
+    bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+  })
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', built.outputFiles[0].text)(require, module, module.exports)
+  return module.exports.SpendNotes
+}
+
 // TRACE-9: Last Request… before any turn says there is no request yet.
 test('the last request before any turn says no request has been sent yet', async () => {
   const markup = await drawn({ none: true, instructionFiles: [], spans: [] })
@@ -182,6 +193,19 @@ test('a session that has spent nothing says so', () => {
   assert.equal(notice.body, 'Nothing spent yet.')
 })
 
+// SESSION-41: a request that completed with no tokens still counted its miss, so a session with a
+// zero total and no rows keeps the sentence the bridge sent.
+test('a session with cache misses and no tokens keeps the cache-miss sentence', () => {
+  const sentence = 'Cause not determined for 1 of 1 misses (100.0%), 0 of 0 uncached prompt tokens.'
+  const empty = { total: 0, turns: 0, rows: [], unattributed: 0, running: 0 }
+  const lines = costNotice({ ...empty, cacheMisses: sentence }).body.split('\n')
+  assert.equal(lines[0], 'Nothing spent yet.')
+  assert.equal(lines[1], `Cache misses  ${sentence}`)
+  for (const absent of [null, undefined]) {
+    assert.equal(costNotice({ ...empty, cacheMisses: absent }).body, 'Nothing spent yet.')
+  }
+})
+
 test('spend is listed by turn with each share, and what no turn accounts for gets its own row', () => {
   const notice = costNotice({
     total: 3000,
@@ -203,6 +227,17 @@ test('spend asked mid-turn says the running turn is counted', () => {
   const notice = costNotice({ total: 40, turns: 1, rows: [{ turn: 1, tokens: 40, share: 100 }], unattributed: 0, running: 40 })
   assert.match(notice.subtitle, /running turn/)
   assert.match(notice.body, /Turn 1 +40 tokens +100%/)
+})
+
+test('spend lists the cache-miss sentence the bridge sent, and no row when it sent none', () => {
+  const sentence = 'Cause not determined for 1 of 2 misses (50.0%), 600 of 1600 uncached prompt tokens (37.5%).'
+  const base = { total: 2000, turns: 1, rows: [{ turn: 1, tokens: 2000, share: 100 }], unattributed: 0, running: 0 }
+  const with_ = costNotice({ ...base, cacheMisses: sentence }).body.split('\n')
+  assert.match(with_[with_.length - 1], /^Cache misses +Cause not determined for 1 of 2 misses \(50\.0%\)/)
+  for (const absent of [null, undefined]) {
+    const lines = costNotice({ ...base, cacheMisses: absent }).body.split('\n')
+    assert.equal(lines.some((line) => line.startsWith('Cache misses')), false)
+  }
 })
 
 test('a measured context is broken down by section and called approximate', () => {
@@ -280,6 +315,20 @@ test('a model served by two services is two rows that name the service as the br
   assert.equal(rows[0].cacheWritten, 40)
   assert.equal(rows[0].hitRatePermille, 500)
   assert.equal(rows[4].service, '')
+})
+
+// CLI-37, SESSION-41: the all-chats dialog draws the cache-miss sentence the bridge sent under its
+// table, and no paragraph where the answer carries none.
+test('the all-chats spend notes draw the cache-miss sentence only where the bridge sent one', () => {
+  const SpendNotes = spendNotes()
+  const sentence = 'Cause not determined for 1 of 2 misses (50.0%), 6 of 16 uncached prompt tokens (37.5%).'
+  const draw = (cacheMisses) => renderToStaticMarkup(React.createElement(SpendNotes, { report: { ...stats([]), cacheMisses } }))
+  const withNote = draw({ unstated: 0, statedZero: 1, causeNotDetermined: 1, misses: 2, uncachedTokens: 16, unexplainedMisses: 1, unexplainedUncachedTokens: 6, note: sentence })
+  assert.match(withNote, /data-test="spend-report-unexplained"/)
+  assert.ok(withNote.includes(sentence), withNote)
+  for (const none of [{ unstated: 0, statedZero: 0, causeNotDetermined: 0, misses: 0, uncachedTokens: 0, unexplainedMisses: 0, unexplainedUncachedTokens: 0, note: null }, undefined]) {
+    assert.doesNotMatch(draw(none), /spend-report-unexplained|Cause not determined/)
+  }
 })
 
 test('the scope sentence says which sessions and which projects are counted', () => {

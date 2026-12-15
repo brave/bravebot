@@ -51,7 +51,24 @@ impl Shown {
         reading.join().expect("the terminal was read");
         String::from_utf8_lossy(&bytes.lock().expect("what was shown")).into_owned()
     }
+
+    /// Everything shown once the terminal has closed, as `Ok`, or what had been shown when `bound`
+    /// passed where it has not, as `Err`: a pipe that a process outliving the run keeps open never
+    /// ends, and waiting for its end would hang the test instead of reporting what it showed.
+    pub fn finished_within(self, bound: Duration) -> Result<String, String> {
+        let stop = Instant::now() + bound;
+        while !self.reading.is_finished() && Instant::now() < stop {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if self.reading.is_finished() {
+            return Ok(self.finished());
+        }
+        Err(self.text())
+    }
 }
+
+/// How long a run's output is read for after the run has ended or been stopped.
+const DRAIN: Duration = Duration::from_secs(5);
 
 /// The command that runs the built binary with `arguments` in a terminal of a size, which the
 /// interface that draws measures once at its start. `script` is the terminal, and the shell it runs
@@ -75,10 +92,12 @@ pub fn in_a_sized_terminal(arguments: &[&str]) -> Command {
 }
 
 /// What a run showed, and the status it ended with, or `None` where it was still running when it
-/// was stopped.
+/// was stopped. `complete` is false where the output was still open when the time to read it ended,
+/// so `shown` is the part read so far and says nothing about what came after it.
 pub struct Ran {
     pub shown: String,
     pub code: Option<i32>,
+    pub complete: bool,
 }
 
 /// A run of the built binary in a terminal, which a person types lines at.
@@ -136,8 +155,23 @@ impl Terminal {
         self.typed = None;
     }
 
-    /// What the run showed once it ended, or when `bound` passed and it was stopped.
-    pub fn finish(mut self, bound: Duration) -> Ran {
+    /// What the run showed once it ended, or when `bound` passed and it was stopped. A run whose
+    /// output is still open after the drain time fails with what was read, since a test that asserts
+    /// something was not shown cannot rely on a part of the output.
+    #[track_caller]
+    pub fn finish(self, bound: Duration) -> Ran {
+        let ran = self.finish_draining(bound, DRAIN);
+        assert!(
+            ran.complete,
+            "the output was still open after {DRAIN:?}; shown so far:\n{}",
+            ran.shown
+        );
+        ran
+    }
+
+    /// [`Terminal::finish`] with the time the output is read for after the run ended set by `drain`,
+    /// and a run whose output is still open then returned with `complete` false and what was read.
+    pub fn finish_draining(mut self, bound: Duration, drain: Duration) -> Ran {
         let stop = Instant::now() + bound;
         let code = loop {
             if let Some(status) = self.child.try_wait().expect("the terminal") {
@@ -150,9 +184,14 @@ impl Terminal {
         };
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let (shown, complete) = match self.shown.finished_within(drain) {
+            Ok(shown) => (shown, true),
+            Err(partial) => (partial, false),
+        };
         Ran {
-            shown: self.shown.finished(),
+            shown,
             code,
+            complete,
         }
     }
 }

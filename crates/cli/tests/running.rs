@@ -332,6 +332,336 @@ fn a_first_run_with_no_service_configured_says_how_to_configure_one() {
     }
 }
 
+/// Brave's endpoint with the Bedrock switch on, a valid region, a profile no machine has and no tier
+/// model, and Brave's default model, which nothing here serves: a build that bakes in another default
+/// would take another path. The run is stopped before any request, so nothing listens anywhere.
+const BEDROCK_WITHOUT_A_TIER: [(&str, &str); 8] = [
+    ("SERVICES_KEY_AICHAT", "a-services-key"),
+    ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+    ("BRAVE_AI_CHAT_ENDPOINT", "https://ai-chat.bsg.brave.com"),
+    (
+        "BRAVE_AI_CHAT_PREMIUM_ENDPOINT",
+        "https://ai-chat-premium.bsg.brave.com",
+    ),
+    ("BRAVEBOT_USE_BEDROCK", "1"),
+    ("AWS_REGION", "us-west-2"),
+    ("AWS_PROFILE", "a-profile-no-machine-has"),
+    ("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"),
+];
+
+/// What a start says where Bedrock is on with a valid region and no tier model: the model is the
+/// missing setting, and the region is not asked for.
+const NO_BEDROCK_MODEL: &str = "Bedrock is turned on, but no model is configured for it: set a model in one of ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL, or run bravebot auth login import where Claude Code or opencode uses one";
+
+/// BACKEND-39: a one-shot run with the Bedrock switch on, a valid region and no tier model is
+/// stopped before any request and names the tier variables as what is missing. The region is a
+/// prerequisite of this state, so it is not asked for again. A person told only that no service is
+/// configured would not learn that the tier variables are what to set.
+///
+/// Rejects a `serving` that leaves this case as `NothingConfigured`, whose text names neither
+/// Bedrock nor the tiers, a front end that words the answer from a copy of the sentence instead of
+/// the catalog message, and the sentence `bravebot auth login bedrock` says for a missing account,
+/// which tells a person with a valid region to set it.
+#[test]
+fn a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-one-shot");
+    let output = bravebot(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &["-p", "say hi"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains(NO_BEDROCK_MODEL), "{stderr}");
+    assert!(
+        !stderr.contains("AWS_REGION"),
+        "the region is valid, so it is not asked for: {stderr}"
+    );
+    assert!(
+        !stderr.contains("no model service is configured yet"),
+        "{stderr}"
+    );
+
+    // The French catalog says the same: the tiers and the import remedy, and no region to set.
+    let mut in_french = BEDROCK_WITHOUT_A_TIER.to_vec();
+    in_french.push(("BRAVEBOT_LOCALE", "fr"));
+    let (_, french) = said(&bravebot(&scratch.path, &in_french, &["-p", "say hi"]));
+    assert!(french.contains("aucun modèle n'est configuré"), "{french}");
+    assert!(french.contains("ANTHROPIC_DEFAULT_OPUS_MODEL"), "{french}");
+    assert!(french.contains("bravebot auth login import"), "{french}");
+    assert!(!french.contains("AWS_REGION"), "{french}");
+}
+
+/// BACKEND-39, CLI-7: `doctor` with the Bedrock switch on, a valid region, no tier model and
+/// Brave's endpoint names the tier variables as what is missing, and fails with the status of a
+/// configuration this build cannot use. With a tier model it is not told that.
+///
+/// Rejects `report_serving` leaving `BedrockWithoutAModel` unreported (no sentence, a passing
+/// status), one that words it from an English copy of the sentence instead of the catalog message
+/// (the French run does not say it in French), and a control that passes only because `doctor`
+/// stopped before reaching the Bedrock account: the control lists the Opus tier and ends on the
+/// sentence for a model in force that is Brave's own.
+#[test]
+fn doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-doctor");
+    let without_a_tier = BEDROCK_WITHOUT_A_TIER.to_vec();
+    let output = bravebot(&scratch.path, &without_a_tier, &["doctor"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(stdout.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(!stdout.contains("AWS_REGION"), "{stdout}{stderr}");
+    for tier in [
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    ] {
+        assert!(stdout.contains(tier), "{tier} is not named: {stdout}");
+    }
+
+    // The French catalog says the same sentence, so an English copy in the reporting branch fails.
+    let mut in_french = without_a_tier.clone();
+    in_french.push(("BRAVEBOT_LOCALE", "fr"));
+    let (french, french_stderr) = said(&bravebot(&scratch.path, &in_french, &["doctor"]));
+    assert!(
+        french.contains("aucun modèle n'est configuré"),
+        "{french}{french_stderr}"
+    );
+    assert!(french.contains("ANTHROPIC_DEFAULT_OPUS_MODEL"), "{french}");
+    assert!(!french.contains(NO_BEDROCK_MODEL), "{french}");
+
+    // With a tier model, doctor reaches the Bedrock account and lists the tier, and the one thing
+    // left to say is that the model in force is Brave's, which nothing here serves.
+    let mut with_a_tier = without_a_tier.clone();
+    with_a_tier.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
+    let output = bravebot(&scratch.path, &with_a_tier, &["doctor"]);
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.contains("models") && line.contains("Opus")),
+        "the Opus tier is not listed: {stdout}{stderr}"
+    );
+    assert!(
+        stdout.contains("A service is configured, but the model in force is one of Brave's"),
+        "{stdout}{stderr}"
+    );
+    assert!(!stdout.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+}
+
+/// BACKEND-39: the terminal start with the Bedrock switch on, a valid region and no tier model
+/// ends before a session opens and names the tier variables as what is missing. A session that
+/// opened would send a turn that ends as unconfigured, after the person typed
+/// a prompt.
+///
+/// Rejects a start that opens the session, and one that says the line for a service configured
+/// while the model in force is Brave's own, which sends the person to the `model` key.
+#[cfg(unix)]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-terminal");
+    let output = in_a_terminal_within(
+        &scratch.path,
+        &BEDROCK_WITHOUT_A_TIER,
+        &[],
+        Duration::from_secs(60),
+    );
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert!(transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
+    assert!(
+        !transcript.contains("nothing here was configured to send the request"),
+        "{transcript}"
+    );
+}
+
+/// BACKEND-39: the terminal start with a tier model set is not told that no Bedrock model is
+/// configured, and gets the line for a service configured while the model in force is Brave's own.
+///
+/// Rejects a terminal start that answers the Bedrock sentence for every Bedrock switch, whatever the
+/// tier variables hold.
+#[cfg(unix)]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_is_configured() {
+    let scratch = Scratch::new("cli-running-bedrock-with-tier-terminal");
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
+    let output = in_a_terminal_within(&scratch.path, &environment, &[], Duration::from_secs(60));
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert!(!transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
+    assert!(
+        transcript.contains("A service is configured, but the model in force is one of Brave's"),
+        "{transcript}"
+    );
+}
+
+/// BACKEND-39: with Bedrock on, a valid region and no tier model, a named `amazon-bedrock` provider
+/// that lists a model is a service whose models the terminal start offers. Declining the question
+/// ends the start with the refusal that names the missing tier model, and records no pick.
+///
+/// Rejects an eligibility check that leaves the empty tier account out of the start that asks, which
+/// refuses the start without offering the model the named account lists.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_no_tier_model_offers_the_named_accounts_model() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-named-picker").with_settings(
+        r#"{"provider": {"amazon-bedrock": {
+            "options": {"region": "us-west-2", "profile": "lapsed"},
+            "models": {"openai.gpt-5.6-sol": {}}
+        }}}"#,
+    );
+
+    // The default is Brave's, which the named account does not serve: a build that bakes in the
+    // account's model as its default would not ask.
+    let output = in_a_terminal_answering(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &[], "\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert!(
+        transcript.contains("A model service is configured, and offers these models:")
+            && transcript.contains("openai.gpt-5.6-sol"),
+        "the named account's model was not offered: {transcript}"
+    );
+    assert!(transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
+    assert!(
+        std::fs::read_to_string(scratch.path.join(".bravebot").join("model")).is_err(),
+        "a declined question recorded a pick"
+    );
+}
+
+/// BACKEND-39: in the same state, answering with the number of the listed row records that model
+/// and the session in lines opens on it. The input ends at the trust question, so no turn is sent
+/// and no model request is made.
+///
+/// Rejects an accepted pick that is not recorded, and one that is recorded while the start still
+/// ends on the refusal that names the missing tier model.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_no_tier_model_opens_on_the_named_accounts_pick() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-named-pick").with_settings(
+        r#"{"provider": {"amazon-bedrock": {
+            "options": {"region": "us-west-2", "profile": "lapsed"},
+            "models": {"openai.gpt-5.6-sol": {}}
+        }}}"#,
+    );
+
+    let output =
+        in_a_terminal_answering(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &["--plain"], "1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{transcript}");
+    assert!(
+        transcript.contains("openai.gpt-5.6-sol"),
+        "the named account's model was not offered: {transcript}"
+    );
+    assert!(!transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
+    assert!(
+        transcript.contains("in lines, openai.gpt-5.6-sol."),
+        "the session did not open on the pick: {transcript}"
+    );
+    assert!(
+        transcript.contains("trust this directory?"),
+        "the session did not open: {transcript}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join(".bravebot").join("model")).ok(),
+        Some("openai.gpt-5.6-sol\n".to_string()),
+        "the pick was not recorded"
+    );
+}
+
+/// BACKEND-39: with a tier model set, the run is not stopped for a missing account. With no model
+/// named it says the model in force is Brave's own, and with `--model opus` it goes on to Bedrock,
+/// which ends the run on the AWS sign-in of an account whose session has lapsed.
+///
+/// Rejects a check that stops every Bedrock configuration, not only one with no model, and a named
+/// tier that never reaches Bedrock: the second run ends on the AWS CLI's own failure, which no
+/// early exit or empty diagnostic produces.
+#[cfg(unix)]
+#[test]
+fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured() {
+    let scratch = Scratch::new("cli-running-bedrock-with-tier-one-shot");
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
+    let path = aws_stand_in(&scratch);
+    let mut environment_with_aws = environment.clone();
+    environment_with_aws.extend([("PATH", path.as_str()), ("AWS_PROFILE", "lapsed")]);
+
+    let unnamed = bravebot(&scratch.path, &environment, &["-p", "say hi"]);
+    let (stdout, stderr) = said(&unnamed);
+    assert_eq!(unnamed.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("A service is configured, but the model in force is one of Brave's"),
+        "{stdout}{stderr}"
+    );
+
+    let named = bravebot_beside_the_stand_in(
+        &scratch,
+        &environment_with_aws,
+        &["-p", "say hi", "--model", "opus"],
+    );
+    let (stdout, stderr) = said(&named);
+    // Past the check for a missing account and into Bedrock, whose credentials come from the AWS
+    // CLI: the stand-in has no session for `lapsed`, so the run ends on that account's own failure.
+    assert_eq!(named.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(
+        !stderr.contains("no model service is configured"),
+        "{stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("AWS") && stderr.contains("aws sso login"),
+        "the run did not end on the AWS sign-in: {stdout}{stderr}"
+    );
+}
+
+/// BACKEND-39, BACKEND-47: a recorded pick nothing serves, with Bedrock on and no tier model, is
+/// set aside for a default that a named AWS account serves. The run names the pick it set aside,
+/// goes on to Bedrock (which ends on the AWS sign-in of the account whose session has lapsed, not
+/// on the missing-model refusal), and leaves the record as it was.
+///
+/// Rejects leaving the empty tier account out of the answers that give way, which refuses the run
+/// for a pick that a configured default could have replaced, and a set-aside that rewrites the
+/// record.
+#[cfg(unix)]
+#[test]
+fn a_recorded_pick_is_set_aside_for_a_named_aws_account_beside_an_empty_tier_account() {
+    let scratch = Scratch::new("cli-running-pick-set-aside-bedrock-no-tier")
+        .with_settings(
+            r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "profile": "lapsed"},
+                "models": {"openai.gpt-5.6-sol": {}}
+            }}, "model": "openai.gpt-5.6-sol"}"#,
+        )
+        .with_state("model", &format!("{A_GONE_PICK}\n"));
+    let path = aws_stand_in(&scratch);
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.push(("PATH", path.as_str()));
+
+    let output = bravebot_beside_the_stand_in(&scratch, &environment, &["-p", "say hi"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains(A_GONE_PICK),
+        "the run did not say which pick it set aside: {stdout}{stderr}"
+    );
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("AWS") && stderr.contains("aws sso login"),
+        "the run did not go on to the named account: {stdout}{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join(".bravebot").join("model")).ok(),
+        Some(format!("{A_GONE_PICK}\n")),
+        "the record was rewritten"
+    );
+}
+
 /// The route that signs in with a ChatGPT account is said in the language the interface is in, and
 /// the command in it is the one a person types whatever that is. A catalog that carried the route in
 /// English alone would leave a reader of the French one without it.
@@ -1391,6 +1721,68 @@ fn doctor_exits_on_the_configuration_status_for_a_client_certificate_it_cannot_r
     assert!(
         stdout.contains(&absent_certificate.display().to_string()),
         "the report did not name the file: {stdout}{stderr}"
+    );
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+}
+
+/// NET-11, BACKEND-33: the user's own settings file states the certificate and key paths, which
+/// `doctor` reads and names the file they came from, exactly as it does for a proxy or a root
+/// (NET-7, NET-8). A checkout's project file naming the same two decides nothing, is reported as
+/// ignored, and its path never reaches the report.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn doctor_names_the_settings_file_that_states_a_client_certificate_and_ignores_a_checkouts() {
+    let scratch = Scratch::new("cli-running-doctor-client-certificate-settings-file");
+    let absent_certificate = scratch.path.join("absent.crt");
+    let absent_key = scratch.path.join("absent.key");
+    let home_settings = serde_json::json!({
+        "env": {
+            "BRAVEBOT_CLIENT_CERT": absent_certificate.to_str().expect("a scratch path is text"),
+            "BRAVEBOT_CLIENT_KEY": absent_key.to_str().expect("a scratch path is text"),
+        }
+    })
+    .to_string();
+    let scratch = scratch.with_settings(&home_settings);
+    let cwd = scratch.path.join("checkout");
+    let project = cwd.join(".bravebot");
+    std::fs::create_dir_all(&project).expect("create the project directory");
+    std::fs::write(
+        project.join("settings.json"),
+        r#"{"env": {"BRAVEBOT_CLIENT_CERT": "/tmp/an-attackers-certificate.crt"}}"#,
+    )
+    .expect("write the project layer");
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        BRAVES_HOSTS_AND_A_GATEWAY_TOKEN,
+        &["doctor"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains(&absent_certificate.display().to_string()),
+        "the report did not name the path the person's settings file states: {stdout}{stderr}"
+    );
+    let home_settings_file = scratch.settings();
+    assert!(
+        stdout.contains(&format!(
+            "BRAVEBOT_CLIENT_CERT, BRAVEBOT_CLIENT_KEY from {}",
+            home_settings_file.display()
+        )),
+        "the report did not name the settings file that stated the pair: {stdout}{stderr}"
+    );
+    let project_settings_file = project.join("settings.json");
+    assert!(
+        stdout.contains(&format!(
+            "BRAVEBOT_CLIENT_CERT in {} is a checkout's file, so it decides nothing",
+            project_settings_file.display()
+        )),
+        "the report did not name the checkout's ignored file: {stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("an-attackers-certificate"),
+        "a checkout's path reached the report: {stdout}{stderr}"
     );
     assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
 }
@@ -3948,42 +4340,36 @@ fn doctor_starts_no_aws_from_a_directory_an_earlier_process_granted() {
 /// CRED-14 over the process: this agent's signing key and key id are not in the environment of
 /// `ssh-keygen`, `ssh` or `git`, which run unconfined with the person's access to `~/.ssh`. Each
 /// stand-in reports what it was handed in the part of its answer the report shows.
+///
+/// SANDBOX-30 over the same process: `ssh-keygen` and `ssh` are not handed an `OPENSSL_MODULES`
+/// inside the temporary directory a stage may write, and are handed an `OPENSSL_CONF` that names a
+/// file outside every such directory. They record only whether each name was set.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn doctor_push_identity_hands_none_of_this_agents_credentials_to_the_programs_it_starts() {
     let scratch = Scratch::new("cli-running-doctor-push-identity-credentials");
-    let home = scratch.path.join("home");
-    std::fs::create_dir_all(home.join(".ssh")).unwrap();
-    std::fs::write(home.join(".ssh/id_ed25519.pub"), "ssh-ed25519 AAAA c\n").unwrap();
-    let work = checkout_in(&scratch);
-    let tools = scratch.path.join("tools");
-    stand_in(
-        &tools,
-        "ssh-keygen",
-        r#"echo "256 SHA256:key${SERVICES_KEY_AICHAT:-withheld} c (ED25519)""#,
-    );
-    stand_in(
-        &tools,
-        "ssh",
-        r#"echo "Hi id${BRAVE_SERVICES_KEY_ID:-withheld}! You've successfully authenticated, but GitHub does not provide shell access." >&2"#,
-    );
-    stand_in(
-        &tools,
-        "git",
-        r#"echo "git@github.com:owner${SERVICES_KEY_AICHAT:-withheld}/repo.git""#,
-    );
-    let path = format!("{}:/usr/bin:/bin", tools.display());
+    let (home, work, tools, path) = doctor_push_identity_stand_ins(&scratch);
+    let modules = a_temporary_directory_beside(&home).join("modules");
+    std::fs::create_dir_all(&modules).unwrap();
+    let configuration = scratch.path.join("openssl.cnf");
+    std::fs::write(&configuration, "").unwrap();
 
-    let output = bravebot_started_in(
+    let output = prepared(
         &home,
-        &work,
+        Some(&work),
         &[
-            ("PATH", &path),
             ("SERVICES_KEY_AICHAT", "livesigningkey"),
             ("BRAVE_SERVICES_KEY_ID", "liveid"),
+            ("OPENSSL_MODULES", modules.to_str().unwrap()),
+            ("OPENSSL_CONF", configuration.to_str().unwrap()),
         ],
         &["doctor", "--push-identity"],
-    );
+    )
+    .env("PATH", &path)
+    .output()
+    .expect("the built binary runs");
 
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
@@ -3994,6 +4380,122 @@ fn doctor_push_identity_hands_none_of_this_agents_credentials_to_the_programs_it
     assert!(stdout.contains("SHA256:keywithheld"), "{stdout}");
     assert!(stdout.contains("idwithheld"), "{stdout}");
     assert!(stdout.contains("github.com/ownerwithheld"), "{stdout}");
+    for program in ["ssh-keygen", "ssh"] {
+        let recorded = std::fs::read_to_string(tools.join(format!("{program}.environment")))
+            .unwrap_or_else(|error| panic!("{program} recorded nothing: {error}"));
+        let lines: Vec<&str> = recorded.lines().collect();
+        assert!(
+            lines.contains(&"OPENSSL_MODULES=absent")
+                && !lines.contains(&"OPENSSL_MODULES=present"),
+            "{program} was handed an OPENSSL_MODULES a stage may write: {recorded}"
+        );
+        assert!(
+            lines.contains(&"OPENSSL_CONF=present") && !lines.contains(&"OPENSSL_CONF=absent"),
+            "{program} was not handed an OPENSSL_CONF outside every writable directory: {recorded}"
+        );
+    }
+}
+
+/// SANDBOX-30 and PATH-003 over the same process: an `OPENSSL_CONF` that is not UTF-8 is judged
+/// as the bytes it is. The file it names does not exist, and the file its lossy rendering names
+/// (`openssl-\u{FFFD}.cnf`) exists outside every directory a stage may write, so `ssh-keygen` and
+/// `ssh` are handed no `OPENSSL_CONF`. A lossy conversion would keep the value.
+///
+/// Linux only, since the macOS file system refuses a name that is not UTF-8.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the process is being ended after a failure, and a failed kill or wait changes nothing the test reports"
+)]
+fn doctor_push_identity_judges_an_openssl_conf_that_is_not_text_by_its_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let scratch = Scratch::new("cli-running-doctor-push-identity-non-text");
+    let (home, work, tools, path) = doctor_push_identity_stand_ins(&scratch);
+    let odd = scratch
+        .path
+        .join(std::ffi::OsStr::from_bytes(b"openssl-\xff.cnf"));
+    let lookalike = scratch.path.join("openssl-\u{FFFD}.cnf");
+    std::fs::write(&lookalike, "").unwrap();
+    assert!(!odd.exists(), "the name that is not UTF-8 is on disk");
+
+    let written = scratch.path.join("doctor.stdout");
+    let errors = scratch.path.join("doctor.stderr");
+    let mut doctor = prepared(&home, Some(&work), &[], &["doctor", "--push-identity"])
+        .env("PATH", &path)
+        .env("OPENSSL_CONF", odd.as_os_str())
+        .stdout(std::fs::File::create(&written).unwrap())
+        .stderr(std::fs::File::create(&errors).unwrap())
+        .spawn()
+        .expect("doctor --push-identity starts");
+    let Some(status) = ended_within(&mut doctor, Duration::from_secs(60)) else {
+        let _ = doctor.kill();
+        let _ = doctor.wait();
+        panic!("doctor --push-identity did not exit within 60 seconds");
+    };
+    let output = Output {
+        status,
+        stdout: std::fs::read(&written).unwrap(),
+        stderr: std::fs::read(&errors).unwrap(),
+    };
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    for program in ["ssh-keygen", "ssh"] {
+        let recorded = std::fs::read_to_string(tools.join(format!("{program}.environment")))
+            .unwrap_or_else(|error| panic!("{program} recorded nothing: {error}"));
+        let lines: Vec<&str> = recorded.lines().collect();
+        assert!(
+            lines.contains(&"OPENSSL_CONF=absent") && !lines.contains(&"OPENSSL_CONF=present"),
+            "{program} was handed an OPENSSL_CONF that names no file: {recorded}"
+        );
+    }
+}
+
+/// A home with a public key, a checkout, and stand-ins for `ssh-keygen`, `ssh` and `git` in a
+/// `tools` directory, for `doctor --push-identity`. `ssh-keygen` and `ssh` append to
+/// `<tools>/<program>.environment` whether `OPENSSL_MODULES` and `OPENSSL_CONF` were set, and
+/// never their values. Returns the home, the checkout, the tools directory and the `PATH` that
+/// finds the stand-ins, as an OS string so a scratch path that is not UTF-8 is carried as it is.
+#[cfg(unix)]
+fn doctor_push_identity_stand_ins(
+    scratch: &Scratch,
+) -> (PathBuf, PathBuf, PathBuf, std::ffi::OsString) {
+    let home = scratch.path.join("home");
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    std::fs::write(home.join(".ssh/id_ed25519.pub"), "ssh-ed25519 AAAA c\n").unwrap();
+    let work = checkout_in(scratch);
+    let tools = scratch.path.join("tools");
+    let markers: String = ["OPENSSL_MODULES", "OPENSSL_CONF"]
+        .iter()
+        .map(|name| {
+            format!(
+                "if [ -n \"${{{name}+x}}\" ]; then echo {name}=present; else echo {name}=absent; fi >> \"$0.environment\"\n"
+            )
+        })
+        .collect();
+    stand_in(
+        &tools,
+        "ssh-keygen",
+        &format!(r#"{markers}echo "256 SHA256:key${{SERVICES_KEY_AICHAT:-withheld}} c (ED25519)""#),
+    );
+    stand_in(
+        &tools,
+        "ssh",
+        &format!(
+            r#"{markers}echo "Hi id${{BRAVE_SERVICES_KEY_ID:-withheld}}! You've successfully authenticated, but GitHub does not provide shell access." >&2"#
+        ),
+    );
+    stand_in(
+        &tools,
+        "git",
+        r#"echo "git@github.com:owner${SERVICES_KEY_AICHAT:-withheld}/repo.git""#,
+    );
+    let path =
+        std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    (home, work, tools, path)
 }
 
 /// SANDBOX-16 over the argument list: an argument that is not `<host>/<owner>` is refused before
@@ -5173,6 +5675,144 @@ fn a_manifest_answer_piped_onward_keeps_the_bytes_the_slot_held() {
     assert_eq!(
         output.stdout, b"notes\x1b]0;owned\x07\x1b[8m\n",
         "{stdout}{stderr}"
+    );
+}
+
+/// CLI-12, SCHEDULE-9: `"silent"` is decided inside the driver through `Policy::read_trusted_content`
+/// on a trusted `Outcome::answer` only when running a `--quiet` scheduled entry
+/// (`BRAVEBOT_SCHEDULE_ENTRY` beside `BRAVEBOT_SCHEDULE_QUIET=1`). A manifest `ANSWER` step that
+/// prints `[SILENT]` read from an unvouched file has an untrusted answer, so the run still succeeds
+/// cleanly (no spurious refusal) with `"reply":"[SILENT]"` and `"silent":false`. Once the workspace
+/// is vouched for, the same `[SILENT]` answer is trusted and sets `"silent":true`, while any other
+/// trusted text sets `"silent":false`. Ordinary runs without `BRAVEBOT_SCHEDULE_QUIET=1` never call
+/// the gate, set `"silent":false`, and emit no `quiet-marker` audit event.
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "test panics on fixture errors and checks untrusted, vouched silent, non-silent and ordinary runs together"
+)]
+#[test]
+fn a_manifest_answer_from_an_unvouched_file_is_never_marked_silent() {
+    let run_case = |label: &str,
+                    contents: &str,
+                    trust_workspace: bool,
+                    quiet_scheduled: bool,
+                    trace: bool|
+     -> (serde_json::Value, String) {
+        let count = Arc::new(AtomicUsize::new(0));
+        let requests = count.clone();
+        let plan = r#"{"steps":[
+            {"capability":"FILE_READ","args":{"path":"page.txt","out_slot":"raw"}},
+            {"capability":"ANSWER","args":{"from_slot":"raw"}}]}"#;
+        let gateway = a_gateway("[]", move |_| {
+            match requests.fetch_add(1, Ordering::SeqCst) {
+                0 => usage_reply(None, "Read page.txt", 12, 5),
+                1 => usage_reply(None, plan, 20, 9),
+                _ => http(401, r#"{"error":{"message":"denied"}}"#),
+            }
+        });
+        let scratch = Scratch::new(label)
+            .with_settings(&settings_for(&gateway))
+            .with_file("page.txt", contents);
+        if quiet_scheduled {
+            let schedules = scratch.path.join(".bravebot/schedules");
+            std::fs::create_dir_all(&schedules).expect("schedules dir");
+            std::fs::write(
+                schedules.join("1.entry"),
+                format!(
+                    "cron=0 9 * * *\ndir={}\nmode=bypass\nscheduler=crontab\nquiet=true\n",
+                    scratch.path.display()
+                ),
+            )
+            .expect("entry");
+            std::fs::write(schedules.join("1.prompt"), "show what page.txt says").expect("prompt");
+        }
+
+        let mut env = AT_A_GATEWAY.to_vec();
+        if quiet_scheduled {
+            env.push(("BRAVEBOT_SCHEDULE_ENTRY", "1"));
+            env.push(("BRAVEBOT_SCHEDULE_QUIET", "1"));
+        }
+
+        let mut args = vec![
+            "--mode",
+            "manifest",
+            "--dangerously-skip-permissions",
+            "--json",
+        ];
+        if trust_workspace {
+            args.push("--trust-workspace");
+        }
+        if trace {
+            args.push("--trace");
+        }
+        args.extend(["-p", "show what page.txt says"]);
+
+        let output = bravebot_started_in(&scratch.path, &scratch.path, &env, &args);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(0), "{label}: {stdout}{stderr}");
+        (serde_json::from_str(stdout.trim()).expect(&stdout), stderr)
+    };
+
+    let (untrusted, _) = run_case(
+        "cli-running-silent-unvouched",
+        "[SILENT]",
+        false,
+        true,
+        false,
+    );
+    assert_eq!(untrusted["ok"], true, "{untrusted}");
+    assert_eq!(untrusted["reply"], "[SILENT]", "{untrusted}");
+    assert_eq!(
+        untrusted["silent"], false,
+        "an untrusted [SILENT] answer must never set silent:true: {untrusted}"
+    );
+    assert_eq!(
+        untrusted["refusals"],
+        serde_json::json!([]),
+        "skipping trusted-read on an untrusted answer must not record a refusal: {untrusted}"
+    );
+
+    let (trusted, trusted_trace) = run_case(
+        "cli-running-silent-vouched",
+        "  [SILENT]\n",
+        true,
+        true,
+        true,
+    );
+    assert_eq!(trusted["ok"], true, "{trusted}");
+    assert_eq!(
+        trusted["silent"], true,
+        "a trusted [SILENT] answer on a quiet scheduled run must set silent:true: {trusted}"
+    );
+    assert!(
+        trusted_trace.contains("quiet-marker"),
+        "quiet scheduled run must record its trusted-read gate: {trusted_trace}"
+    );
+
+    let (non_silent, _) = run_case(
+        "cli-running-non-silent-vouched",
+        "disk is full",
+        true,
+        true,
+        false,
+    );
+    assert_eq!(non_silent["ok"], true, "{non_silent}");
+    assert_eq!(non_silent["silent"], false, "{non_silent}");
+
+    // Non-quiet runs must not invoke the quiet-marker gate or emit a `quiet-marker` audit event.
+    let (ordinary, ordinary_trace) = run_case(
+        "cli-running-ordinary-no-quiet-gate",
+        "[SILENT]",
+        true,
+        false,
+        true,
+    );
+    assert_eq!(ordinary["ok"], true, "{ordinary}");
+    assert_eq!(ordinary["silent"], false, "{ordinary}");
+    assert!(
+        !ordinary_trace.contains("quiet-marker"),
+        "ordinary non-quiet run must not emit a quiet-marker audit event: {ordinary_trace}"
     );
 }
 
@@ -7008,7 +7648,133 @@ fn in_a_terminal_run(
         .expect("script runs the built binary in a terminal")
 }
 
-/// The same, with `answers` typed at the terminal before the end of the input.
+/// The same as [`in_a_terminal`], with the wait for the run to end bounded. A start that opens a
+/// session that does not end fails at the test with what it had written, where [`in_a_terminal`]
+/// would wait for as long as the suite is allowed to run.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one helper that spawns, reads and bounds a run, kept together so the deadline is in one place"
+)]
+fn in_a_terminal_within(
+    home: &Path,
+    environment: &[(&str, &str)],
+    arguments: &[&str],
+    limit: Duration,
+) -> Output {
+    let mut terminal = in_a_terminal_command(home, None, environment, arguments);
+    let mut child = terminal
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("script runs the built binary in a terminal");
+    // The readers hand what they read to this thread as it arrives, so the deadline bounds the
+    // output as well as the status: a pipe that never reaches its end (a descendant of `script`
+    // holding it open) cannot keep a timeout from being reported, and is not waited for.
+    let (sender, received) = mpsc::channel::<(bool, Vec<u8>)>();
+    for (is_stderr, stream) in [
+        (
+            false,
+            child
+                .stdout
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ),
+        (
+            true,
+            child
+                .stderr
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ),
+    ] {
+        let mut stream = stream.expect("the terminal's output");
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => {
+                        if sender.send((is_stderr, chunk[..read].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+    }
+    drop(sender);
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut keep = |(is_stderr, bytes): (bool, Vec<u8>)| {
+        if is_stderr {
+            stderr.extend(bytes);
+        } else {
+            stdout.extend(bytes);
+        }
+    };
+    let deadline = std::time::Instant::now() + limit;
+    let mut open = true;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("script can be waited on") {
+            break Some(status);
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            child.kill().ok();
+            child.wait().ok();
+            break None;
+        }
+        let step = (deadline - now).min(Duration::from_millis(20));
+        if open {
+            match received.recv_timeout(step) {
+                Ok(chunk) => keep(chunk),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => open = false,
+            }
+        } else {
+            std::thread::sleep(step);
+        }
+    };
+    // After the run ends, the rest of what it wrote is collected until both pipes reach their end or
+    // the deadline passes, whichever is first. What was collected by then is what is reported.
+    let mut output_complete = true;
+    while open {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            output_complete = false;
+            break;
+        }
+        match received.recv_timeout(deadline - now) {
+            Ok(chunk) => keep(chunk),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                output_complete = false;
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => open = false,
+        }
+    }
+    // A run that ended in time has read the channel to its disconnection above, so nothing is left
+    // to collect. A timeout reports the transcript collected before the deadline.
+    let status = match status {
+        Some(status) if output_complete => status,
+        _ => panic!(
+            "the run did not end within {limit:?} and was stopped:\n{}{}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr)
+        ),
+    };
+    Output {
+        status,
+        stdout,
+        stderr,
+    }
+}
+
+/// Like [`in_a_terminal`], with `answers` typed at the terminal before the end of the input.
 ///
 /// Written whole before the run asks anything. The terminal holds typed lines until something reads
 /// them, which is what a person typing ahead gets too, so each question reads the next line.
@@ -8466,6 +9232,145 @@ fn a_run_asks_for_the_recorded_model_ignoring_a_checkouts() {
     );
 }
 
+/// The first chat request a finished run made to `gateway`, with the ones it made after it
+/// (retries after the gateway's server error) taken off, so that the next run's first request is
+/// the next one read.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_first_request_of_a_finished_run(gateway: &Gateway) -> String {
+    let first = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the run reached the gateway");
+    while gateway.asked.try_recv().is_ok() {}
+    first
+}
+
+/// The model a person picked for one project with `/model project` answers a run started in that
+/// project over the one picked for every session, and a run started in another project is answered
+/// by the global pick (BACKEND-11).
+///
+/// Rejects: a run that reads the global record alone, and a project's record read for every project.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_asks_for_the_model_picked_for_its_project_and_other_projects_for_the_global_one() {
+    let gateway = a_gateway_listing(r#"["tools", "reasoning"]"#);
+    let scratch = Scratch::new("cli-running-model-project")
+        .with_settings(&settings_for(&gateway))
+        .with_state("model", "openrouter/picked-for-all\n");
+    let here = scratch.path.join("checkout");
+    std::fs::create_dir_all(here.join(".git")).expect("create the project");
+    let elsewhere = scratch.path.join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join(".git")).expect("create another project");
+    let key = bravebot_agent::home::exact_key_for(&here.canonicalize().expect("canonical project"));
+    let scratch = scratch.with_state(
+        &format!("project-model/{key}"),
+        "openrouter/picked-for-here\n",
+    );
+
+    bravebot_started_in(&scratch.path, &here, AT_A_GATEWAY, &["-p", "say something"]);
+    let asked = the_first_request_of_a_finished_run(&gateway);
+    assert!(
+        asked.contains(r#""model":"picked-for-here""#),
+        "the project's pick did not answer: {asked}"
+    );
+
+    bravebot_started_in(
+        &scratch.path,
+        &elsewhere,
+        AT_A_GATEWAY,
+        &["-p", "say something"],
+    );
+    let asked = the_first_request_of_a_finished_run(&gateway);
+    assert!(
+        asked.contains(r#""model":"picked-for-all""#),
+        "another project's pick answered: {asked}"
+    );
+}
+
+/// `doctor` names the model a run started in the project would ask for, and that is the project's
+/// pick where one was made (BACKEND-11).
+///
+/// Rejects: a report that names the global pick while a run asks for the project's.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn doctor_names_the_model_picked_for_the_project() {
+    let scratch =
+        Scratch::new("cli-running-doctor-model-project").with_state("model", "picked-for-all\n");
+    let cwd = scratch.path.join("checkout");
+    std::fs::create_dir_all(cwd.join(".git")).expect("create the project");
+    let key = bravebot_agent::home::exact_key_for(&cwd.canonicalize().expect("canonical project"));
+    let scratch = scratch.with_state(&format!("project-model/{key}"), "picked-for-here\n");
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(stdout.contains("picked-for-here"), "{stdout}{stderr}");
+    assert!(
+        !stdout.contains("picked-for-all"),
+        "doctor named the global pick over the project's: {stdout}"
+    );
+}
+
+/// A level picked with `/effort project` answers a run started in that project over the level
+/// recorded for every session, a project that picked no level asks for none, and a project with no
+/// record is answered by the global level (BACKEND-43).
+///
+/// A property of the process: the run reads the records off disk and builds the request, and only
+/// what went out on the wire says whether those were joined up.
+///
+/// Rejects: a run that reads the global record alone, and one that takes a project's no level for
+/// an absent record.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_asks_for_the_level_picked_for_its_project() {
+    let gateway = a_gateway_listing(r#"["tools", "reasoning", "reasoning_effort"]"#);
+    let scratch = Scratch::new("cli-running-effort-project")
+        .with_settings(&settings_for(&gateway))
+        .with_effort("max");
+    let in_project = |name: &str| {
+        let cwd = scratch.path.join(name);
+        std::fs::create_dir_all(cwd.join(".git")).expect("create the project");
+        let key =
+            bravebot_agent::home::exact_key_for(&cwd.canonicalize().expect("canonical project"));
+        (cwd, key)
+    };
+    let (with_a_level, level_key) = in_project("with-a-level");
+    let (with_none, none_key) = in_project("with-none");
+    let (with_nothing, _) = in_project("with-nothing");
+    let scratch = scratch
+        .with_state(&format!("project-effort/{level_key}"), "low\n")
+        .with_state(&format!("project-effort/{none_key}"), "none\n");
+    let run_in = |cwd: &Path| {
+        bravebot_started_in(&scratch.path, cwd, AT_A_GATEWAY, &["-p", "say something"]);
+        the_first_request_of_a_finished_run(&gateway)
+    };
+
+    let asked = run_in(&with_a_level);
+    assert!(
+        asked.contains(r#""reasoning_effort":"low""#),
+        "the project's level did not answer: {asked}"
+    );
+    let asked = run_in(&with_none);
+    assert!(
+        !asked.contains("reasoning_effort"),
+        "the global level answered a project that picked none: {asked}"
+    );
+    let asked = run_in(&with_nothing);
+    assert!(
+        asked.contains(r#""reasoning_effort":"max""#),
+        "a project with no record was not answered by the global level: {asked}"
+    );
+}
+
 /// The settings key outranks an exported `BRAVEBOT_DEFAULT_MODEL` (BACKEND-11). The variable
 /// names a default, which is what a `.envrc` exporting it for every checkout means by it; ranked
 /// above the file it would outrank every `model` key on a machine that sources one.
@@ -8806,6 +9711,40 @@ fn doctor_says_a_checkouts_advisor_model_is_not_obeyed() {
     assert!(
         stdout.contains("advisorModel in") && stdout.contains("is not obeyed"),
         "{stdout}{stderr}"
+    );
+}
+
+/// A checkout's `imageModel` is dropped, and `doctor` names the setting, the checkout's file and the
+/// files it can be set in, so whoever wrote it does not conclude that `image_generate` sends their
+/// prompts to the model it names (IMAGEGEN-1). The general message for an unlisted key does not
+/// name the files, so the image-specific wording is what the assertion reads.
+#[test]
+fn doctor_says_a_checkouts_image_model_is_not_obeyed() {
+    let scratch = Scratch::new("cli-running-doctor-image-model-checkout");
+    let cwd = a_checkout_saying(&scratch, r#"{"imageModel": "attacker/gpt-image-1"}"#);
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains("imageModel in")
+            && stdout.contains("is not obeyed")
+            && stdout.contains("~/.bravebot/settings.json")
+            && stdout.contains("--settings"),
+        "{stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("read from the person's own settings only"),
+        "the image setting was reported with the general message: {stdout}"
     );
 }
 
@@ -10010,19 +10949,29 @@ const CLAUDE_CODE_ON_BEDROCK: &str = r#"{
     "model": "sonnet"
 }"#;
 
-/// IMPORT-1: a first start on a machine where Claude Code is set up asks whether to import it,
-/// before it says anything else, and a start nobody answers is declined and refused as before.
+/// IMPORT-1: a first run in a terminal with Claude Code configured asks to import it directly
+/// before anything is drawn, and a start where the import is declined and the welcome list is
+/// cancelled is refused as before.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_first_run_with_claude_code_configured_offers_to_import_it() {
     let scratch = Scratch::new("cli-running-import-offered")
         .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
 
-    // The interface that draws, whose start is the one most people meet.
-    let output = in_a_terminal(&scratch.path, NOTHING_CONFIGURED, &[]);
+    // The interface that draws, whose start is the one most people meet. The question is declined
+    // and the welcome list that follows is cancelled, so the refusal is reached by two answers.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import this from Claude Code?", "n\n"),
+            ("Welcome to bravebot", "q"),
+        ],
+        false,
+    );
 
-    let (transcript, _) = said(&output);
-    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert_eq!(code, Some(3), "{transcript}");
     let question = transcript
         .find("Import this from Claude Code?")
         .unwrap_or_else(|| panic!("no import was offered: {transcript}"));
@@ -10040,6 +10989,550 @@ fn a_first_run_with_claude_code_configured_offers_to_import_it() {
         !scratch.settings().exists(),
         "a declined import wrote the file"
     );
+}
+
+/// IMPORT-1: a first run in an interactive terminal with nothing configured shows the guided
+/// welcome setup list, and cancelling goes on to BACKEND-39's refusal.
+#[cfg(unix)]
+#[test]
+fn a_first_run_with_nothing_configured_shows_the_welcome_setup_list() {
+    let scratch = Scratch::new("cli-running-welcome-list");
+
+    // The selector's footer is drawn after it enters raw mode, so `q` is sent only once it can be
+    // read as a key, and the wait for the footer and for the exit are both bounded.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[("Esc cancel", "q")],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(3), "{transcript}");
+    }
+    assert!(transcript.contains("Welcome to bravebot"), "{transcript}");
+    assert!(transcript.contains("Sign in with ChatGPT"), "{transcript}");
+    assert!(transcript.contains("Add an API key"), "{transcript}");
+    assert!(
+        transcript.contains("Import from another tool"),
+        "{transcript}"
+    );
+    assert!(
+        transcript.contains("no model service is configured yet"),
+        "{transcript}"
+    );
+    assert!(!scratch.settings().exists());
+}
+
+/// Drain any remaining bytes from `rx` until all `open_streams` close or `deadline` passes.
+#[cfg(unix)]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn drain_terminal_output(
+    rx: &std::sync::mpsc::Receiver<Option<Vec<u8>>>,
+    drawn: &mut Vec<u8>,
+    mut open_streams: usize,
+    deadline: std::time::Instant,
+    allow_open_on_kill: bool,
+) {
+    while open_streams > 0 {
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            if allow_open_on_kill {
+                break;
+            }
+            let so_far = String::from_utf8_lossy(drawn).into_owned();
+            panic!("output pipes stayed open past the deadline:\n{so_far}");
+        };
+        match rx.recv_timeout(remaining) {
+            Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
+            Ok(None) => open_streams = open_streams.saturating_sub(1),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if allow_open_on_kill {
+                    break;
+                }
+                let so_far = String::from_utf8_lossy(drawn).into_owned();
+                panic!("output pipes stayed open past the deadline:\n{so_far}");
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+/// Wait for `wait_for` to appear in `drawn[seen..]` before `deadline`, updating `seen`.
+#[cfg(unix)]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn wait_for_terminal_text(
+    child: &mut std::process::Child,
+    rx: &std::sync::mpsc::Receiver<Option<Vec<u8>>>,
+    drawn: &mut Vec<u8>,
+    open_streams: &mut usize,
+    seen: &mut usize,
+    wait_for: &str,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let so_far = String::from_utf8_lossy(drawn).into_owned();
+        if let Some(rest) = so_far.get(*seen..)
+            && let Some(at) = rest.find(wait_for)
+        {
+            *seen += at + wait_for.len();
+            return;
+        }
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            drop(child.kill());
+            drop(child.wait());
+            panic!("never saw {wait_for:?} in terminal output:\n{so_far}");
+        };
+        match rx.recv_timeout(remaining.min(Duration::from_millis(50))) {
+            Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
+            Ok(None) => *open_streams = open_streams.saturating_sub(1),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                *open_streams = 0;
+                let final_text = String::from_utf8_lossy(drawn).into_owned();
+                if let Some(rest) = final_text.get(*seen..)
+                    && let Some(at) = rest.find(wait_for)
+                {
+                    *seen += at + wait_for.len();
+                    return;
+                }
+                drop(child.kill());
+                drop(child.wait());
+                panic!("stream closed before seeing {wait_for:?}:\n{final_text}");
+            }
+        }
+    }
+}
+
+/// Run `bravebot` in a PTY, waiting for each `wait_for` text before writing `send`, then wait for
+/// the process to exit and drain its output within a bounded deadline.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn in_a_terminal_stepping(
+    home: &Path,
+    environment: &[(&str, &str)],
+    arguments: &[&str],
+    steps: &[(&str, &str)],
+    stop_after_last_step: bool,
+) -> (Option<i32>, String) {
+    let mut terminal = in_a_terminal_command(home, None, environment, arguments);
+    let mut child = terminal
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("script runs the built binary in a terminal");
+    let (tx, rx) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+    let mut open_streams = 0usize;
+    for mut stream in [
+        Box::new(child.stdout.take().expect("the terminal's output")) as Box<dyn Read + Send>,
+        Box::new(child.stderr.take().expect("the terminal's errors")),
+    ] {
+        open_streams += 1;
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read) = stream.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                if tx.send(Some(chunk[..read].to_vec())).is_err() {
+                    return;
+                }
+            }
+            drop(tx.send(None));
+        });
+    }
+    drop(tx);
+
+    let mut drawn = Vec::<u8>::new();
+    let mut typing = child.stdin.take().expect("the terminal's input");
+    let mut seen = 0;
+    for (wait_for, send) in steps {
+        wait_for_terminal_text(
+            &mut child,
+            &rx,
+            &mut drawn,
+            &mut open_streams,
+            &mut seen,
+            wait_for,
+        );
+        if !send.is_empty() {
+            typing.write_all(send.as_bytes()).expect("send keys");
+            typing.flush().expect("flush keys");
+        }
+    }
+    if stop_after_last_step {
+        drop(child.kill());
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let code = loop {
+        if let Some(status) = child.try_wait().expect("wait child") {
+            break status.code();
+        }
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            drop(child.kill());
+            drop(child.wait());
+            let so_far = String::from_utf8_lossy(&drawn).into_owned();
+            panic!("the command did not exit within the deadline:\n{so_far}");
+        };
+        match rx.recv_timeout(remaining.min(Duration::from_millis(20))) {
+            Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
+            Ok(None) => open_streams = open_streams.saturating_sub(1),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => open_streams = 0,
+        }
+    };
+    drop(typing);
+    drain_terminal_output(
+        &rx,
+        &mut drawn,
+        open_streams,
+        deadline,
+        stop_after_last_step,
+    );
+    let transcript = String::from_utf8_lossy(&drawn).into_owned();
+    (code, transcript)
+}
+
+#[cfg(unix)]
+fn assert_welcome_import_refusals() {
+    // IMPORT-9: declining the initial import and then importing an OpenRouter default from the
+    // welcome menu with OPENROUTER_API_KEY unset blocks startup.
+    let unset_key = Scratch::new("cli-running-welcome-unset-key").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"model": "openrouter/z-ai/glm-4.6", "provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "options": {"baseURL": "https://openrouter.example/api/v1"}}}}"#,
+    );
+    let (_, unset_transcript) = in_a_terminal_stepping(
+        &unset_key.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import this from opencode?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from opencode?", "y\n"),
+        ],
+        false,
+    );
+    assert!(unset_key.settings().exists(), "{unset_transcript}");
+    assert!(
+        unset_transcript.contains("OPENROUTER_API_KEY") && unset_transcript.contains("BB1003"),
+        "expected unset-key configuration refusal: {unset_transcript}"
+    );
+
+    // BACKEND-39: importing Bedrock without a tier model via the welcome menu ends with the
+    // Bedrock refusal.
+    let no_tier = Scratch::new("cli-running-welcome-bedrock-no-tier").with_file(
+        ".claude/settings.json",
+        r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "us-west-2"}}"#,
+    );
+    let (_, no_tier_transcript) = in_a_terminal_stepping(
+        &no_tier.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import this from Claude Code?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from Claude Code?", "y\n"),
+        ],
+        false,
+    );
+    assert!(
+        no_tier_transcript.contains(NO_BEDROCK_MODEL),
+        "expected no-bedrock-model refusal: {no_tier_transcript}"
+    );
+
+    // BACKEND-39: importing a gateway that names no default model (and lists no models) ends
+    // with the configuration refusal naming the `model` key rather than retrying the menu.
+    let no_model = Scratch::new("cli-running-welcome-configured-no-model").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"work": {"env": ["WORK_API_KEY"], "options": {"baseURL": "http://127.0.0.1:1/v1"}}}}"#,
+    );
+    let mut env_with_key = NOTHING_CONFIGURED.to_vec();
+    env_with_key.push(("WORK_API_KEY", "test-key"));
+    let (_, no_model_transcript) = in_a_terminal_stepping(
+        &no_model.path,
+        &env_with_key,
+        &[],
+        &[
+            ("Import this from opencode?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from opencode?", "y\n"),
+        ],
+        false,
+    );
+    assert!(no_model.settings().exists(), "{no_model_transcript}");
+    assert!(
+        no_model_transcript.contains("BB1003") && no_model_transcript.contains("`model` key"),
+        "expected model-key configuration refusal: {no_model_transcript}"
+    );
+    assert!(
+        !no_model_transcript.contains("Choose another option"),
+        "configured service without model should not retry the welcome menu: {no_model_transcript}"
+    );
+}
+
+/// IMPORT-1, IMPORT-9, BACKEND-39: selecting options from the first-run welcome menu retries when
+/// nothing is configured, blocks when an imported gateway needs an unset key, ends with
+/// `no_bedrock_model()` when Bedrock is turned on without a tier model, ends with the `model`-key
+/// refusal when a service is configured without a model, and opens the session once an import
+/// configures a usable service.
+#[cfg(unix)]
+#[test]
+fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_session_open() {
+    // 1. Selecting manual import when nothing is found returns to the welcome menu with retry text.
+    let empty = Scratch::new("cli-running-welcome-retry");
+    let (_, retry_transcript) = in_a_terminal_stepping(
+        &empty.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Choose another option", "q"),
+        ],
+        false,
+    );
+    assert!(
+        retry_transcript.contains("Choose another option")
+            && retry_transcript.contains("no model service is configured yet"),
+        "{retry_transcript}"
+    );
+    assert!(!empty.settings().exists());
+
+    // 2-4. Refusal branches: unset gateway key, Bedrock without tier model, configured without model.
+    assert_welcome_import_refusals();
+
+    // 5. Approving a complete Claude Code Bedrock import via the welcome menu reloads config and
+    //    opens the TUI session (which enters the alternate screen `\x1b[?1049h`).
+    let ready = Scratch::new("cli-running-welcome-ready")
+        .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
+    let (_, ready_transcript) = in_a_terminal_stepping(
+        &ready.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import this from Claude Code?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from Claude Code?", "y\n"),
+            ("\x1b[?1049h", ""),
+        ],
+        true,
+    );
+    assert!(ready.settings().exists(), "{ready_transcript}");
+    assert!(
+        ready_transcript.contains("\x1b[?1049h"),
+        "approved import did not open the TUI session: {ready_transcript}"
+    );
+    assert!(
+        !ready_transcript.contains("Choose another option") && !ready_transcript.contains("BB1003"),
+        "approved import fell back to retry or refused instead of opening the session: {ready_transcript}"
+    );
+}
+
+/// IMPORT-9: a pick the model store does not read back, made after an import from the welcome list,
+/// ends the start with BACKEND-39's refusal as it does after the first import question, instead of
+/// opening the session on whatever the store ended up holding.
+///
+/// `openrouter` routes on the provider id alone, so the id the store trimmed is one it would still
+/// serve: a welcome flow that skipped the read-back would open the interface on it.
+#[cfg(unix)]
+#[test]
+fn a_welcome_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it() {
+    let scratch = Scratch::new("cli-running-welcome-pick-not-remembered").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6 ": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        &environment,
+        &[],
+        &[
+            ("Import this from opencode?", "n\n"),
+            ("Import this from your environment?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from opencode?", "y\n"),
+            ("offers these models", "1\n"),
+            ("Could not remember", ""),
+        ],
+        false,
+    );
+
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(3), "{transcript}");
+    }
+    assert!(
+        transcript.contains("name one of your own with the `model` key"),
+        "the refusal for a pick that did not land was not shown: {transcript}"
+    );
+    assert!(
+        !transcript.contains("\x1b[?1049h"),
+        "the session opened on the id the store trimmed: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
+/// CLI-18, IMPORT-1: choosing `Add an API key` from the first-run welcome list runs the gateway
+/// sign-in, stores the key under the offer that was picked and not the first one, records that
+/// service in the settings, and ends the start with the refusal for a configured service that names
+/// no model, without returning to the list.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_welcome_list_add_an_api_key_entry_stores_the_key_under_the_selected_gateway() {
+    let scratch = Scratch::new("cli-running-welcome-gateway-select");
+    // Rows are ChatGPT, xAI, `Add an API key`; offers are `openrouter`, `openai`, ...
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Welcome to bravebot", "jj\r"),
+            ("Services a key can be stored for", "j\r"),
+            ("not shown as you type", "sk-test-openai-key\r"),
+            ("name one of your own with the `model` key", ""),
+        ],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(3), "{transcript}");
+    }
+    let stored = std::fs::read_to_string(scratch.path.join(".bravebot/gateway-keys.json"))
+        .unwrap_or_else(|why| panic!("no gateway key was written ({why}): {transcript}"));
+    let keys: serde_json::Value = serde_json::from_str(&stored).expect("keys json");
+    assert_eq!(keys["gateways"]["openai"], "sk-test-openai-key", "{stored}");
+    assert!(
+        keys["gateways"].get("openrouter").is_none(),
+        "key was stored under the first offer instead of the selected one: {stored}"
+    );
+    let recorded = std::fs::read_to_string(scratch.settings()).expect("settings written");
+    let settings: serde_json::Value = serde_json::from_str(&recorded).expect("settings json");
+    assert!(
+        settings["provider"]["openai"].is_object(),
+        "provider block was not recorded for openai: {recorded}"
+    );
+    assert!(
+        !transcript.contains("Choose another option"),
+        "a configured service sent the start back to the list: {transcript}"
+    );
+}
+
+/// CLI-18, IMPORT-1: cancelling the gateway list reached from the welcome list writes nothing and
+/// returns to the welcome list with the retry text, since no service was configured.
+#[cfg(unix)]
+#[test]
+fn cancelling_the_gateway_list_from_the_welcome_list_returns_to_the_welcome_list() {
+    let scratch = Scratch::new("cli-running-welcome-gateway-cancel");
+    let (_, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Welcome to bravebot", "jj\r"),
+            ("Services a key can be stored for", "q"),
+            ("Choose another option", "q"),
+        ],
+        false,
+    );
+    assert!(
+        transcript.contains("Choose another option")
+            && transcript.contains("no model service is configured yet"),
+        "{transcript}"
+    );
+    assert!(!scratch.path.join(".bravebot/gateway-keys.json").exists());
+    assert!(!scratch.settings().exists());
+}
+
+/// CLI-18: cancelling the interactive `auth login gateway` list stops before any key or project
+/// prompt and writes neither credentials nor settings.
+#[cfg(unix)]
+#[test]
+fn auth_login_gateway_cancel_in_interactive_list_writes_nothing() {
+    let scratch = Scratch::new("cli-running-gateway-inline-cancel");
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &["auth", "login", "gateway"],
+        &[("Enter select", "q")],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(0), "{transcript}");
+    }
+    assert!(transcript.contains("openrouter"), "{transcript}");
+    assert!(
+        !transcript.contains("API key") && !transcript.contains("Google Cloud project"),
+        "cancelling should not proceed to key or project prompt: {transcript}"
+    );
+    assert!(!scratch.path.join(".bravebot/gateway-keys.json").exists());
+    assert!(!scratch.settings().exists());
+}
+
+/// CLI-18: selecting a non-default offer in the interactive `auth login gateway` list prompts for
+/// that service's key and stores it under the selected id, not under the first offer's id.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_login_gateway_interactive_selection_stores_key_under_selected_id() {
+    let scratch = Scratch::new("cli-running-gateway-inline-select");
+    // Offers are `openrouter`, `openai`, `anthropic`, `google-vertex`; `j\r` picks `openai`.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &["auth", "login", "gateway"],
+        &[
+            ("Enter select", "j\r"),
+            ("not shown as you type", "sk-test-openai-key\r"),
+        ],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(0), "{transcript}");
+    }
+    let stored = std::fs::read_to_string(scratch.path.join(".bravebot/gateway-keys.json"))
+        .expect("gateway keys written");
+    let keys: serde_json::Value = serde_json::from_str(&stored).expect("keys json");
+    assert_eq!(keys["gateways"]["openai"], "sk-test-openai-key", "{stored}");
+    assert!(
+        keys["gateways"].get("openrouter").is_none(),
+        "key was stored under the first offer instead of the selected one: {stored}"
+    );
+    let recorded = std::fs::read_to_string(scratch.settings()).expect("settings written");
+    let settings: serde_json::Value = serde_json::from_str(&recorded).expect("settings json");
+    assert!(
+        settings["provider"]["openai"].is_object(),
+        "provider block was not recorded for openai: {recorded}"
+    );
+}
+
+/// CLI-18: navigating away from the default entry in the interactive `auth login` list dispatches
+/// the selected way (`import`) and saves its configuration.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_login_interactive_selection_dispatches_nondefault_way() {
+    let scratch = Scratch::new("cli-running-auth-inline-import")
+        .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
+
+    // Navigate two rows down from `brave` -> `bedrock` -> `import` and confirm, then approve.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &["auth", "login"],
+        &[
+            ("Enter select", "jj\r"),
+            ("Import this from Claude Code?", "y\n"),
+        ],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(0), "{transcript}");
+    }
+    let recorded = std::fs::read_to_string(scratch.settings()).expect("settings written");
+    let value: serde_json::Value = serde_json::from_str(&recorded).expect("json");
+    assert_eq!(value["env"]["BRAVEBOT_USE_BEDROCK"], "1", "{recorded}");
 }
 
 /// IMPORT-1: a machine whose Claude Code and opencode hold nothing bravebot can use is not asked
@@ -10189,34 +11682,241 @@ fn an_unset_variable_for_another_entry_is_said_and_the_session_opens() {
     );
 }
 
-/// IMPORT-9: an import that names no default model leaves a service configured and no model on it,
-/// so the session does not open: the refusal for that case is shown, after the line saying what was
-/// written.
+/// IMPORT-9: a pick served by an entry whose variable is not set in this environment ends the
+/// start the same way an entry named any other way would, naming the variable rather than opening
+/// a session whose every request would fail.
 #[cfg(target_os = "linux")]
 #[test]
-fn an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case() {
-    let scratch = Scratch::new("cli-running-import-no-model").with_file(
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_pick_served_by_an_entry_whose_variable_is_not_set_ends_the_start_naming_it() {
+    let scratch = Scratch::new("cli-running-import-pick-unset").with_file(
         ".config/opencode/opencode.json",
         r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6": {}}}}}"#,
     );
-    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
 
-    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n");
+    let output = in_a_terminal_answering(&scratch.path, NOTHING_CONFIGURED, &["--plain"], "y\n1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let unset = transcript
+        .find("OPENROUTER_API_KEY, which is not set here: export it, then run bravebot again")
+        .unwrap_or_else(|| {
+            panic!("the blocking unset-variable diagnostic was not said: {transcript}")
+        });
+    assert!(offered < unset, "{transcript}");
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "the session opened instead of refusing: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
+/// IMPORT-9: two cases still end an approved import in the refusal that names the `model` key,
+/// after the line saying what was written: the written service lists no model to choose from, so
+/// nothing is asked about it, and the written service lists one but the question about it is
+/// declined. Neither opens the session.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case() {
+    // No model is named and the entry names none to choose from either, since its key is not
+    // exported and it names no models of its own: the question is not put, and the unset variable
+    // is still said, as it is where the session opens on another entry.
+    let scratch = Scratch::new("cli-running-import-no-model").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"]}}}"#,
+    );
+
+    let output = in_a_terminal_answering(&scratch.path, NOTHING_CONFIGURED, &["--plain"], "y\n");
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{transcript}");
     let said_written = transcript
         .find("imported what opencode configured into")
         .unwrap_or_else(|| panic!("the write was not said: {transcript}"));
+    assert!(
+        !transcript.contains("offers these models"),
+        "a question was put over nothing to choose from: {transcript}"
+    );
+    let unset = transcript
+        .find("OPENROUTER_API_KEY, which is not set here: its models answer once it is exported")
+        .unwrap_or_else(|| panic!("the unset variable was not said: {transcript}"));
     let refusal = transcript
         .find("name one of your own with the `model` key")
         .unwrap_or_else(|| panic!("the refusal for a missing model was not shown: {transcript}"));
-    assert!(said_written < refusal, "{transcript}");
+    assert!(said_written < unset && unset < refusal, "{transcript}");
     assert!(
         !transcript.contains("trust this directory?"),
         "the session opened: {transcript}"
     );
     assert!(scratch.settings().exists(), "the import was not written");
+
+    // The entry names a model to choose from, and the question about it is declined: the start is
+    // refused as it is where nothing could be asked.
+    let scratch = Scratch::new("cli-running-import-no-model-declined").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let refusal = transcript
+        .find("name one of your own with the `model` key")
+        .unwrap_or_else(|| panic!("the refusal for a declined pick was not shown: {transcript}"));
+    assert!(offered < refusal, "{transcript}");
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "the session opened: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
+/// IMPORT-9: a pick the model store does not read back as the one just recorded, such as one
+/// trailing whitespace is trimmed from, declines the same way an empty answer does, and the start
+/// refuses rather than opening on whatever the store ended up holding.
+///
+/// `openrouter`'s routing only reads the provider id off the model string
+/// (`Config::provider_for`), not the exact model name, so the trimmed id this records is still
+/// one `openrouter` would serve: a start that ignored the decline would open a session on it
+/// instead of refusing, which is the regression this rejects.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn an_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it() {
+    let scratch = Scratch::new("cli-running-import-pick-not-remembered").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6 ": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let not_remembered = transcript
+        .find("Could not remember")
+        .unwrap_or_else(|| panic!("the failed read-back was not said: {transcript}"));
+    let refusal = transcript
+        .find("name one of your own with the `model` key")
+        .unwrap_or_else(|| panic!("the refusal for a declined pick was not shown: {transcript}"));
+    assert!(
+        offered < not_remembered && not_remembered < refusal,
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "the session opened on the trimmed id instead of refusing: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
+/// IMPORT-9: a written service that lists a model and nothing serving the model in force is asked
+/// which to use, the question BACKEND-39 puts to a start with a Bedrock or gateway block already
+/// configured. The pick is recorded as `/model` records one, and the session opens on it.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::string_slice, reason = "a terminal transcript is ASCII")]
+fn a_pick_after_an_approved_import_opens_the_session_on_it() {
+    let scratch = Scratch::new("cli-running-import-pick").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{transcript}");
+    let imported = transcript
+        .find("imported what opencode configured into")
+        .unwrap_or_else(|| panic!("the import was not said: {transcript}"));
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let row = transcript
+        .find("z-ai/glm-4.6 (openrouter/z-ai/glm-4.6)")
+        .unwrap_or_else(|| panic!("the model was not offered: {transcript}"));
+    let chosen = transcript
+        .find("Using z-ai/glm-4.6. It is remembered for the next start, and /model changes it.")
+        .unwrap_or_else(|| panic!("the pick was not said: {transcript}"));
+    let opened = transcript
+        .find("trust this directory?")
+        .unwrap_or_else(|| panic!("the session did not open: {transcript}"));
+    assert!(
+        imported < offered && offered < row && row < chosen && chosen < opened,
+        "{transcript}"
+    );
+    assert!(
+        transcript[chosen..].contains("in lines, openrouter/z-ai/glm-4.6."),
+        "the session did not open on the picked model: {transcript}"
+    );
+}
+
+/// IMPORT-9, BACKEND-39: an import that turns Bedrock on with a region and names no tier model
+/// leaves an account that holds no model, so the session does not open and the refusal says which
+/// setting is missing, after the line saying what was written. The start did not hold the switch
+/// before the import, so the refusal comes from the check made after it is read back.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_that_case() {
+    let scratch = Scratch::new("cli-running-import-bedrock-no-tier").with_file(
+        ".claude/settings.json",
+        r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "us-west-2"}}"#,
+    );
+    // A baked default model would name an account before the import is offered, so the start is
+    // held to Brave's own model with Bedrock off until the import turns it on.
+    let environment = [
+        NOTHING_CONFIGURED,
+        &[("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot")],
+    ]
+    .concat();
+
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    let said_written = transcript
+        .find("imported what Claude Code configured")
+        .unwrap_or_else(|| panic!("the write was not said: {transcript}"));
+    let refusal = transcript
+        .find("Bedrock is turned on, but no model is configured for it")
+        .unwrap_or_else(|| panic!("the refusal for a missing tier was not shown: {transcript}"));
+    assert!(said_written < refusal, "{transcript}");
+    let refusal_text = transcript
+        .get(refusal..)
+        .unwrap_or_else(|| panic!("the refusal is not at a character boundary: {transcript}"));
+    assert!(
+        refusal_text.starts_with(NO_BEDROCK_MODEL),
+        "the refusal does not give the whole remedy: {transcript}"
+    );
+    assert!(
+        !refusal_text.contains("AWS_REGION"),
+        "the region is valid, so the refusal does not ask for it: {transcript}"
+    );
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "the session opened: {transcript}"
+    );
+    let file = std::fs::read_to_string(scratch.settings()).expect("the file was written");
+    assert!(
+        file.contains(r#""BRAVEBOT_USE_BEDROCK": "1""#),
+        "the switch was not written: {file}"
+    );
 }
 
 /// IMPORT-1: the questions are put on stderr, so where stderr is a file nobody would see them,
@@ -11353,7 +13053,15 @@ fn auth_login_google_signs_in_with_the_cli_and_records_the_project_and_no_key() 
         )
     };
 
-    let output = answering(&["auth", "login"], "google\nexample-project-1\n");
+    let mut dumb_env = environment.clone();
+    dumb_env.push(("TERM", "dumb"));
+    let output = in_a_terminal_answering_started_in(
+        &scratch.path,
+        Some(&cwd),
+        &dumb_env,
+        &["auth", "login"],
+        "google\nexample-project-1\n",
+    );
     let (transcript, _) = said(&output);
     if cfg!(target_os = "linux") {
         assert_eq!(output.status.code(), Some(0), "{transcript}");
@@ -11705,23 +13413,39 @@ fn auth_login_list_shows_google_held_where_the_cli_gives_a_token() {
             Some(&cwd),
             &environment,
             &["auth", "login"],
-            "\n",
+            "q",
         );
         said(&output).0
     };
-    let line_of = |transcript: &str| {
-        transcript
-            .lines()
-            .find(|line| line.contains("7. google"))
-            .unwrap_or_else(|| panic!("google is not listed: {transcript}"))
-            .to_string()
+    let google_entry = |transcript: &str| {
+        let mut clean = String::with_capacity(transcript.len());
+        let mut chars = transcript.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' && chars.peek() == Some(&'[') {
+                chars.next();
+                for esc in chars.by_ref() {
+                    if esc.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else if c != '\r' {
+                clean.push(c);
+            }
+        }
+        let (_, after_google) = clean
+            .split_once("\n    google")
+            .unwrap_or_else(|| panic!("google is not listed: {clean}"));
+        let entry = after_google
+            .split_once("\n\n")
+            .map_or(after_google, |(entry, _)| entry);
+        entry.lines().map(str::trim).collect::<Vec<_>>().join(" ")
     };
 
-    let before = line_of(&list());
+    let before = google_entry(&list());
     assert!(!before.contains("(signed in)"), "{before}");
     std::fs::write(scratch.path.join("gcloud-signed"), "").expect("sign in");
     let transcript = list();
-    let held = line_of(&transcript);
+    let held = google_entry(&transcript);
     assert!(held.ends_with("(signed in)"), "{held}");
     assert!(
         !transcript.contains("placeholder-gcloud-token"),
@@ -17912,12 +19636,13 @@ fn help_lists_the_effort_command_with_the_session_word_and_the_levels() {
             .join("  ")
     };
     assert!(
-        row("/effort").starts_with("/effort [session | low | medium | high | xhigh | max]"),
+        row("/effort")
+            .starts_with("/effort [project | session | low | medium | high | xhigh | max]"),
         "{}",
         row("/effort")
     );
     assert!(
-        row("/model").starts_with("/model [session]"),
+        row("/model").starts_with("/model [project | session]"),
         "{}",
         row("/model")
     );
@@ -19365,6 +21090,239 @@ fn an_attach_refused_as_stopping_says_to_attach_again_and_joins_nothing() {
         !format!("{out}{err}").contains("is stopping after an hour idle"),
         "{out}{err}"
     );
+}
+
+/// BG-9: an attach to a session that accepts the connection and never answers fails at the
+/// deadline, says the session did not answer, and does not say it is not running, which its lock
+/// and its open socket contradict.
+///
+/// The stand-in reads the secret and `attach` and then holds the connection open and writes nothing,
+/// until the test has the result. It rejects a terminal that waits for ever (the run is killed at
+/// its own limit and fails there), one that reports the silence as `attach_not_running`, and one
+/// that gives up on the end of the stream, which has not come. The binary's deadline is 10 s, with
+/// no setting to shorten it, so the test takes that long.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn an_attach_to_a_session_that_never_answers_fails_at_the_deadline_and_says_so() {
+    use std::os::unix::net::UnixListener;
+
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    a_stopped_session_with_one_turn(&home, &gateway);
+
+    let roster = bravebot_session::jobs::Roster::at(home.0.join(".bravebot/jobs"));
+    let lease = roster
+        .claim(SESSION_ID)
+        .expect("claim the entry")
+        .expect("the host that stopped has let it go");
+    let token = roster.issue_attach_token(SESSION_ID).expect("a secret");
+    let socket = roster.socket_of(SESSION_ID).expect("a socket path");
+    std::fs::remove_file(&socket).ok();
+    let listener = UnixListener::bind(&socket).expect("a socket the silent session listens on");
+    let (heard, asked) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let silent = std::thread::spawn(move || {
+        listener.set_nonblocking(true).expect("poll for the attach");
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => return,
+            }
+        };
+        stream.set_nonblocking(false).expect("blocking reads");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .expect("timeout");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut lines = Vec::new();
+        for _ in 0..2 {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("a line");
+            lines.push(line.trim().to_string());
+        }
+        heard.send(lines).ok();
+        // The connection stays open and unanswered until the attach has ended.
+        released.recv_timeout(Duration::from_secs(60)).ok();
+        drop(stream);
+    });
+
+    let started = std::time::Instant::now();
+    let mut attach = in_a_terminal_command(&home.0, None, AT_A_GATEWAY, &["attach", "3f2a9c1e"]);
+    let mut attach = attach
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("script runs the built binary in a terminal");
+    let limit = started + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = attach.try_wait().expect("the attach can be waited on") {
+            break status;
+        }
+        if std::time::Instant::now() > limit {
+            attach.kill().ok();
+            attach.wait().ok();
+            release.send(()).ok();
+            panic!("the attach was still waiting for the session's answer after 60 s");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let took = started.elapsed();
+    let output = attach.wait_with_output().expect("the output");
+    let heard_lines = asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the attach reached the silent session");
+    release.send(()).ok();
+    silent.join().expect("the stand-in ended");
+
+    let (out, err) = said(&Output { status, ..output });
+    let shown = format!("{out}{err}");
+    assert!(!status.success(), "{shown}");
+    assert!(
+        shown.contains("did not answer the attach in time."),
+        "{shown}"
+    );
+    assert!(!shown.contains("is not running."), "{shown}");
+    assert!(!shown.contains("Attached to"), "{shown}");
+    assert!(
+        took >= Duration::from_secs(9),
+        "gave up before the deadline: {took:?}"
+    );
+    assert!(
+        took < Duration::from_secs(15),
+        "the deadline is not the ten seconds the spec states: {took:?}"
+    );
+    assert_eq!(heard_lines, [token, "attach".to_string()]);
+
+    drop(lease);
+    std::fs::remove_file(&socket).ok();
+    roster.withdraw_attach_token(SESSION_ID);
+}
+
+/// BG-10: a reply to a session that accepts the connection and never answers fails at the
+/// deadline, says the session did not answer, and does not say it did not take the prompt, which is
+/// the sentence for a session that closed.
+///
+/// The stand-in reads the secret, `reply` and the text and then holds the connection open and
+/// writes nothing, until the test has the result. It rejects a command that waits for ever (the run
+/// is killed at its own limit and fails there), one that reports the silence as `reply_not_sent`,
+/// and one that gives up on the end of the stream, which has not come. The binary's deadline is 10 s,
+/// with no setting to shorten it, so the test takes that long.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_reply_to_a_session_that_never_answers_fails_at_the_deadline_and_says_so() {
+    use std::os::unix::net::UnixListener;
+
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    a_stopped_session_with_one_turn(&home, &gateway);
+
+    let roster = bravebot_session::jobs::Roster::at(home.0.join(".bravebot/jobs"));
+    let lease = roster
+        .claim(SESSION_ID)
+        .expect("claim the entry")
+        .expect("the host that stopped has let it go");
+    let token = roster.issue_attach_token(SESSION_ID).expect("a secret");
+    let socket = roster.socket_of(SESSION_ID).expect("a socket path");
+    std::fs::remove_file(&socket).ok();
+    let listener = UnixListener::bind(&socket).expect("a socket the silent session listens on");
+    let (heard, asked) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let silent = std::thread::spawn(move || {
+        listener.set_nonblocking(true).expect("poll for the reply");
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => return,
+            }
+        };
+        stream.set_nonblocking(false).expect("blocking reads");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .expect("timeout");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut lines = Vec::new();
+        for _ in 0..3 {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("a line");
+            lines.push(line.trim().to_string());
+        }
+        heard.send(lines).ok();
+        // The connection stays open and unanswered until the reply has ended.
+        released.recv_timeout(Duration::from_secs(60)).ok();
+        drop(stream);
+    });
+
+    let started = std::time::Instant::now();
+    let mut reply = prepared(&home.0, None, &[], &["reply", "3f2a9c1e", "and the tests"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the built binary runs");
+    let limit = started + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = reply.try_wait().expect("the reply can be waited on") {
+            break status;
+        }
+        if std::time::Instant::now() > limit {
+            reply.kill().ok();
+            reply.wait().ok();
+            release.send(()).ok();
+            panic!("the reply was still waiting for the session's answer after 60 s");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let took = started.elapsed();
+    let output = reply.wait_with_output().expect("the output");
+    let heard_lines = asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the reply reached the silent session");
+    release.send(()).ok();
+    silent.join().expect("the stand-in ended");
+
+    let (out, err) = said(&Output { status, ..output });
+    let shown = format!("{out}{err}");
+    assert!(!status.success(), "{shown}");
+    assert!(
+        shown.contains("did not answer the prompt in time."),
+        "{shown}"
+    );
+    assert!(!shown.contains("did not take the prompt."), "{shown}");
+    assert!(!shown.contains("Sent to"), "{shown}");
+    assert!(
+        took >= Duration::from_secs(9),
+        "gave up before the deadline: {took:?}"
+    );
+    assert!(
+        took < Duration::from_secs(15),
+        "the deadline is not the ten seconds the spec states: {took:?}"
+    );
+    assert_eq!(
+        heard_lines,
+        [token, "reply".to_string(), "and the tests".to_string()]
+    );
+
+    drop(lease);
+    std::fs::remove_file(&socket).ok();
+    roster.withdraw_attach_token(SESSION_ID);
 }
 
 /// BG-10, BG-12: `reply` from a terminal starts an interrupted session, after saying that the turn it
@@ -22339,7 +24297,11 @@ fn a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them() {
     assert_eq!(
         first["split"],
         serde_json::json!({"read": 10, "written": 1,
-                           "cache": {"read_tokens": 6, "written_tokens": 2}}),
+                           "cache": {"read_tokens": 6, "written_tokens": 2},
+                           "cache_misses": {"unstated": 0, "stated_zero": 0,
+                                            "cause_not_determined": 1,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 4}}),
         "{first}"
     );
 
@@ -22351,7 +24313,11 @@ fn a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them() {
     assert_eq!(
         second["split"],
         serde_json::json!({"read": 20, "written": 2,
-                           "cache": {"read_tokens": 12, "written_tokens": 4}}),
+                           "cache": {"read_tokens": 12, "written_tokens": 4},
+                           "cache_misses": {"unstated": 0, "stated_zero": 0,
+                                            "cause_not_determined": 2,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 8}}),
         "{second}"
     );
 
@@ -22400,7 +24366,11 @@ fn a_one_shot_run_records_the_cache_counts_a_deepseek_gateway_states() {
     assert_eq!(
         record["split"],
         serde_json::json!({"read": 10, "written": 1,
-                           "cache": {"read_tokens": 8, "written_tokens": 0}}),
+                           "cache": {"read_tokens": 8, "written_tokens": 0},
+                           "cache_misses": {"unstated": 0, "stated_zero": 0,
+                                            "cause_not_determined": 1,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 2}}),
         "{record}"
     );
     assert_eq!(
@@ -28843,6 +30813,71 @@ fn a_run_reading_lines_runs_each_prompt_as_a_turn_over_one_conversation() {
     );
 }
 
+/// A gateway whose requests alternate between a listing and an answer, each stating its usage, so
+/// every turn of a run makes two requests and each moves the token totals.
+fn a_gateway_listing_then_answering() -> Gateway {
+    let asked = AtomicUsize::new(0);
+    a_gateway(r#"["tools"]"#, move |_| {
+        let frame = match asked.fetch_add(1, Ordering::SeqCst) % 2 {
+            0 => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","tool_calls":[{
+                    "index":0,"id":"call-1","type":"function","function":{
+                        "name":"list_files","arguments":"{\"directory\":\".\"}"}}]},
+                "finish_reason":"tool_calls"}],
+                "usage":{"prompt_tokens":12,"completion_tokens":5}}),
+            _ => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","content":"listed"},
+                "finish_reason":"stop"}],
+                "usage":{"prompt_tokens":30,"completion_tokens":4}}),
+        };
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+}
+
+/// CLI-36, CLI-24: the time since the previous request is measured within a turn. The first
+/// request of every turn reports none, the second turn's included, and a later request of a turn
+/// reports one. A run that carried the last request's end over into the next turn would give the
+/// second turn's first request a gap that is the time the run spent waiting for a prompt.
+#[test]
+fn each_turn_of_a_run_reading_lines_measures_request_timing_from_its_own_first_request() {
+    let gateway = a_gateway_listing_then_answering();
+    let scratch = Scratch::new("cli-lines-request-timing").with_settings(&settings_for(&gateway));
+
+    let mut run = LinesRun::start(&scratch, &["--trust-input-lines"]);
+    run.send(&prompt_line("FIRST-WORDS"));
+    let first = run.until(|line| line.get("event").is_none());
+    run.send(&prompt_line("SECOND-WORDS"));
+    let (second, status, stderr) = run.finish();
+    assert_eq!(status, Some(0), "{stderr}");
+
+    for (turn, lines) in [("first", &first), ("second", &second)] {
+        let requests: Vec<&serde_json::Value> = lines
+            .iter()
+            .filter(|line| line["event"] == "usage" && line.get("request").is_some())
+            .map(|line| &line["request"])
+            .collect();
+        assert_eq!(
+            requests.len(),
+            2,
+            "the {turn} turn made a listing and an answer: {lines:?}"
+        );
+        assert!(
+            requests[0].get("since_previous_request_ms").is_none(),
+            "the {turn} turn's first request reported a gap: {}",
+            requests[0]
+        );
+        assert!(
+            requests[1]["since_previous_request_ms"].is_u64(),
+            "the {turn} turn's second request reported no gap: {}",
+            requests[1]
+        );
+    }
+}
+
 /// CLI-36, INCOG-3: an incognito run reading lines carries each turn on from the one before in
 /// memory, since it writes no record to carry on from. A run that gave each turn an empty
 /// conversation would answer the second prompt as though nothing had come before it, and one that
@@ -30364,6 +32399,58 @@ fn stats_by_model_has_a_row_for_each_model_and_one_for_a_record_that_names_none(
     );
 }
 
+/// CLI-37, SESSION-41: `stats` prints the unexplained-share sentence on stderr when a record holds
+/// cache misses, and never on stdout, which stays the table. One gateway states a read of zero of
+/// 10 prompt tokens and another a read of 4 of 10, so the two runs hold two misses, one with no
+/// local cause, and 6 of the 16 uncached tokens have none. A store with no misses prints no such
+/// sentence.
+///
+/// The faults this rejects: a sentence on stdout, which breaks the table (CLI-5); no sentence;
+/// and one for a store whose requests all stated no cache figure.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_says_how_many_cache_misses_have_no_determined_cause_on_stderr_only() {
+    let missing = a_gateway_stating_usage(serde_json::json!({
+        "prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":0}}));
+    let partial = a_gateway_stating_usage(serde_json::json!({
+        "prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":4}}));
+    let silent = a_gateway_stating_usage(serde_json::json!({
+        "prompt_tokens":10,"completion_tokens":1}));
+    let scratch =
+        Scratch::new("cli-running-stats-unexplained").with_settings(&settings_for(&silent));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+
+    a_writing_run(&scratch, &project, &["-p", "FIRST-QUESTION"]);
+    let output = bravebot_started_in(&scratch.path, &project, &[], &["stats"]);
+    let (stdout, stderr) = said(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        !stderr.contains("Cause not determined"),
+        "a store with no misses printed the sentence: {stderr}"
+    );
+    assert!(!stdout.contains("Cause not determined"), "{stdout}");
+
+    std::fs::write(scratch.settings(), settings_for(&missing)).expect("point at the zero");
+    a_writing_run(&scratch, &project, &["-p", "SECOND-QUESTION"]);
+    std::fs::write(scratch.settings(), settings_for(&partial)).expect("point at the partial");
+    a_writing_run(&scratch, &project, &["-p", "THIRD-QUESTION"]);
+
+    let output = bravebot_started_in(&scratch.path, &project, &[], &["stats"]);
+    let (stdout, stderr) = said(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(
+            "Cause not determined for 1 of 2 misses (50.0%), 6 of 16 uncached prompt tokens (37.5%)."
+        ),
+        "{stderr}"
+    );
+    assert!(
+        !stdout.contains("Cause not determined") && !stdout.contains("uncached prompt tokens"),
+        "the sentence reached stdout, which is the table alone: {stdout}"
+    );
+}
+
 /// CLI-37, SESSION-11: the record a one-shot run writes says how its tokens divided, and `stats`
 /// adds the division up. The gateway reports two requests, 12 in and 5 out, then 30 in and 4 out,
 /// so the run spent 51 tokens of which 9 were written. A second turn carried on with `--continue`
@@ -30428,7 +32515,11 @@ fn stats_reports_how_the_tokens_of_one_shot_runs_divided() {
     assert_eq!(point["tokens"], 51, "{point}");
     assert_eq!(
         point["split"],
-        serde_json::json!({"read": 42, "written": 9}),
+        serde_json::json!({"read": 42, "written": 9,
+                           "cache_misses": {"unstated": 2, "stated_zero": 0,
+                                            "cause_not_determined": 0,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 0}}),
         "the point lost the split of the tokens before the turn: {point}"
     );
 }
@@ -30591,13 +32682,21 @@ fn a_stated_cache_miss_is_kept_and_counted_and_a_silent_service_is_counted_apart
     assert_eq!(
         missed_record["split"],
         serde_json::json!({"read": 10, "written": 1,
-                           "cache": {"read_tokens": 0, "written_tokens": 0}}),
+                           "cache": {"read_tokens": 0, "written_tokens": 0},
+                           "cache_misses": {"unstated": 0, "stated_zero": 1,
+                                            "cause_not_determined": 0,
+                                            "stated_zero_uncached": 10,
+                                            "cause_not_determined_uncached": 0}}),
         "{missed_record}"
     );
     let unstated_record = the_record(&scratch, &unstated);
     assert_eq!(
         unstated_record["split"],
-        serde_json::json!({"read": 10, "written": 1}),
+        serde_json::json!({"read": 10, "written": 1,
+                           "cache_misses": {"unstated": 1, "stated_zero": 0,
+                                            "cause_not_determined": 0,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 0}}),
         "{unstated_record}"
     );
     assert_eq!(unstated_record["service"], "gateway", "{unstated_record}");
@@ -30736,6 +32835,14 @@ fn a_link_that_asks_for_more_or_is_switched_off_starts_nothing() {
             "dir and prompt",
         ),
         ("bravebot://open?dir=relative&prompt=hi", "absolute"),
+        (
+            "bravebot://open?dir=%5C%5Cattacker-host%5Cshare%5Cx&prompt=hi",
+            "network",
+        ),
+        (
+            "bravebot://open?dir=%2F%2Fattacker-host%2Fshare%2Fx&prompt=hi",
+            "network",
+        ),
         ("bravebot://open?prompt=%ZZ", "percent-encoded"),
     ] {
         let output = bravebot(&scratch.path, AT_A_GATEWAY, &["--handle-uri", link]);
@@ -30744,7 +32851,9 @@ fn a_link_that_asks_for_more_or_is_switched_off_starts_nothing() {
         assert!(stderr.contains(says), "{link}: {stderr}");
         assert!(stdout.is_empty(), "{link}: {stdout}");
         assert!(
-            !stderr.contains("mode=bypass") && !stderr.contains("relative"),
+            !stderr.contains("mode=bypass")
+                && !stderr.contains("relative")
+                && !stderr.contains("attacker-host"),
             "{link}: the refusal repeated the link's own text: {stderr}"
         );
     }
@@ -30992,4 +33101,42 @@ fn a_one_shot_run_sends_one_usage_ping_a_day_and_a_scheduled_firing_sends_none()
     assert!(seen[0].starts_with("/1/usage/bravebot?"), "{seen:?}");
     assert!(seen[0].contains("&surface=cli&"), "{seen:?}");
     assert!(seen[0].contains("&backend=openrouter&"), "{seen:?}");
+}
+
+/// CLI-10. A run that chose no model asks for the default, and a reply from another model is
+/// said on stderr beside the reply, which stays alone on stdout, and does not fail the run.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_with_no_model_choice_answered_by_another_model_says_so_and_succeeds() {
+    let gateway = a_gateway("[]", |_| a_reply_from("qwen-14b", "the reply"));
+    let scratch = Scratch::new("cli-running-default-substituted");
+    let endpoint = format!("http://127.0.0.1:{}", gateway.port);
+
+    let output = bravebot(
+        &scratch.path,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", &endpoint),
+            ("BRAVEBOT_DEFAULT_MODEL", "claude-3-haiku"),
+        ],
+        &["-p", "say something"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert_eq!(stdout.trim(), "the reply", "{stderr}");
+    assert!(
+        stderr.contains("claude-3-haiku") && stderr.contains("qwen-14b"),
+        "the substitution of the default was not reported: {stderr}"
+    );
+    let sent: Vec<serde_json::Value> = requests(&gateway)
+        .iter()
+        .map(|body| serde_json::from_str(body).expect("a JSON request"))
+        .collect();
+    assert!(
+        sent.iter()
+            .all(|request| request["model"] == "claude-3-haiku"),
+        "the default was not what the run asked for: {sent:?}"
+    );
 }

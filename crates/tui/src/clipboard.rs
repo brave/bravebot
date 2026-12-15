@@ -195,14 +195,17 @@ struct Refused;
 /// that is not text arrives as, and the file under that spelling is another one or none, so it is
 /// refused before any file is looked up. A kept name holding a newline or a carriage return would
 /// end the line a drop is read from and begin another, and a file named `a<newline>/etc/hosts`
-/// would be taken for two. `exists` answers whether a path names a file, as it does there.
+/// would be taken for two. `exists` answers whether a path names a file, as it does there, and is
+/// not asked about a network path, which Windows connects to the host of (DROP-7).
 fn usable_files(paths: Vec<String>, exists: impl Fn(&str) -> bool) -> Result<Vec<String>, Refused> {
     if paths.iter().any(|path| path.contains('\u{FFFD}')) {
         return Err(Refused);
     }
     let kept: Vec<String> = paths
         .into_iter()
-        .filter(|path| std::path::Path::new(path).is_absolute() && exists(path))
+        .filter(|path| {
+            std::path::Path::new(path).is_absolute() && crate::dropped::names_a_file(path, &exists)
+        })
         .collect();
     if kept.iter().any(|path| path.contains(['\n', '\r'])) {
         return Err(Refused);
@@ -211,8 +214,7 @@ fn usable_files(paths: Vec<String>, exists: impl Fn(&str) -> bool) -> Result<Vec
 }
 
 fn files_on_clipboard() -> Result<Vec<String>, Refused> {
-    platform::files()
-        .and_then(|paths| usable_files(paths, |path| std::path::Path::new(path).is_file()))
+    platform::files().and_then(|paths| usable_files(paths, crate::dropped::is_a_file))
 }
 
 /// Which flavour a read of the clipboard becomes, given what each flavour had on it.
@@ -1529,6 +1531,26 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&directory);
         assert_eq!(kept, Ok(vec![named("real.png")]));
+    }
+
+    /// A name that spells a network path is not asked about, because on Windows asking connects to
+    /// its host and a copy in Explorer can name any host (DROP-7). A Unix host reads `//host/x` as the
+    /// local `/host/x`, so recording the names `exists` is asked about shows that only the text
+    /// decides. The control is a local name, which is asked about and kept.
+    #[cfg(unix)]
+    #[test]
+    fn a_network_path_on_the_clipboard_is_not_asked_about() {
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let kept = usable_files(
+            vec!["//host/share/x.png".into(), "/tmp/y.png".into()],
+            |path| {
+                asked.borrow_mut().push(path.to_string());
+                true
+            },
+        );
+
+        assert_eq!(kept, Ok(vec!["/tmp/y.png".to_string()]));
+        assert_eq!(asked.into_inner(), vec!["/tmp/y.png".to_string()]);
     }
 
     /// The order files are copied in is the order they are staged in, which is the order their

@@ -287,6 +287,21 @@ pub enum Reason {
     TooManyMatched { cap: usize },
     /// A walk that read more directories than the ceiling allows.
     TooDeep { cap: usize },
+    /// A pattern that would have produced, or descended into, a name that is not valid UTF-8.
+    /// An operand is text end to end, and a lossy rendering of such a name is a name another file
+    /// can hold, so the line is refused and nothing is dropped or substituted. It carries no name
+    /// and no count, because it is read from a directory nobody may have vouched for and the
+    /// sentence reaches the planner ([CMDLINE-4]).
+    ///
+    /// [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
+    NameNotText,
+    /// A `~` standing for a home directory whose path is not valid UTF-8. An operand is text end
+    /// to end, and the lossy rendering of such a path is the spelling of another directory, so
+    /// the line is refused and nothing is substituted for it. The refusal is one fixed sentence
+    /// that spells no byte of the home ([CMDLINE-4]).
+    ///
+    /// [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
+    HomeNotText,
     /// A `~` where this user has no home directory.
     NoHome,
     /// A program word standing for more or less than one thing, or for whatever a pattern matches.
@@ -370,36 +385,39 @@ fn write_too_deep(f: &mut fmt::Formatter<'_>, cap: usize) -> fmt::Result {
     )
 }
 
+/// The sentence for a pattern that matches a file name that is not valid UTF-8.
+fn write_name_not_text(f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(
+        "matches a file name that is not valid UTF-8, and a plan holds names as text, so no operand could stand for that file. Write a pattern that does not match it",
+    )
+}
+
+/// The sentence for a refusal of a construct whose meaning is worked out somewhere other than the
+/// line: a person shown the line has not been shown the plan, and there is nothing in the line to
+/// quote back. Each is one fixed sentence, written as a constant so the `Display` match stays short.
+const COMMAND_SUBSTITUTION: &str = "a command whose text is computed is a destination nobody saw. Write the value out, or pass the text as one literal argument in single quotes, as when handing a script to `sh -c`";
+const PROCESS_SUBSTITUTION: &str =
+    "process substitution names a file descriptor nobody named. Use a pipe, or a file";
+const VARIABLE: &str = "the value is not in the line, so the plan would not be in the line. Write the value out, or put a literal `$` in single quotes or write it as `\\$`";
+const EXIT_STATUS: &str = "the exit status of an earlier step is not in the line, so the plan would not be in the line. The result of a run already says how each step ended. To pass the characters `$?` to a program, put them in single quotes";
+const SPECIAL_PARAMETER: &str = "no shell holds parameters between the steps of a line, so there is no value for this to stand for. To pass the text to a program, write it inside single quotes as one argument";
+const DOLLAR_QUOTE: &str = "a quote after a `$` asks a shell to read escapes in the text, and escapes are not read here. Write the text in plain quotes, and where it holds a newline, take the text from a file or from standard input";
+const ARITHMETIC: &str = "arithmetic is a language, and a language needs an interpreter. To hand the text to one, pass it as one literal argument in single quotes, as when handing a script to `sh -c`";
+const BACKGROUND: &str = "backgrounding is a parameter of the call rather than a token in the line";
+const HERE_DOCUMENT: &str = "a here-document is content wearing the shape of syntax. Put the content in a file, or on standard input";
+
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::CommandSubstitution => f.write_str(
-                "a command whose text is computed is a destination nobody saw. Write the value out, or pass the text as one literal argument in single quotes, as when handing a script to `sh -c`",
-            ),
-            Self::ProcessSubstitution => f.write_str(
-                "process substitution names a file descriptor nobody named. Use a pipe, or a file",
-            ),
-            Self::Variable => f.write_str(
-                "the value is not in the line, so the plan would not be in the line. Write the value out, or put a literal `$` in single quotes or write it as `\\$`",
-            ),
-            Self::ExitStatus => f.write_str(
-                "the exit status of an earlier step is not in the line, so the plan would not be in the line. The result of a run already says how each step ended. To pass the characters `$?` to a program, put them in single quotes",
-            ),
-            Self::SpecialParameter => f.write_str(
-                "no shell holds parameters between the steps of a line, so there is no value for this to stand for. To pass the text to a program, write it inside single quotes as one argument",
-            ),
-            Self::DollarQuote => f.write_str(
-                "a quote after a `$` asks a shell to read escapes in the text, and escapes are not read here. Write the text in plain quotes, and where it holds a newline, take the text from a file or from standard input",
-            ),
-            Self::Arithmetic => f.write_str(
-                "arithmetic is a language, and a language needs an interpreter. To hand the text to one, pass it as one literal argument in single quotes, as when handing a script to `sh -c`",
-            ),
-            Self::Background => f.write_str(
-                "backgrounding is a parameter of the call rather than a token in the line",
-            ),
-            Self::HereDocument => f.write_str(
-                "a here-document is content wearing the shape of syntax. Put the content in a file, or on standard input",
-            ),
+            Self::CommandSubstitution => f.write_str(COMMAND_SUBSTITUTION),
+            Self::ProcessSubstitution => f.write_str(PROCESS_SUBSTITUTION),
+            Self::Variable => f.write_str(VARIABLE),
+            Self::ExitStatus => f.write_str(EXIT_STATUS),
+            Self::SpecialParameter => f.write_str(SPECIAL_PARAMETER),
+            Self::DollarQuote => f.write_str(DOLLAR_QUOTE),
+            Self::Arithmetic => f.write_str(ARITHMETIC),
+            Self::Background => f.write_str(BACKGROUND),
+            Self::HereDocument => f.write_str(HERE_DOCUMENT),
             Self::Interpreter(word) => write!(
                 f,
                 "`{word}` reintroduces interpretation by name. Run the program you mean instead"
@@ -437,6 +455,10 @@ impl fmt::Display for Reason {
             Self::TooMany { found, cap } => write_too_many(f, *found, *cap),
             Self::TooManyMatched { cap } => write_too_many_matched(f, *cap),
             Self::TooDeep { cap } => write_too_deep(f, *cap),
+            Self::NameNotText => write_name_not_text(f),
+            Self::HomeNotText => f.write_str(
+                "stands for this user's home directory, and that path is not valid UTF-8, so no operand could stand for it. Write the path out instead of `~`",
+            ),
             Self::NoHome => f.write_str("this user has no home directory to stand for"),
             Self::NotOneProgram => f.write_str(
                 "a step's program has to be one named thing, so that the plan can say what will run. A program worked out from what is on disk is a program that changes when the tree does",
@@ -1857,7 +1879,7 @@ fn expand_marked(
 
     let mut out = Vec::new();
     for candidate in alternatives(&word.pieces) {
-        let candidate = resolve_home(&candidate, home).ok_or_else(|| refused(Reason::NoHome))?;
+        let candidate = resolve_home(&candidate, home).map_err(refused)?;
         if !candidate.iter().any(is_pattern) || is_option_value(&candidate) {
             // Nothing to work out, so nothing is read. `> out.txt` names a file that does not
             // exist yet, and a pattern-free word must not be judged against what is on disk.
@@ -2052,14 +2074,27 @@ fn alternatives(pieces: &[Piece]) -> Vec<Vec<Piece>> {
 }
 
 /// `pieces` with a leading `~` replaced by the home directory it stands for.
-fn resolve_home(pieces: &[Piece], home: Option<&Path>) -> Option<Vec<Piece>> {
+///
+/// A word that does not stand for the home is returned as it is, and is not judged against the
+/// home at all, so a home that cannot be an operand refuses only a `~` ([CMDLINE-4]).
+///
+/// `Err(Reason::NoHome)` where this user has no home directory. `Err(Reason::HomeNotText)` where
+/// the home's path is not valid UTF-8: an operand is text end to end, and the lossy rendering of
+/// the path is the spelling of another directory, so refusing is the only answer that names the
+/// home on disk. Nothing is read to decide either one.
+///
+/// [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
+fn resolve_home(pieces: &[Piece], home: Option<&Path>) -> Result<Vec<Piece>, Reason> {
     if !pieces.first().is_some_and(|piece| *piece == Piece::Home) {
-        return Some(pieces.to_vec());
+        return Ok(pieces.to_vec());
     }
-    let home = home?.to_string_lossy().into_owned();
-    let mut out = vec![Piece::Text(home)];
+    let home = home
+        .ok_or(Reason::NoHome)?
+        .to_str()
+        .ok_or(Reason::HomeNotText)?;
+    let mut out = vec![Piece::Text(home.to_string())];
     out.extend(pieces[1..].iter().cloned());
-    Some(out)
+    Ok(out)
 }
 
 /// One `/`-separated part of a pattern.
@@ -2115,6 +2150,16 @@ fn parts(pieces: &[Piece]) -> Vec<Part> {
 /// Iterative rather than recursive, so a `**` over a deep tree cannot exhaust the stack. Symlinks
 /// are stepped over the way the tree walk steps over them, which also settles what a cycle does.
 fn walk(directory: &Path, pieces: &[Piece]) -> Result<Vec<String>, Reason> {
+    walk_listing(directory, pieces, &entries)
+}
+
+/// [`walk`], reading each directory through `list`, so that a test can give the walk names that
+/// a file system of this host cannot hold.
+fn walk_listing(
+    directory: &Path,
+    pieces: &[Piece],
+    list: &dyn Fn(&Path) -> Vec<Entry>,
+) -> Result<Vec<String>, Reason> {
     let absolute = matches!(pieces.first(), Some(Piece::Text(text)) if text.starts_with('/'));
     let parts = parts(pieces);
     let base: PathBuf = if absolute {
@@ -2154,14 +2199,20 @@ fn walk(directory: &Path, pieces: &[Piece]) -> Result<Vec<String>, Reason> {
                 // `**` stands for no directories as readily as for several, so the rest of the
                 // pattern is tried here as well as below.
                 pending.push((relative.clone(), index + 1));
-                for (name, is_dir) in entries(&base.join(&relative)) {
-                    if !is_dir
-                        || name.starts_with('.')
-                        || bravebot_filetype::is_ignored_directory(&name)
-                    {
-                        continue;
+                for Entry { name, is_dir } in list(&base.join(&relative)) {
+                    let skipped = |name: &str| {
+                        !is_dir
+                            || name.starts_with('.')
+                            || bravebot_filetype::is_ignored_directory(name)
+                    };
+                    match name {
+                        Name::Text(name) if skipped(&name) => {}
+                        Name::Text(name) => pending.push((extend(&relative, &name), index)),
+                        // The walk would descend into a directory it cannot spell. Skipping it
+                        // would leave out files the pattern stands for, and the line is refused.
+                        Name::NotText(shown) if skipped(&shown) => {}
+                        Name::NotText(_) => return Err(Reason::NameNotText),
                     }
-                    pending.push((extend(&relative, &name), index));
                 }
             }
             Part::Pattern(part) => {
@@ -2172,11 +2223,17 @@ fn walk(directory: &Path, pieces: &[Piece]) -> Result<Vec<String>, Reason> {
                     });
                 }
                 let last = index + 1 == parts.len();
-                for (name, is_dir) in entries(&base.join(&relative)) {
-                    if !matches_name(part, &name) || (!last && !is_dir) {
+                for Entry { name, is_dir } in list(&base.join(&relative)) {
+                    let (Name::Text(text) | Name::NotText(text)) = &name;
+                    if !matches_name(part, text) || (!last && !is_dir) {
                         continue;
                     }
-                    pending.push((extend(&relative, &name), index + 1));
+                    match name {
+                        Name::Text(name) => pending.push((extend(&relative, &name), index + 1)),
+                        // The rendering decided that the pattern reaches this entry, and nothing
+                        // of it is kept: no operand is made from it, and it is not dropped.
+                        Name::NotText(_) => return Err(Reason::NameNotText),
+                    }
                 }
             }
         }
@@ -2198,11 +2255,29 @@ fn extend(relative: &str, name: &str) -> String {
     }
 }
 
-/// The names in `directory`, each with whether it is a directory.
+/// A directory entry's name.
+enum Name {
+    /// A name that is valid UTF-8, exactly as it is on disk.
+    Text(String),
+    /// A name that is not valid UTF-8. The string is its lossy rendering and is only ever compared
+    /// with a pattern to decide a refusal. It is never kept as an operand, because another file
+    /// can be named with it ([PATH-001]).
+    ///
+    /// [PATH-001]: ../../../docs/best-practices/paths.md
+    NotText(String),
+}
+
+/// One entry of a directory.
+struct Entry {
+    name: Name,
+    is_dir: bool,
+}
+
+/// The entries in `directory`.
 ///
-/// A symlink is neither, and is left out: following one would reach outside the tree being
-/// walked, and a link to an ancestor would make the walk endless.
-fn entries(directory: &Path) -> Vec<(String, bool)> {
+/// A symlink is neither a file nor a directory here, and is left out: following one would reach
+/// outside the tree being walked, and a link to an ancestor would make the walk endless.
+fn entries(directory: &Path) -> Vec<Entry> {
     let Ok(reading) = std::fs::read_dir(directory) else {
         return Vec::new();
     };
@@ -2214,12 +2289,20 @@ fn entries(directory: &Path) -> Vec<(String, bool)> {
         if kind.is_symlink() {
             continue;
         }
-        out.push((
-            entry.file_name().to_string_lossy().into_owned(),
-            kind.is_dir(),
-        ));
+        out.push(Entry {
+            name: name_of(entry.file_name()),
+            is_dir: kind.is_dir(),
+        });
     }
     out
+}
+
+/// `name` as the walk holds it: its text where it is UTF-8, and otherwise marked as not text.
+fn name_of(name: std::ffi::OsString) -> Name {
+    match name.into_string() {
+        Ok(text) => Name::Text(text),
+        Err(bytes) => Name::NotText(bytes.to_string_lossy().into_owned()),
+    }
 }
 
 /// Whether one directory entry's name matches one part of a pattern.
@@ -2632,6 +2715,16 @@ impl Compiler<'_, '_> {
             routes.push(self.route(redirection)?);
         }
 
+        // After the rules have judged the words the line wrote and the program is resolved, so the
+        // option is part of the argv every later gate, key and prompt sees (CMDLINE-18).
+        let hardened = puts_python_off_the_working_directory(&resolved, &args);
+        if hardened {
+            args.insert(0, bravebot_core::command::PYTHON_SAFE_PATH.to_string());
+            if !matched.is_empty() {
+                matched.insert(0, false);
+            }
+        }
+
         let mut environment = Vec::new();
         let mut expansions = Vec::new();
         for assignment in &command.assignments {
@@ -2646,6 +2739,7 @@ impl Compiler<'_, '_> {
             resolved,
             started_as,
             args,
+            hardened,
             matched,
             environment,
             expansions,
@@ -2790,6 +2884,40 @@ impl Compiler<'_, '_> {
         }
         Ok(path)
     }
+}
+
+/// Whether a step that starts `resolved` with `args` gets [`bravebot_core::command::PYTHON_SAFE_PATH`]
+/// in front of its arguments (CMDLINE-18).
+///
+/// Decided from the name of the file the program resolved to and from the first argument the line
+/// wrote, and from no byte of any file. The name is `python` followed by a version of 3.11 or later
+/// (`python3.12`, `python3.13t`, `python4`), with `.exe` and `.com` read as the sandbox reads them.
+/// A name that spells an earlier version is left alone, since those interpreters reject `-P` and the
+/// line would fail where it ran before. A name that spells no version, or Python 3 with no minor
+/// version (`python`, `python3`), is left alone as well: a link to an interpreter resolves to the versioned file, but a file with
+/// that name is the interpreter itself, a stub or a shim, and which version it runs is not in the
+/// name. A line whose first argument is already `-P` or `-I`, which implies it, is left as written.
+fn puts_python_off_the_working_directory(resolved: &Path, args: &[String]) -> bool {
+    let Some(name) = bravebot_sandbox::programs::program_name(resolved) else {
+        return false;
+    };
+    let Some(version) = name.strip_prefix("python") else {
+        return false;
+    };
+    let version = version.trim_end_matches(['t', 'd']);
+    if !version.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return false;
+    }
+    let mut parts = version.split('.');
+    let supported = match (
+        parts.next().map(str::parse::<u32>),
+        parts.next().map(str::parse::<u32>),
+    ) {
+        (Some(Ok(major)), _) if major > 3 => true,
+        (Some(Ok(3)), Some(Ok(minor))) => minor >= 11,
+        _ => false,
+    };
+    supported && !matches!(args.first().map(String::as_str), Some("-P" | "-I"))
 }
 
 /// What to do instead, for an invocation that would want a terminal.
@@ -4181,6 +4309,280 @@ mod tests {
         assert_eq!(numbers_in(&refusal.reason.to_string()), ["4096"]);
     }
 
+    /// A scratch tree whose entries are named by `names`, bytes that need not be UTF-8. A file
+    /// name ending in `/` makes a directory with a file `x` in it. `None` where the directory's
+    /// file system refuses a name that is not UTF-8 (a strict casefold directory answers `EINVAL`
+    /// and some file systems `EILSEQ`), with a line saying so. Any other failure to create the
+    /// name fails the test.
+    #[cfg(target_os = "linux")]
+    fn tree_of_raw_names(tag: &str, names: &[&[u8]]) -> Option<Tree> {
+        use std::os::unix::ffi::OsStrExt;
+
+        // `EILSEQ`: the name has an illegal byte sequence. `std` gives it no `ErrorKind`.
+        let eilseq = rustix::io::Errno::ILSEQ.raw_os_error();
+        let tree = Tree::new(tag);
+        for name in names {
+            let (name, directory) = match name.strip_suffix(b"/") {
+                Some(name) => (name, true),
+                None => (*name, false),
+            };
+            let path = tree.root.join(std::ffi::OsStr::from_bytes(name));
+            let made = if directory {
+                std::fs::create_dir(&path).and_then(|()| std::fs::write(path.join("x"), b"x"))
+            } else {
+                std::fs::write(&path, b"x")
+            };
+            if let Err(error) = made {
+                let refused_for_its_bytes = error.kind() == std::io::ErrorKind::InvalidInput
+                    || error.kind() == std::io::ErrorKind::InvalidFilename
+                    || error.raw_os_error() == Some(eilseq);
+                assert!(
+                    refused_for_its_bytes,
+                    "the name could not be created for a reason other than its bytes: {error}"
+                );
+                eprintln!(
+                    "skipped: {} does not accept a name that is not UTF-8: {error}",
+                    tree.root.display()
+                );
+                return None;
+            }
+        }
+        Some(tree)
+    }
+
+    /// A file named with bytes that are not UTF-8 and a file named with their replacement-character
+    /// rendering are two files, and a pattern matching both is not one operand. The word is
+    /// refused, since no operand can spell the first file, and what runs is never the lookalike
+    /// or nothing in its place ([PATH-002], [PATH-003]).
+    ///
+    /// The wrong implementation renders each name lossily: both become `tool-\u{FFFD}`, the sorted
+    /// list drops one as a duplicate, and `cat` is handed one name that is not the first file. Another
+    /// wrong implementation skips the name it cannot render, which hands `cat` the lookalike and
+    /// says nothing of the first file.
+    ///
+    /// [PATH-002]: ../../../docs/best-practices/paths.md
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pattern_matching_a_name_that_is_not_text_and_its_lookalike_is_refused() {
+        let Some(tree) =
+            tree_of_raw_names("not-text-both", &[b"tool-\xff", "tool-\u{FFFD}".as_bytes()])
+        else {
+            return;
+        };
+        assert_eq!(
+            expansion_refused("echo tool-*", 1, &tree.root).reason,
+            Reason::NameNotText
+        );
+        // Without the lookalike the name that is not text is refused as well, so the refusal does
+        // not depend on the lookalike being there to collide with it.
+        let Some(alone) = tree_of_raw_names("not-text-alone", &[b"tool-\xff"]) else {
+            return;
+        };
+        assert_eq!(
+            expansion_refused("echo tool-*", 1, &alone.root).reason,
+            Reason::NameNotText
+        );
+        // The lookalike alone is a name that is text, and expands as itself.
+        let Some(lookalike) =
+            tree_of_raw_names("not-text-lookalike", &["tool-\u{FFFD}".as_bytes()])
+        else {
+            return;
+        };
+        assert_eq!(
+            expanded("echo tool-*", 1, &lookalike.root),
+            ["tool-\u{FFFD}"]
+        );
+    }
+
+    /// A refusal for a name that is not text is told to the planner and holds no name, no
+    /// replacement character and no number ([CMDLINE-4]). The word's own spelling, which the
+    /// planner wrote, is the only part of the line the refusal shows.
+    ///
+    /// The wrong implementation spells the name it found, or how many names it found.
+    ///
+    /// [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
+    #[test]
+    fn the_refusal_of_a_name_that_is_not_text_spells_no_name_and_no_count() {
+        let said = Reason::NameNotText.to_string();
+        assert!(!said.contains('\u{FFFD}'), "{said}");
+        assert!(numbers_in(&said.replace("UTF-8", "")).is_empty(), "{said}");
+        assert!(said.contains("not valid UTF-8"), "{said}");
+    }
+
+    /// An entry that is not text and that no part of the pattern reaches does not refuse the line,
+    /// so a directory holding one still expands the patterns that stay clear of it. A name
+    /// beginning with a dot is reached only by a pattern that writes the dot.
+    ///
+    /// The wrong implementation refuses every line whose directory holds a name that is not text.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_text_does_not_refuse_a_pattern_that_does_not_match_it() {
+        let Some(tree) = tree_of_raw_names(
+            "not-text-unmatched",
+            &[b"tool-\xff", b".dot-\xff", b"a.txt"],
+        ) else {
+            return;
+        };
+        assert_eq!(expanded("echo a*", 1, &tree.root), ["a.txt"]);
+        assert_eq!(expanded("echo *.txt", 1, &tree.root), ["a.txt"]);
+    }
+
+    /// `*` reaches the name that is not text, and a word with no pattern in it reads no directory.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_text_is_reached_by_a_star_and_not_by_a_literal() {
+        let Some(tree) = tree_of_raw_names("not-text-star", &[b"tool-\xff", b"a.txt"]) else {
+            return;
+        };
+        assert_eq!(
+            expansion_refused("echo *", 1, &tree.root).reason,
+            Reason::NameNotText
+        );
+        assert_eq!(expanded("echo a.txt", 1, &tree.root), ["a.txt"]);
+    }
+
+    /// A directory the walk would go into is held to the same rule as the last part of the
+    /// pattern. Skipping one whose name is not text leaves out the files under it, which the
+    /// pattern stands for. A directory that `**` does not enter anyway (its name begins with a
+    /// dot) is skipped as it is for any other name.
+    ///
+    /// The wrong implementation refuses only a last part, so `*/x` and `**/x` pass over the
+    /// directory and hand the program a list with its files missing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_directory_that_is_not_text_is_refused_where_the_walk_would_enter_it() {
+        let Some(tree) = tree_of_raw_names("not-text-directory", &[b"dir-\xff/", b"ok/"]) else {
+            return;
+        };
+        for line in ["echo */x", "echo **/x"] {
+            assert_eq!(
+                expansion_refused(line, 1, &tree.root).reason,
+                Reason::NameNotText,
+                "{line}"
+            );
+        }
+        // The first part of this pattern does not match `dir-\xff`, so the directory is not read.
+        assert_eq!(expanded("echo ok*/x", 1, &tree.root), ["ok/x"]);
+
+        let Some(hidden) = tree_of_raw_names("not-text-hidden-directory", &[b".dir-\xff/", b"ok/"])
+        else {
+            return;
+        };
+        assert_eq!(expanded("echo **/x", 1, &hidden.root), ["ok/x"]);
+    }
+
+    /// The in-memory half of the test above, which runs where the file system cannot hold the
+    /// name ([PATH-003]). A name that is not UTF-8 and the name its replacement-character rendering
+    /// spells are held as different things, and only the second is text an operand may carry.
+    ///
+    /// The wrong implementation renders both with a lossy conversion, which makes them the same
+    /// text.
+    ///
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_utf8_is_not_held_as_its_lossy_lookalike() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let invalid = name_of(std::ffi::OsString::from_vec(b"tool-\xff".to_vec()));
+        let lookalike = name_of(std::ffi::OsString::from("tool-\u{FFFD}"));
+        assert!(matches!(&invalid, Name::NotText(shown) if shown == "tool-\u{FFFD}"));
+        assert!(matches!(&lookalike, Name::Text(text) if text == "tool-\u{FFFD}"));
+    }
+
+    /// The walk over a directory that holds a name that is not UTF-8 and its lossy lookalike,
+    /// listed in memory so that it runs where the file system cannot hold the first name
+    /// ([PATH-003]). It is the walk-level half of the on-disk tests above.
+    ///
+    /// Faults it rejects: a listing that renders each name lossily (the two names become one
+    /// operand after the sort and the dedup, and nothing is refused), a walk that skips the name
+    /// it cannot spell (the lookalike alone is returned), and one that refuses every line whose
+    /// directory holds such a name. A directory that is not text is refused where the walk would
+    /// enter it, and left alone where `**` does not enter it.
+    ///
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(unix)]
+    #[test]
+    fn a_walk_refuses_a_name_that_is_not_text_and_does_not_merge_it_with_its_lookalike() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let listing = |_: &Path| {
+            let named = |bytes: &[u8], is_dir: bool| Entry {
+                name: name_of(std::ffi::OsString::from_vec(bytes.to_vec())),
+                is_dir,
+            };
+            vec![
+                named(b"tool-\xff", false),
+                named("tool-\u{FFFD}".as_bytes(), false),
+                named(b"a.txt", false),
+                named(b"dir-\xff", true),
+                named(b".dot-\xff", true),
+            ]
+        };
+        let walked = |line: &str| {
+            let word = nth_word(line, 1);
+            walk_listing(Path::new("/nowhere"), &word.pieces, &listing)
+        };
+
+        assert_eq!(walked("echo tool-*"), Err(Reason::NameNotText));
+        assert_eq!(walked("echo *"), Err(Reason::NameNotText));
+        assert_eq!(walked("echo */x"), Err(Reason::NameNotText));
+        assert_eq!(walked("echo **/x"), Err(Reason::NameNotText));
+        // Nothing the pattern reaches is a name that is not text.
+        assert_eq!(walked("echo a*"), Ok(vec!["a.txt".to_string()]));
+        assert_eq!(walked("echo *.txt"), Ok(vec!["a.txt".to_string()]));
+        // A name that begins with a dot is reached only by a pattern that writes the dot.
+        assert_eq!(walked("echo .dot*"), Err(Reason::NameNotText));
+
+        // The lookalike alone is a name that is text, and is one operand of its own.
+        let lookalike_only = |_: &Path| {
+            vec![Entry {
+                name: name_of(std::ffi::OsString::from("tool-\u{FFFD}")),
+                is_dir: false,
+            }]
+        };
+        let word = nth_word("echo tool-*", 1);
+        assert_eq!(
+            walk_listing(Path::new("/nowhere"), &word.pieces, &lookalike_only),
+            Ok(vec!["tool-\u{FFFD}".to_string()])
+        );
+    }
+
+    /// A directory whose name is not text and begins with a dot, or is an ignored name, is one
+    /// `**` does not enter whatever its name is, so it refuses nothing and the files beside it
+    /// are found. The wrong implementation refuses on the name before asking whether the walk
+    /// would enter the directory.
+    #[cfg(unix)]
+    #[test]
+    fn a_hidden_directory_that_is_not_text_is_stepped_over_by_a_tree_pattern() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let listing = |directory: &Path| {
+            if directory.ends_with("ok") {
+                return vec![Entry {
+                    name: name_of(std::ffi::OsString::from("x")),
+                    is_dir: false,
+                }];
+            }
+            vec![
+                Entry {
+                    name: name_of(std::ffi::OsString::from_vec(b".dir-\xff".to_vec())),
+                    is_dir: true,
+                },
+                Entry {
+                    name: name_of(std::ffi::OsString::from("ok")),
+                    is_dir: true,
+                },
+            ]
+        };
+        let word = nth_word("echo **/x*", 1);
+        assert_eq!(
+            walk_listing(Path::new("/nowhere"), &word.pieces, &listing),
+            Ok(vec!["ok/x".to_string()])
+        );
+    }
+
     /// The same names a listing steps over, so that one idea of what the tree contains serves
     /// both. Otherwise `**` would sweep a vendored dependency into a plan a person then endorses.
     #[test]
@@ -4261,6 +4663,149 @@ mod tests {
                 .reason,
             Reason::NoHome
         );
+    }
+
+    /// A home directory whose path is not valid UTF-8 cannot be an operand. Rendering it lossily
+    /// substitutes U+FFFD for the bytes it does not hold, and the result names another directory:
+    /// one a file or a server can be asked to hold, so the operand is not the home on disk.
+    ///
+    /// The home is built from bytes and passed in, so nothing is created or read and the test
+    /// runs on every unix. PATH-003 asks for the byte-exact path or a refusal, and this is the
+    /// refusal.
+    ///
+    /// PATH-003 asks for the lookalike name as well: the home that `/tmp/home-\u{FFFD}` spells is
+    /// valid UTF-8, so it is an operand like any other and expands to itself. An implementation
+    /// that also refused, or rewrote, a home holding U+FFFD fails on it.
+    ///
+    /// The wrong implementation renders the home with `to_string_lossy`, which makes the word
+    /// expand to a path under `/tmp/home-<U+FFFD>` rather than refusing it.
+    ///
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(unix)]
+    #[test]
+    fn a_tilde_under_a_home_that_is_not_text_is_refused_rather_than_rendered()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let home = PathBuf::from(OsStr::from_bytes(b"/tmp/home-\xff"));
+        assert!(home.to_str().is_none(), "the fixture home is valid UTF-8");
+
+        // The lookalike: the home that the same bytes render to lossily, as valid UTF-8. It is an
+        // operand like any other, and the refusal of the home above must not cover it.
+        let lookalike = Path::new("/tmp/home-\u{FFFD}");
+        let word = nth_word("ls ~/x", 1);
+        assert_eq!(
+            expand(&word, Path::new("/"), Some(lookalike)).map_err(|refused| {
+                format!("a home that is text has an operand to stand for: {refused}")
+            })?,
+            ["/tmp/home-\u{FFFD}/x"]
+        );
+
+        // With no pattern: a lossy rendering of the home would make this operand
+        // `/tmp/home-\u{FFFD}/x`, which names no directory on disk.
+        let word = nth_word("ls ~/x", 1);
+        let Err(refused) = expand(&word, Path::new("/"), Some(&home)) else {
+            return Err("a home that is not text has no operand to stand for".into());
+        };
+        assert_eq!(refused.reason, Reason::HomeNotText);
+        assert!(
+            !refused.to_string().contains('\u{FFFD}'),
+            "the refusal renders the home: {refused}"
+        );
+        assert_eq!(refused.text, "~/x");
+
+        // With a pattern: a lossy rendering would walk the lookalike directory.
+        let word = nth_word("ls ~/x*", 1);
+        let Err(refused) = expand(&word, Path::new("/"), Some(&home)) else {
+            return Err("a home that is not text has no directory to walk".into());
+        };
+        assert_eq!(refused.reason, Reason::HomeNotText);
+
+        // The refusal is one fixed sentence, carrying no byte of the home, no replacement
+        // character and no count, since the home is a fact of the session the driver states
+        // ([CMDLINE-4]).
+        let said = Reason::HomeNotText.to_string();
+        assert!(!said.contains('\u{FFFD}'), "{said}");
+        assert!(numbers_in(&said.replace("UTF-8", "")).is_empty(), "{said}");
+        assert!(said.contains("not valid UTF-8"), "{said}");
+        Ok(())
+    }
+
+    /// A word with no `~` in it is not judged against the home, so a home that cannot be an
+    /// operand refuses nothing that does not stand for it, and a literal spelling such as `a~b`
+    /// still expands to itself. The wrong implementation refuses every word while such a home is
+    /// set.
+    #[cfg(unix)]
+    #[test]
+    fn a_word_with_no_tilde_is_not_refused_for_a_home_that_is_not_text()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let home = PathBuf::from(OsStr::from_bytes(b"/tmp/home-\xff"));
+        let word = nth_word("ls notes.txt a~b", 1);
+        assert_eq!(
+            expand(&word, Path::new("/"), Some(&home))
+                .map_err(|refused| format!("no tilde to stand for: {refused}"))?,
+            ["notes.txt"]
+        );
+        let word = nth_word("ls notes.txt a~b", 2);
+        assert_eq!(
+            expand(&word, Path::new("/"), Some(&home))
+                .map_err(|refused| format!("a later tilde is literal text: {refused}"))?,
+            ["a~b"]
+        );
+        Ok(())
+    }
+
+    /// A `~` under a home that is not text is refused before any operand is built, so no
+    /// lookalike path reaches the command rules. The observer stands in for a rules callback and
+    /// records what it was asked about: a `deny` rule is matched against the expanded argv, so an
+    /// operand built from the lossy home would be matched there.
+    ///
+    /// The program word is looked up before the rules are asked, so the programs are executable
+    /// files in a scratch tree; the operand is the `~` word alone. The wrong implementation
+    /// reaches the rules with `home-<U+FFFD>/x` and refuses nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_tilde_under_a_home_that_is_not_text_reaches_no_operand_of_the_rules()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let tree = Tree::new("home-not-text-rules");
+        tree.executable("bin/ls");
+        let home = PathBuf::from(OsStr::from_bytes(b"/tmp/home-\xff"));
+
+        let mut asked: Vec<(String, Vec<String>)> = Vec::new();
+        let Err(stopped) = compile(
+            "./bin/ls ~/x",
+            &tree.root,
+            Some(&home),
+            &mut |program, args| {
+                asked.push((program.to_string(), args.to_vec()));
+                Ok(())
+            },
+        ) else {
+            return Err("a home that is not text has no operand to stand for".into());
+        };
+
+        match stopped {
+            Stopped::Compile(refused) => assert_eq!(refused.reason, Reason::HomeNotText),
+            Stopped::Rule(ref denial) => {
+                return Err(format!("the line reached a rule: {denial}").into());
+            }
+        }
+        assert!(
+            asked.is_empty(),
+            "an operand reached the rules before the home was refused: {asked:?}"
+        );
+        assert!(
+            !format!("{asked:?}").contains('\u{FFFD}'),
+            "a lossy operand reached the rules: {asked:?}"
+        );
+        Ok(())
     }
 
     /// Quoting decides this as it decides everything else here: a quoted pattern is the
@@ -4730,6 +5275,171 @@ mod tests {
         assert_eq!(steps[0].program, "cat");
         assert!(steps[0].resolved.is_absolute());
         assert!(steps[0].resolved.ends_with("cat"));
+    }
+
+    /// CMDLINE-18: a step whose resolved file is a Python interpreter starts with `-P`, so the
+    /// interpreter does not import a same-named module from the working directory or the script's
+    /// directory. The plausible mistakes are leaving the vector alone, appending the option after
+    /// the planner's arguments (where `-c` or a script name has already ended the options), and
+    /// losing the planner's own arguments.
+    #[test]
+    fn a_python_step_starts_with_the_safe_path_option() {
+        let tree = Tree::new("python-safe-path");
+        tree.executable("python3.12");
+        let plan = compiled("./python3.12 -c 'import base64'", &tree.root);
+        let step = plan.steps.steps()[0];
+        assert_eq!(step.args, ["-P", "-c", "import base64"]);
+        assert!(step.hardened);
+        assert_eq!(step.written_args(), ["-c", "import base64"]);
+    }
+
+    /// CMDLINE-18: the name of the file the program resolved to decides, and a version before 3.11
+    /// is left alone because those interpreters reject `-P`. The wrong implementations harden every
+    /// program, match any name that contains `python`, or harden a version that rejects the option.
+    #[test]
+    fn only_a_python_that_takes_the_option_is_hardened() {
+        let tree = Tree::new("python-names");
+        for (name, hardened) in [
+            ("python", false),
+            ("python3", false),
+            ("python3.11", true),
+            ("python3.12", true),
+            ("python3.13t", true),
+            ("python3.14", true),
+            ("python4", true),
+            ("python2", false),
+            ("python2.7", false),
+            ("python3.10", false),
+            ("python3.9", false),
+            ("python3.8", false),
+            ("python3-config", false),
+            ("pythonw3", false),
+            ("mypython3", false),
+            ("pypy3", false),
+            ("node", false),
+        ] {
+            tree.executable(name);
+            let plan = compiled(&format!("./{name} script.py"), &tree.root);
+            let step = plan.steps.steps()[0];
+            assert_eq!(step.hardened, hardened, "{name}");
+            let expected: &[&str] = if hardened {
+                &["-P", "script.py"]
+            } else {
+                &["script.py"]
+            };
+            assert_eq!(step.args, expected, "{name}");
+        }
+    }
+
+    /// CMDLINE-18: a line that already starts with `-P`, or with `-I` which implies it, is left as
+    /// the planner wrote it, and an option that is neither is not mistaken for either. The wrong
+    /// implementation adds a second `-P` or skips a line that wrote a different first option.
+    #[test]
+    fn a_python_line_that_already_isolates_its_path_is_not_changed() {
+        let tree = Tree::new("python-already");
+        tree.executable("python3.12");
+        for (line, args, hardened) in [
+            ("./python3.12 -P x.py", vec!["-P", "x.py"], false),
+            ("./python3.12 -I x.py", vec!["-I", "x.py"], false),
+            ("./python3.12 -B x.py", vec!["-P", "-B", "x.py"], true),
+            ("./python3.12 x.py -P", vec!["-P", "x.py", "-P"], true),
+            ("./python3.12", vec!["-P"], true),
+        ] {
+            let plan = compiled(line, &tree.root);
+            let step = plan.steps.steps()[0];
+            assert_eq!(step.args, args, "{line}");
+            assert_eq!(step.hardened, hardened, "{line}");
+        }
+    }
+
+    /// CMDLINE-18: a link is hardened by the file it leads to, as the sandbox's own tables read a
+    /// program. A virtual environment's `python` is a link to an interpreter, and a link named
+    /// `python3` that leads to another program is not an interpreter. The wrong implementation reads
+    /// the name the line used.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_hardened_by_the_file_it_leads_to() {
+        let tree = Tree::new("python-links");
+        tree.executable("python3.12").executable("tool");
+        let linked = [
+            std::os::unix::fs::symlink(tree.root.join("python3.12"), tree.root.join("venv-python")),
+            std::os::unix::fs::symlink(tree.root.join("tool"), tree.root.join("python3")),
+        ];
+        assert!(
+            linked.iter().all(Result::is_ok),
+            "a link was not made: {linked:?}"
+        );
+        let through = compiled("./venv-python x.py", &tree.root);
+        assert_eq!(through.steps.steps()[0].args, ["-P", "x.py"]);
+        let named = compiled("./python3 x.py", &tree.root);
+        assert_eq!(named.steps.steps()[0].args, ["x.py"]);
+        assert!(!named.steps.steps()[0].hardened);
+    }
+
+    /// CMDLINE-18: the marks of the arguments a pattern produced stay one for one with the
+    /// arguments after the option is put in front, so the option is not read as a name a pattern
+    /// matched and a matched name is not read as the option. The wrong implementation leaves the
+    /// marks as they were, which shifts every mark one place to the left.
+    #[test]
+    fn the_marks_of_a_hardened_step_stay_with_their_arguments() {
+        let tree = Tree::new("python-marks");
+        tree.executable("python3.12").file("a.py");
+        let plan = compiled("./python3.12 *.py x", &tree.root);
+        let step = plan.steps.steps()[0];
+        assert_eq!(step.args, ["-P", "a.py", "x"]);
+        assert_eq!(step.matched, [false, true, false]);
+        assert!(!step.from_a_pattern(0));
+        assert!(step.from_a_pattern(1));
+    }
+
+    /// CMDLINE-18, PERM-7: the rules are asked about the words the line wrote, so a rule written
+    /// about `python3 x.py` still matches the line and an option the compiler added is not an
+    /// argument a person's rule has to anticipate. The wrong implementation inserts the option
+    /// before the rules run.
+    #[test]
+    fn the_rules_are_asked_about_the_words_the_line_wrote() {
+        let tree = Tree::new("python-rules");
+        tree.executable("python3.12");
+        let mut asked = Vec::new();
+        let compiled = compile(
+            "./python3.12 x.py",
+            &tree.root,
+            None,
+            &mut |program, args| {
+                asked.push((program.to_string(), args.to_vec()));
+                Ok(())
+            },
+        );
+        assert!(compiled.is_ok(), "the line did not compile");
+        assert_eq!(
+            asked,
+            [("./python3.12".to_string(), vec!["x.py".to_string()])]
+        );
+    }
+
+    /// CMDLINE-18, RUN-2: the argument vector that is shown, told and run is the hardened one, so a
+    /// person approves what executes and the planner is told what ran. The wrong implementation
+    /// shows the line as written while running another.
+    #[test]
+    fn the_vector_that_is_shown_and_told_is_the_hardened_one() {
+        let tree = Tree::new("python-shown");
+        tree.executable("python3.12");
+        let plan = compiled("./python3.12 -c pass", &tree.root);
+        let binary = plan.steps.steps()[0].binary();
+        assert_eq!(plan.display(), format!("{binary} -P -c pass"));
+        assert_eq!(
+            display_as_written(&plan, None),
+            format!(
+                "{} -P -c pass",
+                plan.steps.steps()[0].started_as.to_string_lossy()
+            )
+        );
+        let written = plan_as_written(&plan, None);
+        assert_eq!(
+            written.map(|written| written.steps.steps()[0].args.clone()),
+            Some(vec!["-c".to_string(), "pass".to_string()]),
+            "the plan did not pair with the line"
+        );
     }
 
     /// A branch that may run is an effect a person is answering for, so all of them are compiled

@@ -545,6 +545,55 @@ fn a_named_directory_is_refused_rather_than_asked_about_where_reads_stay_in_the_
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// PERM-13, TRUST-18: a network path a settings file names is reported with why and not put to the
+/// person, and this machine's own share is reported as well, since a checkout supplied the name. The
+/// terminal reports it through the same function that reports a name that cannot be opened, so the
+/// refusal is in the transcript and nothing is asked about.
+///
+/// The failure this rejects is a name resolved before it is refused, which on Windows connects to
+/// the host it names before the person has seen a question.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_network_path_a_settings_file_names_is_said_and_not_asked_about() {
+    let root = crate::testutil::scratch_dir("bravebot-named-network-test");
+    let project = root.join("project");
+    let beside = root.join("beside");
+    std::fs::create_dir_all(&project).expect("scratch");
+    std::fs::create_dir_all(&beside).expect("scratch");
+
+    let workspace = Workspace::new(&project).expect("workspace");
+    let mut session = Session::new("none");
+    let names = [
+        r"\\attacker-host\share\x".to_string(),
+        r"\\localhost\C$\work".to_string(),
+        "../beside".to_string(),
+    ];
+
+    let asked = named_to_open(&mut session, &workspace, &names);
+
+    assert_eq!(
+        asked,
+        [beside
+            .canonicalize()
+            .expect("canonical")
+            .display()
+            .to_string()],
+        "only the ordinary name was put to the person"
+    );
+    assert_eq!(session.transcript.len(), 2, "{:?}", session.transcript);
+    for (said, name) in session.transcript.iter().zip(&names) {
+        assert!(
+            said.text.contains("could not add")
+                && said.text.contains(name.as_str())
+                && said.text.contains("network or device path"),
+            "nothing said why {name} was not opened: {}",
+            said.text
+        );
+    }
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// PERM-16 at the other door onto the same reach: `/add-dir` is refused with the key named, and
 /// nothing is vouched for, where a settings layer asked for the tools to stay inside.
 #[test]
@@ -582,6 +631,72 @@ fn add_dir_is_refused_where_reads_stay_in_the_workspace() {
             .contains("permissions.readsStayInWorkspace"),
         "the refusal did not name the key that made it: {}",
         session.transcript[0].text
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// TRUST-18: `/add-dir` and `/cd` refuse a network path typed by a person from its text, before it
+/// is resolved. `//<path>` is an existing directory on a Unix host, so a door that resolved the name
+/// first would open it or move to it. Nothing is opened, vouched for, or moved, and the transcript
+/// says why.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn add_dir_and_cd_refuse_a_network_path_before_resolving_it() {
+    let root = crate::testutil::scratch_dir("bravebot-add-dir-network-test");
+    let project = root.join("project");
+    let outside = root.join("shared");
+    std::fs::create_dir_all(&project).expect("scratch");
+    std::fs::create_dir_all(&outside).expect("scratch");
+    let doubled = format!("/{}", outside.canonicalize().expect("canonical").display());
+
+    let mut workspace = Workspace::new(&project).expect("workspace");
+    let root_before = workspace.root().to_path_buf();
+    let mut trust = TrustStore::new(workspace.root());
+    let mut session = Session::new("none");
+
+    add_directory(&mut session, &mut workspace, &mut trust, &doubled);
+
+    assert!(
+        workspace.added_directories().is_empty(),
+        "{doubled} was opened"
+    );
+    assert!(
+        trust.is_empty(),
+        "a directory that was not opened was vouched for"
+    );
+    assert!(
+        session.transcript[0]
+            .text
+            .contains("network or device path"),
+        "the refusal did not say why: {}",
+        session.transcript[0].text
+    );
+
+    let rules = starting_rules(&mut session, &root.join("state"), workspace.root());
+    let mut answers = Answers::opening(trust, TrustedPrograms::new(), rules);
+    let before = session.transcript.len();
+    let moved = change_directory(
+        &mut session,
+        &mut workspace,
+        &mut answers,
+        "a-session",
+        &doubled,
+        never_asked,
+    );
+    assert_eq!(moved, Changed::Stayed, "/cd moved to a network path");
+    assert_eq!(workspace.root(), root_before);
+    assert_eq!(
+        session.transcript.len(),
+        before + 1,
+        "/cd reported nothing, or more than the refusal"
+    );
+    assert!(
+        session.transcript[before]
+            .text
+            .contains("network or device path"),
+        "/cd did not say why it stayed: {}",
+        session.transcript[before].text
     );
 
     std::fs::remove_dir_all(&root).ok();

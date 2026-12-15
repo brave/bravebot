@@ -848,9 +848,10 @@ impl Outcome {
             Self::StoppedAtTheCeiling(after) => format!(
                 "It was still running after {} and was stopped, so this is what it had printed by \
                  then and not the whole of what it would print. That deadline was the longest a \
-                 call may name, so a longer one cannot be asked for. Start the line again with \
-                 background: true, which is not stopped at a deadline, and you are told when it \
-                 ends. {WHAT_A_STOP_LEAVES}",
+                 call may name, so a longer one cannot be asked for. If the work can run as one \
+                 pipeline without redirections or supplied input, use background: true for that \
+                 pipeline; it has no deadline, and you are told when it ends. \
+                 {WHAT_A_STOP_LEAVES}",
                 seconds(*after)
             ),
             Self::StoppedByTheUser(after) => format!(
@@ -975,7 +976,9 @@ pub enum JobEvent {
         name: String,
         /// The line as the person endorsed it.
         line: String,
-        /// How long the run had been waited for when the person moved it, where they did.
+        /// How long the run had been waited for when it became a job after being waited for,
+        /// where it did. The line goes on as a job either way: a person may stop waiting for it,
+        /// or the clock may reach the deadline it was given (RUN-11, RUN-25).
         moved_after: Option<std::time::Duration>,
         /// The token that asks the turn to stop this job and no other.
         stop: bravebot_core::cancel::JobStop,
@@ -1094,6 +1097,18 @@ pub struct Request {
     /// The delegate that made the request. `None` where the turn's own handle reports it: a
     /// delegate's handle names itself as the report passes through it.
     pub from: Option<DelegateId>,
+    /// When the request was asked and when its reply was complete, on the driver's clock, retries
+    /// included. `None` where the caller kept no clock. The turn's shared handle reads it to settle
+    /// [`Request::since_previous_request_ms`] and nothing else does.
+    pub interval: Option<crate::timing::Interval>,
+    /// Whole milliseconds from the end of the latest earlier request of this turn, a delegate's
+    /// included, to the start of this one, held at zero where the two overlapped. `None` for the
+    /// first request, which has no earlier one to measure from. Set by the turn's shared handle
+    /// and `None` as a request leaves the round that made it.
+    ///
+    /// Read from the driver's own clock between two requests and from nothing a model wrote, so it
+    /// is a count and not content.
+    pub since_previous_request_ms: Option<u64>,
 }
 
 impl Request {
@@ -1115,6 +1130,11 @@ impl Request {
     /// Of the prompt, what the service wrote into its cache.
     pub fn cache_written(&self) -> u64 {
         self.usage.cached.written_tokens
+    }
+
+    /// Of what the service wrote into its cache, what it wrote for the one-hour lifetime.
+    pub fn cache_written_1h(&self) -> u64 {
+        self.usage.cached.written_1h_tokens
     }
 
     /// How far below the turn the delegate that made the request sits, or `None` where the turn's
@@ -1771,6 +1791,7 @@ pub(crate) fn verb_for(tool: &str) -> &'static str {
         "fetch_url" => t!(verb_fetch_url),
         "web_search" => t!(verb_web_search),
         "download_url" => t!(verb_download_url),
+        "image_generate" => t!(verb_image_generate),
         "job_output" => t!(verb_job_output),
         // Named for what it is rather than for what it does, exactly as a processor is: a person
         // watching a line go by should be able to see that the work moved somewhere else.
@@ -1780,6 +1801,7 @@ pub(crate) fn verb_for(tool: &str) -> &'static str {
         "advisor" => t!(verb_advisor),
         "propose_plan" => t!(verb_propose_plan),
         "message_session" => t!(verb_message_session),
+        "team_board" => t!(verb_team_board),
         "remember" => t!(verb_remember),
         "propose_rule" => t!(verb_propose_rule),
         "set_link" => t!(verb_set_link),
@@ -1947,10 +1969,13 @@ mod tests {
     }
 
     /// A run stopped at the longest deadline a call may name is told that a longer one cannot be
-    /// asked for and that the line starts again with `background: true`. A planner told only that
-    /// the run was stopped asks for more time and is held to the same ceiling, so the whole run
-    /// is repeated in the foreground. A run stopped at a deadline below the ceiling is not sent to
-    /// the background, because a longer deadline is still available to it.
+    /// asked for and that the work can go on in the background where it is of a shape a job holds.
+    /// A planner told only that the run was stopped asks for more time and is held to the same
+    /// ceiling, so the whole run is repeated in the foreground. The advice is conditional because
+    /// the line stopped here is not the line a job would run: a redirection, a join or supplied
+    /// input makes it a different line, so the sentence names the shape and does not say to start
+    /// this one again. A run stopped at a deadline below the ceiling is not sent to the background
+    /// at all, because a longer deadline is still available to it.
     #[test]
     fn a_run_stopped_at_the_ceiling_is_sent_to_the_background_and_one_below_it_is_not() {
         let at_the_ceiling = Outcome::StoppedAtTheCeiling(std::time::Duration::from_secs(600));
@@ -1958,6 +1983,17 @@ mod tests {
         assert!(
             said.contains("background: true"),
             "a run stopped at the ceiling is not told about the background: {said}"
+        );
+        assert!(
+            said.contains(
+                "If the work can run as one pipeline without redirections or supplied input, use \
+                 background: true for that pipeline"
+            ),
+            "the background advice is not conditional on the shape the line has: {said}"
+        );
+        assert!(
+            !said.contains("Start the line again"),
+            "a run stopped at the ceiling says to start this same line again: {said}"
         );
         assert!(
             said.contains("longest a call may name"),
@@ -2261,6 +2297,7 @@ mod tests {
         .chain({
             let mut added = Vec::new();
             crate::tools::offer_advisor(&mut added);
+            crate::tools::offer_image_generate(&mut added);
             crate::tools::offer_message_session(&mut added);
             crate::tools::offer_remember(&mut added);
             crate::tools::offer_propose_rule(&mut added);

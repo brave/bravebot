@@ -1,6 +1,6 @@
 // The one-time usage-ping notice in the window: the notice says what is sent and where to turn it
-// off, the window asks the bridge whether it is due and records it as shown, and both methods are
-// ones the main process lets the window call.
+// off, the window asks the bridge whether it is due and records it as shown (`startup-notice.test.mjs`
+// pins that order), and both methods are ones the main process lets the window call.
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -32,12 +32,8 @@ test('expanded, the notice says everything that is sent and where to turn it off
   assert.ok(markup.includes('Less'), markup)
 })
 
-test('the window shows the notice only when the bridge says it is due, and then records it', () => {
+test('the window draws the startup notices in the conversation panel, and the settings button opens General', () => {
   const app = readFileSync('src/renderer/App.tsx', 'utf8')
-  const asked = app.indexOf("'usage_ping.notice_due'")
-  const marked = app.indexOf("'usage_ping.mark_notice_shown'")
-  assert.ok(asked > 0 && marked > asked, 'the notice is asked about and then marked')
-  assert.match(app.slice(asked, marked), /answer\.due !== true\) return/, 'marked only when it was due')
   assert.match(app, /openSettingsPage\('general'\)/, 'the settings button opens General')
   assert.match(app, /<Transcript\s+notice=\{startupNotices\}/, 'the startup notices are drawn in the conversation panel')
   assert.match(app, /const startupNotices = useMemo\([\s\S]*?\{usagePingNotice\}[\s\S]*?\[usagePingNotice,/, 'and they include the usage-ping notice')

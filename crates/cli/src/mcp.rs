@@ -16,8 +16,8 @@ pub(crate) use bravebot_agent::mcp::{shown, unreadable};
 use bravebot_agent::plugin_servers::{self, Listed, PluginServers};
 use bravebot_agent::servers::{Foreseen, OwnHome, plugin_problem, stopped_note};
 pub(crate) use bravebot_agent::servers::{
-    Home, Person, applies_line, choices_line, covered_line, drawn, indent, no_state_directory,
-    problem, say,
+    Home, Person, applies_line, choices_line, covered_line, drawn, event_senders_line, indent,
+    no_state_directory, problem, say,
 };
 use bravebot_config::Managed;
 use bravebot_config::import::{Destination, Unwritable};
@@ -108,6 +108,12 @@ fn run<R: BufRead, W: Write>(
             Some(extra) => Err(unexpected(command, extra)),
         },
         "approve" => approve(one_alias(command, rest)?, home, person),
+        "auth" => crate::mcp_auth::auth(
+            one_alias(command, rest)?,
+            home,
+            &crate::mcp_auth::Terminal,
+            person,
+        ),
         "remove" => remove(one_alias(command, rest)?, home, person),
         "forget" => match rest {
             [] => forget(None, home, person),
@@ -121,19 +127,27 @@ fn run<R: BufRead, W: Write>(
     }
 }
 
+/// A host or an address a server published, as a person is shown it: each control character and
+/// character that draws as nothing written out, and the whole put in quotes where it is not plain,
+/// as [`shown`] draws a word. The server wrote it, so it is drawn and never trusted to be one line.
+pub(crate) fn drawn_host(address: &str) -> String {
+    shown(&printable(address))
+}
+
 /// A refusal of the command itself, with every form it could have taken under it.
 fn refused_with_the_forms(message: String) -> Stopped {
     let mut said = message;
     said.push('\n');
     said.push_str(t!(mcp_forms_heading));
     for form in [
-        "bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--choice <tool>:<argument>]... [--apply <tool>:<argument>=<kind>]... [--plan-covers <tool>]... [--openshell <image>] [--stdio] -- <program> [args...]",
-        "bravebot mcp add <alias> [-s <scope>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] --http <url> [--bearer-env <name>] [--header-env <header>=<name>...]",
+        "bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--choice <tool>:<argument>]... [--apply <tool>:<argument>=<kind>]... [--plan-covers <tool>]... [--event-sender <name>]... [--openshell <image>] [--stdio] -- <program> [args...]",
+        "bravebot mcp add <alias> [-s <scope>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] --http <url> [--bearer-env <name>] [--header-env <header>=<name>...] [--oauth-scope <scope>...]",
         "bravebot mcp enable <alias> [-s <scope>]",
         "bravebot mcp disable <alias> [-s <scope>]",
         "bravebot mcp get <alias>",
         "bravebot mcp list",
         "bravebot mcp approve <alias>",
+        "bravebot mcp auth <alias>",
         "bravebot mcp remove <alias>",
         "bravebot mcp forget [path]",
     ] {
@@ -487,6 +501,18 @@ fn declared(
                     .ok_or_else(|| argument(t!(mcp_plan_covers_needs_a_tool)))?;
                 typed.covered.insert(tool.to_string());
             }
+            "--event-sender" => {
+                // Repeatable, one sender a flag. A spaced word starting with `-` is the next flag.
+                let sender = inline.or_else(|| {
+                    value
+                        .map(String::as_str)
+                        .filter(|word| !word.starts_with('-'))
+                });
+                let Some(sender) = sender.filter(|sender| !sender.is_empty()) else {
+                    return Err(argument(t!(mcp_event_sender_needs_a_name)).into());
+                };
+                typed.event_senders.push(sender.to_string());
+            }
             "--startup-timeout" => {
                 typed.startup = Some(seconds(value, Timeouts::STARTUP_KEY)?);
             }
@@ -531,6 +557,11 @@ fn declared(
                 }
                 typed.transport = Some(Transport::Http(url.clone()));
             }
+            "--oauth-scope" => {
+                taken = word_list(flags, index, inline, &mut typed.oauth_scopes, || {
+                    argument(t!(mcp_oauth_scope_needs_a_scope))
+                })?;
+            }
             "--stdio" | "--" => {
                 if typed.transport.is_some() {
                     return Err(argument(t!(mcp_two_transports)).into());
@@ -563,7 +594,7 @@ fn declared(
 }
 
 /// The flags that also take their value joined to them as `--flag=value`.
-const JOINED: [&str; 10] = [
+const JOINED: [&str; 12] = [
     "--env",
     "--tools",
     "--exclude-tools",
@@ -572,8 +603,10 @@ const JOINED: [&str; 10] = [
     "--choice",
     "--apply",
     "--plan-covers",
+    "--event-sender",
     "--bearer-env",
     "--header-env",
+    "--oauth-scope",
 ];
 
 /// What the flags of `add` have said so far, before the transport they name is checked.
@@ -583,6 +616,7 @@ struct Typed {
     env: BTreeMap<String, String>,
     env_http_headers: BTreeMap<String, String>,
     bearer_env: Option<String>,
+    oauth_scopes: Vec<String>,
     directory: Option<String>,
     transport: Option<Transport>,
     startup: Option<u64>,
@@ -595,6 +629,7 @@ struct Typed {
     choices: ChoiceArguments,
     applies: ApplyArguments,
     covered: CoveredTools,
+    event_senders: Vec<String>,
 }
 
 impl Typed {
@@ -606,6 +641,7 @@ impl Typed {
             env,
             env_http_headers,
             bearer_env,
+            oauth_scopes,
             directory,
             transport,
             startup,
@@ -618,6 +654,7 @@ impl Typed {
             choices,
             applies,
             covered,
+            event_senders,
         } = self;
         let timeouts = Timeouts::new(startup, tool).map_err(Refusal::Problem)?;
         match transport {
@@ -625,6 +662,9 @@ impl Typed {
             Some(Transport::Stdio(argv)) => {
                 if !env_http_headers.is_empty() || bearer_env.is_some() {
                     return Err(Refusal::Problem(Problem::Remote("env_http_headers")));
+                }
+                if !oauth_scopes.is_empty() {
+                    return Err(Refusal::Problem(Problem::Remote("oauth_scopes")));
                 }
                 // A bare name is looked for only in the PATH a declaration gives it (SERVERS-10),
                 // so one typed with neither would be a server that can never start. A program in
@@ -648,6 +688,7 @@ impl Typed {
                     .and_then(|declaration| declaration.choosing(choices))
                     .and_then(|declaration| declaration.applying(applies))
                     .and_then(|declaration| declaration.marking_covered(covered))
+                    .and_then(|declaration| declaration.handing_over_events_from(event_senders))
                     .map(|declaration| declaration.timing(timeouts))
                     .map_err(Refusal::Problem)?;
                 shares_nothing(&declaration).map_err(argument)?;
@@ -674,8 +715,12 @@ impl Typed {
             Some(Transport::Http(_)) if !covered.is_empty() => {
                 Err(Refusal::Problem(Problem::Remote("covered_tools")))
             }
+            Some(Transport::Http(_)) if !event_senders.is_empty() => {
+                Err(Refusal::Problem(Problem::Remote("event_senders")))
+            }
             Some(Transport::Http(url)) => Declaration::http(url)
                 .and_then(|declaration| declaration.heading(env_http_headers, bearer_env))
+                .and_then(|declaration| declaration.signing_in(oauth_scopes))
                 .and_then(|declaration| declaration.hosting(allowed_hosts))
                 .and_then(|declaration| declaration.filtering(tools, exclude_tools))
                 .map(|declaration| declaration.asking_every_call(ask_every_call))
@@ -1350,6 +1395,7 @@ fn declaration_lines(under: &str, declaration: &Declaration) -> Vec<String> {
     lines.extend(choices_line(declaration).map(|line| format!("{under}{line}")));
     lines.extend(applies_line(declaration).map(|line| format!("{under}{line}")));
     lines.extend(covered_line(declaration).map(|line| format!("{under}{line}")));
+    lines.extend(event_senders_line(declaration).map(|line| format!("{under}{line}")));
     lines
 }
 
@@ -1933,9 +1979,32 @@ fn remove<R: BufRead, W: Write>(
     if !declarations.remove(alias) {
         return Err(not_declared(alias));
     }
+    // Before the declaration is written away, so a sign-in that cannot be removed leaves the
+    // declaration for the person to try again with: once it is gone the alias is not declared, and
+    // nothing names the tokens (SERVERS-30).
+    let signed_in =
+        bravebot_skus::mcp_oauth::forget_every(directory, alias).map_err(|failure| {
+            (
+                Ending::Failed,
+                t!(
+                    mcp_remove_sign_in_failed,
+                    alias = shown(alias),
+                    detail = match failure {
+                        bravebot_skus::mcp_oauth::AccountError::Nowhere { detail }
+                        | bravebot_skus::mcp_oauth::AccountError::Unusable { detail }
+                        | bravebot_skus::mcp_oauth::AccountError::Unwritable { detail } =>
+                            printable(&detail),
+                        bravebot_skus::mcp_oauth::AccountError::Malformed(_) => String::new(),
+                    }
+                ),
+            )
+        })?;
     let mut approvals = Approvals::read(directory);
     save(directory, &declarations, &mut approvals)?;
     say(person, t!(mcp_removed, alias = shown(alias)));
+    if signed_in > 0 {
+        say(person, t!(mcp_removed_sign_in, alias = shown(alias)));
+    }
     Ok(())
 }
 
@@ -2114,19 +2183,19 @@ fn recorded(alias: &str, declaration: &Declaration) -> String {
     )
 }
 
-fn unusable(alias: &str, found: &Problem) -> Stopped {
+pub(crate) fn unusable(alias: &str, found: &Problem) -> Stopped {
     (
         Ending::Configuration,
         t!(mcp_unusable, alias = shown(alias), problem = problem(found)),
     )
 }
 
-fn not_declared(alias: &str) -> Stopped {
+pub(crate) fn not_declared(alias: &str) -> Stopped {
     (Ending::Argument, t!(mcp_not_declared, alias = shown(alias)))
 }
 
 /// The state directory, where this run of `command` may write to it.
-fn writable<'a>(home: &'a Home, command: &str) -> Result<&'a Path, Stopped> {
+pub(crate) fn writable<'a>(home: &'a Home, command: &str) -> Result<&'a Path, Stopped> {
     match (&home.directory, home.writable) {
         (Some(directory), true) => Ok(directory),
         (Some(_), false) => Err((
@@ -2164,7 +2233,7 @@ fn readable(home: &Home) -> Result<(Option<&Path>, Declarations), Stopped> {
     }
 }
 
-fn read(directory: &Path) -> Result<Declarations, Stopped> {
+pub(crate) fn read(directory: &Path) -> Result<Declarations, Stopped> {
     Declarations::read(directory).map_err(|why| {
         let path = printable_path(&mcp::declarations_file(directory));
         (
@@ -2300,6 +2369,88 @@ mod tests {
         };
         let outcome = run(&words(args), Ok(&cwd), &home, &managed, &here, &mut person);
         (outcome, String::from_utf8(person.screen).unwrap())
+    }
+
+    /// SERVERS-30: `remove` deletes the stored sign-ins of the alias it removes, under every digest
+    /// the alias was signed in for, and leaves the sign-in of another alias, including one that
+    /// starts with the same letters. The declaration is removed too, and the person is told. The
+    /// regressions it rejects: a `remove` that leaves the tokens of a server nobody can name any
+    /// more, and one that removes the tokens of a neighbouring alias.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn removing_a_server_removes_its_stored_sign_ins_and_no_other() {
+        let directory = scratch("remove-sign-ins");
+        let (outcome, _) = typing(
+            &directory,
+            &["add", "mail", "--http", "https://mail.example/mcp"],
+            "n\n",
+        );
+        assert!(outcome.is_ok(), "{outcome:?}");
+        let sign_ins = directory.join("mcp-oauth");
+        std::fs::create_dir_all(&sign_ins).expect("the directory");
+        let digest = "a".repeat(64);
+        let earlier = "b".repeat(64);
+        for name in [
+            format!("mail.{digest}.json"),
+            format!("mail.{earlier}.json"),
+            format!("mail-2.{digest}.json"),
+        ] {
+            std::fs::write(sign_ins.join(name), "{}").expect("a sign-in");
+        }
+
+        let (outcome, said) = typing(&directory, &["remove", "mail"], "");
+
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(
+            said.contains(&t!(mcp_removed_sign_in, alias = "mail")),
+            "{said}"
+        );
+        assert!(!sign_ins.join(format!("mail.{digest}.json")).exists());
+        assert!(!sign_ins.join(format!("mail.{earlier}.json")).exists());
+        assert!(
+            sign_ins.join(format!("mail-2.{digest}.json")).exists(),
+            "another alias's sign-in went with it"
+        );
+        let (outcome, _) = typing(&directory, &["get", "mail"], "");
+        assert!(outcome.is_err(), "the declaration was left");
+    }
+
+    /// SERVERS-30: a `remove` whose stored sign-ins cannot be removed ends as failed, says
+    /// `mcp_remove_sign_in_failed` with the alias, and leaves the declaration, so the person can try
+    /// again. The sign-in directory is a regular file, which a listing of it refuses with something
+    /// other than not-found, with no permissions needed.
+    ///
+    /// The regressions it rejects: a `remove` that writes the declaration away before it removes the
+    /// sign-ins, after which nothing names the tokens, and one that ignores the failure of the
+    /// removal and says the server was removed.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_remove_whose_sign_ins_cannot_be_removed_leaves_the_declaration() {
+        let directory = scratch("remove-sign-ins-fail");
+        let (outcome, _) = typing(
+            &directory,
+            &["add", "mail", "--http", "https://mail.example/mcp"],
+            "n\n",
+        );
+        assert!(outcome.is_ok(), "{outcome:?}");
+        std::fs::write(directory.join("mcp-oauth"), "not a directory").expect("a file");
+
+        let (outcome, said) = typing(&directory, &["remove", "mail"], "");
+
+        let (ending, told) = outcome.expect_err("the remove succeeded");
+        assert_eq!(ending, Ending::Failed);
+        assert!(
+            told.starts_with(
+                "the stored sign-in of mail could not be removed, so mail was left declared: "
+            ),
+            "{told}"
+        );
+        assert!(
+            !said.contains(&t!(mcp_removed, alias = "mail")),
+            "the server was said to be removed: {said}"
+        );
+        let (outcome, _) = typing(&directory, &["get", "mail"], "");
+        assert!(outcome.is_ok(), "the declaration was removed: {outcome:?}");
     }
 
     /// SERVERS-20: `get` says what a session would confine a local server to, before one starts it.
@@ -3606,6 +3757,121 @@ mod tests {
             ]),
             Err(Refusal::Problem(Problem::Remote("backend")))
         ));
+    }
+
+    /// SERVERS-29: `--event-sender` is repeatable, spaced or joined, one sender a flag, and lists
+    /// the senders as written, each once. A flag with no word, an empty joined word, a spaced word
+    /// that is the next flag, and a sender that is not a plain name are refused; a remote server
+    /// takes none; after `--` the word is the server's own argument. The regressions it rejects are a
+    /// flag that keeps only its last word, one that swallows the next flag as a name, one honoured
+    /// past `--`, and one the remote transport drops.
+    #[test]
+    fn the_event_sender_flag_lists_each_sender_once_and_takes_one_word() {
+        let declared_by = |flags: &[&str]| declared(&words(flags), 1, &mut None);
+
+        let both = declared_by(&[
+            "--event-sender",
+            "alice",
+            "--event-sender=@build bot",
+            "--event-sender",
+            "alice",
+            "--ask-every-call",
+            "--",
+            "/opt/srv",
+        ])
+        .ok()
+        .unwrap();
+        assert_eq!(both.event_senders(), &["alice", "@build bot"]);
+        assert!(both.asks_every_call(), "the next flag was swallowed");
+
+        let silent = declared_by(&["--", "/opt/srv", "--event-sender", "alice"])
+            .ok()
+            .unwrap();
+        assert!(
+            silent.event_senders().is_empty(),
+            "a word after `--` was read"
+        );
+
+        let missing = t!(mcp_event_sender_needs_a_name).to_string();
+        for flags in [
+            &["--event-sender", "--", "/opt/srv"][..],
+            &["--event-sender=", "--", "/opt/srv"],
+            &["--event-sender", "--ask-every-call", "--", "/opt/srv"],
+        ] {
+            assert_eq!(outcome(flags), missing, "{flags:?}");
+        }
+        assert_eq!(
+            outcome(&["--event-sender=a\nb", "--", "/opt/srv"]),
+            "EventSenders"
+        );
+        assert_eq!(
+            outcome(&[
+                "--http",
+                "https://mcp.example.com/mcp",
+                "--event-sender",
+                "alice"
+            ]),
+            "Remote(\"event_senders\")"
+        );
+    }
+
+    /// SERVERS-29, D13: `add` writes the list, the question says which senders the server may leave
+    /// events from, and `get` and `list` say it again in the same words, and the digest an approval
+    /// binds to changes with the list. A server that lists none draws no such line. The regressions
+    /// it rejects are a list that is read and not written, one the question leaves out (an approval
+    /// of a server whose reach was never shown), one `get` or `list` leave out, and a list that is
+    /// not in the digest.
+    #[test]
+    fn add_writes_the_event_senders_and_the_question_get_and_list_say_them() {
+        let directory = scratch("cli-mcp-event-senders");
+        let here = requesting(&directory, &[]);
+        let said = t!(mcp_declaration_event_senders, senders = "alice, bob");
+        let (outcome, screen) = typing_in(
+            &directory,
+            &here,
+            &[
+                "add",
+                "chat",
+                "--event-sender",
+                "alice",
+                "--event-sender",
+                "bob",
+                "--",
+                "/opt/srv",
+            ],
+            "n\n",
+        );
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(
+            screen.lines().any(|line| line.trim() == said),
+            "the question did not say it: {screen}"
+        );
+        let written = std::fs::read_to_string(mcp::declarations_file(&directory)).unwrap();
+        let declared = Declarations::parse(&written)
+            .unwrap()
+            .get("chat")
+            .unwrap()
+            .declaration
+            .unwrap();
+        assert_eq!(declared.event_senders(), &["alice", "bob"], "{written}");
+        let without = Declaration::stdio(vec!["/opt/srv".into()], Vec::new(), None).unwrap();
+        assert_ne!(declared.digest(), without.digest());
+
+        let (outcome, shown) = typing(&directory, &["get", "chat"], "");
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(shown.lines().any(|line| line.trim() == said), "{shown}");
+
+        let (_, plain) = typing_in(
+            &directory,
+            &here,
+            &["add", "plain", "--", "/opt/srv"],
+            "n\n",
+        );
+        assert!(!plain.contains(&said), "{plain}");
+
+        let (outcome, listed) = typing_in(&directory, &here, &["list"], "");
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(listed.matches(said.as_str()).count(), 1, "{listed}");
     }
 
     /// SERVERS-21: `--ask-every-call` sets the property on either transport and takes no value,

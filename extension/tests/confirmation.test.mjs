@@ -963,6 +963,39 @@ test("an element named by its number in a list is shown with that number and whi
   assert.equal(second.page.element("allow").disabled, false);
 });
 
+// ROUTE-10, BROWSER-29: a number a processor chose is marked distinctly from a
+// number the person gave, so the person knows which kind of number they are
+// allowing.
+test("a number a processor chose says so in the window, distinct from a number the person gave", async () => {
+  const chosen = await shown({}, { number: 7, chosen: true });
+  assert.equal(plain(chosen.page, "number"), "7 in the last list, chosen by a processor");
+  const placed = await shown({}, { number: 2, chosen: true, position: { index: 2, of: 3 } });
+  assert.equal(
+    plain(placed.page, "number"),
+    "2 in the last list, chosen by a processor, 2 of 3 with this role and name",
+  );
+  const given = await shown({}, { number: 7 });
+  assert.equal(plain(given.page, "number"), "7 in the last list");
+  await tick(ALLOW_DELAY_MS);
+  assert.equal(chosen.page.element("allow").disabled, false, "a chosen number cannot be allowed");
+});
+
+test("a mark that is not a plain yes that a processor chose the number cannot be shown, so it cannot be allowed", async () => {
+  const bad = {
+    "chosen that is not true": { number: 1, chosen: false },
+    "chosen that is text": { number: 1, chosen: "yes" },
+    "chosen with no number": { chosen: true },
+  };
+  for (const [why, more] of Object.entries(bad)) {
+    const { page, question } = await shown({}, more);
+    await tick(5 * ALLOW_DELAY_MS);
+    assert.equal(page.element("allow").disabled, true, why);
+    await page.click("allow");
+    assert.equal(question.done, false, `${why} was allowed`);
+    assert.match(plain(page, "status"), /cannot be shown, so it cannot be allowed/, why);
+  }
+});
+
 test("a number or a place among elements that is not whole numbers cannot be shown, so it cannot be allowed", async () => {
   const bad = {
     "a number of zero": { number: 0 },

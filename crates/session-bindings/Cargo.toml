@@ -14,8 +14,18 @@ crate-type = ["lib", "cdylib", "staticlib"]
 [lints]
 workspace = true
 
+[features]
+# The replay transport of the client, which plays a recorded session with no host. The Android
+# app's debug build turns it on; a release build cannot, because the client refuses to compile with
+# it outside a debug build.
+replay = ["bravebot-session-client/replay"]
+
 [dependencies]
 bravebot-session-client = { path = "../session-client" }
+# The phone's words, without the terminal's.
+bravebot-i18n = { path = "../i18n", default-features = false }
+# What each screen shows, worked out from the view and the app's own state.
+bravebot-session-presenter = { path = "../session-presenter" }
 # A question's answers arrive as JSON, which the core reads.
 serde_json = { workspace = true }
 # The runtime half of UniFFI, without the generator: `macro-scaffolding` only, so neither

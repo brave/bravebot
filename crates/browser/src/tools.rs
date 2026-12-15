@@ -1338,14 +1338,16 @@ pub const TOOLS: &[Tool] = &[
             document of the open tab at this exact URL, with the left or right button, once or \
             twice. The accessible name is what the page labels the element with: its aria-label, \
             its label or its text. Give element_number in place of the role and the name to click \
-            the element that has that number in the last list_page_elements made for this URL; \
-            give one form and not both. Each click asks the person in a window in the browser, \
-            which shows the element, and is made only if they allow it. It fails if no element, \
-            or more than one, has the role and name, if the page no longer shows the element \
-            that has the number, or if the element is hidden, covered by another or disabled. A \
-            password field, a payment card field and a file chooser are refused. Frames are not \
-            searched. The click is synthetic: the page can tell it from a person's. The reply \
-            says only that it was done.",
+            the element that has that number in the last list_page_elements made for this URL, \
+            or chosen_number where a processor chose that number from the same list; give \
+            exactly one of role and name, element_number and chosen_number. Each click asks the \
+            person in a window in the browser, which shows the element and says when a processor \
+            chose the number, and is made only if they allow it. It fails if no element, or more \
+            than one, has the role and name, if the page no longer shows the element that has \
+            the number, or if the element is hidden, covered by another or disabled. A password \
+            field, a payment card field and a file chooser are refused. Frames are not searched. \
+            The click is synthetic: the page can tell it from a person's. The reply says only \
+            that it was done.",
         schema: || {
             json!({
                 "type": "object",
@@ -1354,6 +1356,7 @@ pub const TOOLS: &[Tool] = &[
                     "role": {"type": "string", "enum": ROLES},
                     "name": {"type": "string", "maxLength": 200},
                     "element_number": {"type": "integer", "minimum": 1, "maximum": MAX_LISTED},
+                    "chosen_number": {"type": "integer", "minimum": 1, "maximum": MAX_LISTED},
                     "button": {"type": "string", "enum": ["left", "right"]},
                     "count": {"type": "integer", "minimum": 1, "maximum": 2},
                 },
@@ -1367,12 +1370,14 @@ pub const TOOLS: &[Tool] = &[
         description: "Replace what the one text field with this role and this accessible name \
             holds, in the top document of the open tab at this exact URL, with this text. Give \
             element_number in place of the role and the name for the field that has that number \
-            in the last list_page_elements made for this URL; give one form and not both. Each \
-            time it asks the person in a window in the browser, which shows the field and the \
-            text, and the text is put in only if they allow it. It fails as click_element does, \
-            and for an element that is not a text field. A password field, a payment card field \
-            and a file chooser are refused. The input is synthetic: the page can tell it from \
-            typing. The reply says only that it was done.",
+            in the last list_page_elements made for this URL, or chosen_number where a processor \
+            chose that number from the same list; give exactly one of role and name, \
+            element_number and chosen_number. Each time it asks the person in a window in the \
+            browser, which shows the field and the text and says when a processor chose the \
+            number, and the text is put in only if they allow it. It fails as click_element \
+            does, and for an element that is not a text field. A password field, a payment card \
+            field and a file chooser are refused. The input is synthetic: the page can tell it \
+            from typing. The reply says only that it was done.",
         schema: || {
             json!({
                 "type": "object",
@@ -1381,6 +1386,7 @@ pub const TOOLS: &[Tool] = &[
                     "role": {"type": "string", "enum": ROLES},
                     "name": {"type": "string", "maxLength": 200},
                     "element_number": {"type": "integer", "minimum": 1, "maximum": MAX_LISTED},
+                    "chosen_number": {"type": "integer", "minimum": 1, "maximum": MAX_LISTED},
                     "text": {"type": "string", "minLength": 1, "maxLength": 2000},
                 },
                 "required": ["url", "text"],
@@ -1393,13 +1399,15 @@ pub const TOOLS: &[Tool] = &[
         description: "Choose the option with this text in the one native select with this role \
             and this accessible name, in the top document of the open tab at this exact URL. \
             Give element_number in place of the role and the name for the select that has that \
-            number in the last list_page_elements made for this URL; give one form and not \
-            both. Each time it asks the person in a window in the browser, which shows the \
-            select, and the option is chosen only if they allow it. It fails as click_element \
-            does, and where the element is not a native select or no option, or more than one, \
-            has the text. A password field, a payment card field and a file chooser are \
-            refused. The choice is synthetic: the page can tell it from a person's. The reply \
-            says only that it was done.",
+            number in the last list_page_elements made for this URL, or chosen_number where a \
+            processor chose that number from the same list; give exactly one of role and name, \
+            element_number and chosen_number. Each time it asks the person in a window in the \
+            browser, which shows the select and says when a processor chose the number, and the \
+            option is chosen only if they allow it. It fails as click_element does, and where \
+            the element is not a native select or no option, or more than one, has the text. A \
+            password field, a payment card field and a file chooser are refused. The choice is \
+            synthetic: the page can tell it from a person's. The reply says only that it was \
+            done.",
         schema: || {
             json!({
                 "type": "object",
@@ -1408,6 +1416,7 @@ pub const TOOLS: &[Tool] = &[
                     "role": {"type": "string", "enum": ROLES},
                     "name": {"type": "string", "maxLength": 200},
                     "element_number": {"type": "integer", "minimum": 1, "maximum": MAX_LISTED},
+                    "chosen_number": {"type": "integer", "minimum": 1, "maximum": MAX_LISTED},
                     "option": {"type": "string", "maxLength": 200},
                 },
                 "required": ["url", "option"],
@@ -3112,20 +3121,30 @@ mod tests {
     }
 
     /// `click_element`, `type_text` and `select_option` name the element they act on by a role and
-    /// a name or by the number it has in the last list, which a person read. The number is a whole
-    /// number from 1 to the most elements a list holds. The schema cannot say that one form is
-    /// given and not both, so the description does, and neither form is required. The tools that
-    /// act on no element, or on the one with the focus, take no number.
+    /// a name, by the number it has in the last list, which a person read, or by chosen_number, the
+    /// number a processor chose from that list (ROUTE-10). Each number is a whole number from 1 to
+    /// the most elements a list holds. The schema cannot say that exactly one form is given, so the
+    /// description does, and no form is required. The tools that act on no element, or on the one
+    /// with the focus, take neither number.
     #[test]
     fn an_element_is_named_by_a_role_and_a_name_or_by_the_number_a_list_gave() {
         let tool = |name: &str| named(name, Some("input")).unwrap();
         for name in ["click_element", "type_text", "select_option"] {
             let schema = tool(name).listed()["inputSchema"].clone();
-            assert_eq!(
-                schema["properties"]["element_number"],
-                json!({"type": "integer", "minimum": 1, "maximum": 40}),
-                "{name}"
-            );
+            for argument in ["element_number", "chosen_number"] {
+                assert_eq!(
+                    schema["properties"][argument],
+                    json!({"type": "integer", "minimum": 1, "maximum": 40}),
+                    "{name}: {argument}"
+                );
+                assert!(
+                    !schema["required"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(argument)),
+                    "{name} requires {argument}"
+                );
+            }
             for form in ["role", "name"] {
                 assert!(
                     !schema["required"]
@@ -3140,7 +3159,8 @@ mod tests {
             for phrase in [
                 "Give element_number in place of the role and the name",
                 "last list_page_elements made for this URL",
-                "give one form and not",
+                "chosen_number where a processor chose that number from the same list",
+                "exactly one of role and name, element_number and chosen_number",
             ] {
                 let said = tool(name).description.replace("\n", " ");
                 assert!(said.contains(phrase), "{name}: {phrase}: {said}");
@@ -3148,19 +3168,26 @@ mod tests {
         }
         for name in ["press_key", "scroll_page", "wait_for_element"] {
             let schema = tool(name).listed()["inputSchema"].clone();
-            assert!(
-                schema["properties"].get("element_number").is_none(),
-                "{name}"
-            );
-            assert!(!tool(name).description.contains("element_number"), "{name}");
+            for argument in ["element_number", "chosen_number"] {
+                assert!(
+                    schema["properties"].get(argument).is_none(),
+                    "{name}: {argument}"
+                );
+                assert!(
+                    !tool(name).description.contains(argument),
+                    "{name}: {argument}"
+                );
+            }
         }
         for other in TOOLS.iter().filter(|tool| tool.group != "input") {
             let schema = other.listed()["inputSchema"].clone();
-            assert!(
-                schema["properties"].get("element_number").is_none(),
-                "{}",
-                other.name
-            );
+            for argument in ["element_number", "chosen_number"] {
+                assert!(
+                    schema["properties"].get(argument).is_none(),
+                    "{}: {argument}",
+                    other.name
+                );
+            }
         }
     }
 

@@ -43,6 +43,7 @@ that reaches a request is not.
 `verified-by: bravebot_agent::audience::a_lookup_is_recognised_however_it_is_written`
 `verified-by: bravebot_agent::turn::delegate_end::the_note_for_a_delegate_that_did_not_finish_is_said_in_the_chosen_catalog`
 `verified-by: bravebot_agent::turn::delegate_end::the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog`
+`verified-by: bravebot_agent::network_path_refusal_in_french::a_network_path_refusal_is_one_french_sentence_on_the_terminal_and_fixed_english_to_a_tool`
 
 <a id="LOCALE-2"></a>
 ### LOCALE-2: a message is chosen by a name written in the source, never by a value
@@ -214,6 +215,25 @@ the file because it is the later act, as a saved model or effort level outranks 
 `verified-by: bravebot_cli::running::doctor_names_a_language_a_checkout_wrote`
 `verified-by: bravebot_cli::running::doctor_names_a_language_no_catalog_answers_and_only_that`
 
+<a id="LOCALE-9"></a>
+### LOCALE-9: the phone's words are written once, and the phone's library carries those alone
+
+The messages whose ids start `phone-` are the words the phone apps draw for the states the session presenter gives. They are in the same catalogs as every other message, so the checks above hold them, and the build of `bravebot-i18n` writes a table of them for each catalog, which the phone's library says them from, so the apps draw finished text and hold no words of their own. A build that leaves out the crate's `terminal` feature, as the phone's library does, writes that table and none of the terminal's or the desktop window's messages, so the phone carries the phone's words and not those. A message the translation leaves out is the reference's words, formed by the plural rules of the reference's language and not of the reader's (LOCALE-3, LOCALE-5). A message that counts is formed by the rules of its language, an exact number winning over a category, and any other number is written as its digits. A hole for words from the agent or from outside is not filled: the message comes back with the position of the hole, so the caller puts the content there with its marks and the catalog's own words never hold it. A message is chosen by a name the build writes for it, the id without `phone-` in camel case, and not by text, so a message that does not exist does not compile and no content can choose one; a message given no value for a hole it reads, or no number where it counts, says nothing. A request names a language by its tag, and the catalog that best answers the tag says the words, or the reference where none does.
+
+**Why.** The words must be the same ones the other front ends show, and a state whose message was missing or misspelled in one language would show a blank or English on a phone. Writing the table from the catalogs on every build and holding it to the states that name them makes either a failed test, and rendering in Rust gives the Kotlin and Swift apps the same words and plural forms without either writing its own rules.
+
+`verified-by: bravebot_i18n::said::every_message_the_presenter_names_is_said_in_every_catalog`
+`verified-by: bravebot_i18n::said::a_message_that_counts_is_formed_by_the_rules_of_its_language`
+`verified-by: bravebot_i18n::said::a_number_is_written_into_the_words_around_it`
+`verified-by: bravebot_i18n::said::words_from_outside_are_left_for_the_caller_to_place`
+`verified-by: bravebot_i18n::said::a_message_given_no_value_for_a_hole_says_nothing`
+`verified-by: bravebot_i18n::said::a_message_that_counts_says_nothing_without_a_number_to_count`
+`verified-by: bravebot_i18n::said::an_exact_number_wins_over_a_category_written_before_it`
+`verified-by: bravebot_i18n::said::the_table_holds_the_phone_s_messages_and_no_others_each_where_its_name_says`
+`verified-by: bravebot_i18n::generate::the_phone_table_names_the_phone_s_messages_and_no_others`
+`verified-by: bravebot_i18n::generate::the_phone_table_says_an_omitted_message_in_the_language_of_its_words`
+`verified-by: by-construction (crates/i18n/build.rs writes the terminal's messages and the t! macro only when the terminal feature is on, and crates/session-bindings asks for the crate without it)`
+
 ## Known costs
 
 - **The letters a question is answered with are not translated.** `y`, `n` and `a` are both the
@@ -231,6 +251,10 @@ the file because it is the later act, as a saved model or effort level outranks 
   variety rather than for meaning, and translating one word for word keeps neither. A language
   supplies its own list, of its own length, in the interface rather than in a catalog, and one
   that has not supplied any is shown English.
+
+- **A phone in a language with no catalog shows English.** A phone set to Russian or Japanese, which has no catalog, is said the reference's words with the reference's plural rules, so the words and the number's form agree, in English.
+
+- **The phone follows the phone's language.** The Android app passes the tag of the language the person set on the phone, and the catalog that best answers it says the words, and not `BRAVEBOT_LOCALE` or the settings file's language, since the phone is where the person set it. A language the phone offers that no catalog answers shows the reference.
 
 - **The audit trail is not translated.** `--trace` and the trail the interface shows are a
   record of what the system decided, in fixed columns, holding gate and capability names that

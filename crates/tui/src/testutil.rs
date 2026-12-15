@@ -27,28 +27,42 @@ pub(crate) fn scratch_dir(name: &str) -> PathBuf {
     scratch_root::scratch_dir(name)
 }
 
-/// Run `command` in a process group of its own and wait for it to end for at most `deadline`.
+/// Run `command` and wait for it to end for at most `deadline`. On Unix it runs in a process group
+/// of its own.
 ///
-/// A command that has not ended by then is killed together with every program in its group, and the
-/// call panics with `what` in the message, so a program that never exits fails the test that started
-/// it and does not stall the run. The caller names in `what` what was waiting (for example the
-/// variable under test). A command that ends in time returns its status, which the caller judges.
-/// The standard streams are whatever the caller set on `command`.
+/// A command that has not ended by then is killed, and on Unix together with every program in its
+/// group, and the call panics with `what` in the message, so a program that never exits fails the
+/// test that started it and does not stall the run. The caller names in `what` what was waiting (for
+/// example the variable under test). A command that ends in time returns its status, which the
+/// caller judges. The standard streams are whatever the caller set on `command`.
 ///
-/// The group is killed only at the deadline. Whoever starts a program that starts another, as
-/// `xdg-open` starts `xdg-mime`, `xprop` and a handler, gets all of them ended.
-#[cfg(unix)]
+/// On Unix the group is killed only at the deadline. Whoever starts a program that starts another,
+/// as `xdg-open` starts `xdg-mime`, `xprop` and a handler, gets all of them ended. On Windows only
+/// the program the command started is ended, which is all the starts of `powershell` need.
 pub(crate) fn status_within(
     command: &mut std::process::Command,
     deadline: std::time::Duration,
     what: &str,
 ) -> std::process::ExitStatus {
-    use std::os::unix::process::CommandExt;
-
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command
-        .process_group(0)
         .spawn()
         .unwrap_or_else(|error| panic!("{what}: the program did not start: {error}"));
+    wait_within(&mut child, deadline, what)
+}
+
+/// The wait and the kill of [`status_within`] on a child the caller started and keeps, so a test
+/// can ask the same child whether it ended after the call panicked. On Unix the child must have
+/// been started in a process group of its own (`process_group(0)`).
+pub(crate) fn wait_within(
+    child: &mut std::process::Child,
+    deadline: std::time::Duration,
+    what: &str,
+) -> std::process::ExitStatus {
     let until = std::time::Instant::now() + deadline;
     loop {
         if let Some(status) = child.try_wait().expect("the wait on the program") {
@@ -59,17 +73,19 @@ pub(crate) fn status_within(
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let group = rustix::process::Pid::from_child(&child);
-    let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    #[cfg(unix)]
+    {
+        let group = rustix::process::Pid::from_child(child);
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
     let _ = child.kill();
     let _ = child.wait();
-    panic!("{what} did not end within {deadline:?} and was killed with the programs it started");
+    panic!("{what} did not end within {deadline:?} and was killed");
 }
 
 /// [`status_within`] with the program's standard output and error read back, as
 /// [`std::process::Command::output`] returns them. They are written to files, so a program the
 /// command starts that keeps a stream open after the command ends does not hold the call up.
-#[cfg(unix)]
 pub(crate) fn output_within(
     command: &mut std::process::Command,
     deadline: std::time::Duration,

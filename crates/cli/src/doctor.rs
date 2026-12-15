@@ -284,6 +284,8 @@ fn home_only_line(key: &str, path: String) -> String {
         "provider" => t!(doctor_settings_provider_ignored, path = path),
         "model" => t!(doctor_settings_model_ignored, path = path),
         "advisorModel" => t!(doctor_settings_advisor_ignored, path = path),
+        "imageModel" => t!(doctor_settings_image_model_ignored, path = path),
+        "imageGif" => t!(doctor_settings_image_gif_ignored, path = path),
         "fallbackModel" => t!(doctor_settings_fallback_ignored, path = path),
         "summaryModel" => t!(doctor_settings_summary_ignored, path = path),
         "planModel" => t!(doctor_settings_plan_ignored, path = path),
@@ -300,6 +302,8 @@ fn home_only_line(key: &str, path: String) -> String {
         "retrieval" => t!(doctor_settings_retrieval_ignored, path = path),
         "language" => t!(doctor_settings_language_ignored, path = path),
         "retentionDays" => t!(doctor_settings_retention_ignored, path = path),
+        "tipOfTheDay" => t!(doctor_settings_tip_of_the_day_ignored, path = path),
+        "privateValues" => t!(doctor_settings_private_values_ignored, path = path),
         "references" => t!(doctor_settings_references_ignored, path = path),
         "attribution" => t!(doctor_settings_attribution_ignored, path = path),
         "askIdleSeconds" => t!(doctor_settings_ask_idle_ignored, path = path),
@@ -317,6 +321,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "tui.contextMenu" => t!(doctor_settings_tui_context_menu_ignored, path = path),
         "deferMcpToolsAbove" => t!(doctor_settings_defer_mcp_tools_ignored, path = path),
         "promptCacheTtl" => t!(doctor_settings_prompt_cache_ttl_ignored, path = path),
+        "swarm" => t!(doctor_settings_swarm_ignored, path = path),
         other if bravebot_config::Settings::narrow_only_keys().any(|key| key == other) => {
             t!(doctor_settings_narrowed_ignored, key = other, path = path)
         }
@@ -1129,10 +1134,17 @@ fn report_model(config: &Config, settings: &bravebot_config::Settings) {
     // configured default and reporting only the default would explain the wrong thing. Not
     // where a checkout's settings outrank the choice, since naming it then would explain
     // the wrong thing the other way round.
-    match bravebot_agent::backend::pick(
+    match bravebot_session::store::model_picks(
         config,
-        bravebot_session::store::model(bravebot_session::store::load_model(), settings),
-    ) {
+        std::env::current_dir()
+            .ok()
+            .as_deref()
+            .and_then(bravebot_session::store::load_project_model),
+        bravebot_session::store::load_model(),
+        settings,
+    )
+    .into_deciding()
+    {
         bravebot_agent::backend::Pick::InForce(chosen) => fact(
             t!(doctor_model),
             t!(doctor_model_chosen, model = progress::printable(&chosen)),
@@ -1217,6 +1229,11 @@ fn report_serving(config: &Config, ending: &mut Ending) {
                     None,
                 )
             );
+        }
+        bravebot_agent::backend::Serving::BedrockWithoutAModel => {
+            *ending = ends_on(*ending, Ending::Configuration);
+            println!();
+            println!("{}", crate::auth::no_bedrock_model());
         }
         bravebot_agent::backend::Serving::Refused { file, why } => {
             *ending = ends_on(*ending, Ending::Configuration);
@@ -1772,7 +1789,13 @@ pub(crate) fn gateway_models(provider: &bravebot_config::provider::Provider) -> 
         return provider
             .models
             .iter()
-            .map(|model| model.id.as_str())
+            .map(|model| {
+                if model.key == model.id {
+                    model.key.clone()
+                } else {
+                    format!("{} ({})", model.key, model.id)
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
     }
@@ -2279,6 +2302,15 @@ pub(crate) fn managed_layer(managed: &Managed) -> Vec<String> {
             FACT,
         ));
     }
+    // The managed file is not one of the layers `privateValues` is read from, so it is said here
+    // for the reason above. Only the key and the file are named, never an entry (CRED-27).
+    if managed.names_private_values() {
+        lines.push(aligned(
+            t!(doctor_settings_ignored),
+            t!(doctor_settings_private_values_ignored, path = &path),
+            FACT,
+        ));
+    }
     lines
 }
 
@@ -2493,11 +2525,13 @@ pub(crate) fn network(transport: &Transport, settings: &bravebot_config::Setting
     }
 
     // Which file supplied what, where the environment said nothing and a settings file did: the
-    // roots and the proxy are otherwise the environment's by every other line here, and a person
-    // looking for where `SSL_CERT_FILE` is set would not find it. Names and the file, never a value.
+    // roots, the proxy and the client certificate are otherwise the environment's by every other
+    // line here, and a person looking for where `SSL_CERT_FILE` or `BRAVEBOT_CLIENT_CERT` is set
+    // would not find it. Names and the file, never a value.
     for (in_force, names) in [
         (transport.roots_from_file(), &env_var::NETWORK[..2]),
         (transport.proxy_from_file(), &env_var::NETWORK[2..5]),
+        (transport.client_from_file(), &env_var::CLIENT_CERT[..]),
     ] {
         let supplied: Vec<(&Path, &str)> = names
             .iter()
@@ -4215,6 +4249,48 @@ mod tests {
         }
     }
 
+    /// CRED-27: a managed file that states `privateValues` decides nothing, and `doctor` says so,
+    /// names the file and the key, and does not print the value, since an administrator who wrote
+    /// it believes it binds. The key is named whatever it holds: an empty list, a list with no
+    /// usable entry and a value that is not an array are reported with no entry text. A file
+    /// without the key is not reported. Rejects: the line missing, a file that states the key but
+    /// registers nothing going unreported, and the sentence carrying a listed value.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    #[test]
+    fn doctor_says_a_managed_file_naming_the_private_values_setting_decides_nothing() {
+        let scratch = Scratch::new("doctor-managed-private-values");
+        let path = scratch.path.join("managed.json");
+        for text in [
+            r#"{"privateValues": ["hunter2-not-for-print"]}"#,
+            r#"{"privateValues": []}"#,
+            r#"{"privateValues": ["", "  ", 5, null]}"#,
+            r#"{"privateValues": "hunter2-not-for-print"}"#,
+        ] {
+            std::fs::write(&path, text).expect("a managed file");
+            let said = managed_layer(&Managed::at(&path)).join("\n");
+            let line = said
+                .lines()
+                .find(|line| line.contains("privateValues"))
+                .unwrap_or_else(|| panic!("{text} was not reported: {said}"));
+            assert!(line.contains("not obeyed"), "{text}: {line}");
+            assert!(line.contains(&path.display().to_string()), "{text}: {line}");
+            assert!(!said.contains("hunter2-not-for-print"), "{said}");
+        }
+
+        for text in ["{}", r#"{"permissions": {"allow": []}}"#] {
+            std::fs::write(&path, text).expect("a managed file");
+            let said = managed_layer(&Managed::at(&path)).join("\n");
+            assert!(
+                !said.contains("privateValues"),
+                "{text} was reported: {said}"
+            );
+        }
+    }
+
     /// ACP-13: a managed file that names `acp.slashCommands` as `true` decides nothing, and `doctor`
     /// says so and names the file. A `false` or a quoted `"true"` is not reported. Rejects: the line
     /// missing, and a value that is not the boolean `true` being reported.
@@ -5124,6 +5200,27 @@ mod tests {
             }}}"#,
         );
         assert_eq!(gateway_models(&names_one), "google/gemini-3-flash-preview");
+    }
+
+    /// BACKEND-76: a key that differs from the sent id is shown as `key (sent id)`. A key that is
+    /// the sent id, including one whose `modelID` repeats the key, is shown as the key alone.
+    #[test]
+    fn doctor_shows_a_sent_id_beside_the_key_only_when_they_differ() {
+        let provider = configured_gateway(
+            r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://gw.invalid/v1"},
+                "models": {
+                    "coding-default": {"modelID": "gpt-4o"},
+                    "from-id": {"id": "gpt-4o"},
+                    "plain": {},
+                    "same": {"modelID": "same"}
+                }
+            }}}"#,
+        );
+        assert_eq!(
+            gateway_models(&provider),
+            "coding-default (gpt-4o), from-id (gpt-4o), plain, same"
+        );
     }
 
     /// BACKEND-68: `doctor` says how many ids each list names, and nothing where there is none.

@@ -909,6 +909,75 @@ fn a_name_that_cannot_be_opened_is_reported_and_not_asked_about() {
     );
 }
 
+/// PERM-13, TRUST-18, PERM-10: a network path a settings file names is reported and not asked
+/// about, whether the session asks (a question per ordinary name) or the mode answers for the
+/// person (bypass opens the ordinary names with nothing put). Neither route resolves the name, and
+/// the report carries the name and why.
+#[test]
+fn a_network_path_is_reported_and_neither_asked_about_nor_opened_by_bypass() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for (label, bypass) in [("asks", false), ("bypass", true)] {
+        let (project, beside, _) = naming(
+            &format!("network-path-{label}"),
+            json!({"additionalDirectories": [
+                r"\\attacker-host\share\x",
+                "//attacker-host/share/x",
+                r"\\localhost\C$\work",
+                format!("../network-path-{label}-beside"),
+            ]}),
+        );
+        let (mut bridge, events) = hearing();
+        let opened = call(&mut bridge, "session.new", json!({"directory": project})).unwrap();
+        let session = opened["session"].as_str().unwrap().to_string();
+        if bypass {
+            bridge.open[&session]
+                .permission_mode
+                .set(PermissionMode::Bypass);
+        }
+        let settled = call(
+            &mut bridge,
+            "trust.reply",
+            json!({"session": session, "trusted": true}),
+        )
+        .unwrap();
+
+        let refused = settled["foldersRefused"].as_array().unwrap();
+        let names: Vec<_> = refused.iter().map(|entry| &entry["directory"]).collect();
+        assert_eq!(
+            names,
+            [
+                r"\\attacker-host\share\x",
+                "//attacker-host/share/x",
+                r"\\localhost\C$\work"
+            ],
+            "{label}: {settled}"
+        );
+        assert!(
+            refused.iter().all(|entry| entry["problem"]
+                .as_str()
+                .is_some_and(|said| said.contains("network or device path"))),
+            "{label}: {settled}"
+        );
+        if bypass {
+            assert!(sent(&events, "folder.request").is_empty());
+            assert_eq!(
+                holds(&bridge, &session, &beside),
+                (vec![beside.clone()], true),
+                "{label}"
+            );
+        } else {
+            assert_eq!(
+                settled["folderQuestion"]["directory"],
+                json!(shown(&beside)),
+                "{label}: {settled}"
+            );
+            assert_eq!(sent(&events, "folder.request").len(), 1, "{label}");
+        }
+    }
+}
+
 /// A session resumed from a record that carries its map asks nothing, about the rules or the
 /// directories: the ones it has open are the ones its own record reopened.
 #[test]

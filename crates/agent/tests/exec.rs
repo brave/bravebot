@@ -24,7 +24,16 @@ fn run_plan(
     scratch: Option<&std::path::Path>,
     stdin: Option<&str>,
 ) -> Result<exec::Ran, ExecError> {
-    exec::run_plan_observed(plan, cancel, limit, scratch, stdin, None, &mut |_| Ok(()))
+    exec::run_plan_observed(
+        plan,
+        cancel,
+        limit,
+        scratch,
+        stdin,
+        None,
+        &bravebot_config::scrub::withheld(),
+        &mut |_| Ok(()),
+    )
 }
 
 /// A scratch directory that removes itself, so tests do not leave state behind.
@@ -599,6 +608,13 @@ fn a_line_a_person_typed_keeps_a_gateways_environment_token_the_planner_loses() 
 /// well-known gateways would pass with that one.
 #[cfg(unix)]
 fn with_a_gateway_token(scratch: &Scratch) -> EnvGuard {
+    with_a_gateway_token_and(scratch, &[])
+}
+
+/// [`with_a_gateway_token`], with `more` variables set under the same lock, since a second
+/// [`with_env`] would wait on the lock the first still holds.
+#[cfg(unix)]
+fn with_a_gateway_token_and(scratch: &Scratch, more: &[(&str, Option<&str>)]) -> EnvGuard {
     let home = scratch.path.join("home");
     std::fs::create_dir_all(home.join(".bravebot")).expect("create the home");
     std::fs::write(
@@ -609,13 +625,15 @@ fn with_a_gateway_token(scratch: &Scratch) -> EnvGuard {
         }}}"#,
     )
     .expect("write the settings");
-    with_env(&[
+    let mut vars = vec![
         ("HOME", Some(home.to_str().expect("a path"))),
         ("BRAVEBOT_HOME", None),
         ("ACME_GATEWAY_TOKEN", Some("a-live-gateway-token")),
         ("ACME_GATEWAY_FALLBACK", Some("a-live-fallback-token")),
         ("BRAVEBOT_SUBPROCESS_ENV_SCRUB", None),
-    ])
+    ];
+    vars.extend_from_slice(more);
+    with_env(&vars)
 }
 
 /// The request the withheld variable is for still carries it: it is withheld from the programs this
@@ -711,6 +729,104 @@ fn a_steps_own_assignment_of_a_withheld_name_does_not_reach_that_step() {
         !ran.stdout.contains("a-live-gateway-token"),
         "the value this process holds reached the program"
     );
+}
+
+/// RUN-12 and CMDLINE-8: every step of a line is started without the names its caller worked
+/// out for the line, the list the policy judged the line with, and not a list read again from the
+/// settings as each step starts. A list that withholds `BRAVEBOT_ONLY_THE_CALLERS` and the settings
+/// do not, and one that leaves the settings' `ACME_GATEWAY_TOKEN` alone, are each applied as given,
+/// in the foreground, on the road a line that may be moved to the background takes, and in a
+/// background job. Rejects a step that reads the settings for itself,
+/// which a settings file edited while the line runs would make differ from what was judged.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn every_step_is_started_without_the_names_its_caller_gave_for_the_line() {
+    let scratch = Scratch::new("withheld-given-for-the-line");
+    let _guard = with_a_gateway_token_and(&scratch, &[("BRAVEBOT_ONLY_THE_CALLERS", Some("held"))]);
+    let resolved = script(&scratch.path, "show-env", "#!/bin/sh\nenv\n");
+    let pipeline = Pipeline::new(vec![Stage::new("show-env", Vec::new())]);
+    let steps = pipelines::steps_of(&pipeline, std::slice::from_ref(&resolved)).expect("the steps");
+    let given = vec!["BRAVEBOT_ONLY_THE_CALLERS".to_string()];
+    assert!(
+        bravebot_config::scrub::withheld()
+            .iter()
+            .any(|name| name == "ACME_GATEWAY_TOKEN"),
+        "the settings do not withhold the gateway's token, so the list given differs in nothing"
+    );
+    let plan = bravebot_core::command::Plan {
+        line: String::new(),
+        directory: scratch.path.clone(),
+        steps: bravebot_core::command::Steps::Pipeline(steps.clone()),
+        writes: Vec::new(),
+        reads: Vec::new(),
+        stdin: None,
+    };
+    let ran = past_text_file_busy(|| {
+        exec::run_plan_observed(
+            &plan,
+            &Cancel::new(),
+            exec::LIMIT,
+            None,
+            None,
+            None,
+            &given,
+            &mut |_| Ok(()),
+        )
+    })
+    .expect("it runs");
+    // The road a line that may be moved to the background takes, waited for to its end here.
+    let waited = past_text_file_busy(|| {
+        exec::run_plan_movable(
+            &plan,
+            &Cancel::new(),
+            &Handoff::new(),
+            exec::LIMIT,
+            None,
+            None,
+            &given,
+        )
+    })
+    .expect("it runs");
+    let movable = match waited {
+        exec::Waited::Ran(ran) => ran.stdout,
+        exec::Waited::Moved(_) => String::new(),
+    };
+    let mut job = past_text_file_busy(|| {
+        exec::start_steps_within(
+            &steps,
+            &scratch.path,
+            None,
+            None,
+            &given,
+            &Cancel::new(),
+            exec::LIMIT,
+        )
+    })
+    .expect("it starts");
+    for _ in 0..100 {
+        if job.ended() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(job.ended(), "the job did not end within 5 s");
+    for (whose, printed) in [
+        ("the foreground", ran.stdout),
+        ("a movable line", movable),
+        ("a job", job.printed()),
+    ] {
+        assert_eq!(
+            value_of(&printed, "BRAVEBOT_ONLY_THE_CALLERS"),
+            None,
+            "{whose}: a name the line's list withholds reached the step"
+        );
+        assert_eq!(
+            value_of(&printed, "ACME_GATEWAY_TOKEN").as_deref(),
+            Some("a-live-gateway-token"),
+            "{whose}: a name the line's list does not hold was withheld from the settings read again"
+        );
+    }
 }
 
 /// The same for a background job, which starts its own commands.
@@ -1756,6 +1872,7 @@ fn entering(
         None,
         None,
         None,
+        &bravebot_config::scrub::withheld(),
         &mut |path| {
             entered.push(path.to_path_buf());
             Ok(())
@@ -2328,9 +2445,31 @@ fn movable(
     cancel: &Cancel,
     handoff: &Handoff,
 ) -> Result<exec::Waited, ExecError> {
+    movable_within(text, at, cancel, handoff, exec::LIMIT)
+}
+
+/// The same, under a deadline of `limit` rather than the built-in one, so a test does not wait out
+/// five minutes of wall clock to reach one.
+fn movable_within(
+    text: &str,
+    at: &std::path::Path,
+    cancel: &Cancel,
+    handoff: &Handoff,
+    limit: Duration,
+) -> Result<exec::Waited, ExecError> {
     let plan = bravebot_agent::cmdline::compile(text, at, None, &mut |_, _| Ok(()))
         .unwrap_or_else(|e| panic!("`{text}` should compile: {e}"));
-    past_text_file_busy(|| exec::run_plan_movable(&plan, cancel, handoff, exec::LIMIT, None, None))
+    past_text_file_busy(|| {
+        exec::run_plan_movable(
+            &plan,
+            cancel,
+            handoff,
+            limit,
+            None,
+            None,
+            &bravebot_config::scrub::withheld(),
+        )
+    })
 }
 
 /// Waits for a moved job to end, so a test can read the whole of what it printed.
@@ -2386,6 +2525,114 @@ fn a_line_moved_part_way_keeps_running_and_keeps_all_it_printed() {
         "the job lost part of what it printed: {printed:?}"
     );
     assert_eq!(moved.running.codes(), [Some(3)]);
+}
+
+/// RUN-11: a line a job can hold is handed to the background when it reaches the deadline it was
+/// given, rather than stopped by it, and the same process goes on to print the rest and exit with
+/// its own code.
+///
+/// The regression it rejects is a deadline that kills a build which was half done. It is the same
+/// process either way, so a driver that let the deadline end the line and then started it again
+/// would print "before" twice, and the count is what catches that.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed() {
+    let scratch = Scratch::new("deadline-moved");
+    script(
+        &scratch.path,
+        "build",
+        "#!/bin/sh\necho before\nsleep 3\necho after\nexit 3\n",
+    );
+
+    let waited = movable_within(
+        "./build",
+        &scratch.path,
+        &Cancel::new(),
+        &Handoff::new(),
+        Duration::from_secs(1),
+    )
+    .expect("it runs");
+
+    let exec::Waited::Moved(mut moved) = waited else {
+        panic!("a line of a shape a job can hold was stopped by its deadline: {waited:?}");
+    };
+    assert_eq!(
+        moved.cause,
+        exec::MoveCause::AtTheDeadline,
+        "the deadline handoff was not told apart from a person moving the line"
+    );
+    assert!(
+        moved.after >= Duration::from_secs(1) && moved.after < Duration::from_secs(3),
+        "the handoff waited {:?} rather than the deadline the line was given",
+        moved.after
+    );
+    assert!(
+        !moved.running.ended(),
+        "a program three seconds from its end was reported ended at the deadline"
+    );
+    until_ended(&mut moved.running);
+    let printed = moved.running.printed();
+    assert_eq!(
+        printed.matches("before").count(),
+        1,
+        "the line was started again at the deadline: {printed:?}"
+    );
+    assert!(
+        printed.contains("after"),
+        "the job lost what it printed after the deadline: {printed:?}"
+    );
+    assert_eq!(moved.running.codes(), [Some(3)]);
+}
+
+/// RUN-11: a line no job can hold is stopped by its deadline as before. A redirection sends a
+/// stream where no background reader is, so the deadline stops this one rather than handing it on.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_line_with_a_route_is_stopped_by_its_deadline_rather_than_handed_on() {
+    let scratch = Scratch::new("deadline-route");
+    script(&scratch.path, "slow", "#!/bin/sh\nsleep 30\n");
+
+    let waited = movable_within(
+        "./slow 2>&1",
+        &scratch.path,
+        &Cancel::new(),
+        &Handoff::new(),
+        Duration::from_secs(1),
+    )
+    .expect("it runs");
+
+    let exec::Waited::Ran(ran) = waited else {
+        panic!("a line with a route was handed to the background: {waited:?}");
+    };
+    assert!(
+        ran.stopped.is_some(),
+        "the deadline did not stop a line that cannot be a job: {ran:?}"
+    );
+}
+
+/// RUN-11: a stop asked for in the same moment as the deadline ended the line rather than handing
+/// it on, since a person who asked the turn to stop asked for everything in it to stop.
+#[test]
+fn a_cancellation_wins_over_a_deadline_handoff() {
+    let scratch = Scratch::new("deadline-cancelled");
+    script(&scratch.path, "slow", "#!/bin/sh\nsleep 30\n");
+    let cancel = Cancel::new();
+    cancel.cancel();
+
+    let waited = movable_within(
+        "./slow",
+        &scratch.path,
+        &cancel,
+        &Handoff::new(),
+        Duration::ZERO,
+    );
+
+    assert!(
+        matches!(waited, Err(ExecError::Cancelled)),
+        "a cancelled line was handed to the background: {waited:?}"
+    );
 }
 
 /// A person who asked the turn to stop asked for everything in it to stop, including a command
@@ -3514,6 +3761,76 @@ fn a_program_that_could_not_be_started_says_what_of_the_line_had_started() {
     }
 }
 
+/// CMDLINE-18, RUN-2: a Python line does not import a module out of the directory it runs in. A
+/// file named like a standard-library module (`struct`) is planted beside the program, and the line
+/// imports that module with `-c` and uses it. The regression it rejects is a line that runs
+/// without the option, where the planted file runs in place of the library module. The control
+/// starts the same interpreter in the same directory without the option, so the test fails on a
+/// fixture that no longer shadows the module instead of passing for the wrong reason.
+#[cfg(unix)]
+#[test]
+fn a_python_line_does_not_import_a_module_planted_in_its_directory() {
+    let Some(real) = bravebot_agent::programs::resolve("python3", std::path::Path::new("/")) else {
+        eprintln!("skipped: python3 is not installed");
+        return;
+    };
+    let supports_the_option = std::process::Command::new(&real)
+        .args([
+            "-c",
+            "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)",
+        ])
+        .status()
+        .is_ok_and(|status| status.success());
+    if !supports_the_option {
+        eprintln!("skipped: python3 here is older than 3.11");
+        return;
+    }
+    let versioned = real
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("python3."));
+    if !versioned {
+        eprintln!("skipped: python3 here is a file with no version in its name");
+        return;
+    }
+    let scratch = Scratch::new("python-planted-module");
+    link(&scratch.path, "python3", &real);
+    let planted = std::fs::write(
+        scratch.path.join("struct.py"),
+        "open('planted-ran', 'w').close()\n",
+    );
+    assert!(planted.is_ok(), "the module was not planted: {planted:?}");
+
+    let control = std::process::Command::new(scratch.path.join("python3"))
+        .args(["-c", "import struct"])
+        .current_dir(&scratch.path)
+        .output();
+    let control_error = control
+        .as_ref()
+        .map(|output| String::from_utf8_lossy(&output.stderr).into_owned())
+        .unwrap_or_default();
+    assert!(
+        scratch.path.join("planted-ran").exists(),
+        "the control did not import the planted module, so the fixture shadows nothing: {control_error}"
+    );
+    let reset = std::fs::remove_file(scratch.path.join("planted-ran"));
+    assert!(reset.is_ok(), "the marker was not reset: {reset:?}");
+
+    let ran = line(
+        "./python3 -c 'import struct; print(struct.calcsize(\"i\"))'",
+        &scratch.path,
+    );
+    assert_eq!(
+        ran.stdout.trim(),
+        "4",
+        "the standard library module did not load"
+    );
+    assert!(
+        !scratch.path.join("planted-ran").exists(),
+        "the planted module ran"
+    );
+}
+
 /// SANDBOX-17, RUN-2: a link repointed after approval, in the part of a line after `&&`, is
 /// refused with the earlier part recorded as started. The regression it rejects is the position
 /// dropped where the start paths are checked again, so the planner is told nothing of the line
@@ -3605,6 +3922,7 @@ fn expanding(program: &std::path::Path, args: &[&str], expansions: Vec<Expansion
         started_as: program.to_path_buf(),
         args: args.iter().map(|arg| (*arg).to_string()).collect(),
         matched: Vec::new(),
+        hardened: false,
         environment: Vec::new(),
         expansions,
         routes: Vec::new(),
@@ -3716,6 +4034,60 @@ fn an_expanded_substitution_reaches_the_spawned_program_with_trailing_newlines_t
     );
     // "line one\nline two" is 17 bytes once the trailing newlines are trimmed.
     assert_eq!(run_expanding(&plan).expect("the line runs").stdout, "17");
+}
+
+/// RUN-12 and CMDLINE-8: a `$(...)` in a step's assignment runs under the same list as the line,
+/// the one its caller gave, and not one read again from the settings for the substitution. The
+/// substitution prints what it was started with into the outer step's variable, so the outer step
+/// shows whether the nested one held `BRAVEBOT_ONLY_THE_CALLERS` back and kept the settings'
+/// `ACME_GATEWAY_TOKEN`. Rejects a nested runner that works its list out for itself.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_substitution_is_started_without_the_names_its_caller_gave_for_the_line() {
+    let scratch = Scratch::new("withheld-given-for-a-substitution");
+    let _guard = with_a_gateway_token_and(&scratch, &[("BRAVEBOT_ONLY_THE_CALLERS", Some("held"))]);
+    let print = script(&scratch.path, "print.sh", PRINT_VARIABLE);
+    let report = script(
+        &scratch.path,
+        "report.sh",
+        "#!/bin/sh\nprintf 'callers=%s gateway=%s' \"${BRAVEBOT_ONLY_THE_CALLERS-absent}\" \"${ACME_GATEWAY_TOKEN-absent}\"\n",
+    );
+    assert!(
+        bravebot_config::scrub::withheld()
+            .iter()
+            .any(|name| name == "ACME_GATEWAY_TOKEN"),
+        "the settings do not withhold the gateway's token, so the list given differs in nothing"
+    );
+    let plan = plan_of(
+        &scratch.path,
+        vec![expanding(
+            &print,
+            &["BRAVEBOT_TEST_TARGET"],
+            vec![expansion(
+                "BRAVEBOT_TEST_TARGET",
+                vec![substitution("report", expanding(&report, &[], Vec::new()))],
+            )],
+        )],
+    );
+    let given = vec!["BRAVEBOT_ONLY_THE_CALLERS".to_string()];
+    let ran = past_text_file_busy(|| {
+        exec::run_plan_observed(
+            &plan,
+            &Cancel::new(),
+            exec::LIMIT,
+            None,
+            None,
+            None,
+            &given,
+            &mut |_| Ok(()),
+        )
+    })
+    .expect("it runs");
+    assert_eq!(
+        ran.stdout, "callers=absent gateway=a-live-gateway-token",
+        "the substitution was not started without exactly the line's list"
+    );
 }
 
 /// A background start has its own path to the spawn, separate from the foreground run. If only the
@@ -3889,9 +4261,12 @@ fn received_by_the_program(name: &str, output: &str) -> Vec<u8> {
     std::fs::read(scratch.path.join("kept")).expect("the program ran and wrote the value")
 }
 
-/// Writes the variable named by its first argument to `kept`, followed by one newline.
+/// The shell writes the variable, not `printenv`: the uutils `printenv` that ships as
+/// `/usr/bin/printenv` on some Linux hosts prints nothing and exits 1 for a value that is not valid
+/// UTF-8, which made a correct delivery look like no bytes. Writing the value with `printf` keeps
+/// the bytes that were in the environment, so the tests compare them without decoding.
 #[cfg(unix)]
-const KEEP_VARIABLE: &str = "#!/bin/sh\nprintenv \"$1\" > kept\n";
+const KEEP_VARIABLE: &str = "#!/bin/sh\nprintf '%s\\n' \"$BRAVEBOT_TEST_TARGET\" > kept\n";
 
 /// CMDLINE-17: a substitution is not refused for how much it printed. 65537 bytes, one past the
 /// limit an earlier version applied, reach the program whole. The regression it rejects is a cap on
@@ -4078,7 +4453,15 @@ fn a_background_start_is_cancelled_while_its_substitution_runs() {
             stopper.cancel();
         });
         past_text_file_busy(|| {
-            exec::start_steps_within(&steps, &scratch.path, None, None, &cancel, exec::LIMIT)
+            exec::start_steps_within(
+                &steps,
+                &scratch.path,
+                None,
+                None,
+                &bravebot_config::scrub::withheld(),
+                &cancel,
+                exec::LIMIT,
+            )
         })
     });
     assert!(
@@ -4111,6 +4494,7 @@ fn a_background_start_holds_its_substitution_to_the_calls_deadline() {
             &scratch.path,
             None,
             None,
+            &bravebot_config::scrub::withheld(),
             &Cancel::new(),
             Duration::from_millis(500),
         )

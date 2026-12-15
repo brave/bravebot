@@ -394,7 +394,7 @@ async function request(method: string, params: Record<string, unknown> = {}): Pr
     case 'session.list': return ok({ sessions: rows })
     case 'background.list': return ok({ groups: playground.background })
     case 'models.list': return ok(MODELS)
-    case 'effort.get': return ok({ recorded: effort, inForce: effort, outranked: false, ...(typeof params.session === 'string' ? { sessionBegan } : {}) })
+    case 'effort.get': return ok({ recorded: effort, inForce: effort, outranked: false, overriddenByProject: false, ...(typeof params.session === 'string' ? { sessionBegan } : {}) })
     case 'effort.set': effort = (params.level as EffortLevel | null | undefined) ?? null; return ok({ recorded: effort })
     case 'mentions.named': return ok({ files: [] })
     case 'mentions.offer': {

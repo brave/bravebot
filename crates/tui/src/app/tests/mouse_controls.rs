@@ -558,17 +558,18 @@ fn a_click_on_the_panels_model_or_effort_row_opens_that_picker() {
 }
 
 /// MOUSE-11, MOUSE-29. A click on the panel's effort row asks for the picker that records
-/// the pick for every session, at rest and while a turn runs, also when the level in force is
-/// one chosen for this session only: the click stands for the bare `/effort`, which has no
-/// scope to carry over. The faults it rejects are a click that opens the picker in the scope of
-/// the level in force, so a person who clicks to change a recorded level finds the pick will
-/// record nothing, and a click that opens the picker in the scope that records nothing.
+/// the pick for every session, at rest and while a turn runs: the click stands for the bare
+/// `/effort`, which has no scope to carry over. Where a level chosen for this session only is in
+/// force, the bare `/effort` is refused as the typed word is, naming the command that clears it, and
+/// opens no picker. The faults it rejects are a click that opens the picker in the scope of the
+/// level in force, so a person who clicks to change a recorded level finds the pick will record
+/// nothing, and a click that opens the picker in the scope that records nothing.
 #[test]
-fn a_click_on_the_panels_effort_row_opens_the_every_session_picker_whatever_is_in_force() {
+fn a_click_on_the_panels_effort_row_opens_the_every_session_picker_unless_a_session_level_is_set() {
     use crate::model_prompt::Scope;
     use bravebot_aichat::protocol::Effort;
     let (mut session, _) = panel_with_a_model();
-    session.choose_effort_for_this_session(Some(Effort::Max));
+    session.choose_effort(Some(Effort::High));
     let buffer = drawn(&mut session);
     let (row, column) = find_on(&buffer, "effort");
     let action = click(&mut session, row, column);
@@ -581,13 +582,9 @@ fn a_click_on_the_panels_effort_row_opens_the_every_session_picker_whatever_is_i
         the_scope_of_the_open_effort_picker(&session),
         Scope::EverySession
     );
-    assert!(
-        session.effort_is_for_this_session(),
-        "opening the picker changed the level in force"
-    );
 
     let (mut working, _) = panel_of_command_rows(true);
-    working.choose_effort_for_this_session(Some(Effort::Max));
+    working.choose_effort(Some(Effort::Max));
     let buffer = drawn(&mut working);
     let (row, column) = find_cell(&buffer, &t!(panel_effort, level = "max"));
     beside_a_turn(|beside| clicked_during_a_turn(&mut working, row, column + 1, beside));
@@ -596,6 +593,22 @@ fn a_click_on_the_panels_effort_row_opens_the_every_session_picker_whatever_is_i
         Scope::EverySession
     );
     assert!(working.queued.is_empty(), "the click waited");
+
+    // Under a level chosen for this session only the click is refused as the bare word is, and
+    // leaves that level in force.
+    let (mut held, _) = panel_with_a_model();
+    held.choose_effort_for_this_session(Some(Effort::Max));
+    let buffer = drawn(&mut held);
+    let (row, column) = find_on(&buffer, "effort");
+    assert_eq!(click(&mut held, row, column), Action::Redraw);
+    assert!(
+        held.picking().is_none(),
+        "the refused click opened a picker"
+    );
+    assert!(
+        held.effort_is_for_this_session(),
+        "the refused click changed the level in force"
+    );
 }
 
 /// MOUSE-11. A click on the panel's sandbox row opens the same list a bare `/sandbox` opens,
@@ -1084,6 +1097,107 @@ fn a_click_on_a_panel_row_leaves_a_line_being_typed_in_the_box() {
             );
         }
     }
+}
+
+/// A session whose turn ended with a job still running, drawn so the row that says it is still active
+/// is in the record, and the cell of that row.
+fn with_the_still_active_row_drawn() -> (Session, (u16, u16)) {
+    let mut session = super::hints::with_a_job_running_after_the_turn();
+    let buffer = drawn(&mut session);
+    let cell = find_cell(&buffer, "still active");
+    (session, cell)
+}
+
+/// MOUSE-29: a click on the row that says the session is still active stands for `/status`. A turn
+/// that began after the frame was drawn leaves the row in the record, and the click is carried out
+/// as the line typed is: at once and said under the turn, with nothing queued and the box as it was.
+/// The regression it rejects is a click the loop drops once a turn runs, and one that queues a
+/// command which runs mid-turn.
+#[test]
+fn a_click_on_the_still_active_row_does_what_status_typed_does_while_a_turn_runs() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    the_profiles_state_directory();
+    let begin_a_turn = |session: &mut Session| {
+        // A session keeps its jobs between turns (RUN-15), so the job is still going in the next one.
+        session.keep_jobs_between_turns();
+        session.type_char('b');
+        let sent = session.submit();
+        assert!(sent.is_some(), "the prompt is not sent");
+        assert!(session.a_turn_is_running());
+    };
+    let (mut clicked, (row, column)) = with_the_still_active_row_drawn();
+    begin_a_turn(&mut clicked);
+    let mut typed = super::hints::with_a_job_running_after_the_turn();
+    begin_a_turn(&mut typed);
+    assert!(
+        clicked.target_at(row, column).is_some(),
+        "the row stopped being a target while a turn runs"
+    );
+
+    beside_a_turn(|beside| clicked_during_a_turn(&mut clicked, row, column + 1, beside));
+    beside_a_turn(|beside| {
+        typed_during_a_turn(&mut typed, STATUS_COMMAND, key(KeyCode::Enter), beside);
+    });
+
+    let said = said_under_the_turn(&clicked).join("\n");
+    assert!(said.contains(t!(status_session_id)), "no report: {said}");
+    assert!(
+        said.contains(t!(status_held_by_the_turn)),
+        "the rules were not said to be the turn's: {said}"
+    );
+    assert_eq!(
+        said_under_the_turn(&clicked).len(),
+        said_under_the_turn(&typed).len(),
+        "what was said under the turn"
+    );
+    assert_eq!(
+        said_in_the_transcript(&clicked).len(),
+        said_in_the_transcript(&typed).len(),
+        "the transcript"
+    );
+    assert!(clicked.queued.is_empty(), "/status waited");
+    assert_eq!(waiting_prompts(&clicked), waiting_prompts(&typed));
+    assert_eq!(clicked.input(), typed.input(), "the box");
+}
+
+/// MOUSE-29 and MOUSE-50: while a command the person typed runs, the row that says the session is
+/// still active is no target, though the frame before the command began recorded it, since nothing
+/// can carry `/status` out and no line typed is read. The click does not queue the command, say
+/// anything, or run it when the command ends. The regression it rejects is a row that stays a target
+/// because it was recorded, which queues `/status` behind a command.
+#[test]
+fn a_click_on_the_still_active_row_while_a_command_runs_is_no_click_on_it() {
+    let (mut session, (row, column)) = with_the_still_active_row_drawn();
+    assert!(
+        session.target_at(row, column).is_some(),
+        "the row is no target at rest"
+    );
+    session.begin_command();
+    assert!(
+        session.target_at(row, column).is_none(),
+        "the row is a target while a command runs"
+    );
+    let said = said_in_the_transcript(&session);
+
+    let left = clicked_while_a_command_runs(&mut session, row, column + 1);
+
+    assert!(
+        !left.contains(&Action::Status),
+        "the click asked for the list: {left:?}"
+    );
+    assert!(
+        waiting_prompts(&session).is_empty(),
+        "/status was queued behind the command"
+    );
+    assert_eq!(said_in_the_transcript(&session), said, "something was said");
+
+    session.finish_command();
+    assert!(
+        queued_next(&mut session).is_none(),
+        "a line waited for the command to end"
+    );
 }
 
 /// MOUSE-29: a click on a panel row over a picker that is open is on the picker, which is drawn
@@ -1966,6 +2080,8 @@ fn tab_in_an_open_model_picker_switches_the_scope_at_rest_and_under_a_turn() {
     let mut session = Session::new("none");
     a_model_picker_open_in(&mut session, &config, Scope::EverySession);
     handle_key(&mut session, key(KeyCode::Tab));
+    assert_eq!(the_scope_of_the_open_picker(&session), Scope::ThisProject);
+    handle_key(&mut session, key(KeyCode::Tab));
     assert_eq!(the_scope_of_the_open_picker(&session), Scope::ThisSession);
     handle_key(&mut session, key(KeyCode::Tab));
     assert_eq!(the_scope_of_the_open_picker(&session), Scope::EverySession);
@@ -1975,6 +2091,8 @@ fn tab_in_an_open_model_picker_switches_the_scope_at_rest_and_under_a_turn() {
 
     let mut working = a_turn_running_on("first");
     a_model_picker_open_in(&mut working, &config, Scope::EverySession);
+    handle_key_while_working(&mut working, key(KeyCode::Tab));
+    assert_eq!(the_scope_of_the_open_picker(&working), Scope::ThisProject);
     handle_key_while_working(&mut working, key(KeyCode::Tab));
     assert_eq!(the_scope_of_the_open_picker(&working), Scope::ThisSession);
     assert!(working.input().is_empty(), "Tab edited the line");

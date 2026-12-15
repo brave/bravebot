@@ -5,9 +5,13 @@ import { arrange } from '../../shared/model-preferences'
 import { EFFORT_LEVELS, type EffortLevel, type EffortReport, type ModelCatalogue, type ModelOption } from '../../shared/protocol'
 import { setExperience, useExperience } from '../experience'
 import { rememberCatalogue } from '../context-window'
+import { afterPick, effortNote } from '../effort-report'
 import { useDelayedFlag, useFocusReturn } from '../hooks'
+import { knownModelName } from '../models'
+import { useAccountModelState, withUnserved } from '../account-model-offer'
 import { Alert, Button, ButtonMenu, Hr, Icon, Input, type IconName } from '../nala'
 import { IconButton } from './IconButton'
+import { ModelOptionBody } from './ModelOptionBody'
 import { ModelWarnings } from './ModelWarnings'
 import { Skeleton } from './Skeleton'
 
@@ -79,6 +83,8 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   const [open, setOpen] = useState(false)
   const preferences = useExperience()
   const [catalogue, setCatalogue] = useState<ModelCatalogue | null>(null)
+  // Why no account offered a model, kept here after the toast that said it once has gone.
+  const { unserved } = useAccountModelState()
   const [loading, setLoading] = useState(false)
   const showLoading = useDelayedFlag(loading)
   const [problem, setProblem] = useState<string | null>(null)
@@ -212,18 +218,21 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
 
   const heading = scope === 'bot' ? 'Bot model' : 'Conversation model'
   const selected = catalogue?.models.find((row) => row.id === model)
-  const label = selected?.name ?? model ?? 'Configured default'
+  const label = selected?.name ?? knownModelName(model) ?? model ?? 'Configured default'
   const compactLabel = label.split('/').pop() || label
   const inUse = catalogue?.models.find((row) => row.id === (model ?? catalogue.defaultModel))
   const takesNoLevel = inUse?.readsEffort === false
   const effortLocked = !effort || effort.outranked || takesNoLevel
-  /** The level the column checks: the folder's where its settings outrank the record. */
+  /** The level the rows check: the editable record, or the folder's where its settings outrank it. */
   const chosenLevel = effort ? (effort.outranked ? effort.inForce : effort.recorded) : null
+  /** The level a new conversation is sent, as the bridge reports it, which the account's notice compares with the one its conversation began with. */
+  const levelForNew = effort ? effort.inForce : null
+  const note = effortNote(effort, takesNoLevel)
   // A model of the ChatGPT account is sent the level its conversation began with (CHATGPT-10), so
   // where another is chosen the picker says which one the account gets. A model that takes no
   // level says only that.
   const keptForAccount = inUse?.providerKey === 'chatgpt' && !takesNoLevel
-    && effort?.sessionBegan !== undefined && chosenLevel !== effort.sessionBegan
+    && effort?.sessionBegan !== undefined && levelForNew !== effort.sessionBegan
   const effortLabel = (level: EffortLevel | null | undefined) => EFFORT_ROWS.find((row) => row.level === (level ?? null))?.label ?? 'Default'
   const listTitle = searching ? 'Results' : shownRail === ALL ? 'All models' : providerName(shownRail)
 
@@ -249,8 +258,7 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   const chooseEffort = (level: EffortLevel | null) => {
     if (effortLocked) return
     const was = effort
-    // The spread keeps `sessionBegan`: choosing a level does not change what the session began with.
-    setEffort((report) => report && { ...report, recorded: level, inForce: level })
+    setEffort((report) => report && afterPick(report, level))
     void window.bravebot.request<{ recorded: EffortLevel | null }>('effort.set', { level }).then((answer) => {
       if (answer.error) { setEffort(was); setEffortProblem(answer.error.message) } else setEffortProblem(null)
     }).catch(() => { setEffort(was); setEffortProblem('Could not save the reasoning level. Try again.') })
@@ -372,7 +380,8 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
         <Hr />
         <div className="model-notices">
           {problem && <Alert type="error" size="small" className="model-status" role="alert">{problem}</Alert>}
-          {catalogue && <ModelWarnings warnings={catalogue.warnings} commands={catalogue.warningCommands} session={session} onSignedIn={() => setRevision((n) => n + 1)} />}
+          {/* Why no account offered a model is said, with its way to sign in, even where the listing failed. */}
+          {(catalogue || unserved) && <ModelWarnings {...withUnserved(catalogue?.warnings ?? [], catalogue?.warningCommands, unserved)} session={session} onSignedIn={() => setRevision((n) => n + 1)} />}
         </div>
         <div className="model-columns">
           <div className="model-rail" role="toolbar" aria-orientation="vertical" aria-label="Model services" data-test="model-rail">
@@ -397,17 +406,9 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => { setZone('models'); setActive(index) }}
                   onClick={() => choose(row, 'stay')}>
-                  {marked && <Icon className="model-provider-mark" name={providerLogo(row.providerKey) as IconName} aria-hidden="true" data-test="model-provider-mark" />}
-                  <span className="model-description">
-                    <span className="model-name" data-tooltip={row.name}>{row.name}</span>
-                    <span className="model-detail">{[
-                      row.id === catalogue?.defaultModel ? 'Default' : null,
-                      row.premium ? 'Premium' : null,
-                      row.contextWindow ? `${row.contextWindow.toLocaleString()} context tokens` : null,
-                      preferences.recentModels.includes(row.id) ? 'Recent' : null,
-                    ].filter(Boolean).join(' · ')}</span>
-                  </span>
-                  <span className="model-check" aria-hidden="true">{row.id === model ? <Icon name="check-normal" /> : null}</span>
+                  <ModelOptionBody row={row} marked={marked} selected={row.id === model}
+                    before={[row.id === catalogue?.defaultModel ? 'Default' : null, row.premium ? 'Premium' : null]}
+                    after={[preferences.recentModels.includes(row.id) ? 'Recent' : null]} />
                 </leo-option>
               ))}
             </leo-menu-section>
@@ -436,16 +437,16 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
                 </leo-option>
               })}
             </div>
-            {effort?.outranked
-              ? <p className="model-effort-note" data-test="model-effort-note">This folder’s settings set the level.</p>
-              : takesNoLevel && <p className="model-effort-note" data-test="model-effort-note">This model takes no reasoning level.</p>}
+            {note === 'settings' && <p className="model-effort-note" data-test="model-effort-note">This folder’s settings set the level.</p>}
+            {note === 'takes-none' && <p className="model-effort-note" data-test="model-effort-note">This model takes no reasoning level.</p>}
+            {note === 'project' && effort && <p className="model-effort-note" data-test="model-effort-project">This project has its own level, {effortLabel(effort.inForce)}, which applies here instead.</p>}
             {effortProblem && <p className="model-effort-note" role="alert">{effortProblem}</p>}
           </div>
         </div>
         {/* Across the menu's width below the columns, which shrink and scroll before it is cut off:
             the Reasoning column is too narrow and too short at the window's minimum to hold it. */}
         {keptForAccount && <p className="model-effort-note model-kept-note" role="status" data-test="model-effort-kept">
-          This ChatGPT conversation keeps the level it began with, {effortLabel(effort?.sessionBegan)}. {effortLabel(chosenLevel)} applies to new conversations and to other models.
+          This ChatGPT conversation keeps the level it began with, {effortLabel(effort?.sessionBegan)}. {effortLabel(levelForNew)} applies to new conversations and to other models.
         </p>}
         <Hr />
         <p className="model-footnote">{scope === 'bot' ? 'Saved with this bot. Applies to its next message.' : 'Applies to the next message in this conversation.'} The reasoning level applies to every conversation. Brave Bot uses text and tools; pricing is not supplied by this catalogue.</p>

@@ -293,12 +293,13 @@ fn a_tool_outside_the_tables_called_after_one_holding_the_reach_gets_none() {
 /// bypass, or is reached without the refusals, because nobody put it in the list.
 #[test]
 fn every_tool_that_names_a_path_is_given_the_reach_or_says_why_not() {
-    let offered = available(
+    let mut offered = available(
         Scheduling::ArrangingALook,
         Arming::Allowed { free: 1 },
         Deadlines::BUILT_IN,
         Running::Offered,
     );
+    offer_image_generate(&mut offered);
     let mut unlisted = Vec::new();
     for tool in &offered {
         let name = tool.function.name.as_str();

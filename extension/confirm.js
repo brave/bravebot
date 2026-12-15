@@ -76,6 +76,12 @@ function problemWith(description) {
   if (description.number !== undefined && !isCount(description.number)) {
     return "its number is not a whole number";
   }
+  if (description.chosen !== undefined && description.chosen !== true) {
+    return "its mark that a processor chose the number is not one the window knows";
+  }
+  if (description.chosen === true && description.number === undefined) {
+    return "it says a processor chose the number without a number";
+  }
   const place = description.position;
   if (
     place !== undefined &&
@@ -106,14 +112,16 @@ function isCount(value) {
 }
 
 // What the window says of an element that was named by its number in a list: the
-// number, and which of the elements with the same role and name it is, so that
-// two elements that look alike are told apart here and not only by the outline.
-// It is made of numbers and words of the window's own.
-function numberLine({ number, position }) {
+// number, whether a processor chose it and not the person (BROWSER-29, ROUTE-10),
+// and which of the elements with the same role and name it is, so that two
+// elements that look alike are told apart here and not only by the outline. It
+// is made of numbers and words of the window's own.
+function numberLine({ number, position, chosen }) {
+  const by = chosen === true ? ", chosen by a processor" : "";
   const place = position
     ? `, ${position.index} of ${position.of} with this role and name`
     : "";
-  return `${number} in the last list${place}`;
+  return `${number} in the last list${by}${place}`;
 }
 
 // Puts `text` in `target` as text, with each character that cannot be seen

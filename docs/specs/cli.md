@@ -589,9 +589,9 @@ nothing about having done so, which is the substitution the flag exists to make 
 
 Where the endpoint answers with a model other than the one in force, both names are said on
 stderr. Where the model in force is the one `--model` named, the run also exits non-zero. The reply
-still goes to stdout, and stdout carries nothing else. Two cases are neither reported nor failed: a
-name that asks for whichever model the server picks rather than for a particular one, and a backend
-that does not report the name it was asked for.
+still goes to stdout, and stdout carries nothing else. The default is a model like any other, so a
+different one answering it is reported. One case is neither reported nor failed: a backend that does
+not report the name it was asked for.
 
 **Why.** A model a run cannot be served is substituted rather than refused. A request for one that
 needs the premium key, sent without it, is answered by a weaker model with an ordinary reply and
@@ -607,18 +607,18 @@ and did not get it. The status is the part of a finished run a script is certain
 what makes it the thing that has to carry that, and the flag is what a script that cannot tolerate
 a substitution has.
 
-The two exclusions are the cases where a different name is not a substitution. A routing entry
-resolves to a model per request, which is what it is for. A backend asked by an opaque handle
-answers with a name that never matched what went in, so comparing them would fail every run made
-against one.
+The exclusion is the case where a different name is not a substitution: a backend asked by an
+opaque handle answers with a name that never matched what went in, so comparing them would fail
+every run made against one.
 
 `verified-by: bravebot_cli::main::a_model_asked_for_and_not_served_is_reported`
 `verified-by: bravebot_cli::main::a_model_that_answered_as_asked_is_no_complaint`
-`verified-by: bravebot_cli::main::a_routing_entry_answered_by_a_model_is_not_a_substitution`
 `verified-by: bravebot_cli::main::a_backend_that_does_not_report_what_it_was_asked_is_not_compared`
 `verified-by: bravebot_cli::main::a_substituted_model_is_reported_beside_the_reply_never_in_it`
 `verified-by: bravebot_cli::main::a_run_answered_by_a_model_other_than_the_one_it_named_does_not_succeed`
 `verified-by: bravebot_cli::main::a_substitution_the_command_line_did_not_ask_for_is_reported_and_not_failed`
+`verified-by: bravebot_cli::model::the_default_answered_by_a_different_model_is_reported`
+`verified-by: bravebot_cli::running::a_run_with_no_model_choice_answered_by_another_model_says_so_and_succeeds`
 
 <a id="CLI-11"></a>
 ### CLI-11: `--add-dir` makes a directory reachable, and trusted where the run trusts its working directory
@@ -632,7 +632,17 @@ left to the shell, which ordinarily expands it before this ever sees the path, a
 one is read as an ordinary directory component rather than as the home directory, since a second
 reading of it here is a second place for it to resolve apart from the shell's own. A path that is
 not absolute once resolved, does not exist, is not a directory, or is already inside the working
-one is refused by name and the run stops before the turn.
+one is refused by name and the run stops before the turn. So is a path that is a network path
+(`\\host\share`, `//host/share`, `\\?\UNC\host\share`, a `\\.\` device path), which is refused
+from its text before the file system is asked about it, since on Windows that call connects to the
+host ([TRUST-18](trust-map.md#TRUST-18)). The same text check comes before the count of the
+written roots that runs at startup, ahead of the settings load, so no call on the name is made
+before the refusal. This machine's own share, `\\localhost\C$\work`, is resolved as the drive path
+it names, and the count takes the same decision (one function, `is_refused_as_a_typed_network_path`),
+so it is counted as the name is opened. On Windows it is counted under the drive path it names, the
+root it is recorded under; on any other host `//localhost/C$/work` is an absolute native path and
+`\\localhost\C$\work` a relative filename, so the name is counted as it is and the count names the
+directory that is opened.
 
 Where the map the run starts with trusts its working directory, through `--trust-workspace`
 ([TRUST-26](trust-map.md#TRUST-26)), a kept answer ([TRUST-23](trust-map.md#TRUST-23)) or the
@@ -682,6 +692,10 @@ in, over a file it was told it could open.
 `verified-by: bravebot_cli::main::a_directory_the_command_line_named_is_reachable`
 `verified-by: bravebot_cli::main::a_relative_directory_the_command_line_named_is_resolved_against_the_working_directory`
 `verified-by: bravebot_cli::main::a_directory_that_cannot_be_opened_stops_the_run`
+`verified-by: bravebot_cli::main::a_network_path_named_by_add_dir_stops_the_run_before_it_is_resolved`
+`verified-by: bravebot_cli::workspace::a_network_path_named_by_add_dir_is_not_resolved_by_the_startup_count`
+`verified-by: bravebot_cli::workspace::the_startup_count_looks_at_this_machines_own_share_and_not_another_host`
+`verified-by: bravebot_cli::workspace::an_own_share_name_is_counted_as_the_drive_path_it_names`
 `verified-by: bravebot_cli::main::a_trusted_run_trusts_the_directories_the_command_line_opened_and_nothing_beside_them`
 `verified-by: bravebot_cli::main::an_untrusted_run_trusts_no_directory_the_command_line_opened`
 `verified-by: bravebot_cli::main::a_run_trusting_a_kept_answer_trusts_the_directories_the_command_line_opened`
@@ -736,6 +750,12 @@ included, as the driver counted them when it started each one. One `spawn_agent`
 several with `each`, so the number of `spawn_agent` entries in the calls is not this count. A run
 that started none says `0`.
 
+`silent` is another: a driver-computed boolean that is `true` only when a `--quiet` scheduled firing
+ended cleanly with a trusted answer whose trimmed text is `[SILENT]`, decided inside the driver
+through `Policy::read_trusted_content` while the policy is open ([SCHEDULE-9](schedule.md#SCHEDULE-9)).
+It is `false` on non-quiet runs (which never invoke that gate), when no answer was produced, when
+the answer is untrusted, when the text differs from `[SILENT]`, or when the run did not end cleanly.
+
 **Why.** The prose reply is written for a person, and a program can recover almost nothing from it:
 which files changed, what the turn cost, which tools ran and why an effect was refused are either
 absent or recoverable only by reading English that changes with the reader's language. Distinct
@@ -764,6 +784,8 @@ what may change, every field is either frozen by accident or broken without warn
 `verified-by: bravebot_cli::json::a_refusal_names_the_principle_it_upholds`
 `verified-by: bravebot_cli::json::content_cannot_break_out_of_the_object_it_is_written_in`
 `verified-by: bravebot_cli::json::a_run_says_how_many_delegates_it_started_apart_from_its_calls`
+`verified-by: bravebot_cli::json::silent_is_written_as_a_boolean_field`
+`verified-by: bravebot_cli::running::a_manifest_answer_from_an_unvouched_file_is_never_marked_silent`
 `verified-by: bravebot_cli::progress::every_delegate_the_driver_starts_is_counted_however_many_calls_started_them`
 `verified-by: bravebot_cli::running::a_result_object_counts_every_delegate_one_call_started`
 `verified-by: bravebot_cli::running::a_run_under_a_definition_names_it_in_the_result_object`
@@ -901,12 +923,32 @@ interface that draws is not exposed to this because bracketed paste tells it whe
 and ends, which is one of the modes this mode does not take: reading the queue ahead of a question
 needs the terminal put in a state a session in lines does not put it in.
 
+**A server's form has a time.** A request for input an MCP server makes while a call waits is put as
+lines like any other question, and it closes 5 minutes after it is put, or sooner where the call has
+less than that left of its one form's time, which every form one call puts shares
+([SERVERS-28](mcp-servers.md#SERVERS-28)).
+When the time passes the end of the input is read at the question, every question of the form is
+answered as timed out, the server is sent `cancel` and the person is told in a notice. A line that is
+already in the read buffer is read however late it is.
+
 **A known cost.** A line that is only `exit` or `quit` is sent as a prompt and starts a turn, where
 the interface that draws says so in the row under the box while the turn runs
-([CMD-2](commands.md#CMD-2)). This mode has no slash commands and no row, and the end of the input
-is its only way out.
+([CMD-2](commands.md#CMD-2)). This mode has no slash commands, except the one word below, and no
+row, and the end of the input is its only way out.
 
+**One word that is not a prompt.** A line that is `/event`, or `/event` followed by an MCP server's
+alias and one of the three fixed questions ([SERVERS-29](mcp-servers.md#SERVERS-29)), is read here as
+it is in the interface that draws and is not sent as a prompt. The bare word lists the servers that
+left events waiting as an alias and a count each. With a server and a question it has the oldest event
+of that server read in the next turn, once. Any other words after it are refused in the driver's
+words and set nothing. This is the one slash word this mode takes. The mode has no hint line, so an
+event is said only by this word, and where a call to that server or a turn looks at its pipe.
+
+`verified-by: bravebot_cli::plain::a_servers_form_closes_when_its_time_passes_and_answers_every_question_timed_out`
 `verified-by: bravebot_cli::plain::a_session_in_lines_asks_the_terminal_for_nothing`
+`verified-by: bravebot_cli::plain::an_event_line_sets_the_next_turns_read_and_is_not_a_prompt`
+`verified-by: bravebot_cli::plain::a_bare_event_line_lists_what_waits_and_sends_nothing`
+`verified-by: bravebot_cli::plain_retention_tests::the_read_a_person_asked_for_is_carried_by_the_next_prompts_task_and_by_no_later_one`
 `verified-by: bravebot_cli::plain::the_reply_is_the_only_thing_on_the_reply_stream`
 `verified-by: bravebot_cli::plain::the_end_of_the_input_ends_the_session`
 `verified-by: bravebot_cli::plain::a_blank_line_is_not_a_turn`
@@ -1126,8 +1168,9 @@ person's own file or by `--agent`.
 <a id="CLI-18"></a>
 ### CLI-18: `auth login` lists every way to sign in to a model service and runs the one picked
 
-`bravebot auth login` with no way named lists the ways this program signs in to a model service,
-each by a number and by the word that names it:
+`bravebot auth login` with no way named presents an interactive list of the ways this program signs
+in to a model service (or a numbered list when raw mode is unavailable or `TERM=dumb`), each by the
+word that names it:
 
 - `brave` stores a key for Brave's premium service, typed at a prompt that shows nothing
   ([PREM-16](premium-credentials.md#PREM-16)).
@@ -1153,9 +1196,12 @@ that a session signs in with the CLI. The CLI is asked for a token and never for
 list waits for it at most five seconds, and it is not started where no such project is configured. The
 credential itself is never printed.
 
-The answer is a number or a name, in any case. If nothing is typed, or the input ends, the command exits
-successfully having run nothing. An answer that names no listed way is refused with the argument
-status (CLI-6).
+In the interactive list, arrows or `j`/`k` move the selection, a digit `1`-`9` moves the highlight
+to the way with that number and is ignored past the end of the list, Enter runs the highlighted
+way, and Esc, `q`, Ctrl-C or Ctrl-D exits successfully having run nothing. In the line-based
+fallback, the answer is a number or a name, in any case, nothing typed or end of input exits
+successfully having run nothing, and an answer that names no listed way is refused with the
+argument status (CLI-6).
 
 `bravebot auth login <way>` runs that way without the list. A word that names no way, `leo` among
 them, is refused, and so is any word after `brave`, `bedrock`, `import`, `chatgpt`, `xai` or `google`. The list needs a terminal on stdin and on stderr. Without one, the
@@ -1188,7 +1234,8 @@ the tier variables. Where the name is set to something other than 1, it says tha
 instead, and names the machine-level file where that file is what sets it.
 
 `bravebot auth login gateway [id]` stores a key for a service this program knows an endpoint for,
-which are `openrouter`, `openai` and `anthropic`, for Google Vertex AI under the id `google-vertex`,
+which are `openrouter`, `openai`, `anthropic`, `deepseek`, `fireworks-ai`, `moonshotai`,
+`huggingface`, `zai`, `nebius` and `baseten`, for Google Vertex AI under the id `google-vertex`,
 or for the gateway whose provider block has that id, so a person holding a key for one of those
 writes no block first. Bedrock blocks are not gateways here. What is offered is the gateways the
 configuration names, then each known service no block names, then `google-vertex` where no block or
@@ -1204,9 +1251,9 @@ gateways they read as they do without it, and where it names none nothing is off
 is the configuration status naming the file. A configuration that lacks only the Brave credentials
 names no gateway, and the known services are offered under it as under any other, but `auth status`
 reads what a session reads, so in that build it reports the configuration failure [CLI-23](#CLI-23)
-describes. With no id, one service offered is used, and several are listed to be picked by number or
-id. Everything that needs no answer is checked before the key is asked for, and each refusal writes
-nothing:
+describes. With no id, one service offered is used, and several are shown in an interactive list (or listed to
+be picked by number or id when raw mode is unavailable or `TERM=dumb`). Everything that needs no
+answer is checked before the key is asked for, and each refusal writes nothing:
 
 - an incognito session, with the failure status;
 - no gateway offered, which is where the machine-level layer names none, with the configuration
@@ -1510,6 +1557,10 @@ and was told of none.
 `verified-by: bravebot_ui_bridge::key_entry_tests::vertex_ai_no_entry_names_is_refused_before_the_key_and_one_an_entry_names_is_stored`
 `verified-by: bravebot_config::provider::the_entry_a_sign_in_records_reaches_the_host_it_names`
 `verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
+`verified-by: bravebot_tui::inline_select::navigation_moves_clamps_and_confirms`
+`verified-by: bravebot_cli::running::auth_login_interactive_selection_dispatches_nondefault_way`
+`verified-by: bravebot_cli::running::auth_login_gateway_interactive_selection_stores_key_under_selected_id`
+`verified-by: bravebot_cli::running::auth_login_gateway_cancel_in_interactive_list_writes_nothing`
 `verified-by: by-construction (the main process is not a crate this workspace compiles, so ui/scripts/key-entry.test.mjs drives its own key gate with a stand-in bridge and key window: an ask is dropped for a way that takes no key, a foreign sender, an unfocused window, a row the bridge does not mark as taking a key, a second ask while a key window is open and in the seconds after a cancel; the bridge is asked before anything is typed; whether to replace comes from the bridge and not the page; the key goes to the bridge alone and the page is told only how the key window ended; a refusal keeps the key window open; and closing it, the main window closing or quitting stores nothing; make check-ui runs the test)`
 
 <a id="CLI-19"></a>
@@ -1782,8 +1833,19 @@ line, to stdout as each of these happens, in the order they happen:
   `usage`, with `tokens` holding the counts CLI-12 gives under that name. A report that leaves the
   counts as they were is not an event. The event of a finished model request also holds `request`,
   an object of that request's own `input` (the prompt it sent, the cache read and written figures
-  included), `output`, `cache_read` and `cache_written`, and `delegate_depth` where a delegate made
-  the request (1 for one the turn spawned); `tokens` stays the cumulative counts. A request that
+  included), `output`, `cache_read` and `cache_written`, `cache_written_1h` (of `cache_written`, what
+  the service wrote for the one-hour lifetime, which it charges above the five-minute rate, and 0 where
+  the service states no split, [BACKEND-31](backends.md#BACKEND-31)), `delegate_depth` where a delegate made
+  the request (1 for one the turn spawned), and `since_previous_request_ms` for every request but
+  the first of the turn; `tokens` stays the cumulative counts. `since_previous_request_ms` is the
+  whole milliseconds from the end of the latest earlier request of the turn, a delegate's included
+  because the turn and its delegates share one prompt cache, to the start of this one. It is 0
+  where the two overlapped, it is left out for the turn's first request and not written as 0, and it
+  is not the gap between two turns of a run given `--input-format lines`, whose first request has
+  none. The driver measures it from its own clock at the moments each request starts and ends, so
+  nothing a model wrote reaches it and nothing a request does depends on it. A request that failed,
+  and a request with no clock reading, reports no value and does not move the latest request end
+  that the next request is measured from. A request that
   leaves the cumulative counts unchanged, such as all-zero usage from a backend that reports none,
   produces no usage event, so the requests the stream holds are the ones that moved the totals.
 
@@ -1812,6 +1874,10 @@ would otherwise receive several lines it never expected.
 `verified-by: bravebot_cli::running::a_stream_writes_each_event_as_it_happens_and_ends_on_the_result_object`
 `verified-by: bravebot_cli::progress::each_request_usage_event_carries_that_requests_own_figures_and_not_the_cumulative_ones`
 `verified-by: bravebot_agent::turn::each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figures`
+`verified-by: bravebot_agent::shared::a_request_records_the_time_since_the_previous_request_of_the_turn_or_any_delegate`
+`verified-by: bravebot_cli::running::each_turn_of_a_run_reading_lines_measures_request_timing_from_its_own_first_request`
+`verified-by: bravebot_agent::shared::the_outermost_handles_request_reading_is_the_one_that_reaches_the_reporter`
+`verified-by: bravebot_agent::request_end_boundary::a_requests_interval_ends_where_the_backend_returned_and_not_after_the_work_that_follows`
 `verified-by: bravebot_cli::running::a_streamed_run_that_stops_before_the_turn_writes_only_the_result_object`
 `verified-by: bravebot_cli::json::an_event_carries_the_fields_the_result_object_carries_for_the_same_thing`
 `verified-by: bravebot_cli::json::a_refusal_is_streamed_when_the_gate_takes_it`
@@ -2548,7 +2614,10 @@ stopped while it waits, and a decline ends the run on the status for a refusal a
 run nobody can ask. A write to a protected path or to which the credential scan found a value, a run that redirects into
 a protected path, and a run that asks for credential scopes or to run unconfined, are not put: the
 program's yes does not
-stand in for what accepting edits also leaves refused. An `answer` to a `permission` holds
+stand in for what accepting edits also leaves refused. A run line or a fetch URL that carries a value
+the person registered as private ([credential protection](credential-protection.md#CRED-27)) is not put either:
+it is refused as a line asking for a scope is, since the question that spec requires cannot be
+answered by a program that approves by position. An `answer` to a `permission` holds
 positions and no words.
 
 An `answer` to a `question` names positions among choices the planner offered, or holds `text` on a
@@ -2666,6 +2735,7 @@ one the person chose to run with the flag.
 `verified-by: bravebot_cli::lines::a_reader_that_panics_ends_the_input_and_leaves_nothing_waiting`
 `verified-by: bravebot_cli::lines::an_interrupted_read_is_read_again_and_not_taken_for_the_end`
 `verified-by: bravebot_cli::lines::a_pick_past_the_bounds_is_a_field_of_another_kind`
+`verified-by: bravebot_cli::one_shot::a_run_or_fetch_carrying_a_registered_value_is_not_put_to_a_program_that_approves_everything`
 `verified-by: bravebot_cli::lines::a_large_field_the_envelope_does_not_name_is_read_past`
 `verified-by: bravebot_cli::lines::a_stop_ends_the_running_turn_and_is_not_kept_for_the_next`
 `verified-by: bravebot_cli::lines::a_refused_line_is_said_by_number_and_cause_and_never_repeated`
@@ -2764,7 +2834,9 @@ entry is a `.json` file that does not parse as a record, or a directory or an en
 listed. It is counted and never named, and adds to no figure. A directory that does not exist is not
 such an entry. A third says how many sessions carry no cache figures and are left out of the hit
 rate, when any do, how many of those name a service, which states no cache figure, and how many
-name no service: such a record may have been written before the cache figures were kept.
+name no service: such a record may have been written before the cache figures were kept. When the
+total has misses, stderr also carries the unexplained-share sentence
+([SESSION-41](sessions.md#SESSION-41)). Stdout stays the table. The columns do not change.
 
 It writes nothing and runs under `--incognito`, which only stops a session adding records. A file is
 a record when `sessions list` would list it as one, and is read for its directory, when it was last
@@ -2898,10 +2970,12 @@ reading the answer, so none of it goes to a planner.
 `verified-by: bravebot_cli::running::a_muddled_stats_request_is_refused_with_the_argument_status_and_no_figures`
 `verified-by: bravebot_cli::running::stats_runs_under_incognito_and_counts_the_records_written_before`
 `verified-by: bravebot_cli::running::stats_reports_how_the_tokens_of_one_shot_runs_divided`
+`verified-by: bravebot_cli::running::stats_says_how_many_cache_misses_have_no_determined_cause_on_stderr_only`
 `verified-by: bravebot_ui_bridge::stats::no_parameters_total_every_project_with_a_row_for_each_model`
 `verified-by: bravebot_ui_bridge::stats::a_model_name_reaches_the_answer_cleaned_of_its_escape`
 `verified-by: bravebot_ui_bridge::stats::a_directory_keeps_only_the_records_that_ran_in_it`
 `verified-by: bravebot_ui_bridge::stats::days_leave_out_a_record_last_written_before_the_cut`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles, so ui/scripts/reports.test.mjs draws the notes under the all-chats table and asserts that the unexplained-share sentence is drawn where the bridge sent one and is absent where it sent none; make check-ui runs it)`
 `verified-by: bravebot_ui_bridge::stats::a_count_that_is_no_number_of_days_and_a_path_that_is_no_directory_are_refused`
 `verified-by: bravebot_ui_bridge::stats::a_model_answered_by_two_services_is_a_row_for_each_with_its_cache_figures`
 

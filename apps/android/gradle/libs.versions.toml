@@ -1,0 +1,32 @@
+# Copyright (c) 2026 The Brave Authors. All rights reserved.
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this file,
+# You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[versions]
+agp = "9.5.3"
+# The runtime the generated Kotlin of the session client calls the Rust library through.
+jna = "5.19.1"
+# What the generated Kotlin's futures run on.
+coroutines = "1.11.0"
+junit = "4.13.2"
+# The Kotlin the Android Gradle plugin builds with, which the plain Kotlin module uses as well.
+kotlin = "2.2.10"
+
+# Libraries the Android Gradle plugin's lint tool runs on, which the plugin chooses and whose
+# versions have advisories. They are not dependencies of the app: the root build.gradle.kts gives the
+# lint tool these first fixed versions. Remove each when the plugin's own choice is past it.
+lint-bouncycastle = "1.85"
+lint-guava = "33.7.2-jre"
+lint-commons-lang3 = "3.18.0"
+lint-httpclient = "4.5.14"
+
+[libraries]
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+junit = { module = "junit:junit", version.ref = "junit" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

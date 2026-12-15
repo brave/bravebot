@@ -1,0 +1,59 @@
+name: Stale issue marks
+
+# docs/specs/ marks a case as missing by naming the open issue that explains the gap, as a
+# PROMPT-11 cell in docs/specs/prompting.md does, or a Not built paragraph elsewhere does
+# (contrib/check-stale-issue-marks.py). Nothing notices when that issue closes, so the mark, and
+# the gap it excuses, can outlive the fix (brave/bravebot#3518).
+#
+# Reading issue state needs the network and a token, which docs/development/checks.md keeps out
+# of check-spec and check-security, so this is its own workflow rather than a step in either of
+# theirs. On a schedule as well as on a pull request, since an issue can close on a day nobody
+# touches this repository and a check that only runs on a pull request would never see it.
+#
+# The pull request trigger below runs only the script's selftest, which takes seconds and needs no
+# network, and is the thing most likely to break silently.
+on:
+  schedule:
+    - cron: "19 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - contrib/check-stale-issue-marks.py
+      - .github/workflows/stale-issue-marks.yml
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    name: Selftest
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the parser
+        run: python3 -I contrib/check-stale-issue-marks.py --selftest
+
+  check:
+    name: Check
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Read only: this reads issue state and writes nothing, so it holds no grant beyond the
+    # checkout's default and the issue read gh needs.
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check for a stale issue mark
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 -I contrib/check-stale-issue-marks.py --selftest
+          python3 -I contrib/check-stale-issue-marks.py

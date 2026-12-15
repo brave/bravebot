@@ -108,6 +108,18 @@ pub const GOOGLE_CLOUD_PROJECT: &str = "GOOGLE_CLOUD_PROJECT";
 /// there is no project.
 pub const VERTEX_LOCATION: &str = "VERTEX_LOCATION";
 
+/// The file naming the certificate (with its chain) this process presents to a server that asks
+/// for one during a TLS handshake (NET-11).
+pub const CLIENT_CERTIFICATE: &str = "BRAVEBOT_CLIENT_CERT";
+
+/// The file holding that certificate's private key, unencrypted or encrypted as PKCS#8, on the same
+/// footing as [`CLIENT_CERTIFICATE`].
+pub const CLIENT_KEY: &str = "BRAVEBOT_CLIENT_KEY";
+
+/// The passphrase that opens an encrypted [`CLIENT_KEY`], on the same footing. Never printed: a
+/// report says only whether one was given.
+pub const CLIENT_KEY_PASSPHRASE: &str = "BRAVEBOT_CLIENT_KEY_PASSPHRASE";
+
 /// The names that decide what this process trusts and where it sends requests, which a settings file
 /// may state in place of the environment (BACKEND-33). Absent from ALL and from SCRUBBED: they
 /// describe a machine's network rather than a build, and are read by `bravebot-net`, which keeps the
@@ -152,11 +164,17 @@ pub const BEDROCK_PATIENCE: [&str; 2] = [BEDROCK_MAX_RETRIES, BEDROCK_IDLE_TIMEO
 /// build from source, which bakes nothing.
 pub const ENDPOINTS: [&str; 2] = [ENDPOINT, PREMIUM_ENDPOINT];
 
+/// The three names that choose which certificate this process presents to a server that asks for
+/// one in a TLS handshake, which key answers for it and the passphrase that opens that key
+/// (BACKEND-33, NET-11), read from the person's own layers alone as [`NETWORK`] is: a checkout
+/// that named them would choose which certificate identifies this machine to a host it talks to.
+pub const CLIENT_CERT: [&str; 3] = [CLIENT_CERTIFICATE, CLIENT_KEY, CLIENT_KEY_PASSPHRASE];
+
 /// Every name a checkout's files decide nothing for: the network, Google, Bedrock, Bedrock
-/// patience and endpoint names, and [`DEFAULT_MODEL`], which chooses which of the person's
-/// configured services receives a conversation (BACKEND-33). The one list the settings reader and
-/// [`is_person_only`] both use, so a name added here is withheld, reported and kept out of the
-/// merged `env` block everywhere at once.
+/// patience, endpoint and client certificate names, and [`DEFAULT_MODEL`], which chooses which of
+/// the person's configured services receives a conversation (BACKEND-33). The one list the settings
+/// reader and [`is_person_only`] both use, so a name added here is withheld, reported and kept out
+/// of the merged `env` block everywhere at once.
 pub fn person_only() -> impl Iterator<Item = &'static str> {
     NETWORK
         .into_iter()
@@ -164,11 +182,12 @@ pub fn person_only() -> impl Iterator<Item = &'static str> {
         .chain(BEDROCK)
         .chain(BEDROCK_PATIENCE)
         .chain(ENDPOINTS)
+        .chain(CLIENT_CERT)
         .chain(std::iter::once(DEFAULT_MODEL))
 }
 
-/// Whether `name` is one of the network, Google, Bedrock, Bedrock patience or endpoint names or
-/// [`DEFAULT_MODEL`], which a checkout's files decide nothing for.
+/// Whether `name` is one of the network, Google, Bedrock, Bedrock patience, endpoint or client
+/// certificate names or [`DEFAULT_MODEL`], which a checkout's files decide nothing for.
 pub fn is_person_only(name: &str) -> bool {
     person_only().any(|listed| listed == name)
 }

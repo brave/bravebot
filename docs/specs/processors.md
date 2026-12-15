@@ -9,6 +9,7 @@ governs:
   - crates/agent/src/processor.rs
   - crates/choice/src/lib.rs
   - crates/choice/src/number.rs
+  - crates/agent/src/server_events.rs
   - crates/cli/tests/layering.rs
 guards:
   - symbol: ProcessorSpec::new
@@ -489,6 +490,53 @@ word for it. The read is the ninth of the
 `verified-by: bravebot_cli::layering::the_reader_of_a_number_keeps_nothing_between_calls`
 `verified-by: bravebot_cli::layering::the_state_scan_sees_each_refused_word_and_skips_the_lifetime_tests_and_comments`
 `verified-by: by-construction (Policy::read_a_number takes a function pointer that captures nothing of the caller's and returns a u8, so one byte is all the call hands back; the type does not stop the function it points at from keeping a copy of the text for a later call, and crates/cli/tests/layering.rs refuses that by reading the source of crates/choice/src for the item static, thread_local, a named type with a Cell or an Atomic part, Mutex, RwLock, OnceLock and LazyLock, and allows the lifetime 'static; that check does not see every way to keep a value, a lazy cell from another crate and a leaked box among them, so a reviewer reads a diff of that crate for those; labels.md pins the uses of Policy::read_a_number file by file, so a second reader of an answer is a moved count that check-spec fails on)`
+
+<a id="PROC-17"></a>
+### PROC-17: a processor may be asked one of three fixed questions about an event an MCP server left, and the planner is told one sentence
+
+An event a server left ([MCP-17](mcp.md#MCP-17)) is read by a processor only when a person asks for it
+with `/event <server> <question>`, or where a rule the person wrote names the server and the
+question ([PERM-1](permissions.md#PERM-1)). The question is one of three the driver wrote, held in
+`EventQuestion`: `actionable` (does the message ask somebody to do something: 1 yes, 2 no), `urgency`
+(1 low, 2 normal, 3 high) and `kind` (1 a question, 2 a status report, 3 a request, 4 another kind).
+The set is closed. A word that is not one of the three, in any case but the one written here, is
+no question, and no word an event holds, a server wrote or the planner wrote words one or chooses one.
+
+The reading is [PROC-16](#PROC-16) as it stands. `Policy::before_event_question` builds the spec through
+`Policy::before_chooser` with the question's own limit (2, 3 and 4) and the driver's own words for it,
+over the one slot that holds that one event's text, and the answer is read by `bravebot-choice` into
+one number. No new `declassify` and no new reader exists: the reader of a number reads these answers
+as it reads any others, and [labels.md](labels.md) says so in the Known cost of the ninth entry. The
+processor is given the event's text and the question and nothing else: not the sender, not the
+server's alias and not a conversation. It holds no tool and no capability, as every processor
+([PROC-1](#PROC-1)).
+
+The number is stored as a choice ([PROC-16](#PROC-16)), and the planner is told one sentence, the
+same whatever the answer was, 0 and an answer that is no number included. The driver does not compare
+the number. It does not choose a sentence, a next step or a rule from it. A request that fails puts
+the event back where it was, says what went wrong to the person and not to the planner, and leaves the
+event to be asked about again. The trail records the alias, who asked (a person, or a rule the person
+wrote that names the server) and the question, and no word of the event
+([TRACE-1](trace.md#TRACE-1)).
+
+A person's request is refused only by a `deny` rule. A rule's reading needs an `allow` rule that names
+the question, in a turn that is not bypassing and not incognito, that is not a delegate's, and
+where the front end can put a question to a person. Where any of those is missing the event stays held
+and nothing is read.
+
+**Why.** What this process does after the reading depends on one of at most four numbers it does not
+compare, and on nothing the event says, so a message written to be read as an instruction buys one
+number. Asking only the three fixed questions leaves no free text in the planner's context.
+
+`verified-by: bravebot_core::policy::a_question_about_an_event_is_the_drivers_words_over_that_one_slot`
+`verified-by: bravebot_core::policy::every_event_question_has_a_limit_the_reader_can_read`
+`verified-by: bravebot_core::policy::a_rule_reads_an_event_only_where_it_names_the_server_and_the_question`
+`verified-by: bravebot_core::policy::the_trail_says_who_asked_for_an_event_and_nothing_the_event_holds`
+`verified-by: bravebot_agent::mcp::a_person_asking_has_one_event_read_for_a_fixed_question_and_the_planner_is_told_one_sentence`
+`verified-by: bravebot_agent::mcp::the_planner_is_told_the_same_words_whatever_the_processor_answered`
+`verified-by: bravebot_agent::mcp::a_rule_has_an_event_read_only_where_it_names_the_server_and_the_question_and_somebody_can_be_asked`
+`verified-by: bravebot_agent::mcp::an_event_whose_processor_request_failed_is_put_back_and_the_planner_is_not_told_it_was_read`
+`verified-by: bravebot_agent::mcp::a_delegate_reads_no_event_whatever_it_is_given`
 
 ## Known costs
 

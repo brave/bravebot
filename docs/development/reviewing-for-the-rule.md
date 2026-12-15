@@ -42,6 +42,8 @@ a diff is, goes through `Policy::render_pair_in_place`: the same gate, taking th
 rather than one side's label. The planner's own strings that go to a model or a check have
 `Policy::before_advice`, `Policy::before_processor`, `Policy::before_chooser` and
 `Policy::before_vetting`: each releases the string whatever its label and decides nothing from it.
+`Policy::before_image_generate` is the one gate in this group that checks the label: it refuses
+release when either the prompt or the conversation context is private.
 A `declassify` anywhere else is almost certainly a
 violation, and it can only be written inside the policy layer: `Declassification::authorise` is
 `pub(in crate::policy)`, so no other module and no other crate can mint one at all. Every file
@@ -74,7 +76,7 @@ data, so it is used everywhere legitimately, and only a reader can say which is 
 that count and `make check-spec` fails until somebody records it, which puts the question in front
 of a reviewer without answering it.
 
-Eleven places do branch on untrusted bytes, deliberately. Three are in the kernel, the fourth is
+Twelve places do branch on untrusted bytes, deliberately. Three are in the kernel, the fourth is
 the search in `bravebot-agent`, the fifth is the wording of the `lsp` diagnostics sentence from
 the counts a server computed, in `crates/agent/src/lsp.rs`, the sixth is `read_git`, also in
 `bravebot-agent`, the seventh is the text-or-binary sniff and decoding of a read of an unvouched
@@ -83,8 +85,10 @@ choice of which parts of a tool result are taken, in `ToolResult::output` and `C
 in `crates/mcp/src/protocol.rs`, the ninth is the read of a processor's answer for one number or
 for an `apply` step's rows, in `crates/choice/src/number.rs` and `rows.rs`, the tenth is the trigger
 listener's reading of a request's framing, path, signature and body length, in
-`crates/cli/src/trigger.rs`, and the eleventh is the device listener's reading of a connection
-before it is a device, in `crates/listener/`. All eleven are named under
+`crates/cli/src/trigger.rs`, the eleventh is the device listener's reading of a connection
+before it is a device, in `crates/listener/`, and the twelfth is the comparison of the sender of a
+server's event with the senders the person listed, in `StdioServer` in `crates/mcp/src/stdio.rs`.
+All twelve are named under
 Known costs in [specs/labels.md](../specs/labels.md), because an unlisted exception is
 indistinguishable from a violation. A further one that mints a witness of its own moves a pinned count and so cannot arrive
 quietly. One added inside a function that already holds a counted `declassify` moves nothing: the
@@ -106,8 +110,19 @@ The seventh is the same shape: `bravebot_filetype::looks_binary` and `decode_tex
 `declassify`, so a second sniff or decoding of untrusted bytes elsewhere is found by reading the
 diff. The eighth is the same shape in `bravebot-mcp`, which is not the driver: it holds no
 `declassify`, the `Labelled::new` sites it labels with are counted, and a second comparison of a
-server's `type` or `mimeType` elsewhere in the crate is found by reading the diff. What the driver
-does with the sorted result is to mint a reference for each part and tell the planner how many
+server's `type` or `mimeType` elsewhere in the crate is found by reading the diff. It also holds the
+read of an `elicitation/create` request's schema (`ElicitationRequest::from_line` in the same
+file), which compares each property's `type` with `string`, `number`, `integer` and `boolean` and
+looks for `enum` or `oneOf`, to decide whether the request is a form; it reads no title,
+description, default, label or message in a condition, and the driver receives the words only as
+untrusted values for a display gate. The same read also compares the `mode` with `form`, the schema's
+`type` with `object`, the number of properties and of options with 16, each property's name with the
+names in `required` (to mark the field required), the length of `enumNames` with that of `enum`, and
+the JSON type of a `const`, a `default`, a `title` and a `description`. In `bravebot-agent` the driver
+matches on `FieldKind`, `FieldDefault` and the `required` flag of the result, which are an
+enumeration the crate chose and a flag, and compares no text. A comparison of a title, a description, a
+default, an option's label or the message, in either crate, is a violation of shape 1.
+What the driver does with the sorted result is to mint a reference for each part and tell the planner how many
 parts were left out, so a new branch in `bravebot-agent` on a picture's bytes, or on anything but
 the count and the type from the list, is a violation of shape 1.
 The crate also sorts how a call ended from what the server wrote. `isError`, an error reply, a
@@ -151,6 +166,18 @@ signature against the person's secret. The body is carried to the run's standard
 nothing, so a branch on any byte of the body, or a header or path suffix that selects a trigger, an
 event, a flag, a directory or a limit, is a violation of shape 1.
 
+The twelfth is the same shape in `bravebot-mcp`, which is not the driver: it holds no
+`declassify`, and the one `Labelled::new` that holds an event (`HeldEvent::new`) is counted. The
+comparison is `StdioServer::note` in `crates/mcp/src/stdio.rs`: the sender a server wrote is
+compared whole and byte for byte with the senders its declaration lists, and the length of the
+sender and the text with 16 KiB and the events held with eight. The driver receives the events held,
+labelled as the capability labels everything the server returns, and a number of events dropped.
+A second comparison of a sender, a text or an event's length anywhere else in the crate is found by
+reading the diff. A comparison in `bravebot-core` or `bravebot-agent` of any byte of an event, a
+sentence the driver writes from a sender or a text, a different wake-up for any event's content, or
+a count that holds a sender is a violation of shape 1. The label of the held event is never chosen
+from the sender.
+
 The eleventh is the device listener in `crates/listener/`, which is not the driver and holds no
 `declassify`. It decides from the key a connection showed, its first line, and a proof and a code:
 `public_key_hash` reads the one place a P-256 key is in a certificate, `first_line` and `begin_of`
@@ -162,7 +189,7 @@ request asks to read or to control as its method says, and every other line asks
 branch on any other byte of a connection, or a way from that service to a session before the scope
 check and the destination policy exist, is a violation of shape 1.
 
-A count that comes from file-type metadata is not one of the eleven. A listing or a search tells the
+A count that comes from file-type metadata is not one of the twelve. A listing or a search tells the
 planner how many symbolic links its walk did not enter. The walk reads each directory entry's file
 type, which is not file content, and counts the links. The planner is given a number with no name
 and nothing to branch on, and nothing in the driver branches on it: the count is released beside
@@ -216,7 +243,7 @@ sentence, or chose which directories to cut or how to word the sentence from a n
 violation of shape 1 or 3 and is not covered by this paragraph.
 
 A listing's walk is also stopped by a clock and does not open a subdirectory a pattern cannot match
-beneath, and neither is one of the eleven. `Workspace::list` gives the walk a deadline,
+beneath, and neither is one of the twelve. `Workspace::list` gives the walk a deadline,
 `search.maxSeconds` from the time of the call (LIST-4), and `walk_filtered` asks it before each file
 and each subdirectory. That compares the time with the deadline and no name, decides where the walk
 stops and never which names it keeps, and is recorded as one flag released inside the existing
@@ -234,9 +261,9 @@ covered by this paragraph.
 The reason in the sentence for a checkout's refused filesystem entry (SANDBOX-25) is chosen from
 the entry's spelling by `resolve` in `bravebot-sandbox`, which already decides from that spelling
 whether the entry is refused. It is a branch on bytes a checkout wrote whose result reaches the
-planner. It is one of five sentences the driver wrote, it carries no byte of the entry, and it
+planner. It is one of six sentences the driver wrote, it carries no byte of the entry, and it
 changes no effect, so it is recorded under Known costs in
-[specs/labels.md](../specs/labels.md) and is not counted among the eleven. A sentence that put any part of the
+[specs/labels.md](../specs/labels.md) and is not counted among the twelve. A sentence that put any part of the
 spelling in it, a reason outside the closed set, or a choice made from the spelling for another
 purpose is a violation of shape 1.
 
@@ -247,19 +274,132 @@ or a submodule. It never opens the `.git` file: the `gitdir:` line it holds is t
 content, and a change that read it, or named the directory it points to, would be a violation of
 shape 1.
 
+Whether the way to a path goes through a link whose target is a network path
+(`bravebot_filetype::network_path::reaches_a_network_path`, used by `destination`, the skill, agent
+and instruction-file loaders and the `@` list) decides one thing: whether the link is followed. It
+is a branch on the text of a link's target, which a checkout wrote, taken before any call follows
+the link. Its only effect is that a call does not happen, because on Windows a call on a share
+connects to the host it names. The target is read with `read_link`, no byte of a file is read, no
+part of the target reaches the planner, a sentence or a label, and no label is built or changed. A
+change that put part of a target in a sentence, or chose from it anything but whether to follow,
+would be a violation of shape 1.
+
+Whether a `gitdir:` or `commondir` value in a checkout's `.git` file is a network path decides one
+thing: whether that value is followed (`is_network_path` in `bravebot-filetype`, used by `find_git` and
+`origin_of` in `bravebot-session` and by `linked_git_directory` in `bravebot-agent`). It is a branch
+on the text of a value a checkout wrote, taken before any call is made on it, and the text is
+already what those functions branch on to find the file's `gitdir:` line. Its only effect is that a
+read does not happen, because on Windows a call on a share connects to the host it names. No byte of
+the value reaches the planner, a label or an effect, and no label is built or changed. A change that
+put any part of the value in a sentence, or chose from it anything but whether to read, would be a
+violation of shape 1.
+
+Whether a directory name is refused as a network path (`is_network_path`, in
+`existing_directory` through `is_refused_as_a_typed_network_path`, and in
+`refuse_network_path_from_settings`, both in `bravebot-agent`, which `opening::named_to_open`, the ACP
+`additionalDirectories` adapter and `request_path` call) is the same shape. The name is a typed one or
+an entry of
+`additionalDirectories`, which a checkout may have written, and the branch is on its text alone,
+taken before the name is joined, expanded or resolved. Its only effect is that the file system is
+not asked about the name, which on Windows would connect to the host it names, and a refusal that
+the session reports with the name and a fixed reason. No byte of a file is read, no label is built or
+changed, and the reason is a sentence the driver wrote that holds no part of the name. A change that
+chose the reason from the name, read the name's host, or let the text decide anything but whether to
+resolve, would be a violation of shape 1.
+
+Whether a `bravebot://open` link's `dir` is refused as a network path (`parse` in
+`crates/cli/src/deep_link.rs`, and `place`, which sends one home without asking `listed` or the file
+system) is the same shape. The link is the person's own command-line argument, decoded in the
+command-line program, and is not content any context holds. The branch is on the text of `dir` alone,
+`bravebot_filetype::network_path::is_network_path`, taken before a `Path` is made of it. Its effect is that the
+link starts nothing, with a sentence the driver wrote that holds no part of the path, and that the file
+system is not asked about the name, which on Windows would connect to the host it names. No label is
+built or changed. A change that put the path in that sentence, or chose from it anything but whether to
+refuse, would be a violation of shape 1.
+
 `Workspace::landing` answering `NotText` for a name that lands on a name that is not UTF-8, and the
 `hard_links()` arm that answers `None`, decide from file-system metadata (link status and whether a
 file name is UTF-8). They only add a refusal or a question, and neither reads file bytes. A change
 that read a file's content to decide either one would be a violation of shape 1.
 
+`Workspace::names_of_a_linked_file` and its use in `refused_source` are the same class. The link
+count, device and inode of the file a `<` source lands on, and the names the walk of the open
+directories finds with that identity, decide whether the source is judged under another name and
+whether it is refused because a name was not found. They add a refusal, and nothing from a file's
+bytes or from a name is spelled into a label or a sentence. A change that read a file's content to
+decide either one would be a violation of shape 1.
+
+`Workspace::second_paths_of_a_landing` and its use in `refused_source` are the same class. They
+compare the device and inode of the directories above where a `<` source lands with those of the
+working directory and the added directories, and they branch on path ancestors and on whether a
+name is UTF-8. The source is then judged under its spelling beneath each open directory that is the
+same directory. It adds a refusal, and no file's bytes are read. A change that read a file's
+content to decide it would be a violation of shape 1.
+
+The wording of the refusal `refused_source` gives for a `<` source in a `run` line depends on where
+a link leads and on whether a path exists. That is the same class as the `.git` and `hard_links()`
+exceptions above: a path and file system metadata, and never file bytes.
+
 The same holds for whether a `run` line is refused for standing for more than 100 names, or for
-reading more than 4,096 directories (CMDLINE-4). The compile compares how many names the patterns
-matched with the bound, and the refusal states the cap and no count taken from the directory, so
-no number out of a directory nobody vouched for is spelled into a sentence the driver writes. What
-remains is one bit per call, whether the count passed the bound, which
+reading more than 4,096 directories (CMDLINE-4), and for a pattern reaching a name that is not valid
+UTF-8. The compile compares how many names the patterns matched with the bound, and the refusal
+states the cap and no count taken from the directory, so
+no number out of a directory nobody vouched for is spelled into a sentence the driver writes. The
+refusal for a name that is not valid UTF-8 is one fixed sentence that carries no name, no
+rendering of one and no count. What
+remains is one bit per call, whether the count passed the bound or whether a name the pattern
+reaches is not text, which
 [specs/labels.md](../specs/labels.md) lists under Known costs. A change that spelled the count, or
 chose the sentence from a name, would be a violation of shape 1 or 3 and is not covered by this
 paragraph.
+
+A `run` line with a `~` whose home directory is not valid UTF-8 is refused the same way, and the
+home is not a name read out of a directory. `home::profile` reads it from the person's own
+environment, so no checkout, file or directory supplies it and no untrusted byte decides anything
+about it. The refusal is one fixed sentence the driver wrote, holding no byte of the home and no
+count, and it is raised before a command rule or a walk is asked about the word, so neither learns
+anything from it. What remains is one bit about the session, whether this machine's home can be an
+operand, which is the same kind of bit as whether it has a home at all. A change that put a byte of
+the home in the sentence, or chose the sentence from the home's text, would be a violation of shape
+1 or 3 and is not covered by this paragraph.
+
+The same holds for whether a `run` line is refused by a `deny` command rule, or requires approval by
+an `ask` one, according to the names a pattern in the line matched (PERM-1, CMDLINE-4). The rule is
+matched against each stage's program word and complete expanded argv, and also against what is left
+of it after each leading wrapper (PERM-20), and matching the words as written would let
+`cat incoming/*` pass `Bash(cat *.pem)`. The compile checks the command rules after
+each stage's operands are expanded and stops at the first stage the compiler checks that a deny rule covers, and the refusal
+names that stage's program and no operand. The compiler checks a stage before it compiles the
+substitutions of that stage's assignments, so where both are covered the refusal names the enclosing
+stage, although the compiled plan lists a substitution's steps first. On a line of several stages the names therefore decide
+which of the line's programs the refusal names, so the planner learns a choice among the line's
+stages and not one bit. The planner wrote every program word and the number of stages, so nothing
+the refusal spells is new to it, and a single-stage line gives one bit. A refusal that names no
+program for the whole line would remove the choice, and is not done because CMDLINE-4 has the
+refusal name the program. A line an `ask` rule covers goes to the permission mode and then the
+confirmer: where the mode answers it, no question is put, and otherwise the person is shown the
+expanded plan. A person can decline the run, and their optional note (PROMPT-12) changes how the
+refusal ends, so that sentence follows their answer and not a name. Where the request needs an
+interactive answer and nobody can be asked, the line is declined automatically with no note and the
+planner is told so. What the planner observes therefore depends on the permission mode as well as
+on the names, and the automatic decline gives one bit. An ordinary `ask` match does not refuse the
+line at compile time. The 8.3 short-name check is a separate guard (PERM-5) that can refuse at
+compile time while a `deny` or `ask` command rule is in force, and this paragraph does not widen it.
+A configured `allow` rule is
+matched against the same expanded argv as written, with no wrapper looked through, so the names also decide whether an `allow` rule supplies
+approval. A line is granted only when every stage is granted (PERM-6), and private input, a requested
+scope, a write, a line that runs outside the workspace root without every stage vouched for, and an
+assignment come before an `allow` rule in the choice of the approval reason, so they prevent an
+`allow` rule from answering the approval question, and a `deny` rule is applied at compile time, before
+any approval question (MODE-6). Where an `allow` rule grants the line, no question is put, so the
+names decide whether the question is put, with the same limits. Where an `allow` rule takes precedence
+over directory-trust approval, both run the line unasked, but only directory-trust approval applies the
+per-line closed network profile to an otherwise open session (RUN-5), and a line granted by a rule
+keeps the network the session had. The names that decide whether a rule matches therefore also decide
+which network profile the line runs with. The information in each is
+listed in [specs/labels.md](../specs/labels.md) under Known costs. A change
+that spelled an operand, a name or a count in the refusal or the decline, or chose the sentence from
+one of them, would be a violation of shape 1 or 3 and is not covered by this paragraph.
 
 A measurement of file names, lengths and modification times that the driver compares and reduces to
 one bool is not a branch on untrusted content, for the same reason an exit status is not. The work
@@ -313,6 +453,18 @@ violation of shape 1, and a path that releases the reply's text around `Policy::
 shape 3. The skill eval branches only on the released `Verdict` variants and on the `Rubric` enum
 built from them. It counts a withheld verdict and a request that was denied or failed apart, and
 reads the text of neither.
+
+The quiet-run `silent` bit ([SCHEDULE-9](../specs/schedule.md#SCHEDULE-9),
+[CLI-12](../specs/cli.md#CLI-12)) is not one of the twelve either. Only when `Task::check_quiet_marker`
+is enabled for a `--quiet` scheduled firing (`BRAVEBOT_SCHEDULE_ENTRY` beside
+`BRAVEBOT_SCHEDULE_QUIET=1`), `is_silent_answer` in `crates/agent/src/turn/result.rs` checks
+`answer.label().is_trusted()` while the policy is open and reads only a trusted `Outcome::answer`
+through `Policy::read_trusted_content` to test whether its trimmed text equals `[SILENT]`. The CLI
+emits that single driver-computed boolean as `"silent"` on the `--json` result object, and
+`bravebot-schedule` scans only that top-level boolean outside JSON strings to decide whether to skip
+`--deliver-to` on a `--quiet` entry. It never decodes `reply` or any untrusted field. A change that
+decodes `reply` outside `Policy::read_trusted_content` or lets an untrusted answer set `silent` to
+`true` is a violation of shape 1 or 3 and is not covered by this paragraph.
 
 ## The inverse mistake: inventing a violation
 

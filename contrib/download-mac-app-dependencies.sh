@@ -1,0 +1,73 @@
+#!/bin/sh
+# The release build treats bravebot's code as untrusted. It therefore
+#
+#  1. downloads the dependencies with network, running none of their code but Electron's installer,
+#     and then
+#  2. runs bravebot's build code without network, in an isolated environment.
+#
+# This script performs step 1 for the Mac app, which `make app-tars` builds. It must not run any
+# other file of this repository, and may only use node, npm, corepack and POSIX tools. The release
+# build runs only approved versions of this script. If you change it, then the release build must be
+# updated.
+#
+# Usage:
+#
+#   contrib/download-mac-app-dependencies.sh <ui> <downloads>
+#   make app-tars APP_DOWNLOADS=<downloads>
+#
+# where <ui> holds copies of ui/package.json, ui/pnpm-lock.yaml and ui/pnpm-workspace.yaml, and
+# <downloads> is the directory to fill, which `make app-tars` then builds from.
+set -eu
+
+if [ $# -ne 2 ]; then
+    echo "usage: $0 <ui> <downloads>" >&2
+    exit 2
+fi
+ui="$(realpath -- "$1")"
+mkdir -p "$2"
+downloads="$(realpath -- "$2")"
+
+version="$(sed -nE 's/^  electron@([^:(]*):$/\1/p' "$ui/pnpm-lock.yaml")"
+case "$version" in
+    "" | *[!0-9.]*)
+        echo "error: expected one release version of electron in pnpm-lock.yaml, found '$version'" >&2
+        exit 1
+        ;;
+esac
+
+# Each of these variables tells a tool where in <downloads> to keep its files. We set them for the
+# tools this script runs, and write them to <downloads>/env.mk, which `make app-tars` includes. That
+# way, the offline build looks for the files where this script put them.
+for setting in COREPACK_HOME=corepack pnpm_config_store_dir=pnpm-store \
+    pnpm_config_cache_dir=pnpm-cache electron_config_cache=electron; do
+    name="${setting%%=*}"
+    subdirectory="${setting#*=}"
+    export "$name=$downloads/$subdirectory"
+    echo "app-bundles: export $name = \$(abspath \$(APP_DOWNLOADS))/$subdirectory"
+done > "$downloads/env.mk"
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cp "$ui/package.json" "$ui/pnpm-lock.yaml" "$ui/pnpm-workspace.yaml" "$work/"
+(cd "$work" && corepack pnpm fetch --frozen-lockfile --ignore-scripts --ignore-pnpmfile)
+
+# The Mac app is built from Electron's prebuilt runtime: one zip per architecture, published with
+# each Electron release. The electron package on npm does not contain these zips. Instead, its
+# install.js downloads the zip for one platform and architecture into a cache, where the packager
+# finds it when it builds the app. So we install the electron package and run its install.js for
+# each Mac architecture.
+#
+# We name the package here, at the version the lockfile gives it, instead of installing it from the
+# lockfile. That way the install.js that runs is Electron's, and not that of whatever package the
+# lockfile calls `electron`. npm resolves the packages install.js uses from their version ranges,
+# not from the lockfile. We accept that because the packager later checks each zip against the
+# hashes in the electron package that the lockfile pins.
+#
+# install.js does nothing if it has already unpacked a Mac runtime, and both architectures unpack to
+# the same path. So each architecture is installed into its own directory, $work/electron-<arch>.
+for arch in arm64 x64; do
+    npm install --prefix "$work/electron-$arch" --no-save --no-audit --no-fund --ignore-scripts "electron@$version"
+    ELECTRON_INSTALL_PLATFORM=darwin ELECTRON_INSTALL_ARCH="$arch" \
+        node "$work/electron-$arch/node_modules/electron/install.js"
+done

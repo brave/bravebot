@@ -79,7 +79,15 @@ const GCLOUD: &str = "gcloud";
 ///   the opener judges them: the directory as one directory and the address as a
 ///   [`Names::BusAddress`]. Whether a service on such a socket can make `gio open` run code or
 ///   choose a handler was not shown ([SANDBOX-30](../../../docs/specs/sandboxing.md#SANDBOX-30)).
-const CODE_SELECTORS: [(&str, Names); 18] = [
+/// - `APPDATA` is where the CLI on Windows keeps its configuration directory (`%APPDATA%\gcloud`)
+///   when `CLOUDSDK_CONFIG` is not set, and `COMSPEC` is the shell the CLI starts. Both were run
+///   with the real CLI 594.0.1 on Windows: an `external_account` credential file under a planted
+///   configuration directory, reached through either `CLOUDSDK_CONFIG` or `APPDATA`, ran its
+///   executable for `auth application-default print-access-token`, and a planted `COMSPEC` ran
+///   the program it named for `info` and for `print-access-token`. `APPDATA` is judged as a
+///   directory and `COMSPEC` as a file, as the opener judges them. `HOME` and `USERPROFILE` alone
+///   did not move the directory and are not listed.
+const CODE_SELECTORS: [(&str, Names); 20] = [
     ("CLOUDSDK_PYTHON", Names::Program),
     ("CLOUDSDK_CONFIG", Names::Directory),
     ("CLOUDSDK_PYTHON_ARGS", Names::Options),
@@ -104,6 +112,8 @@ const CODE_SELECTORS: [(&str, Names); 18] = [
     ("XDG_CONFIG_DIRS", Names::Directories),
     selectors::XDG_RUNTIME_DIR,
     selectors::DBUS_SESSION_BUS_ADDRESS,
+    ("APPDATA", Names::Home),
+    ("COMSPEC", Names::File),
 ];
 
 /// Why no token could be had.
@@ -139,6 +149,11 @@ fn installed_in(path: &OsStr) -> PathBuf {
 /// selects code, generic or in [`CODE_SELECTORS`], that names a path a stage may write. The rest of
 /// the environment stays, since the other `CLOUDSDK_*` values are what the CLI is run to read.
 ///
+/// A `program` that is an asdf or pyenv shim is started in the root of its drive, so a
+/// `.tool-versions` a stage wrote in this process's directory or above it does not choose what the
+/// shim runs ([SANDBOX-30](../../../docs/specs/sandboxing.md#SANDBOX-30)). The token, login and
+/// revoke starts all come through here.
+///
 /// `None` for a `program` with no path separator, which is the empty path [`installed`] gives where
 /// no `gcloud` was found. Only a path [`installed`] returned is started (SANDBOX-30).
 fn command_for(program: &Path, args: &[&str]) -> Option<Command> {
@@ -146,7 +161,7 @@ fn command_for(program: &Path, args: &[&str]) -> Option<Command> {
         program,
         args,
         std::env::vars_os(),
-        &bravebot_sandbox::programs::outside_stage_writable,
+        &bravebot_sandbox::programs::Judge::recorded(),
     )
 }
 
@@ -156,7 +171,7 @@ fn command_for_with(
     program: &Path,
     args: &[&str],
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> Option<Command> {
     let held: Vec<(OsString, OsString)> = held.into_iter().collect();
     let mut command = bravebot_sandbox::programs::start_against(
@@ -556,24 +571,51 @@ mod tests {
 
     /// The token, login and revoke starts of `gcloud` when the person's environment is `held` and
     /// `writable` is the one directory a stage may write.
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn starts_against(held: &[(OsString, OsString)], writable: &Path) -> Vec<Command> {
+        starts_for_program(Path::new("/usr/bin/gcloud"), held, writable)
+    }
+
+    /// [`starts_against`] for the program `gcloud`, which a test of a shim names.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn starts_for_program(
+        gcloud: &Path,
+        held: &[(OsString, OsString)],
+        writable: &Path,
+    ) -> Vec<Command> {
         let row = writable.to_path_buf();
         let rows = std::slice::from_ref(&row);
         [TOKEN_ARGS, LOGIN_ARGS, REVOKE_ARGS]
             .into_iter()
             .map(|args| {
                 command_for_with(
-                    Path::new("/usr/bin/gcloud"),
+                    gcloud,
                     args,
                     held.iter().cloned(),
-                    &|file: &Path| {
-                        bravebot_sandbox::programs::outside_stage_writable_with(file, rows, &[])
-                    },
+                    &bravebot_sandbox::programs::Judge::given(rows, &[]),
                 )
                 .expect("an absolute path")
             })
             .collect()
+    }
+
+    /// SANDBOX-30. The regression it rejects: setting the working directory for the token start
+    /// alone, so a `.tool-versions` a stage wrote in the directory bravebot runs in makes the shim
+    /// run the program it names when the person logs in or signs out. The three starts of a shim
+    /// all have the filesystem root, and the three starts of a program that is not a shim have none.
+    #[test]
+    fn the_token_login_and_revoke_starts_of_a_shim_run_in_the_filesystem_root() {
+        let session = scratch_dir("gcloud-shim-cwd-session");
+        let safe = scratch_dir("gcloud-shim-cwd-safe");
+        let held = [(OsString::from("HOME"), safe.as_os_str().to_os_string())];
+        let shim = safe.join(".asdf").join("shims").join("gcloud");
+        let plain = safe.join("bin").join("gcloud");
+
+        for command in starts_for_program(&shim, &held, &session) {
+            assert_eq!(command.get_current_dir(), Some(Path::new("/")));
+        }
+        for command in starts_for_program(&plain, &held, &session) {
+            assert_eq!(command.get_current_dir(), None);
+        }
     }
 
     /// The answer of each of the token, login and revoke starts to `asks`, which must be the same
@@ -640,6 +682,31 @@ mod tests {
 
         assert!(turns_off_the_user_site(&home, &session));
         assert!(!turns_off_the_user_site(&safe, &session));
+    }
+
+    /// SANDBOX-30. The regression it rejects: judging the user base only by whether it lies inside
+    /// a stage directory, so a session opened on `~/.local/lib/python3.14/site-packages` leaves
+    /// `PYTHONNOUSERSITE` unset and a `usercustomize.py` the stage wrote runs in the next `gcloud`
+    /// start, outside confinement, with the person's access to `~/.config/gcloud`.
+    #[test]
+    fn the_gcloud_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base() {
+        let home = scratch_dir("gcloud-user-site-inside-home");
+        std::fs::remove_dir_all(&home).unwrap_or_default();
+        let site = home
+            .join(".local")
+            .join("lib")
+            .join("python3.14")
+            .join("site-packages");
+        std::fs::create_dir_all(&site).unwrap();
+        let beside = home.join(".config");
+        std::fs::create_dir_all(&beside).unwrap();
+
+        assert!(turns_off_the_user_site(&home, &site));
+        assert!(turns_off_the_user_site(
+            &home,
+            &home.join(".local").join("lib")
+        ));
+        assert!(!turns_off_the_user_site(&home, &beside));
     }
 
     /// A file or directory a stage can plant, under a row it holds, and a genuine one beside it that
@@ -731,6 +798,29 @@ mod tests {
             &session
         ));
         assert!(!withheld("CLOUDSDK_CONFIG", &genuine, &session));
+    }
+
+    /// A Windows configuration directory and shell are judged as the opener judges them. The real
+    /// CLI on Windows reads its configuration from `%APPDATA%\gcloud` and a credential file there
+    /// can name a program to run, and it starts the program `COMSPEC` names. The regression it
+    /// rejects: either name left out of [`CODE_SELECTORS`], so a directory or program a stage wrote
+    /// is the one the CLI reads or runs; `APPDATA` classed as options, so a genuine directory is
+    /// removed; or `COMSPEC` classed as a directory.
+    #[test]
+    fn a_windows_configuration_directory_or_shell_a_stage_may_write_is_not_the_one_gcloud_uses() {
+        let (session, _safe, planted, genuine) = planted_and_genuine("gcloud-windows-names");
+        let planted_directory = planted.parent().unwrap();
+        let genuine_directory = genuine.parent().unwrap();
+
+        assert!(withheld("APPDATA", planted_directory, &session));
+        assert!(withheld("APPDATA", Path::new("AppData"), &session));
+        assert!(withheld("APPDATA", &session.join("not-made-yet"), &session));
+        assert!(!withheld("APPDATA", genuine_directory, &session));
+
+        assert!(withheld("COMSPEC", &planted, &session));
+        assert!(withheld("COMSPEC", Path::new("cmd.exe"), &session));
+        assert!(withheld("COMSPEC", genuine_directory, &session));
+        assert!(!withheld("COMSPEC", &genuine, &session));
     }
 
     /// A value that is not text is judged as the bytes it is. A loop that skipped a value it cannot

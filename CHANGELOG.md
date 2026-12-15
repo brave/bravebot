@@ -1,5 +1,53 @@
+## [0.26.0](https://github.com/brave/bravebot/releases/tag/v0.26.0)
+
+ - Added an opt-in `image_generate` tool and an `/image-model` picker, which make images through an OpenAI-style endpoint. The `imageModel` setting is read only from your own settings, and `imageGif` lets a request ask for an animated GIF.
+ - Added sign-in to remote MCP servers that ask for OAuth, with `bravebot mcp auth <alias>` and `--oauth-scope` on `mcp add`. Tokens are kept readable by your account alone, renewed when they run out, and removed by `bravebot mcp remove`.
+ - Added a way for an MCP server to ask you for input while a call waits. ([#1562](https://github.com/brave/bravebot/issues/1562), [#1563](https://github.com/brave/bravebot/issues/1563))
+ - Added a task board for a team of delegates that can message each other, through the `swarm` setting, which is off by default and read only from your own settings.
+ - Added a Tip of the Day to the terminal opening screen and the desktop welcome card, with a General Settings switch and a Turn off tips button. `tipOfTheDay` in settings keeps the choice.
+ - Added `privateValues` to your own settings, such as your account email. A `run`, `fetch_url` or `download_url` that carries one is always put to you, whatever allowed the same line without it. ([#4502](https://github.com/brave/bravebot/issues/4502))
+ - Added `deepseek`, `fireworks-ai`, `moonshotai`, `huggingface`, `zai`, `nebius` and `baseten` as known gateway names, so a `provider` block for one of them needs no `baseURL`. A stated `baseURL` still wins, and import offers each under the variable opencode reads. ([#2997](https://github.com/brave/bravebot/issues/2997))
+ - Added a TypeScript SDK that runs the bravebot command line.
+ - Added project scope to `/model` and `/effort`, with `/model project clear`, `/model session clear` and the same for `/effort`. A session choice beats a project choice, which beats the global one.
+ - Added quiet scheduled runs, a history of each run's outcome, a warning after three failures in a row, and a Schedules page in the desktop Settings.
+ - Added arrow-key list selection to `auth login` and a guided first run.
+ - Added renaming a desktop conversation from the sidebar, the right-click menu and the Chat menu.
+ - Added plugin hook questions and runs to the desktop app.
+ - Added choosing one agent for a whole desktop chat, and the cost and last reason of a goal when it ends.
+ - Added a second yes on the fetch prompt, `s` in the terminal and "Fetch from this site for this chat" on the desktop, which lets later fetches of the same host go out unasked for the session.
+ - Added `modelID` and `name` on a gateway model entry, to send another id than the key and to label the picker. ([#2991](https://github.com/brave/bravebot/issues/2991))
+ - Added `npm` on a single model entry, so one provider entry can offer models over both chat completions and the Responses API, and made an `@ai-sdk/anthropic` entry reach the Messages API under any id.
+ - Added a client certificate, key and passphrase read from your own settings, which are re-read when settings are applied.
+ - Added reading a project's own `prompts/` directory for prompt files, where the trust map allows it.
+ - Added the share of a cache write kept for one hour to each request's usage event, the time since the previous request, and the share of cache misses with no cause the program can name.
+ - Changed the model list to be exactly what the models endpoint returns, with `claude-3-haiku` as the default. The retired names `automatic` and `automatic-bravebot` resolve to the default.
+ - Changed the write question to show every row of the change, where it stopped after a limit, and a re-granted path to lose a write given to a directory that was replaced.
+ - Changed the "still active" row under a finished turn to say what is running, such as "1 background job running", and to open `/status` when clicked.
+ - Changed `tui.wheelRows` to apply in approvals, a triple-click to wrap a paragraph, and `/panel` to gain keyboard routes. ([#2685](https://github.com/brave/bravebot/issues/2685))
+ - Changed more everyday read-only programs, including `od`, `xxd`, the digest programs and a read sent to `/dev/null`, to run without asking. A program that reads options from the environment is asked about.
+ - Changed `gh` approvals to take `--label` and `--author` on a list, `--branch` and `--status` on `run list`, and the planner to be told which forms a scope covers.
+ - Changed a Bedrock start with no tier model to say which setting is missing. ([#3770](https://github.com/brave/bravebot/issues/3770))
+ - Changed `download_url` to ask the same question as `fetch_url` when a redirect leaves the approved host. ([#2984](https://github.com/brave/bravebot/issues/2984))
+ - Changed a desktop conversation with a ChatGPT account and no model being served to ask which model to use, and a start after an approved import to ask which configured model to use.
+ - Changed the browser tools to say when a processor chose the element, and the dialog panel's Accept to wait until you have scrolled to the end.
+ - Changed a program started through an asdf or pyenv shim to run in the filesystem root, and the shim to lose `HOME` or its place in the program lookup where a directory a stage may write lies inside the version manager's directory.
+ - Changed multi-turn tool conversations on OpenAI-compatible services to read the previous answer from the cache, which costs less per turn.
+ - Fixed a program started on macOS being killed with signal 9 when another thread was in its first system call at the moment of the start. ([#5081](https://github.com/brave/bravebot/issues/5081))
+ - Fixed Windows connecting to a remote host when a pasted, dropped, linked or named path was a network path such as `\\host\share\x`, in file tools, `request_path`, links, language server answers, ACP sessions, plugins, sandbox entries and imported transcripts. These paths are now refused from their text.
+ - Fixed a `run` line's `<` source being read through a hard link to a protected file, in a credential location or under more spellings of a `denyRead` entry. ([#5083](https://github.com/brave/bravebot/issues/5083), [#5085](https://github.com/brave/bravebot/issues/5085))
+ - Fixed the AWS CLI start on Windows running a credential process planted in the working directory.
+ - Fixed a plugin hook running on a yes given before the plugin was updated, and a session keeping its plugin's MCP server after `/plugin update`. ([#5056](https://github.com/brave/bravebot/issues/5056))
+ - Fixed every turn to a Bedrock-hosted OpenAI model failing because it answers 400, not 403, to cache fields. They are now given up in turn.
+ - Fixed a Bedrock request to show thinking being refused with `thinking.type: Field required`.
+ - Fixed a Responses or gateway model's web search options reaching its request, and a path attached to a short option, as in `patch -ifetched.diff`, running unasked in a trusted directory.
+ - Fixed the macOS sandbox failing to start with a long list of write rows, by passing its profile through a file.
+ - Fixed `bravebot attach`, `bravebot reply` and message delivery waiting without end for a session that does not answer, and a client that sends slowly holding a session's socket open.
+ - Fixed a hook stopped at its time limit or by a cancel leaving the programs it started running on Windows. ([#3540](https://github.com/brave/bravebot/issues/3540))
+ - Fixed a session opened on a slow model service compacting against the default window, by keeping the window the listing last reported.
+
 ## [0.25.0](https://github.com/brave/bravebot/releases/tag/v0.25.0)
 
+ - Added `deepseek`, `fireworks-ai`, `moonshotai`, `huggingface`, `zai`, `nebius` and `baseten` as known gateway names, so a `provider` block for one of them needs no `baseURL` and `auth login gateway` offers it. A stated `baseURL` still wins. Import offers each under the variable opencode reads (`DEEPSEEK_API_KEY`, `FIREWORKS_API_KEY`, `MOONSHOT_API_KEY`, `HF_TOKEN`, `ZHIPU_API_KEY`, `NEBIUS_API_KEY`, `BASETEN_API_KEY`). ([#2997](https://github.com/brave/bravebot/issues/2997))
  - Added sign-in to Gemini on Google Vertex AI from `bravebot auth login`: with a key through `auth login gateway`, with the Google Cloud CLI through `auth login google`, or without the CLI through an OAuth client of your own in your own Google Cloud project. `auth status google` and `auth logout google` show and remove it. ([#4682](https://github.com/brave/bravebot/issues/4682), [#4683](https://github.com/brave/bravebot/issues/4683), [#4706](https://github.com/brave/bravebot/issues/4706))
  - Added `/goal` to the desktop app, which works towards a condition, checks it after each turn, shows it in the inspector and `/status`, and sends the work back until it is met.
  - Added `/loop` and `/after` to the desktop app, with a row beside the composer for each live loop.

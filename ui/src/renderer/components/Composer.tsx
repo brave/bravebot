@@ -15,6 +15,8 @@ import type { DroppedOnTask } from '../transcript'
 import { IconButton } from './IconButton'
 import { MentionList } from './MentionList'
 import { ModelPicker } from './ModelPicker'
+import { useAccountModelState } from '../account-model-offer'
+import { t } from '../i18n'
 import { SessionControlsMenu } from './SessionControlsMenu'
 import { SpendLimit } from './SpendLimit'
 import { VariantPicker } from './VariantPicker'
@@ -204,6 +206,7 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
     enhancement, onEnhance, onStopEnhance, onDismissEnhancement,
     handoff, onStopHandoff, onDropHandoff,
   } = props
+  const accountModel = useAccountModelState()
   // Read by the key handler, which Leo may keep from the first render.
   const latest = useRef(props)
   latest.current = props
@@ -676,6 +679,14 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
             {!botChat && <AgentPicker key={`agent-${session}`} session={session} askingTrust={askingTrust} running={running} onRefused={onAgentRefused} />}
             <VariantPicker key={`variant-${session}`} session={session} model={model} running={running} />
             <ModelPicker compact session={session} scope={scope} key={session} model={model} disabled={running} onChoose={onModel} />
+            {/* The question about the accounts' models, offered rather than opened, so it takes no
+                focus until the person presses it (CHATGPT-16, BACKEND-39, UI-003). */}
+            {accountModel.offer?.handle === session && !running && (
+              <Button kind="outline" size="tiny" className="pick-account-model-open" data-test="pick-account-model-open"
+                data-tooltip={t.uiPickAccountModelOpenHint()} onClick={accountModel.offer.open}>
+                {t.uiPickAccountModelOpen()}
+              </Button>
+            )}
             <IconButton icon={running ? 'stop-circle' : 'arrow-up'} label={running ? 'Stop' : 'Send'}
               shortcut={running ? '⌘.' : '⌘↩'}
               kind={running ? 'plain' : 'filled'} size="medium" className={running ? 'send stop' : 'send'}
