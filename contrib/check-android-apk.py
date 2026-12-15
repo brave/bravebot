@@ -95,7 +95,7 @@ def problems(debug, release, marker=MARKER):
     return found
 
 
-def elf(sections, names_size=None, bad_name=False):
+def elf(sections, names_size=None, bad_name=False, entry_size=64):
     """A minimal ELF64 little-endian file whose section names are `sections`, the first of which is
     taken as the names' own table."""
     import struct
@@ -112,18 +112,23 @@ def elf(sections, names_size=None, bad_name=False):
     header[0:4] = b"\x7fELF"
     header[4:6] = b"\x02\x01"
     header[0x28:0x30] = struct.pack("<Q", start)
-    header[0x3A:0x3C] = struct.pack("<H", 64)
+    header[0x3A:0x3C] = struct.pack("<H", entry_size)
     header[0x3C:0x3E] = struct.pack("<H", count)
     header[0x3E:0x40] = struct.pack("<H", names)
-    out = bytes(header) + table + bytes(64)
+    out = bytes(header) + table + bytes(entry_size)
     for number, name in enumerate(sections, 1):
-        entry = bytearray(64)
+        entry = bytearray(entry_size)
         entry[0:4] = struct.pack("<I", len(table) + 50 if bad_name and number == 1 else offsets[number - 1])
         if name == ".shstrtab":
             entry[0x18:0x20] = struct.pack("<Q", 64)
             entry[0x20:0x28] = struct.pack("<Q", len(table) if names_size is None else names_size)
         out += bytes(entry)
     return out
+
+
+def patched(data, offset, value):
+    """`data` with the two bytes at `offset` set to `value`, little-endian."""
+    return data[:offset] + value.to_bytes(2, "little") + data[offset + 2:]
 
 
 def selftest():
@@ -148,6 +153,12 @@ def selftest():
          has_symbol_table(elf([".text", ".shstrtab"], names_size=10**6)), True),
         ("a section named past the names table is not shown stripped",
          has_symbol_table(elf([".text", ".shstrtab"], bad_name=True)), True),
+        ("a section header size under 64 is not shown stripped",
+         has_symbol_table(elf([".text", ".shstrtab"], entry_size=48)), True),
+        ("a names section past the section count is not shown stripped",
+         has_symbol_table(patched(patched(elf([".text", ".shstrtab"]), 0x3C, 0), 0x3E, 0)), True),
+        ("a name with no end is not shown stripped",
+         has_symbol_table(elf([".text", ".shstrtab"], names_size=len(b"\0.text\0.shstrtab\0") - 1)), True),
         ("a release library that is not stripped",
          problems(complete, {**bare, f"lib/{ABIS[0]}/{LIBRARY}": elf([".text", ".symtab", ".shstrtab"])}),
          [f"the release APK's lib/{ABIS[0]}/{LIBRARY} is not stripped, so it carries its symbols"]),
