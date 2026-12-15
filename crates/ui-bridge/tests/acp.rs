@@ -45,8 +45,12 @@ impl Editor {
 
     /// An adapter whose settings are `settings` and the scripted endpoint as a gateway besides.
     fn on_settings(mut settings: Value, endpoint: &str, project: &Path) -> Self {
+        // A test that needs a roster of its own names the models under `provider.acp-test.models`;
+        // the address is the scripted endpoint's either way.
+        let models = settings["provider"]["acp-test"]["models"].clone();
         settings["provider"] = json!({"acp-test": {
-            "options": {"baseURL": endpoint}, "models": {"test": {}}
+            "options": {"baseURL": endpoint},
+            "models": if models.is_null() { json!({"test": {}}) } else { models },
         }});
         // Beside the project and not in it: a file inside a directory a stage may write is read as
         // a checkout's file where the sandbox cannot hold one file back (PERM-14), which would
@@ -576,6 +580,344 @@ fn an_editor_selects_three_modes_and_bypass_is_refused() {
         let answer = editor.response(id);
         assert_eq!(answer["error"]["code"], -32602, "{mode:?}: {answer}");
     }
+}
+
+/// ACP-14: `session/new` lists the options the session has, a `mode` option among them that
+/// mirrors the three modes and the session's own, and `session/set_config_option` answers for it
+/// with the whole list. A value the list does not offer, and an option it does not hold, are errors.
+///
+/// Rejects: a list with no `mode` option, a mode option that offers bypass or auto, a reply that
+/// carries only the changed option, and a value outside the list taken as a change.
+#[test]
+fn an_editor_changes_the_mode_through_the_options_the_session_lists() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("config-mode");
+    let mut editor = Editor::on("http://127.0.0.1:9", &project);
+    let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let made = editor.response(id)["result"].clone();
+    let session = made["sessionId"].as_str().unwrap().to_string();
+    let option_of = |options: &Value, name: &str| {
+        options
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|option| option["id"] == name)
+            .cloned()
+    };
+    let mode = option_of(&made["configOptions"], "mode").unwrap();
+    assert_eq!(mode["category"], "mode");
+    assert_eq!(mode["type"], "select");
+    assert_eq!(mode["currentValue"], "ask");
+    let offered: Vec<&str> = mode["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(offered, ["ask", "acceptEdits", "plan"]);
+    let id = editor.request(
+        "session/set_config_option",
+        json!({"sessionId": session, "configId": "mode", "value": "plan"}),
+    );
+    let answer = editor.response(id);
+    let mode = option_of(&answer["result"]["configOptions"], "mode").unwrap();
+    assert_eq!(mode["currentValue"], "plan", "{answer}");
+    for (config, value) in [("mode", "bypass"), ("mode", "auto"), ("nonsense", "x")] {
+        let id = editor.request(
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": config, "value": value}),
+        );
+        let answer = editor.response(id);
+        assert_eq!(
+            answer["error"]["code"], -32602,
+            "{config} {value}: {answer}"
+        );
+    }
+}
+
+impl Editor {
+    /// Every `session/update` the editor was sent so far whose kind is `kind`, oldest first.
+    fn updates(&self, kind: &str) -> Vec<Value> {
+        self.seen
+            .iter()
+            .filter(|message| message["method"] == "session/update")
+            .map(|message| message["params"]["update"].clone())
+            .filter(|update| update["sessionUpdate"] == kind)
+            .collect()
+    }
+
+    /// `session/set_config_option` and the response to it.
+    fn set_option(&mut self, session: &str, config: &str, value: &str) -> Value {
+        let id = self.request(
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": config, "value": value}),
+        );
+        self.response(id)
+    }
+}
+
+/// The option of the list `options` that has the id `name`.
+fn option_of(options: &Value, name: &str) -> Option<Value> {
+    options
+        .as_array()?
+        .iter()
+        .find(|option| option["id"] == name)
+        .cloned()
+}
+
+/// What an option offers, in the order it lists them.
+fn values_of(option: &Value) -> Vec<String> {
+    option["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["value"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The roster two models large, for a test of the `model` option.
+fn two_models() -> Value {
+    json!({
+        "model": "acp-test/test",
+        "provider": {"acp-test": {"models": {"test": {}, "other": {}}}},
+    })
+}
+
+/// ACP-14, rows 3 and 6: the `model` option lists the models of the person's roster and nothing
+/// else, and a pick of one of them is held for the session and sent as the model of the next turn.
+/// A value that is not in the roster is refused, a free string among them, and the option keeps its
+/// value.
+///
+/// Rejects: a `model` option that is absent or lists models the roster does not have, a pick that
+/// is taken but not sent with the turn (the turn goes to the configured model), a reply that does
+/// not hold the new value, and a model id not in the list taken as a pick.
+#[test]
+fn an_editor_picks_a_model_from_the_roster_and_the_next_turn_runs_on_it() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("config-model");
+    let (config, requests, server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on_settings(two_models(), &config.endpoint, &project);
+    let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let made = editor.response(id)["result"].clone();
+    let session = made["sessionId"].as_str().unwrap().to_string();
+    let model = option_of(&made["configOptions"], "model").unwrap();
+    assert_eq!(model["category"], "model");
+    assert_eq!(model["type"], "select");
+    assert_eq!(model["currentValue"], "acp-test/test", "{model}");
+    let mut offered = values_of(&model);
+    offered.sort();
+    assert_eq!(offered, ["acp-test/other", "acp-test/test"]);
+
+    for value in ["acp-test/missing", "other", "", "acp-test/other "] {
+        let answer = editor.set_option(&session, "model", value);
+        assert_eq!(answer["error"]["code"], -32602, "{value:?}: {answer}");
+    }
+    let answer = editor.set_option(&session, "model", "acp-test/other");
+    let model = option_of(&answer["result"]["configOptions"], "model").unwrap();
+    assert_eq!(model["currentValue"], "acp-test/other", "{answer}");
+    assert!(
+        option_of(&answer["result"]["configOptions"], "mode").is_some(),
+        "the reply was not the whole list: {answer}"
+    );
+
+    let prompt = editor.prompt(&session, text("hello"));
+    editor.answer_next(selected("allow-once"));
+    editor.response(prompt);
+    server.join().unwrap();
+    let sent: Value = serde_json::from_str(&requests.recv().unwrap()).unwrap();
+    assert_eq!(sent["model"], "other", "{sent}");
+}
+
+/// ACP-14, rows 4 and 7: the `thought_level` option offers no pick and the five levels. A pick is
+/// sent with the turns that follow and is recorded nowhere, so the person's own record of a level
+/// is what it was, and the pick that is no pick takes it back. A word that is not offered is
+/// refused.
+///
+/// Rejects: a pick recorded with `effort.set` (the person's file changes), a pick held and not sent
+/// with the turn, a "no pick" that leaves the level in force, a level outside the five taken as a
+/// pick, and a list that offers `bypass`-like extras.
+#[test]
+fn an_editor_picks_an_effort_level_that_rides_on_the_turns_and_is_recorded_nowhere() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("config-effort");
+    let (config, requests, server) = endpoint::endpoint(
+        vec![endpoint::answer(), endpoint::answer(), endpoint::answer()],
+        None,
+    );
+    let mut editor = Editor::on_settings(two_models(), &config.endpoint, &project);
+    let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let made = editor.response(id)["result"].clone();
+    let session = made["sessionId"].as_str().unwrap().to_string();
+    let level = option_of(&made["configOptions"], "thought_level").unwrap();
+    assert_eq!(level["category"], "thought_level");
+    assert_eq!(level["type"], "select");
+    assert_eq!(level["currentValue"], "default", "{level}");
+    assert_eq!(
+        values_of(&level),
+        ["default", "low", "medium", "high", "xhigh", "max"]
+    );
+    let recorded_before = bravebot_session::store::load_effort();
+
+    for value in ["bogus", "", "HIGH ", "off", "bypass"] {
+        let answer = editor.set_option(&session, "thought_level", value);
+        assert_eq!(answer["error"]["code"], -32602, "{value:?}: {answer}");
+    }
+    let answer = editor.set_option(&session, "thought_level", "high");
+    let level = option_of(&answer["result"]["configOptions"], "thought_level").unwrap();
+    assert_eq!(level["currentValue"], "high", "{answer}");
+
+    let sent_for = |editor: &mut Editor, words: &str| -> Value {
+        let prompt = editor.prompt(&session, text(words));
+        if words == "one" {
+            editor.answer_next(selected("allow-once"));
+        }
+        editor.response(prompt);
+        serde_json::from_str(&requests.recv_timeout(endpoint::LIMIT).unwrap()).unwrap()
+    };
+    let first = sent_for(&mut editor, "one");
+    assert_eq!(first["reasoning_effort"], "high", "{first}");
+    let second = sent_for(&mut editor, "two");
+    assert_eq!(
+        second["reasoning_effort"], "high",
+        "kept for the session: {second}"
+    );
+    assert_eq!(
+        bravebot_session::store::load_effort(),
+        recorded_before,
+        "a pick the editor made was recorded as the person's"
+    );
+
+    let answer = editor.set_option(&session, "thought_level", "default");
+    let level = option_of(&answer["result"]["configOptions"], "thought_level").unwrap();
+    assert_eq!(level["currentValue"], "default", "{answer}");
+    let third = sent_for(&mut editor, "three");
+    assert!(
+        third.get("reasoning_effort").is_none(),
+        "the pick was not taken back: {third}"
+    );
+    server.join().unwrap();
+}
+
+/// ACP-14, row 7 with BACKEND-43: a level the person's settings name applies to a session that
+/// picked none, and a level the editor picked for the session ranks above it for as long as it is
+/// picked; the pick that is no pick gives the settings' level back.
+///
+/// Rejects: a pick that is sent below the settings' level (the file wins), and a "no pick" that
+/// leaves the picked level in force.
+#[test]
+fn an_effort_pick_ranks_above_the_settings_level_and_default_gives_it_back() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("config-effort-ranks");
+    let (config, requests, server) = endpoint::endpoint(
+        vec![endpoint::answer(), endpoint::answer(), endpoint::answer()],
+        None,
+    );
+    let mut settings = two_models();
+    settings["effort"] = json!("low");
+    let mut editor = Editor::on_settings(settings, &config.endpoint, &project);
+    let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let session = editor.response(id)["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let sent_for = |editor: &mut Editor, words: &str| -> Value {
+        let prompt = editor.prompt(&session, text(words));
+        if words == "one" {
+            editor.answer_next(selected("allow-once"));
+        }
+        editor.response(prompt);
+        serde_json::from_str(&requests.recv_timeout(endpoint::LIMIT).unwrap()).unwrap()
+    };
+    let first = sent_for(&mut editor, "one");
+    assert_eq!(
+        first["reasoning_effort"], "low",
+        "the settings' level: {first}"
+    );
+    editor.set_option(&session, "thought_level", "high");
+    let second = sent_for(&mut editor, "two");
+    assert_eq!(
+        second["reasoning_effort"], "high",
+        "the pick ranks above the settings' level: {second}"
+    );
+    editor.set_option(&session, "thought_level", "default");
+    let third = sent_for(&mut editor, "three");
+    assert_eq!(
+        third["reasoning_effort"], "low",
+        "no pick gives the settings' level back: {third}"
+    );
+    server.join().unwrap();
+}
+
+/// ACP-14, rows 9 and 10: every change of the mode is told to the editor with `current_mode_update`,
+/// whichever of the two requests made it, and `modes` in the reply to `session/new` still names the
+/// mode. A change the editor made with `session/set_mode` is also told as the options again, since
+/// the `mode` option changed and the reply to that request carries none. A change made with
+/// `session/set_config_option` is answered with the list and is not told again as one. A request
+/// that does not change the mode tells nothing.
+///
+/// Rejects: a mode change that sends no `current_mode_update`, one that sends it for the mode
+/// before the change, a `set_mode` that leaves the `mode` option on the old value, a set_config_option
+/// that sends the list twice, and an update sent for a request the bridge refused.
+#[test]
+fn a_change_of_mode_is_told_to_the_editor_whichever_request_made_it() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("mode-updates");
+    let mut editor = Editor::on("http://127.0.0.1:9", &project);
+    let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let made = editor.response(id)["result"].clone();
+    let session = made["sessionId"].as_str().unwrap().to_string();
+    assert_eq!(made["modes"]["currentModeId"], "ask", "{made}");
+    assert!(editor.updates("current_mode_update").is_empty());
+
+    let id = editor.request(
+        "session/set_mode",
+        json!({"sessionId": session, "modeId": "plan"}),
+    );
+    assert!(editor.response(id).get("error").is_none());
+    let moved = editor.updates("current_mode_update");
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert_eq!(moved[0]["currentModeId"], "plan", "{moved:?}");
+    let listed = editor.updates("config_option_update");
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    let mode = option_of(&listed[0]["configOptions"], "mode").unwrap();
+    assert_eq!(mode["currentValue"], "plan", "{listed:?}");
+
+    let answer = editor.set_option(&session, "mode", "acceptEdits");
+    assert_eq!(
+        option_of(&answer["result"]["configOptions"], "mode").unwrap()["currentValue"],
+        "acceptEdits"
+    );
+    let moved = editor.updates("current_mode_update");
+    assert_eq!(moved.len(), 2, "{moved:?}");
+    assert_eq!(moved[1]["currentModeId"], "acceptEdits", "{moved:?}");
+    assert_eq!(
+        editor.updates("config_option_update").len(),
+        1,
+        "the list went out twice for one request"
+    );
+
+    // The same mode again, a refused word and a refused option change nothing, so tell nothing.
+    editor.set_option(&session, "mode", "acceptEdits");
+    editor.set_option(&session, "mode", "auto");
+    for word in ["bypass", "auto"] {
+        let id = editor.request(
+            "session/set_mode",
+            json!({"sessionId": session, "modeId": word}),
+        );
+        assert_eq!(editor.response(id)["error"]["code"], -32602, "{word}");
+    }
+    assert_eq!(editor.updates("current_mode_update").len(), 2);
+    assert_eq!(editor.updates("config_option_update").len(), 1);
 }
 
 /// AUTO-1, MODE-1: a session an editor opens asks where the person's settings open a window's in

@@ -42,7 +42,9 @@ it, so the notice stays due for the window.
 
 The agent advertises `loadSession: false`, no authentication methods, and prompt capabilities for
 text, links and images. It does not call the editor's file or terminal methods, so bytes an editor
-holds reach the agent only as a prompt or an attachment.
+holds reach the agent only as a prompt or an attachment. The options of [ACP-14](#ACP-14) are not
+a capability: the agent advertises nothing for them, and an editor reads them from the reply to
+`session/new`.
 
 The first prompt of a launch that is reporting crashes is preceded by one message of the session
 saying so, as [CRASH-12](crash-reports.md#CRASH-12) has it. It is a notification like any other
@@ -196,7 +198,23 @@ sessions in auto ([AUTO-1](auto-mode.md#AUTO-1)). The editor is offered no way t
 is the one that answers the questions, so the bridge an ACP server runs opens every session asking,
 and no session opens in auto and is moved.
 
+The `mode` option `session/new` lists in `configOptions` offers the same three modes and never
+`bypass` or `auto`, and `session/set_config_option` for it refuses the same words as
+`session/set_mode`. The reply to `session/new` keeps `modes` with the session's own mode in
+`currentModeId`, and `session/set_mode` keeps answering, for an editor that reads those.
+
+Every change of the session's mode is told to the editor as a `current_mode_update` naming the new
+mode: one made with `session/set_mode`, one made with `session/set_config_option`, and one the
+bridge makes without being asked, such as the mode a plan's approval chooses
+([MODE-14](permission-modes.md#MODE-14)). A change that did not come in a
+`session/set_config_option`, whose reply carries the options, is also told as a
+`config_option_update` holding all of them, so a selector drawn from either shows it. A request
+that is refused, and one naming the mode the session is already in, tell the editor nothing.
+
 `verified-by: bravebot_ui_bridge::acp::an_editor_selects_three_modes_and_bypass_is_refused`
+`verified-by: bravebot_ui_bridge::acp::an_editor_changes_the_mode_through_the_options_the_session_lists`
+`verified-by: bravebot_ui_bridge::acp::a_change_of_mode_is_told_to_the_editor_whichever_request_made_it`
+`verified-by: bravebot_ui_bridge::acp::a_mode_the_bridge_moved_is_told_as_a_mode_and_as_the_options`
 `verified-by: bravebot_ui_bridge::acp::a_session_an_editor_opens_asks_where_the_setting_opens_a_windows_in_auto`
 `verified-by: bravebot_ui_bridge::dispatch::a_bridge_opening_in_ask_opens_every_session_asking_where_the_setting_says_auto`
 `verified-by: bravebot_cli::acp::acp_refuses_the_flags_that_would_stop_the_editor_being_asked`
@@ -411,3 +429,67 @@ field is empty, as the emptiness check of `say()` is.
 `verified-by: bravebot_config::settings::only_a_boolean_true_under_acp_turns_the_slash_commands_on`
 `verified-by: bravebot_config::settings::a_checkout_layer_cannot_turn_the_slash_commands_on`
 `verified-by: bravebot_config::settings::a_managed_file_cannot_turn_the_slash_commands_on`
+
+<a id="ACP-14"></a>
+### ACP-14: an editor picks the model, the mode and the effort level of a session, and the picks are the session's alone
+
+**The options.** The reply to `session/new` carries `configOptions` beside `modes`. Each option is
+a `select` with an `id`, a `name`, a `category`, a `currentValue` and the `options` it takes, each
+of those a `value` and a `name`. The ids are fixed words and the names are sentences of the
+catalog; a model's name is the roster's, cut as any name is ([ACP-6](#ACP-6)). There are three:
+
+- `mode`, category `mode`, takes the three modes of [ACP-7](#ACP-7) and never `bypass` or `auto`.
+- `model`, category `model`, takes the id of each model in the roster `models.list` gives for the
+  session's directory, the list the model picker of the window shows
+  ([BACKEND-64](backends.md#BACKEND-64)). It is asked once, as `session/new` is answered, and not
+  again for the session. Its value is the model the session's turns would use until the editor
+  picks another. A roster that could not be read leaves the option out, and the session still
+  opens.
+- `thought_level`, category `thought_level`, takes `default` and the five levels `low`, `medium`,
+  `high`, `xhigh` and `max`, and is listed only while the model the session is on reads an effort
+  level ([BACKEND-22](backends.md#BACKEND-22)). For a model that reads none the option is left out,
+  and a request to set it is refused. Its value is `default` until the editor picks a level.
+
+**The request.** `session/set_config_option` takes `sessionId`, `configId` and `value`, changes the
+one option and answers `{"configOptions": [...]}` with all of them as they stand. A value the
+option did not offer is refused with invalid parameters (-32602), for each of the three: a mode
+other than the three, a model whose id is not in the roster (the value is never a name typed
+freely and is compared whole), a level that is not one of the six words as they are listed
+(`HIGH`, `high ` and `none` are refused), and any level while the model reads none. So is a
+`configId` that is none of the three, and a session the program did not open. A refused request
+changes nothing.
+
+**What a pick applies to.** A model pick and a level pick belong to the session that made them and
+are recorded nowhere: they write nothing under `~/.bravebot`, as `/model session`
+([commands.md](commands.md)) and `/effort session` ([CMD-35](commands.md#CMD-35)) write nothing,
+and they do not change what the terminal or the window records
+([SESSION-15](sessions.md#SESSION-15)). The adapter holds them and sends each with every turn it
+starts; the model is the turn's model, and a level is sent only while the model reads one and
+`default` sends none. A level sent with a turn outranks the recorded level and the settings files,
+as a level chosen for the running session does ([BACKEND-43](backends.md#BACKEND-43)). The reply
+to `session/new` and the `model` option name the model the settings would have chosen, so an
+editor that never picks sees the model a turn runs on. The turn's `effort` is a parameter of the
+in-process `turn.send` only; the host's allowlist does not list it, so a window or a device cannot
+send it ([layering.md](layering.md)).
+
+**What the editor is told.** Every change of the session's mode is sent as a `current_mode_update`
+([ACP-7](#ACP-7)). A mode the bridge moved without a request, and one made with `session/set_mode`,
+is also sent as a `config_option_update` holding every option. A mode changed with
+`session/set_config_option` is not sent as one, since its reply carries the options. The model and
+the effort level change only through `session/set_config_option`: the bridge has no event that
+changes either, so there is nothing else to send. Where one is added, it sends a
+`config_option_update` the same way.
+
+**Not in the options.** Nothing a model wrote, a tool returned or a file held reaches an option:
+the ids are fixed words, the model ids and names are the roster of the person's own configuration,
+and a value is accepted or refused by comparing it with what the option offers. The editor is the
+person's own client, as `session/set_mode` already treats it.
+
+`verified-by: bravebot_ui_bridge::acp::an_editor_changes_the_mode_through_the_options_the_session_lists`
+`verified-by: bravebot_ui_bridge::acp::an_editor_picks_a_model_from_the_roster_and_the_next_turn_runs_on_it`
+`verified-by: bravebot_ui_bridge::acp::an_editor_picks_an_effort_level_that_rides_on_the_turns_and_is_recorded_nowhere`
+`verified-by: bravebot_ui_bridge::acp::a_model_that_reads_no_effort_is_offered_no_thought_level`
+`verified-by: bravebot_ui_bridge::acp::a_change_of_mode_is_told_to_the_editor_whichever_request_made_it`
+`verified-by: bravebot_ui_bridge::acp::a_mode_the_bridge_moved_is_told_as_a_mode_and_as_the_options`
+`verified-by: bravebot_ui_bridge::effort::a_turn_names_a_level_of_its_own_or_none_and_a_bad_word_is_refused`
+`verified-by: bravebot_ui_bridge::allowlist::a_parameter_the_method_does_not_name_is_refused`

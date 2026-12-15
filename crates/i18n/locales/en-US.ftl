@@ -5065,6 +5065,18 @@ crash-reports-notice =
 acp-command-compact = shortens the conversation
 acp-command-compact-hint = what to keep in focus (optional)
 acp-command-status = shows the session status
+# The names and sentences an editor shows for the options an ACP session offers (ACP-14). The
+# sentences beside the levels are the ones the terminal's effort picker says.
+acp-config-mode = Mode
+acp-config-model = Model
+acp-config-effort = Effort
+acp-effort-default = Default
+acp-effort-default-hint = left to the settings and whichever service answers
+acp-effort-low = Low
+acp-effort-medium = Medium
+acp-effort-high = High
+acp-effort-xhigh = Extra high
+acp-effort-max = Max
 # Said once, before the first usage ping is sent: on the startup screen, or on standard error for a
 # run without one. The command, the key and the variable are the ways of turning it off, and are not a
 # translator's to reword.

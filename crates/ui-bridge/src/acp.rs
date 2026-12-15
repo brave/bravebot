@@ -15,6 +15,7 @@
 use crate::bridge::Bridge;
 use crate::protocol::{Event, Request};
 use bravebot_agent::diff::Change;
+use bravebot_session::store::Effort;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
@@ -113,7 +114,35 @@ struct Session {
     /// RETRIEVE-23). Said once, because the editor does not know the session id until `session/new`
     /// has answered, so nothing can be sent to it before then.
     opening_notes: Vec<String>,
+    /// The permission mode the session is in, by the name the bridge gives it (ACP-14). Kept so the
+    /// `mode` option reads the same as the bridge's, whoever moved it.
+    mode: String,
+    /// The models the person's roster offered when the session opened, which are the only values
+    /// the `model` option takes (ACP-14).
+    models: Vec<ModelRow>,
+    /// The model the roster named as the configured default, which the session runs on until the
+    /// editor picks another.
+    default_model: String,
+    /// The model the editor picked for this session. It is sent with each turn and recorded
+    /// nowhere, as `/model session` is (ACP-14).
+    model: Option<String>,
+    /// The effort level the editor picked for this session, sent with each turn and recorded
+    /// nowhere, as `/effort session` is (ACP-14). `None` is no pick.
+    effort: Option<Effort>,
 }
+
+/// One model of the roster, as the `model` option offers it.
+struct ModelRow {
+    id: String,
+    name: String,
+    /// Whether the service reads an effort level for this model, which is whether the `thought_level`
+    /// option is offered while the session is on it.
+    reads_effort: bool,
+}
+
+/// The value of the `thought_level` option that is no pick: whatever level the settings and the
+/// recorded choices give the session.
+const EFFORT_DEFAULT: &str = "default";
 
 /// What a `session/prompt` asks for once the trust question is settled.
 enum Work {
@@ -166,6 +195,34 @@ impl Shared {
             "method": "session/update",
             "params": { "sessionId": session, "update": update },
         }));
+    }
+
+    /// Record that `session` is now in `mode`, and say so (ACP-14). Nothing is sent where the
+    /// session is not held or was already in that mode, so a change the editor asked for and the
+    /// bridge's own report of it are told once.
+    ///
+    /// Every change sends `current_mode_update`. `listing` is whether the editor is also sent the
+    /// options again, which is so wherever the change did not come in a `session/set_config_option`
+    /// whose reply carries them.
+    fn moved_to_mode(&mut self, session: &str, mode: &str, listing: bool) {
+        let Some(held) = self.sessions.get_mut(session) else {
+            return;
+        };
+        if held.mode == mode {
+            return;
+        }
+        held.mode = mode.to_string();
+        let options = held.config_options();
+        self.notify(
+            session,
+            json!({ "sessionUpdate": "current_mode_update", "currentModeId": mode }),
+        );
+        if listing {
+            self.notify(
+                session,
+                json!({ "sessionUpdate": "config_option_update", "configOptions": options }),
+            );
+        }
     }
 
     fn reply(&mut self, id: Value, outcome: Result<Value, (i64, String)>) {
@@ -292,6 +349,7 @@ impl Acp {
             "authenticate" => Ok(json!({})),
             "session/new" => self.new_session(&params),
             "session/set_mode" => self.set_mode(&params),
+            "session/set_config_option" => self.set_config_option(&params),
             "session/prompt" => {
                 // Answered when the turn ends, or here if it cannot start.
                 self.prompt(id, &params);
@@ -435,16 +493,47 @@ impl Acp {
             )
             .map(str::to_string)
             .collect();
+        // The models the person's roster offers for this directory, which are the values the
+        // `model` option takes (ACP-14). Asked of the services the model picker asks, so a person
+        // sees the same list in an editor as in a window. A roster that could not be read leaves
+        // the option out, and the session still opens.
+        let (models, default_model) = match self.call("models.list", json!({ "directory": cwd })) {
+            Ok(listed) => (
+                listed["models"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| {
+                        Some(ModelRow {
+                            id: row["id"].as_str()?.to_string(),
+                            name: row["name"].as_str()?.to_string(),
+                            reads_effort: row["readsEffort"].as_bool() != Some(false),
+                        })
+                    })
+                    .collect(),
+                listed["defaultModel"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            ),
+            Err(_) => (Vec::new(), String::new()),
+        };
         let mut shared = self.lock();
-        shared.sessions.insert(
-            handle.clone(),
-            Session {
-                directory: cwd.to_string(),
-                opening_notes,
-                ..Session::default()
-            },
-        );
-        Ok(json!({ "sessionId": handle, "modes": modes("ask") }))
+        let held = Session {
+            directory: cwd.to_string(),
+            opening_notes,
+            mode: "ask".to_string(),
+            models,
+            default_model,
+            ..Session::default()
+        };
+        let options = held.config_options();
+        shared.sessions.insert(handle.clone(), held);
+        Ok(json!({
+            "sessionId": handle,
+            "modes": modes("ask"),
+            "configOptions": options,
+        }))
     }
 
     fn set_mode(&mut self, params: &Value) -> Result<Value, (i64, String)> {
@@ -456,9 +545,94 @@ impl Acp {
                 "`sessionId` and `modeId` are required".into(),
             ));
         };
+        // The bridge also takes `auto`, which an editor is not offered and ACP-7 refuses.
+        if !MODES.iter().any(|(id, _)| *id == mode) {
+            return Err((INVALID_PARAMS, format!("`{mode}` is not a mode on offer")));
+        }
         self.call("session.mode", json!({ "session": session, "mode": mode }))
             .map_err(failed)?;
+        self.lock().moved_to_mode(session, mode, true);
         Ok(json!({}))
+    }
+
+    /// `session/set_config_option` (ACP-14): one of the options `session/new` listed takes a value
+    /// from the list it offered. The answer is the whole list, as it stands after the change, so an
+    /// editor that drew the options from the reply to `session/new` draws them again from this one.
+    /// A model's pick and an effort pick are held for this session and sent with each turn; neither
+    /// is recorded, as `/model session` and `/effort session` record none.
+    fn set_config_option(&mut self, params: &Value) -> Result<Value, (i64, String)> {
+        let field = |name: &str| params.get(name).and_then(Value::as_str);
+        let (Some(session), Some(option), Some(value)) =
+            (field("sessionId"), field("configId"), field("value"))
+        else {
+            return Err((
+                INVALID_PARAMS,
+                "`sessionId`, `configId` and `value` are required".into(),
+            ));
+        };
+        if !self.lock().sessions.contains_key(session) {
+            return Err((INVALID_PARAMS, "unknown session".into()));
+        }
+        match option {
+            "mode" => {
+                if !MODES.iter().any(|(id, _)| *id == value) {
+                    return Err((INVALID_PARAMS, format!("`{value}` is not a mode on offer")));
+                }
+                self.call("session.mode", json!({ "session": session, "mode": value }))
+                    .map_err(failed)?;
+                self.lock().moved_to_mode(session, value, false);
+            }
+            "model" => {
+                let mut shared = self.lock();
+                let Some(held) = shared.sessions.get_mut(session) else {
+                    return Err((INVALID_PARAMS, "unknown session".into()));
+                };
+                if !held.models.iter().any(|row| row.id == value) {
+                    return Err((INVALID_PARAMS, format!("`{value}` is not a model on offer")));
+                }
+                held.model = Some(value.to_string());
+            }
+            "thought_level" => {
+                let mut shared = self.lock();
+                let Some(held) = shared.sessions.get_mut(session) else {
+                    return Err((INVALID_PARAMS, "unknown session".into()));
+                };
+                if !held.reads_effort() {
+                    return Err((
+                        INVALID_PARAMS,
+                        "the model this session is on reads no effort level".into(),
+                    ));
+                }
+                held.effort = if value == EFFORT_DEFAULT {
+                    None
+                } else {
+                    // Only a value the list offers, spelled as it spells it: `Effort::named` also
+                    // reads capitals and surrounding spaces, which the option does not list.
+                    match Effort::ALL
+                        .into_iter()
+                        .find(|level| level.as_str() == value)
+                    {
+                        Some(level) => Some(level),
+                        None => {
+                            return Err((
+                                INVALID_PARAMS,
+                                format!("`{value}` is not an effort level on offer"),
+                            ));
+                        }
+                    }
+                };
+            }
+            other => {
+                return Err((INVALID_PARAMS, format!("`{other}` is not an option")));
+            }
+        }
+        let options = self
+            .lock()
+            .sessions
+            .get(session)
+            .map(Session::config_options)
+            .unwrap_or_default();
+        Ok(json!({ "configOptions": options }))
     }
 
     fn prompt(&mut self, id: Value, params: &Value) {
@@ -583,7 +757,17 @@ impl Acp {
         }
     }
 
-    fn start_turn(&mut self, session: &str, turn: Value) {
+    fn start_turn(&mut self, session: &str, mut turn: Value) {
+        // The editor's picks ride on the turn they apply to (ACP-14). An effort pick is sent only
+        // while the model it was made for still reads one.
+        if let Some(held) = self.lock().sessions.get(session) {
+            if let Some(model) = &held.model {
+                turn["model"] = json!(model);
+            }
+            if let Some(level) = held.effort.filter(|_| held.reads_effort()) {
+                turn["effort"] = json!(level.as_str());
+            }
+        }
         // Answered before the turn starts, so a turn that ends first finds its prompt.
         let Err(failure) = self.call("turn.send", turn) else {
             return;
@@ -691,12 +875,120 @@ fn initialized() -> Value {
 fn modes(current: &str) -> Value {
     json!({
         "currentModeId": current,
-        "availableModes": [
-            { "id": "ask", "name": "Ask" },
-            { "id": "acceptEdits", "name": "Accept edits" },
-            { "id": "plan", "name": "Plan" },
-        ],
+        "availableModes": MODES
+            .iter()
+            .map(|(id, name)| json!({ "id": id, "name": name }))
+            .collect::<Vec<_>>(),
     })
+}
+
+/// The modes an editor may select, by the name the bridge knows each by, and the name it is
+/// drawn under (ACP-7). Bypass is not one of them, and neither is auto.
+const MODES: [(&str, &str); 3] = [
+    ("ask", "Ask"),
+    ("acceptEdits", "Accept edits"),
+    ("plan", "Plan"),
+];
+
+/// The levels the `thought_level` option offers besides [`EFFORT_DEFAULT`], cheapest first, with
+/// the name each is drawn under and the sentence the terminal's picker says beside it.
+fn effort_choices() -> [(Effort, String, String); 5] {
+    use bravebot_i18n::t;
+    [
+        (
+            Effort::Low,
+            t!(acp_effort_low).to_string(),
+            t!(effort_hint_low).to_string(),
+        ),
+        (
+            Effort::Medium,
+            t!(acp_effort_medium).to_string(),
+            t!(effort_hint_medium).to_string(),
+        ),
+        (
+            Effort::High,
+            t!(acp_effort_high).to_string(),
+            t!(effort_hint_high).to_string(),
+        ),
+        (
+            Effort::Xhigh,
+            t!(acp_effort_xhigh).to_string(),
+            t!(effort_hint_xhigh).to_string(),
+        ),
+        (
+            Effort::Max,
+            t!(acp_effort_max).to_string(),
+            t!(effort_hint_max).to_string(),
+        ),
+    ]
+}
+
+impl Session {
+    /// The model the session's next turn is sent on: the editor's pick, or the configured one.
+    fn current_model(&self) -> &str {
+        self.model.as_deref().unwrap_or(&self.default_model)
+    }
+
+    /// Whether a level is read for the model the session is on. A model the roster does not list
+    /// is taken to read one, as the roster says of a model it knows nothing about.
+    fn reads_effort(&self) -> bool {
+        let current = self.current_model();
+        self.models
+            .iter()
+            .find(|row| row.id == current)
+            .is_none_or(|row| row.reads_effort)
+    }
+
+    /// Every option the session has, in the form `session/new`, `session/set_config_option` and
+    /// `config_option_update` all carry (ACP-14). The `model` option is left out where the roster
+    /// could not be read, and the `thought_level` option where the model does not read a level.
+    fn config_options(&self) -> Value {
+        use bravebot_i18n::t;
+        let mut options = vec![json!({
+            "id": "mode",
+            "name": t!(acp_config_mode).to_string(),
+            "category": "mode",
+            "type": "select",
+            "currentValue": self.mode,
+            "options": MODES
+                .iter()
+                .map(|(id, name)| json!({ "value": id, "name": name }))
+                .collect::<Vec<_>>(),
+        })];
+        if !self.models.is_empty() {
+            options.push(json!({
+                "id": "model",
+                "name": t!(acp_config_model).to_string(),
+                "category": "model",
+                "type": "select",
+                "currentValue": self.current_model(),
+                "options": self
+                    .models
+                    .iter()
+                    .map(|row| json!({ "value": row.id, "name": plain(&row.name) }))
+                    .collect::<Vec<_>>(),
+            }));
+            if self.reads_effort() {
+                let mut levels = vec![json!({
+                    "value": EFFORT_DEFAULT,
+                    "name": t!(acp_effort_default).to_string(),
+                    "description": t!(acp_effort_default_hint).to_string(),
+                })];
+                levels.extend(effort_choices().map(|(level, name, hint)| {
+                    json!({ "value": level.as_str(), "name": name, "description": hint })
+                }));
+                options.push(json!({
+                    "id": "thought_level",
+                    "name": t!(acp_config_effort).to_string(),
+                    "category": "thought_level",
+                    "type": "select",
+                    "currentValue": self.effort.map_or(EFFORT_DEFAULT, Effort::as_str),
+                    "options": levels,
+                }));
+            }
+        }
+        Value::Array(options)
+    }
 }
 
 fn options(remember: bool, allow: &str, reject: &str) -> Value {
@@ -1201,6 +1493,17 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             }
             say(&mut shared, &session, &compact_text(data));
             finish(&mut shared, &session, "end_turn");
+        }
+        // A mode the bridge moved without the editor asking, such as the one a plan's approval
+        // chooses (MODE-14): the editor is told the mode and the options again, so a selector of
+        // either kind shows it (ACP-14).
+        "session.mode" => {
+            let Some(mode) = data["permissionMode"].as_str() else {
+                return;
+            };
+            if MODES.iter().any(|(id, _)| *id == mode) {
+                shared.moved_to_mode(&session, mode, true);
+            }
         }
         "turn.done" => {
             if let Some(text) = data["reply"].as_str() {
@@ -2887,6 +3190,138 @@ mod tests {
             .map(|entry| entry["status"].as_str().expect("status"))
             .collect();
         assert_eq!(statuses, ["in_progress", "pending", "completed"]);
+    }
+
+    /// ACP-14, rows 8 and 9: a mode the bridge moved without the editor asking, such as the one a
+    /// plan's approval chooses (MODE-14), is told with `current_mode_update` and with the options
+    /// again, so a selector of either kind shows it. The bridge reports the same change a second
+    /// time (its report follows every change of the mode, whoever made it), and that, a mode the
+    /// editor is not offered and a session this side does not hold say nothing.
+    ///
+    /// Rejects: a bridge-made change told with one of the two updates only, one told twice, `auto`
+    /// shown to an editor that is offered three modes, and an update for a session unknown here.
+    #[test]
+    fn a_mode_the_bridge_moved_is_told_as_a_mode_and_as_the_options() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([(
+                "s".to_string(),
+                Session {
+                    mode: "plan".into(),
+                    ..Session::default()
+                },
+            )]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+        }));
+        let moved = |mode: &str| json!({ "permissionMode": mode });
+        on_event(
+            &shared,
+            Event::new("session.mode", "s", moved("acceptEdits")),
+        );
+        let updates = || -> Vec<Value> {
+            written
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|message| message["params"]["update"].clone())
+                .collect()
+        };
+        let told = updates();
+        let kinds: Vec<&str> = told
+            .iter()
+            .map(|update| update["sessionUpdate"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["current_mode_update", "config_option_update"]);
+        assert_eq!(told[0]["currentModeId"], "acceptEdits");
+        assert_eq!(told[1]["configOptions"][0]["id"], "mode");
+        assert_eq!(told[1]["configOptions"][0]["currentValue"], "acceptEdits");
+
+        on_event(
+            &shared,
+            Event::new("session.mode", "s", moved("acceptEdits")),
+        );
+        on_event(&shared, Event::new("session.mode", "s", moved("auto")));
+        on_event(&shared, Event::new("session.mode", "other", moved("plan")));
+        assert_eq!(updates().len(), 2, "{:?}", updates());
+    }
+
+    /// ACP-14, row 4: the `thought_level` option is listed only while the model the session is on
+    /// reads an effort level. A model that reads none is offered no level to pick, the `model`
+    /// option is still there, and a pick of the other model brings the level back.
+    ///
+    /// Rejects: a list that offers `thought_level` for a model whose roster row says it reads no
+    /// effort, and one that keeps judging by the configured model after the editor picked another.
+    #[test]
+    fn a_model_that_reads_no_effort_is_offered_no_thought_level() {
+        let model = |id: &str, reads_effort: bool| ModelRow {
+            id: id.to_string(),
+            name: id.to_string(),
+            reads_effort,
+        };
+        let ids = |session: &Session| -> Vec<String> {
+            session
+                .config_options()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|option| option["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let mut session = Session {
+            mode: "ask".into(),
+            models: vec![model("reads", true), model("plain", false)],
+            default_model: "plain".into(),
+            ..Session::default()
+        };
+        assert_eq!(ids(&session), ["mode", "model"]);
+        assert!(!session.reads_effort());
+
+        session.model = Some("reads".into());
+        assert_eq!(ids(&session), ["mode", "model", "thought_level"]);
+        assert!(session.reads_effort());
+
+        session.model = Some("plain".into());
+        assert_eq!(ids(&session), ["mode", "model"]);
+    }
+
+    /// ACP-14, row 4: a `thought_level` pick is refused while the model the session is on reads no
+    /// effort level, the session keeps no level, and the same pick is taken once the editor has
+    /// picked a model that reads one.
+    ///
+    /// Rejects: a pick taken for a model that reads no level (it would be held and shown as the
+    /// option's value though no list offered it), and a refusal judged by the configured model after
+    /// the editor picked another.
+    #[test]
+    fn a_thought_level_is_refused_while_the_model_reads_no_effort() {
+        let model = |id: &str, reads_effort: bool| ModelRow {
+            id: id.to_string(),
+            name: id.to_string(),
+            reads_effort,
+        };
+        let mut acp = Acp::new(Box::new(|_| {}), Box::new(|| {}), None);
+        acp.lock().sessions.insert(
+            "s".to_string(),
+            Session {
+                mode: "ask".into(),
+                models: vec![model("reads", true), model("plain", false)],
+                default_model: "plain".into(),
+                ..Session::default()
+            },
+        );
+        let pick = json!({"sessionId": "s", "configId": "thought_level", "value": "high"});
+        let refused = acp.set_config_option(&pick).unwrap_err();
+        assert_eq!(refused.0, INVALID_PARAMS, "{refused:?}");
+        assert!(acp.lock().sessions["s"].effort.is_none());
+
+        acp.lock().sessions.get_mut("s").unwrap().model = Some("reads".into());
+        acp.set_config_option(&pick).unwrap();
+        assert!(acp.lock().sessions["s"].effort.is_some());
     }
 
     /// PROMPT-1: the title of a call in the editor is the bridge's spelling of the file it names,

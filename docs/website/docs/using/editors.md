@@ -41,6 +41,27 @@ terminal and the desktop app show, and the three share one record, so a person t
 told in another. Nothing is written to standard output outside the protocol, and a launch that is
 not reporting says nothing. See [`crashReports`](../customize/configuration.md#crashreports).
 
+## Model, mode and effort level
+
+An editor that draws session options shows three selectors, and each is changed from the editor.
+
+- **Mode** offers `ask`, `acceptEdits` and `plan`. It never offers `bypass` or `auto`, and a request
+  for either is refused. An editor that reads `modes` and uses `session/set_mode` goes on working.
+  Every change of the mode, including the one a plan's approval makes, is sent to the editor as a
+  `current_mode_update` message, so its selector shows the mode the session is in. A change that did
+  not come from the editor's own `session/set_config_option` request is also followed by a
+  `config_option_update` message that lists the options again.
+- **Model** offers the models of your roster for the session's directory, the list the desktop
+  model picker shows. It is read once, when the session opens, and the option is left out where the
+  roster could not be read. A model that is not in the list is refused.
+- **Effort level** offers `default`, `low`, `medium`, `high`, `xhigh` and `max`, and is left out while
+  the model the session is on reads no effort level. `default` leaves the level to your settings.
+
+A model or an effort level picked in the editor applies to that session's next turn and every one
+after it, and is recorded nowhere: it does not change the model or level the terminal and the desktop
+app start with, as `/model session` and `/effort session` do not. A level picked here outranks the
+level in your settings files for that session.
+
 ## Settings that were not read
 
 Before the reply to your first prompt in a session, the editor shows a message for each key in your

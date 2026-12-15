@@ -7,6 +7,16 @@
 # No count is kept here. Two branches that each translate a message both edit the count, so it
 # conflicts where the lists themselves merge cleanly, and a count nothing reads is wrong quietly.
 
+fr:acp-config-effort
+fr:acp-config-mode
+fr:acp-config-model
+fr:acp-effort-default
+fr:acp-effort-default-hint
+fr:acp-effort-high
+fr:acp-effort-low
+fr:acp-effort-max
+fr:acp-effort-medium
+fr:acp-effort-xhigh
 fr:agent-rule-approval-file
 fr:agent-rule-approval-header
 fr:agent-rule-approval-keep
