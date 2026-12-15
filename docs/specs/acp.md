@@ -528,8 +528,8 @@ start the terminal and does not read what is typed in it.
 
 **Without one.** Any other client (the capability absent, false or not a boolean) is offered the
 same methods without `type`, `args` or `env`, and the description ends with the sentence "Run
-this in a terminal: bravebot auth login <id>", so a person can read what to type. The alternative
-considered was offering none, which leaves the person with no hint that the agent needs a sign-in.
+this in a terminal: bravebot auth login <id>", so a person can read what to type. Offering none
+would leave the person with no hint that the agent needs a sign-in.
 
 **`authenticate`.** A `methodId` that is none of the ids the agent advertised in this process is
 refused with invalid parameters (-32602), whatever it is: another case (`BRAVE`), a way
@@ -613,9 +613,10 @@ absent value is no answer. The answers travel to the bridge as the `chosen` and 
 window sends in `ask.reply`, where the driver checks and records them as it does a window's
 ([ASK-5](tools/ask-user.md#ASK-5)); nothing here branches on a word a person typed.
 
-**Not decided here.** The shape is that of the Agent Client Protocol's `elicitation/create` as the
-repository's author understood it, and was not checked against the published schema from this
-checkout.
+**Open question.** The field names and nesting of the `elicitation/create` request (`mode`,
+`sessionId`, `message`, `requestedSchema`) and of its reply (`result.action`, `result.content`) are
+not confirmed against the published Agent Client Protocol schema. A mismatch shows as an editor
+that declines or fails every form.
 
 `verified-by: bravebot_ui_bridge::acp::a_client_that_advertised_forms_is_put_the_planners_question_as_one`
 `verified-by: bravebot_ui_bridge::acp::a_client_that_did_not_advertise_forms_is_put_none`

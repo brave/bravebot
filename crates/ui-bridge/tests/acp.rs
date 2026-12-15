@@ -407,7 +407,7 @@ fn only_the_ways_the_launcher_passed_are_offered() {
 
 /// ACP-15: `authenticate` with an id the agent did not advertise is a refusal, whatever the id.
 /// An id `bravebot auth login` would take but this launcher did not offer is refused too. The
-/// regression it rejects: every `authenticate` answered as a success, as before.
+/// regression it rejects: every `authenticate` answered with a success whatever the id.
 #[test]
 fn authenticate_refuses_an_id_the_agent_did_not_advertise() {
     let mut editor = offering(&[Way::Brave]);
@@ -431,9 +431,8 @@ fn authenticate_refuses_an_id_the_agent_did_not_advertise() {
 /// way signed in now. Before the key is stored it is the authentication-required error, which names
 /// the command to run; once the key is stored it is a success. A way the person is not signed in to
 /// stays refused after another way's key is stored, and the answer never carries the key. The
-/// regressions it rejects: a success for every advertised id whether or not a sign-in is held (the
-/// agent before this row), a refusal for every one, and a success for a way because some other way
-/// is signed in.
+/// regressions it rejects: a success for every advertised id whether or not a sign-in is held, a
+/// refusal for every one, and a success for a way because some other way is signed in.
 #[test]
 fn authenticate_succeeds_only_for_a_way_that_is_signed_in() {
     const KEY: &str = "placeholder-brave-key-for-acp-15";
