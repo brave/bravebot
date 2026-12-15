@@ -849,6 +849,9 @@ pub(crate) fn file_reference(value: &str) -> Option<&str> {
 /// `{env:}` and `{file:}` are this case: they name nothing, so they are not references, and the
 /// braces would otherwise be stored as a token, a URL or a model id. A whole-value `{file:path}`
 /// is one too. Only `options.apiKey` reads a file, and a host or a model would keep the braces.
+///
+/// A model id is not a host. [`refused_model_id`] is this plus a whole-value `{env:NAME}`, which
+/// a request would otherwise send as the id. A host and the top-level `model` resolve that form.
 pub(crate) fn embedded_substitution(value: &str) -> bool {
     if env_reference(value).is_some() {
         return false;
@@ -856,6 +859,14 @@ pub(crate) fn embedded_substitution(value: &str) -> bool {
     ["{env:", "{file:"]
         .iter()
         .any(|opening| value.contains(opening))
+}
+
+/// Whether a model id is a substitution this program does not make.
+///
+/// A whole-value `{env:NAME}` is resolved for a host and for the top-level `model`. A model listed
+/// under a provider is sent as written, so the same form there would leave as the braces.
+pub(crate) fn refused_model_id(value: &str) -> bool {
+    embedded_substitution(value) || env_reference(value).is_some()
 }
 
 /// A field whose value held a substitution inside a longer string.
@@ -1348,14 +1359,14 @@ impl Provider {
                 faults.push((id.clone(), ValueField::BaseUrl, ValueFault::Substitution));
             }
             if let Some(serde_json::Value::Object(models)) = entry.get("models") {
-                for stated in models.values() {
+                for (key, stated) in models {
                     let id_of = stated
                         .as_object()
                         .and_then(|model| {
                             string(model.get("modelID")).or_else(|| string(model.get("id")))
                         })
                         .or_else(|| stated.as_str().map(str::to_string));
-                    if id_of.as_deref().is_some_and(embedded_substitution) {
+                    if refused_model_id(key) || id_of.as_deref().is_some_and(refused_model_id) {
                         faults.push((id.clone(), ValueField::Model, ValueFault::Substitution));
                     }
                 }
@@ -3269,7 +3280,7 @@ fn models(
         .filter_map(|(key, body)| {
             // A value met while iterating the block, with no key to look it up by.
             let entry = body.as_object();
-            if embedded_substitution(key) {
+            if refused_model_id(key) {
                 refused = true;
                 return None;
             }
@@ -3284,7 +3295,7 @@ fn models(
             } else {
                 key.clone()
             };
-            if embedded_substitution(&sent) {
+            if refused_model_id(&sent) {
                 refused = true;
                 return None;
             }
@@ -7367,6 +7378,36 @@ mod tests {
             provider.credential(|_| None),
             Credential::NotNeeded
         ));
+    }
+
+    /// BACKEND-77: a model listed under a provider is sent as written, so a whole-value `{env:NAME}`
+    /// there would leave as the braces. A host and the top-level `model` still resolve that form.
+    #[test]
+    fn an_env_reference_as_a_listed_model_is_refused() {
+        let named = "{env:MODEL}";
+        let as_model = format!(
+            r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1"}}, "models": {{{named:?}: {{}}}}}}}}}}"#
+        );
+        let parsed = one(&as_model);
+        assert!(parsed.models.is_empty(), "{named}");
+        assert!(parsed.value_faults.contains(&ValueField::Model), "{named}");
+        let faults = Provider::value_faults(&serde_json::from_str(&as_model).expect("json"));
+        assert!(
+            faults
+                .iter()
+                .any(|(_, field, _)| *field == ValueField::Model),
+            "{named}"
+        );
+        let sent = format!(
+            r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1"}}, "models": {{"kept": {{"id": {named:?}}}}}}}}}}}"#
+        );
+        let parsed = one(&sent);
+        assert!(parsed.models.is_empty(), "sent id");
+        assert!(
+            Provider::value_faults(&serde_json::from_str(&sent).expect("json"))
+                .iter()
+                .any(|(_, field, _)| *field == ValueField::Model)
+        );
     }
 
     /// A block naming a key file names a credential, so a header named for the credential is refused
