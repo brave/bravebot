@@ -4,7 +4,7 @@
 // You can obtain one at https://mozilla.org/MPL/2.0/.
 
 rootProject.name = "bravebot"
-include(":app")
+include(":app", ":core", ":session")
 
 pluginManagement {
     repositories {

@@ -10,9 +10,11 @@ jna = "5.19.1"
 # What the generated Kotlin's futures run on.
 coroutines = "1.11.0"
 junit = "4.13.2"
+# The Kotlin the Android Gradle plugin builds with, which the plain Kotlin module uses as well.
+kotlin = "2.2.10"
 
 # Libraries the Android Gradle plugin's lint tool runs on, which the plugin chooses and whose
-# versions have advisories. They are not dependencies of the app: app/build.gradle.kts gives the
+# versions have advisories. They are not dependencies of the app: the root build.gradle.kts gives the
 # lint tool these first fixed versions. Remove each when the plugin's own choice is past it.
 lint-bouncycastle = "1.85"
 lint-guava = "33.7.2-jre"
@@ -26,3 +28,5 @@ junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

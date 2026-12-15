@@ -39,7 +39,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 CRATE = "bravebot-session-bindings"
 LIBRARY = "bravebot_session_bindings"
-# The NDK the app is built with, which the app's Gradle build pins too.
+# The NDK the app is built with, which the Gradle build of the app and of the library pins too.
 NDK_VERSION = "27.1.12297006"
 # The lowest Android release the app runs on (Android 12), which the NDK's linker is told.
 MIN_SDK = 31
