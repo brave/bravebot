@@ -3160,6 +3160,7 @@ impl Settings {
                 .layers_said_no_permissions
                 .unwrap_or_else(|| self.permissions.is_empty())
             && self.model.is_none()
+            && !self.model_fault
             && self.effort.is_none()
             && self.prompt_cache_ttl.is_none()
             && self.editor_mode.is_none()
@@ -12044,6 +12045,17 @@ mod tests {
                 "{key}: named file inside the workspace"
             );
         }
+    }
+
+    /// A file whose only content is a refused model still said something, which `doctor` names, so
+    /// the settings are not empty. A refused model is not stored as a model, and a row left out of
+    /// `is_empty` would print "no settings.json" above the report of that refusal.
+    #[test]
+    fn a_refused_model_alone_is_not_an_empty_settings() {
+        let settings = Settings::parse(r#"{"model": "gpt-{env:X}"}"#);
+        assert!(settings.model().is_none());
+        assert!(settings.model_fault());
+        assert!(!settings.is_empty());
     }
 
     /// A file whose only content is a refused key still said something, which `doctor` names, so the

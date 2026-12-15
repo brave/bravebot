@@ -1140,8 +1140,9 @@ keys can share one sent id and still be different requests.
 
 A whole-value `{env:NAME}` in `options.baseURL`, or in the top-level `model` key, names a variable.
 `NAME` is a non-empty variable name. The variable is read when a request needs the host or the
-model, from the process environment and then the settings `env` block, through the lookup a
-gateway credential already uses. A variable exported during an open session is the one the next
+model, from the process environment. A variable written only in the settings `env` block is not
+one of these: that block is what a gateway credential reads, and a host and a model read the
+process the way a header does. A variable exported during an open session is the one the next
 request reads.
 
 The value that comes back for `options.baseURL` must be an `http` or `https` URL. A missing
