@@ -989,8 +989,7 @@ check-android-device:
 	python3 contrib/check-android-device.py --build debug $(if $(SERIAL),--serial $(SERIAL))
 	python3 contrib/check-android-device.py --build release $(if $(SERIAL),--serial $(SERIAL))
 
-# The install the desktop application's recipes start from: here, and for the two Windows packaging
-# steps below.
+# The desktop application's recipes start from this install, here and for the Windows bundles below.
 UI_INSTALL ?= pnpm --dir ui install --frozen-lockfile
 check-ui-build: check-extension
 	$(UI_INSTALL)
@@ -1177,18 +1176,18 @@ app-bundle:
 # ui/scripts/linux-package.mjs holds.
 APP_ARCHES = arm64:arm64 amd64:x64
 
-# `make app-tars APP_DOWNLOADS=<dir>` builds the Mac app without network, from what
-# contrib/download-mac-app-dependencies.sh downloaded into <dir>. That script also writes
-# <dir>/env.mk, which tells corepack, pnpm and Electron's downloader where in <dir> it put their
-# files. The variables below keep the tools offline, so that anything missing is an error rather
-# than a download.
+# `make app-tars app-tars-windows APP_DOWNLOADS=<dir>` builds the Mac and Windows apps without
+# network, from what contrib/download-app-dependencies.sh downloaded into <dir>. That script also
+# writes <dir>/env.mk, which tells corepack, pnpm and Electron's downloader where in <dir> it put
+# their files. The variables below keep the tools offline, so that anything missing is an error
+# rather than a download.
 ifdef APP_DOWNLOADS
 # make cannot handle spaces in these paths, and working around that would be hard.
 $(if $(word 2,$(APP_DOWNLOADS)),$(error APP_DOWNLOADS must not contain spaces))
 include $(APP_DOWNLOADS)/env.mk
-app-bundles: export COREPACK_ENABLE_NETWORK = 0
-app-bundles: export pnpm_config_offline = true
-app-bundles: export ELECTRON_SKIP_BINARY_DOWNLOAD = 1
+app-bundles app-bundles-windows: export COREPACK_ENABLE_NETWORK = 0
+app-bundles app-bundles-windows: export pnpm_config_offline = true
+app-bundles app-bundles-windows: export ELECTRON_SKIP_BINARY_DOWNLOAD = 1
 endif
 
 .PHONY: app-release
@@ -1343,21 +1342,33 @@ app-packages-linux:
 		echo "wrote dist/bravebot-app-linux-$$arch.deb dist/bravebot-app-linux-$$arch.rpm"; \
 	done
 
-# The Windows half of the same thing, and the first of its two steps:
+# This is the Windows half of the same thing:
 #
-#   reads   dist/bravebot-rpc-windows-<arch>.exe, dist/bravebot-ui-files-windows-<arch>.exe
-#   writes  ui/dist/Brave Bot-win32-<x64|arm64>/
+#   reads   dist/bravebot-<name>-windows-<arch>.exe, for <name> rpc, ui-files, desktop-setup and
+#           desktop-launcher
+#   writes  dist/bravebot-app-windows-<arch>-setup.exe, unsigned
 #
 # for <arch> arm64 and amd64 again, from `make windows-amd64 windows-arm64 strip`. Like
 # `app-bundles` this runs on any host: everything platform-specific about a Windows bundle is the
 # icon and the version resource in `Brave Bot.exe`, which `@electron/packager` writes with resedit,
-# a JavaScript library, so no Windows node and no Wine is involved. The release job then signs
-# every PE in the bundle where it lies: `Brave Bot.exe`, both helpers, and Electron's own DLLs.
-# `app-release-windows` is this and the second step with nothing in between, so the second step
-# uses the packages the first one installed rather than installing them again.
+# a JavaScript library, and the installer is the setup program of crates/windows-setup with the
+# bundle appended to it, which contrib/sign-windows-app.py does in Python. So no Windows node and no
+# Wine is involved.
+#
+# It takes three steps, because signing goes between the last two. `app-bundles-windows` writes a
+# fused, unsigned bundle per architecture to ui/dist/Brave Bot-win32-<x64|arm64>/, and
+# `app-tars-windows` writes a tar of each beside the setup program and the launcher, which is all
+# the machine that signs is given. There contrib/sign-windows-app.py signs every PE in the tar,
+# appends them to the setup program and signs that. `app-release-windows` runs the script with
+# --unsigned instead, which writes the same installer without a signature, to test with.
 .PHONY: app-release-windows
-app-release-windows: app-bundles-windows
-	$(MAKE) app-installers-windows UI_INSTALL=true
+app-release-windows: app-tars-windows
+	@set -e; mkdir -p dist; for pair in $(APP_ARCHES); do \
+		arch=$${pair%%:*}; \
+		python3 contrib/sign-windows-app.py --unsigned ui/dist/bravebot-app-windows-$$arch.tar \
+			dist/bravebot-app-windows-$$arch-setup.exe; \
+		echo "wrote dist/bravebot-app-windows-$$arch-setup.exe, unsigned"; \
+	done
 
 .PHONY: app-bundles-windows
 app-bundles-windows:
@@ -1383,22 +1394,28 @@ app-bundles-windows:
 		(cd ui && node scripts/package.mjs --executables="$$stage/$$arch" --platform=win32 --arch=$$electron); \
 	done
 
-# The second step, which puts each signed bundle in its installer:
+# This writes what contrib/sign-windows-app.py takes: a tar of each bundle with the installer's two
+# executables beside it, under the names the script reads.
 #
-#   reads   ui/dist/Brave Bot-win32-<x64|arm64>/
-#   writes  dist/bravebot-desktop-windows-<arch>-setup.exe
+#   reads   what `app-bundles-windows` reads, and dist/bravebot-desktop-setup-windows-<arch>.exe and
+#           dist/bravebot-desktop-launcher-windows-<arch>.exe
+#   writes  ui/dist/bravebot-app-windows-<arch>.tar, beside what `app-bundles-windows` writes
 #
-# The installer is NSIS, per user, and written by electron-builder from the bundle as it lies, so
-# the signatures on it are the ones installed; ui/scripts/windows-installer.mjs says what else it
-# fixes. It runs on Windows or a Mac and not on Linux, where electron-builder needs Wine to write the
-# uninstaller, so a release runs it on the Windows node that signed the bundles, which then signs the
-# two installers too.
-.PHONY: app-installers-windows
-app-installers-windows:
-	$(UI_INSTALL)
-	@set -e; for pair in $(APP_ARCHES); do \
+# The tars stay out of dist/ for the reason the Mac's do. They are ustar, which is all the script
+# reads, and COPYFILE_DISABLE keeps the tar of macOS from adding the `._` members it refuses.
+.PHONY: app-tars-windows
+app-tars-windows: app-bundles-windows
+	@set -e; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
+	for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; electron=$${pair#*:}; \
-		node ui/scripts/windows-installer.mjs --bundle="ui/dist/Brave Bot-win32-$$electron" --arch=$$arch --out=dist; \
+		mkdir "$$stage/$$arch"; \
+		for name in desktop-setup desktop-launcher; do \
+			install -m 0755 dist/bravebot-$$name-windows-$$arch.exe "$$stage/$$arch/bravebot-$$name.exe"; \
+		done; \
+		COPYFILE_DISABLE=1 tar --format=ustar -cf ui/dist/bravebot-app-windows-$$arch.tar \
+			-C ui/dist "Brave Bot-win32-$$electron" \
+			-C "$$stage/$$arch" bravebot-desktop-setup.exe bravebot-desktop-launcher.exe; \
+		echo "wrote ui/dist/bravebot-app-windows-$$arch.tar"; \
 	done
 
 # The CLI's Linux packages, the ones the apt and dnf repositories will serve, built on a Linux
@@ -1577,13 +1594,13 @@ strip:
 # Nothing in this repository runs this, and the publish job hashes the signed binaries itself.
 # It is the statement of the format those files have to be in: the digest alone, with no filename
 # beside it, which is the only thing the npm postinstall accepts. SHA256SUMS is the conventional
-# form of the same hashes, for verifying a download by hand. The desktop application's two
+# form of the same hashes, for verifying a download by hand. The desktop application's
 # executables are left out: they go into its own packages and are not assets of their own.
 .PHONY: checksums
 checksums:
 	@cd dist && rm -f ./*.sha256 SHA256SUMS && \
 	for f in $(BINARY)-*; do \
-		case "$$f" in bravebot-rpc-*|bravebot-ui-files-*) continue;; esac; \
+		case "$$f" in bravebot-rpc-*|bravebot-ui-files-*|bravebot-desktop-*) continue;; esac; \
 		shasum -a 256 "$$f" | awk '{print $$1}' > "$$f.sha256"; \
 		shasum -a 256 "$$f" >> SHA256SUMS; \
 	done
@@ -1765,7 +1782,8 @@ endef
 # runs; the container exists only so the binary can be copied out. Every target's image also
 # holds the desktop application's two executables, which land beside the CLI under the names
 # `app-bundles`, `app-bundles-linux` and `app-bundles-windows` read, and are stripped with it.
-# The Windows pair gets the `.exe` the CLI asset beside it has, since that is the name the
+# Windows adds the installer's setup program and launcher, which `app-tars-windows` reads. The
+# Windows executables get the `.exe` the CLI asset beside them has, since that is the name the
 # bundle carries.
 define extract
 	mkdir -p dist
@@ -1774,7 +1792,7 @@ define extract
 	docker cp tmp-$(BINARY)-$(2):/$(BINARY) dist/$(call artifact,$(2))
 	$(if $(or $(findstring darwin,$(2)),$(findstring linux,$(2))),for helper in bravebot-rpc bravebot-ui-files; do \
 		docker cp tmp-$(BINARY)-$(2):/$$helper dist/$$helper-$(2) || exit 1; done)
-	$(if $(findstring windows,$(2)),for helper in bravebot-rpc bravebot-ui-files; do \
+	$(if $(findstring windows,$(2)),for helper in bravebot-rpc bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do \
 		docker cp tmp-$(BINARY)-$(2):/$$helper dist/$$helper-$(2).exe || exit 1; done)
 	docker rm tmp-$(BINARY)-$(2)
 endef

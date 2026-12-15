@@ -123,7 +123,7 @@ READ_BY_INSTALLER_TESTS = {
 # target, and is packaged and installed on Windows once it lands, since main and every tag build
 # and install them whatever changed.
 WINDOWS_INSTALLER_SCRIPTS = (
-    "ui/scripts/windows-installer.mjs", "ui/scripts/check-windows-install.mjs",
+    "contrib/sign-windows-app.py", "ui/scripts/check-windows-install.mjs",
     "ui/scripts/package.mjs", "ui/scripts/fuses.mjs",
 )
 
@@ -268,6 +268,9 @@ def classify_by_area(path, desktop, fuzz):
             found.add("ui")
         if parts[1] in fuzz:
             found.add("fuzz")
+        # Only the Windows installer's jobs run its setup program and launcher.
+        if parts[1] == "windows-setup":
+            found |= {"build", "installers"}
         # The SDK's tests run the bravebot binary built from the workspace, so any crate can
         # change what they find.
         if parts[2:] == ["Cargo.toml"]:
@@ -571,11 +574,11 @@ CASES = (
     ("ui/package.json", {"ui", "npm", "rust"}),
     ("ui/pnpm-lock.yaml", {"ui", "npm", "rust"}),
     ("ui/pnpm-workspace.yaml", {"ui", "npm"}),
-    ("ui/scripts/windows-installer.mjs", {"ui", "build", "installers"}),
+    ("contrib/sign-windows-app.py", {"ui", "build", "installers"}),
+    ("crates/windows-setup/src/install.rs", {"rust", "sdk", "build", "installers"}),
     ("ui/scripts/check-windows-install.mjs", {"ui", "build", "installers"}),
     ("ui/scripts/package.mjs", {"ui", "build", "installers"}),
     ("ui/scripts/fuses.mjs", {"ui", "build", "installers"}),
-    ("ui/scripts/windows-installer.test.mjs", {"ui"}),
     ("ui/src/renderer/i18n/messages.gen.ts", {"rust", "ui"}),
     ("ui/src/main/external-open.ts", {"rust", "ui"}),
     ("ui/scripts/external-open-electron.test.mjs", {"rust", "ui"}),

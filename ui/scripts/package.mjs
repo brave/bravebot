@@ -289,7 +289,14 @@ async function main() {
     // too, so that it can use zips downloaded before it ran. XDG_CACHE_HOME would not do, because
     // `@electron/get` ignores it on macOS.
     download: { checksums: electronChecksums(), cacheRoot: process.env.electron_config_cache },
-    extraResource: [profile.agent, profile.files, ...(platform === 'darwin' ? ['build/Assets.car'] : [])],
+    // The Windows installer copies `icon.ico` out of the bundle for the Start menu entry, whose icon
+    // has to outlive the version it came with.
+    extraResource: [
+      profile.agent,
+      profile.files,
+      ...(platform === 'darwin' ? ['build/Assets.car'] : []),
+      ...(platform === 'win32' ? ['build/icon.ico'] : []),
+    ],
     // What not to carry. `target` is the Rust build directory and is gigabytes of object
     // files; `src` and `crates` are sources whose output is already in `out/`. Leaving any of
     // them in would ship the whole workshop with the furniture.
