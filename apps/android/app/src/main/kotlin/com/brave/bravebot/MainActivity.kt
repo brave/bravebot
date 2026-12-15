@@ -13,11 +13,14 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.brave.bravebot.core.WindowPolicy
-import com.brave.bravebot.session.R as SessionR
+import java.util.Locale
+import uniffi.bravebot_session_bindings.ListStatus
+import uniffi.bravebot_session_bindings.Piece
+import uniffi.bravebot_session_bindings.listStatusMessage
 
 /**
- * The app's one screen so far: a line of the phone's words, read from the resources the build
- * writes from the catalogs, to show the build carries them.
+ * The app's one screen so far: a line of the phone's words, said in Rust in the device's language,
+ * to show the build carries them.
  */
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -27,7 +30,10 @@ class MainActivity : Activity() {
         }
         // The window is laid out behind the system bars on Android 15 and later, so the line is
         // kept clear of them and of a display cutout, and it is as big as its text so its bounds are the words' own.
-        val line = TextView(this).apply { setText(SessionR.string.phone_list_empty) }
+        val words = listStatusMessage(Locale.getDefault().toLanguageTag(), ListStatus.EMPTY)
+            ?.pieces
+            ?.joinToString("") { (it as? Piece.Words)?.text.orEmpty() }
+        val line = TextView(this).apply { text = words }
         val root = FrameLayout(this).apply {
             addView(
                 line,

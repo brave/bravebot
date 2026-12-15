@@ -155,7 +155,7 @@ QUIET_UNDER = ("docs/", "agents/", "contrib/", ".githooks/", "verify/")
 DESKTOP = ("ui-bridge", "ui-files")
 
 # The crates the Android app builds: the session client's bindings with everything they name, and
-# the one that writes the phone's words as Android resources. A test of this file holds the list to
+# the one that holds the phone's words. A test of this file holds the list to
 # what the manifests say.
 ANDROID_CRATES = frozenset({
     "core", "i18n", "listener", "session-bindings", "session-client", "session-presenter",
@@ -606,7 +606,7 @@ CASES = (
     ("contrib/check-android-device.py", {"android"}),
     ("contrib/check-android-deps.py", {"android", "deps"}),
     ("crates/session-bindings/src/objects.rs", {"rust", "sdk", "android"}),
-    ("crates/i18n/src/android.rs", {"rust", "sdk", "android"}),
+    ("crates/i18n/src/said.rs", {"rust", "sdk", "android"}),
     ("contrib/check-mobile.py", {"rust"}),
     ("contrib/check-code-selectors.py", {"rust"}),
     ("contrib/check-refused-locations.py", {"rust"}),
