@@ -5420,10 +5420,16 @@ impl Drop for SetWhenDropped {
     }
 }
 
+/// Longest `wait_until_blocked_in` waits. The held capture stops the turn from ending, so a call
+/// that blocks without being named `tool` would otherwise wait forever. It is far above what a
+/// loaded runner needs (the failure in #5273 came at 10 seconds), so it only ends a test that
+/// has already failed.
+const BLOCKED_AT_BOUNDARY_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Polls until a capture made inside `tool`'s call is blocked at the boundary, and panics with a
-/// message once the turn has ended without one. The wait is for that event and has no time limit
-/// of its own, so a slow machine only makes the test slower. The span a blocked capture records is
-/// written only once it has entered, so
+/// message once the turn has ended without one or `BLOCKED_AT_BOUNDARY_LIMIT` has passed. The
+/// panic drops the capture the caller holds as it unwinds, so the turn ends and the test reports
+/// the message. The span a blocked capture records is written only once it has entered, so
 /// [`FileAuthority::blocked_now`](bravebot_core::file_authority::FileAuthority::blocked_now)
 /// is what says the call has reached the boundary (TS-005).
 fn wait_until_blocked_in(
@@ -5431,9 +5437,10 @@ fn wait_until_blocked_in(
     tool: &str,
     turn_ended: &AtomicBool,
 ) {
+    let deadline = std::time::Instant::now() + BLOCKED_AT_BOUNDARY_LIMIT;
     while !authority.blocked_now().contains(&Some(tool)) {
         assert!(
-            !turn_ended.load(Ordering::SeqCst),
+            !turn_ended.load(Ordering::SeqCst) && std::time::Instant::now() < deadline,
             "no {tool} call ever blocked at the file boundary: {:?}",
             authority.blocked_now()
         );
