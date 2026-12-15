@@ -338,6 +338,8 @@ mod tests {
         assert_eq!(numbered_prompt(Some(&json!(-1))), None);
         assert_eq!(numbered_prompt(Some(&Value::Null)), None);
         assert_eq!(numbered_prompt(None), None);
+        // Past 2^53 a float is not an exact prompt ordinal, even when it has no fraction.
+        assert_eq!(numbered_prompt(Some(&json!(1e17))), None);
     }
 
     fn problem() -> Problem {

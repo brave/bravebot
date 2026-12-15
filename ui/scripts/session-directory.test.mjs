@@ -52,7 +52,10 @@ test('offering a folder does not make it one a bot may be pinned to', () => {
 test('the request handler makes a bot home again for session.new and session.open, before forwarding them', () => {
   const index = readFileSync('src/main/index.ts', 'utf8')
   const home = readFileSync('src/main/session-home.ts', 'utf8')
-  const handler = index.slice(index.indexOf("ipcMain.handle('bravebot:request'"), index.indexOf("ipcMain.handle('bravebot:export'"))
+  // The handler is registered with the constant, so the wire value is not in this file.
+  const from = index.indexOf('ipcMain.handle(REQUEST_CHANNEL')
+  const exportAt = index.indexOf("ipcMain.handle('bravebot:export'")
+  const handler = index.slice(from, exportAt === -1 ? index.length : exportAt)
   const call = handler.indexOf('forwardPreparedSession(method, params')
   assert.ok(call > 0, 'a saved conversation reopened in a deleted home has the folder back before it opens')
   assert.match(handler.slice(0, call), /method === 'session\.new' \|\| method === 'session\.open'/)

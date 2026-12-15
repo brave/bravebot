@@ -249,6 +249,32 @@ pub(super) fn edit_prompt(
     Ok(())
 }
 
+/// Hand the terminal to the editor for the selected memory, and save what comes back.
+///
+/// The editor gets the terminal the way a prompt's editor does. A turn of this bot already
+/// running is refused before the editor starts. A refusal is said on the bots pane.
+///
+/// `running` is read before the handover. The session stays borrowed across the editor, and the
+/// closure that gives the terminal back cannot see it.
+pub(super) fn edit_memory(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    held: &mut Held<'_>,
+    shown: crate::memory_view::Shown,
+) -> io::Result<()> {
+    let running = held.session.bots().memory_turn_is_running();
+    let mouse = held.session.mouse_captured();
+    let edited = handed_over(
+        terminal,
+        give_back_for_a_program,
+        || crate::memory_view::save_from_editor(&shown, running, crate::memory_view::edit),
+        |terminal| take_again_from_a_program(terminal, mouse),
+    )?;
+    if let Err(refused) = edited {
+        held.session.bots_mut().say(refused);
+    }
+    Ok(())
+}
+
 /// Hand the transcript to the user's editor, and take nothing back from it.
 ///
 /// The terminal is given up and taken back the way it is for a prompt, since an editor needs the

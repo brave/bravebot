@@ -175,6 +175,7 @@ fn every_handover_goes_through_the_one_that_gives_back_and_takes_again() {
 
     for entry in [
         "edit_prompt",
+        "edit_memory",
         "show_transcript",
         "open_file_in_editor",
         "edit_body",

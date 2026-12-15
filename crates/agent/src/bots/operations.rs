@@ -330,6 +330,11 @@ pub fn record_conversation_in(
         if !is_identifier(id) || !is_absolute_path(directory) {
             return Err(Refused::Conversation);
         }
+        // A new session starts its archive at zero. Keeping the previous session's length
+        // drops every later note until the new archive passes that length.
+        if held.session.as_deref() != Some(id) {
+            held.archived = 0;
+        }
         held.session = Some(id.to_string());
         if !held
             .conversations
@@ -2806,6 +2811,44 @@ mod tests {
         assert_eq!(top.updated, NOW + 23.0);
         same_identity(&top, &before);
         assert_eq!(std::fs::read(&definition).unwrap(), bytes);
+
+        let directory = absolute(&scratch, "proj-next");
+        let moved = wrote(record_conversation_in(
+            &scratch.home(),
+            &scratch.data(),
+            "editor",
+            "s-2",
+            &directory,
+            None,
+            NOW + 24.0,
+            WAIT,
+        ));
+        assert_eq!(moved.session.as_deref(), Some("s-2"));
+        assert_eq!(moved.archived, 0, "a new session kept the previous archive");
+        let again = wrote(record_conversation_in(
+            &scratch.home(),
+            &scratch.data(),
+            "editor",
+            "s-2",
+            &directory,
+            None,
+            NOW + 25.0,
+            WAIT,
+        ));
+        assert_eq!(
+            again.archived, 0,
+            "recording the same session reset the archive"
+        );
+        let risen = wrote(record_archived_in(
+            &scratch.home(),
+            &scratch.data(),
+            "editor",
+            1.0,
+            NOW + 26.0,
+            WAIT,
+        ));
+        assert_eq!(risen.archived, 1);
+        assert_eq!(risen.session.as_deref(), Some("s-2"));
     }
 
     #[test]
@@ -3223,6 +3266,25 @@ mod tests {
         assert!(matches!(refused, Refused::Definition(_)), "{refused}");
         assert_eq!(scratch.bots_text(), before);
         assert_eq!(scratch.row("dev").definition, None);
+
+        for slug in ["ghost", "../x"] {
+            let before = scratch.bots_text();
+            let refused = migrate_with(
+                &scratch.home(),
+                &scratch.data(),
+                slug,
+                NOW,
+                WAIT,
+                not_a_slug,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(refused, Refused::NoSuchBot(ref name) if name == slug),
+                "{slug} {refused:?}"
+            );
+            assert_eq!(scratch.bots_text(), before, "{slug}");
+            assert!(!scratch.home().join("agents").exists(), "{slug}");
+        }
     }
 
     #[test]

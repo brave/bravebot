@@ -1018,8 +1018,13 @@ impl Held<'_> {
         self.session.dismiss_suggestion();
         let mut sending = Some((prompt, whose));
         while let Some((prompt, wrote)) = sending {
-            if !self.address_the_bot_before_the_turn(config, &prompt) {
+            if !self.address_the_bot_before_the_turn(config, &prompt, wrote) {
                 break;
+            }
+            // The gate has accepted this prompt. A consolidation was not begun with the previous
+            // turn, so begin it now: the memory pane reads a running turn and refuses an edit.
+            if wrote == super::turns::Wrote::Consolidation && !self.session.a_turn_is_running() {
+                self.session.begin_a_drivers_turn(prompt.clone());
             }
             // Here as well as at the top of the outer loop, which no turn in this chain
             // goes back round until the last one ends.
@@ -1121,11 +1126,12 @@ impl Held<'_> {
         &mut self,
         config: &mut Config,
         prompt: &str,
+        wrote: super::turns::Wrote,
     ) -> bool {
         match super::bot::gate_turn(self.session, self.workspace) {
             super::bot::TurnGate::NotABot => true,
             super::bot::TurnGate::Refused(why) => {
-                self.session.unwind_a_refused_bot_turn(prompt, why);
+                self.refuse_the_bot_turn(prompt, wrote, why);
                 false
             }
             super::bot::TurnGate::Ready(name) => {
@@ -1137,13 +1143,24 @@ impl Held<'_> {
                     &self.answers.rules.permissions,
                     &name,
                 ) {
-                    self.session.unwind_a_refused_bot_turn(prompt, why);
+                    self.refuse_the_bot_turn(prompt, wrote, why);
                     false
                 } else {
                     true
                 }
             }
         }
+    }
+
+    /// A person's prompt goes back to the box. A consolidation was never their turn, so a refusal
+    /// notes the reason and leaves the finished turn, the queue and the box as they were.
+    fn refuse_the_bot_turn(&mut self, prompt: &str, wrote: super::turns::Wrote, why: String) {
+        if wrote == super::turns::Wrote::Consolidation {
+            self.session.note(why);
+            self.session.end_consolidation();
+            return;
+        }
+        self.session.unwind_a_refused_bot_turn(prompt, why);
     }
 
     pub(super) fn record_a_finished_bot_turn(&mut self, prompt: &str) {
@@ -1443,7 +1460,11 @@ mod tests {
             run_settings: &run_settings,
         };
         assert!(
-            !held.address_the_bot_before_the_turn(&mut config, &prompt),
+            !held.address_the_bot_before_the_turn(
+                &mut config,
+                &prompt,
+                crate::app::turns::Wrote::ThePerson,
+            ),
             "the turn was sent"
         );
         the_refusal_left_the_session_idle(held.session, &prompt, needle, taken);
@@ -1471,6 +1492,126 @@ mod tests {
     #[test]
     fn a_queued_line_is_kept_when_a_bot_turn_is_refused_and_the_prompt_returns() {
         refused(None, "does not resolve", &Taken::Queue("waiting line"));
+    }
+
+    /// A consolidation the gate refuses was never a turn. The finished turn stays, the queued
+    /// line stays queued, and the box is not given the driver's sentence.
+    #[test]
+    fn a_refused_consolidation_leaves_the_finished_turn_the_queue_and_the_box() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let profile = bravebot_agent::home::profile().expect("a profile");
+        let bot_home = profile.join("keeper-home");
+        std::fs::create_dir_all(&bot_home).expect("the bot home");
+        let mut workspace = Workspace::new(&bot_home).expect("a workspace");
+        let home_text = workspace.root().to_str().expect("utf-8").to_string();
+        write_bots(&serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": home_text,
+        }]));
+        let mut session = Session::new("none");
+        session.as_bot("keeper".to_string());
+        let sent = "remember this";
+        session.set_input(sent);
+        let begun = session.submit().expect("the line was sent");
+        session.complete("ok", Vec::new(), 0);
+        let turns = session.turns;
+        let transcript: Vec<_> = session
+            .transcript
+            .iter()
+            .map(|entry| (entry.speaker, entry.text.clone()))
+            .collect();
+        session.set_input("typed while it ran");
+        session.status = crate::state::Status::Working;
+        assert!(session.queue(), "the line was not queued");
+        session.status = crate::state::Status::Idle;
+        let state = profile.join("answers");
+        std::fs::create_dir_all(&state).expect("answers");
+        let mut answers = opening_answers(&mut session, &state, workspace.root());
+        let mut conversation = Conversation::new();
+        let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
+        let mut scratch = None;
+        let settings = Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        let mut config = config();
+        let mut held = Held {
+            session: &mut session,
+            conversation: &mut conversation,
+            stored: &mut stored,
+            answers: &mut answers,
+            workspace: &mut workspace,
+            scratch: &mut scratch,
+            settings: &settings,
+            run_settings: &run_settings,
+        };
+        let prompt = "bring the memory up to date";
+        assert!(
+            !held.address_the_bot_before_the_turn(
+                &mut config,
+                prompt,
+                crate::app::turns::Wrote::Consolidation,
+            ),
+            "the consolidation was sent"
+        );
+        let after: Vec<_> = held
+            .session
+            .transcript
+            .iter()
+            .map(|entry| (entry.speaker, entry.text.clone()))
+            .collect();
+        assert!(
+            after.starts_with(&transcript),
+            "the finished turn was restored: {after:?}"
+        );
+        assert_eq!(
+            after.len(),
+            transcript.len() + 1,
+            "the refusal rewound or added more than the note: {after:?}"
+        );
+        assert_eq!(
+            after.last().map(|entry| entry.0),
+            Some(crate::state::Speaker::System),
+            "the refusal was not noted: {after:?}"
+        );
+        assert!(
+            held.session
+                .transcript
+                .iter()
+                .all(|entry| entry.speaker != crate::state::Speaker::Stopped),
+            "the refusal was recorded as a stop"
+        );
+        assert!(
+            !held
+                .session
+                .transcript
+                .iter()
+                .any(|entry| entry.text.contains(prompt)),
+            "the driver's sentence entered the transcript"
+        );
+        assert_eq!(held.session.turns, turns, "the finished turn was rewound");
+        assert_ne!(
+            held.session.input(),
+            prompt,
+            "the driver's sentence landed in the box"
+        );
+        assert!(
+            held.session.input().is_empty(),
+            "the box was not left empty: {}",
+            held.session.input()
+        );
+        assert_eq!(
+            held.session.send_queued().as_deref(),
+            Some("typed while it ran"),
+            "the queued line was taken"
+        );
+        assert!(
+            !held.session.consolidating_now(),
+            "a refused consolidation left the next typed turn tagged as one"
+        );
+        assert_ne!(begun, prompt);
     }
 
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]

@@ -8387,7 +8387,7 @@ fn the_key_list_names_the_mouse_only_where_it_is_reported() {
         session.adopt_mouse(mouse);
         session.adopt_context_menu(menu);
         session.type_char('?');
-        rendered_at(&session, 120, 40)
+        rows_at(&session, 120, 40).join("\n")
     };
     let by_default = on_the_screen(None, None);
     for key in ["shift-drag", "option-drag", "right-click"] {
@@ -8397,9 +8397,15 @@ fn the_key_list_names_the_mouse_only_where_it_is_reported() {
         );
     }
     let uncaptured = on_the_screen(Some(false), None);
+    let listed = uncaptured
+        .lines()
+        .skip_while(|line| !line.contains("this list"))
+        .take_while(|line| !line.contains("for shortcuts"))
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
-        !uncaptured.contains("drag") && !uncaptured.contains("right-click"),
-        "{uncaptured}"
+        !listed.contains("drag") && !listed.contains("right-click"),
+        "{listed}"
     );
     assert!(
         uncaptured.contains("this list"),
@@ -10972,11 +10978,17 @@ fn the_caret_past_the_end_of_the_line_is_a_block() {
 #[test]
 fn a_full_row_is_not_clipped() {
     let width = 24u16;
-    let session = typed(&"x".repeat(input_text_width(width)));
+    let mut session = typed(&"x".repeat(input_text_width(width)));
+    // The tip of the day is chosen by date and can contain an "x".
+    session.set_tip_of_the_day(false);
     let output = rendered_at(&session, width, 12);
+    let row = output
+        .lines()
+        .find(|line| line.contains('│'))
+        .unwrap_or_else(|| panic!("the box was not drawn: {output}"));
 
     assert_eq!(
-        output.matches('x').count(),
+        row.matches('x').count(),
         input_text_width(width),
         "a character was pushed off the edge: {output}"
     );

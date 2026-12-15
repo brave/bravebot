@@ -3709,6 +3709,7 @@ fn event_loop(
             Action::EditFile(path) => held.edit_file(terminal, &path)?,
             Action::Paste => take_from_clipboard(held.session, crate::clipboard::paste()),
             Action::Edit => edit_prompt(terminal, held.session)?,
+            Action::EditMemory(shown) => edit_memory(terminal, &mut held, shown)?,
             #[cfg(unix)]
             Action::Suspend => suspend_session(terminal, held.session)?,
             Action::Export(path) => {
