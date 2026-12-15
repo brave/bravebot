@@ -81,8 +81,12 @@ ratatui = { version = "0.30", features = [
 serde = { version = "1", features = ["derive", "rc"] }
 # Decoding a picture the user dropped or pasted so the terminal can show it back to them. tiff,
 # gif and webp let the Linux clipboard reader decode those flavours and send them as PNG, as
-# AppKit already does for TIFF on macOS (PASTE-7). The three are features of this crate's own
-# `image` dependency already in the tree, not a second crate.
+# AppKit already does for TIFF on macOS (PASTE-7). The three features are of this crate's own
+# `image` dependency, already in the tree, and each pulls in its own codec crate the lock did not
+# hold before: tiff, gif and image-webp, weezl and quick-error under them, half and crunchy for
+# tiff's 16-bit float samples, fax for tiff's fax-compressed images, and color_quant for gif's
+# palette quantization. Nine new crates in total, weighed against the alternative in the pull
+# request body (DEP-001).
 image = { version = "0.25", default-features = false, features = [
     "png",
     "jpeg",

@@ -1882,7 +1882,7 @@ esac"#,
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    #[expect(clippy::let_underscore_must_use, reason = "test only")]
+    #[expect(clippy::let_underscore_must_use, reason = "cleanup is best-effort")]
     fn a_tiff_only_clipboard_through_wl_paste_is_read_as_a_png_of_the_same_picture() {
         let label = "clipboard-linux-wl-tiff";
         let (fixture, body) = cat_fixture(label, "picture.tiff", platform::TIFF);
@@ -1906,7 +1906,7 @@ esac"#,
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    #[expect(clippy::let_underscore_must_use, reason = "test only")]
+    #[expect(clippy::let_underscore_must_use, reason = "cleanup is best-effort")]
     fn a_gif_only_clipboard_through_xclip_is_read_as_a_png_of_the_same_picture() {
         let label = "clipboard-linux-xclip-gif";
         let gif = picture_as(image::ImageFormat::Gif);
@@ -1934,7 +1934,7 @@ esac"#,
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    #[expect(clippy::let_underscore_must_use, reason = "test only")]
+    #[expect(clippy::let_underscore_must_use, reason = "cleanup is best-effort")]
     fn a_webp_only_clipboard_through_wl_paste_is_read_as_a_png_of_the_same_picture() {
         let label = "clipboard-linux-wl-webp";
         let webp = picture_as(image::ImageFormat::WebP);
@@ -1962,7 +1962,7 @@ esac"#,
     /// a regression that moved PNG behind a flavour that does decode would pass unnoticed.
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
-    #[expect(clippy::let_underscore_must_use, reason = "test only")]
+    #[expect(clippy::let_underscore_must_use, reason = "cleanup is best-effort")]
     fn a_png_is_still_asked_for_before_the_newly_added_flavours() {
         let label = "clipboard-linux-png-first-of-five";
         let tiff_path = crate::testutil::scratch_dir(label).join("picture.tiff");
@@ -1997,10 +1997,13 @@ esac"#,
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    #[expect(clippy::let_underscore_must_use, reason = "test only")]
+    #[expect(clippy::let_underscore_must_use, reason = "cleanup is best-effort")]
     fn a_tiff_declaring_a_canvas_past_the_limit_is_not_drawn_on_linux_either() {
         let past_label = "clipboard-linux-wl-tiff-past-limit";
-        let past_tiff = compressed_black_tiff(12000);
+        // Past the 512 MiB allocation limit this reader's own decode trips at, with headroom: the
+        // tiff decoder's internal accounting is not simply width · height · bytes per pixel, so a
+        // side picked from that alone could land short of the limit it is meant to cross.
+        let past_tiff = compressed_black_tiff(13400);
         let (past_fixture, past_body) = cat_fixture(past_label, "past.tiff", platform::TIFF);
         let (past_directory, past_find) = fake_tools(past_label, Some(&past_body), None);
         std::fs::write(&past_fixture, &past_tiff).unwrap();
