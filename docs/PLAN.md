@@ -7,9 +7,10 @@ evidence, and this file is updated when a change materially moves the status bel
 
 ### Status
 
-The design is merged. Slice 1 is merged. Slices 2a through 9 are on `bots/slices-2a-to-5`, in
+The design is merged. Slice 1 is merged. Slices 2a through 10 are on `bots/slices-2a-to-5`, in
 https://github.com/brave/bravebot/pull/4410. The stacked pull requests for slices 2a through 5 are
-closed. Slice 10 is not built.
+closed. Slice 10's hook and its tests are in that pull request. A live `/compact` in a terminal
+has not been run.
 The design is
 [design/bots-layer.md](design/bots-layer.md) and the clauses are [specs/bots.md](specs/bots.md),
 which is `proposed`. The clauses and the slices below agree with the design.
@@ -823,7 +824,7 @@ for bots, so each terminal function is in the bots layout.
    ([BOT-15](specs/bots.md#BOT-15)), and remove the GUI's TypeScript text. The method returns the
    text and the GUI sends it with the tag it already sends. Done when a window's request that
    carries the tag is handled as before, the GUI's consolidation after a compaction is unchanged,
-   and a test pins the constant. Done. The terminal does not send the turn yet.
+   and a test pins the constant. Done. The terminal sends the turn in slice 10.
 10. **The terminal consolidates after a compaction.** Add the terminal's hook
     ([BOT-16](specs/bots.md#BOT-16)): compare the archive's length across each turn and after
     `/compact`, record it in the row, run the turn before queued lines, draw it as the GUI's line
@@ -834,7 +835,8 @@ for bots, so each terminal function is in the bots layout.
     a failed consolidation leaves the memory unchanged with no error of its own, the turn is drawn as a
     consolidation and not as typed words, a carry-over owed with a consolidation goes after the next
     turn that ends without a compaction, and the GUI does not send a second turn for a compaction
-    the terminal saw.
+    the terminal saw. The hook and the tests are in the pull request. A live `/compact` has not
+    been run, so this slice is not done.
 
 ### Unresolved questions
 

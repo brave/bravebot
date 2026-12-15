@@ -383,19 +383,21 @@ pub(super) fn next_after_a_turn(
     if session.is_quitting() {
         return Ok(None);
     }
-    if session.take_consolidation() {
-        if let Some(prompt) = consolidation_prompt(session) {
-            session.begin_consolidation();
-            session.note(t!(bots_asked_to_update));
-            return Ok(Some((prompt, Wrote::TheDriver)));
-        }
+    if let Some(prompt) = session
+        .take_consolidation()
+        .then(|| consolidation_prompt(session))
+        .flatten()
+    {
+        session.note(t!(bots_asked_to_update));
+        return Ok(Some((prompt, Wrote::Consolidation)));
     }
-    if session.take_carry_over() {
-        if let Some(prompt) = carry_over_prompt(session) {
-            session.begin_consolidation();
-            session.note(t!(bots_asked_to_update));
-            return Ok(Some((prompt, Wrote::TheDriver)));
-        }
+    // Recording the finished turn already cleared the consolidating flag and left this skip.
+    if !session.take_skipped_carry_over()
+        && session.take_carry_over()
+        && let Some(prompt) = carry_over_prompt(session)
+    {
+        session.note(t!(bots_asked_to_update));
+        return Ok(Some((prompt, Wrote::Consolidation)));
     }
     if let Some(queued) = session.send_queued() {
         return Ok(Some((queued, Wrote::ThePerson)));
@@ -1441,6 +1443,9 @@ pub(super) enum Wrote {
     ThePerson,
     /// This program, carrying the work on towards a condition the person set.
     TheDriver,
+    /// The consolidation or carry-over turn. The flag is raised only once the bot gate has
+    /// accepted the prompt, so a refusal does not tag the next line the person types.
+    Consolidation,
 }
 
 /// Whose line the prompt `App::submit` was handed is, which decides whether a `@path` in it
@@ -1625,10 +1630,11 @@ pub(super) fn the_turn_task(
         workspace.root(),
         &workspace.reference_sources(),
     );
-    if session.take_driver_prompt() || wrote == Wrote::TheDriver {
+    if session.take_driver_prompt() || wrote == Wrote::TheDriver || wrote == Wrote::Consolidation {
         task = task.written_by_the_driver();
     }
-    if session.consolidating_now() {
+    if wrote == Wrote::Consolidation {
+        session.begin_consolidation();
         task =
             task.composed_rather_than_typed(bravebot_agent::conversation::Composed::Consolidation);
     }
@@ -1699,7 +1705,7 @@ pub(super) fn named_by_the_person(
                 sessions: names.sessions(),
             }
         }
-        Wrote::TheDriver => NamesRead {
+        Wrote::TheDriver | Wrote::Consolidation => NamesRead {
             files: Vec::new(),
             sessions: Vec::new(),
         },
@@ -1794,7 +1800,7 @@ pub(super) fn with_mcp_prompt(
     prompt: &str,
     wrote: Wrote,
 ) -> Task {
-    if wrote == Wrote::TheDriver {
+    if wrote != Wrote::ThePerson {
         return task;
     }
     let Some(asked) = session

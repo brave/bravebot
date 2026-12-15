@@ -2401,7 +2401,7 @@ fn idle_action(session: &mut Session, taken: TermEvent) -> Action {
 /// What the settings say a run of anything may spend or do, read once where the settings are and
 /// kept beside them. A turn and a manifest run build the same base [`Task`] out of it, so the two
 /// cannot drift apart on which layer named a cap.
-struct RunSettings {
+pub(crate) struct RunSettings {
     attribution: Attribution,
     /// What a command's output may spend of the conversation, where the settings said anything.
     output_cap: Option<usize>,
@@ -2412,7 +2412,7 @@ struct RunSettings {
 }
 
 impl RunSettings {
-    fn from_settings(settings: &bravebot_config::Settings) -> Self {
+    pub(crate) fn from_settings(settings: &bravebot_config::Settings) -> Self {
         Self {
             attribution: settings.attribution().clone(),
             output_cap: settings.run_output_cap(),
@@ -3193,8 +3193,14 @@ fn begin_session(
     // planner's session in its place would look the same on screen and have more tools (CLI-17).
     if let Some(opened) = opened_bot.as_mut() {
         if opened.needs_migration {
+            let owed = bot::owes_carry_over(&opened.slug, &opened.folder).unwrap_or(false);
             match bot::migrate_now(&opened.slug) {
-                Ok(definition) => opened.definition = definition,
+                Ok(definition) => {
+                    opened.definition = definition;
+                    if owed {
+                        session.owe_carry_over();
+                    }
+                }
                 Err(notice) => {
                     hand_the_session_back(&mut session, &mut workspace, servers);
                     return Err(Ended::ToTheList {

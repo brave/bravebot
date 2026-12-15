@@ -93,7 +93,7 @@ pub struct State {
 
 #[derive(Clone, Debug)]
 struct SessionTrust {
-    folder: String,
+    folder: PathBuf,
     slug: String,
     map: bravebot_core::trust::TrustStore,
 }
@@ -363,7 +363,8 @@ impl State {
     /// conversation's saved map, and a map that trusts nothing when there is none.
     fn map_for(&self, folder: &str) -> bravebot_core::trust::TrustStore {
         if let Some(trust) = &self.session_trust
-            && trust.folder == folder
+            && std::fs::canonicalize(Path::new(folder)).ok().as_deref()
+                == Some(trust.folder.as_path())
             && self
                 .listing
                 .rows
@@ -627,12 +628,14 @@ impl State {
     /// The map a session open in the terminal holds, for the memory of `slug` in `folder`.
     pub fn set_session_trust(
         &mut self,
-        folder: Option<String>,
+        folder: Option<PathBuf>,
         slug: Option<String>,
         map: Option<bravebot_core::trust::TrustStore>,
     ) {
         self.session_trust = match (folder, slug, map) {
-            (Some(folder), Some(slug), Some(map)) => Some(SessionTrust { folder, slug, map }),
+            (Some(folder), Some(slug), Some(map)) => std::fs::canonicalize(&folder)
+                .ok()
+                .map(|folder| SessionTrust { folder, slug, map }),
             _ => None,
         };
     }
@@ -1663,7 +1666,7 @@ pub fn claim(session: &mut Session, key: KeyEvent) -> Option<Action> {
         .map(str::to_string);
     session.bots_mut().set_turn_running_for(running);
     let slug = session.bot_slug().map(str::to_string);
-    let folder = session.project();
+    let folder = session.workspace_root();
     let trust = slug.as_ref().and_then(|_| session.memory_map());
     session.bots_mut().set_session_trust(folder, slug, trust);
     match session.bots_mut().press(key) {

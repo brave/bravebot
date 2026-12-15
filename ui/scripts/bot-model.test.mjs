@@ -274,6 +274,42 @@ test('whether a carry-over is owed is the bridge’s answer, and the prompt name
   } finally { rmSync(profile, { recursive: true, force: true }) }
 })
 
+test('a consolidation turn is refused when the definition or the prompt is missing', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'bravebot-consolidation-refuse-'))
+  const file = fakeBots()
+  const { consolidationTurn } = load(profile, file)
+  try {
+    await assert.rejects(consolidationTurn('compaction', { slug: 'web-dev', definition: null }), /no definition/)
+    await assert.rejects(consolidationTurn('carry-over', { slug: 'web-dev', definition: null }), /no definition/)
+    assert.equal(
+      file.calls.filter(([method]) => method === 'bot.consolidation_turn').length,
+      0,
+      'a missing definition sent the turn',
+    )
+    const bundle = loadMain(
+      "export * from './src/main/bots'\nexport { useBotsBridge } from './src/main/bot-store'\n",
+      { app: { getPath: () => profile } },
+    )
+    bundle.useBotsBridge(file.request)
+    const sent = []
+    const answerWith = (body) => async (method) => {
+      sent.push(method)
+      return method === 'bot.consolidation_turn' ? body : null
+    }
+    bundle.useBotsBridge(answerWith({ prompt: '' }))
+    await assert.rejects(
+      bundle.consolidationTurn('compaction', { slug: 'web-dev', definition: 'web-dev' }),
+      /did not write the turn/,
+    )
+    bundle.useBotsBridge(answerWith({}))
+    await assert.rejects(
+      bundle.consolidationTurn('compaction', { slug: 'web-dev', definition: 'web-dev' }),
+      /did not write the turn/,
+    )
+    assert.equal(sent.filter((method) => method === 'bot.consolidation_turn').length, 2)
+  } finally { rmSync(profile, { recursive: true, force: true }) }
+})
+
 test('ui/src no longer holds the migration copies, the briefing, or the quiet counters', () => {
   const names = ['migrateBot', 'owesCarryOver', 'oldMemoryFolder', 'groundText', 'seedProjectMemory', 'nudgeDue', 'noteBotNudged', 'noteBotMemory', 'keepingMemoryMark']
   const groundCall = /\bground\(/

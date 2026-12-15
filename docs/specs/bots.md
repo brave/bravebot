@@ -51,7 +51,7 @@ edit, set the model and home folder operations with the bridge methods the GUI c
 (slice 3b), and the operations that record a conversation, an archive length, a released session
 and a forgotten conversation, with the bridge methods the GUI calls them through (slice 3c). The
 terminal begins a session as a bot, addresses it to the row, and records the conversation (slice 7).
-It has no delete of a conversation. The memory view is built (slice 8). Still not built are the consolidation turns.
+It has no delete of a conversation. The memory view is built (slice 8). The consolidation turns are the module's text (slice 9), and the terminal sends them after a compaction and after the migrating turn (slice 10). A live `/compact` in a terminal has not been run.
 The reasoning and the trust analysis are in
 [../design/bots-layer.md](../design/bots-layer.md). Where each clause is built, and in what order,
 is in [../PLAN.md](../PLAN.md).
@@ -939,7 +939,9 @@ the bot for them. The GUI marks the end event of each of these turns `consolidat
 window's queue until the turn's own announcement has been drawn, and the terminal holds the queued
 lines for the same span.
 
-`verified-by: none`
+`verified-by: bravebot_tui::app::bot::a_longer_archive_is_recorded_and_a_failed_consolidation_sends_nothing_more`
+`verified-by: bravebot_tui::app::bot::a_consolidation_task_is_tagged_and_raises_the_flag_and_a_refused_one_clears_it`
+`verified-by: bravebot_tui::app::actions::a_failed_turn_and_a_consolidation_end_do_not_owe_another_when_the_archive_grew`
 
 ## The bots layout
 
@@ -1066,7 +1068,7 @@ on as that clause says. No draft of a form is kept.
 In the bots layout, `/branch` and `/resume` are refused with a line naming `--fork` and `--resume`,
 since either would leave a session with no bot in a layout that holds only bots
 ([BOT-11](#BOT-11)). `/manifest` is refused in a bot's session, as `--mode manifest` is refused with
-an addressed run ([CLI-17](cli.md#CLI-17)). `/panel` and `/files` are refused, since the layout draws no info
+an addressed run ([CLI-17](cli.md#CLI-17)). `/panel` and `/diff` are refused, since the layout draws no info
 panel, and they leave the panel's open state and its saved choice as they were. The hint line does
 not name the panel chord in the bots layout. `/rewind` follows the rule `/undo` does ([BOT-14](#BOT-14)). `/clear` and `/handoff` open a new
 session of the same bot, which is added to the row after its first turn and whose record names no

@@ -292,6 +292,7 @@ fn the_methods_that_make_and_change_a_bot_are_denied_to_the_host_and_offered_to_
         "bot.release_session",
         "bot.forget_conversation",
         "bot.migrate",
+        "bot.consolidation_turn",
         "bot.owes_carry_over",
         "bot.works_in",
     ] {
