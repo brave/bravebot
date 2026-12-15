@@ -636,6 +636,11 @@ runs after the gate that reads the argument and only where that gate has handed 
 context that has met something untrusted collects nothing from the planner's arguments, and it adds
 no gate of its own.
 
+A schedule entry's spend cap ([SCHEDULE-13](schedule.md#SCHEDULE-13)) is decided from the person's
+typed cap, the host's clock and counts a run wrote as numbers. The reply a run printed is carried to
+the entry's destination and never read for it ([SCHEDULE-14](schedule.md#SCHEDULE-14)), so no
+comparison is made on untrusted bytes.
+
 An argument naming something the driver minted is held the same way, since the planner is the one
 who picks which of those names a call is about. [routing.md](routing.md) is where that case is
 settled.

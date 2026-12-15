@@ -3012,6 +3012,10 @@ session record is written as for a finished run, so `--resume` and `--continue` 
 ([CLI-25](#CLI-25)). `skill eval` reports such a run as stopped, with no score
 ([SKILLEVAL-5](skill-evals.md#SKILLEVAL-5)).
 
+A firing of a capped schedule entry carries one more limit, what is left of the entry's cap
+([SCHEDULE-14](schedule.md#SCHEDULE-14)). It lowers `--max-tokens` to that figure where it is
+lower and ends the run as any limit does, and it is not a flag.
+
 A run that finishes within every limit it was given ends as it would without them. A planner that answers after
 its last allowed round has not reached the limit, and an answer that carries the total past
 `--max-tokens` or the time past `--max-seconds` is still the answer, since the limit stops a request
@@ -3192,7 +3196,7 @@ of a skill change the tree it is graded in.
 <a id="CLI-42"></a>
 ### CLI-42: `schedule` installs a recurring one-shot run in the person's crontab, launchd or systemd
 
-`bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler <name>] [--deliver-to <path>]`
+`bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler <name>] [--deliver-to <path>] [--cap <limit> --per <period> [--zone <name>]]`
 writes an entry and has the scheduler it names run `bravebot schedule run-now <id>` at the times the
 expression gives: one line of the person's crontab for `crontab`, a plist in `~/Library/LaunchAgents`
 loaded with `launchctl load -w` for `launchd`, or a `.service` and a `.timer` in the systemd user
@@ -3242,6 +3246,12 @@ only where it is a session name. Nothing a run reads or says reaches an entry or
 recorded it, and `list` shows it as `delivers to <path>` or `delivers nowhere`. The bytes are carried
 to that program and not read, so the one read above is the only one, and a destination that fails
 is said on standard error and changes nothing else ([SCHEDULE-7](schedule.md#SCHEDULE-7)).
+
+`--cap <limit> --per day|week|month|year [--zone <name>]` caps what the entry's runs may spend in a
+calendar period counted in a time zone (`UTC` where none is named). `run-now` gives a firing what is
+left of the period, as a limit of the kind CLI-38 describes, and skips a firing that finds none
+left. `list` shows the cap and what is left ([SCHEDULE-13](schedule.md#SCHEDULE-13),
+[SCHEDULE-14](schedule.md#SCHEDULE-14)).
 
 A run is a one-shot run, so a background job its turn started ends with that turn
 ([RUN-15](tools/run.md#RUN-15)); nothing a job started is left running after the run exits.

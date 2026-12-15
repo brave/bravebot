@@ -1803,6 +1803,12 @@ fn run_and_report(
     if schedule::quiet_firing(scheduled.as_deref()) {
         task.check_quiet_marker = true;
     }
+    // The allowance of a capped entry (SCHEDULE-14): a token allowance lowers the run's token limit
+    // to it, and a credit allowance is a session spend limit with nobody to answer its question,
+    // which stops the run (TURN-8). The figure is the driver's, written from the person's cap.
+    if let Some(granted) = schedule::allowance(scheduled.as_deref()) {
+        task = schedule::held_to(task, granted);
+    }
     let task = &task;
     // Screening off the task, so the answer the tools fill a verdict in under and the answer that
     // decides whether a verdict which objects can refuse are the one value resolved above.
@@ -1913,6 +1919,12 @@ fn run_and_report(
     if let Some(id) = &scheduled {
         schedule::record_firing(id, one_shot.asked());
     }
+    // Counts only, for the driver that started this firing to settle the entry's ledger with.
+    schedule::write_usage(
+        scheduled.as_deref(),
+        reporter.spent().tokens,
+        task.spend_limit.credits(),
+    );
     if let Some(name) = &triggered {
         trigger::record_firing(name, one_shot.asked());
     }

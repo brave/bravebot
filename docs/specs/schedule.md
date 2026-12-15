@@ -3,6 +3,7 @@ id: SCHEDULE
 title: Scheduled runs: pause, stop at a question, overlap, outcomes, quiet runs
 status: normative
 governs:
+  - crates/schedule/src/allowance.rs
   - crates/schedule/src/firing.rs
   - crates/schedule/src/lib.rs
   - crates/schedule/src/schedule.rs
@@ -434,3 +435,118 @@ while keeping all storage, classification and access control inside the shared R
 `verified-by: bravebot_ui_bridge::schedules::run_on_paused_entry_emits_refused_event_and_unknown_id_returns_bad_request`
 `verified-by: bravebot_ui_bridge::host_allowlist::every_schedule_method_is_denied_to_a_client_of_the_host`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/schedules.test.mjs holds that schedule.list and schedule.finished payloads are strictly validated, that ScheduleRow renders active, paused, failing 3-strikes, quiet, pending with Clear, all five outcome pills in sentence case with accessible details as escaped plain text, and the bridge's ‹U+XXXX› marking verbatim in the prompt, directory, destination and pending cells, that SettingsView mounts Schedules, and that the main process ALLOWED set permits and sanitises all five schedule.* methods; make check-ui runs it)`
+
+<a id="SCHEDULE-13"></a>
+### SCHEDULE-13: an entry may be capped at an amount for each calendar period, and a firing with nothing left is skipped
+
+`schedule add` takes `--cap <limit>`, `--per day|week|month|year` and optionally `--zone <name>`.
+`<limit>` is a count of tokens (`5000`, `500k`) or of credits (`"40 credits"`, one argument with
+the space), as the `limit` setting takes ([TURN-8](turns.md#TURN-8)), and is above zero. `--zone` is
+a name in the time zone database
+the program carries, and is `UTC` where it is not given. `--cap` and `--per` are given together or
+not at all, and `--zone` only with them. A period that is not one of the four, a zone the database
+does not have, a repeated flag and a cap that is not a count are refused with the status for an
+argument and nothing is written. An entry given none of the three is written as it was and has no
+cap. Only `add` sets a cap ([CLI-42](cli.md#CLI-42)), and no run, result or later command changes
+one. `list` ends the row of a capped entry with the limit, the period, the zone and what is left of
+the period, as `<limit> per <period> in <zone>, <n> left`.
+
+A period begins at midnight in the zone, on the day itself, on the Monday of its week, on the first
+of its month or on the first of January. The date is the one the zone's own clock shows, so a day
+that is 23 or 25 hours long where the clocks change, and a 29th of February, begin and end where the
+zone's rules put them. What the entry has spent is kept in a ledger beside the entry: the date its
+period began on, what finished runs spent, and what a run that has begun may spend. A period that
+differs from the one the ledger holds starts again from nothing.
+
+`run-now` reserves all that is left of the period, with the entry's lock held
+([SCHEDULE-4](#SCHEDULE-4)), starts the run with that as its allowance ([SCHEDULE-14](#SCHEDULE-14))
+and settles the reservation when the run ends, with the count the run wrote down. A run that wrote
+none, or a file that holds anything but whole digits, settles as the whole reservation. A run that
+could not be started spent nothing and settles as zero. A reservation still in the ledger when the
+next firing reserves belongs to a run that was killed, and counts as
+spent in full. A firing that finds nothing left starts no run, says that the entry has spent its
+cap, records a `skipped` outcome ([SCHEDULE-10](#SCHEDULE-10)) and exits successfully. A ledger that
+cannot be read, or that this program did not write, is recorded as a failed firing and nothing is
+started, so no firing runs without a ceiling. Sums saturate and do not wrap. A paused entry and a
+firing skipped as still running are skipped before a reservation is made and cost nothing.
+
+Every figure is the person's (the cap, the period, the zone), the host's clock, or a count the
+backends reported that the run wrote as a number. Nothing a run printed, no reply and no text a
+planner wrote reaches the ledger, a period or a limit, and the driver branches on none of it
+([LABEL-5](labels.md#LABEL-5)).
+
+**Why.** A recurring run spends with nobody there to stop it, and a person who set one to run every
+hour has no ceiling on a month. The ceiling is one the person typed, held by the driver and
+settled from counts.
+
+**Known costs.** One run is given everything that is left, so a firing that starts while another
+runs is skipped by the lock and not by the cap. A run is stopped before the request that would pass
+its allowance ([TURN-14](turns.md#TURN-14)), so the last request may carry it past. A run killed
+before it settled is charged as the whole reservation, which uses up the rest of the period. A cap
+in credits counts only requests that ask for the premium key ([PREM-12](premium-credentials.md#PREM-12)).
+A run is charged to the period it began in. A cap is not changed on an entry that exists: the entry
+is removed and added again, which starts a new ledger.
+
+`verified-by: bravebot_schedule::allowance::a_day_begins_at_midnight_in_the_zone_the_person_named`
+`verified-by: bravebot_schedule::allowance::a_week_begins_on_monday`
+`verified-by: bravebot_schedule::allowance::a_month_and_a_year_begin_on_the_first_across_leap_days`
+`verified-by: bravebot_schedule::allowance::a_day_boundary_follows_the_daylight_saving_change_of_the_zone`
+`verified-by: bravebot_schedule::allowance::a_zone_name_is_checked_against_the_database`
+`verified-by: bravebot_schedule::allowance::a_stored_limit_reads_back_what_the_entry_wrote`
+`verified-by: bravebot_schedule::allowance::the_allowance_renews_at_the_boundary_and_not_before`
+`verified-by: bravebot_schedule::allowance::a_run_is_given_what_is_left_and_settles_what_it_used`
+`verified-by: bravebot_schedule::allowance::a_second_reservation_cannot_have_what_the_first_holds`
+`verified-by: bravebot_schedule::allowance::a_run_that_wrote_no_count_is_settled_as_its_whole_reservation`
+`verified-by: bravebot_schedule::allowance::a_ledger_this_program_did_not_write_is_not_read_as_empty`
+`verified-by: bravebot_schedule::allowance::the_sums_saturate_instead_of_wrapping`
+`verified-by: bravebot_cli::scheduled_runs::a_cap_is_stored_listed_and_refused_when_it_is_not_whole`
+`verified-by: bravebot_cli::scheduled_runs::firings_share_one_allowance_and_the_one_that_finds_nothing_left_is_skipped`
+`verified-by: bravebot_cli::scheduled_runs::the_allowance_renews_when_the_ledger_is_of_an_earlier_window`
+`verified-by: bravebot_cli::scheduled_runs::a_reservation_left_by_a_killed_run_is_counted_as_spent`
+`verified-by: bravebot_cli::scheduled_runs::an_entry_with_no_cap_runs_without_a_ledger_whatever_the_environment_says`
+`verified-by: bravebot_cli::scheduled_runs::a_firing_that_fails_still_settles_what_the_run_wrote`
+`verified-by: bravebot_cli::scheduled_runs::a_cap_in_credits_settles_credits_and_skips_a_firing_past_it`
+`verified-by: bravebot_cli::scheduled_runs::a_firing_skipped_for_its_cap_delivers_nothing_and_says_the_entry_has_spent_its_cap`
+
+<a id="SCHEDULE-14"></a>
+### SCHEDULE-14: a firing of a capped entry runs under the allowance it was given and writes its counts as numbers
+
+For an entry with a cap, `run-now` sets two variables on the child's environment, beside
+`BRAVEBOT_SCHEDULE_ENTRY` and not as command-line flags ([SCHEDULE-6](#SCHEDULE-6)):
+`BRAVEBOT_SCHEDULE_ALLOWANCE`, the unit word, a space and the figure reserved
+([SCHEDULE-13](#SCHEDULE-13)), such as `tokens 4200`, and `BRAVEBOT_SCHEDULE_USAGE`, the path of a
+file beside the entry. For an entry with no cap it removes both from the child's environment, so a
+value in the environment of whatever started `run-now` holds no firing to an allowance and no file
+is written.
+
+A run that is a firing of a stored entry ([SCHEDULE-2](#SCHEDULE-2)) and finds the allowance variable
+reads it as a unit and a whole figure above zero. A value that is anything else is no allowance. A
+figure in tokens lowers the run's limit in tokens ([TURN-14](turns.md#TURN-14)) to the allowance, or
+leaves a lower `--max-tokens` as it is. A figure in credits is the session's limit in credits
+([TURN-8](turns.md#TURN-8)), which a run with nobody to ask stops at. The run ends where
+[CLI-38](cli.md#CLI-38) says a run that reached a limit ends.
+
+When the run's turn ends, whatever it ended on, the run writes the tokens the backends reported and
+the credits it spent to the file the second variable names, as `tokens=<n>` and `credits=<n>` on two
+lines and nothing else. A run refused before its turn starts writes none. `run-now` reads the figure
+of the cap's unit from that file, only as whole digits, settles the ledger with it and deletes the
+file. The reply a run printed, its status and its session
+are not read for a figure. A file that is absent, unreadable or not whole digits is no count, and the
+whole reservation is charged. A firing whose run could not be started is charged nothing.
+
+**Why.** The run is the only place that knows what it spent, and its standard output is untrusted
+text handed to a destination ([SCHEDULE-7](#SCHEDULE-7)). A file of two numbers carries the count
+without the driver reading anything a planner wrote.
+
+**Known costs.** A run that is killed writes no counts and is charged the whole reservation. A
+`--max-tokens` is not stored on an entry, since a stored run carries no other flag
+([SCHEDULE-6](#SCHEDULE-6)), so the allowance is the only limit in tokens of a capped firing. A
+backend that reports no usage never reaches an allowance in tokens ([TURN-14](turns.md#TURN-14)),
+and such a run is charged what it wrote, which is zero.
+
+`verified-by: bravebot_schedule::allowance::the_allowance_variable_is_a_unit_word_and_a_whole_figure_or_nothing`
+`verified-by: bravebot_schedule::allowance::a_count_is_read_only_as_whole_digits_in_the_unit_asked_for`
+`verified-by: bravebot_schedule::schedule::a_capped_child_is_given_its_allowance_and_an_uncapped_one_has_none_inherited`
+`verified-by: bravebot_cli::schedule::the_allowance_a_firing_was_given_lowers_what_the_run_may_spend_and_never_raises_it`
+`verified-by: bravebot_cli::scheduled_runs::firings_share_one_allowance_and_the_one_that_finds_nothing_left_is_skipped`
+`verified-by: bravebot_cli::scheduled_runs::an_entry_with_no_cap_runs_without_a_ledger_whatever_the_environment_says`

@@ -5438,7 +5438,7 @@ auth-status-google-account-nowhere = il n'y a nulle part où garder une connexio
 auth-status-google-account-none = aucune connexion Google propre à bravebot n'est enregistrée
 doctor-gateway-token-google-cloud = aucun requis (la CLI Google Cloud fournit un jeton d'accès)
 schedule-usage = schedule accepte add, list, remove, pause, resume et clear avec un numéro, pending avec ou sans numéro, run-now avec un numéro, ou history avec ou sans numéro
-schedule-add-usage = schedule add accepte --cron et cinq champs entre guillemets, --prompt et le texte, et peut y ajouter --dir et un répertoire, --scheduler et crontab, launchd ou systemd, --deliver-to et le chemin absolu d'un programme, --quiet, et --accept-edits ou --dangerously-skip-permissions
+schedule-add-usage = schedule add accepte --cron et cinq champs entre guillemets, --prompt et le texte, et peut y ajouter --dir et un répertoire, --scheduler et crontab, launchd ou systemd, --deliver-to et le chemin absolu d'un programme, --quiet, --cap et une limite comme 500k ou "40 credits" entre guillemets avec --per et day, week, month ou year et éventuellement --zone et le nom d'un fuseau horaire, et --accept-edits ou --dangerously-skip-permissions
 schedule-add-needs-a-terminal = schedule add se tape dans un terminal, pour qu'une exécution ne puisse pas ajouter une entrée qui s'exécutera de nouveau.
 schedule-add-mode-on-the-command-line = une entrée ajoutée ici ne peut que lire. Pour que son exécution puisse écrire, ajoutez-la avec bravebot schedule add en ligne de commande et donnez-y --accept-edits ou --dangerously-skip-permissions.
 schedule-command-unclosed-quote = /schedule : un guillemet est ouvert et jamais fermé.
@@ -5470,6 +5470,8 @@ schedule-history-none = Aucune exécution planifiée n'est enregistrée.
 schedule-history-row = { $id }  { $when }  { $outcome }  statut { $status }  { $duration }  session { $session }  jetons { $tokens }
 schedule-state-failing = en échec ({ $count } échecs consécutifs)
 schedule-flag-quiet = silencieuse
+schedule-skipped-capped = la planification { $id } a dépensé son plafond pour cette période, donc ce déclenchement a été ignoré.
+schedule-flag-cap = { $limit } par { $period } en { $zone }, { $left } restants
 
 # The words the phone's apps draw for the states the session presenter gives (LOCALE-9).
 # The presenter names each by id in crates/session-presenter/src/messages.rs, and the phone's

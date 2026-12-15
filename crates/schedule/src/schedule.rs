@@ -16,7 +16,7 @@
 //! and the directory the person is working in ([`Context`]). The terminal prints the lines and maps
 //! the ending to a status; another front end says them its own way.
 
-use crate::{calendar, firing};
+use crate::{allowance, calendar, firing};
 use bravebot_core::ask::Asking;
 use bravebot_i18n::t;
 #[cfg(unix)]
@@ -374,6 +374,9 @@ struct Entry {
     destination: Option<PathBuf>,
     /// Whether the person opted into quiet runs with `--quiet` at `add`.
     quiet: bool,
+    /// What the person capped the entry's runs at, from `--cap`, `--per` and `--zone` at `add`, or
+    /// `None` for an entry with no cap, which runs as it did before caps existed (SCHEDULE-13).
+    cap: Option<allowance::Cap>,
     prompt: String,
 }
 
@@ -386,6 +389,7 @@ struct Addition {
     scheduler: Option<Scheduler>,
     destination: Option<PathBuf>,
     quiet: bool,
+    cap: Option<allowance::Cap>,
     mode: Mode,
 }
 
@@ -515,9 +519,27 @@ pub const DELIVER_TO_WORD: &str = "--deliver-to";
 /// is never a flag a run is started with (SCHEDULE-6).
 pub const QUIET_WORD: &str = "--quiet";
 
-/// `--cron <expression> --prompt <text> [--dir <path>] [--scheduler <name>] [--deliver-to <path>] [--quiet]`,
+/// The word of `add` that caps what an entry's runs may spend in one calendar period, such as
+/// `500k` or `40 credits` (SCHEDULE-13). Only `add` takes it.
+pub const CAP_WORD: &str = "--cap";
+
+/// The word of `add` that names the calendar period a cap renews at the start of: `day`, `week`,
+/// `month` or `year`. Only `add` takes it.
+pub const PER_WORD: &str = "--per";
+
+/// The word of `add` that names the time zone a cap's period is counted in, such as
+/// `America/New_York`. Only `add` takes it.
+pub const ZONE_WORD: &str = "--zone";
+
+/// The zone a cap is counted in when `add` was given none.
+const DEFAULT_ZONE: &str = "UTC";
+
+/// `--cron <expression> --prompt <text> [--dir <path>] [--scheduler <name>] [--deliver-to <path>] [--quiet]
+/// [--cap <limit> --per <period> [--zone <name>]]`,
 /// in any order. A repeated flag, a missing value and any other word are refused rather than
-/// guessed at.
+/// guessed at. `--per` and `--zone` without `--cap` are refused, as is `--cap` without `--per`, a
+/// period that is not one of the four, a zone the bundled database does not have, and a cap that
+/// is not a positive count.
 fn read_addition(words: &[String], mode: Mode) -> Option<Addition> {
     let mut cron = None;
     let mut prompt = None;
@@ -525,6 +547,9 @@ fn read_addition(words: &[String], mode: Mode) -> Option<Addition> {
     let mut scheduler = None;
     let mut destination = None;
     let mut quiet = false;
+    let mut limit = None;
+    let mut period = None;
+    let mut zone: Option<String> = None;
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
         match word.as_str() {
@@ -538,9 +563,34 @@ fn read_addition(words: &[String], mode: Mode) -> Option<Addition> {
                 destination = Some(PathBuf::from(rest.next()?));
             }
             QUIET_WORD if !quiet => quiet = true,
+            CAP_WORD if limit.is_none() => {
+                limit = Some(bravebot_config::limit::parse(
+                    rest.next()?,
+                    bravebot_config::limit::Unit::Tokens,
+                )?);
+            }
+            PER_WORD if period.is_none() => {
+                period = Some(allowance::Period::named(rest.next()?)?);
+            }
+            ZONE_WORD if zone.is_none() => zone = Some(rest.next()?.clone()),
             _ => return None,
         }
     }
+    let cap = match (limit, period) {
+        (Some(limit), Some(period)) => {
+            let zone = zone.unwrap_or_else(|| DEFAULT_ZONE.to_string());
+            if !allowance::zone_known(&zone) {
+                return None;
+            }
+            Some(allowance::Cap {
+                limit,
+                period,
+                zone,
+            })
+        }
+        (None, None) if zone.is_none() => None,
+        _ => return None,
+    };
     Some(Addition {
         cron: cron?,
         prompt: prompt?,
@@ -548,6 +598,7 @@ fn read_addition(words: &[String], mode: Mode) -> Option<Addition> {
         scheduler,
         destination,
         quiet,
+        cap,
         mode,
     })
 }
@@ -702,6 +753,20 @@ fn entry_text(
     Some(text)
 }
 
+/// The lines a cap adds to an entry's file. Written only for an entry that has one, so an uncapped
+/// entry is the file it was before caps existed. `None` for a zone that is not a zone name.
+fn cap_text(cap: &allowance::Cap) -> Option<String> {
+    if !allowance::well_formed_zone(&cap.zone) {
+        return None;
+    }
+    Some(format!(
+        "cap={}\nper={}\nzone={}\n",
+        cap.limit_text(),
+        cap.period.word(),
+        cap.zone
+    ))
+}
+
 /// An entry read back from `text` and the prompt file's contents.
 fn read_entry(id: &str, text: &str, prompt: String) -> Option<Entry> {
     let (mut cron, mut directory, mut mode) = (None, None, None);
@@ -713,6 +778,9 @@ fn read_entry(id: &str, text: &str, prompt: String) -> Option<Entry> {
     // An entry written before `--quiet` existed defaults to off. Once a stored value is malformed
     // this stays `None`, so a later good line does not rescue the entry.
     let mut quiet = Some(false);
+    // An entry with no cap has none of these keys. A cap has all three, and a stored value that is
+    // not one `add` could have written makes the entry unreadable, so it is never read as uncapped.
+    let (mut cap_limit, mut cap_period, mut cap_zone) = (Some(None), Some(None), Some(None));
     for line in text.lines() {
         let (key, value) = line.split_once('=')?;
         match key {
@@ -729,9 +797,24 @@ fn read_entry(id: &str, text: &str, prompt: String) -> Option<Entry> {
                 };
                 quiet = quiet.and(parsed);
             }
+            "cap" => cap_limit = cap_limit.and(allowance::stored_limit(value).map(Some)),
+            "per" => cap_period = cap_period.and(allowance::Period::named(value).map(Some)),
+            "zone" => {
+                cap_zone = cap_zone
+                    .and(allowance::well_formed_zone(value).then(|| Some(value.to_string())));
+            }
             _ => {}
         }
     }
+    let cap = match (cap_limit?, cap_period?, cap_zone?) {
+        (Some(limit), Some(period), Some(zone)) => Some(allowance::Cap {
+            limit,
+            period,
+            zone,
+        }),
+        (None, None, None) => None,
+        _ => return None,
+    };
     Some(Entry {
         id: id.to_string(),
         cron: cron?,
@@ -740,6 +823,7 @@ fn read_entry(id: &str, text: &str, prompt: String) -> Option<Entry> {
         scheduler: scheduler?,
         destination: destination?,
         quiet: quiet?,
+        cap,
         prompt,
     })
 }
@@ -1149,7 +1233,7 @@ fn add(words: &[String], context: &Context) -> Reply {
         Err(reply) => return reply,
     };
     let scheduler = request.scheduler.unwrap_or_else(Scheduler::usual);
-    let Some(text) = entry_text(
+    let Some(mut text) = entry_text(
         &cron,
         &directory,
         request.mode,
@@ -1159,6 +1243,14 @@ fn add(words: &[String], context: &Context) -> Reply {
     ) else {
         return Reply::said(Outcome::Argument, t!(schedule_directory_invalid));
     };
+    // The cap lines are written only for an entry the person capped, so an uncapped entry is the
+    // file it was before caps existed (SCHEDULE-13).
+    if let Some(cap) = &request.cap {
+        let Some(lines) = cap_text(cap) else {
+            return Reply::said(Outcome::Argument, t!(schedule_add_usage));
+        };
+        text.push_str(&lines);
+    }
     let Ok(me) = bravebot_sandbox::programs::Resolved::own_executable() else {
         return Reply::said(Outcome::Failed, t!(schedule_failed));
     };
@@ -1268,7 +1360,25 @@ fn list() -> Reply {
         .map(|entry| {
             let paused = kept.is_paused(&entry.id);
             let health = health_of(&read_history(&store, &entry.id));
-            row(entry, paused, health)
+            let base = row(entry, paused, health);
+            match &entry.cap {
+                Some(cap) => {
+                    let now = sessions::now();
+                    let left = allowance::left(&kept.sidecar(&entry.id, firing::SPENT), cap, now)
+                        .unwrap_or(0);
+                    format!(
+                        "{base}  {}",
+                        t!(
+                            schedule_flag_cap,
+                            limit = cap.limit_text(),
+                            period = cap.period.word(),
+                            zone = cap.zone.as_str(),
+                            left = left
+                        )
+                    )
+                }
+                None => base,
+            }
         })
         .collect();
     Reply::done(out)
@@ -1706,6 +1816,7 @@ fn run_command(
     entry: &Entry,
     id: &str,
     me: &bravebot_sandbox::programs::Resolved,
+    allowance: Option<&Granted>,
 ) -> std::process::Command {
     let mut command = bravebot_sandbox::programs::start(
         me,
@@ -1724,7 +1835,95 @@ fn run_command(
     } else {
         command.env_remove(QUIET_VARIABLE);
     }
+    // The most the run may spend and where it writes what it spent, for an entry the person capped
+    // (SCHEDULE-14). Both are removed otherwise, so a value the parent process held never reaches
+    // an uncapped entry's run.
+    match allowance {
+        Some(granted) => {
+            command.env(
+                firing::ALLOWANCE_VARIABLE,
+                format!("{} {}", granted.unit.word(), granted.figure),
+            );
+            command.env(firing::USAGE_VARIABLE, &granted.usage);
+        }
+        None => {
+            command.env_remove(firing::ALLOWANCE_VARIABLE);
+            command.env_remove(firing::USAGE_VARIABLE);
+        }
+    }
     command
+}
+
+/// What a capped entry's firing was given: the unit and the figure it may spend, and the file it
+/// writes the counts it spent to (SCHEDULE-14).
+struct Granted {
+    unit: bravebot_config::limit::Unit,
+    figure: u64,
+    usage: PathBuf,
+}
+
+/// Reserve what is left of the entry's cap for this firing, with the entry's lock held. `Ok(None)`
+/// is an entry with no cap. `Err` is the reply that ends the firing: nothing left, which is
+/// recorded as `skipped` and says so, or a ledger that could not be used, which is recorded as a
+/// failure rather than running the entry without a ceiling.
+fn reserve_allowance(
+    store: &Path,
+    id: &str,
+    entry: &Entry,
+    kept: &firing::Store,
+) -> Result<Option<Granted>, Reply> {
+    let Some(cap) = &entry.cap else {
+        return Ok(None);
+    };
+    let now = sessions::now();
+    match allowance::reserve(&kept.sidecar(id, firing::SPENT), cap, now) {
+        Ok(allowance::Reserved::Granted(figure)) => {
+            let usage = kept.sidecar(id, firing::USAGE);
+            // A count an earlier firing left is not this one's.
+            ignored(std::fs::remove_file(&usage));
+            Ok(Some(Granted {
+                unit: cap.limit.unit,
+                figure,
+                usage,
+            }))
+        }
+        Ok(allowance::Reserved::Exhausted) => {
+            record(
+                store,
+                id,
+                &HistoryRecord {
+                    when: now,
+                    outcome: RunOutcome::Skipped,
+                    status: None,
+                    duration_ms: 0,
+                    session: None,
+                },
+            );
+            Err(Reply::done(vec![line(t!(
+                schedule_skipped_capped,
+                id = id
+            ))]))
+        }
+        Err(allowance::Unusable) => {
+            record_start_failure(store, id, now, 0);
+            Err(Reply::said(Outcome::Failed, t!(schedule_failed)))
+        }
+    }
+}
+
+/// Settle the reservation a firing took, once its run ended. `used` is the count the run wrote, or
+/// `None` where it wrote none, which settles the whole reservation.
+fn settle_allowance(kept: &firing::Store, id: &str, granted: Option<&Granted>, used: bool) {
+    let Some(granted) = granted else {
+        return;
+    };
+    let count = used
+        .then(|| allowance::used_by_a_run(&granted.usage, granted.unit))
+        .flatten();
+    ignored(std::fs::remove_file(&granted.usage));
+    // A ledger that cannot be written leaves the reservation in it, which the next firing counts as
+    // spent in full.
+    ignored(allowance::settle(&kept.sidecar(id, firing::SPENT), count));
 }
 
 /// `bravebot schedule run-now <id>`: the entry's one-shot run, started now, and recorded. Blocks
@@ -1785,12 +1984,17 @@ fn run_now_in(store: &Path, id: &str) -> Reply {
     };
     // The question an earlier firing stopped at is no longer the one this run is waiting on.
     kept.clear_pending(id);
+    let granted = match reserve_allowance(store, id, &entry, &kept) {
+        Ok(granted) => granted,
+        Err(reply) => return reply,
+    };
     let began = sessions::now();
     let Ok(me) = bravebot_sandbox::programs::Resolved::own_executable() else {
+        settle_allowance(&kept, id, granted.as_ref(), false);
         record_start_failure(store, id, began, 0);
         return Reply::said(Outcome::Failed, t!(schedule_failed));
     };
-    let mut command = run_command(&entry, id, &me);
+    let mut command = run_command(&entry, id, &me, granted.as_ref());
     command
         .current_dir(&entry.directory)
         .stdin(std::process::Stdio::null())
@@ -1799,14 +2003,22 @@ fn run_now_in(store: &Path, id: &str) -> Reply {
     command.stdout(std::process::Stdio::piped());
     // Only the start is under the gate: the wait is as long as the run is.
     let Ok(child) = bravebot_sandbox::process::starting_a_program(|| command.spawn()) else {
+        // Nothing started, so nothing was spent.
+        if let Some(granted) = &granted {
+            ignored(allowance::settle(&kept.sidecar(id, firing::SPENT), Some(0)));
+            ignored(std::fs::remove_file(&granted.usage));
+        }
         record_start_failure(store, id, began, 0);
         return Reply::said(Outcome::Failed, t!(schedule_failed));
     };
     let Ok(output) = child.wait_with_output() else {
+        settle_allowance(&kept, id, granted.as_ref(), false);
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         record_start_failure(store, id, began, duration_ms);
         return Reply::said(Outcome::Failed, t!(schedule_failed));
     };
+    // Before the record, with the lock held, so the next firing finds the ledger settled.
+    settle_allowance(&kept, id, granted.as_ref(), true);
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     conclude(
         store,
@@ -2425,6 +2637,7 @@ mod tests {
     #[test]
     fn the_firing_variable_is_set_on_the_child_only() {
         let entry = Entry {
+            cap: None,
             id: "7".to_string(),
             cron: "0 9 * * *".to_string(),
             directory: PathBuf::from("/work"),
@@ -2435,7 +2648,7 @@ mod tests {
             prompt: "hi".to_string(),
         };
         let me = bravebot_sandbox::programs::Resolved::own_executable().expect("own executable");
-        let command = run_command(&entry, "7", &me);
+        let command = run_command(&entry, "7", &me, None);
         let set: Vec<_> = command
             .get_envs()
             .filter(|(name, _)| *name == std::ffi::OsStr::new(FIRING_VARIABLE))
@@ -2459,7 +2672,7 @@ mod tests {
             quiet: true,
             ..entry
         };
-        let quiet_command = run_command(&quiet_entry, "7", &me);
+        let quiet_command = run_command(&quiet_entry, "7", &me, None);
         let quiet_set: Vec<_> = quiet_command
             .get_envs()
             .filter(|(name, _)| *name == std::ffi::OsStr::new(QUIET_VARIABLE))
@@ -2478,6 +2691,47 @@ mod tests {
         assert!(
             std::env::var_os(QUIET_VARIABLE).is_none(),
             "this process holds the quiet variable"
+        );
+    }
+
+    /// SCHEDULE-14: a capped entry's child is given the unit, the figure and the counts file, and an
+    /// uncapped entry's child has both variables removed, so an inherited value holds it to nothing.
+    #[test]
+    fn a_capped_child_is_given_its_allowance_and_an_uncapped_one_has_none_inherited() {
+        let entry = Entry {
+            cap: None,
+            id: "7".to_string(),
+            cron: "0 9 * * *".to_string(),
+            directory: PathBuf::from("/work"),
+            mode: Mode::Read,
+            scheduler: Scheduler::Crontab,
+            destination: None,
+            quiet: false,
+            prompt: "hi".to_string(),
+        };
+        let me = bravebot_sandbox::programs::Resolved::own_executable().unwrap();
+        let of = |command: &std::process::Command, name: &str| {
+            command
+                .get_envs()
+                .find(|(set, _)| *set == std::ffi::OsStr::new(name))
+                .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        };
+        let uncapped = run_command(&entry, "7", &me, None);
+        assert_eq!(of(&uncapped, firing::ALLOWANCE_VARIABLE), Some(None));
+        assert_eq!(of(&uncapped, firing::USAGE_VARIABLE), Some(None));
+        let granted = Granted {
+            unit: bravebot_config::limit::Unit::Tokens,
+            figure: 4200,
+            usage: PathBuf::from("/state/7.usage"),
+        };
+        let capped = run_command(&entry, "7", &me, Some(&granted));
+        assert_eq!(
+            of(&capped, firing::ALLOWANCE_VARIABLE),
+            Some(Some("tokens 4200".to_string()))
+        );
+        assert_eq!(
+            of(&capped, firing::USAGE_VARIABLE),
+            Some(Some("/state/7.usage".to_string()))
         );
     }
 
@@ -2723,6 +2977,7 @@ mod tests {
     #[test]
     fn list_shows_the_destination_before_the_paused_or_active_word() {
         let entry = |destination: Option<&str>| Entry {
+            cap: None,
             id: "1".into(),
             cron: "0 9 * * *".into(),
             directory: PathBuf::from("/work"),
@@ -2832,6 +3087,7 @@ mod tests {
         ] {
             for mode in [Mode::Read, Mode::AcceptEdits, Mode::Bypass] {
                 let entry = Entry {
+                    cap: None,
                     id: "1".to_string(),
                     cron: "0 9 * * *".to_string(),
                     directory: PathBuf::from("/work"),
@@ -2923,6 +3179,7 @@ mod tests {
         assert_eq!(
             entry,
             Entry {
+                cap: None,
                 id: "3".into(),
                 cron: "0 9 * * 1-5".into(),
                 directory: PathBuf::from("/work/here"),
@@ -4385,6 +4642,7 @@ mod tests {
 
         // `list` row ends with the failing standing when active and failing, and `paused` when paused.
         let entry = Entry {
+            cap: None,
             id: "1".into(),
             cron: "0 9 * * *".into(),
             directory: PathBuf::from("/work"),

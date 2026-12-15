@@ -35,6 +35,23 @@ pub const FIRING_VARIABLE: &str = "BRAVEBOT_SCHEDULE_ENTRY";
 /// `Policy::read_trusted_content` (SCHEDULE-9). Not a command-line flag, preserving SCHEDULE-6.
 pub const QUIET_VARIABLE: &str = "BRAVEBOT_SCHEDULE_QUIET";
 
+/// The end of the name of the file that holds what an entry's runs have spent in the calendar
+/// period it is in (SCHEDULE-13). Written only for an entry the person capped.
+pub(crate) const SPENT: &str = ".spent";
+
+/// The end of the name of the file a capped run writes the counts it spent to, for the driver that
+/// started it to read (SCHEDULE-14).
+pub(crate) const USAGE: &str = ".usage";
+
+/// The environment variable `run-now` sets, for an entry the person capped, to the unit and the
+/// figure the run may spend, such as `tokens 5000`. A run that finds it, and is fired for a stored
+/// entry, ends at that figure (SCHEDULE-14). Not a command-line flag, preserving SCHEDULE-6.
+pub const ALLOWANCE_VARIABLE: &str = "BRAVEBOT_SCHEDULE_ALLOWANCE";
+
+/// The environment variable `run-now` sets, for an entry the person capped, to the path the run
+/// writes the counts it spent to (SCHEDULE-14).
+pub const USAGE_VARIABLE: &str = "BRAVEBOT_SCHEDULE_USAGE";
+
 /// The longest question line a pending file holds, in characters.
 const LONGEST_QUESTION: usize = 500;
 
@@ -54,7 +71,7 @@ impl Store {
     }
 
     /// The file `name` has the ending `end` on.
-    fn sidecar(&self, name: &str, end: &str) -> PathBuf {
+    pub(crate) fn sidecar(&self, name: &str, end: &str) -> PathBuf {
         self.directory.join(format!("{name}{end}"))
     }
 
@@ -125,7 +142,7 @@ impl Store {
     /// inherit a pause, a question or a lock. `{name}.history.lock` stays beside `{name}.history`
     /// rather than being unlinked while a concurrent history writer may be acquiring it.
     pub fn forget(&self, name: &str) {
-        for end in [PAUSED, PENDING, LOCK] {
+        for end in [PAUSED, PENDING, LOCK, SPENT, USAGE] {
             std::fs::remove_file(self.sidecar(name, end)).ok();
         }
     }

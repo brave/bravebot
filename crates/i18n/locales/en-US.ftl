@@ -7388,7 +7388,7 @@ auth-status-google-account-nowhere = there is nowhere to keep a Google sign-in o
 auth-status-google-account-none = no Google sign-in of bravebot's own is stored
 doctor-gateway-token-google-cloud = none needed (the Google Cloud CLI is asked for an access token)
 schedule-usage = schedule takes add, list, remove, pause, resume, clear and a number, pending with or without a number, run-now and a number, or history with or without a number
-schedule-add-usage = schedule add takes --cron and five fields in quotes, --prompt and the text, and may add --dir and a directory, --scheduler and crontab, launchd or systemd, --deliver-to and the absolute path of a program, --quiet, and --accept-edits or --dangerously-skip-permissions
+schedule-add-usage = schedule add takes --cron and five fields in quotes, --prompt and the text, and may add --dir and a directory, --scheduler and crontab, launchd or systemd, --deliver-to and the absolute path of a program, --quiet, --cap and a limit such as 500k or "40 credits" in quotes with --per and day, week, month or year and optionally --zone and a time zone name, and --accept-edits or --dangerously-skip-permissions
 schedule-add-needs-a-terminal = schedule add is typed at a terminal, so that a run cannot add an entry to run again.
 schedule-add-mode-on-the-command-line = an entry added here can only read. To let its run write, add it with bravebot schedule add on the command line and give --accept-edits or --dangerously-skip-permissions there.
 schedule-command-unclosed-quote = /schedule: a quotation mark is opened and never closed.
@@ -7433,6 +7433,8 @@ schedule-nothing-to-clear = Schedule { $id } has no question to clear.
 schedule-stopped-at-question = schedule { $id } stopped at a question. Run bravebot schedule pending to read it.
 schedule-skipped-paused = schedule { $id } is paused, so this firing was skipped.
 schedule-skipped-running = schedule { $id } is still running from the last firing, so this firing was skipped.
+schedule-skipped-capped = schedule { $id } has spent its cap for this period, so this firing was skipped.
+schedule-flag-cap = { $limit } per { $period } in { $zone }, { $left } left
 
 # The words the phone's apps draw for the states the session presenter gives (LOCALE-9).
 # The presenter names each by id in crates/session-presenter/src/messages.rs, and the phone's

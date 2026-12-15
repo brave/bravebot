@@ -963,7 +963,8 @@ a transport failure's note about a hundred.
 A task may carry limits from the person who started it: the most rounds of tool calls the run may
 make, the most tokens it may spend and the most seconds it may have been going. `--max-rounds`,
 `--max-tokens` and `--max-seconds` set them for a one-shot run ([CLI-38](cli.md#CLI-38)), and
-nothing else does. A run that reaches one ends there. The turn returns which limit it was and the
+nothing else does except the allowance a firing of a capped schedule entry is given, which lowers
+the limit in tokens ([SCHEDULE-14](schedule.md#SCHEDULE-14)). A run that reaches one ends there. The turn returns which limit it was and the
 rounds the run made. The tokens it spent are reported as for any turn
 that stops ([TURN-5](#TURN-5)).
 

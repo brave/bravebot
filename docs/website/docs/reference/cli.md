@@ -1316,7 +1316,7 @@ too large or not a number, a repeated option and any other word are refused with
 ## `schedule`
 
 ```sh
-bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler crontab|launchd|systemd] [--deliver-to <program>] [--quiet] [--accept-edits | --dangerously-skip-permissions]
+bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler crontab|launchd|systemd] [--deliver-to <program>] [--quiet] [--cap <limit> --per day|week|month|year [--zone <name>]] [--accept-edits | --dangerously-skip-permissions]
 bravebot schedule list
 bravebot schedule remove <id>
 bravebot schedule run-now <id>
@@ -1377,6 +1377,22 @@ kernel-trusted answer trims to `[SILENT]` (the driver computes the `silent` bool
 result through `Policy::read_trusted_content`). Untrusted answers—such as a manifest answer taken
 from an unvouched file—are never suppressed and always deliver as usual, so untrusted content cannot
 silence a check.
+
+`--cap <limit> --per day|week|month|year` caps what the entry's runs may spend in a calendar period,
+and `--zone <name>` says which time zone the period is counted in. `<limit>` is a count of tokens
+(`5000`, `500k`, `2m`) or of credits (`"40 credits"`, quoted so that the space stays in one
+argument), above zero, as the `limit` setting takes it. `--zone` is a name from the time zone
+database bravebot carries, such as `America/New_York`, and is `UTC` when it is not given. `--cap`
+and `--per` go together, `--zone` only with them, and an unknown period or zone, a limit that is not
+a count, or a repeated flag is refused with status 2 and writes nothing. A period begins at midnight
+in the zone, on the day itself, on the Monday of its week, on the first of its month or on the first
+of January. `list` ends the row of a capped entry with `<limit> per <period> in <zone>, <n> left`.
+Each firing is given all that is left of the period and settles what its run spent, so a firing that
+starts while another runs is skipped by the lock and not by the cap. A firing with nothing left
+starts no run, delivers nothing, says that the entry has spent its cap and is recorded as `skipped`.
+A run is stopped before the request that would pass what it was given, so the last request can carry
+it past the cap. A run that is killed before it settles is charged all it was given. A cap is set
+only by `add`: to change one, remove the entry and add it again, which starts a new count.
 
 `pause <id>` stops an entry from running and keeps its line and its prompt. `resume <id>` lets it
 run again, and `list` shows `paused`, `failing (<n> consecutive failures)` (once the last three or
