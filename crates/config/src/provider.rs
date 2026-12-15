@@ -3360,15 +3360,15 @@ fn ceiling(limit: Option<&serde_json::Value>) -> Option<u64> {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    reason = "a fixture that does not parse is a broken test, and the message names the fixture"
-)]
-#[expect(
-    clippy::let_underscore_must_use,
-    reason = "removing a scratch directory is best effort: the assertion already ran"
-)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "a fixture that does not parse is a broken test, and the message names the fixture"
+    )]
+    #![expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory is best effort: the assertion already ran"
+    )]
     use super::*;
 
     /// CLI-7: only the authority's userinfo goes. The regression it rejects is cutting at the last

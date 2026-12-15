@@ -1203,6 +1203,16 @@ pub fn forget(way: &Way, directory: Option<&Path>) -> Result<Forgot, ForgetError
 ///
 /// Nothing for an id that is none of these, such as a gateway whose block has since been taken out.
 pub fn host_a_key_works_at(config: &Result<Config, ConfigError>, id: &str) -> Option<String> {
+    host_a_key_works_at_in(config, id, |name| std::env::var(name).ok())
+}
+
+/// [`host_a_key_works_at`] through `lookup`, so a test resolves a `{env:NAME}` host without the
+/// process environment.
+pub fn host_a_key_works_at_in(
+    config: &Result<Config, ConfigError>,
+    id: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
     let block = config.as_ref().ok().and_then(|config| {
         config
             .providers
@@ -1210,7 +1220,7 @@ pub fn host_a_key_works_at(config: &Result<Config, ConfigError>, id: &str) -> Op
             .find(|provider| provider.bedrock.is_none() && provider.id == id)
     });
     match block {
-        Some(provider) => Some(provider.host_in(|name| std::env::var(name).ok())),
+        Some(provider) => Some(provider.host_in(lookup)),
         None => Provider::known(id)
             .or_else(|| {
                 (id == GOOGLE_VERTEX_ID)
@@ -2312,6 +2322,23 @@ mod tests {
         assert_eq!(
             host_a_key_works_at(&Ok(configured("", &Ok(Keys::default()))), "nobody"),
             None
+        );
+        // A block whose host is a variable names that host once the variable holds a URL, and
+        // nothing of the braces when it does not.
+        let named = configured(
+            r#"{"provider": {"gw": {"options": {"baseURL": "{env:GATEWAY_HOST}"}}}}"#,
+            &Ok(Keys::default()),
+        );
+        assert_eq!(
+            host_a_key_works_at_in(&Ok(named.clone()), "gw", |_| {
+                Some("https://gateway.example.invalid/v1".to_string())
+            })
+            .as_deref(),
+            Some("gateway.example.invalid")
+        );
+        assert_eq!(
+            host_a_key_works_at_in(&Ok(named), "gw", |_| None).as_deref(),
+            Some("")
         );
     }
 
