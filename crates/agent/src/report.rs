@@ -1507,6 +1507,9 @@ pub trait Reporter {
     /// from model output, which is the thing this repository refuses everywhere else.
     fn reporting_for(&mut self, _delegate: Option<DelegateId>) {}
 
+    /// The driver's read-only task graph changed (DELEGATE-53).
+    fn board_changed(&mut self, _snapshot: bravebot_core::board::Snapshot) {}
+
     /// A delegate has begun.
     fn delegate_started(&mut self, _delegation: Delegation) {}
 

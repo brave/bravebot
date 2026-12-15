@@ -570,6 +570,34 @@ impl Reporter for BridgeReporter {
         self.say("turn.interjected", json!({ "prompt": said }));
     }
 
+    fn board_changed(&mut self, board: bravebot_core::board::Snapshot) {
+        use bravebot_core::board::Wait;
+        let groups = board.groups.map(|group| {
+            let tasks: Vec<_> = group
+                .tasks
+                .iter()
+                .map(|task| {
+                    let waiting = match &task.waiting {
+                        None => Value::Null,
+                        Some(Wait::Slot) => json!("slot"),
+                        Some(Wait::Dependencies {
+                            unfinished,
+                            blocked_by,
+                        }) => {
+                            json!({"unfinished": unfinished, "blockedBy": blocked_by})
+                        }
+                    };
+                    json!({
+                        "id": task.id, "delegate": task.delegate.map(|id| id.to_string()),
+                        "elapsedMillis": task.elapsed.as_millis(), "waiting": waiting
+                    })
+                })
+                .collect();
+            json!({"status": group.status.as_str(), "count": group.count(), "tasks": tasks})
+        });
+        self.say("board", json!({"groups": groups}));
+    }
+
     fn todos(&mut self, rows: Vec<Row>) {
         let wired: Vec<_> = rows.iter().map(wire::row).collect();
         self.task_list = rows;

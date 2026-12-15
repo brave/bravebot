@@ -11,6 +11,10 @@ use crate::delegate::DelegateId;
 use crate::label::Label;
 use crate::value::Labelled;
 use std::fmt;
+use std::time::{Duration, Instant};
+
+mod snapshot;
+pub use snapshot::{Group, Snapshot, TaskView, Wait};
 
 /// The most tasks one board holds, the ceiling on delegates running at once (DELEGATE-7).
 pub const MOST_TASKS: usize = 64;
@@ -245,6 +249,8 @@ pub struct Task {
     attempt: u32,
     /// The delegate the driver started for it, while it runs and after.
     delegate: Option<DelegateId>,
+    started_at: Option<Instant>,
+    took: Duration,
     /// What its delegate reported, with the label the delegate's own context gave it. Carried, and
     /// never read by anything here. After a restore it is the words a session record held, labelled
     /// untrusted, because a record carries no proof of the label a report had.
@@ -267,6 +273,8 @@ impl Task {
             status: Status::Waiting,
             attempt: 0,
             delegate: None,
+            started_at: None,
+            took: Duration::ZERO,
             report: None,
             recorded: None,
         }
@@ -746,6 +754,7 @@ impl Board {
             task.status = Status::Running;
             task.attempt = task.attempt.saturating_add(1);
             task.delegate = Some(delegate);
+            task.started_at = Some(Instant::now());
         }
     }
 
@@ -761,9 +770,24 @@ impl Board {
         }
     }
 
+    /// The driver measured how long the run of the delegate started for a task took. Called before
+    /// the end is recorded, so the time shown is the run's own and not the time the parent took to
+    /// collect it. A delegate that returned nothing to measure keeps the clock until it is
+    /// collected.
+    pub fn ran_for(&mut self, delegate: DelegateId, took: Duration) {
+        if let Some(task) = self
+            .tasks
+            .iter_mut()
+            .find(|task| task.status == Status::Running && task.delegate == Some(delegate))
+        {
+            task.started_at = None;
+            task.took = took;
+        }
+    }
+
     /// The delegate started for a task ended with `report`.
     pub fn finished(&mut self, delegate: DelegateId, report: Labelled<String>) {
-        if let Some(task) = self.running_for(delegate) {
+        if let Some(task) = self.end_run(delegate) {
             task.status = Status::Finished;
             task.report = Some(report);
         }
@@ -771,22 +795,27 @@ impl Board {
 
     /// The delegate started for a task ended with an error.
     pub fn failed(&mut self, delegate: DelegateId) {
-        if let Some(task) = self.running_for(delegate) {
+        if let Some(task) = self.end_run(delegate) {
             task.status = Status::Failed;
         }
     }
 
     /// A person stopped the delegate started for a task before it reported.
     pub fn stopped(&mut self, delegate: DelegateId) {
-        if let Some(task) = self.running_for(delegate) {
+        if let Some(task) = self.end_run(delegate) {
             task.status = Status::Stopped;
         }
     }
 
-    fn running_for(&mut self, delegate: DelegateId) -> Option<&mut Task> {
-        self.tasks
+    fn end_run(&mut self, delegate: DelegateId) -> Option<&mut Task> {
+        let task = self
+            .tasks
             .iter_mut()
-            .find(|task| task.status == Status::Running && task.delegate == Some(delegate))
+            .find(|task| task.status == Status::Running && task.delegate == Some(delegate))?;
+        if let Some(start) = task.started_at.take() {
+            task.took = start.elapsed();
+        }
+        Some(task)
     }
 
     /// What the planner is told of the board it wrote: how many tasks and which start at once.
@@ -934,6 +963,117 @@ mod tests {
 
     fn delegate(n: u32) -> DelegateId {
         DelegateId::nth(n)
+    }
+
+    /// A shared root blocks both branches, while independent work can take a slot.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn snapshot_traces_both_branches_and_distinguishes_a_slot_wait() {
+        let mut board = Board::declare(vec![
+            task("end", &["left", "right", "running", "done"]),
+            task("left", &["root"]),
+            task("right", &["root"]),
+            task("root", &[]),
+            task("running", &[]),
+            task("done", &[]),
+            task("queued", &["done"]),
+        ])
+        .expect("board");
+        board.started(4, delegate(7));
+        board.started(5, delegate(8));
+        board.finished(delegate(8), Labelled::trusted("done".into()));
+        for status in [Status::Failed, Status::Stopped] {
+            let mut branch = board.clone();
+            branch.started(3, delegate(9));
+            if status == Status::Failed {
+                branch.failed(delegate(9));
+            } else {
+                branch.stopped(delegate(9));
+            }
+            let view = branch.snapshot();
+            let waiting = &view.groups[0].tasks;
+            assert_eq!(waiting.len(), 4);
+            assert_eq!(waiting[0].id, "end");
+            assert_eq!(
+                waiting[0].waiting,
+                Some(Wait::Dependencies {
+                    unfinished: vec!["left".into(), "right".into(), "running".into()],
+                    blocked_by: vec!["left".into(), "right".into()]
+                })
+            );
+            assert_eq!(
+                waiting[3],
+                TaskView {
+                    id: "queued".into(),
+                    delegate: None,
+                    elapsed: Duration::ZERO,
+                    waiting: Some(Wait::Slot)
+                }
+            );
+            let mut paths = Vec::new();
+            view.blocked_paths("end", |path, root| {
+                paths.push((path.join("/"), root));
+                true
+            });
+            assert_eq!(
+                paths,
+                [
+                    ("end/left/root".into(), status),
+                    ("end/right/root".into(), status)
+                ]
+            );
+        }
+    }
+
+    /// A run measured by the driver is the time shown whichever way it ends and however late the
+    /// parent collects it. Rejects a clock that runs until the parent records the end.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_measured_run_fixes_the_elapsed_time_of_a_finished_failed_or_stopped_task() {
+        let measured = Duration::from_secs(2);
+        for end in 0..3 {
+            let mut board = Board::declare(vec![task("one", &[])]).expect("board");
+            board.started(0, delegate(3));
+            board.tasks[0].started_at = Some(Instant::now() - Duration::from_secs(60));
+            board.ran_for(delegate(3), measured);
+            match end {
+                0 => board.finished(delegate(3), Labelled::trusted("done".into())),
+                1 => board.failed(delegate(3)),
+                _ => board.stopped(delegate(3)),
+            }
+            let view = board.snapshot();
+            let ended = view
+                .groups
+                .iter()
+                .flat_map(|group| &group.tasks)
+                .next()
+                .expect("the task");
+            assert_eq!(ended.elapsed, measured, "ending {end}");
+        }
+    }
+
+    /// Elapsed time follows the assigned delegate and stops increasing when it ends.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn snapshot_times_only_the_current_run_and_counts_each_task_once() {
+        let mut board = Board::declare(vec![task("one", &[]), task("two", &[])]).expect("board");
+        board.started(1, delegate(3));
+        let age = Duration::from_secs(5);
+        board.tasks[1].started_at = Some(Instant::now() - age);
+        let view = board.snapshot();
+        assert_eq!(view.groups.each_ref().map(Group::count), [1, 1, 0, 0, 0]);
+        let running = &view.groups[1].tasks[0];
+        assert_eq!(running.id, "two");
+        assert_eq!(running.delegate, Some(delegate(3)));
+        assert!(running.elapsed >= age);
+        assert_eq!(running.waiting, None);
+        board.finished(delegate(3), Labelled::trusted("done".into()));
+        let ended = board.snapshot();
+        assert_eq!(ended.groups.each_ref().map(Group::count), [1, 0, 1, 0, 0]);
+        let finished = &ended.groups[2].tasks[0];
+        assert_eq!(finished.delegate, running.delegate);
+        assert!(finished.elapsed >= running.elapsed);
+        assert_eq!(ended, board.snapshot());
     }
 
     /// A report that claims everything is done starts nothing. Rejects a start rule that reads the

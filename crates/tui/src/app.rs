@@ -1404,6 +1404,7 @@ pub fn handle_paste(session: &mut Session, text: &str) -> Action {
     // one spends a hint said once a session and answers with the clipboard read that would put a
     // picture in a box nobody can see.
     if session.scrolling()
+        || session.board_top.is_some()
         || session.watching().is_some()
         || session.modal()
         || session.files_open()
@@ -2289,6 +2290,9 @@ fn restore_resumed(
     // transcript is worked out from it: a point is a turn number in the record and an
     // index in the session, and the list it indexes has to exist first.
     session.restore_rewind(record, workspace, &conversation);
+    session.board = (config.swarm && !conversation.board().is_empty())
+        .then(|| (conversation.board().snapshot(), std::time::Instant::now()));
+    session.board_top = None;
     // Last, once the checkouts, the plan and the record's work are back: what the session left
     // open, worked out again from the record and the files on disk (OPEN-6).
     let written = record
@@ -4105,6 +4109,7 @@ fn refusal(message: &crate::remote_confirm::ToMain) -> Option<crate::remote_conf
         | ToMain::Landed(_)
         | ToMain::Interjected(_)
         | ToMain::DelegateWaiting(_)
+        | ToMain::Board(..)
         | ToMain::DelegateStarted(_)
         | ToMain::DelegateFinished { .. }
         | ToMain::ReportingFor(_) => return None,

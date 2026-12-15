@@ -963,6 +963,9 @@ pub struct Session {
     /// [`bravebot_agent::roster::Roster`]'s, which the desktop bridge uses as well, and
     /// [`Session::sync_delegates`] copies the result onto the entries.
     roster: bravebot_agent::roster::Roster,
+    pub(crate) board: Option<(bravebot_core::board::Snapshot, std::time::Instant)>,
+    /// The first board row on screen, absent when the board is closed.
+    pub(crate) board_top: Option<u16>,
     /// The points this session can be put back to.
     pub rewind: bravebot_session::rewind::RewindStack,
     /// What the last `/hunks` listed, so a number typed after it names the hunk it was read beside.
@@ -1602,6 +1605,8 @@ impl Session {
             waiting_on: Vec::new(),
             answering: false,
             roster: bravebot_agent::roster::Roster::new(),
+            board: None,
+            board_top: None,
             running: None,
             movable: None,
             queued: Vec::new(),
@@ -1998,6 +2003,8 @@ impl Session {
         self.history.forget_session();
         self.transcript.clear();
         self.roster.clear();
+        self.board = None;
+        self.board_top = None;
         // The edits it listed were in the transcript that is gone (FILES-10).
         self.files = None;
         self.peek = None;
@@ -4488,6 +4495,16 @@ impl Session {
         // finished did not finish.
         self.roster.turn_ended();
         self.sync_delegates();
+        // A lost worker may have missed the last board update. Don't keep ticking
+        // a dead delegate's clock or guess how its task ended.
+        if self.board.as_ref().is_some_and(|(view, _)| {
+            view.groups.iter().any(|group| {
+                group.status == bravebot_core::board::Status::Running && group.count() != 0
+            })
+        }) {
+            self.board = None;
+            self.board_top = None;
+        }
         // The driver says which jobs the turn stopped before it says the turn is over. A worker
         // that ended without saying so stopped them all the same, since none outlives its turn,
         // except where the session keeps them: those are still running (RUN-15).

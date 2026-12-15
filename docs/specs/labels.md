@@ -105,9 +105,10 @@ guards:
       - crates/agent/src/tools/tests/editing.rs: 9
       - crates/agent/src/tools/tests/todos.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
-      - crates/agent/src/turn.rs: 12
+      - crates/agent/src/turn.rs: 13
       - crates/agent/src/workspace.rs: 19
-      - crates/core/src/board.rs: 4
+      - crates/core/src/board.rs: 6
+      - crates/tui/src/app/tests/board.rs: 1
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/turn.rs: 2

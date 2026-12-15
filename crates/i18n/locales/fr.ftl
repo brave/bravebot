@@ -4609,6 +4609,20 @@ watching-guidance-limit = Ligne pleine · Retour pour corriger
 watching-guidance-ended = Délégué terminé · Échap ferme
 watching-guidance-unread = Consigne non lue :
 watching-nothing-yet = rien pour l'instant
+board-title = Tableau de l’essaim
+board-hint = { $chord } tableau
+board-keys = ↑↓ défiler  ·  PgUp/PgDn page  ·  Échap fermer
+board-waiting = En attente
+board-running = En cours
+board-finished = Terminé
+board-failed = Échec
+board-stopped = Arrêté
+board-delegate = délégué { $id }
+board-elapsed = { $seconds }s
+board-slot = prêt, en attente d’un délégué libre
+board-dependencies = en attente de { $ids }
+board-paths = Chemins bloqués
+
 # La liste de tous les delegues lances par ce tour, la session au-dessus d'eux.
 watching-list-title = delegues
 watching-list-keys = haut / bas deplace  ·  entree ouvre  ·  q ferme

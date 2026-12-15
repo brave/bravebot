@@ -2047,7 +2047,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-52](#DELEGATE-52). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-53](#DELEGATE-53). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2395,6 +2395,39 @@ the entry. A question that got no answer records no entry.
 
 `verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
 `verified-by: bravebot_agent::team_board::anything_but_a_choice_to_accept_leaves_the_held_back_task_waiting`
+
+<a id="DELEGATE-53"></a>
+### DELEGATE-53: the driver supplies one read-only board view
+
+The view groups tasks by status and counts each task once. Each entry holds its id, the delegate
+id if assigned, and elapsed run time. Time starts at assignment, stops when the delegate ends and
+is zero before assignment. The end is the run the driver measured, for a finished, failed or stopped
+task alike, and not the later moment the parent collects the delegate. A delegate whose thread was
+lost returned nothing to measure, so its time stops at collection. Neither timing nor delegate ids
+survive resume.
+
+`verified-by: bravebot_agent::turn::board_time_stops_at_the_delegates_end_and_not_at_its_collection`
+`verified-by: bravebot_core::board::a_measured_run_fixes_the_elapsed_time_of_a_finished_failed_or_stopped_task`
+
+A waiting task lists its unfinished prerequisites and every path through waiting tasks to a
+failed or stopped prerequisite. When all prerequisites are finished it waits for a delegate slot.
+The view reads only the graph, statuses, assignments and timing. It changes no task or scheduling
+decision and includes no report, message, instruction or title.
+
+The terminal and the bridge receive the same snapshot. The bridge sends a `board` event
+separate from `agents` ([VIEW-35](terminal-transcript.md#VIEW-35)). Each entry of `groups` has
+`status`, `count` and `tasks`. A task has `id`, `delegate` (null before assignment), `elapsedMillis`
+and `waiting`. The last is null outside the waiting group, `slot` for a ready task, or an object
+with `unfinished` and `blockedBy`. The latter lists the direct prerequisites on blocked paths.
+A rejected declaration publishes nothing. The driver reports the end of a task even when joining
+its delegate after cancellation.
+
+`verified-by: bravebot_agent::team_board::reports_and_team_messages_do_not_change_the_board_view`
+`verified-by: bravebot_agent::team_board::a_cancelled_turn_leaves_no_board_task_running`
+`verified-by: bravebot_agent::team_board::a_refused_board_produces_no_view`
+`verified-by: bravebot_ui_bridge::reporting::the_board_crosses_separately_from_the_agents_list`
+`verified-by: bravebot_core::board::snapshot_traces_both_branches_and_distinguishes_a_slot_wait`
+`verified-by: bravebot_core::board::snapshot_times_only_the_current_run_and_counts_each_task_once`
 
 ## Guidance from a person
 

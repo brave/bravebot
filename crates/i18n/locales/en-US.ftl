@@ -4180,6 +4180,20 @@ watching-guidance-ended = Delegate ended · Esc closes
 watching-guidance-unread = Unread guidance:
 watching-back = ‹ back
 watching-nothing-yet = nothing yet
+board-title = Swarm board
+board-hint = { $chord } board
+board-keys = ↑↓ scroll  ·  PgUp/PgDn page  ·  Esc close
+board-waiting = Waiting
+board-running = Running
+board-finished = Finished
+board-failed = Failed
+board-stopped = Stopped
+board-delegate = delegate { $id }
+board-elapsed = { $seconds }s
+board-slot = ready, waiting for a delegate slot
+board-dependencies = waiting for { $ids }
+board-paths = Blocked paths
+
 # The list of every delegate this turn has spawned, with the session above them.
 watching-list-title = delegates
 # The list of what commands printed, opened by /outputs and its chord and not by the watch key.

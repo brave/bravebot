@@ -180,6 +180,8 @@ pub enum Footer {
     Shortcuts,
     /// The way to the info panel.
     Info,
+    /// The live swarm board.
+    Board,
     /// The way into the view of the delegates and asides.
     Watch,
     /// The way into the view of what commands printed.
@@ -944,6 +946,17 @@ impl Session {
 
     pub fn whole_screen(&self) -> u16 {
         self.laid.height.max(1)
+    }
+
+    /// Prefer F6, leaving any configured shortcuts alone.
+    pub(crate) fn board_key(&self) -> Option<u8> {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        self.board.as_ref()?;
+        (6..=12).chain(1..6).find(|&n| {
+            !self
+                .bindings()
+                .claims(&KeyEvent::new(KeyCode::F(n), KeyModifiers::NONE))
+        })
     }
 
     /// Put `row` at the top of the view.

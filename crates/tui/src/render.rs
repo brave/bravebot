@@ -34,6 +34,7 @@ mod sessions_screen;
 pub(crate) use sessions_screen::{
     status_in_words as session_status_in_words, status_word as session_status_word,
 };
+mod board;
 mod transcript;
 mod watching;
 
@@ -956,6 +957,10 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
             Block::default().style(Style::default().bg(theme::background()).fg(theme::text())),
             frame.area(),
         );
+    }
+
+    if let (Some(top), Some((snapshot, sampled))) = (session.board_top, &session.board) {
+        return board::draw(frame, snapshot, sampled.elapsed(), top);
     }
 
     // A different screen rather than the same one with a different footer: nothing below the

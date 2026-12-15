@@ -142,6 +142,8 @@ pub enum ToMain {
     Interjected(String),
     /// The turn is about to wait on this delegate's report. No reply.
     DelegateWaiting(DelegateId),
+    /// The task graph and its sample time. No reply.
+    Board(bravebot_core::board::Snapshot, std::time::Instant),
     /// A delegate has begun. No reply.
     DelegateStarted(Delegation),
     /// One delegate has finished, with what the turn was told and what it reported. No reply.
@@ -558,6 +560,16 @@ impl Reporter for RemoteReporter {
 
     fn delegate_waiting(&mut self, delegate: DelegateId) {
         let _ = self.outbound.send(ToMain::DelegateWaiting(delegate));
+    }
+
+    fn board_changed(&mut self, snapshot: bravebot_core::board::Snapshot) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a closed channel means nobody is drawing the board"
+        )]
+        let _ = self
+            .outbound
+            .send(ToMain::Board(snapshot, std::time::Instant::now()));
     }
 
     fn delegate_started(&mut self, delegation: Delegation) {
@@ -1368,6 +1380,7 @@ mod tests {
                     ToMain::Landed(_) => seen.push("landed"),
                     ToMain::Interjected(_) => seen.push("interjected"),
                     ToMain::DelegateWaiting(_) => seen.push("delegate waiting"),
+                    ToMain::Board(..) => seen.push("board"),
                     ToMain::DelegateStarted(_) => seen.push("delegate started"),
                     ToMain::DelegateFinished { .. } => seen.push("delegate finished"),
                     ToMain::ReportingFor(_) => seen.push("reporting for"),

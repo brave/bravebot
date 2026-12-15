@@ -384,6 +384,7 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
         fn interjected(&mut self, said: String);
         fn session_message(&mut self, heard: HeardMessage);
         fn message_sent(&mut self, sent: SentMessage);
+        fn board_changed(&mut self, snapshot: bravebot_core::board::Snapshot);
         fn delegate_started(&mut self, delegation: Delegation);
         fn delegate_waiting(&mut self, delegate: DelegateId);
     }

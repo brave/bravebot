@@ -2698,6 +2698,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             &inherited,
         );
     }
+    reporter.board_changed(conversation.board().snapshot());
 }
 
 /// A task of a checkpoint as the question names it: its id, the attempt the driver is on and the

@@ -13,6 +13,7 @@ mod mock_model;
 use bravebot_agent::conversation::StoredTask;
 use bravebot_agent::turn::{self, Task};
 use bravebot_agent::{Conversation, RunDecision, Workspace};
+use bravebot_core::board::{Snapshot, Status, Wait};
 use bravebot_core::cancel::Cancel;
 use bravebot_core::event::RecordingSink;
 use bravebot_core::label::Integrity;
@@ -56,7 +57,20 @@ fn run_recorded(
     conversation: &mut Conversation,
     rules: Vec<(&'static str, Vec<String>)>,
 ) -> (Vec<String>, Vec<bravebot_core::event::Event>) {
-    run_under(name, swarm, ceiling, None, met, prompt, conversation, rules)
+    let (requests, trail, _) =
+        run_under(name, swarm, ceiling, None, met, prompt, conversation, rules);
+    (requests, trail)
+}
+
+#[derive(Default)]
+struct Boards(Vec<Snapshot>);
+
+impl bravebot_agent::report::Reporter for Boards {
+    fn todos(&mut self, _: Vec<bravebot_core::todo::Row>) {}
+
+    fn board_changed(&mut self, board: Snapshot) {
+        self.0.push(board);
+    }
 }
 
 /// [`run_recorded`] under the sandbox mode `sandbox`, held on the turn's programs and checkouts
@@ -71,8 +85,8 @@ fn run_under(
     prompt: &str,
     conversation: &mut Conversation,
     rules: Vec<(&'static str, Vec<String>)>,
-) -> (Vec<String>, Vec<bravebot_core::event::Event>) {
-    let (bodies, trail, _) = run_asking(
+) -> (Vec<String>, Vec<bravebot_core::event::Event>, Vec<Snapshot>) {
+    let (bodies, trail, _, views) = run_asking(
         name,
         swarm,
         ceiling,
@@ -83,7 +97,7 @@ fn run_under(
         rules,
         Vec::new(),
     );
-    (bodies, trail)
+    (bodies, trail, views)
 }
 
 /// [`run_under`] with the answers a person gives to the questions the driver puts, one for each
@@ -108,7 +122,9 @@ fn run_asking(
     Vec<String>,
     Vec<bravebot_core::event::Event>,
     Vec<bravebot_core::ask::Asking>,
+    Vec<Snapshot>,
 ) {
+    let mut boards = Boards::default();
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, received) = serve_by_marker(rules);
@@ -136,7 +152,7 @@ fn run_asking(
         .offering_every_tool_in_full(),
         conversation,
         &mut asked,
-        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut boards,
         &mut sink,
         bravebot_agent::workspace::trust_store(workspace.root()),
         TrustedPrograms::new(),
@@ -148,6 +164,7 @@ fn run_asking(
         received.try_iter().collect(),
         sink.events().to_vec(),
         asked.asked,
+        boards.0,
     )
 }
 
@@ -615,6 +632,117 @@ fn a_task_that_has_met_untrusted_content_cannot_send_and_nothing_reaches_the_rec
     }
 }
 
+/// A delegate can name another state or id in its report or mail. Only the receiver
+/// sees both texts; neither can change any transition in the shared board view.
+#[test]
+fn reports_and_team_messages_do_not_change_the_board_view() {
+    let run = |report: &str, note: &str| {
+        let (requests, _, mut views) = run_under(
+            "team-board-text",
+            true,
+            None,
+            None,
+            Integrity::Trusted,
+            PLANNER,
+            &mut Conversation::new(),
+            vec![
+                the_planner(tool_request("team_board", &two_tasks())),
+                (SECOND, vec![reply_with("done")]),
+                (
+                    FIRST,
+                    vec![
+                        tool_request("message_session", &a_note_to_second(note)),
+                        reply_with(report),
+                    ],
+                ),
+            ],
+        );
+        assert!(
+            requests_of(&requests, SECOND)
+                .iter()
+                .any(|body| body.contains(report) && body.contains(note))
+        );
+        assert!(requests.iter().any(|body| body.contains(
+            "the board has 2 task(s). The driver starts the tasks with no dependency now: first."
+        )));
+        assert_eq!(views.last().map(|v| v.groups[2].count()), Some(2));
+        // Runs take different amounts of time. Compare every other field.
+        for view in &mut views {
+            for task in view.groups.iter_mut().flat_map(|group| &mut group.tasks) {
+                task.elapsed = std::time::Duration::ZERO;
+            }
+        }
+        views
+    };
+    let control = run(FIRST_WORDS, NOTE);
+    assert_eq!(control, run("first failed d19", NOTE));
+    assert_eq!(control, run(FIRST_WORDS, "second stopped d20"));
+}
+
+/// A refusal must not publish even the valid prefix of a board.
+#[test]
+fn a_refused_board_produces_no_view() {
+    let bad = two_tasks().replace("[\"first\"]", "[\"ghost\"]");
+    let (requests, trail, views) = run_under(
+        "team-board-invalid",
+        true,
+        None,
+        None,
+        Integrity::Trusted,
+        PLANNER,
+        &mut Conversation::new(),
+        vec![the_planner(tool_request("team_board", &bad))],
+    );
+    assert!(trail.iter().any(|event| matches!(event, bravebot_core::event::Event::GateBlocked {gate: "team_board", reason, ..} if reason.contains("ghost"))));
+    assert!(delegates(&requests).is_empty());
+    assert!(views.is_empty(), "{views:?}");
+}
+
+/// When cancellation interrupts a turn, its last event must account for the joined
+/// delegate even if the planner gets no further round.
+#[test]
+#[expect(clippy::expect_used, reason = "a missing event fails the test")]
+fn a_cancelled_turn_leaves_no_board_task_running() {
+    #[derive(Default)]
+    struct Interrupt(Cancel, Vec<Snapshot>);
+    impl bravebot_agent::report::Reporter for Interrupt {
+        fn todos(&mut self, _: Vec<bravebot_core::todo::Row>) {}
+        fn board_changed(&mut self, view: Snapshot) {
+            if view.groups[1].count() == 1 {
+                self.0.cancel();
+            }
+            self.1.push(view);
+        }
+    }
+    let scratch = Scratch::new("team-board-cancel");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) =
+        serve_by_marker(the_team_rules(tool_request("team_board", &two_tasks())));
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    let mut conversation = Conversation::new();
+    let mut reporter = Interrupt::default();
+    let cancel = reporter.0.clone();
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new(PLANNER).offering_every_tool_in_full(),
+        &mut conversation,
+        &mut answers::Answers::new(RunDecision::reject()),
+        &mut reporter,
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &cancel,
+    );
+    assert!(cancel.is_cancelled() && completed.outcome.is_err());
+    let last = reporter.1.last().expect("board event");
+    assert_eq!(last.groups[1].count(), 0);
+    assert_eq!(*last, conversation.board().snapshot());
+}
+
 const THIRD: &str = "TASK-THIRD-MARKER";
 
 /// Three tasks with no dependency, so the board alone would start all of them at once.
@@ -681,6 +809,95 @@ fn a_board_start_waits_at_the_ceiling_on_running_delegates_and_starts_the_rest_a
         ["first", "second", "third"],
         "a task was not started, or not in the order the board lists them"
     );
+}
+
+/// A shared failure has two paths but only one row. The independent tasks must still
+/// take turns using the one slot, and a finished task's clock must stay stopped.
+#[test]
+#[expect(clippy::expect_used, reason = "a missing transition fails the test")]
+fn a_failed_diamond_stays_visible_as_independent_tasks_share_one_slot() {
+    use bravebot_agent::report::DelegateId;
+    let board = serde_json::json!({"tasks": [
+        {"id":"root", "title":"root", "instruction":"unanswered", "kind":"reader"},
+        {"id":"left", "title":"left", "instruction":"left", "dependencies":["root"]},
+        {"id":"right", "title":"right", "instruction":"right", "dependencies":["root"]},
+        {"id":"end", "title":"end", "instruction":"end", "dependencies":["left","right"]},
+        {"id":"first", "title":"first", "instruction":FIRST},
+        {"id":"second", "title":"second", "instruction":SECOND}
+    ]});
+    let (_, trail, views) = run_under(
+        "team-board-diamond",
+        true,
+        Some(1),
+        None,
+        Integrity::Trusted,
+        PLANNER,
+        &mut Conversation::new(),
+        the_team_rules(tool_request("team_board", &board.to_string())),
+    );
+    assert_eq!(started_tasks(&trail), ["root", "first", "second"]);
+    let done = views.last().expect("completion event");
+    assert_eq!(
+        done.groups.each_ref().map(|g| g.status),
+        [
+            Status::Waiting,
+            Status::Running,
+            Status::Finished,
+            Status::Failed,
+            Status::Stopped
+        ]
+    );
+    assert_eq!(done.groups.each_ref().map(|g| g.count()), [3, 0, 2, 1, 0]);
+    let mut running = views.iter().filter(|view| view.groups[1].count() == 1);
+    for (number, id, counts) in [
+        (1, "root", [5, 1, 0, 0, 0]),
+        (2, "first", [4, 1, 0, 1, 0]),
+        (3, "second", [3, 1, 1, 1, 0]),
+    ] {
+        let view = running
+            .find(|v| v.groups[1].tasks[0].id == id)
+            .expect("start event");
+        assert_eq!(view.groups.each_ref().map(|g| g.count()), counts);
+        let active = &view.groups[1].tasks[0];
+        assert_eq!(active.delegate, Some(DelegateId::nth(number)));
+        assert_eq!(active.waiting, None);
+        for task in &view.groups[0].tasks {
+            assert!(task.elapsed.is_zero() && task.delegate.is_none());
+            if matches!(task.id.as_str(), "first" | "second") {
+                assert_eq!(task.waiting, Some(Wait::Slot));
+            } else {
+                assert!(matches!(task.waiting, Some(Wait::Dependencies { .. })));
+            }
+        }
+        if id != "root" {
+            let mut paths = Vec::new();
+            view.blocked_paths("end", |path, status| {
+                assert_eq!(status, Status::Failed);
+                paths.push(path.join("/"));
+                true
+            });
+            assert_eq!(paths, ["end/left/root", "end/right/root"]);
+        }
+        let mut ids: Vec<_> = view
+            .groups
+            .iter()
+            .flat_map(|g| &g.tasks)
+            .map(|t| t.id.as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["end", "first", "left", "right", "root", "second"]);
+        let ended = done
+            .groups
+            .iter()
+            .flat_map(|g| &g.tasks)
+            .find(|t| t.id == id)
+            .expect("ended task");
+        assert_eq!(ended.delegate, active.delegate);
+        assert!(ended.elapsed >= active.elapsed && !ended.elapsed.is_zero());
+        if id == "second" {
+            assert_eq!(view.groups[2].tasks[0], done.groups[2].tasks[0]);
+        }
+    }
 }
 
 /// The ids of the tasks the trail says the driver started, in order.
@@ -827,14 +1044,14 @@ fn a_tasks_isolation_is_carried_to_the_start_and_a_refused_checkout_starts_no_de
         )
     };
 
-    let (_, control) = run("team-board-isolation-control", None);
+    let (_, control, _) = run("team-board-isolation-control", None);
     assert_eq!(
         started_tasks(&control),
         ["first"],
         "the control did not start, so the held arm's absence of a start says nothing: {control:?}"
     );
 
-    let (_, held) = run("team-board-isolation-held", Some("checkout"));
+    let (_, held, _) = run("team-board-isolation-held", Some("checkout"));
     assert!(
         started_tasks(&held).is_empty(),
         "a task that asked for a checkout started without one: {held:?}"
@@ -960,7 +1177,7 @@ fn a_task_refused_for_good_does_not_hold_back_the_independent_tasks_listed_after
     ]})
     .to_string();
     let mut conversation = Conversation::new();
-    let (bodies, trail) = run_under(
+    let (bodies, trail, _) = run_under(
         "team-board-refused-for-good",
         true,
         None,
@@ -1055,7 +1272,7 @@ fn run_checked(
     let mut waiting = vec![tool_request("team_board", &a_checked_board())];
     waiting.extend((0..8).map(|_| reply_with("waiting")));
     waiting.push(reply_with("the team is done"));
-    run_asking(
+    let (bodies, trail, asked, _) = run_asking(
         name,
         true,
         None,
@@ -1071,7 +1288,8 @@ fn run_checked(
             (DOCS, vec![reply_with("documented")]),
         ],
         replies,
-    )
+    );
+    (bodies, trail, asked)
 }
 
 fn statuses(conversation: &Conversation) -> Vec<(String, String)> {
@@ -1382,7 +1600,7 @@ fn an_untrusted_planner_context_puts_no_question_and_is_told_the_held_back_tasks
     );
     snapshot.context = "untrusted".to_string();
     let mut conversation = Conversation::restored(snapshot);
-    let (bodies, _trail, asked) = run_asking(
+    let (bodies, _trail, asked, _) = run_asking(
         "team-accept-untrusted",
         true,
         None,
@@ -1446,7 +1664,7 @@ fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
     ];
     waiting.extend((0..8).map(|_| reply_with("waiting")));
     waiting.push(reply_with("the team is done"));
-    let (_bodies, _trail, asked) = run_asking(
+    let (_bodies, _trail, asked, _) = run_asking(
         "team-accept-two-boards",
         true,
         None,

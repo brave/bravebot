@@ -1936,6 +1936,11 @@ fn collect_delegates<S: Sink, R: Reporter>(
             working, policy, reporter, waits, spent, notices, worked, round,
         );
 
+        // The run's own duration, measured where it ran, so a task's time stops when its delegate
+        // did and not when this turn got round to collecting it. Absent for a lost thread.
+        if let Some((took, _)) = ran {
+            conversation.board_mut().ran_for(id, took);
+        }
         let (mut note, mut body, failed, reported, from) = match delegated {
             Ok(delegated) => {
                 // The whole of what the delegate cost is the turn's spend. Only what its own budget
@@ -1962,6 +1967,9 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     false => conversation
                         .board_mut()
                         .finished(id, delegated.report.clone()),
+                }
+                if policy.swarm() && !conversation.board().is_empty() {
+                    reporter.board_changed(conversation.board().snapshot());
                 }
                 let rounds = ran.map_or(0, |(_, rounds)| rounds);
                 let (note, stopped, bound) = delegate_end::answered_sentences(
@@ -2043,6 +2051,9 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 match stop.was_honoured() {
                     true => conversation.board_mut().stopped(id),
                     false => conversation.board_mut().failed(id),
+                }
+                if policy.swarm() && !conversation.board().is_empty() {
+                    reporter.board_changed(conversation.board().snapshot());
                 }
                 // All of what a delegate did before it failed is the delegate's, whatever its own
                 // requests were for (SESSION-43).
@@ -7406,6 +7417,122 @@ mod tests {
             told.contains("It stopped at its limit of 1 round and may not be finished."),
             "a planner handed a reference was not told the delegate stopped at its bound: {told}"
         );
+    }
+
+    /// DELEGATE-53. A task's elapsed time is the run the driver measured, for a delegate that
+    /// reported and for one that failed, however long the parent waited to collect it.
+    ///
+    /// Rejects a board clock that stops when the parent collects the delegate.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one board and one delegate are built once for the failed and the reported case"
+    )]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn board_time_stops_at_the_delegates_end_and_not_at_its_collection() {
+        type Joined = (
+            crate::delegate::Ended,
+            crate::outcome::Spent,
+            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
+        );
+        let measured = Duration::from_millis(50);
+        for fails in [false, true] {
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "time a delegate of a board");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::default(),
+                &mut sink,
+            )
+            .expect("policy");
+            let seeded = policy.vouched();
+            let mut conversation = Conversation::new();
+            conversation.declare_board(
+                bravebot_core::board::Board::declare(vec![bravebot_core::board::Declared {
+                    id: "a".to_string(),
+                    title: "a".to_string(),
+                    instruction: "do a".to_string(),
+                    dependencies: Vec::new(),
+                    kind: "reader".to_string(),
+                    isolation: None,
+                }])
+                .expect("a board"),
+            );
+            conversation.board_mut().started(0, DelegateId::nth(1));
+            let mut reporter = crate::report::RecordingReporter::default();
+            std::thread::scope(|scope| {
+                let handed = seeded.clone();
+                let answered = scope.spawn(move || -> Joined {
+                    (
+                        crate::delegate::Ended {
+                            delegated: match fails {
+                                true => Err(TurnError::Precommit("it failed".to_string())),
+                                false => Ok(crate::delegate::Delegated {
+                                    report: bravebot_core::value::Labelled::trusted(
+                                        "done".to_string(),
+                                    ),
+                                    kind: "reader".to_string(),
+                                    usage: Default::default(),
+                                    cache_misses: Default::default(),
+                                    budgeted_tokens: 0,
+                                    requests: 0,
+                                }),
+                            },
+                            vouched: handed,
+                            notices: Vec::new(),
+                            rounds: 1,
+                            took: measured,
+                            worked: Default::default(),
+                        },
+                        Default::default(),
+                        Vec::new(),
+                        Vec::new(),
+                    )
+                });
+                // The delegate has ended before the parent looks, and the parent looks late.
+                while !answered.is_finished() {
+                    std::thread::yield_now();
+                }
+                std::thread::sleep(Duration::from_millis(300));
+                let mut delegates = vec![Working {
+                    join_started: None,
+                    id: DelegateId::nth(1),
+                    seeded: seeded.clone(),
+                    checkout: None,
+                    rounds: 5,
+                    budget: None,
+                    stop: Default::default(),
+                    batch: super::Batch::alone(DelegateId::nth(1)),
+                    handle: answered,
+                }];
+                collect_delegates(
+                    &mut delegates,
+                    &mut policy,
+                    &mut conversation,
+                    &mut reporter,
+                    &mut crate::outcome::Spent::default(),
+                    true,
+                    &mut crate::timing::DelegateWait::default(),
+                    &mut Elapsed::default(),
+                    &mut Vec::new(),
+                    &mut Worked::default(),
+                    0,
+                    tools::Beside::every(),
+                )
+                .expect("collected");
+            });
+            let view = conversation.board().snapshot();
+            let ended = view
+                .groups
+                .iter()
+                .flat_map(|group| &group.tasks)
+                .next()
+                .expect("the task");
+            assert_eq!(ended.elapsed, measured, "failed: {fails}");
+        }
     }
 
     /// DELEGATE-38. A delegate that came back with a report after using the whole of its round bound

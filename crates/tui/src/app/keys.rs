@@ -391,6 +391,7 @@ pub(super) fn stops_the_turn(session: &Session, key: KeyEvent) -> bool {
 /// the box while a command runs, so there is no mode for Escape to have been meant for.
 pub(super) fn stops_a_command(session: &Session, key: KeyEvent) -> bool {
     !session.scrolling()
+        && session.board_top.is_none()
         && session.watching().is_none()
         && !session.showing_sessions()
         && !session.searching_history()
@@ -1162,7 +1163,36 @@ pub(super) fn claimed_by_a_mode(session: &mut Session, key: KeyEvent) -> Option<
     if session.searching_history() {
         return Some(history_search_key(session, key));
     }
-    None
+    board_key(session, key)
+}
+
+pub(super) fn board_key(session: &mut Session, key: KeyEvent) -> Option<Action> {
+    let toggle = key.kind == KeyEventKind::Press
+        && key.modifiers.is_empty()
+        && matches!(key.code, KeyCode::F(n) if Some(n) == session.board_key());
+    let Some(top) = session.board_top else {
+        if !toggle {
+            return None;
+        }
+        session.board_top = Some(0);
+        return Some(Action::Redraw);
+    };
+    if key.kind == KeyEventKind::Release {
+        return Some(Action::None);
+    }
+    let page = session.whole_screen();
+    let last = session.laid.rows.saturating_sub(page);
+    session.board_top = match key.code {
+        _ if toggle || is_ctrl_c(key) || is_escape(session, key) => None,
+        KeyCode::Char('q') => None,
+        KeyCode::Home => Some(0),
+        KeyCode::Up => Some(top.min(last).saturating_sub(1)),
+        KeyCode::Down => Some(top.saturating_add(1).min(last)),
+        KeyCode::PageUp => Some(top.min(last).saturating_sub(page)),
+        KeyCode::PageDown => Some(top.saturating_add(page).min(last)),
+        _ => return Some(Action::None),
+    };
+    Some(Action::Redraw)
 }
 
 /// Interpret a key press against the session.

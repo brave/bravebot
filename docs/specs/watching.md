@@ -874,6 +874,30 @@ has to spend a turn asking whether the session is still working.
 `verified-by: bravebot_tui::indicator::the_standing_light_stays_on_where_no_motion_is_asked_for`
 `verified-by: bravebot_tui::app::tests::hints::a_click_on_the_still_active_row_asks_for_the_status_list`
 
+<a id="WATCH-26"></a>
+### WATCH-26: the terminal shows a live board while a turn runs
+
+With `swarm` on and a board present, the hint below the box names F6 to open the board.
+A configured binding takes precedence. The hint then names the next free function key through
+F12, then F1 through F5. Clicking the hint opens the same view.
+
+The terminal draws the groups, counts, task and delegate ids, elapsed times and waiting reasons
+from [DELEGATE-53](delegation.md#DELEGATE-53). It refreshes the open view as the driver reports
+changes. A stopped task may have reached its bound or been stopped by the person, and the view
+shows it as stopped in both cases without saying which. No report,
+message, title or instruction appears. Up, Down, Page Up and Page Down scroll. Escape or Ctrl-C
+closes the view without stopping the turn. Viewing the board sends nothing and changes no task.
+The last snapshot remains available after the turn unless it still shows a running task. In
+that case the terminal closes the view and discards the stale snapshot because
+[delegates cannot outlive the turn](delegation.md#DELEGATE-17).
+
+**Why.** A delegate report cannot tell the person which other tasks are waiting for that
+result. The driver knows both the dependencies and whether a delegate slot is available.
+
+`verified-by: bravebot_tui::app::tests::board::the_live_board_shows_only_the_graph_and_leaves_the_turn_alone`
+`verified-by: bravebot_tui::app::tests::board::a_turn_end_discards_only_a_board_still_showing_live_work`
+`verified-by: bravebot_tui::app::tests::board::a_stopped_task_is_shown_neutrally_whatever_stopped_it`
+
 ## Known costs
 
 - **A running job's row gains lines only while a turn runs.** The release is at a turn's steps,
