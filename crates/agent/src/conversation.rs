@@ -3408,18 +3408,17 @@ mod tests {
 
     fn quarantine_one(conversation: &mut Conversation) {
         let slot = conversation.next_reference();
-        conversation
+        let written = conversation
             .quarantine()
             .writer_for(slot, Label::untrusted_private())
-            .expect("a writer")
-            .write("private slot contents")
-            .expect("written");
+            .and_then(|writer| writer.write("private slot contents"));
+        assert!(written.is_ok(), "{written:?}");
     }
 
     /// The current store is empty after a resume, but a later reservation must not erase
     /// the warning about an earlier slot or reuse its name.
     #[test]
-    fn mixed_reservations_keep_the_warning_across_resumes() {
+    fn mixed_reservations_keep_the_warning_across_resumes() -> serde_json::Result<()> {
         let mut conversation = Conversation::new();
         conversation.next_reference();
         conversation = Conversation::restored(conversation.snapshot());
@@ -3429,29 +3428,30 @@ mod tests {
                 conversation.next_reference(),
                 SlotId::new(format!("ref:{last}"))
             );
-            let saved = serde_json::to_string(&conversation.snapshot()).expect("a record");
+            let saved = serde_json::to_string(&conversation.snapshot())?;
             assert!(!saved.contains("private slot contents"));
-            conversation = Conversation::restored(serde_json::from_str(&saved).expect("read back"));
+            conversation = Conversation::restored(serde_json::from_str(&saved)?);
             assert_eq!(conversation.len(), 1);
             let note = conversation.messages()[0].message.content.text();
             assert!(note.contains(&format!("ref:0 to ref:{last}")), "{note}");
             assert!(conversation.snapshot().messages.is_empty());
         }
+        Ok(())
     }
 
     /// An old counter cannot distinguish a reservation from a reference the planner received.
     #[test]
-    fn older_records_warn_only_for_a_nonzero_counter() {
+    fn older_records_warn_only_for_a_nonzero_counter() -> serde_json::Result<()> {
         for (references, warnings) in [(0, 0), (2, 1)] {
             let older =
                 serde_json::json!({"messages": [], "context": "trusted", "references": references});
-            let resumed =
-                Conversation::restored(serde_json::from_value(older).expect("old record"));
+            let resumed = Conversation::restored(serde_json::from_value(older)?);
             assert_eq!(resumed.len(), warnings);
             let saved = resumed.snapshot();
             assert_eq!(saved.had_quarantine, Some(warnings == 1));
             assert_eq!(Conversation::restored(saved).len(), warnings);
         }
+        Ok(())
     }
 
     /// The quarantine does not survive, so every reference the planner holds is a name for

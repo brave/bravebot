@@ -491,12 +491,12 @@ mod tests {
 
     /// A cut inherits the parent's reservations and its record of which sessions need a warning.
     #[test]
-    fn a_cut_keeps_quarantine_history_apart_from_reservations() {
+    fn a_cut_keeps_quarantine_history_apart_from_reservations() -> Result<(), &'static str> {
         for history in [Some(false), Some(true), None] {
             let mut before = snapshot(vec![Message::user("first"), Message::user("second")]);
             before.had_quarantine = history;
             let child = cut(&before, &drawn(&before), 1)
-                .expect("a second prompt")
+                .ok_or("missing cut at second prompt")?
                 .before;
             assert_eq!(child.had_quarantine, history);
             assert_eq!(child.references, 3);
@@ -508,6 +508,7 @@ mod tests {
                 history != Some(false)
             );
         }
+        Ok(())
     }
 
     #[test]

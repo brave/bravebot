@@ -7,9 +7,9 @@ import http.server
 import json
 import os
 from pathlib import Path
-import subprocess
 import tempfile
 import threading
+from unittest.mock import patch
 
 import bench
 
@@ -78,11 +78,9 @@ def capture(server, root, model, sdk, keyed):
         cmd = [CLI, '--safe', '--trust-workspace', '--model', 'bench/' + model, '--json-stream', '-p', turn.prompt]
         if session:
             cmd += ['--resume', session]
-        run = subprocess.run(cmd, env=env, cwd=work, stdin=subprocess.DEVNULL, capture_output=True,
-                             text=True, timeout=30)
-        if run.returncode:
-            raise RuntimeError(f'{server.route} turn {i+1}: CLI exited {run.returncode}')
-        result, current = bench.parse_bravebot(run.stdout)
+        with patch.dict(os.environ, env, clear=True):
+            stdout = bench.execute(cmd, work, {'timeout': 30})
+        result, current = bench.parse_bravebot(stdout)
         assert current and (not session or current == session)
         session = current
         assert turn.check(work, result.reply) and result.reads == ([] if i else ['notes.txt'])
