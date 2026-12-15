@@ -19,6 +19,8 @@
 /apps/android/session/build.gradle.kts @chrislacy
 /apps/android/session/lint.xml @chrislacy
 /apps/android/core/build.gradle.kts @chrislacy
+/apps/android/ui/build.gradle.kts @chrislacy
+/apps/android/ui/lint.xml @chrislacy
 # A line in gradle.properties can turn dependency verification off.
 /apps/android/gradle.properties @chrislacy
 /apps/android/app/src/*/AndroidManifest.xml @chrislacy

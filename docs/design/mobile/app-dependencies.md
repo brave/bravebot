@@ -56,15 +56,17 @@ The app under `apps/android/` is built with Gradle, which brings its own set of 
 
 ### What ships in the release app
 
-The release app's runtime classpath is six libraries, all of them under Apache-2.0 (`net.java.dev.jna:jna` is also under LGPL-2.1-or-later, and this project takes the Apache-2.0 offer). The licence of each is listed in `apps/android/licences.txt`, and `contrib/check-android-deps.py` fails when a shipped library is missing from it, listed but not shipped, or under a licence outside its allowed list.
+The release app's runtime classpath is about a hundred libraries, all of them under Apache-2.0 (`net.java.dev.jna:jna` is also under LGPL-2.1-or-later, and this project takes the Apache-2.0 offer). The licence of each is listed in `apps/android/licences.txt`, and `contrib/check-android-deps.py` fails when a shipped library is missing from it, listed but not shipped, or under a licence outside its allowed list.
 
 | Library | Why |
 |---|---|
 | `net.java.dev.jna:jna` 5.19.1 (an AAR with its own native `libjnidispatch.so`) | the code UniFFI generates calls the Rust library through it |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core` 1.11.0, its `-jvm` artifact and its BOM | the code UniFFI generates runs its futures on it |
-| `org.jetbrains.kotlin:kotlin-stdlib` 2.2.20 and `org.jetbrains:annotations` 23.0.0 | the Kotlin standard library, which the two above need |
+| `org.jetbrains.kotlin:kotlin-stdlib` 2.5.0 and `org.jetbrains:annotations` 23.0.0 | the Kotlin standard library, which the two above need |
+| `androidx.compose` libraries (the bill of materials 2026.12.00: runtime, ui, foundation, animation, material3) and `androidx.activity:activity-compose` 1.13.0 | the screens are drawn with Jetpack Compose and Material 3 ([decision 1](decisions-and-tradeoffs.md#1-native-screens-on-each-platform-over-a-shared-rust-core)) |
+| the AndroidX libraries those bring (`core`, `lifecycle`, `savedstate`, `collection`, `window`, `startup`, `profileinstaller` and others), `org.jspecify:jspecify`, `com.google.guava:listenablefuture` and `kotlinx-serialization` | each is a dependency of the Compose or Activity libraries above and is listed with its licence in `licences.txt` |
 
-The app has no navigation library, UI kit or state framework. It draws with the framework's own `Activity` and `TextView` for now.
+The app has no navigation library, image loader or state framework: the model is a `StateFlow` the screen reads. The Compose libraries need `compileSdk` 37.1, which the compile alone uses: the app still targets Android 15, so how Android treats it at runtime is unchanged. `:session` stays at 35.
 
 ### What the build downloads and verifies
 

@@ -598,6 +598,8 @@ CASES = (
     ("apps/android/app/gradle.lockfile", {"android", "deps"}),
     ("apps/android/session/gradle.lockfile", {"android", "deps"}),
     ("apps/android/session/build.gradle.kts", {"android"}),
+    ("apps/android/ui/build.gradle.kts", {"android"}),
+    ("apps/android/ui/src/main/kotlin/com/brave/bravebot/ui/ChatView.kt", {"android"}),
     ("apps/android/core/src/main/kotlin/com/brave/bravebot/core/WindowPolicy.kt", {"android"}),
     ("contrib/check-android-modules.py", {"android"}),
     ("apps/android/licences.txt", {"android", "deps"}),
