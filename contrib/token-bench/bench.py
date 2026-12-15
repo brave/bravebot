@@ -1321,11 +1321,6 @@ def applies(contestant, scenario):
     return bool(scenario.home) == bool(contestant.get("configured"))
 
 
-def home_path(scenario):
-    """The same path on every run, so a path that reaches the prompt does not change the prefix."""
-    return pathlib.Path(tempfile.gettempdir()) / "tokbench-home" / scenario.name
-
-
 def with_home(contestant, home):
     """The contestant with `BRAVEBOT_HOME` set to `home`, so the person's own directory is not read."""
     return dict(contestant, env=dict(contestant.get("env", {}), BRAVEBOT_HOME=str(home)))
@@ -1517,37 +1512,32 @@ def fault_ok(fault, stats):
 
 
 def run_scenario(contestant, scenario, rep, sink):
-    # The path is the same on every run: tools put the working directory in the system prompt, and
-    # a path that changed would change the cached prefix and hide cross-run cache reuse.
-    workdir = pathlib.Path(tempfile.gettempdir()) / "tokbench" / scenario.name
-    shutil.rmtree(workdir, ignore_errors=True)
-    workdir.mkdir(parents=True)
+    """Run a standalone scenario with its own fixtures."""
+    with tempfile.TemporaryDirectory(prefix="tokbench-") as root:
+        _run_scenario(contestant, scenario, rep, sink, pathlib.Path(root))
+
+
+def _run_scenario(contestant, scenario, rep, sink, root):
+    # Tools include paths in the prompt. Reuse each scenario's paths within this invocation.
+    workdir = root / scenario.name
+    workdir.mkdir()
     state = {}
     single = len(scenario.turns) == 1
     weights = weights_of(contestant)
     if scenario.env:
         contestant = dict(contestant, env=dict(contestant.get("env", {}), **scenario.env))
     home = None
-    if scenario.home:
-        # The fixture state directory replaces the person's own for every command of the run,
-        # the session purge below included.
-        home = home_path(scenario)
-        shutil.rmtree(home, ignore_errors=True)
-        home.mkdir(parents=True)
+    if scenario.home or (scenario.fault and contestant["tool"] == "bravebot"):
+        # The fixture home applies to every command, including the session purge below.
+        home = root / (scenario.name + "-home")
+        home.mkdir()
         contestant = with_home(contestant, home)
     endpoint = None
-    if scenario.fault:
-        # The fake endpoint is the contestant's whole route. bravebot reads it from the settings
-        # file of a fixture state directory, so that directory is made here and is not the person's.
-        endpoint = start_endpoint(*scenario.fault)
-        if contestant["tool"] == "bravebot":
-            home = home_path(scenario)
-            shutil.rmtree(home, ignore_errors=True)
-            home.mkdir(parents=True)
-            contestant = with_home(contestant, home)
-        contestant = at_endpoint(contestant, endpoint, home)
     try:
-        if home and scenario.home:
+        if scenario.fault:
+            endpoint = start_endpoint(*scenario.fault)
+            contestant = at_endpoint(contestant, endpoint, home)
+        if scenario.home:
             scenario.home(home)
         scenario.setup(workdir)
         for index, turn in enumerate(scenario.turns):
@@ -2135,7 +2125,6 @@ def cmd_run(args):
     chosen = pick(scenarios(), args.scenarios, "scenario")
     out = pathlib.Path(args.out or HERE / "results" / time.strftime("%Y%m%d-%H%M%S.jsonl"))
     out.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(out, "a")
     for line in left_out(contestants, chosen):
         print(line, file=sys.stderr)
 
@@ -2147,17 +2136,18 @@ def cmd_run(args):
               f"turn {record['turn']} cost {record['cost']:>8.0f} "
               f"{record.get('error', '')}", file=sys.stderr)
 
-    if not args.no_warmup:
-        for c in contestants:
-            first = next((s for s in scenarios() if applies(c, s)), None)
-            if first and not first.fault:
-                run_scenario(c, first, -1, lambda record: None)
-    for rep in range(args.repeats):
-        for scenario in chosen:
+    with open(out, "a") as handle, tempfile.TemporaryDirectory(prefix="tokbench-") as tmp:
+        root = pathlib.Path(tmp)
+        if not args.no_warmup:
             for c in contestants:
-                if applies(c, scenario):
-                    run_scenario(c, scenario, rep, sink)
-    handle.close()
+                first = next((s for s in scenarios() if applies(c, s)), None)
+                if first and not first.fault:
+                    _run_scenario(c, first, -1, lambda record: None, root)
+        for rep in range(args.repeats):
+            for scenario in chosen:
+                for c in contestants:
+                    if applies(c, scenario):
+                        _run_scenario(c, scenario, rep, sink, root)
     print(f"wrote {out}", file=sys.stderr)
     records = load_records(out)
     print(render_report(summarize(records)))

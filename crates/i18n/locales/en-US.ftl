@@ -7348,8 +7348,8 @@ schedule-skipped-paused = schedule { $id } is paused, so this firing was skipped
 schedule-skipped-running = schedule { $id } is still running from the last firing, so this firing was skipped.
 
 # The words the phone's apps draw for the states the session presenter gives (LOCALE-9).
-# The presenter names each by id in crates/session-presenter/src/messages.rs, and the Android app
-# reads them from resources written from here, so a message goes in this file and nowhere else.
+# The presenter names each by id in crates/session-presenter/src/messages.rs, and the phone's
+# library says them from a table written from here, so a message goes in this file and nowhere else.
 phone-composer-label = Message
 phone-composer-placeholder = Let's do something great
 phone-composer-project = Project { $name }
@@ -7377,6 +7377,8 @@ phone-chat-omitted = { $count ->
 phone-chat-ready-in = Ready in { $name }
 phone-chat-ready-lede = Ask for a change, a review or an explanation. Nothing is written without your approval.
 phone-chat-suggestions-heading = Try one of these
+phone-chat-suggest-summarise = Summarise this project
+phone-chat-suggest-find-a-bug = Find and fix a bug
 phone-chat-close = Close session
 phone-announce-write = A file write is waiting for your answer.
 phone-announce-run = A command is waiting for your answer.

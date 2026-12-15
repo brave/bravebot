@@ -13,8 +13,8 @@
 
 use bravebot_session_presenter::messages::{ALL, Hole};
 
-use crate::android::PREFIX;
 use crate::catalog::*;
+use crate::generate::PHONE_PREFIX as PREFIX;
 use crate::generate::load;
 use std::collections::BTreeSet;
 use std::path::Path;

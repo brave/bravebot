@@ -831,17 +831,24 @@ table establishes is what an output may be labelled rather than what may run.
 <a id="RUN-11"></a>
 ### RUN-11: a run has a wall-clock limit, and reaching it ends the run rather than failing it
 
-A pipeline is given 300 seconds unless the call named its own deadline, which it may do up to a
-ceiling it cannot exceed; [CMDLINE-13](command-line.md#CMDLINE-13) is that bound. Both figures are
-the built-in ones rather than the only ones: a settings file may name its own, and
-[RUN-23](#RUN-23) is what it names. When the deadline
-runs out the stages are stopped, and what they printed
-before that is collected and returned exactly as it is for a pipeline that ended by itself, under
-the label RUN-4 gives it. The stop is reported as structure, a duration on the result, so a
-caller says which of the two happened without reading a byte of what was printed. Collecting after
+**Reaching the limit.** A line of the shape RUN-15 permits is handed to the background at its
+limit unless it is run by a delegate or supplied with `stdin_ref`. The handoff [RUN-25](#RUN-25)
+describes keeps the same processes, returns the call at once, and tells the planner the line
+reached its deadline. Every other line is stopped: its stages are ended at the deadline, and
+what they printed before that is collected and returned exactly as it is for a pipeline that ended
+by itself, under the label RUN-4 gives it. The stop is reported as structure, a duration on the
+result, so a caller says which of the two happened without reading a byte of what was printed.
+Collecting after
 a stop must be abandonable: a stage can leave a child holding the write end of the pipe, whether the
 child left the stage's process group or the stage ended by itself with the child still running, so
 the run may not wait on that pipe reaching its end, and keeps whatever had been read by then.
+
+`verified-by: bravebot_agent::exec::a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed`
+`verified-by: bravebot_agent::exec::a_line_with_a_route_is_stopped_by_its_deadline_rather_than_handed_on`
+`verified-by: bravebot_agent::exec::a_cancellation_wins_over_a_deadline_handoff`
+`verified-by: bravebot_agent::turn::a_run_handed_on_at_its_deadline_is_not_told_as_one_the_person_moved`
+`verified-by: bravebot_agent::turn::a_run_handed_on_at_its_deadline_is_read_by_a_look`
+`verified-by: bravebot_agent::turn::a_deadline_created_job_is_stopped_by_a_look_in_the_same_turn`
 
 **How a stage is stopped.** On Linux and macOS every stage leads a session of its own, and so a
 process group of its own, whether it is confined or not. A stop
@@ -2601,7 +2608,7 @@ stop being theirs because the work moved ([DELEGATE-1](../delegation.md)).
 `verified-by: bravebot_agent::exec::a_ceiling_too_large_to_count_in_seconds_does_not_collapse_every_deadline`
 `verified-by: bravebot_agent::tools::tests::run_arguments::a_configured_deadline_is_what_a_call_runs_under`
 `verified-by: bravebot_agent::tools::tests::run_arguments::the_run_tool_quotes_the_deadlines_in_force`
-`verified-by: bravebot_agent::turn::a_configured_deadline_is_what_a_run_that_names_none_is_stopped_at`
+`verified-by: bravebot_agent::turn::a_run_without_a_named_deadline_is_handed_on_at_the_configured_default`
 `verified-by: bravebot_agent::turn::the_planner_is_told_the_deadlines_the_settings_named`
 `verified-by: bravebot_agent::turn::a_delegate_runs_under_the_deadlines_of_the_turn_that_spawned_it`
 
@@ -2673,6 +2680,17 @@ label.
 **The deadline goes with the wait.** A moved line has no deadline, as no job has: [RUN-11](#RUN-11)'s
 limit bounds how long the turn waits on one command, and the turn no longer waits on this one.
 
+**The deadline hands a line on too.** A line the key is offered for is handed to the background when
+it reaches the limit [RUN-11](#RUN-11) gives it, rather than being stopped by it, so a build nobody
+pressed the key for still finishes. The two are told apart in what the planner is told and in the
+trail: a person's move is a `handoff` entry saying the user moved the line, and the deadline's says
+it was handed to the background at the deadline. Both are the driver's own words, and neither is
+chosen from anything the line printed.
+
+`verified-by: bravebot_agent::exec::a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed`
+`verified-by: bravebot_agent::turn::a_run_handed_on_at_its_deadline_is_not_told_as_one_the_person_moved`
+`verified-by: bravebot_agent::turn::a_run_without_a_named_deadline_is_handed_on_at_the_configured_default`
+
 **It is a job like any other.** A moved line is ended when the turn ends where [RUN-15](#RUN-15)
 gives the turn the job, and goes on past it where the session does. Moving it is a way to get on
 with the turn. The person is told it is a job from the moment it moves, and told when the turn
@@ -2706,6 +2724,7 @@ whenever it guessed wrong.
 `verified-by: bravebot_agent::tools::tests::arguments::a_foreground_line_with_a_redirection_in_a_substitution_is_not_offered_to_be_moved`
 `verified-by: bravebot_core::cancel::a_handoff_requested_on_one_thread_is_seen_on_another`
 `verified-by: bravebot_core::policy::moving_a_command_to_the_background_is_recorded_in_the_audit_trail`
+`verified-by: bravebot_core::policy::handing_a_command_on_at_its_deadline_is_recorded_in_the_audit_trail`
 `verified-by: bravebot_tui::state::tests::a_press_moves_the_turns_command_once`
 `verified-by: bravebot_tui::state::tests::a_press_after_a_command_ends_does_not_reach_the_next_one`
 `verified-by: bravebot_tui::state::tests::a_turn_ending_takes_the_offer_with_it`
@@ -2716,8 +2735,9 @@ whenever it guessed wrong.
 ### RUN-26: the person is told when a job starts, how it ended, and when the turn stops it
 
 The driver tells the front end three things about each job, in its own words. That it **started**,
-with the name it minted, the line as the plan displays it, and, for a line the person moved, how
-long the line had run before the move ([RUN-25](#RUN-25)). That it **ended**, with the outcome
+with the name it minted, the line as the plan displays it, and, for a line that was moved, how long
+the line had run before the move, whether the person moved it or the deadline handed it on
+([RUN-25](#RUN-25)). That it **ended**, with the outcome
 [RUN-13](#RUN-13) gives the planner, when a look at it finds it ended or stops it, or when the turn
 finds between rounds that it has ended. And that the turn is **stopping** it, when the turn ends
 with the job still running.
@@ -2749,6 +2769,7 @@ with nothing going.
 
 `verified-by: bravebot_agent::turn::a_background_job_is_announced_when_it_starts_and_its_finish_carries_its_name`
 `verified-by: bravebot_agent::turn::a_moved_line_is_announced_as_a_job_with_how_long_it_had_run`
+`verified-by: bravebot_agent::turn::a_run_without_a_named_deadline_is_handed_on_at_the_configured_default`
 `verified-by: bravebot_agent::turn::a_look_that_stops_a_job_is_its_finish_under_its_name`
 `verified-by: bravebot_agent::turn::a_turn_ending_with_a_job_running_says_so_before_it_stops_it`
 `verified-by: bravebot_agent::turn::every_finish_found_between_rounds_is_reported_before_the_first_is_handed_over`

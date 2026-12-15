@@ -10,6 +10,12 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["terminal"]
+# The messages the terminal, the desktop window and the agent say, and the `t!` that reaches them.
+# The phone links the crate without it, so its library holds the phone's words and not those.
+terminal = []
+
 [dependencies]
 
 [dev-dependencies]

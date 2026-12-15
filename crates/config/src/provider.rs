@@ -14,6 +14,7 @@
 
 use crate::settings::{object, positive};
 use crate::{Secret, key_file};
+use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
 
@@ -467,6 +468,19 @@ pub(crate) const OLLAMA_SDKS: [&str; 2] = ["ollama-ai-provider-v2", "ollama-ai-p
 /// The publisher a model named without one is taken to belong to.
 const VERTEX_PUBLISHER: &str = "google";
 
+/// The publisher and model of a generateContent path, if both are valid path segments.
+fn generate_content_model_parts(model: &str) -> Option<(&str, &str)> {
+    let (publisher, name) = model.split_once('/').unwrap_or((VERTEX_PUBLISHER, model));
+    // Dots alone are a step up or in place, which a client resolves before it sends.
+    let part_ok = |part: &str| {
+        !part.chars().all(|c| c == '.')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    (part_ok(publisher) && part_ok(name)).then_some((publisher, name))
+}
+
 /// The header a Vertex AI key travels in.
 ///
 /// The service refuses the same key as a bearer token, so this is where it goes instead of
@@ -532,6 +546,13 @@ pub struct Model {
     /// Read for the service that states a ceiling in every request, which is Anthropic's. Nothing
     /// else sends one, so for every other gateway it is carried and unused.
     pub output_limit: Option<u64>,
+    /// How often a request to this model may be sent, where its own `options` states a figure.
+    ///
+    /// Read from the same `options` a request carries ([`Model::request_options`]), and read for
+    /// nothing else. [`RequestsPerMinute::Unlimited`] is a model that stated `0`, which cancels the
+    /// figure its entry stated. Resolved against the entry by
+    /// [`Provider::requests_per_minute_for`].
+    pub requests_per_minute: Option<RequestsPerMinute>,
     /// Whatever `options` held, merged into the request body. Except for the key names a client
     /// holds back (BACKEND-15) and, for `plugins` at a chat-completions or Responses gateway, the
     /// `id` of each entry, the program reads none of it.
@@ -569,10 +590,12 @@ impl Model {
     /// nothing, so a pick made for one model does not reach another. `None` where there is nothing
     /// to add.
     ///
-    /// Nothing is reserved here: the keys come back as the person wrote them. The chat-completions
-    /// client skips the ones that name a request's tools, the Responses client skips the fields it
-    /// owns, and both skip the ones that switch on the service's own web retrieval (BACKEND-15),
-    /// since only a client knows the names its wire uses.
+    /// Two kinds of key are held back rather than passed on. The ones that are this program's own
+    /// business: `requestsPerMinute` states how often a request may be sent, which is read here and
+    /// must not be sent to a gateway that never asked for it. The ones that name a request's tools,
+    /// which the chat-completions client skips, the fields the Responses client owns, and the ones
+    /// that switch on the service's own web retrieval (BACKEND-15), since only a client knows the
+    /// names its wire uses.
     pub fn request_options(
         &self,
         variant: Option<&str>,
@@ -582,7 +605,61 @@ impl Model {
         for (key, value) in self.options.iter().flatten() {
             merged.entry(key.clone()).or_insert_with(|| value.clone());
         }
+        merged.remove(REQUESTS_PER_MINUTE);
         (!merged.is_empty()).then_some(merged)
+    }
+}
+
+/// The key that states how often a request may be sent, in a `provider` entry's `options` or in
+/// one model's own.
+///
+/// Named here because the read of the figure and the removal of it from a request body both spell
+/// it here, and a gateway must not be sent a field this program invented.
+pub const REQUESTS_PER_MINUTE: &str = "requestsPerMinute";
+
+/// How often a request may be sent, where a `provider` entry or one of its models states it.
+///
+/// Zero is a statement here rather than an absence, which is how the other figures in `options` are
+/// read: on a model it means the entry's own figure does not apply to that model. A value that is
+/// not a whole number states nothing at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestsPerMinute {
+    /// No ceiling: a model that stated `0`, cancelling the figure its entry stated.
+    Unlimited,
+    /// At most this many requests in a minute, above zero.
+    AtMost(u64),
+}
+
+impl RequestsPerMinute {
+    /// How many requests a minute this statement holds a request to, where it holds it to one.
+    ///
+    /// Zero stated no ceiling, which is a model saying the figure above it does not apply to it, so
+    /// this answers `None` for it. [`Provider::requests_per_minute_for`] and
+    /// [`crate::bedrock::Bedrock::requests_per_minute_for`] both resolve their figure through it, so
+    /// zero means the same thing to a gateway entry and to an AWS account.
+    pub fn at_most(self) -> Option<u64> {
+        match self {
+            Self::AtMost(per_minute) => Some(per_minute),
+            Self::Unlimited => None,
+        }
+    }
+}
+
+/// What `options.requestsPerMinute` states, where it states anything.
+///
+/// A whole number above zero is that many requests a minute. Zero is [`RequestsPerMinute::Unlimited`],
+/// a statement rather than an absence. Anything else (a negative number, a fractional one, a string,
+/// `true`, `null`, an array or an object) states nothing, so whatever the layer above said stays in
+/// force, as `contextWindow` and the figures of [`Patience`] are read.
+///
+/// Public, and read for a gateway entry's `options`, for each of its models, for an AWS entry's
+/// `options` and for each model an AWS entry lists, so a value that states nothing is handled the
+/// same way at all four.
+pub fn per_minute(value: Option<&serde_json::Value>) -> Option<RequestsPerMinute> {
+    match value.and_then(serde_json::Value::as_u64) {
+        Some(0) => Some(RequestsPerMinute::Unlimited),
+        Some(per_minute) => Some(RequestsPerMinute::AtMost(per_minute)),
+        None => None,
     }
 }
 
@@ -898,6 +975,11 @@ pub struct Provider {
     /// Nothing for an AWS entry: its account is what a client reaches and carries its own
     /// ([`crate::bedrock::Bedrock::patience`]), so the figures have one home.
     pub patience: Patience,
+    /// How often a request to this gateway may be sent, where its `options` states a figure.
+    ///
+    /// The gateway's own figure, which a model's own outranks and a model stating `0` cancels
+    /// ([`Provider::requests_per_minute_for`]). Nothing stated holds no request back.
+    pub requests_per_minute: Option<RequestsPerMinute>,
     /// Whether a `provider` entry wrote this provider, as against the environment naming it.
     ///
     /// `options.maxRetries` is stated in an entry, so a failure line names that setting only where
@@ -968,6 +1050,20 @@ pub enum Protocol {
     /// Ollama's own `/api/chat`, which an entry naming one of [`OLLAMA_SDKS`] speaks
     /// ([BACKEND-72](../../../docs/specs/backends.md#BACKEND-72)).
     Ollama,
+}
+
+impl Protocol {
+    /// The model ID for quota accounting. A Google path may spell its default publisher implicitly;
+    /// use the explicit spelling so both forms share a quota. Other protocols keep the sent ID.
+    pub(crate) fn quota_id(self, sent: &str) -> Cow<'_, str> {
+        if self == Self::GenerateContent
+            && let Some((publisher, name)) = generate_content_model_parts(sent)
+            && name == sent
+        {
+            return Cow::Owned(format!("{publisher}/{name}"));
+        }
+        Cow::Borrowed(sent)
+    }
 }
 
 impl Provider {
@@ -1225,6 +1321,8 @@ impl Provider {
             models,
             context_window: options.and_then(|options| positive(options.get("contextWindow"))),
             patience: Patience::from_options(options),
+            requests_per_minute: options
+                .and_then(|options| per_minute(options.get("requestsPerMinute"))),
             written_in_entry: true,
             set_cache_key: options
                 .and_then(|options| options.get("setCacheKey"))
@@ -1281,6 +1379,7 @@ impl Provider {
             models: Vec::new(),
             context_window: None,
             patience: Patience::default(),
+            requests_per_minute: None,
             written_in_entry: false,
             set_cache_key: false,
             output_budget: None,
@@ -1316,8 +1415,16 @@ impl Provider {
             false,
         );
         let entries = bedrock_entries(entry.get("models"));
+        let rates = bedrock_rates(entry.get("models"));
         let bedrock = crate::bedrock::Bedrock::from_provider(region, profile, entries)?
-            .with_patience(Patience::from_options(options));
+            .with_patience(Patience::from_options(options))
+            // The same key the gateway path reads, stated once for the account and once for each
+            // model the block lists, which is what an AWS entry has in place of a gateway's entry
+            // figure.
+            .with_requests_per_minute(
+                options.and_then(|options| per_minute(options.get("requestsPerMinute"))),
+                rates,
+            );
         // Bedrock takes a signature over the request and the headers it is computed across, so a
         // header added from a file would either be left out of the signature or change what was
         // signed. Every name an AWS entry writes is refused for that reason rather than some of
@@ -1338,6 +1445,8 @@ impl Provider {
             models,
             context_window: None,
             patience: Patience::default(),
+            requests_per_minute: options
+                .and_then(|options| per_minute(options.get("requestsPerMinute"))),
             written_in_entry: true,
             set_cache_key: false,
             output_budget: None,
@@ -1458,20 +1567,7 @@ impl Provider {
     /// `@` or `:` would send the key to another route than the one named; such a name has no URL.
     /// `streaming` picks the route that answers as server-sent events.
     pub fn generate_content_url(&self, model: &str, streaming: bool) -> Option<String> {
-        let (publisher, name) = match model.split_once('/') {
-            Some((publisher, name)) => (publisher, name),
-            None => (VERTEX_PUBLISHER, model),
-        };
-        // Dots alone are a step up or in place, which a client resolves before it sends.
-        let part_ok = |part: &str| {
-            !part.chars().all(|c| c == '.')
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        };
-        if !part_ok(publisher) || !part_ok(name) {
-            return None;
-        }
+        let (publisher, name) = generate_content_model_parts(model)?;
         let route = if streaming {
             "streamGenerateContent?alt=sse"
         } else {
@@ -1861,6 +1957,17 @@ impl Provider {
             .context_window
             .or(self.context_window)
             .unwrap_or(self.assumed_window())
+    }
+
+    /// How often a request to `model` may be sent, where anything states a figure.
+    ///
+    /// The model's own statement, else this entry's, else nothing. A model that stated `0` said it
+    /// is not held to the entry's figure, so it answers `None` rather than the entry's number.
+    pub fn requests_per_minute_for(&self, model: &Model) -> Option<u64> {
+        model
+            .requests_per_minute
+            .or(self.requests_per_minute)
+            .and_then(RequestsPerMinute::at_most)
     }
 
     /// The budget a conversation with `model` gets: [`Provider::window_of`], less the reply's share
@@ -2377,6 +2484,31 @@ fn bedrock_entries(value: Option<&serde_json::Value>) -> Vec<crate::bedrock::Ent
         .collect()
 }
 
+/// The rate one of a `provider` block's models states for itself, keyed by the id a request names.
+///
+/// Read from the same `options` a request carries, and only where the value states something, so a
+/// model that states nothing is not held to a figure of its own. An AWS entry's model id is the key
+/// it was listed under, which is the id a request names
+/// ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
+fn bedrock_rates(value: Option<&serde_json::Value>) -> Vec<(String, RequestsPerMinute)> {
+    let Some(serde_json::Value::Object(block)) = value else {
+        return Vec::new();
+    };
+    block
+        .iter()
+        .filter_map(|(id, entry)| {
+            // A value met while iterating the block, with no key to look it up by.
+            let entry = entry.as_object();
+            per_minute(
+                entry
+                    .and_then(|entry| object(entry, "options"))
+                    .and_then(|options| options.get("requestsPerMinute")),
+            )
+            .map(|stated| (id.clone(), stated))
+        })
+        .collect()
+}
+
 /// The names one `headers` block is keyed by.
 fn header_names(value: Option<&serde_json::Value>) -> impl Iterator<Item = String> + '_ {
     let block = match value {
@@ -2619,6 +2751,9 @@ fn models(
                 protocol,
                 context_window: entry.and_then(|entry| window(entry.get("limit"))),
                 output_limit: entry.and_then(|entry| ceiling(entry.get("limit"))),
+                requests_per_minute: entry
+                    .and_then(|entry| object(entry, "options"))
+                    .and_then(|options| per_minute(options.get("requestsPerMinute"))),
                 options: entry.and_then(|entry| {
                     object(entry, "options")
                         .filter(|options| !options.is_empty())
@@ -3801,6 +3936,158 @@ mod tests {
             provider.window_of(provider.model("pinned").expect("offered")),
             8192
         );
+    }
+
+    /// A block states how often a request may be sent, on the entry and on one model, and a model's
+    /// own figure is the one that applies to it (BACKEND-55).
+    #[test]
+    fn a_block_states_how_often_a_request_may_be_sent() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"plain": {}, "pinned": {"options": {"requestsPerMinute": 20}}}
+            }}}"#);
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("plain").unwrap()),
+            Some(200)
+        );
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("pinned").unwrap()),
+            Some(20),
+            "a model's own figure is not the one that applied to it"
+        );
+    }
+
+    /// A model that states zero is not held to its entry's figure, and the entry's figure stays in
+    /// force for its other models.
+    #[test]
+    fn a_model_stating_zero_is_not_held_to_its_entrys_figure() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"free": {"options": {"requestsPerMinute": 0}}, "held": {}}
+            }}}"#);
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("free").unwrap()),
+            None
+        );
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("held").unwrap()),
+            Some(200),
+            "cancelling the figure for one model left no other model held to it"
+        );
+    }
+
+    /// Nothing stated holds no request back, on a gateway and on a model, which is how a block
+    /// written before this figure existed is read.
+    #[test]
+    fn a_gateway_stating_no_figure_holds_no_request_back() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1"},
+                "models": {"m": {}}
+            }}}"#);
+        assert_eq!(provider.requests_per_minute, None);
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("m").unwrap()),
+            None
+        );
+    }
+
+    /// A value that is not a whole number states nothing, on the footing `contextWindow` is read:
+    /// a mistyped figure costs the setting and leaves the entry reachable.
+    #[test]
+    fn a_figure_for_a_request_rate_that_is_not_a_whole_number_states_nothing() {
+        for spelling in [r#""200""#, "-1", "1.5", "true", "null", "[]", r#"{"n": 2}"#] {
+            let text = r#"{"provider": {"gw": {"options": {
+                "baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"m": {"options": {"requestsPerMinute": SPELLING}}}}}}"#;
+            let provider = one(&text.replace("SPELLING", spelling));
+            assert_eq!(
+                provider.requests_per_minute_for(provider.model("m").unwrap()),
+                Some(200),
+                "{spelling} was read as a statement"
+            );
+        }
+    }
+
+    /// The figure is this program's own, so neither model options nor the chosen variant may
+    /// supply it in a request. Other options are still carried (BACKEND-15).
+    #[test]
+    fn the_request_body_carries_no_figure_for_how_often_a_request_may_be_sent() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"m": {
+                    "options": {"temperature": 0.2, "requestsPerMinute": 20},
+                    "variants": {"cold": {"temperature": 0.1, "requestsPerMinute": 1}}
+                }}
+            }}}"#);
+        let model = provider.model("m").unwrap();
+        for (variant, temperature) in [(None, 0.2), (Some("cold"), 0.1)] {
+            let options = model.request_options(variant).unwrap();
+            assert_eq!(
+                options,
+                serde_json::Map::from_iter([(
+                    "temperature".to_string(),
+                    serde_json::json!(temperature)
+                ),])
+            );
+            assert_eq!(provider.requests_per_minute_for(model), Some(20));
+        }
+    }
+
+    /// BACKEND-55: an AWS entry states the same figure a gateway's block states, once for the
+    /// account and once for a model of it, and the two resolve the way they do for a gateway. A
+    /// model's own figure is the one that applies to it, and a model that stated zero is not held to
+    /// the account's. The regression rejected is the block carrying a figure no client reaching the
+    /// account can read, which leaves every request to it pacing on whatever a client assumed.
+    #[test]
+    fn an_aws_block_states_how_often_a_request_to_it_may_be_sent() {
+        let account = one(r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "requestsPerMinute": 60},
+                "models": {
+                    "pinned-arn": {"options": {"requestsPerMinute": 5}},
+                    "free-arn": {"options": {"requestsPerMinute": 0}},
+                    "plain-arn": {}
+                }
+            }}}"#)
+        .bedrock
+        .unwrap();
+        assert_eq!(account.requests_per_minute_for("pinned-arn"), Some(5));
+        assert_eq!(
+            account.requests_per_minute_for("plain-arn"),
+            Some(60),
+            "a model stating none was not held to the account's figure"
+        );
+        assert_eq!(account.requests_per_minute_for("free-arn"), None);
+        assert_eq!(
+            account.requests_per_minute_for("an-arn-the-block-never-listed"),
+            Some(60),
+            "a name the account does not offer lost the account's figure"
+        );
+
+        let silent = one(r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2"},
+                "models": {"plain-arn": {}}
+            }}}"#)
+        .bedrock
+        .unwrap();
+        assert_eq!(silent.requests_per_minute_for("plain-arn"), None);
+    }
+
+    /// A value that is not a whole number states nothing on an AWS model's own `options` too, so a
+    /// mistyped figure costs the setting and leaves the account's figure in force, as it does for a
+    /// gateway's model.
+    #[test]
+    fn an_aws_model_stating_a_figure_that_is_not_a_whole_number_is_held_to_the_accounts() {
+        for spelling in [r#""200""#, "-1", "1.5", "true", "null", "[]", r#"{"n": 2}"#] {
+            let text = r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "requestsPerMinute": 60},
+                "models": {"an-arn": {"options": {"requestsPerMinute": SPELLING}}}}}}"#;
+            let account = one(&text.replace("SPELLING", spelling)).bedrock.unwrap();
+            assert_eq!(
+                account.requests_per_minute_for("an-arn"),
+                Some(60),
+                "{spelling} was read as a statement"
+            );
+        }
     }
 
     /// A provider window that is not a whole number above zero says nothing, as an unusable model

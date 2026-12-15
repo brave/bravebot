@@ -25,8 +25,9 @@ pub mod protocol;
 
 #[cfg(test)]
 use bravebot_aichat::ATTEMPTS;
-use bravebot_aichat::call::{CallState, Concession, Driven, Plan, drive};
+use bravebot_aichat::call::{CallState, Concession, Driven, Plan, drive_prepared};
 use bravebot_aichat::protocol::{ChatRequest, Usage};
+use bravebot_aichat::request_rate::RateKey;
 use bravebot_aichat::{
     Arrived, Completion, CutOff, OpenCall, Progress, attempts_allowed, backoff,
     pause_after_failure, rate_limit_backoff, rate_limit_without_wait, read_in_background,
@@ -42,6 +43,7 @@ use bravebot_net::{Egress, EgressError, Request};
 use eventstream::FrameDecoder;
 use protocol::StreamEvent;
 use std::fmt;
+use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
 /// The service name SigV4 signs for.
@@ -474,6 +476,7 @@ pub struct BedrockClient<'a> {
     // Tests replace signing and credentials while exercising the real HTTP and retry paths.
     #[cfg(test)]
     test_request: Option<Request>,
+    wire_model: Option<String>,
     config: &'a Bedrock,
     egress: &'a Egress,
     /// The model the refusals were loaded for, so what is learned is written back under it.
@@ -607,6 +610,7 @@ impl<'a> BedrockClient<'a> {
             call: CallState::new(BACKOFF),
             #[cfg(test)]
             test_request: None,
+            wire_model: None,
             config,
             egress,
             learned_for: String::new(),
@@ -629,6 +633,30 @@ impl<'a> BedrockClient<'a> {
         self
     }
 
+    /// Send to the invocation ID selected by the driver. Only a named provider entry can set a
+    /// request cap, and the cap and its key both use this same ID.
+    pub fn for_route(
+        config: &'a Bedrock,
+        egress: &'a Egress,
+        wire_model: &str,
+        provider: Option<&str>,
+    ) -> Self {
+        let mut client = Self::new(config, egress);
+        client.wire_model = Some(wire_model.to_string());
+        if let Some(provider) = provider {
+            client.call.set_request_rate(
+                RateKey {
+                    provider,
+                    wire_model,
+                },
+                config
+                    .requests_per_minute_for(wire_model)
+                    .and_then(NonZeroU64::new),
+            );
+        }
+        client
+    }
+
     /// Send a request and wait for the whole reply.
     pub fn complete<S: Sink>(
         &mut self,
@@ -643,12 +671,15 @@ impl<'a> BedrockClient<'a> {
             key: &model,
             order: &Self::CONCESSIONS,
         };
-        let result = drive(
+        let result = drive_prepared(
             self,
             request,
             plan,
             policy,
-            |client, policy, _| client.complete_once(policy, request),
+            Self::credentials_for_attempt,
+            |client, policy, _, credentials| {
+                client.complete_once(policy, request, credentials.as_ref())
+            },
             |_, _| {},
         );
         self.settle_doubt(&model, result.is_ok());
@@ -760,8 +791,10 @@ impl<'a> BedrockClient<'a> {
         &mut self,
         policy: &mut Policy<'_, S>,
         request: &ChatRequest,
+        credentials: Option<&credentials::Credentials>,
     ) -> Result<Completion, BedrockError> {
-        let (http, model) = self.build(request, false)?;
+        let model = self.learned_for.clone();
+        let http = self.build(request, &model, false, credentials)?;
         self.call.spent.sent();
         // The body is read in pieces so that a failure before the status, which sent nothing the
         // service could have processed, is told from a failure while the body arrives, which is
@@ -920,12 +953,15 @@ impl<'a> BedrockClient<'a> {
             key: &model,
             order: &Self::STREAMING_CONCESSIONS,
         };
-        let result = drive(
+        let result = drive_prepared(
             self,
             request,
             plan,
             &mut progress,
-            |client, progress, attempt| client.stream_once(policy, request, attempt, progress),
+            Self::credentials_for_attempt,
+            |client, progress, attempt, credentials| {
+                client.stream_once(policy, request, attempt, progress, credentials.as_ref())
+            },
             |progress, retry| {
                 // Announced before the wait rather than after it, so the pause is explained
                 // while it is happening. Reply progress resets; completed costs remain charged.
@@ -942,8 +978,10 @@ impl<'a> BedrockClient<'a> {
         request: &ChatRequest,
         attempt: u32,
         progress: &mut impl FnMut(Progress),
+        credentials: Option<&credentials::Credentials>,
     ) -> Result<Completion, BedrockError> {
-        let (http, model) = self.build(request, true)?;
+        let model = self.learned_for.clone();
+        let http = self.build(request, &model, true, credentials)?;
         self.call.spent.sent();
         let stream = self.egress.fetch_streaming(
             policy,
@@ -1105,19 +1143,29 @@ impl<'a> BedrockClient<'a> {
         }
     }
 
-    /// The signed request for one attempt, and the model it names.
+    /// Resolve on every attempt because a session can expire during a run. The AWS CLI can
+    /// wait for a browser sign-in, so do this before reserving reply request capacity.
+    fn credentials_for_attempt(&self) -> Result<Option<credentials::Credentials>, BedrockError> {
+        #[cfg(test)]
+        if self.test_request.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(credentials::resolve(self.config.profile.as_deref())?))
+    }
+
+    /// The signed request for one attempt on the model resolved at the start of the call.
     fn build(
         &self,
         request: &ChatRequest,
+        model: &str,
         streaming: bool,
-    ) -> Result<(Request, String), BedrockError> {
-        let model = self.model_for(request)?;
-
-        let converse = self.converse_for(request, &model, streaming);
+        credentials: Option<&credentials::Credentials>,
+    ) -> Result<Request, BedrockError> {
+        let converse = self.converse_for(request, model, streaming);
         let bound = reply_bound(converse.inference_config.max_tokens);
         let body =
             serde_json::to_vec(&converse).map_err(|e| BedrockError::Encode(e.to_string()))?;
-        let http = self.signed(&model, streaming, body)?;
+        let http = self.signed(model, streaming, body, credentials);
 
         // A stream's headers come at once and the model writes after them; a reply asked for whole
         // is written before any of it is sent.
@@ -1129,22 +1177,27 @@ impl<'a> BedrockClient<'a> {
         if let Some(gap) = self.config.patience().idle_timeout {
             http = http.idle_within(gap);
         }
-        Ok((http, model))
+        Ok(http)
     }
 
-    /// `body` as a request to `model`, signed.
-    ///
-    /// Credentials are resolved here rather than held, because a session expires during a run and a
-    /// key read once at startup stops working part way through.
-    fn signed(&self, model: &str, streaming: bool, body: Vec<u8>) -> Result<Request, BedrockError> {
+    /// Sign at send time, after any wait for request capacity.
+    fn signed(
+        &self,
+        model: &str,
+        streaming: bool,
+        body: Vec<u8>,
+        credentials: Option<&credentials::Credentials>,
+    ) -> Request {
         #[cfg(test)]
         if let Some(http) = &self.test_request {
             let mut http = http.clone();
             http.body = Some(body);
-            return Ok(http);
+            return http;
         }
 
-        let resolved = credentials::resolve(self.config.profile.as_deref())?;
+        let Some(resolved) = credentials else {
+            unreachable!("credentials are prepared before signing");
+        };
 
         let url = self.config.converse_url(model, streaming);
         let host = self.config.host();
@@ -1176,16 +1229,17 @@ impl<'a> BedrockClient<'a> {
             http = http.header("x-amz-security-token", token);
         }
 
-        Ok(http)
+        http
     }
 
     /// Which model this request names.
     ///
-    /// Ordinarily the name it arrived with: the backend is selected by asking which one offers the
-    /// model, so a request reaching here names a configured tier. The fallback is for a caller that
-    /// did not ask, since Bedrock rejects an unknown model rather than substituting one, and a name
-    /// this configuration does not have is better replaced here than sent.
+    /// The driver's route, if given. Standalone callers may name an offered model and otherwise
+    /// use the configured default. They cannot set a request cap from the request's model field.
     fn model_for(&self, request: &ChatRequest) -> Result<String, BedrockError> {
+        if let Some(wire_model) = &self.wire_model {
+            return Ok(wire_model.clone());
+        }
         if self.config.offers(&request.model) {
             return Ok(request.model.clone());
         }
@@ -3105,6 +3159,70 @@ mod tests {
         (result, sent)
     }
 
+    /// An offered or stale request model cannot change the invocation ID or quota of a route.
+    #[test]
+    fn request_rate_and_invocation_use_the_selected_bedrock_route() {
+        use bravebot_aichat::request_rate::RequestRate;
+        use bravebot_config::provider::RequestsPerMinute;
+        use bravebot_core::{
+            capability::{Capability, CapabilitySet},
+            event::RecordingSink,
+            policy::{ReleasePlan, Routing},
+        };
+
+        let config = config().with_requests_per_minute(
+            Some(RequestsPerMinute::Unlimited),
+            vec![("haiku-arn".into(), RequestsPerMinute::AtMost(1))],
+        );
+        let egress = Egress::new();
+        for (provider, streaming) in [("bedrock-rate-whole", false), ("bedrock-rate-stream", true)]
+        {
+            for requested in ["opus-arn", "stale-arn"] {
+                // Use distinct buckets so neither case waits on the previous one.
+                let provider = format!("{provider}-{requested}");
+                let (http, _received) =
+                    scripted_responses(vec![if streaming { answered() } else { whole_reply() }]);
+                let mut client =
+                    BedrockClient::for_route(&config, &egress, "haiku-arn", Some(&provider));
+                client.test_request = Some(http);
+                let mut sink = RecordingSink::new();
+                let mut routing = Routing::new();
+                routing.insert_trusted("task", "test");
+                let mut policy = Policy::begin(
+                    routing,
+                    ReleasePlan::new(),
+                    CapabilitySet::from_iter([Capability::WebFetch]),
+                    &mut sink,
+                )
+                .unwrap();
+                let request = ChatRequest::new(requested, vec![Message::user("hello")]);
+                let result = if streaming {
+                    client.complete_streaming(&mut policy, &request, |_| {})
+                } else {
+                    client.complete(&mut policy, &request)
+                };
+                assert_eq!(result.unwrap().model, "haiku-arn");
+                let reserve = |wire_model| {
+                    RequestRate::process().reserve(
+                        RateKey {
+                            provider: &provider,
+                            wire_model,
+                        },
+                        NonZeroU64::MIN,
+                    )
+                };
+                assert!(
+                    reserve("haiku-arn").is_err(),
+                    "no reservation for the invocation"
+                );
+                assert!(reserve("opus-arn").is_ok(), "reservation for the default");
+                if requested != "opus-arn" {
+                    assert!(reserve(requested).is_ok(), "reservation for the stale ID");
+                }
+            }
+        }
+    }
+
     fn writing_a_file(model: &str) -> ChatRequest {
         ChatRequest::new(model, vec![Message::user("write fish.py")]).with_tools(vec![
             Tool::function("write_file", "Write a file", json!({})),
@@ -4580,9 +4698,8 @@ mod tests {
         let given = |client: &BedrockClient, model: &str| {
             let stated = |streaming| {
                 client
-                    .build(&ChatRequest::new(model, vec![]), streaming)
+                    .build(&ChatRequest::new(model, vec![]), model, streaming, None)
                     .unwrap()
-                    .0
                     .reply
             };
             match (stated(true), stated(false)) {

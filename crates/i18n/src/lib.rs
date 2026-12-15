@@ -78,6 +78,7 @@
 )]
 
 /// Where a question stands in a series the planner is asking, which every interface says alike.
+#[cfg(feature = "terminal")]
 pub mod ask;
 /// The catalog format and its parser, compiled only for tests.
 ///
@@ -88,11 +89,16 @@ pub mod ask;
 #[cfg(test)]
 mod catalog;
 /// How long something took and how many tokens it spent, which the terminal and the desktop share.
+#[cfg(feature = "terminal")]
 pub mod figures;
 /// Which plural category a number falls into, per language.
 pub mod plural;
+/// The phone's messages said in a language, with their holes filled.
+pub mod said;
 /// The notes that say a size was too large to attach, which the terminal and the desktop share.
+#[cfg(feature = "terminal")]
 pub mod sizes;
+#[cfg(feature = "terminal")]
 pub mod tips;
 
 /// The code the build script writes from those catalogs, compiled here so the rules it applies
@@ -104,11 +110,6 @@ mod generate;
 /// The phone's messages held to the states of the session presenter that name them.
 #[cfg(test)]
 mod phone;
-
-/// The phone's messages as Android string resources, written by a test so the app ships finished
-/// text and links no parser either.
-#[cfg(test)]
-mod android;
 
 /// The desktop window's messages as TypeScript, written by a test so the window ships finished
 /// text and links no parser either.
@@ -127,47 +128,53 @@ use std::sync::OnceLock;
 /// Set to a locale tag to override what the environment says, mostly so a test can pin one.
 pub const LOCALE: &str = "BRAVEBOT_LOCALE";
 
-/// A number a message counts on.
-///
-/// A distinct type rather than an integer so that every width a call site might hold converts on
-/// the way in, and so a plural select can be sure it has something to compare.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Count(i64);
+#[cfg(feature = "terminal")]
+mod count {
+    /// A number a message counts on.
+    ///
+    /// A distinct type rather than an integer so that every width a call site might hold converts on
+    /// the way in, and so a plural select can be sure it has something to compare.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Count(i64);
 
-impl Count {
-    pub(crate) fn get(self) -> i64 {
-        self.0
-    }
-}
-
-impl std::fmt::Display for Count {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-macro_rules! counts {
-    (lossless $($from:ty)*) => { $(
-        impl From<$from> for Count {
-            fn from(value: $from) -> Self {
-                Count(i64::from(value))
-            }
+    impl Count {
+        pub(crate) fn get(self) -> i64 {
+            self.0
         }
-    )* };
-    (saturating $($from:ty)*) => { $(
-        impl From<$from> for Count {
-            // A count past i64 is a count no message is going to read out anyway, and an
-            // interface that panicked while drawing a number would be worse than one off by
-            // the last few quintillion.
-            fn from(value: $from) -> Self {
-                Count(i64::try_from(value).unwrap_or(i64::MAX))
-            }
+    }
+
+    impl std::fmt::Display for Count {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}", self.0)
         }
-    )* };
+    }
+
+    macro_rules! counts {
+        (lossless $($from:ty)*) => { $(
+            impl From<$from> for Count {
+                fn from(value: $from) -> Self {
+                    Count(i64::from(value))
+                }
+            }
+        )* };
+        (saturating $($from:ty)*) => { $(
+            impl From<$from> for Count {
+                // A count past i64 is a count no message is going to read out anyway, and an
+                // interface that panicked while drawing a number would be worse than one off by
+                // the last few quintillion.
+                fn from(value: $from) -> Self {
+                    Count(i64::try_from(value).unwrap_or(i64::MAX))
+                }
+            }
+        )* };
+    }
+
+    counts!(lossless u8 u16 u32 i8 i16 i32 i64);
+    counts!(saturating u64 usize i128 u128 isize);
 }
 
-counts!(lossless u8 u16 u32 i8 i16 i32 i64);
-counts!(saturating u64 usize i128 u128 isize);
+#[cfg(feature = "terminal")]
+pub use count::Count;
 
 static CHOSEN: OnceLock<Locale> = OnceLock::new();
 
