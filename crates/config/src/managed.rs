@@ -828,25 +828,35 @@ impl Managed {
     }
 }
 
-/// The gateways as this layer may state them, which is without a token written into the file and
-/// without a file to read one from.
+/// The gateways as this layer may state them.
 ///
 /// A gateway entry has a field for a credential and one for the file holding it, and this file gets
 /// to use neither. Everyone on the machine can read the managed layer, by design, so a token in it
 /// is a token handed to every account rather than one held by its owner. The layer also names the
 /// host a token goes to, so a file it named would let it choose which file's content is sent there.
-/// Naming a variable still works and is the form the gateway block recommends anyway.
+/// Naming a variable for the credential still works and is the form the gateway block recommends.
+///
+/// A whole-value `{env:NAME}` in the host or in a model id is dropped with those credentials. The
+/// pin is resolved from this file alone, and a variable the person exports would name the host
+/// their stored key is sent to. A host or a model written as a literal stays.
 ///
 /// Dropped rather than refused, because an entry that names a host is worth honouring: what a
 /// stripped token costs is a gateway that has to be given its credential another way, and the
-/// service says so on the first request.
+/// service says so on the first request. An entry whose host was the variable names no host.
 fn approved(gateways: &[Provider]) -> Vec<Provider> {
     gateways
         .iter()
-        .map(|gateway| Provider {
-            api_key: None,
-            key_file: None,
-            ..gateway.clone()
+        .filter_map(|gateway| {
+            if crate::provider::env_reference(&gateway.base_url).is_some() {
+                return None;
+            }
+            let mut gateway = gateway.clone();
+            gateway.api_key = None;
+            gateway.key_file = None;
+            gateway
+                .models
+                .retain(|model| crate::provider::env_reference(&model.id).is_none());
+            Some(gateway)
         })
         .collect()
 }
@@ -1539,9 +1549,11 @@ mod tests {
     }
 
     /// BACKEND-16, BACKEND-38: a `{file:path}` in `apiKey` is a key file, so this layer drops it
-    /// with `options.keyFile`. A `{env:NAME}` in `baseURL` is a variable name and is kept.
+    /// with `options.keyFile`. A `{env:NAME}` host is a variable the person exports, so the pin
+    /// would name nothing: the entry is dropped, and a literal host beside a variable model keeps
+    /// the host and drops the model.
     #[test]
-    fn a_file_reference_in_api_key_is_dropped_and_an_env_base_url_is_kept() {
+    fn a_file_reference_in_api_key_is_dropped_and_an_env_host_is_not_pinned() {
         let managed = scratch(
             "managed-file-reference",
             r#"{"provider": {"approved": {"options": {
@@ -1550,14 +1562,27 @@ mod tests {
             }}}}"#,
         );
         let gateways = managed.gateways().expect("a block");
-        assert!(gateways[0].key_file.is_none());
-        assert!(gateways[0].api_key.is_none());
-        assert_eq!(gateways[0].base_url, "{env:GATEWAY_HOST}");
-        let host =
-            |name: &str| (name == "GATEWAY_HOST").then(|| "https://gateway.example/v1".to_string());
+        assert!(
+            gateways.is_empty(),
+            "a variable named the host the stored key would be sent to"
+        );
+
+        let beside = scratch(
+            "managed-env-model",
+            r#"{"provider": {"approved": {"options": {
+                "baseURL": "https://gateway.example/v1"
+            }, "models": {"kept": {"id": "a-model"}, "loose": {"id": "{env:MODEL}"}}}}}"#,
+        );
+        let gateways = beside.gateways().expect("a block");
+        assert_eq!(gateways.len(), 1);
+        assert_eq!(gateways[0].base_url, "https://gateway.example/v1");
         assert_eq!(
-            gateways[0].endpoint(host).as_deref(),
-            Ok("https://gateway.example/v1")
+            gateways[0]
+                .models
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a-model"]
         );
     }
 

@@ -622,7 +622,11 @@ pub fn found(
     if let Some(path) = &places.claude_code {
         found.extend(claude_code(path, &environment));
     }
-    found.extend(opencode(&places.opencode, places.opencode_auth.as_deref()));
+    found.extend(opencode(
+        &places.opencode,
+        places.opencode_auth.as_deref(),
+        &environment,
+    ));
     found.extend(exported_keys(&environment));
 
     let addresses: Vec<(Source, &str)> = places
@@ -1189,7 +1193,11 @@ fn anthropic_model(word: &str) -> Option<&str> {
 ///
 /// Only `provider`, `model` and the two lists are opened. `permission`, `mcp`, `agent`, `command`
 /// and `plugin` are grants and commands, which a settings file here may not hold.
-fn opencode(configs: &[PathBuf], auth: Option<&Path>) -> Option<Found> {
+fn opencode(
+    configs: &[PathBuf],
+    auth: Option<&Path>,
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Option<Found> {
     let mut root = Parsed::default();
     let mut read_from = Vec::new();
     for path in configs {
@@ -1241,7 +1249,7 @@ fn opencode(configs: &[PathBuf], auth: Option<&Path>) -> Option<Found> {
             if !considered(id) {
                 continue;
             }
-            match gateway(id, entry, || api_key(id)) {
+            match gateway(id, entry, || api_key(id), lookup) {
                 Ok(gateway) => gateways.push(gateway),
                 Err(reason) => left.push(Left {
                     name: id.clone(),
@@ -1415,6 +1423,7 @@ fn gateway(
     id: &str,
     entry: &Map<String, Value>,
     signed_in: impl Fn() -> Option<String>,
+    lookup: &impl Fn(&str) -> Option<String>,
 ) -> Result<Gateway, Reason> {
     let npm = entry.get("npm").and_then(Value::as_str).map(str::trim);
     let stated = string(
@@ -1496,8 +1505,7 @@ fn gateway(
                     }
                 }
                 Some(Reference::File(path)) => {
-                    let expanded =
-                        provider::expand_file_reference(&path, |name| std::env::var(name).ok());
+                    let expanded = provider::expand_file_reference(&path, |name| lookup(name));
                     key = Key::File(if std::path::Path::new(&expanded).is_absolute() {
                         expanded
                     } else {
@@ -3759,6 +3767,18 @@ mod tests {
         match &relative.key {
             Key::File(path) => assert_eq!(path, "key.txt"),
             other => panic!("a relative path was expanded: {other:?}"),
+        }
+
+        // `~/` is the profile directory the lookup names, written as `options.keyFile`.
+        home.write(
+            ".config/opencode/opencode.json",
+            r#"{"provider": {"openrouter": {"options": {"apiKey": "{file:~/key.txt}"}}}}"#,
+        );
+        let found_home = one(&home.path, &[], Source::Opencode);
+        let at_home = gateway(&found_home, "openrouter");
+        match &at_home.key {
+            Key::File(path) => assert_eq!(Path::new(path), home.path.join("key.txt")),
+            other => panic!("~ was left as written: {other:?}"),
         }
     }
 

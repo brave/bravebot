@@ -137,7 +137,10 @@ credential. An entry that names only an `options.keyFile` therefore names no cre
 file is dropped, as one that names only an `apiKey` does. The service says what
 is missing on the first request. A `headers` block is kept, because a header is how this layer names a
 tenant or a route. Writing a value as `{env:NAME}` keeps it out of a file every account can read. A
-`baseURL` or `model` whose whole value is `{env:NAME}` is kept and read when a request needs it.
+`baseURL` or `model` whose whole value is `{env:NAME}` is dropped. A variable the person exports
+would name the host their stored key is sent to, and a pin that variable outranks pins nothing. An
+entry whose host was that variable names no host. A model id written that way is dropped and the
+rest of the entry stays.
 
 **The `provider` block is pinned whole** rather than a name at a time, because pinning an endpoint
 pins nothing while anybody may add a destination beside it. A block that is present and empty says
