@@ -8053,6 +8053,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_bedrock::credentials::an_aws_credentials_file_a_stage_may_write_is_not_the_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::an_openssl_configuration_a_stage_may_write_is_not_the_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::an_openssl_directory_a_stage_may_write_is_not_the_one_the_cli_is_told_to_load_from`
+`verified-by: bravebot_bedrock::credentials::an_aws_model_directory_a_stage_may_write_is_not_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::a_browser_a_stage_may_write_is_not_the_one_the_sign_in_opens`
 `verified-by: bravebot_bedrock::credentials::an_aws_value_that_selects_no_code_is_left_as_set`
 `verified-by: bravebot_bedrock::credentials::the_cli_is_handed_the_files_outside_a_stage_and_none_inside_one`
