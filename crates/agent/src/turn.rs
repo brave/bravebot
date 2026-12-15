@@ -2889,6 +2889,9 @@ struct State<'s> {
     turn_model: Option<String>,
     /// The backend the latest request was sent to, which the outcome names beside the model.
     answered_by: Option<crate::outcome::BackendKind>,
+    /// The service id and the model name the latest request was sent for, which the entry that
+    /// attributes its usage names (SESSION-42).
+    sent_to: Option<(String, String)>,
     effort: Option<Effort>,
     switched_by: Option<(String, String)>,
     notices: Vec<crate::skills::Notice>,
@@ -4242,6 +4245,7 @@ where
         told_sandbox: sandbox_at_start,
         turn_model,
         answered_by: None,
+        sent_to: None,
         effort,
         switched_by,
         notices,
@@ -4637,6 +4641,7 @@ where
                 client = client.with_subscription(subscription);
             }
             state.answered_by = Some(client.kind());
+            state.sent_to = Some((client.provider_id(), model.to_string()));
             client.complete_streaming(policy, &request, |progress| {
                 let phase = if progress.attempt > 1 && progress.output_tokens == 0 {
                     Phase::Reconnecting(progress.retry)
@@ -4695,6 +4700,20 @@ where
             && let Some(usage) = error.completed_usage()
         {
             state.account.add_request(usage);
+            // A reply that could not be used still cost what it measured, and is attributed to
+            // what it was sent to before a fallback changes the turn's model (SESSION-42).
+            if let Some((provider, model)) = &state.sent_to {
+                let served = crate::outcome::Served::of(provider, model, usage);
+                policy.record_request_served(
+                    state.steps,
+                    &served.provider,
+                    &served.model,
+                    served.tokens,
+                    served.input_tokens,
+                    served.output_tokens,
+                );
+                reporter.request_served(served);
+            }
             if let Some(measured) = error.context_tokens() {
                 state.account.context_tokens = measured;
                 conversation.measured(state.account.context_tokens);

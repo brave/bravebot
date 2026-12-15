@@ -223,6 +223,20 @@ test('spend is listed by turn with each share, and what no turn accounts for get
   assert.equal(notice.subtitle, undefined)
 })
 
+// SESSION-42: the requests are listed by service and model after the turn rows, and an older answer
+// with no `requests` draws none.
+test('spend lists the requests by service and model after the turns, and none for an older answer', () => {
+  const base = { total: 700, turns: 2, rows: [{ turn: 1, tokens: 300, share: 42 }, { turn: 2, tokens: 400, share: 57 }], unattributed: 0, running: 0 }
+  const requests = [
+    { provider: 'gateway', model: 'm1', requests: 2, tokens: 300, inputTokens: 298, outputTokens: 2 },
+    { provider: 'gateway', model: 'm2', requests: 1, tokens: 400, inputTokens: 399, outputTokens: 1 },
+  ]
+  const lines = costNotice({ ...base, requests }).body.split('\n')
+  assert.match(lines[3], /^gateway · m1 +300 tokens +2 requests · 298 tokens sent, 2 tokens written$/)
+  assert.match(lines[4], /^gateway · m2 +400 tokens +1 request · 399 tokens sent, 1 token written$/)
+  assert.equal(costNotice(base).body.split('\n').length, 3)
+})
+
 test('spend asked mid-turn says the running turn is counted', () => {
   const notice = costNotice({ total: 40, turns: 1, rows: [{ turn: 1, tokens: 40, share: 100 }], unattributed: 0, running: 40 })
   assert.match(notice.subtitle, /running turn/)

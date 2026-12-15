@@ -7,7 +7,7 @@
 //! when a turn ends and whenever the state is replaced.
 
 use crate::running::State;
-use bravebot_agent::breakdown::{ContextReading, Spend, share};
+use bravebot_agent::breakdown::{ContextReading, Spend, served_rows, share};
 use bravebot_agent::confirm::printable_spelled;
 use bravebot_agent::request_view::{RequestView, Section};
 use serde_json::{Value, json};
@@ -62,6 +62,9 @@ pub struct Held {
     pub running: u64,
     /// The cache-miss counts of the turns that have ended, from the session's split (SESSION-41).
     pub cache_misses: bravebot_aichat::protocol::CacheMissCounts,
+    /// Each completed planner request attributed to the service and model it was sent to, the
+    /// running turn's included (SESSION-42).
+    pub served: Vec<bravebot_agent::outcome::Served>,
     /// The budget the running turn compacts at, for a count it measures.
     budget: u64,
     /// The session's id, once it has one, and the title its record is written under, as they
@@ -98,6 +101,7 @@ impl Held {
             spend: state.spend.clone(),
             running: 0,
             cache_misses: state.split.cache_misses,
+            served: state.served.clone(),
             budget,
             id: state
                 .handle
@@ -142,6 +146,14 @@ impl Held {
         }
     }
 
+    /// A planner request of the running turn completed and is attributed (SESSION-42). Replaced
+    /// whole by the state's list when the turn ends.
+    pub fn request_served(&mut self, mut served: bravebot_agent::outcome::Served) {
+        served.turn = self.turns;
+        self.served.push(served);
+        bravebot_agent::outcome::Served::keep_latest(&mut self.served);
+    }
+
     /// The turn has ended and been charged to `state`, whose conversation compaction has taken
     /// `archived` messages from in all.
     pub fn turn_ended(&mut self, state: &State, archived: usize) {
@@ -149,6 +161,7 @@ impl Held {
         self.total = state.tokens;
         self.spend = state.spend.clone();
         self.cache_misses = state.split.cache_misses;
+        self.served = state.served.clone();
         self.running = 0;
         self.occupancy = Occupancy::of(
             state.conversation.last_request_tokens(),
@@ -198,6 +211,20 @@ impl Held {
             "rows": rows,
             "unattributed": unattributed,
             "running": self.running,
+            // The planner's requests grouped by the service and model they were sent to, in the
+            // order each pair was first used, with the names the person configured (SESSION-42).
+            // Words from nothing a service wrote, and the rows above are not taken from them.
+            "requests": served_rows(&self.served)
+                .iter()
+                .map(|row| json!({
+                    "provider": row.provider,
+                    "model": row.model,
+                    "requests": row.requests,
+                    "tokens": row.tokens,
+                    "inputTokens": row.input_tokens,
+                    "outputTokens": row.output_tokens,
+                }))
+                .collect::<Vec<Value>>(),
             // The sentence `/cost` adds when the session has cache misses, null when it has none
             // (SESSION-41). Words from the terminal's catalog, so both clients say the same.
             "cacheMisses": bravebot_session::stats::unexplained_sentence(self.cache_misses),

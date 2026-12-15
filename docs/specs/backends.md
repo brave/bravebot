@@ -4802,7 +4802,8 @@ model ends the turn. A delegate, and a turn running on the model a definition na
 drew.
 
 The person is told which model failed and which one the turn moved to, and the trail records both
-names with the category. Where the failure was one of the ChatGPT account's own, a renewal that was
+names with the category. The request that moved is attributed to the fallback's service and model,
+and the rounds before it stay with the first ([SESSION-42](sessions.md#SESSION-42)). Where the failure was one of the ChatGPT account's own, a renewal that was
 rate-limited or met an unavailable service, the line says it in that failure's sentence
 ([CHATGPT-8](chatgpt-sign-in.md#CHATGPT-8)) beside the model names, and the front end is handed the
 failure as a closed value so that the window can word it itself. The category of such a failure is

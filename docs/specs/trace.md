@@ -778,6 +778,29 @@ of an entry is the driver's own static text, so it holds no content ([TRACE-2](#
 `verified-by: bravebot_ui_bridge::permission_mode::the_trail_of_a_window_session_names_what_opened_it_in_its_mode_and_each_request_to_change_it`
 `verified-by: bravebot_agent::turn::approving_a_plan_is_recorded_as_the_cause_of_leaving_plan_mode`
 
+<a id="TRACE-13"></a>
+### TRACE-13: the trail names the service and model each planner request was sent to, with its usage
+
+Each planner request that completed has one entry under the gate `request_served`, written when
+its reply arrives. It reads `round <n>: <service> served <model>, <t> tokens (<i> sent, <o>
+written)`. The service is the id of the `provider` block that selected the backend, or the closed
+word for another backend, and the model is the name the request was sent on as the person
+configured it ([SESSION-42](sessions.md#SESSION-42)). Either name is written with each control character
+and each character that draws as nothing spelled out as an escape, so a name with a line break in it
+stays on the entry's one line. The figures are the counts the request's own
+usage stated. A request that moved to the fallback model has its entry under the fallback's names,
+and the `model-fallback` entry of [BACKEND-53](backends.md#BACKEND-53) is written as before.
+A processor's call, a summary, a check and a delegate's requests write no such entry.
+
+**Why.** The trail says where a turn moved and which model a processor asked for, and nothing in
+it says which service and model the tokens of the planner's rounds were charged to. Both names are
+chosen by configuration and the figures are numbers, so the entry holds no content
+([TRACE-2](#TRACE-2)).
+
+`verified-by: bravebot_agent::turn::each_request_is_attributed_to_the_service_and_model_it_was_sent_for`
+`verified-by: bravebot_agent::turn::a_request_sent_to_the_fallback_is_attributed_to_it`
+`verified-by: bravebot_core::policy::a_served_request_stays_one_line_whatever_the_provider_id_holds`
+
 ## Known costs
 
 - **A message restored from a saved session is `unrecorded`.** The origin is kept in memory beside

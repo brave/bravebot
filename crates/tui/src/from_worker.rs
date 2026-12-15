@@ -53,6 +53,7 @@ pub(crate) fn show_in_a_turn(
     match message {
         ToMain::Todos(rows) => session.set_todos(rows),
         ToMain::Spent(spent) => crate::app::progress_of_a_turn(session, spent, budget, guessed),
+        ToMain::Served(served) => session.request_served(served),
         ToMain::PromptRecorded(at) => session.prompt_recorded(at),
         ToMain::Movable(handoff) => session.movable(handoff),
         ToMain::Job(event) => session.job(event),

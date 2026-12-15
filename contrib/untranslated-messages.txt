@@ -77,6 +77,9 @@ fr:command-sessions
 fr:command-unfinished
 fr:configured-start-heading
 fr:cost-cache-misses
+fr:cost-served-label
+fr:cost-served-requests
+fr:cost-served-split
 fr:delegate-model-unconfigured
 fr:desktop-accounts-gateway-key-file-unusable
 fr:desktop-after-active

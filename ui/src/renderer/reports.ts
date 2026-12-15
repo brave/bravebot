@@ -17,6 +17,8 @@ export interface CostReport {
   rows: { turn: number; tokens: number; share: number }[]
   unattributed: number
   running: number
+  /** The planner's requests by the service and model they were sent to, with the names the person configured (SESSION-42). Optional so an older answer still types. */
+  requests?: { provider: string; model: string; requests: number; tokens: number; inputTokens: number; outputTokens: number }[]
   /** The terminal's sentence on cache misses with no determined cause, null where the session has no misses (SESSION-41). Optional so an older answer still types. */
   cacheMisses?: string | null
 }
@@ -111,6 +113,10 @@ export function costNotice(report: CostReport): ReportNotice {
   }
   if (report.unattributed > 0) {
     rows.push(['Not recorded against any turn', tokens(report.unattributed)])
+  }
+  for (const row of report.requests ?? []) {
+    const count = row.requests === 1 ? '1 request' : `${row.requests} requests`
+    rows.push([`${row.provider} · ${row.model}`, tokens(row.tokens), `${count} · ${tokens(row.inputTokens)} sent, ${tokens(row.outputTokens)} written`])
   }
   if (report.cacheMisses) {
     rows.push(['Cache misses', report.cacheMisses])

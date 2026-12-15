@@ -98,9 +98,110 @@ pub fn share(part: u64, whole: u64) -> u64 {
     }
 }
 
+/// What the requests sent to one service for one model cost in all, as `/cost` lists it
+/// ([SESSION-42](../../../docs/specs/sessions.md#SESSION-42)).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServedRow {
+    /// The id of the service the requests were sent to.
+    pub provider: String,
+    /// The model name they were sent for.
+    pub model: String,
+    /// How many requests.
+    pub requests: u64,
+    /// What they cost in all.
+    pub tokens: u64,
+    /// Of those, what they sent.
+    pub input_tokens: u64,
+    /// Of those, what the model wrote.
+    pub output_tokens: u64,
+}
+
+/// The attributed requests grouped by service and model, in the order each pair was first used.
+///
+/// Sums saturate, as every token sum does. The rows add up to what the entries hold, which is
+/// the part of the session total the planner's own requests account for, and the total itself is
+/// not taken from here.
+pub fn served_rows(served: &[crate::outcome::Served]) -> Vec<ServedRow> {
+    let mut rows: Vec<ServedRow> = Vec::new();
+    for entry in served {
+        let at = rows
+            .iter()
+            .position(|row| row.provider == entry.provider && row.model == entry.model);
+        let at = at.unwrap_or_else(|| {
+            rows.push(ServedRow {
+                provider: entry.provider.clone(),
+                model: entry.model.clone(),
+                ..ServedRow::default()
+            });
+            rows.len() - 1
+        });
+        let row = &mut rows[at];
+        row.requests = row.requests.saturating_add(1);
+        row.tokens = row.tokens.saturating_add(entry.tokens);
+        row.input_tokens = row.input_tokens.saturating_add(entry.input_tokens);
+        row.output_tokens = row.output_tokens.saturating_add(entry.output_tokens);
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn served(provider: &str, model: &str, tokens: u64) -> crate::outcome::Served {
+        crate::outcome::Served {
+            turn: 1,
+            provider: provider.to_string(),
+            model: model.to_string(),
+            tokens,
+            input_tokens: tokens - 1,
+            output_tokens: 1,
+        }
+    }
+
+    /// SESSION-42: `/cost` and the desktop panel group the entries by the pair of service and
+    /// model, in the order each pair was first used, and the rows add up to the entries.
+    ///
+    /// The faults it rejects: grouping by model alone (the same model on two services merges), by
+    /// provider alone, or sorting the rows, and a sum that drops an entry.
+    #[test]
+    fn the_requests_are_grouped_by_service_and_model_in_first_use_order() {
+        let rows = served_rows(&[
+            served("gateway", "m", 10),
+            served("aichat", "m", 20),
+            served("gateway", "m", 30),
+            served("gateway", "other", 40),
+        ]);
+        let seen: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.provider.as_str(),
+                    row.model.as_str(),
+                    row.requests,
+                    row.tokens,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("gateway", "m", 2, 40),
+                ("aichat", "m", 1, 20),
+                ("gateway", "other", 1, 40),
+            ]
+        );
+        assert_eq!(rows[0].input_tokens, 38);
+        assert_eq!(rows[0].output_tokens, 2);
+        assert!(served_rows(&[]).is_empty());
+    }
+
+    /// A sum past `u64::MAX` stops at it, as every token sum does, and does not panic.
+    #[test]
+    fn a_row_total_saturates() {
+        let rows = served_rows(&[served("a", "m", u64::MAX), served("a", "m", 5)]);
+        assert_eq!(rows[0].tokens, u64::MAX);
+    }
 
     fn view() -> RequestView {
         RequestView {

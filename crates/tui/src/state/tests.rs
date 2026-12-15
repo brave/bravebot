@@ -8650,6 +8650,168 @@ fn cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses() {
     assert!(line.contains("50.0%"), "{lines:?}");
 }
 
+/// A request the planner made, as the worker reports it before the session numbers it.
+fn attributed_request(provider: &str, model: &str, tokens: u64) -> bravebot_agent::outcome::Served {
+    bravebot_agent::outcome::Served::of(
+        provider,
+        model,
+        bravebot_aichat::protocol::Usage {
+            prompt_tokens: tokens - 1,
+            completion_tokens: 1,
+            ..Default::default()
+        },
+    )
+}
+
+/// A session that took two turns, the first with two requests on one service and model and the
+/// second with one request on the fallback.
+fn a_session_with_attributed_requests() -> Session {
+    let mut s = session();
+    s.type_char('a');
+    s.submit();
+    s.request_served(attributed_request("gateway", "m1", 100));
+    s.request_served(attributed_request("gateway", "m1", 200));
+    s.complete("first", Vec::new(), 300);
+    s.type_char('b');
+    s.submit();
+    s.request_served(attributed_request("gateway", "m2", 400));
+    s.complete("second", Vec::new(), 400);
+    s
+}
+
+/// SESSION-42: `/cost` lists one row per service and model after the turn rows, with the number
+/// of requests and what they sent and wrote, and the total and the turn rows are what they were.
+///
+/// The faults it rejects: rows grouped by model alone or not grouped at all, rows that leave out
+/// the service, and a total or turn row taken from the entries.
+#[test]
+fn cost_lists_the_requests_by_service_and_model_beside_the_unchanged_turn_rows() {
+    let mut s = a_session_with_attributed_requests();
+    let lines = spending(&mut s);
+
+    assert!(
+        row(&lines, "gateway · m1").contains("300 tokens"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "gateway · m1").contains("2 requests"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "gateway · m1").contains("298 tokens sent, 2 tokens written"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "gateway · m2").contains("400 tokens"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "gateway · m2").contains("1 request"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "This session").contains("700 tokens"),
+        "{lines:?}"
+    );
+    assert!(row(&lines, "Turn 1").contains("300 tokens"), "{lines:?}");
+    assert!(row(&lines, "Turn 2").contains("400 tokens"), "{lines:?}");
+    let at = |word: &str| lines.iter().position(|line| line.contains(word)).unwrap();
+    assert!(
+        at("Turn 2") < at("gateway · m1"),
+        "the rows come before the turns: {lines:?}"
+    );
+    assert!(
+        at("gateway · m1") < at("gateway · m2"),
+        "not in first-use order: {lines:?}"
+    );
+}
+
+/// SESSION-42: a session with no attributed requests, such as one resumed from an older record,
+/// gets the report it always did.
+///
+/// The fault it rejects: a header or an empty row drawn for no entries.
+#[test]
+fn cost_with_no_attributed_requests_draws_no_request_rows() {
+    let mut s = session();
+    s.restore_spend(1_000, std::collections::BTreeMap::from([(1, 1_000)]));
+    let lines = spending(&mut s);
+    assert!(
+        !lines.iter().any(|line| line.contains("request")),
+        "a row was drawn for no requests: {lines:?}"
+    );
+}
+
+/// SESSION-42: each entry is filed under the turn that was running when it arrived, and undoing
+/// back to a turn drops the entries of the turns after it.
+///
+/// The faults it rejects: entries all filed under one turn, and an undo that leaves the later
+/// turns' entries in the report.
+#[test]
+fn undoing_to_a_turn_drops_the_requests_of_the_later_turns() {
+    let mut s = a_session_with_attributed_requests();
+    let turns: Vec<usize> = s.attributed().iter().map(|entry| entry.turn).collect();
+    assert_eq!(turns, vec![1, 1, 2]);
+
+    s.truncate_attributed(1);
+
+    let kept: Vec<_> = s
+        .attributed()
+        .iter()
+        .map(|entry| entry.model.as_str())
+        .collect();
+    assert_eq!(kept, vec!["m1", "m1"]);
+    let lines = spending(&mut s);
+    assert!(
+        !lines.iter().any(|line| line.contains("gateway · m2")),
+        "{lines:?}"
+    );
+}
+
+/// SESSION-42: clearing the conversation forgets the entries with the spend they describe.
+///
+/// The fault it rejects: a cleared session that still lists requests beside a zero total.
+#[test]
+fn clearing_the_conversation_forgets_the_attributed_requests() {
+    let mut s = a_session_with_attributed_requests();
+    assert!(!s.attributed().is_empty());
+    s.clear();
+    assert!(s.attributed().is_empty());
+}
+
+/// SESSION-42: a record's entries come back with the spend on resume, and a record written before
+/// they were kept leaves none.
+///
+/// The faults it rejects: a resume that starts from an empty list, and one that keeps the entries
+/// of the session that was open before.
+#[test]
+fn resuming_restores_the_attributed_requests_the_record_kept() {
+    let mut record: bravebot_session::sessions::Record =
+        serde_json::from_value(serde_json::json!({
+            "id": "1-2",
+            "directory": "/tmp/x",
+            "title": "a session",
+            "started": 1,
+            "updated": 1,
+            "turns": 1,
+            "tokens": 10,
+            "conversation": {
+                "messages": [],
+                "context": "trusted",
+                "references": 0,
+                "archive": [],
+                "measured": 0,
+            },
+        }))
+        .unwrap();
+    let mut s = a_session_with_attributed_requests();
+    s.restore_accounts(&record);
+    assert!(s.attributed().is_empty(), "an older record left entries");
+
+    record.served = vec![attributed_request("gateway", "m1", 10)];
+    s.restore_accounts(&record);
+    assert_eq!(s.attributed(), record.served.as_slice());
+}
+
 #[test]
 fn a_session_starts_with_no_model_chosen() {
     assert_eq!(session().model(), None);

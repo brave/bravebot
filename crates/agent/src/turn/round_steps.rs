@@ -669,6 +669,20 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
     }
     state.account.add_request(completion.usage);
     state.last_request_tokens = completion.usage.total();
+    // Attributed to what the request was sent to, which the round set from the configuration
+    // before sending and no reply can change (SESSION-42).
+    if let Some((provider, model)) = &state.sent_to {
+        let served = crate::outcome::Served::of(provider, model, completion.usage);
+        policy.record_request_served(
+            state.steps,
+            &served.provider,
+            &served.model,
+            served.tokens,
+            served.input_tokens,
+            served.output_tokens,
+        );
+        reporter.request_served(served);
+    }
     state.account.context_tokens = completion.context_tokens;
     conversation.measured(state.account.context_tokens);
     reporter.request_spent(

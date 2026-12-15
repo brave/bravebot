@@ -1575,7 +1575,9 @@ nothing gives. A turn is charged when it ends, so asked while one runs
 When the session's requests include cache misses, one more line follows the rows with the
 unexplained-share sentence of [SESSION-41](sessions.md#SESSION-41), and a session with no misses
 has no such line, whatever the session's total is: a request that completed with no tokens still
-counted its miss. The counts are of the turns that have ended, as the rows' totals are.
+counted its miss. The counts are of the turns that have ended, as the rows' totals are. After the
+turn rows, one row for each service and model the planner's requests were sent to follows
+([SESSION-42](sessions.md#SESSION-42)), and it changes no figure above it.
 
 The figures are tokens. Nothing here states a price: no model listing carries one, and a prompt a
 service answered out of its own cache is billed at a fraction of a fresh one while the breakdown
@@ -1594,6 +1596,7 @@ what makes the second one visible without the reader dividing each row by the to
 `verified-by: bravebot_tui::app::tests::commands_words::typing_the_cost_command_reports_rather_than_prompting`
 `verified-by: bravebot_tui::app::tests::sessions_records::cost_asked_mid_turn_counts_what_the_running_turn_has_spent`
 `verified-by: bravebot_tui::state::tests::cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses`
+`verified-by: bravebot_tui::state::tests::cost_lists_the_requests_by_service_and_model_beside_the_unchanged_turn_rows`
 `verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_carries_the_cache_miss_sentence_or_null`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles, so ui/scripts/reports.test.mjs asserts that the cost notice lists the cache-miss sentence the bridge sent, keeps it where the session has misses and no spend rows, and has no such line where the bridge sent none; make check-ui runs it)`
 
@@ -1998,6 +2001,12 @@ stay behind because they were given for work that the brief describes only in wo
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/handoff.test.mjs asserts that a handoff is armed with the brief, keeps the draft it replaced, is dropped by Escape or an emptied box and is taken on send, and reads the Composer, Transcript, App and use-handoff sources to assert that Escape in the box reaches the rule that drops the brief and puts the draft back; make check-ui runs it)`
 
 ## Known costs
+
+- **A session keeps the latest 1000 attributed requests.** An entry is about a hundred bytes, so a
+  full list adds about a hundred kilobytes to the record, and a session that made more requests
+  than that loses the service and model of the oldest, while its totals still hold their tokens
+  ([SESSION-42](#SESSION-42)). The entries cover the planner's rounds only, so the rows of
+  `/cost` can come to less than the total.
 
 - **A local absolute `gitdir:` is followed wherever it leads.** A `.git` file whose `gitdir:` value
   is a network path is refused from its text ([SESSION-3](#SESSION-3)), so no call reaches the host
@@ -2482,3 +2491,64 @@ leaves the field out. The counts are undone, cleared, and carried by a resume wi
 `verified-by: bravebot_session::stats::an_unexplained_note_names_the_share_of_misses_and_of_uncached_tokens`
 `verified-by: bravebot_session::stats::an_unexplained_note_truncates_the_miss_share`
 `verified-by: bravebot_ui_bridge::stats::session_stats_carries_the_cache_miss_counts_and_their_sentence`
+
+<a id="SESSION-42"></a>
+### SESSION-42: the record says which service and model each planner request was sent to
+
+Each planner request that completed is kept as one entry: the turn it belongs to, the service it
+was sent to, the model, and the request's own usage as the backend counted it (all tokens, those
+sent and those written). The service is the id of the `provider` block that selected the backend,
+or the closed word that names the other backends (`Backend::provider_id`); the model is the name
+the turn was sent on as the person configured it, such as `gateway/m1`, and not the id put on the
+wire and not the model a reply reports ([SESSION-11](sessions.md#SESSION-11)). The backends that
+hold no model name of their own (the aichat endpoint and AWS Bedrock) are given the
+caller's configured name. Nothing a service wrote reaches an entry, so an entry needs no release
+([TRACE-2](trace.md#TRACE-2)).
+
+An entry is made for the planner's rounds only. A processor's call, a summary, the check on a file
+and a delegate's requests are charged to the turn as before and make no entry. A request that
+needed retries is one entry, and it counts the usage of the attempt that answered, since attempts
+that failed measured nothing. A request that moved to the fallback model
+([BACKEND-53](backends.md#BACKEND-53)) is attributed to the fallback's service and model, and the
+rounds before it stay with the first. Where the model of the turn changes, the entry has the model
+the request was sent for, read before the reply could change it.
+
+The record holds the list under `served`, oldest first, and a resume reads it back. A record
+written before the list was kept reads as none, and `/cost` draws the rows it drew before. A
+session keeps the latest 1000 entries and drops the oldest. A rewind drops the entries of the turns
+it takes back, and clearing the conversation clears them. The audit trail has one line for each
+entry under the gate `request_served` that reads `round <n>: <service> served <model>, <t> tokens
+(<i> sent, <o> written)`, beside the `model-fallback` line ([BACKEND-53](backends.md#BACKEND-53)), which is unchanged
+([TRACE-13](trace.md#TRACE-13)). Entries are not an input to any total: the session total, the rows
+of the turns, their shares, the row for what no turn accounts for and the cache-miss sentence of
+[SESSION-27](sessions.md#SESSION-27) are as they were.
+
+`/cost` and the desktop cost report list one row for each pair of service and model after the turn
+rows and before the cache-miss line, in the order each pair was first used, with the number of
+requests and the tokens sent and written. A session with no entries draws no such row. The
+session panel ([PANEL-9](info-panel.md#PANEL-9)) shows no entry: it shows what is in force now, and
+the entries are a record of what was spent. The one-shot `usage` event of `--json` already states
+each request's own figures and does not name a service or model, and it is not changed here.
+
+**Why.** A person who reads `/cost` after a fallback or a switch of model cannot tell which
+service and model the tokens went to, because the session holds only a figure for each turn and the
+model of the last turn. Taking the names from the configuration the backend was selected with
+keeps the entry free of what a service wrote, and keeping the usage per request lets the figures
+be checked against the totals without changing them.
+
+`verified-by: bravebot_agent::turn::each_request_is_attributed_to_the_service_and_model_it_was_sent_for`
+`verified-by: bravebot_agent::turn::a_request_sent_to_the_fallback_is_attributed_to_it`
+`verified-by: bravebot_agent::turn::a_request_that_needed_retries_is_one_entry`
+`verified-by: bravebot_agent::backend::the_service_an_entry_names_is_the_providers_id_or_the_closed_word`
+`verified-by: bravebot_agent::breakdown::the_requests_are_grouped_by_service_and_model_in_first_use_order`
+`verified-by: bravebot_agent::breakdown::a_row_total_saturates`
+`verified-by: bravebot_session::sessions::the_attributed_requests_are_written_with_the_save_and_a_resume_reads_them_back`
+`verified-by: bravebot_session::sessions::a_record_from_before_the_attribution_reads_as_having_none`
+`verified-by: bravebot_session::sessions::only_the_latest_attributed_requests_are_kept`
+`verified-by: bravebot_tui::state::tests::cost_lists_the_requests_by_service_and_model_beside_the_unchanged_turn_rows`
+`verified-by: bravebot_tui::state::tests::cost_with_no_attributed_requests_draws_no_request_rows`
+`verified-by: bravebot_tui::state::tests::undoing_to_a_turn_drops_the_requests_of_the_later_turns`
+`verified-by: bravebot_tui::state::tests::clearing_the_conversation_forgets_the_attributed_requests`
+`verified-by: bravebot_tui::state::tests::resuming_restores_the_attributed_requests_the_record_kept`
+`verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_lists_the_requests_by_service_and_model`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles, so ui/scripts/reports.test.mjs asserts that the cost notice lists the requests by service and model after the turn rows and draws none for an answer that has none; make check-ui runs it)`

@@ -482,6 +482,56 @@ impl Work {
     }
 }
 
+/// One completed planner request, attributed to the service and model it was sent to
+/// ([SESSION-42](../../../docs/specs/sessions.md#SESSION-42)).
+///
+/// Both names come from the configuration the backend was selected with and the model name the
+/// caller sent it, never from a reply, so the entry holds no word a service wrote. The figures are
+/// the request's own usage as the backend counted it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Served {
+    /// The turn the request belongs to, which the session sets when it takes the entry in and which
+    /// is `0` for a request made before any prompt.
+    pub turn: usize,
+    /// The id of the service that was sent the request: a `provider` block's id, or the closed
+    /// word [`BackendKind::as_str`] names for the others.
+    pub provider: String,
+    /// The model name the request was selected and sent for, as the person configured it.
+    pub model: String,
+    /// What the request cost in all, as the service counted it.
+    pub tokens: u64,
+    /// Of those, what the request sent.
+    pub input_tokens: u64,
+    /// Of those, what the model wrote.
+    pub output_tokens: u64,
+}
+
+impl Served {
+    /// The most entries a session keeps. At about a hundred bytes each, a full list is about a
+    /// hundred kilobytes in the record, and a session that makes more requests than this keeps the
+    /// latest ones (SESSION-42).
+    pub const KEPT: usize = 1000;
+
+    /// Drop the oldest entries beyond [`Served::KEPT`].
+    pub fn keep_latest(entries: &mut Vec<Self>) {
+        let over = entries.len().saturating_sub(Self::KEPT);
+        entries.drain(..over);
+    }
+
+    /// The entry for a request whose own usage was `usage`, sent to `provider` for `model`.
+    pub fn of(provider: &str, model: &str, usage: Usage) -> Self {
+        Self {
+            turn: 0,
+            provider: provider.to_string(),
+            model: model.to_string(),
+            tokens: usage.total(),
+            input_tokens: usage.prompt_tokens,
+            output_tokens: usage.completion_tokens,
+        }
+    }
+}
+
 /// Cumulative usage from completed requests, retained even if the turn later fails.
 ///
 /// Reports replace the previous total rather than adding to it. Failed requests contribute only

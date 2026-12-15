@@ -704,6 +704,23 @@ fn joined(lead: &str, note: &str) -> String {
     format!("{lead}{note}")
 }
 
+/// `text` with each control character and each character that draws as nothing written out, so a
+/// trail entry that holds it is one line. A line feed, a carriage return and U+2028 are among them.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+fn on_one_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() {
+            out.extend(c.escape_debug());
+        } else if crate::invisible::draws_as_nothing(c) {
+            out.push_str(&crate::invisible::written_out(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Whether two slot ids name the same slot.
 #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
@@ -5690,6 +5707,33 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.allow(
             "model-fallback",
             format!("round {round}: {from} failed as {category}; the turn moved to {to}"),
+        );
+    }
+
+    /// Put the service and model a completed planner request was sent to, with its own usage, in
+    /// the trail (SESSION-42).
+    ///
+    /// The provider id and the model name are configuration: the person's own `provider` block id
+    /// or a closed word, and the name the turn was sent on. The figures are counts the backend
+    /// measured. The line carries nothing a service wrote. A person can write any characters in an
+    /// id, so each control character and each character that draws as nothing is written out, as
+    /// [`crate::excerpt::around`] writes them, and the entry stays one line.
+    pub fn record_request_served(
+        &mut self,
+        round: usize,
+        provider: &str,
+        model: &str,
+        tokens: u64,
+        input_tokens: u64,
+        output_tokens: u64,
+    ) {
+        let provider = on_one_line(provider);
+        let model = on_one_line(model);
+        self.allow(
+            "request_served",
+            format!(
+                "round {round}: {provider} served {model}, {tokens} tokens ({input_tokens} sent, {output_tokens} written)"
+            ),
         );
     }
 
@@ -12623,6 +12667,60 @@ mod tests {
         let v = Labelled::new("page body".to_string(), Label::untrusted_public());
         let proof = Declassification::authorise("test");
         assert_eq!(v.declassify(&proof), "page body");
+    }
+
+    /// TRACE-13. The entry for a served request is one line whatever the provider id and the model
+    /// name hold, because the person writes the id in their configuration.
+    ///
+    /// The faults it rejects: an id or a model written into the entry as it is, so that a line feed,
+    /// a carriage return or U+2028 in it starts a second line that reads as an entry of its own, and
+    /// an escape that changes a name with no such character in it.
+    #[test]
+    fn a_served_request_stays_one_line_whatever_the_provider_id_holds() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        policy.record_request_served(
+            2,
+            "mine\nrequest_served: round 9: forged\r\u{2028}\u{1b}[2J",
+            "a-model\n",
+            10,
+            6,
+            4,
+        );
+        policy.record_request_served(3, "gateway", "claude-sonnet", 10, 6, 4);
+        drop(policy);
+
+        let details: Vec<&str> = sink
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                Event::GatePassed {
+                    gate: "request_served",
+                    detail,
+                } => Some(detail.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(details.len(), 2, "{details:?}");
+        assert!(
+            !details[0].contains(['\n', '\r', '\u{2028}', '\u{1b}']),
+            "{:?}",
+            details[0]
+        );
+        assert!(
+            details[0].starts_with("round 2: mine\\nrequest_served: round 9: forged\\r"),
+            "{:?}",
+            details[0]
+        );
+        assert!(
+            details[0].contains(" served a-model\\n, 10 tokens"),
+            "{:?}",
+            details[0]
+        );
+        assert_eq!(
+            details[1],
+            "round 3: gateway served claude-sonnet, 10 tokens (6 sent, 4 written)"
+        );
     }
 
     /// An argument is a `Labelled`, and the whole point of that type is that a driver cannot

@@ -4084,6 +4084,7 @@ fn refusal(message: &crate::remote_confirm::ToMain) -> Option<crate::remote_conf
         | ToMain::References(_)
         | ToMain::Written(_)
         | ToMain::Spent(_)
+        | ToMain::Served(_)
         | ToMain::Phase(_)
         | ToMain::Narration(_)
         | ToMain::Notice(_)

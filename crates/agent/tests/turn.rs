@@ -129044,3 +129044,189 @@ fn an_image_generate_call_in_a_turn_reaches_its_approval_only_where_an_image_mod
     assert!(asked[1].is_empty(), "a person was asked with the tool off");
     assert!(told[1].contains("no such tool"), "{}", told[1]);
 }
+
+/// SESSION-42: what a completed planner request is attributed to.
+mod request_attribution {
+    use super::*;
+    use bravebot_agent::outcome::Served as Attributed;
+
+    /// A turn on the Brave service, whose requests the stand-in answers as `script` says, with the
+    /// reporter and the trail it left.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn run_scripted(
+        script: Vec<Served>,
+        fallback: Option<&str>,
+    ) -> (bravebot_agent::report::RecordingReporter, RecordingSink) {
+        let scratch = Scratch::new("request-attribution");
+        std::fs::write(scratch.path.join("target.txt"), "body\n").expect("file");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, _received) = serve_script(script);
+        let mut config = config_for(&endpoint).with_patience(three_requests_and_no_more());
+        config.fallback_model = fallback.map(str::to_string);
+        let mut reporter = bravebot_agent::report::RecordingReporter::default();
+        let mut sink = RecordingSink::new();
+        turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("read the file").with_model(Some("primary-model".into())),
+            &mut bravebot_agent::Conversation::new(),
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut sink,
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("the turn ends");
+        (reporter, sink)
+    }
+
+    fn figures(entries: &[Attributed]) -> Vec<(String, String, u64, u64, u64)> {
+        entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.provider.clone(),
+                    entry.model.clone(),
+                    entry.tokens,
+                    entry.input_tokens,
+                    entry.output_tokens,
+                )
+            })
+            .collect()
+    }
+
+    fn trail(sink: &RecordingSink) -> Vec<String> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                Event::GatePassed { gate, detail } if *gate == "request_served" => {
+                    Some(detail.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// SESSION-42, TRACE-13: each completed request is attributed to the service and the model it
+    /// was sent for, with its own usage, and the entries add up to the turn's total.
+    ///
+    /// The regression it rejects: attributing a request to the model the server reported
+    /// (`test-model` in the reply) in place of the one it was sent for, or to one entry for the
+    /// turn rather than one per request.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn each_request_is_attributed_to_the_service_and_model_it_was_sent_for() {
+        let (reporter, sink) = run_scripted(
+            vec![
+                Served::Reply(tool_request_with_usage(
+                    "read_file",
+                    r#"{"path":"target.txt"}"#,
+                    100,
+                    10,
+                )),
+                Served::Reply(reply_with_usage("done", 200, 20)),
+            ],
+            None,
+        );
+        assert_eq!(
+            figures(&reporter.requests_served),
+            vec![
+                ("aichat".into(), "primary-model".into(), 110, 100, 10),
+                ("aichat".into(), "primary-model".into(), 220, 200, 20),
+            ]
+        );
+        let total = reporter.spent.last().expect("a total").tokens;
+        let attributed: u64 = reporter.requests_served.iter().map(|e| e.tokens).sum();
+        assert_eq!(
+            attributed, total,
+            "the entries are not what the total holds"
+        );
+        assert_eq!(
+            trail(&sink),
+            vec![
+                "round 0: aichat served primary-model, 110 tokens (100 sent, 10 written)",
+                "round 1: aichat served primary-model, 220 tokens (200 sent, 20 written)",
+            ]
+        );
+    }
+
+    /// SESSION-42, BACKEND-53: the request that moved to the fallback model is attributed to the
+    /// fallback, and the round before it stays attributed to the first model.
+    ///
+    /// The regression it rejects: naming every request of the turn for the model the turn started
+    /// on, or for the model it ended on.
+    #[test]
+    fn a_request_sent_to_the_fallback_is_attributed_to_it() {
+        let (reporter, sink) = run_scripted(
+            vec![
+                Served::Reply(tool_request_with_usage(
+                    "read_file",
+                    r#"{"path":"target.txt"}"#,
+                    100,
+                    10,
+                )),
+                Served::Status(503),
+                Served::Status(503),
+                Served::Status(503),
+                Served::Reply(reply_with_usage("done", 200, 20)),
+            ],
+            Some("fallback-model"),
+        );
+        assert_eq!(
+            figures(&reporter.requests_served),
+            vec![
+                ("aichat".into(), "primary-model".into(), 110, 100, 10),
+                ("aichat".into(), "fallback-model".into(), 220, 200, 20),
+            ]
+        );
+        assert_eq!(
+            trail(&sink),
+            vec![
+                "round 0: aichat served primary-model, 110 tokens (100 sent, 10 written)",
+                "round 1: aichat served fallback-model, 220 tokens (200 sent, 20 written)",
+            ]
+        );
+        assert!(
+            sink.events().iter().any(|event| matches!(
+                event,
+                Event::GatePassed { gate, .. } if *gate == "model-fallback"
+            )),
+            "the existing fallback entry is gone"
+        );
+    }
+
+    /// SESSION-42: attempts that failed before one answered measured nothing, so the request that
+    /// answered is one entry with its own usage.
+    ///
+    /// The regression it rejects: one entry for each attempt sent, which would count the same
+    /// request three times and put tokens in entries that were never measured.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_request_that_needed_retries_is_one_entry() {
+        let (reporter, sink) = run_scripted(
+            vec![
+                Served::Status(503),
+                Served::Status(503),
+                Served::Reply(reply_with_usage("done", 300, 30)),
+            ],
+            None,
+        );
+        assert_eq!(
+            figures(&reporter.requests_served),
+            vec![("aichat".into(), "primary-model".into(), 330, 300, 30)]
+        );
+        assert_eq!(
+            trail(&sink),
+            vec!["round 0: aichat served primary-model, 330 tokens (300 sent, 30 written)"]
+        );
+        assert_eq!(
+            reporter.spent.last().expect("a total").tokens,
+            330,
+            "the total changed"
+        );
+    }
+}

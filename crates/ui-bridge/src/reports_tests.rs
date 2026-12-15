@@ -426,6 +426,7 @@ fn the_cost_report_counts_the_running_turn_and_what_no_turn_accounts_for() {
             ],
             "unattributed": 50,
             "running": 100,
+            "requests": [],
             "cacheMisses": null,
         })
     );
@@ -480,8 +481,48 @@ fn the_cost_report_of_a_new_session_is_empty() {
     let answer = ask(&mut bridge, "session.report.cost", &handle);
     assert_eq!(
         answer,
-        json!({ "total": 0, "turns": 0, "rows": [], "unattributed": 0, "running": 0, "cacheMisses": null })
+        json!({ "total": 0, "turns": 0, "rows": [], "unattributed": 0, "running": 0, "requests": [], "cacheMisses": null })
     );
+}
+
+/// SESSION-42: the cost answer lists the requests grouped by the service and model they were sent
+/// to, in the order each pair was first used, with the configured names, and the total and the turn
+/// rows are not taken from them.
+///
+/// The faults it rejects: rows grouped by model alone, a missing `requests` array, and a total or
+/// turn row built from the entries.
+#[test]
+fn the_cost_answer_lists_the_requests_by_service_and_model() {
+    use bravebot_agent::outcome::Served;
+    let entry = |turn, model: &str, tokens| Served {
+        turn,
+        provider: "gateway".to_string(),
+        model: model.to_string(),
+        tokens,
+        input_tokens: tokens - 1,
+        output_tokens: 1,
+    };
+    let (mut bridge, handle) = a_session(|held| {
+        held.turns = 2;
+        held.total = 700;
+        held.spend = BTreeMap::from([(1, 300), (2, 400)]);
+        held.served = vec![
+            entry(1, "m1", 100),
+            entry(1, "m1", 200),
+            entry(2, "m2", 400),
+        ];
+    });
+    let answer = ask(&mut bridge, "session.report.cost", &handle);
+    assert_eq!(
+        answer["requests"],
+        json!([
+            { "provider": "gateway", "model": "m1", "requests": 2, "tokens": 300, "inputTokens": 298, "outputTokens": 2 },
+            { "provider": "gateway", "model": "m2", "requests": 1, "tokens": 400, "inputTokens": 399, "outputTokens": 1 },
+        ]),
+        "{answer}"
+    );
+    assert_eq!(answer["total"], 700);
+    assert_eq!(answer["rows"].as_array().map(Vec::len), Some(2));
 }
 
 /// CMD-8: the cost, context and request reports are answered while a scripted turn holds the

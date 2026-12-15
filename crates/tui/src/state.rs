@@ -771,6 +771,9 @@ pub struct Session {
     /// separable from the one they cannot: what was spent waiting on them, and what was spent
     /// waiting on the model.
     timing: std::collections::BTreeMap<usize, bravebot_agent::timing::Timing>,
+    /// Each completed planner request attributed to the service and model it was sent to
+    /// (SESSION-42), oldest first.
+    attributed: Vec<bravebot_agent::outcome::Served>,
     /// How large the last request was, and the budget it is compacted at.
     ///
     /// Not the same figure as [`Session::tokens`], which adds every round of every turn together
@@ -1557,6 +1560,7 @@ impl Session {
             split: Default::default(),
             spend: std::collections::BTreeMap::new(),
             timing: std::collections::BTreeMap::new(),
+            attributed: Vec::new(),
             occupancy: Occupancy::Unmeasured,
             served: None,
             recorded_model: None,
@@ -2019,6 +2023,7 @@ impl Session {
         self.spend_limit.forget_the_question_ahead();
         self.spend.clear();
         self.timing.clear();
+        self.attributed.clear();
         // Goes with the spend rather than staying like the chosen model: it describes the prompt the
         // cleared conversation sent, and the panel prints it beside a cost that is now zero.
         self.cached = None;

@@ -729,6 +729,16 @@ pub struct Record {
     /// this was kept, and for a session that met nothing.
     #[serde(default, deserialize_with = "read_stored_references")]
     pub references: Vec<StoredReference>,
+    /// Each completed planner request, attributed to the service and model it was sent to and the
+    /// usage it measured, oldest first ([SESSION-42](sessions.md#SESSION-42)).
+    ///
+    /// Both names are the configuration the request was selected with, never a word a service
+    /// wrote, so this is not [`Record::model`], which is what the server reported. Bounded by
+    /// [`bravebot_agent::outcome::Served::KEPT`].
+    ///
+    /// Empty for a record written before this was kept, which `/cost` then reports as it did.
+    #[serde(default)]
+    pub served: Vec<bravebot_agent::outcome::Served>,
 }
 
 /// The entries of the list that read as a [`StoredReference`], in the order written.
@@ -2705,6 +2715,8 @@ pub struct Handle {
     touched: bravebot_agent::workspace::TouchedRecord,
     /// The issues and pull requests the session met, as of the last turn's save (PANEL-16).
     references: Vec<Reference>,
+    /// The requests attributed to a service and model, as of the last turn's save (SESSION-42).
+    served: Vec<bravebot_agent::outcome::Served>,
     /// Whether a record for this id is on disk yet.
     ///
     /// An id exists from the first moment, but a session that was opened and abandoned leaves
@@ -2888,6 +2900,7 @@ impl Handle {
             service: None,
             touched: bravebot_agent::workspace::TouchedRecord::default(),
             references: Vec::new(),
+            served: Vec::new(),
             wrote: false,
             server_children_may_run: false,
             build: build.to_string(),
@@ -2969,6 +2982,7 @@ impl Handle {
                 .and_then(bravebot_agent::BackendKind::named),
             touched: record.touched.clone(),
             references: read_references(&record.references),
+            served: record.served.clone(),
             // The record it came from is the one being written back to.
             wrote: true,
             server_children_may_run: record.server_children_may_run(),
@@ -3264,6 +3278,19 @@ impl Handle {
         &self.references
     }
 
+    /// Take the requests the session attributed to a service and model, written with the record at
+    /// the turn's save (SESSION-42). Replaces the list whole, keeping the latest
+    /// [`bravebot_agent::outcome::Served::KEPT`].
+    pub fn set_served(&mut self, mut served: Vec<bravebot_agent::outcome::Served>) {
+        bravebot_agent::outcome::Served::keep_latest(&mut served);
+        self.served = served;
+    }
+
+    /// The requests the session attributed to a service and model, oldest first (SESSION-42).
+    pub fn served(&self) -> &[bravebot_agent::outcome::Served] {
+        &self.served
+    }
+
     /// Add a note a person typed, belonging to `turn`, and write it to the record at once.
     ///
     /// Written at once because a note is typed while a turn runs, and the record is otherwise
@@ -3376,6 +3403,7 @@ impl Handle {
             work: self.work,
             written: self.written.clone(),
             references: self.references.iter().map(StoredReference::of).collect(),
+            served: self.served.clone(),
             title,
             started: self.started,
             updated: now(),
@@ -3545,6 +3573,7 @@ impl Handle {
         record.work = self.work;
         record.written = self.written.clone();
         record.references = self.references.iter().map(StoredReference::of).collect();
+        record.served = self.served.clone();
         self.write(&directory, &mut record)
     }
 
@@ -8544,6 +8573,89 @@ mod tests {
         assert_eq!(read_references(&forked.references), met);
     }
 
+    /// The attributed requests are written with the turn's save and a resume reads them back in
+    /// order, with the turn each belongs to (SESSION-42).
+    ///
+    /// The faults it rejects: a save that leaves the list out of the record, and a resume that
+    /// starts from an empty list or reorders it.
+    #[test]
+    fn the_attributed_requests_are_written_with_the_save_and_a_resume_reads_them_back() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-served");
+        let served = vec![
+            a_served(1, "aichat", "first", 110),
+            a_served(1, "aichat", "second", 220),
+            a_served(2, "gateway", "first", 330),
+        ];
+
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.set_served(served.clone());
+        save_a_turn_session(&mut handle);
+
+        let record = load(&root, handle.id()).unwrap();
+        assert_eq!(record.served, served, "the record does not hold the list");
+        drop(handle);
+        let resumed = Handle::resuming(&root, &record, Front::Terminal, A_BUILD).unwrap();
+        assert_eq!(resumed.served(), served, "the resume changed the list");
+    }
+
+    /// A record written before the list was kept reads as having none, so the session it
+    /// describes opens and `/cost` reports it as it did (SESSION-42).
+    ///
+    /// The fault it rejects: a required field, which makes every older record unreadable.
+    #[test]
+    fn a_record_from_before_the_attribution_reads_as_having_none() {
+        let mut written = serde_json::to_value(a_record()).unwrap();
+        written.as_object_mut().unwrap().remove("served").unwrap();
+
+        let record: Record = serde_json::from_value(written).unwrap();
+        assert!(record.served.is_empty());
+    }
+
+    /// A session keeps the latest [`bravebot_agent::outcome::Served::KEPT`] entries and drops the
+    /// oldest, so a long session does not grow its record without bound (SESSION-42).
+    ///
+    /// The fault it rejects: a list with no bound, or one that drops the latest entries.
+    #[test]
+    fn only_the_latest_attributed_requests_are_kept() {
+        let kept = bravebot_agent::outcome::Served::KEPT;
+        let mut handle = Handle::begin(
+            &std::env::temp_dir().join("bravebot-session-served-cap"),
+            Front::Terminal,
+            A_BUILD,
+        );
+        handle.set_served(
+            (0..kept as u64 + 5)
+                .map(|n| a_served(1, "aichat", "m", n))
+                .collect(),
+        );
+        assert_eq!(handle.served().len(), kept);
+        assert_eq!(
+            handle.served()[0].tokens,
+            5,
+            "the oldest were not the ones dropped"
+        );
+        assert_eq!(handle.served()[kept - 1].tokens, kept as u64 + 4);
+    }
+
+    fn a_served(
+        turn: usize,
+        provider: &str,
+        model: &str,
+        tokens: u64,
+    ) -> bravebot_agent::outcome::Served {
+        bravebot_agent::outcome::Served {
+            turn,
+            provider: provider.to_string(),
+            model: model.to_string(),
+            tokens,
+            input_tokens: tokens / 2,
+            output_tokens: tokens / 2,
+        }
+    }
+
     /// An entry whose fields do not read as a reference, such as `"number": -1`, a number that is a
     /// string or a missing owner, is dropped with the entries after it kept, and the record is still
     /// read (SESSION-3).
@@ -9375,6 +9487,7 @@ mod tests {
             asides: Vec::new(),
             notes: Vec::new(),
             injected_facts: Default::default(),
+            served: Vec::new(),
             work: Default::default(),
             written: Vec::new(),
             conversation: Snapshot {
