@@ -44,6 +44,13 @@ aes = "0.8"
 base64 = "0.22"
 cbc = "0.1"
 hmac = "0.12"
+# Calendar periods in a person's named time zone for a scheduled entry's spend cap (SCHEDULE-13):
+# the civil date a period begins on, daylight saving time and leap days included. `std` and the
+# bundled zone database only, so a zone name reads the same on a machine with no zoneinfo files.
+# Already in Cargo.lock at this version (gix-date asks for it), and `jiff-tzdb` with it, so the lock
+# gains the one line saying bravebot-schedule uses it. The alternatives are a fixed offset, which
+# is wrong for half the year in a zone with daylight saving time, and a hand-written rule table.
+jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 # Secret storage for the imported subscription credentials. Default features only:
 # the sync-secret-service backend would pull in C libdbus and break the cross-builds,
 # whereas the default zbus backend is pure Rust on every target here.
