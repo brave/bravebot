@@ -249,7 +249,10 @@ git commit -m "Record <n> peer-feature reviews against <commit>"
 Then push the branch and open the pull request. A run that stops at the local commit leaves the
 ledger on one machine, and the next run on another machine reviews the same units again. Use the
 identity and the remote that the project's instructions name for pushes and pull requests. Name the
-issues the run filed in the description. Do not stop after the commit to ask whether to open it.
+issues the run filed in the description. Then run `gh pr view <number> --repo brave/bravebot` with the
+number `gh` printed, so the session takes the pull request as its link
+([commits.md](../../../docs/development/commits.md#opening-the-pull-request)). Do not stop after the
+commit to ask whether to open it.
 
 ### Step 11: say what happened
 
