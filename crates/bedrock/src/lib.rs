@@ -1227,6 +1227,14 @@ impl<'a> BedrockClient<'a> {
         credentials: Option<&credentials::Credentials>,
     ) -> Request {
         if let Some(token) = self.config.bearer_token() {
+            #[cfg(test)]
+            if let Some(http) = &self.test_request {
+                let mut http = http
+                    .clone()
+                    .header("authorization", format!("Bearer {}", token.expose()));
+                http.body = Some(body);
+                return http;
+            }
             return bearer_request(
                 self.config.converse_url(model, streaming),
                 self.config.host(),
