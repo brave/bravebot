@@ -8159,9 +8159,6 @@ fn the_key_list_names_the_mouse_only_where_it_is_reported() {
 
     let on_the_screen = |mouse: Option<bool>, menu: Option<bool>| {
         let mut session = Session::new("none");
-        // The tip for the UTC day shares this screen, and a tip can say "drag". The list is what
-        // these assertions read.
-        session.set_tip_of_the_day(false);
         session.adopt_mouse(mouse);
         session.adopt_context_menu(menu);
         // The tip of the day is chosen by date and can mention dragging.
@@ -10717,9 +10714,7 @@ fn the_caret_past_the_end_of_the_line_is_a_block() {
 #[test]
 fn a_full_row_is_not_clipped() {
     let width = 24u16;
-    let mut session = typed(&"x".repeat(input_text_width(width)));
-    // The tip of the day is chosen by date and can contain an "x".
-    session.set_tip_of_the_day(false);
+    let session = typed(&"x".repeat(input_text_width(width)));
     let output = rendered_at(&session, width, 12);
 
     assert_eq!(

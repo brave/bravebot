@@ -3312,6 +3312,27 @@ impl Settings {
         &self.providers_refused
     }
 
+    /// Provider fields of blocks that did not load. A block that loaded names its own fault
+    /// beside the gateway, so the settings report is this list.
+    pub fn unloaded_value_faults(
+        &self,
+    ) -> Vec<(
+        &str,
+        crate::provider::ValueField,
+        crate::provider::ValueFault,
+    )> {
+        let loaded: Vec<&str> = self
+            .providers
+            .iter()
+            .map(|provider| provider.id.as_str())
+            .collect();
+        self.provider_value_faults
+            .iter()
+            .filter(|(id, _, _)| !loaded.contains(&id.as_str()))
+            .map(|(id, field, fault)| (id.as_str(), *field, *fault))
+            .collect()
+    }
+
     /// Provider fields refused because the value held a substitution inside a longer string, by
     /// the block's id. A refused `baseURL` drops the block, so this is the report of it.
     pub fn provider_value_faults(

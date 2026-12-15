@@ -836,9 +836,10 @@ impl Managed {
 /// host a token goes to, so a file it named would let it choose which file's content is sent there.
 /// Naming a variable for the credential still works and is the form the gateway block recommends.
 ///
-/// A whole-value `{env:NAME}` in the host or in a model id is dropped with those credentials. The
-/// pin is resolved from this file alone, and a variable the person exports would name the host
-/// their stored key is sent to. A host or a model written as a literal stays.
+/// A whole-value `{env:NAME}` host is dropped with those credentials. The pin is resolved from
+/// this file alone, and a variable the person exports would name the host their stored key is sent
+/// to. A host written as a literal stays. A model id of that form never reaches here: the provider
+/// block drops it when the block is read.
 ///
 /// Dropped rather than refused, because an entry that names a host is worth honouring: what a
 /// stripped token costs is a gateway that has to be given its credential another way, and the
@@ -853,9 +854,6 @@ fn approved(gateways: &[Provider]) -> Vec<Provider> {
             let mut gateway = gateway.clone();
             gateway.api_key = None;
             gateway.key_file = None;
-            gateway
-                .models
-                .retain(|model| crate::provider::env_reference(&model.id).is_none());
             Some(gateway)
         })
         .collect()
@@ -1550,8 +1548,8 @@ mod tests {
 
     /// BACKEND-16, BACKEND-38: a `{file:path}` in `apiKey` is a key file, so this layer drops it
     /// with `options.keyFile`. A `{env:NAME}` host is a variable the person exports, so the pin
-    /// would name nothing: the entry is dropped, and a literal host beside a variable model keeps
-    /// the host and drops the model.
+    /// would name nothing: the entry is dropped. A model id of `{env:NAME}` is dropped when the
+    /// provider block is read, so a literal host keeps the models that were written as literals.
     #[test]
     fn a_file_reference_in_api_key_is_dropped_and_an_env_host_is_not_pinned() {
         let managed = scratch(
