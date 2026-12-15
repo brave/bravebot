@@ -6,8 +6,8 @@
   You can obtain one at https://mozilla.org/MPL/2.0/.
 -->
 <lint>
-    <!-- The compile and target SDK are pinned to 35 on purpose, and moving them is a change that is
-         tested on a device, not one lint asks for. -->
+    <!-- The target SDK is pinned to 35 on purpose, and moving it is a change that is tested on a
+         device, not one lint asks for. -->
     <issue id="OldTargetApi" severity="ignore" />
     <issue id="GradleDependency" severity="ignore" />
 </lint>
