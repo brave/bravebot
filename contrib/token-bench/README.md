@@ -491,8 +491,10 @@ that the benchmark records.
 
 The benchmark controls these, and each can change a result:
 
-- **Working directory.** The same path is used on every run. Tools put the path in the system
-  prompt, and a path that changed would change the cached prefix.
+- **Working directory.** Each `bench.py run` creates a private temporary directory so overlapping
+  invocations cannot delete each other's fixtures. Within one invocation, each scenario uses the
+  same workspace and fixture home paths across warm-up, contestants and repeats. Tools include
+  paths in the system prompt, so separate invocations can have different cached prefixes.
 - **Configuration loaded.** `--safe` (bravebot) and `--bare` (Claude Code) skip user instructions,
   skills, hooks and MCP servers, so a result reflects the tool and not one machine's setup. The
   scenarios in [Configuration, MCP tools and skills](#configuration-mcp-tools-and-skills) run
