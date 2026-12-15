@@ -1352,7 +1352,11 @@ impl Provider {
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
             };
-            if written("apiKey").is_some_and(embedded_substitution) {
+            // A whole-value `{file:path}` is the key file, which `one` accepts. The same form in a
+            // host or a model is a refusal, so this is the one field that keeps it.
+            if written("apiKey").is_some_and(|value| {
+                embedded_substitution(value) && file_reference(value).is_none()
+            }) {
                 faults.push((id.clone(), ValueField::ApiKey, ValueFault::Substitution));
             }
             if written("baseURL").is_some_and(embedded_substitution) {
@@ -7369,6 +7373,22 @@ mod tests {
         assert!(as_key.key_file.is_some());
         assert!(as_key.api_key.is_none());
         assert!(!as_key.value_faults.contains(&ValueField::ApiKey));
+        let as_key_text = format!(
+            r#"{{"provider": {{"gone": {{"options": {{"baseURL": "https://{{env:H}}/v1", "apiKey": {file:?}}}}}}}}}"#
+        );
+        let faults = Provider::value_faults(&serde_json::from_str(&as_key_text).expect("json"));
+        assert!(
+            faults
+                .iter()
+                .all(|(_, field, _)| *field != ValueField::ApiKey),
+            "a key file was reported as a refused key: {faults:?}"
+        );
+        assert!(
+            faults
+                .iter()
+                .any(|(_, field, _)| *field == ValueField::BaseUrl),
+            "{faults:?}"
+        );
         let as_host =
             format!(r#"{{"provider": {{"gone": {{"options": {{"baseURL": {file:?}}}}}}}}}"#);
         assert!(Provider::all(&serde_json::from_str(&as_host).expect("json")).is_empty());
