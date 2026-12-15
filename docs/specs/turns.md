@@ -278,7 +278,11 @@ The turn's totals of tokens, budgeted tokens, output tokens and requests, and a 
 added to them, stop at the largest number a count holds, since a gateway states the counts and a
 delegate's figures come from one. The output figure reported while a reply arrives stops there
 too. A sum that passes it neither wraps nor stops the program.
-Unknown usage adds nothing; no estimate is made for a failed or unfinished request. A later call
+Unknown usage adds nothing, and that covers a reply's stated cost ([SESSION-43](sessions.md#SESSION-43)):
+a cost is added only with the usage it was stated beside, so a failed or unfinished request adds no
+cost and a retried request's cost is added once. No estimate is made for a failed or unfinished
+request. A stated cost is display only: no total above, no limit and no stop reads it
+([TURN-8](turns.md#TURN-8)). A later call
 cannot inherit a previous call's retained usage. These totals use the existing session storage
 and resume path.
 
@@ -300,6 +304,9 @@ Raw backend errors remain outside planner context and user-facing history.
 `verified-by: bravebot_agent::shared::every_running_delegates_spend_is_in_the_total`
 `verified-by: bravebot_agent::shared::a_collected_delegates_spend_is_in_the_total_once`
 `verified-by: bravebot_agent::shared::a_delegates_context_reading_is_not_the_turns`
+`verified-by: bravebot_agent::outcome::a_stated_cost_is_summed_with_the_usage_and_through_a_delegate`
+`verified-by: bravebot_agent::outcome::a_stated_cost_moves_no_figure_a_limit_or_budget_reads`
+`verified-by: bravebot_aichat::protocol::adding_usage_adds_the_costs`
 `verified-by: bravebot_agent::shared::a_nested_delegates_spend_reaches_the_turns_total`
 `verified-by: bravebot_agent::turn::the_token_total_moves_while_a_delegate_works_and_counts_it_once`
 `verified-by: bravebot_agent::turn::a_report_the_policy_refuses_ends_its_delegate_and_leaves_its_spend_in_the_total_once`

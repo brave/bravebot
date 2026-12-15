@@ -395,6 +395,10 @@ pub struct Outcome {
     pub cached: Cached,
     /// Cache-miss categories already counted for the requests in this turn.
     pub cache_misses: CacheMissCounts,
+    /// Of [`Outcome::tokens`], what each purpose charged (SESSION-43).
+    pub purposes: crate::outcome::Purposes,
+    /// What the services said this turn's requests cost, where they said. Display only (SESSION-43).
+    pub cost: bravebot_aichat::protocol::Costs,
     /// Whether this turn's requests went out on the premium tier.
     ///
     /// A fact about what happened rather than about the configuration. Every build that knows a

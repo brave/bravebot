@@ -7,7 +7,7 @@
 //! when a turn ends and whenever the state is replaced.
 
 use crate::running::State;
-use bravebot_agent::breakdown::{ContextReading, Spend, served_rows, share};
+use bravebot_agent::breakdown::{ContextReading, PurposeRows, Spend, served_rows, share};
 use bravebot_agent::confirm::printable_spelled;
 use bravebot_agent::request_view::{RequestView, Section};
 use serde_json::{Value, json};
@@ -62,6 +62,11 @@ pub struct Held {
     pub running: u64,
     /// The cache-miss counts of the turns that have ended, from the session's split (SESSION-41).
     pub cache_misses: bravebot_aichat::protocol::CacheMissCounts,
+    /// What the tokens of the turns that have ended were spent on, from the session's split
+    /// (SESSION-43).
+    pub purposes: bravebot_agent::outcome::Purposes,
+    /// What the services said the requests of the turns that have ended cost (SESSION-43).
+    pub cost: bravebot_aichat::protocol::Costs,
     /// Each completed planner request attributed to the service and model it was sent to, the
     /// running turn's included (SESSION-42).
     pub served: Vec<bravebot_agent::outcome::Served>,
@@ -101,6 +106,8 @@ impl Held {
             spend: state.spend.clone(),
             running: 0,
             cache_misses: state.split.cache_misses,
+            purposes: state.split.purposes,
+            cost: state.split.cost,
             served: state.served.clone(),
             budget,
             id: state
@@ -161,6 +168,8 @@ impl Held {
         self.total = state.tokens;
         self.spend = state.spend.clone();
         self.cache_misses = state.split.cache_misses;
+        self.purposes = state.split.purposes;
+        self.cost = state.split.cost;
         self.served = state.served.clone();
         self.running = 0;
         self.occupancy = Occupancy::of(
@@ -195,6 +204,7 @@ impl Held {
             rows,
             unattributed,
         } = Spend::of(self.total, &self.spend, self.turns, self.running);
+        let purposes = PurposeRows::of(self.total, &self.purposes);
         let rows: Vec<Value> = rows
             .iter()
             .map(|(turn, tokens)| {
@@ -228,6 +238,18 @@ impl Held {
             // The sentence `/cost` adds when the session has cache misses, null when it has none
             // (SESSION-41). Words from the terminal's catalog, so both clients say the same.
             "cacheMisses": bravebot_session::stats::unexplained_sentence(self.cache_misses),
+            // What the tokens of the turns that have ended were spent on, worded as the terminal
+            // words it (SESSION-43), and what the services said the requests cost, null where no
+            // reply stated one. Display only: nothing here is a limit or an input to a total.
+            "purposes": purposes.rows
+                .iter()
+                .map(|(purpose, tokens)| json!({
+                    "purpose": bravebot_session::stats::purpose_word(*purpose),
+                    "tokens": tokens,
+                }))
+                .collect::<Vec<Value>>(),
+            "unsplit": purposes.unsplit,
+            "reportedCost": bravebot_session::stats::reported_cost_sentence(self.cost),
         })
     }
 

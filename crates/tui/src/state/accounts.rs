@@ -524,6 +524,31 @@ impl Session {
             );
         }
 
+        // What the tokens of the turns that have ended were spent on, after the turn rows and apart
+        // from them (SESSION-43). A session with no purpose recorded draws none of these rows, and
+        // the tokens a record does not split are one row that says so.
+        let purposes =
+            bravebot_agent::breakdown::PurposeRows::of(self.tokens, &self.split.purposes);
+        if !purposes.is_empty() {
+            for (purpose, tokens) in &purposes.rows {
+                lines.push(crate::status::Line::new(
+                    &bravebot_session::stats::purpose_word(*purpose),
+                    crate::status::tokens(*tokens),
+                ));
+            }
+            if purposes.unsplit > 0 {
+                lines.push(
+                    crate::status::Line::new("", crate::status::tokens(purposes.unsplit))
+                        .with_note(t!(cost_purpose_unsplit)),
+                );
+            }
+        }
+
+        // What the services said the requests cost, where they said (SESSION-43). Display only.
+        if let Some(sentence) = bravebot_session::stats::reported_cost_sentence(self.split.cost) {
+            lines.push(crate::status::Line::new(t!(cost_reported), sentence));
+        }
+
         // The cache misses whose cause no driver-owned fact explains, when the session has any
         // misses (SESSION-41). Counted per request, so a running turn's requests join it once the
         // turn is charged, like the rows above.

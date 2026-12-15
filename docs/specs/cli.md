@@ -2845,7 +2845,9 @@ such an entry. A third says how many sessions carry no cache figures and are lef
 rate, when any do, how many of those name a service, which states no cache figure, and how many
 name no service: such a record may have been written before the cache figures were kept. When the
 total has misses, stderr also carries the unexplained-share sentence
-([SESSION-41](sessions.md#SESSION-41)). Stdout stays the table. The columns do not change.
+([SESSION-41](sessions.md#SESSION-41)). Where replies stated what they cost, stderr also carries the sentence of
+[SESSION-43](sessions.md#SESSION-43) that gives the stated cost for each currency and says it covers
+only the replies that stated one, and nothing where none did. Stdout stays the table. The columns do not change.
 
 It writes nothing and runs under `--incognito`, which only stops a session adding records. A file is
 a record when `sessions list` would list it as one, and is read for its directory, when it was last
@@ -2883,8 +2885,9 @@ that is not one is refused with `not_a_directory`, and a count of zero, a negati
 figures. The answer gives the count of entries that could not be read as `unreadable`, and the
 counts the command's third note gives, and the dialog says how many entries could not be read when
 there were any, says the third note when any session carries no cache figures, and always says that
-an incognito session is not counted. The method writes nothing, needs no open session, and answers
-the same under incognito. The dialog shows tokens and no money, for the reason under Known costs.
+an incognito session is not counted. The answer also carries that sentence as `reportedCost`, `null` where
+no reply stated a cost, and the dialog draws it as sent. The method writes nothing, needs no open session, and answers
+the same under incognito. The dialog shows tokens and no price, for the reason under Known costs.
 The window may ask about a directory only when the app offered it, as for `session.purge`
 ([TRUST-20](trust-map.md#TRUST-20)), so a project never opened in the desktop app is counted there
 only in the total for every project.
@@ -2896,7 +2899,9 @@ reading the answer, so none of it goes to a planner.
 
 **Known costs.**
 
-- Nothing is printed in money. [sessions.md](sessions.md) gives the reason a price is not composed:
+- No price is composed or estimated. The only figure in money is what the replies themselves stated
+  they cost ([SESSION-43](sessions.md#SESSION-43)), which covers only the replies that stated one and
+  is never added across currencies. [sessions.md](sessions.md) gives the reason a price is not composed:
   no model listing carries one, and the record keeps the cache figures as session totals and not
   per turn.
 - Read is the tokens the model was sent, which is the total less what it wrote, so a prompt the
@@ -2971,6 +2976,8 @@ reading the answer, so none of it goes to a planner.
 `verified-by: bravebot_session::stats::a_session_that_went_on_after_an_unsplit_record_is_split_for_the_later_turns_only`
 `verified-by: bravebot_session::stats::a_split_past_the_total_is_cut_to_it`
 `verified-by: bravebot_session::stats::a_cache_read_past_the_read_is_cut_to_it_in_its_own_row`
+`verified-by: bravebot_session::stats::the_stats_total_adds_the_stated_costs_per_currency_and_is_silent_without_one`
+`verified-by: bravebot_ui_bridge::stats::session_stats_carries_the_stated_cost_or_null`
 `verified-by: bravebot_cli::stats::the_split_is_drawn_under_its_own_headings_beside_the_total`
 `verified-by: bravebot_cli::running::stats_adds_up_every_projects_sessions_and_the_day_and_project_narrow_the_total`
 `verified-by: bravebot_cli::running::stats_by_model_has_a_row_for_each_model_and_one_for_a_record_that_names_none`

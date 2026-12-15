@@ -554,6 +554,11 @@ the total, and clearing the conversation resets it. A record written before the 
 neither figure, and a session continued from one holds the split of its later turns only, so the two
 can total less than the tokens. `bravebot stats` reports the difference ([CLI-37](cli.md#CLI-37)).
 
+The split also holds what each purpose spent and what the replies stated they cost, under
+`purposes` and `cost` ([SESSION-43](sessions.md#SESSION-43)). Each charge adds to them with the rest
+of its split, and undoing, clearing, restoring and a resume carry them with it. A record written
+before they were kept has neither, and reads as having no purpose split.
+
 The split also holds, under `cache`, how many of the tokens read the service answered out of its own
 cache (`read_tokens`) and how many it wrote into the cache (`written_tokens`). They are two more
 running totals that each charge adds to with the rest of its split, and they are undone, cleared,
@@ -1577,12 +1582,18 @@ unexplained-share sentence of [SESSION-41](sessions.md#SESSION-41), and a sessio
 has no such line, whatever the session's total is: a request that completed with no tokens still
 counted its miss. The counts are of the turns that have ended, as the rows' totals are. After the
 turn rows, one row for each service and model the planner's requests were sent to follows
-([SESSION-42](sessions.md#SESSION-42)), and it changes no figure above it.
+([SESSION-42](sessions.md#SESSION-42)), and it changes no figure above it. One row for each purpose
+that holds tokens follows ([SESSION-43](sessions.md#SESSION-43)), and the rows of the purposes and
+the row for the tokens no purpose accounts for add up to the session's total. A record written
+before purposes were kept has no such rows and says nothing about them.
 
-The figures are tokens. Nothing here states a price: no model listing carries one, and a prompt a
-service answered out of its own cache is billed at a fraction of a fresh one while the breakdown
-keeps no cache split per turn, so a figure in money would be composed here rather than measured.
-That the figures are not a bill is under Known costs.
+The figures are tokens. The one figure in money is what a reply itself stated it cost, which
+[SESSION-43](sessions.md#SESSION-43) keeps beside the tokens and states in a sentence that says it
+covers only the replies that stated one. No price is composed here: no model listing carries one,
+and a prompt a service answered out of its own cache is billed at a fraction of a fresh one while
+the breakdown keeps no cache split per turn, so a figure worked out from tokens would be composed
+rather than measured. The stated cost is not a limit and no limit reads it
+([TURN-8](turns.md#TURN-8)). That the figures are not a bill is under Known costs.
 
 **Why.** The breakdown exists to answer "where did it go", and a figure only a file on disk holds
 answers nobody. A total cannot tell twenty even turns from one that ran away, and the share is
@@ -2552,3 +2563,35 @@ be checked against the totals without changing them.
 `verified-by: bravebot_tui::state::tests::resuming_restores_the_attributed_requests_the_record_kept`
 `verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_lists_the_requests_by_service_and_model`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles, so ui/scripts/reports.test.mjs asserts that the cost notice lists the requests by service and model after the turn rows and draws none for an answer that has none; make check-ui runs it)`
+
+<a id="SESSION-43"></a>
+### SESSION-43: the record says what each purpose spent, and what the services said it cost
+
+Each request is charged to one purpose: planner, compaction, processor, check, server tool check, delegate, advisor, image, manifest run, goal check or side request. A delegate's whole total is charged to the delegate whatever its own requests were for. The split holds the tokens of each purpose that holds any, under `purposes`, and a record written before purposes were kept reads as none. `/cost` and the desktop cost report list the purposes after the turn rows, in the fixed order of the purposes, with the tokens no purpose accounts for as one row that says so.
+
+Where a reply states what it cost, the figure is read from its usage object as a non-negative number no larger than 1000000000, kept in millionths of the currency, in credits or US dollars (`usd`), with the count of replies that stated one, under `cost` in the split. A figure that is not a usable number or names another unit is dropped and does not fail the reply. Costs of different currencies are never added. `/cost`, the desktop cost report, `bravebot stats` and `session.stats` state the figure in a sentence that says it covers only the replies that stated one, and say nothing where none did. The cost is display only: no limit, budget, total or stop reads it ([TURN-8](turns.md#TURN-8)), and it is not an input to the tokens above. The figure is read in the same read of the transport envelope as the token counts, and the only decision made from its value is to drop it where it is not a usable number or names another unit. The sentence that states it tests only whether a figure was stated.
+
+**Why.** A person reading `/cost` could not tell what a session spent on compaction, goal checks or side requests, and the figures a gateway states were thrown away.
+
+`verified-by: bravebot_agent::breakdown::the_purposes_are_listed_in_order_and_what_they_leave_is_unsplit`
+`verified-by: bravebot_agent::outcome::every_charge_is_filed_under_the_purpose_it_was_given`
+`verified-by: bravebot_agent::outcome::a_delegates_whole_cost_is_filed_under_the_delegate`
+`verified-by: bravebot_agent::outcome::a_delegates_own_delegate_is_filed_under_the_delegate_once`
+`verified-by: bravebot_agent::outcome::purposes_are_written_as_the_ones_that_hold_tokens_and_read_back`
+`verified-by: bravebot_agent::outcome::a_stated_cost_is_summed_with_the_usage_and_through_a_delegate`
+`verified-by: bravebot_agent::outcome::a_stated_cost_moves_no_figure_a_limit_or_budget_reads`
+`verified-by: bravebot_aichat::protocol::a_stated_cost_is_kept_in_millionths_with_the_unit_the_driver_names`
+`verified-by: bravebot_aichat::protocol::a_cost_that_is_not_a_usable_figure_is_dropped_without_failing_the_reply`
+`verified-by: bravebot_aichat::protocol::a_currency_that_is_overlong_or_holds_control_characters_drops_the_figure`
+`verified-by: bravebot_aichat::protocol::costs_add_per_currency_and_saturate`
+`verified-by: bravebot_aichat::protocol::adding_usage_adds_the_costs`
+`verified-by: bravebot_aichat::protocol::a_streamed_usage_chunk_states_its_cost`
+`verified-by: bravebot_aichat::call::a_retried_and_a_failed_request_each_add_the_stated_cost_once`
+`verified-by: bravebot_agent::outcome::a_failed_request_adds_its_stated_cost_once`
+`verified-by: bravebot_session::sessions::a_splits_purposes_and_cost_are_written_when_held_and_read_back`
+`verified-by: bravebot_session::stats::the_stats_total_adds_the_stated_costs_per_currency_and_is_silent_without_one`
+`verified-by: bravebot_tui::state::tests::cost_lists_the_purposes_and_the_tokens_no_purpose_accounts_for`
+`verified-by: bravebot_tui::state::tests::cost_with_no_purposes_recorded_draws_no_purpose_rows`
+`verified-by: bravebot_tui::state::tests::cost_says_what_the_services_stated_beside_the_tokens`
+`verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_carries_the_purposes_and_the_stated_cost`
+`verified-by: bravebot_ui_bridge::stats::session_stats_carries_the_stated_cost_or_null`

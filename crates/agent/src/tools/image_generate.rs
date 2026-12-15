@@ -635,7 +635,8 @@ fn write_generated_image<S: Sink>(
     );
 
     if cancel.is_cancelled() {
-        return image_error_problem(ImageError::Cancelled { usage: None }, 0).costing(usage);
+        return image_error_problem(ImageError::Cancelled { usage: None }, 0)
+            .costing(crate::outcome::Purpose::Image, usage);
     }
 
     // The approval is the path's authority, and it is bound to this exact value (WRITE-3).
@@ -676,11 +677,12 @@ fn write_generated_image<S: Sink>(
                 format!("{written_bytes} bytes, {}", ctx.configured_model),
             )
             .marked_untrusted(true)
-            .costing(usage)
+            .costing(crate::outcome::Purpose::Image, usage)
             .having_changed_a_file_at(workspace, &landed)
         }
         Err(_) if cancel.is_cancelled() => {
-            image_error_problem(ImageError::Cancelled { usage: None }, 0).costing(usage)
+            image_error_problem(ImageError::Cancelled { usage: None }, 0)
+                .costing(crate::outcome::Purpose::Image, usage)
         }
         Err(e) => Produced::problem(workspace_failure(
             policy,
@@ -689,7 +691,7 @@ fn write_generated_image<S: Sink>(
             &e,
             ctx.shown_path,
         ))
-        .costing(usage),
+        .costing(crate::outcome::Purpose::Image, usage),
     }
 }
 
@@ -707,7 +709,7 @@ fn record_failed_image_generate<S: Sink>(
     let mut problem = image_error_problem(error, download_cap);
     if let Some(usage) = usage {
         policy.record_image_generate(configured_model, host, usage.total(), prompt_chars);
-        problem = problem.costing(usage);
+        problem = problem.costing(crate::outcome::Purpose::Image, usage);
     }
     problem
 }

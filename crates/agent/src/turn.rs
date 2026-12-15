@@ -1925,7 +1925,11 @@ fn collect_delegates<S: Sink, R: Reporter>(
             Ok(delegated) => {
                 // The whole of what the delegate cost is the turn's spend. Only what its own budget
                 // counted is added to what this run's budget counts (DELEGATE-29).
-                account.add_unbudgeted_counted(delegated.usage, delegated.cache_misses);
+                account.add_unbudgeted_counted(
+                    crate::outcome::Purpose::Delegate,
+                    delegated.usage,
+                    delegated.cache_misses,
+                );
                 account.budgeted_tokens = account
                     .budgeted_tokens
                     .saturating_add(delegated.budgeted_tokens);
@@ -2025,7 +2029,9 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     true => conversation.board_mut().stopped(id),
                     false => conversation.board_mut().failed(id),
                 }
-                account.add_spent(&partial);
+                // All of what a delegate did before it failed is the delegate's, whatever its own
+                // requests were for (SESSION-43).
+                account.add_spent(&partial.under(crate::outcome::Purpose::Delegate));
                 let (note, body) = delegate_end::unfinished_account(&finish, ran, limit.rounds, id);
                 let (said, told) = delegate_end::budget_sentences(limit.budget, tokens, false);
                 let note = match said.is_empty() {
@@ -4051,7 +4057,11 @@ where
         ..Default::default()
     };
     if let Some((_, cost)) = &mcp {
-        account.add_unbudgeted_counted(cost.usage, cost.cache_misses);
+        account.add_unbudgeted_counted(
+            crate::outcome::Purpose::Server,
+            cost.usage,
+            cost.cache_misses,
+        );
     }
     // Held events of a server the person named, or one a rule they wrote names with a fixed
     // question, are read by a processor and the planner is told one sentence and a reference to a
@@ -4367,6 +4377,8 @@ where
         context_tokens: state.account.context_tokens,
         cached: state.account.cached,
         cache_misses: state.account.cache_misses,
+        purposes: state.account.purposes,
+        cost: state.account.cost,
         // Whether a credential was actually presented, which is what `route` decides from. A
         // subscription that was found is one that will be spent on every round of this turn.
         premium: state.subscription.is_some(),
@@ -4699,7 +4711,9 @@ where
         if let Err(error) = &completion
             && let Some(usage) = error.completed_usage()
         {
-            state.account.add_request(usage);
+            state
+                .account
+                .add_request(crate::outcome::Purpose::Planner, usage);
             // A reply that could not be used still cost what it measured, and is attributed to
             // what it was sent to before a fallback changes the turn's model (SESSION-42).
             if let Some((provider, model)) = &state.sent_to {
@@ -4749,7 +4763,7 @@ where
             state.may_call_tools,
         )? {
             round_steps::Recovery::Retry => continue,
-            round_steps::Recovery::Proceed(completion) => completion,
+            round_steps::Recovery::Proceed(completion) => *completion,
         };
         match round_steps::after_a_reply(
             inputs,
@@ -5527,9 +5541,11 @@ where
                             reporter.inference_interval(interval);
                             state.spent.inference += interval.duration();
                         }
-                        state
-                            .account
-                            .add_unbudgeted_call(released.usage, released.completed);
+                        state.account.add_unbudgeted_call(
+                            crate::outcome::Purpose::Check,
+                            released.usage,
+                            released.completed,
+                        );
                         // A stop during the check ends the turn once this run's result is
                         // recorded. The slot stays quarantined and unrefused, so the next turn
                         // can ask for it again.
@@ -7670,6 +7686,7 @@ mod tests {
                             report,
                             kind: "one-round".to_string(),
                             usage: bravebot_aichat::protocol::Usage {
+                                cost: Default::default(),
                                 prompt_tokens: 900,
                                 completion_tokens: 200,
                                 cached: Default::default(),
@@ -8229,6 +8246,7 @@ mod tests {
                                 report,
                                 kind: "one-round".to_string(),
                                 usage: bravebot_aichat::protocol::Usage {
+                                    cost: Default::default(),
                                     prompt_tokens: 400,
                                     completion_tokens: 100,
                                     ..Default::default()
@@ -8320,6 +8338,7 @@ mod tests {
         let collected = take_back_an_ended_delegate(
             &mut account,
             bravebot_aichat::protocol::Usage {
+                cost: Default::default(),
                 prompt_tokens: 1200,
                 completion_tokens: 30,
                 cached: bravebot_aichat::protocol::Cached {
@@ -11328,6 +11347,7 @@ mod tests {
                     .collect(),
                 context_tokens: 100,
                 usage: Usage {
+                    cost: Default::default(),
                     prompt_tokens: 100,
                     completion_tokens: 10,
                     ..Usage::default()
@@ -11353,6 +11373,7 @@ mod tests {
             Err(BackendError::from(BedrockError::TooLong(cut_off)).counted(
                 1,
                 Some(Usage {
+                    cost: Default::default(),
                     prompt_tokens: 100,
                     completion_tokens: CEILING,
                     ..Usage::default()

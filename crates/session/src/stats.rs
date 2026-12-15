@@ -87,6 +87,69 @@ pub fn unexplained_sentence(counts: bravebot_aichat::protocol::CacheMissCounts) 
     })
 }
 
+/// The word a person reads for a purpose in `/cost` ([SESSION-43]).
+///
+/// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
+pub fn purpose_word(purpose: bravebot_agent::outcome::Purpose) -> String {
+    use bravebot_agent::outcome::Purpose;
+    match purpose {
+        Purpose::Planner => t!(cost_purpose_planner),
+        Purpose::Compaction => t!(cost_purpose_compaction),
+        Purpose::Processor => t!(cost_purpose_processor),
+        Purpose::Check => t!(cost_purpose_check),
+        Purpose::Server => t!(cost_purpose_server),
+        Purpose::Delegate => t!(cost_purpose_delegate),
+        Purpose::Advisor => t!(cost_purpose_advisor),
+        Purpose::Image => t!(cost_purpose_image),
+        Purpose::Manifest => t!(cost_purpose_manifest),
+        Purpose::Goal => t!(cost_purpose_goal),
+        Purpose::Side => t!(cost_purpose_side),
+    }
+    .to_string()
+}
+
+/// An amount in millionths as a decimal number, with the fraction's trailing zeros left off.
+fn shown_micros(micros: u64) -> String {
+    let (units, fraction) = (micros / 1_000_000, micros % 1_000_000);
+    if fraction == 0 {
+        return units.to_string();
+    }
+    let fraction = format!("{fraction:06}");
+    format!(
+        "{units}{}{}",
+        t!(number_decimal_separator),
+        fraction.trim_end_matches('0')
+    )
+}
+
+/// The sentence that says what the services stated the requests cost, or `None` where no reply
+/// stated one ([SESSION-43]). One amount for each currency, never added to each other, and worded
+/// as covering only the replies that stated a cost. Used by `/cost`, the desktop's cost report and
+/// `bravebot stats`, so each says it in the same words.
+///
+/// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
+pub fn reported_cost_sentence(cost: bravebot_aichat::protocol::Costs) -> Option<String> {
+    use bravebot_aichat::protocol::Currency;
+    if cost.is_empty() {
+        return None;
+    }
+    let mut amounts = Vec::new();
+    if let Some(micros) = cost.in_currency(Currency::Usd) {
+        amounts.push(t!(cost_reported_usd, amount = shown_micros(micros)));
+    }
+    if let Some(micros) = cost.in_currency(Currency::Credits) {
+        amounts.push(t!(cost_reported_credits, amount = shown_micros(micros)));
+    }
+    if amounts.is_empty() {
+        return None;
+    }
+    Some(t!(
+        cost_reported_amounts,
+        amounts = amounts.join(", "),
+        count = cost.replies
+    ))
+}
+
 /// A permille as the hit rate shows it, or `-` where there is no denominator.
 fn shown_permille(permille: Option<u64>) -> String {
     match permille {
@@ -177,6 +240,14 @@ impl Spent {
     /// it (SESSION-41).
     pub fn unexplained_note(&self) -> Option<String> {
         unexplained_sentence(self.split.cache_misses)
+    }
+
+    /// What the services said the requests of these sessions cost, or `None` where no record holds
+    /// a stated cost. The terminal prints it on stderr and the desktop bridge sends it
+    /// (SESSION-43, CLI-37). Worded as covering only the replies that stated one, and never summed
+    /// across currencies.
+    pub fn reported_cost_note(&self) -> Option<String> {
+        reported_cost_sentence(self.split.cost)
     }
 
     /// The note on the sessions the hit rate leaves out, how many of them ran on a service that
@@ -283,6 +354,10 @@ struct CountedSplit {
     cache: Option<bravebot_aichat::protocol::Cached>,
     #[serde(default)]
     cache_misses: CacheMissCounts,
+    #[serde(default)]
+    purposes: bravebot_agent::outcome::Purposes,
+    #[serde(default)]
+    cost: bravebot_aichat::protocol::Costs,
 }
 
 impl CountedSplit {
@@ -292,6 +367,8 @@ impl CountedSplit {
             written: self.written,
             cache: self.cache.unwrap_or_default(),
             cache_misses: self.cache_misses,
+            purposes: self.purposes,
+            cost: self.cost,
         }
     }
 }
@@ -1346,6 +1423,7 @@ mod tests {
     #[test]
     fn merging_spent_rows_adds_cache_miss_counts() {
         let partial = bravebot_aichat::protocol::Usage {
+            cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
@@ -1356,6 +1434,7 @@ mod tests {
             },
         };
         let zero = bravebot_aichat::protocol::Usage {
+            cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
@@ -1366,11 +1445,11 @@ mod tests {
             },
         };
         let mut left = Spent {
-            split: sessions::Split::of_usage(partial),
+            split: sessions::Split::of_usage(bravebot_agent::outcome::Purpose::Planner, partial),
             ..Default::default()
         };
         let right = Spent {
-            split: sessions::Split::of_usage(zero),
+            split: sessions::Split::of_usage(bravebot_agent::outcome::Purpose::Planner, zero),
             ..Default::default()
         };
         left.merge(right);
@@ -1396,6 +1475,7 @@ mod tests {
     #[test]
     fn an_unexplained_note_names_the_share_of_misses_and_of_uncached_tokens() {
         let partial = bravebot_aichat::protocol::Usage {
+            cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
@@ -1406,6 +1486,7 @@ mod tests {
             },
         };
         let zero = bravebot_aichat::protocol::Usage {
+            cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
@@ -1416,10 +1497,13 @@ mod tests {
             },
         };
         let mut spent = Spent {
-            split: sessions::Split::of_usage(partial),
+            split: sessions::Split::of_usage(bravebot_agent::outcome::Purpose::Planner, partial),
             ..Default::default()
         };
-        spent.split.add(sessions::Split::of_usage(zero));
+        spent.split.add(sessions::Split::of_usage(
+            bravebot_agent::outcome::Purpose::Planner,
+            zero,
+        ));
         let note = spent.unexplained_note();
         assert!(note.is_some(), "misses produced no sentence");
         let note = note.unwrap_or_default();
@@ -1434,6 +1518,7 @@ mod tests {
     #[test]
     fn an_unexplained_note_truncates_the_miss_share() {
         let partial = bravebot_aichat::protocol::Usage {
+            cost: Default::default(),
             prompt_tokens: 10,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
@@ -1444,6 +1529,7 @@ mod tests {
             },
         };
         let zero = bravebot_aichat::protocol::Usage {
+            cost: Default::default(),
             prompt_tokens: 10,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
@@ -1454,15 +1540,83 @@ mod tests {
             },
         };
         let mut spent = Spent {
-            split: sessions::Split::of_usage(partial),
+            split: sessions::Split::of_usage(bravebot_agent::outcome::Purpose::Planner, partial),
             ..Default::default()
         };
-        spent.split.add(sessions::Split::of_usage(zero));
-        spent.split.add(sessions::Split::of_usage(zero));
+        spent.split.add(sessions::Split::of_usage(
+            bravebot_agent::outcome::Purpose::Planner,
+            zero,
+        ));
+        spent.split.add(sessions::Split::of_usage(
+            bravebot_agent::outcome::Purpose::Planner,
+            zero,
+        ));
         let note = spent.unexplained_note();
         assert!(note.is_some(), "misses produced no sentence");
         let note = note.unwrap_or_default();
         assert!(note.contains("33.3%"), "{note}");
         assert!(!note.contains("33.4%"), "{note}");
+    }
+
+    fn a_record_that_says(id: &str, cost: Option<serde_json::Value>) -> String {
+        let mut record: serde_json::Value =
+            serde_json::from_str(&a_record_with(id, "m", (10, 1), None, Some("gateway"))).unwrap();
+        if let Some(cost) = cost {
+            record["split"]["cost"] = cost;
+        }
+        record.to_string()
+    }
+
+    /// SESSION-43: the stats total adds the stated costs of the records that carry one, per
+    /// currency, and counts the replies that stated them; records with none add nothing, and the
+    /// sentence is absent where no record states one.
+    ///
+    /// The faults it rejects: a note that is always present, a sum across currencies, and a
+    /// record without a cost failing to read.
+    #[test]
+    fn the_stats_total_adds_the_stated_costs_per_currency_and_is_silent_without_one() {
+        let store = Store::new("stats-reported-cost");
+        let here = Path::new("/w/one");
+        store.write(here, "plain", &a_record_that_says("plain", None));
+        let silent = totals_under(&store.root, Scope::default());
+        assert_eq!(silent.all.reported_cost_note(), None);
+
+        store.write(
+            here,
+            "credits",
+            &a_record_that_says(
+                "credits",
+                Some(serde_json::json!({"credits_micros": 2_500_000, "replies": 2})),
+            ),
+        );
+        store.write(
+            here,
+            "dollars",
+            &a_record_that_says(
+                "dollars",
+                Some(serde_json::json!({"usd_micros": 1_000_000, "replies": 1})),
+            ),
+        );
+        let totals = totals_under(&store.root, Scope::default());
+        assert_eq!(totals.unreadable, 0);
+        assert_eq!(
+            totals
+                .all
+                .split
+                .cost
+                .in_currency(bravebot_aichat::protocol::Currency::Credits),
+            Some(2_500_000)
+        );
+        assert_eq!(
+            totals
+                .all
+                .split
+                .cost
+                .in_currency(bravebot_aichat::protocol::Currency::Usd),
+            Some(1_000_000)
+        );
+        assert_eq!(totals.all.split.cost.replies, 3);
+        let note = totals.all.reported_cost_note().unwrap_or_default();
+        assert!(note.contains("3 replies"), "{note}");
     }
 }

@@ -488,9 +488,11 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
                 reporter.inference_interval(interval);
                 state.spent.inference += interval.duration();
             }
-            state
-                .account
-                .add_unbudgeted_call(released.usage, released.completed);
+            state.account.add_unbudgeted_call(
+                crate::outcome::Purpose::Check,
+                released.usage,
+                released.completed,
+            );
             if released.stopped.is_some() {
                 stopped = released.stopped;
             }
@@ -667,7 +669,9 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
     if completion.cut_off.is_some() {
         completion.calls.clear();
     }
-    state.account.add_request(completion.usage);
+    state
+        .account
+        .add_request(crate::outcome::Purpose::Planner, completion.usage);
     state.last_request_tokens = completion.usage.total();
     // Attributed to what the request was sent to, which the round set from the configuration
     // before sending and no reply can change (SESSION-42).
@@ -1566,7 +1570,7 @@ pub(super) enum Recovery {
     /// Ask again: a message was added, a compaction is waiting, or the turn moved to its fallback.
     Retry,
     /// The request was answered.
-    Proceed(Completion),
+    Proceed(Box<Completion>),
 }
 
 /// What a turn has already done about a request that did not succeed. Each is done once, which is
@@ -1754,7 +1758,7 @@ pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
         }
         other => other?,
     };
-    Ok(Recovery::Proceed(completion))
+    Ok(Recovery::Proceed(Box::new(completion)))
 }
 
 /// The request for one round: the conversation under the system prompt, the turn's effort and
@@ -2208,7 +2212,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
         if let Err(error) = &summary
             && let Some(usage) = error.completed_usage()
         {
-            account.add_request(usage);
+            account.add_request(crate::outcome::Purpose::Compaction, usage);
             reporter.spent(crate::outcome::Spent {
                 timing: spent.finish(&*account),
                 ..*account
@@ -2217,7 +2221,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
         match summary {
             Ok(Some(done)) => {
                 shortened = true;
-                account.add_request(done.usage);
+                account.add_request(crate::outcome::Purpose::Compaction, done.usage);
                 spent.compactions += 1;
                 // The figure measured the conversation the summary replaced.
                 reporter.spent(crate::outcome::Spent {
@@ -2877,8 +2881,10 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     match output.usage_is_unbudgeted {
         true => state
             .account
-            .add_unbudgeted_call(output.usage, output.requested()),
-        false => state.account.add_call(output.usage, output.requested()),
+            .add_unbudgeted_call(output.purpose, output.usage, output.requested()),
+        false => state
+            .account
+            .add_call(output.purpose, output.usage, output.requested()),
     }
     reporter.spent(crate::outcome::Spent {
         timing: state.spent.finish(&state.account),

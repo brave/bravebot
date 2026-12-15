@@ -5612,6 +5612,9 @@ fn session_stats(request: &Request) -> Result<Value, Failure> {
             "unexplainedUncachedTokens": totals.all.split.cache_misses.unexplained_uncached_tokens(),
             "note": totals.all.unexplained_note(),
         },
+        // What the services said the requests cost, null where no record holds one. Display only
+        // (SESSION-43): the figures above are tokens and this is never added to them.
+        "reportedCost": totals.all.reported_cost_note(),
     }))
 }
 

@@ -290,6 +290,9 @@ pub struct Output {
     /// is never decided from what the check or the processor said. The turn counts such usage in
     /// what it spent and leaves it out of what a delegate's budget counts (DELEGATE-29).
     pub usage_is_unbudgeted: bool,
+    /// What [`Output::usage`] was spent for, set by the tool that spent it and never from what the
+    /// reply said (SESSION-43).
+    pub purpose: crate::outcome::Purpose,
     /// When the call waited on the model, where it called one.
     ///
     /// Travels beside [`Output::usage`] and for the same reason. A processor is a request like any
@@ -2058,6 +2061,8 @@ struct Produced {
     /// Whether `usage` is a check's or a processor's, which a delegate's token budget does not
     /// count.
     usage_is_unbudgeted: bool,
+    /// What `usage` was spent for, set by the tool that spent it.
+    purpose: crate::outcome::Purpose,
     /// Retained so a parent can clip delegate requests to its own waits.
     inference_interval: Option<crate::timing::Interval>,
     /// Set where the check waited on could not be made, so no request completed.
@@ -2179,6 +2184,7 @@ impl Produced {
             content: false,
             usage: Usage::default(),
             usage_is_unbudgeted: false,
+            purpose: crate::outcome::Purpose::Check,
             inference_interval: None,
             unanswered: false,
             printed_by: None,
@@ -2462,8 +2468,9 @@ impl Produced {
         self
     }
 
-    fn costing(mut self, usage: Usage) -> Self {
+    fn costing(mut self, purpose: crate::outcome::Purpose, usage: Usage) -> Self {
         self.usage = usage;
+        self.purpose = purpose;
         self
     }
 
@@ -2472,6 +2479,7 @@ impl Produced {
     /// budget counts (DELEGATE-29).
     fn checking(mut self, usage: Usage) -> Self {
         self.usage = usage;
+        self.purpose = crate::outcome::Purpose::Check;
         self.usage_is_unbudgeted = true;
         self
     }
@@ -2482,6 +2490,7 @@ impl Produced {
     /// (DELEGATE-29, PROC-16).
     fn processing(mut self, usage: Usage) -> Self {
         self.usage = usage;
+        self.purpose = crate::outcome::Purpose::Processor;
         self.usage_is_unbudgeted = true;
         self
     }
@@ -4108,6 +4117,7 @@ fn output_of(
         ran_git_in: produced.ran_git_in,
         usage: produced.usage,
         usage_is_unbudgeted: produced.usage_is_unbudgeted,
+        purpose: produced.purpose,
         inference_interval: produced.inference_interval,
         unanswered: produced.unanswered,
         printed_by: produced.printed_by,
@@ -15548,12 +15558,12 @@ fn advise<S: Sink>(
                 format!("the advisor {model}"),
                 format!("the advisor {model} answered"),
             )
-            .costing(advice.usage)
+            .costing(crate::outcome::Purpose::Advisor, advice.usage)
             .waiting(waited)
             .of_content()
         }
         Err(crate::advisor::AdviceError::Chat(error)) => {
-            model_request_failed("advisor", &error, waited)
+            model_request_failed("advisor", crate::outcome::Purpose::Advisor, &error, waited)
         }
         Err(crate::advisor::AdviceError::Refused(why)) => Produced::problem(match why {
             bravebot_config::ModelRefusal::Retrieves => {
@@ -15583,6 +15593,7 @@ fn advise<S: Sink>(
 /// is carried separately so the turn ends as stopped rather than failed (TOOL-4).
 fn model_request_failed(
     what: &str,
+    purpose: crate::outcome::Purpose,
     error: &crate::backend::BackendError,
     waited: Option<crate::timing::Interval>,
 ) -> Produced {
@@ -15594,7 +15605,7 @@ fn model_request_failed(
         diagnosis.category.name()
     };
     let mut produced = Produced::problem(format!("error: {what} request {reason}"))
-        .costing(error.completed_usage().unwrap_or_default())
+        .costing(purpose, error.completed_usage().unwrap_or_default())
         .waiting(waited);
     if cancelled {
         produced.cancelled = Some(crate::outcome::Cancellation {
@@ -15871,7 +15882,12 @@ fn processor_failed(
         crate::processor::ProcessorError::Chat(error) => {
             // What a failed request completed is a processor's usage as well, and is kept out of
             // the figure a delegate's budget counts for the same reason.
-            let mut produced = model_request_failed("processor", &error, waited);
+            let mut produced = model_request_failed(
+                "processor",
+                crate::outcome::Purpose::Processor,
+                &error,
+                waited,
+            );
             produced.usage_is_unbudgeted = true;
             produced
         }

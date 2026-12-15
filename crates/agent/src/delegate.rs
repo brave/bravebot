@@ -1184,6 +1184,7 @@ pub fn run(
                 // same prefix cached across their rounds, and dropping this would report that as a
                 // turn whose cache never hit.
                 cached: outcome.cached,
+                cost: outcome.cost,
             },
             cache_misses: outcome.cache_misses,
             budgeted_tokens: outcome.budgeted_tokens,

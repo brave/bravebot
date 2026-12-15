@@ -4628,9 +4628,13 @@ impl Session {
 
     /// [`Session::end_aside`] for a model call that reported its usage, so that the cost is
     /// charged with how it divides into what was read and what was written.
-    pub fn end_aside_of(&mut self, usage: bravebot_aichat::protocol::Usage) {
+    pub fn end_aside_of(
+        &mut self,
+        purpose: bravebot_agent::outcome::Purpose,
+        usage: bravebot_aichat::protocol::Usage,
+    ) {
         self.end_aside(usage.total());
-        self.charged_split(bravebot_session::sessions::Split::of_usage(usage));
+        self.charged_split(bravebot_session::sessions::Split::of_usage(purpose, usage));
     }
 
     /// Leave a manifest run the session started, adding what it cost to the session's total.

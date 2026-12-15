@@ -1211,26 +1211,22 @@ fn a_note_with_no_text_lists_the_notes_the_session_holds() {
     assert_eq!(stored.notes().len(), 2, "listing added a note");
 }
 
-/// Each request made beside the work reports what it read and wrote and what the cache served,
-/// and the session's split has to hold all of it, whichever command made it: a caller that
-/// charged the total alone would leave those tokens in neither column of `stats`, and one that
-/// left the cache figures out would record a session that used its cache as one that did not.
-#[test]
-fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
-    let usage = bravebot_aichat::protocol::Usage {
-        prompt_tokens: 70,
-        completion_tokens: 30,
-        cached: bravebot_aichat::protocol::Cached {
-            written_1h_tokens: 0,
-            read_tokens: 50,
-            written_tokens: 10,
-            stated: true,
-        },
-    };
-    let charged = |session: &Session| (session.tokens, session.split());
-    let expected = (
+/// What a command that charged the 100 tokens of the usage in
+/// `every_request_beside_the_work_is_charged_with_what_it_read_and_wrote` to `purpose` leaves in
+/// the session: the tokens and the split. The purpose each command charges them to is
+/// SESSION-43, and a command that charged another purpose, or none, leaves `/cost` naming the
+/// wrong thing.
+fn expected_charge_for(
+    purpose: bravebot_agent::outcome::Purpose,
+) -> (u64, bravebot_session::sessions::Split) {
+    (
         100,
         bravebot_session::sessions::Split {
+            purposes: {
+                let mut purposes = bravebot_agent::outcome::Purposes::default();
+                purposes.add(purpose, 100);
+                purposes
+            },
             read: 70,
             written: 30,
             cache: bravebot_aichat::protocol::Cached {
@@ -1245,8 +1241,31 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
                 cause_not_determined_uncached: 20,
                 ..Default::default()
             },
+            ..Default::default()
         },
-    );
+    )
+}
+
+/// Each request made beside the work reports what it read and wrote and what the cache served,
+/// and the session's split has to hold all of it, whichever command made it: a caller that
+/// charged the total alone would leave those tokens in neither column of `stats`, and one that
+/// left the cache figures out would record a session that used its cache as one that did not.
+#[test]
+fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
+    use bravebot_agent::outcome::Purpose;
+    let usage = bravebot_aichat::protocol::Usage {
+        cost: Default::default(),
+        prompt_tokens: 70,
+        completion_tokens: 30,
+        cached: bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
+            read_tokens: 50,
+            written_tokens: 10,
+            stated: true,
+        },
+    };
+    let charged = |session: &Session| (session.tokens, session.split());
+    let expected_for = expected_charge_for;
 
     let mut compacted = having_sent(&["first question"]);
     compacted.begin_aside();
@@ -1258,14 +1277,22 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
         summary: "a summary".to_string(),
     };
     compact_ended(&mut compacted, 100_000, &Ok(Some(summary)), false);
-    assert_eq!(charged(&compacted), expected, "/compact");
+    assert_eq!(
+        charged(&compacted),
+        expected_for(Purpose::Compaction),
+        "/compact"
+    );
 
     let mut drafting = Session::new("none");
     drafting.begin_aside();
     let mut done = drafted("Fix it");
     done.usage = usage;
     commit_message_answered(&mut drafting, Ok(done));
-    assert_eq!(charged(&drafting), expected, "/commit-message");
+    assert_eq!(
+        charged(&drafting),
+        expected_for(Purpose::Side),
+        "/commit-message"
+    );
 
     let answered = |kept: Option<&str>| bravebot_agent::aside::Answered {
         shown: "a brief".to_string(),
@@ -1275,17 +1302,21 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
     let mut handed = Session::new("none");
     handed.begin_aside();
     handoff_answered(&mut handed, "port it", Ok(answered(Some("a brief"))));
-    assert_eq!(charged(&handed), expected, "/handoff");
+    assert_eq!(charged(&handed), expected_for(Purpose::Side), "/handoff");
 
     let mut untrusted = Session::new("none");
     untrusted.begin_aside();
     handoff_answered(&mut untrusted, "port it", Ok(answered(None)));
-    assert_eq!(charged(&untrusted), expected, "/handoff, nothing kept");
+    assert_eq!(
+        charged(&untrusted),
+        expected_for(Purpose::Side),
+        "/handoff, nothing kept"
+    );
 
     let mut asked = Session::new("none");
     asked.begin_aside();
     aside_answered(&mut asked, "why?".to_string(), answered(Some("a brief")));
-    assert_eq!(charged(&asked), expected, "/btw");
+    assert_eq!(charged(&asked), expected_for(Purpose::Side), "/btw");
 
     let mut judged = having_sent(&["first question"]);
     judged.begin_aside();
@@ -1300,11 +1331,19 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
         }),
         false,
     );
-    assert_eq!(charged(&judged), expected, "a goal check");
+    assert_eq!(
+        charged(&judged),
+        expected_for(Purpose::Goal),
+        "a goal check"
+    );
 
     let mut suggesting = Session::new("none");
     suggesting.charge_suggestion(usage);
-    assert_eq!(charged(&suggesting), expected, "a suggestion");
+    assert_eq!(
+        charged(&suggesting),
+        expected_for(Purpose::Side),
+        "a suggestion"
+    );
 }
 
 /// Turns that finish are where most of a session's tokens are charged, and the worker's own
@@ -1339,6 +1378,17 @@ fn a_finished_turn_is_charged_with_what_it_read_and_wrote() {
                 cause_not_determined_uncached: uncached,
                 ..Default::default()
             },
+            {
+                // The turn's own purposes: a fold that dropped them leaves `/cost` with no row for
+                // them (SESSION-43).
+                let mut purposes = bravebot_agent::outcome::Purposes::default();
+                purposes.add(bravebot_agent::outcome::Purpose::Planner, tokens);
+                purposes
+            },
+            bravebot_aichat::protocol::Costs::of(
+                1_000_000,
+                bravebot_aichat::protocol::Currency::Credits,
+            ),
             None,
         );
     }
@@ -1362,6 +1412,21 @@ fn a_finished_turn_is_charged_with_what_it_read_and_wrote() {
                 cause_not_determined_uncached: 120,
                 ..Default::default()
             },
+            purposes: {
+                let mut purposes = bravebot_agent::outcome::Purposes::default();
+                purposes.add(bravebot_agent::outcome::Purpose::Planner, 350);
+                purposes
+            },
+            cost: {
+                let mut cost = bravebot_aichat::protocol::Costs::default();
+                for _ in 0..2 {
+                    cost.add(bravebot_aichat::protocol::Costs::of(
+                        1_000_000,
+                        bravebot_aichat::protocol::Currency::Credits,
+                    ));
+                }
+                cost
+            },
         },
         "a finished turn was not charged with how its tokens divide"
     );
@@ -1374,16 +1439,20 @@ fn a_finished_turn_is_charged_with_what_it_read_and_wrote() {
 fn a_record_built_from_the_session_holds_the_split_it_has_counted() {
     let mut session = Session::new("none");
     session.begin_aside();
-    session.end_aside_of(bravebot_aichat::protocol::Usage {
-        prompt_tokens: 70,
-        completion_tokens: 30,
-        cached: bravebot_aichat::protocol::Cached {
-            written_1h_tokens: 0,
-            read_tokens: 50,
-            written_tokens: 10,
-            stated: true,
+    session.end_aside_of(
+        bravebot_agent::outcome::Purpose::Side,
+        bravebot_aichat::protocol::Usage {
+            cost: Default::default(),
+            prompt_tokens: 70,
+            completion_tokens: 30,
+            cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
+                read_tokens: 50,
+                written_tokens: 10,
+                stated: true,
+            },
         },
-    });
+    );
 
     let standing = with_standing(
         &session,
@@ -1399,6 +1468,12 @@ fn a_record_built_from_the_session_holds_the_split_it_has_counted() {
         (
             100,
             bravebot_session::sessions::Split {
+                // The request was charged through an aside, which is the side purpose (SESSION-43).
+                purposes: {
+                    let mut purposes = bravebot_agent::outcome::Purposes::default();
+                    purposes.add(bravebot_agent::outcome::Purpose::Side, 100);
+                    purposes
+                },
                 read: 70,
                 written: 30,
                 cache: bravebot_aichat::protocol::Cached {
@@ -1413,6 +1488,7 @@ fn a_record_built_from_the_session_holds_the_split_it_has_counted() {
                     cause_not_determined_uncached: 20,
                     ..Default::default()
                 },
+                ..Default::default()
             }
         )
     );
@@ -1673,6 +1749,7 @@ fn the_cancellation_path_charges_progress_before_restoring_or_quitting() {
                     stated: true,
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             },
             "the split was charged more than once, or not at all"
         );
@@ -1823,6 +1900,7 @@ fn a_failed_outcome_charges_only_the_latest_progress() {
                 stated: true,
             },
             cache_misses: Default::default(),
+            ..Default::default()
         },
         "a failed turn's split was not the latest report's"
     );

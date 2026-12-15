@@ -1911,3 +1911,15 @@ arrives at all.
   compared: an untrusted answer can never set `silent` to `true` or suppress delivery. A change that
   reads `reply` directly in `bravebot-schedule`, or that drops the `Policy::read_trusted_content`
   gate or the trusted-label requirement, is a violation of shape 1 or 3 and is not covered here.
+
+- **A provider-stated cost is kept or dropped by a validity filter, and is not one of the twelve.**
+  An OpenAI-compatible reply may state `usage.cost` and `usage.currency` ([BACKEND-31](backends.md#BACKEND-31),
+  [SESSION-43](sessions.md#SESSION-43)). `Costs::micros_of` and the read of `currency` in
+  `bravebot-aichat` keep the figure only where it is a JSON number that is finite, not negative and
+  at most 1e9, and where the currency is absent or `USD`. Any other figure is dropped and the reply
+  is not failed. That is a branch on bytes a service wrote, taken in the transport crate, which is
+  not the driver and holds no `declassify`. It is not counted among the twelve because it chooses
+  only whether a number is kept: no limit, budget, stop, route or label reads the number, and the
+  number reaches the display as digits the driver formatted. A change that lets a limit, a gate or
+  a label depend on the stated cost, or that keeps a stated word from the reply, is a violation of
+  shape 1 and is not covered here.

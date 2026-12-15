@@ -89,6 +89,39 @@ impl Spend {
     }
 }
 
+/// What the tokens of the turns that have ended were spent on, as `/cost` lists them after the turn
+/// rows ([SESSION-43](../../../docs/specs/sessions.md#SESSION-43)).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PurposeRows {
+    /// The purposes that hold tokens, in the order of [`crate::outcome::Purpose::ALL`].
+    pub rows: Vec<(crate::outcome::Purpose, u64)>,
+    /// What the total holds that no purpose accounts for. A session resumed from a record written
+    /// before purposes were kept holds all of its earlier tokens here.
+    pub unsplit: u64,
+}
+
+impl PurposeRows {
+    /// The rows for a session whose ended turns were charged `charged` tokens in all, of which
+    /// `purposes` says what they were for. The rows and `unsplit` add up to `charged`, except
+    /// where the purposes hold more than was charged, which a record edited by hand can do and
+    /// which leaves `unsplit` at zero.
+    pub fn of(charged: u64, purposes: &crate::outcome::Purposes) -> Self {
+        Self {
+            rows: purposes
+                .held()
+                .filter(|(_, tokens)| *tokens > 0)
+                .collect::<Vec<_>>(),
+            unsplit: charged.saturating_sub(purposes.total()),
+        }
+    }
+
+    /// Whether the session recorded no purpose at all, so that nothing here is a split: a session
+    /// that has spent nothing, or one whose record was written before purposes were kept.
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+}
+
 /// `part` as a whole percentage of `whole`, rounded down, and zero of a zero whole: the share a
 /// `/cost` or `/context` row is shown with.
 pub fn share(part: u64, whole: u64) -> u64 {
@@ -298,5 +331,33 @@ mod tests {
     fn a_share_rounds_down_and_is_zero_of_nothing() {
         assert_eq!(share(1, 3), 33);
         assert_eq!(share(5, 0), 0);
+    }
+
+    /// SESSION-43: `/cost` lists the purposes that hold tokens in the fixed order, and what the
+    /// total holds that no purpose accounts for is its own figure.
+    ///
+    /// The faults it rejects: rows in the order they were charged, a zero row listed, and a
+    /// session with no split reading as one that has a purpose for everything.
+    #[test]
+    fn the_purposes_are_listed_in_order_and_what_they_leave_is_unsplit() {
+        use crate::outcome::{Purpose, Purposes};
+        let mut purposes = Purposes::default();
+        purposes.add(Purpose::Side, 30);
+        purposes.add(Purpose::Planner, 60);
+        purposes.add(Purpose::Goal, 0);
+        let rows = PurposeRows::of(100, &purposes);
+        assert_eq!(rows.rows, vec![(Purpose::Planner, 60), (Purpose::Side, 30)]);
+        assert_eq!(rows.unsplit, 10);
+        assert!(!rows.is_empty());
+
+        let older = PurposeRows::of(500, &Purposes::default());
+        assert!(older.is_empty());
+        assert_eq!(older.unsplit, 500);
+
+        let edited = PurposeRows::of(10, &purposes);
+        assert_eq!(
+            edited.unsplit, 0,
+            "a record edited by hand wrapped past zero"
+        );
     }
 }

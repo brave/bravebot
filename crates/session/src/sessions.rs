@@ -44,8 +44,9 @@
 
 use bravebot_agent::conversation::Snapshot;
 use bravebot_agent::links::{LinkKind, Reference};
+use bravebot_agent::outcome::{Purpose, Purposes};
 use bravebot_agent::workspace::Workspace;
-use bravebot_aichat::protocol::{CacheMissCounts, Cached, Effort};
+use bravebot_aichat::protocol::{CacheMissCounts, Cached, Costs, Effort};
 use bravebot_core::command::{Route, Spelling};
 use bravebot_core::label::Integrity;
 use bravebot_core::programs::TrustedPrograms;
@@ -154,6 +155,17 @@ pub struct Split {
     /// were kept.
     #[serde(default, skip_serializing_if = "CacheMissCounts::is_empty")]
     pub cache_misses: CacheMissCounts,
+    /// Of the session's tokens, what each purpose charged ([SESSION-43]). The purposes that hold
+    /// tokens are written, so a record written before purposes were kept reads as none and `/cost`
+    /// says it has no split for those tokens.
+    ///
+    /// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
+    #[serde(default, skip_serializing_if = "Purposes::is_empty")]
+    pub purposes: Purposes,
+    /// What the services said the requests cost, where they said. Display only: no limit, budget
+    /// or stop reads it (TURN-8, SESSION-43). Left out of a record where no reply stated one.
+    #[serde(default, skip_serializing_if = "Costs::is_empty")]
+    pub cost: Costs,
 }
 
 fn no_cache_figure(cache: &Cached) -> bool {
@@ -181,6 +193,8 @@ impl Split {
             written,
             cache: Cached::default(),
             cache_misses: CacheMissCounts::default(),
+            purposes: Purposes::default(),
+            cost: Costs::default(),
         }
         .within(tokens)
     }
@@ -194,6 +208,8 @@ impl Split {
     pub fn of_spent(spent: bravebot_agent::Spent) -> Self {
         let mut split = Self::of(spent.tokens, spent.output_tokens).with_cache(spent.cached);
         split.cache_misses = spent.cache_misses;
+        split.purposes = spent.purposes;
+        split.cost = spent.cost;
         split
     }
 
@@ -201,13 +217,17 @@ impl Split {
     pub fn of_outcome(outcome: &bravebot_agent::Outcome) -> Self {
         let mut split = Self::of(outcome.tokens, outcome.output_tokens).with_cache(outcome.cached);
         split.cache_misses = outcome.cache_misses;
+        split.purposes = outcome.purposes;
+        split.cost = outcome.cost;
         split
     }
 
     /// The split of one request's `usage`, for the requests made beside the work.
-    pub fn of_usage(usage: bravebot_aichat::protocol::Usage) -> Self {
+    pub fn of_usage(purpose: Purpose, usage: bravebot_aichat::protocol::Usage) -> Self {
         let mut split = Self::of(usage.total(), usage.completion_tokens).with_cache(usage.cached);
         split.cache_misses.record(&usage);
+        split.purposes.add(purpose, usage.total());
+        split.cost = usage.cost;
         split
     }
 
@@ -221,6 +241,8 @@ impl Split {
             written,
             cache: self.cache,
             cache_misses: self.cache_misses,
+            purposes: self.purposes,
+            cost: self.cost,
         }
     }
 
@@ -231,6 +253,8 @@ impl Split {
         self.written = self.written.saturating_add(other.written);
         self.cache.add(other.cache);
         self.cache_misses.add(other.cache_misses);
+        self.purposes.merge(&other.purposes);
+        self.cost.add(other.cost);
     }
 }
 
@@ -1996,6 +2020,8 @@ pub fn manifest_usage(
         .ok()
         .map(|done| bravebot_agent::Spent {
             tokens: done.tokens,
+            purposes: done.purposes,
+            cost: done.cost,
             budgeted_tokens: done.budgeted_tokens,
             output_tokens: done.output_tokens,
             context_tokens: done.context_tokens,
@@ -4828,16 +4854,20 @@ mod tests {
     fn a_failed_turn_with_no_tokens_keeps_the_misses_its_requests_counted() {
         let (mut tokens, mut split, mut spend, mut timing) = Default::default();
         let mut spent = bravebot_agent::Spent::default();
-        spent.add_request(bravebot_aichat::protocol::Usage {
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            cached: Cached {
-                written_1h_tokens: 0,
-                read_tokens: 0,
-                written_tokens: 0,
-                stated: true,
+        spent.add_request(
+            bravebot_agent::outcome::Purpose::Planner,
+            bravebot_aichat::protocol::Usage {
+                cost: Default::default(),
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                cached: Cached {
+                    written_1h_tokens: 0,
+                    read_tokens: 0,
+                    written_tokens: 0,
+                    stated: true,
+                },
             },
-        });
+        );
         assert_eq!(spent.tokens, 0);
 
         assert!(!charge_failed_turn(
@@ -4918,6 +4948,7 @@ mod tests {
                     stated: true,
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             },
             "the failed turn's split was not charged with its total and its cache figures"
         );
@@ -8140,6 +8171,7 @@ mod tests {
                     stated: true
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             }
         );
 
@@ -8166,6 +8198,7 @@ mod tests {
                     stated: true
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             },
             "the second turn's split did not add to the first's"
         );
@@ -8188,6 +8221,7 @@ mod tests {
                 stated: true,
             },
             cache_misses: Default::default(),
+            ..Default::default()
         };
         let mut record = a_record();
         record.rewind = vec![stored];
@@ -8208,6 +8242,7 @@ mod tests {
                     stated: true
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             }
         );
         assert_eq!(
@@ -8285,6 +8320,7 @@ mod tests {
                     stated: true
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             }
         );
     }
@@ -8395,6 +8431,7 @@ mod tests {
                 stated: true,
             },
             cache_misses: Default::default(),
+            ..Default::default()
         };
         let mut written = serde_json::to_value(record).expect("serialises");
         let split = written["split"].as_object_mut().expect("an object");
@@ -8487,6 +8524,7 @@ mod tests {
                 stated: true,
             },
             cache_misses: Default::default(),
+            ..Default::default()
         }
         .within(100);
 
@@ -8614,6 +8652,34 @@ mod tests {
         assert!(record.served.is_empty());
     }
 
+    /// The purposes and the stated cost of a split are written with the record and read back, and a
+    /// split written before they were kept reads as having none (SESSION-43).
+    ///
+    /// The faults it rejects: a field that is not written, one that is written when empty (every
+    /// older record then differs from a new one), and a required field that makes older records
+    /// unreadable.
+    #[test]
+    fn a_splits_purposes_and_cost_are_written_when_held_and_read_back() {
+        let plain = serde_json::to_value(Split::of(10, 2)).unwrap();
+        assert!(plain.get("purposes").is_none(), "{plain}");
+        assert!(plain.get("cost").is_none(), "{plain}");
+        let older: Split = serde_json::from_value(plain).unwrap();
+        assert!(older.purposes.is_empty());
+        assert!(older.cost.is_empty());
+
+        let mut split = Split::of(10, 2);
+        split
+            .purposes
+            .add(bravebot_agent::outcome::Purpose::Goal, 10);
+        split.cost =
+            bravebot_aichat::protocol::Costs::of(1_500, bravebot_aichat::protocol::Currency::Usd);
+        let written = serde_json::to_value(split).unwrap();
+        assert_eq!(written["purposes"], serde_json::json!({ "goal": 10 }));
+        assert_eq!(written["cost"]["usd_micros"], 1_500);
+        let read: Split = serde_json::from_value(written).unwrap();
+        assert_eq!(read, split);
+    }
+
     /// A session keeps the latest [`bravebot_agent::outcome::Served::KEPT`] entries and drops the
     /// oldest, so a long session does not grow its record without bound (SESSION-42).
     ///
@@ -8622,7 +8688,10 @@ mod tests {
     fn only_the_latest_attributed_requests_are_kept() {
         let kept = bravebot_agent::outcome::Served::KEPT;
         let mut handle = Handle::begin(
-            &std::env::temp_dir().join("bravebot-session-served-cap"),
+            &std::env::temp_dir().join(format!(
+                "bravebot-session-served-cap-{}",
+                std::process::id()
+            )),
             Front::Terminal,
             A_BUILD,
         );
@@ -12330,6 +12399,7 @@ mod tests {
     #[test]
     fn of_usage_records_one_partial_miss_and_of_spent_copies_counts() {
         let partial = bravebot_aichat::protocol::Usage {
+            cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: Cached {
@@ -12339,11 +12409,11 @@ mod tests {
                 stated: true,
             },
         };
-        let from_usage = Split::of_usage(partial);
+        let from_usage = Split::of_usage(Purpose::Side, partial);
         assert_eq!(from_usage.cache_misses.cause_not_determined, 1);
         assert_eq!(from_usage.cache_misses.cause_not_determined_uncached, 600);
         let mut spent = bravebot_agent::Spent::default();
-        spent.add_request(partial);
+        spent.add_request(Purpose::Planner, partial);
         let from_spent = Split::of_spent(spent);
         assert_eq!(from_spent.cache_misses, spent.cache_misses);
         assert_eq!(from_spent.cache_misses.cause_not_determined, 1);

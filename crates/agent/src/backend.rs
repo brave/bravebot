@@ -87,7 +87,8 @@ pub enum BackendError {
     /// Zero means preparation failed before egress; a policy refusal still counts as an attempt.
     Attempted {
         attempts: u32,
-        usage: Option<Usage>,
+        /// Boxed so the error stays small now that a usage holds the cost a reply stated.
+        usage: Option<Box<Usage>>,
         /// The cache-miss counts of the attempts that completed, one request each. Kept beside
         /// `usage`, which is their sum and is never classified as one request (SESSION-41).
         cache_misses: Box<CacheMissCounts>,
@@ -206,7 +207,7 @@ impl BackendError {
     ) -> Self {
         Self::Attempted {
             attempts,
-            usage,
+            usage: usage.map(Box::new),
             cache_misses: Box::default(),
             context_tokens,
             conceded: Conceded::default(),
@@ -384,7 +385,7 @@ impl BackendError {
     /// Known usage across completed attempts, even when no reply could be used.
     pub fn completed_usage(&self) -> Option<Usage> {
         match self {
-            Self::Attempted { usage, .. } => *usage,
+            Self::Attempted { usage, .. } => usage.as_deref().copied(),
             _ => None,
         }
     }
@@ -2549,6 +2550,7 @@ mod tests {
     #[test]
     fn a_failure_keeps_the_counts_of_the_requests_that_completed_through_every_mark() {
         let request = |read| Usage {
+            cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
@@ -6859,7 +6861,11 @@ mod tests {
                 panic!("the failure carries no count: {said}");
             };
             assert_eq!(*attempts, 1, "{said}");
-            assert_eq!(usage.map(|usage| usage.prompt_tokens), Some(50), "{said}");
+            assert_eq!(
+                usage.as_deref().map(|usage| usage.prompt_tokens),
+                Some(50),
+                "{said}"
+            );
             assert_eq!(*context_tokens, Some(50), "{said}");
             assert!(
                 matches!(
@@ -6908,7 +6914,11 @@ mod tests {
                 panic!("the failure carries no count: {said}");
             };
             assert_eq!(*attempts, 1, "{said}");
-            assert_eq!(usage.map(|usage| usage.prompt_tokens), Some(50), "{said}");
+            assert_eq!(
+                usage.as_deref().map(|usage| usage.prompt_tokens),
+                Some(50),
+                "{said}"
+            );
             assert_eq!(*context_tokens, Some(50), "{said}");
             assert!(
                 matches!(
@@ -6991,7 +7001,11 @@ mod tests {
                 panic!("the failure carries no count: {said}");
             };
             assert_eq!(*attempts, 1, "{said}");
-            assert_eq!(usage.map(|usage| usage.prompt_tokens), Some(50), "{said}");
+            assert_eq!(
+                usage.as_deref().map(|usage| usage.prompt_tokens),
+                Some(50),
+                "{said}"
+            );
             assert_eq!(*context_tokens, Some(50), "{said}");
             assert!(
                 matches!(**cause, BackendError::Aichat(ChatError::NoContent)),

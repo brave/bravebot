@@ -428,6 +428,9 @@ fn the_cost_report_counts_the_running_turn_and_what_no_turn_accounts_for() {
             "running": 100,
             "requests": [],
             "cacheMisses": null,
+            "purposes": [],
+            "unsplit": 500,
+            "reportedCost": null,
         })
     );
 }
@@ -440,6 +443,7 @@ fn the_cost_report_counts_the_running_turn_and_what_no_turn_accounts_for() {
 fn the_cost_answer_carries_the_cache_miss_sentence_or_null() {
     use bravebot_aichat::protocol::{CacheMissCounts, Cached, Usage};
     let miss = |read| Usage {
+        cost: Default::default(),
         prompt_tokens: 1000,
         completion_tokens: 0,
         cached: Cached {
@@ -481,7 +485,7 @@ fn the_cost_report_of_a_new_session_is_empty() {
     let answer = ask(&mut bridge, "session.report.cost", &handle);
     assert_eq!(
         answer,
-        json!({ "total": 0, "turns": 0, "rows": [], "unattributed": 0, "running": 0, "requests": [], "cacheMisses": null })
+        json!({ "total": 0, "turns": 0, "rows": [], "unattributed": 0, "running": 0, "requests": [], "cacheMisses": null, "purposes": [], "unsplit": 0, "reportedCost": null })
     );
 }
 
@@ -523,6 +527,42 @@ fn the_cost_answer_lists_the_requests_by_service_and_model() {
     );
     assert_eq!(answer["total"], 700);
     assert_eq!(answer["rows"].as_array().map(Vec::len), Some(2));
+}
+
+/// SESSION-43: the cost answer carries the purposes that hold tokens in the terminal's order and
+/// words, the tokens none accounts for, and the sentence for what the services stated, which is
+/// null where no reply stated one.
+///
+/// The faults it rejects: purposes left out of the answer, listed in the order charged, a zero
+/// purpose listed, and a cost sentence sent for a session whose replies stated none.
+#[test]
+fn the_cost_answer_carries_the_purposes_and_the_stated_cost() {
+    use bravebot_agent::outcome::Purpose;
+    let (mut bridge, handle) = a_session(|held| {
+        held.turns = 1;
+        held.total = 1_000;
+        held.spend = BTreeMap::from([(1, 1_000)]);
+        held.purposes.add(Purpose::Side, 100);
+        held.purposes.add(Purpose::Planner, 600);
+        held.cost = bravebot_aichat::protocol::Costs::of(
+            2_500_000,
+            bravebot_aichat::protocol::Currency::Credits,
+        );
+    });
+    let answer = ask(&mut bridge, "session.report.cost", &handle);
+    assert_eq!(
+        answer["purposes"],
+        json!([
+            { "purpose": "Planner", "tokens": 600 },
+            { "purpose": "Side requests", "tokens": 100 },
+        ]),
+        "{answer}"
+    );
+    assert_eq!(answer["unsplit"], 300, "{answer}");
+    let sentence = answer["reportedCost"].as_str().unwrap_or_default();
+    assert!(sentence.contains("2.5"), "{answer}");
+    assert!(sentence.contains("1 reply"), "{answer}");
+    assert_eq!(answer["total"], 1_000, "the cost moved the token total");
 }
 
 /// CMD-8: the cost, context and request reports are answered while a scripted turn holds the

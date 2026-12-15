@@ -21,6 +21,7 @@ fn released(text: &Labelled<String>) -> String {
 
 fn spent() -> Usage {
     Usage {
+        cost: Default::default(),
         prompt_tokens: 120,
         completion_tokens: 7,
         ..Usage::default()
@@ -36,6 +37,7 @@ fn a_cancelled_request_is_worded_as_cancelled_and_carried_as_a_cancellation() {
         let error = BackendError::from(ChatError::Cancelled).counted(2, Some(spent()), None);
         let produced = model_request_failed(
             what,
+            crate::outcome::Purpose::Advisor,
             &error,
             Some(crate::timing::Interval::since(std::time::Instant::now())),
         );
@@ -66,7 +68,7 @@ fn a_cancelled_request_is_worded_as_cancelled_and_carried_as_a_cancellation() {
 fn a_failed_request_is_worded_by_its_category_and_is_not_marked_cancelled() {
     for what in ["advisor", "processor"] {
         let error = BackendError::from(ChatError::Incomplete).counted(3, Some(spent()), None);
-        let produced = model_request_failed(what, &error, None);
+        let produced = model_request_failed(what, crate::outcome::Purpose::Advisor, &error, None);
 
         assert!(produced.failed, "{what}");
         assert_eq!(

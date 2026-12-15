@@ -3924,6 +3924,35 @@ cost-served-split = { $input } sent, { $output } written
 # The label of the line `/cost` adds when the session has cache misses: the sentence beside it says
 # how many had no cause the program can name. Absent when there are none.
 cost-cache-misses = Cache misses
+# One row for each purpose the session's tokens were spent on, after the turn rows. The figures are
+# the turns that have ended, and they add up to the session total beside them except for the row
+# below that says what no purpose accounts for.
+cost-purpose-planner = Planner
+cost-purpose-compaction = Compaction
+cost-purpose-processor = Processors
+cost-purpose-check = Content checks
+cost-purpose-server = Server tool checks
+cost-purpose-delegate = Delegates
+cost-purpose-advisor = Advisors
+cost-purpose-image = Images
+cost-purpose-manifest = Manifest runs
+cost-purpose-goal = Goal checks
+cost-purpose-side = Side requests
+# The note on the row of tokens no purpose accounts for: a session resumed from a record written
+# before purposes were kept holds its earlier tokens here, and so does any other tokens a record does
+# not split.
+cost-purpose-unsplit = not split by purpose
+# The label of the line `/cost` adds when a service stated what its replies cost. The figure is what
+# the services said and it is never added to the token figures, a limit or a budget.
+cost-reported = Reported cost
+# $amounts is the amounts joined, one for each currency, and $count is how many replies stated a
+# cost. Replies that stated none are not in it, so it can be less than what the session spent.
+cost-reported-amounts = { $count ->
+    [one] { $amounts } from 1 reply that stated a cost, so it may be less than the bill
+   *[other] { $amounts } from { $count } replies that stated a cost, so it may be less than the bill
+    }
+cost-reported-credits = { $amount } credits
+cost-reported-usd = ${ $amount }
 
 
 ## The indicator drawn while a turn runs

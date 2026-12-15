@@ -24576,7 +24576,7 @@ fn a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them() {
     let first = the_record(&scratch, &id);
     assert_eq!(
         first["split"],
-        serde_json::json!({"read": 10, "written": 1,
+        serde_json::json!({"read": 10, "written": 1, "purposes": {"planner": 11},
                            "cache": {"read_tokens": 6, "written_tokens": 2},
                            "cache_misses": {"unstated": 0, "stated_zero": 0,
                                             "cause_not_determined": 1,
@@ -24592,7 +24592,7 @@ fn a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them() {
     let second = the_record(&scratch, &id);
     assert_eq!(
         second["split"],
-        serde_json::json!({"read": 20, "written": 2,
+        serde_json::json!({"read": 20, "written": 2, "purposes": {"planner": 22},
                            "cache": {"read_tokens": 12, "written_tokens": 4},
                            "cache_misses": {"unstated": 0, "stated_zero": 0,
                                             "cause_not_determined": 2,
@@ -24645,7 +24645,7 @@ fn a_one_shot_run_records_the_cache_counts_a_deepseek_gateway_states() {
     let record = the_record(&scratch, &id);
     assert_eq!(
         record["split"],
-        serde_json::json!({"read": 10, "written": 1,
+        serde_json::json!({"read": 10, "written": 1, "purposes": {"planner": 11},
                            "cache": {"read_tokens": 8, "written_tokens": 0},
                            "cache_misses": {"unstated": 0, "stated_zero": 0,
                                             "cause_not_determined": 1,
@@ -33032,7 +33032,7 @@ fn stats_reports_how_the_tokens_of_one_shot_runs_divided() {
     assert_eq!(point["tokens"], 51, "{point}");
     assert_eq!(
         point["split"],
-        serde_json::json!({"read": 42, "written": 9,
+        serde_json::json!({"read": 42, "written": 9, "purposes": {"planner": 51},
                            "cache_misses": {"unstated": 2, "stated_zero": 0,
                                             "cause_not_determined": 0,
                                             "stated_zero_uncached": 0,
@@ -33198,7 +33198,7 @@ fn a_stated_cache_miss_is_kept_and_counted_and_a_silent_service_is_counted_apart
     let missed_record = the_record(&scratch, &missed);
     assert_eq!(
         missed_record["split"],
-        serde_json::json!({"read": 10, "written": 1,
+        serde_json::json!({"read": 10, "written": 1, "purposes": {"planner": 11},
                            "cache": {"read_tokens": 0, "written_tokens": 0},
                            "cache_misses": {"unstated": 0, "stated_zero": 1,
                                             "cause_not_determined": 0,
@@ -33209,7 +33209,7 @@ fn a_stated_cache_miss_is_kept_and_counted_and_a_silent_service_is_counted_apart
     let unstated_record = the_record(&scratch, &unstated);
     assert_eq!(
         unstated_record["split"],
-        serde_json::json!({"read": 10, "written": 1,
+        serde_json::json!({"read": 10, "written": 1, "purposes": {"planner": 11},
                            "cache_misses": {"unstated": 1, "stated_zero": 0,
                                             "cause_not_determined": 0,
                                             "stated_zero_uncached": 0,

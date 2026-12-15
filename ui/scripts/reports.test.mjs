@@ -237,6 +237,35 @@ test('spend lists the requests by service and model after the turns, and none fo
   assert.equal(costNotice(base).body.split('\n').length, 3)
 })
 
+// SESSION-43: the purposes are listed after the turn rows with the tokens no purpose accounts for
+// as one row that says so, and an older answer with none draws none of them.
+test('spend lists what each purpose spent after the turns, and none for an older answer', () => {
+  const base = { total: 1000, turns: 1, rows: [{ turn: 1, tokens: 700, share: 70 }], unattributed: 300, running: 0 }
+  const purposes = [{ purpose: 'Planner', tokens: 600 }, { purpose: 'Compaction', tokens: 100 }]
+  const lines = costNotice({ ...base, purposes, unsplit: 300 }).body.split('\n')
+  assert.match(lines[3], /^Planner +600 tokens$/)
+  assert.match(lines[4], /^Compaction +100 tokens$/)
+  assert.match(lines[5], /^ +300 tokens +not split by purpose$/)
+  assert.equal(lines.length, 6)
+  // A record from before purposes were kept has none, and its tokens are not shown as unsplit.
+  for (const older of [{}, { purposes: [], unsplit: 1000 }]) {
+    assert.equal(costNotice({ ...base, ...older }).body.split('\n').length, 3)
+  }
+})
+
+// SESSION-43: the sentence the bridge sent about what the services said the replies cost is drawn
+// as sent, after the purposes, and no row is drawn where the bridge sent none.
+test('spend lists the reported-cost sentence the bridge sent, and no row when it sent none', () => {
+  const sentence = '2.5 credits from 1 reply that stated a cost, so it may be less than the bill'
+  const base = { total: 2000, turns: 1, rows: [{ turn: 1, tokens: 2000, share: 100 }], unattributed: 0, running: 0 }
+  const lines = costNotice({ ...base, reportedCost: sentence }).body.split('\n')
+  assert.match(lines[lines.length - 1], /^Reported cost +2\.5 credits from 1 reply that stated a cost/)
+  for (const absent of [null, undefined]) {
+    const without = costNotice({ ...base, reportedCost: absent }).body.split('\n')
+    assert.equal(without.some((line) => line.startsWith('Reported cost')), false)
+  }
+})
+
 test('spend asked mid-turn says the running turn is counted', () => {
   const notice = costNotice({ total: 40, turns: 1, rows: [{ turn: 1, tokens: 40, share: 100 }], unattributed: 0, running: 40 })
   assert.match(notice.subtitle, /running turn/)
@@ -342,6 +371,20 @@ test('the all-chats spend notes draw the cache-miss sentence only where the brid
   assert.ok(withNote.includes(sentence), withNote)
   for (const none of [{ unstated: 0, statedZero: 0, causeNotDetermined: 0, misses: 0, uncachedTokens: 0, unexplainedMisses: 0, unexplainedUncachedTokens: 0, note: null }, undefined]) {
     assert.doesNotMatch(draw(none), /spend-report-unexplained|Cause not determined/)
+  }
+})
+
+// CLI-37, SESSION-43: the all-chats dialog draws the reported-cost sentence the bridge sent, and no
+// paragraph where the answer carries none.
+test('the all-chats spend notes draw the reported-cost sentence only where the bridge sent one', () => {
+  const SpendNotes = spendNotes()
+  const sentence = '2.5 credits from 1 reply that stated a cost, so it may be less than the bill'
+  const draw = (reportedCost) => renderToStaticMarkup(React.createElement(SpendNotes, { report: { ...stats([]), reportedCost } }))
+  const withNote = draw(sentence)
+  assert.match(withNote, /data-test="spend-report-reported-cost"/)
+  assert.ok(withNote.includes(sentence), withNote)
+  for (const none of [null, undefined]) {
+    assert.doesNotMatch(draw(none), /spend-report-reported-cost/)
   }
 })
 

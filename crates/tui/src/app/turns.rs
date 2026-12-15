@@ -2037,13 +2037,18 @@ pub(super) fn complete_turn(
     output_tokens: u64,
     cached: bravebot_aichat::protocol::Cached,
     cache_misses: bravebot_aichat::protocol::CacheMissCounts,
+    purposes: bravebot_agent::outcome::Purposes,
+    cost: bravebot_aichat::protocol::Costs,
     answered_as: Option<String>,
 ) {
     session.complete_as(reply, trail, tokens, answered_as);
     // The counts were taken for each request as it completed, so they are carried and not
-    // classified again from the turn's summed cache figures (SESSION-41).
+    // classified again from the turn's summed cache figures (SESSION-41). The purposes and the cost
+    // a service stated are the turn's own, carried the same way (SESSION-43).
     let mut split = bravebot_session::sessions::Split::of(tokens, output_tokens).with_cache(cached);
     split.cache_misses = cache_misses;
+    split.purposes = purposes;
+    split.cost = cost;
     session.charged_split(split);
 }
 
@@ -2075,6 +2080,8 @@ pub(super) fn fold_outcome(
                 outcome.output_tokens,
                 outcome.cached,
                 outcome.cache_misses,
+                outcome.purposes,
+                outcome.cost,
                 outcome
                     .addressed
                     .as_ref()
