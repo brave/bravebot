@@ -4172,7 +4172,12 @@ watching-position = { $at } of { $total }
 watching-keys = q closes  ·  n / p another delegate
 watching-keys-one = q closes
 watching-keys-back = q goes back  ·  n / p another delegate
-watching-keys-stop = x stops it
+watching-keys-stop = x stops it  ·  i guides it
+watching-guidance = Guide · Enter sends · Esc cancels
+watching-guidance-full = Inbox full · Enter retries
+watching-guidance-limit = Line full · Backspace to edit
+watching-guidance-ended = Delegate ended · Esc closes
+watching-guidance-unread = Unread guidance:
 watching-back = ‹ back
 watching-nothing-yet = nothing yet
 # The list of every delegate this turn has spawned, with the session above them.

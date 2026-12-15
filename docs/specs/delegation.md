@@ -76,8 +76,9 @@ output readable ([AGENT-1](tools/spawn-agent.md#AGENT-1), [RUN-14](tools/run.md#
 <a id="DELEGATE-2"></a>
 ### DELEGATE-2: a run that has met something untrusted cannot delegate
 
-The task is composed by the run that spawns the delegate and is the whole of what steers it, so a
-run whose own context has met untrusted bytes composes tasks that are a function of them.
+The spawning run composes the task. A person may type guidance later
+([DELEGATE-52](#DELEGATE-52)). A run whose own context has met untrusted bytes composes
+tasks that are a function of them.
 Delegating from one is refused outright rather than narrowed.
 
 Private content is refused too, on either the task or the kind: the user's data may not become
@@ -2046,7 +2047,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-51](#DELEGATE-51). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-52](#DELEGATE-52). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2394,6 +2395,37 @@ the entry. A question that got no answer records no entry.
 
 `verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
 `verified-by: bravebot_agent::team_board::anything_but_a_choice_to_accept_leaves_the_held_back_task_waiting`
+
+## Guidance from a person
+
+<a id="DELEGATE-52"></a>
+### DELEGATE-52: a typed correction goes to one running delegate at its next round
+
+A person can type a line for the delegate they are watching ([WATCH-9](watching.md#WATCH-9)).
+Only that run holds it, separate from interjections, team mail and messages between sessions.
+At most eight unread lines wait. A ninth is refused whole. A draft holds at most 4,000 characters
+and the interface signals when it cannot take another character.
+
+At the next round boundary the driver takes the waiting lines once, in order, each as a user
+message identifying the person as its source. The driver makes no decision from their words.
+They change no task, kind, tools, MCP servers, budget, checkout, approvals or routing.
+The delegate still has nobody to ask. Its report still passes through [DELEGATE-8](#DELEGATE-8).
+
+The run closes its inbox before collection, including on failure or cancellation. A later send
+returns the line to its sender. Unread lines come back to the person with that delegate's result,
+separate from its report and never sent to the spawning planner. The trail records the delegate
+number, trusted public label, character count and delivery or return for each accepted line,
+without its words.
+
+**Why.** A correction can save work already done. A final answer can arrive while the person
+is typing or while a correction waits, so they need to know which lines went unread.
+
+`verified-by: bravebot_core::cancel::guidance_is_bounded_and_refused_whole_when_full`
+`verified-by: bravebot_agent::turn::guidance_reaches_only_the_addressed_delegate_once_as_user_input`
+`verified-by: bravebot_agent::turn::guidance_stays_unread_and_is_returned_when_the_run_ends_before_its_request`
+`verified-by: bravebot_agent::turn::a_task_takes_no_message_once_its_delegate_has_returned_and_before_it_is_collected`
+`verified-by: bravebot_agent::delegate::unread_guidance_returns_once_without_words_in_the_trail`
+`verified-by: bravebot_tui::render::tests::unread_guidance_returns_with_the_report_and_late_sends_are_refused`
 
 ## Known costs
 

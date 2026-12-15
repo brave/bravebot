@@ -1676,6 +1676,20 @@ fn take_session_messages<S: Sink, R: Reporter>(
     }
 }
 
+/// Person-typed corrections are neither session prompts nor instructions to the approval classifier.
+fn take_guidance(task: &Task, conversation: &mut Conversation, sink: &mut dyn Sink) {
+    if let (Some(spec), Some(handle)) = (&task.delegate, &task.stop) {
+        for line in handle.take_guidance() {
+            crate::delegate::record_guidance(sink, spec.id(), line.characters(), "delivered");
+            conversation.push_composed_from(
+                Message::user(format!("Guidance from the person:\n{}", line.text())),
+                Composed::Written,
+                Provenance::Driver,
+            );
+        }
+    }
+}
+
 /// Put every message another task of the team sent in front of a delegate that is a task of one
 /// (DELEGATE-44, DELEGATE-45).
 ///
@@ -8885,6 +8899,46 @@ mod tests {
                 .collect()
         }
 
+        /// A correction belongs to one delegate, never to a sibling or to the main turn.
+        #[test]
+        fn guidance_reaches_only_the_addressed_delegate_once_as_user_input() {
+            let token = bravebot_core::cancel::DelegateStop::new();
+            let mut line = bravebot_core::cancel::GuidanceLine::default();
+            for key in "ref:7 @file".chars() {
+                assert!(line.type_char(key));
+            }
+            token.guide(line).unwrap();
+            let delegate = || Task::delegated(a_delegate_spec("reader", CapabilitySet::default()));
+            let sibling = delegate().stoppable_by(Default::default());
+            let target = delegate().stoppable_by(token.clone());
+            let mut conversation = Conversation::new();
+            let mut trail = bravebot_core::event::RecordingSink::new();
+            let original = target.delegate.clone();
+            take_guidance(&sibling, &mut conversation, &mut trail);
+            assert!(conversation.messages().is_empty());
+            assert!(trail.events().is_empty());
+            take_guidance(&target, &mut conversation, &mut trail);
+            take_guidance(&target, &mut conversation, &mut trail);
+            assert_eq!(target.delegate, original);
+            assert_eq!(
+                trail.events(),
+                &[bravebot_core::event::Event::GatePassed {
+                    gate: "delegate_guidance",
+                    detail: "person to delegate d1, 11 character(s), labelled (T,pub): delivered"
+                        .into(),
+                }]
+            );
+            assert_eq!(
+                what_the_planner_was_told(&conversation),
+                ["Guidance from the person:\nref:7 @file"]
+            );
+            assert_eq!(
+                conversation.messages().first().unwrap().message.role,
+                Message::user("").role
+            );
+            assert!(!token.is_requested());
+        }
+
         /// A message taken out of the inbox is in no inbox any longer, so a turn that failed on the
         /// first one it could not present and dropped the rest would lose a trusted message for
         /// good. A slot that is already written makes the quarantine write fail.
@@ -9861,6 +9915,10 @@ mod tests {
             scripted::clear();
             ended.delegated.expect("the delegate answered");
 
+            assert!(
+                seeded.stop.guide(Default::default()).is_err(),
+                "guidance was accepted after return and before collection"
+            );
             // Nothing has collected the delegate: `TeamMail::ended` has not been called from the
             // planner's side.
             assert_eq!(

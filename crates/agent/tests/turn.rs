@@ -32409,6 +32409,78 @@ mod run_limits {
         assert!(sent[0].contains(A_SUMMARY_ASKING), "{}", sent[0]);
     }
 
+    /// A correction a person typed for a delegate stays unread when the run ends before the request
+    /// it was to go in (DELEGATE-52). It is neither put in the conversation nor recorded as
+    /// delivered, and it is returned to the person when the inbox closes.
+    ///
+    /// A limit of zero tokens ends the run in the preparation for its first request, after the
+    /// point where the lines used to be taken. A run that took them first loses the line and records
+    /// it as delivered.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn guidance_stays_unread_and_is_returned_when_the_run_ends_before_its_request() {
+        let scratch = Scratch::new("run-limit-guidance");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) = serve_sequence(vec![reply_with("never asked for")]);
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        let mut line = bravebot_core::cancel::GuidanceLine::default();
+        for key in "use the other file".chars() {
+            assert!(line.type_char(key));
+        }
+        stop.guide(line).expect("the inbox is open");
+        let task = a_reader_delegates_task()
+            .stoppable_by(stop.clone())
+            .with_run_limits(tokens_of(0));
+        let mut sink = RecordingSink::new();
+
+        let ended = turns::run_cancellable(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut Watched::default(),
+            &mut sink,
+            trusting_the_workspace(),
+            &bravebot_core::cancel::Cancel::new(),
+        );
+
+        assert!(
+            matches!(
+                ended,
+                Err(TurnError::LimitReached(LimitReached::Tokens {
+                    most: 0,
+                    ..
+                }))
+            ),
+            "{:?}",
+            ended.map(|outcome| outcome.tokens)
+        );
+        assert_eq!(received.try_iter().count(), 0, "a request was sent");
+        assert!(
+            !sink.events().iter().any(|event| matches!(
+                event,
+                bravebot_core::event::Event::GatePassed {
+                    gate: "delegate_guidance",
+                    ..
+                }
+            )),
+            "a line nobody received was recorded as delivered: {:?}",
+            sink.events()
+        );
+        assert_eq!(
+            stop.finish_guidance(),
+            ["use the other file".len()],
+            "the unread line was not left for the person"
+        );
+        let returned: Vec<String> = stop
+            .returned_guidance()
+            .iter()
+            .map(bravebot_core::cancel::GuidanceLine::text)
+            .collect();
+        assert_eq!(returned, ["use the other file"]);
+    }
+
     /// What a delegate spends is part of the run's total once the turn has collected it, so a run
     /// whose planner spent little is held back by a delegate that spent a lot.
     ///

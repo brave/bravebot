@@ -628,6 +628,11 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // After both stops above, so a limit already reached ends the run as it always did, and after
     // the compaction, which spends tokens of its own (TURN-14).
     wrap_up_before_token_limit(task, state, policy, reporter, conversation);
+
+    // Last, after every step above that can end the turn: a line taken here is in the request that
+    // follows, and one taken before a stop or a failed summary would be recorded as delivered and
+    // be in no request, and not returned to the person either (DELEGATE-52).
+    super::take_guidance(task, conversation, policy.sink());
     Ok(())
 }
 

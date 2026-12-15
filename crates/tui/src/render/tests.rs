@@ -162,6 +162,70 @@ mod delegates {
         );
     }
 
+    /// A final answer can arrive before the next request. The correction must then come
+    /// back beside that answer, including when the person has left the watch view.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn unread_guidance_returns_with_the_report_and_late_sends_are_refused() {
+        let mut session = Session::new("kernel-enforced");
+        let id = spawn(&mut session, "reader", "find the parser");
+        let stop = session.delegates()[0].stop.clone();
+        let mut line = bravebot_core::cancel::GuidanceLine::default();
+        for c in "check lexer".chars() {
+            assert!(line.type_char(c));
+        }
+        stop.guide(line.clone()).unwrap();
+        session.delegate_finished(
+            id,
+            "answered".into(),
+            false,
+            Some(Reported::Said("parser found".into())),
+        );
+        assert_eq!(
+            stop.guide(line).expect_err("finished").text(),
+            "check lexer"
+        );
+        assert!(stop.take_guidance().is_empty());
+        for watching in [false, true] {
+            if watching {
+                session.watch();
+            }
+            let screen = rendered(&session);
+            assert!(screen.contains("parser found"), "{screen}");
+            assert_eq!(
+                screen.matches("Unread guidance: check lexer").count(),
+                1,
+                "{screen}"
+            );
+        }
+    }
+
+    /// A person needs to see where the line goes and how to send it before typing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn guidance_has_its_own_visible_draft() {
+        let mut session = Session::new("kernel-enforced");
+        spawn(&mut session, "reader", "find the parser");
+        session.watch();
+        let screen = rendered(&session);
+        assert!(screen.contains("i guides it"), "{screen}");
+        let mut line = bravebot_core::cancel::GuidanceLine::default();
+        for c in "check lexer".chars() {
+            assert!(line.type_char(c));
+        }
+        session.guidance = Some(crate::state::GuidanceDraft {
+            target: session.watched_delegate().expect("reader").stop.clone(),
+            line,
+            warning: None,
+        });
+        let screen = rendered(&session);
+        assert!(
+            screen.contains("Enter sends") && screen.contains("check lexer"),
+            "{screen}"
+        );
+        assert!(!screen.contains("x stops it"));
+    }
+
     /// A transcript that stopped at the last command leaves a reader looking at it, unable to
     /// tell an answer from a failure.
     #[test]

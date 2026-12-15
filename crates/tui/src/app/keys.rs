@@ -806,6 +806,47 @@ pub(super) fn sessions_screen_key(session: &mut Session, key: KeyEvent) -> Actio
     }
 }
 
+fn guidance_key(session: &mut Session, key: KeyEvent) -> Action {
+    let Some(mut draft) = session.guidance.take() else {
+        return Action::None;
+    };
+    match key.code {
+        KeyCode::Esc => return Action::Redraw,
+        KeyCode::Backspace => {
+            draft.line.backspace();
+            draft.warning = None;
+        }
+        KeyCode::Char(c) if !c.is_control() => {
+            draft.warning =
+                (!draft.line.type_char(c)).then(|| t!(watching_guidance_limit).to_string());
+        }
+        KeyCode::Enter if !draft.line.text().is_empty() => {
+            if !session
+                .watched_delegate()
+                .is_some_and(|d| d.stop == draft.target && d.is_running() && !d.is_stopping())
+            {
+                draft.warning = Some(t!(watching_guidance_ended).to_string());
+            } else {
+                match draft.target.guide(draft.line) {
+                    Ok(()) => return Action::Redraw,
+                    Err(line) => {
+                        draft.line = line;
+                        draft.warning = Some(if draft.target.guidance_ended() {
+                            t!(watching_guidance_ended).to_string()
+                        } else {
+                            t!(watching_guidance_full).to_string()
+                        });
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    session.guidance = Some(draft);
+    Action::Redraw
+}
+
+#[expect(clippy::too_many_lines, reason = "the list of keys, one arm for each")]
 pub(super) fn watching_key(session: &mut Session, key: KeyEvent) -> Action {
     // Ctrl alone: a settings file can give Ctrl-Alt-U to an action, and that is not the view's key.
     let ctrl = key.modifiers == KeyModifiers::CONTROL;
@@ -862,6 +903,22 @@ pub(super) fn watching_key(session: &mut Session, key: KeyEvent) -> Action {
         // action was moved off of would still open the delegate the list is on. Shift is let
         // through, since it is how a terminal spells Shift-Tab.
         _ if !key.modifiers.difference(KeyModifiers::SHIFT).is_empty() => Action::None,
+
+        _ if session.guidance.is_some() => guidance_key(session, key),
+        KeyCode::Char('i') if !listing => {
+            let Some(delegate) = session
+                .watched_delegate()
+                .filter(|d| d.is_running() && !d.is_stopping())
+            else {
+                return Action::None;
+            };
+            session.guidance = Some(crate::state::GuidanceDraft {
+                target: delegate.stop.clone(),
+                line: Default::default(),
+                warning: None,
+            });
+            Action::Redraw
+        }
 
         // Back one level, or out where there is no level to go back to.
         KeyCode::Char('q') | KeyCode::Esc => {

@@ -4602,7 +4602,12 @@ watching-position = { $at } sur { $total }
 watching-keys = q ferme  ·  n / p un autre delegue
 watching-keys-one = q ferme
 watching-keys-back = q revient  ·  n / p un autre delegue
-watching-keys-stop = x l'arrete
+watching-keys-stop = x l'arrete  ·  i le guide
+watching-guidance = Guider · Entrée envoie · Échap annule
+watching-guidance-full = Boîte pleine · Entrée réessaie
+watching-guidance-limit = Ligne pleine · Retour pour corriger
+watching-guidance-ended = Délégué terminé · Échap ferme
+watching-guidance-unread = Consigne non lue :
 watching-nothing-yet = rien pour l'instant
 # La liste de tous les delegues lances par ce tour, la session au-dessus d'eux.
 watching-list-title = delegues

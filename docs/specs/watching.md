@@ -283,8 +283,17 @@ is not touched either, since the press that closes the view is not a press about
 A click on the way back drawn in the header of a delegate's view, or on the sentence that closes it,
 closes the view as Ctrl-L does ([MOUSE-24](mouse.md#MOUSE-24)). Every key above still works.
 
-There is no key for talking to a delegate and no box for it. A delegate is given one task, has
-nobody to ask, and takes no line typed mid-turn.
+`i` in a working delegate's view opens a separate draft addressed to that run
+([DELEGATE-52](delegation.md#DELEGATE-52)). The footer shows the draft and how to send or
+cancel it. Printable keys including `q` and `x` type into it, Backspace removes a character,
+Escape discards it and Enter sends a nonempty line. The draft takes no paste, expansion or
+attachment. A full inbox or a delegate that has ended leaves the draft visible with the reason.
+The view and the turn's input box keep their usual keys outside the draft. Unread guidance
+appears separately beside the result in the transcript and the open view.
+
+`verified-by: bravebot_tui::app::tests::watching::guidance_is_typed_for_the_watched_delegate_alone`
+`verified-by: bravebot_tui::render::tests::guidance_has_its_own_visible_draft`
+`verified-by: bravebot_tui::render::tests::unread_guidance_returns_with_the_report_and_late_sends_are_refused`
 
 `x` in a delegate's own view asks that delegate to stop and nothing else
 ([DELEGATE-25](delegation.md#DELEGATE-25)): the view stays open, the turn goes on, and the footer
@@ -421,7 +430,7 @@ nobody typing: it starts nothing.
 `verified-by: bravebot_tui::render::tests::the_shortcut_list_names_the_key_that_watches`
 
 <a id="WATCH-12"></a>
-### WATCH-12: none of this reaches a model, and a delegate's work is not written down
+### WATCH-12: viewing work sends nothing to a model, and a delegate's work is not written down
 
 A delegate's lines go to a screen and stop there. The planner that asked is told the report and
 nothing else, and no delegate is part of the record a session is resumed from, so a resumed

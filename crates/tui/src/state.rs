@@ -64,6 +64,7 @@ pub use scroller::{Bar, Footer, HintRow, Laid, Panel, Popup, Scroller, TopOfView
 pub use settings::{ProjectClear, wheel_rows_named};
 pub use targets::{Discard, Hit, Scrolled, Space, Target};
 pub use vi::Spelled;
+pub(crate) use watching::GuidanceDraft;
 pub use watching::{AsideDone, AsideFlight, WatchScope, Watching};
 
 /// How many bytes of the model's thinking are kept for the screen, counted from the end.
@@ -619,6 +620,7 @@ pub struct Session {
     /// `None` at rest, on the same footing as the scroller: what decides whether a letter is a
     /// letter or a movement is the mode, never what happens to be on the screen.
     watching: Option<Watching>,
+    pub(crate) guidance: Option<watching::GuidanceDraft>,
     /// The Sessions screen, while it is open (SCREEN-1).
     ///
     /// `None` at rest, on the same footing as the delegate view: it takes every key while it is
@@ -1521,6 +1523,7 @@ impl Session {
             scroller: None,
             last_request: None,
             watching: None,
+            guidance: None,
             sessions_screen: None,
             sessions_screen_hidden: std::collections::HashSet::new(),
             after_the_turn: None,
@@ -2098,6 +2101,7 @@ impl Session {
         self.stop_aside_beside_a_turn();
         self.aside_flight = None;
         self.watching = None;
+        self.guidance = None;
         self.held_view = None;
         self.sessions_screen = None;
         self.after_the_turn = None;
