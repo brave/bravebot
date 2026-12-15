@@ -81,7 +81,8 @@ class CheckTargets(unittest.TestCase):
           ' check-maintenance-selftest check-profile-selftest check-session-review-selftest check-log-review-selftest check-lint-increase-selftest'
           ' check-implement-issues-selftest check-review-ready-selftest check-clean-branches-selftest'
           ' check-verus-contracts-selftest check-verus-contracts-ledger'
-          ' check-token-bench-selftest check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest:\n\t@true\n')
+          ' check-token-bench-selftest check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest'
+          ' check-sign-windows-app-selftest:\n\t@true\n')
         for target, expected in (("check-all-local", local), ("check-all", gates)):
             for failing in ("", *sorted(expected)):
                 with self.subTest(target=target, failing=failing):
@@ -115,6 +116,7 @@ class CheckTargets(unittest.TestCase):
                     "python3 contrib/check-verus-weakened.py --selftest",
                     "python3 contrib/drive-tui-selftest.py",
                     "python3 contrib/sign-mac-app-selftest.py",
+                    "python3 contrib/sign-windows-app-selftest.py",
                     "python3 contrib/token-bench/bench.py --selftest"]
         for failing in ("", *commands):
             with self.subTest(failing=failing):

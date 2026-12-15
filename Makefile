@@ -804,12 +804,12 @@ check-affected-containers:
 	check-peer-advisories-selftest check-peer-features-selftest check-pr-fix-selftest check-pr-worktree-selftest check-release-preflight-selftest check-package-manifests-selftest \
 	check-maintenance-selftest check-profile-selftest check-session-review-selftest check-log-review-selftest check-lint-increase-selftest check-implement-issues-selftest \
 	check-review-ready-selftest check-clean-branches-selftest check-verus-contracts-selftest \
-	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest
+	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest check-sign-windows-app-selftest
 check-scripts: check-all-selftest check-reviewdog-selftest check-rebase-selftest check-affected-selftest \
 	check-peer-advisories-selftest check-peer-features-selftest check-pr-fix-selftest check-pr-worktree-selftest check-release-preflight-selftest check-package-manifests-selftest \
 	check-maintenance-selftest check-profile-selftest check-session-review-selftest check-log-review-selftest check-lint-increase-selftest check-implement-issues-selftest \
 	check-review-ready-selftest check-clean-branches-selftest check-verus-contracts-selftest \
-	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest
+	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest check-sign-windows-app-selftest
 
 .PHONY: check-token-bench-selftest
 check-scripts: check-token-bench-selftest
@@ -869,6 +869,9 @@ check-drive-tui-selftest:
 
 check-sign-mac-app-selftest:
 	python3 contrib/sign-mac-app-selftest.py
+
+check-sign-windows-app-selftest:
+	python3 contrib/sign-windows-app-selftest.py
 
 check-release-preflight-selftest:
 	python3 contrib/release-preflight.py --selftest
