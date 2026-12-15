@@ -104,6 +104,9 @@ pub enum WorkspaceError {
     NotUtf8 { path: String },
     /// The attachment is larger than a request should carry.
     TooLarge { path: String, limit: usize },
+    /// The PDF needs a password to open, so a request could not show it. Made only for a file the
+    /// kernel labelled trusted, and carrying the path and nothing the file holds.
+    NeedsPassword { path: String },
     /// The search pattern is not a regular expression this engine can match.
     Pattern { detail: String },
     /// `read_git` did not answer, for the reason carried.
@@ -341,6 +344,9 @@ impl WorkspaceError {
                 "'{named}' is larger than the {} MiB an attachment may be",
                 limit / (1024 * 1024)
             ),
+            Self::NeedsPassword { .. } => {
+                format!("'{named}' needs a password to open, so it cannot be attached")
+            }
             Self::Pattern { detail } => format!("the search pattern is not usable: {detail}"),
             Self::Git { declined, .. } => declined.describe(named),
             Self::Checkout { refused, .. } => refused.describe(named),
@@ -402,6 +408,7 @@ impl WorkspaceError {
             | Self::Binary { path }
             | Self::NotUtf8 { path }
             | Self::TooLarge { path, .. }
+            | Self::NeedsPassword { path }
             | Self::Git { path, .. }
             | Self::Checkout { path, .. } => path,
         }

@@ -49345,6 +49345,66 @@ fn a_pdf_a_person_lets_through_is_attached_as_a_file() {
     );
 }
 
+/// A PDF that needs a password, as the integration tests of the workspace build it: a standard
+/// security handler, revision 3, with a stored user value for some password and not the empty one.
+fn a_pdf_that_needs_a_password() -> Vec<u8> {
+    "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R /Encrypt << /Filter /Standard /V 2 /R 3 /Length 128 /O <0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20> /U <756fab58ab21490181e010c0b6976f0200000000000000000000000000000000> /P -44 >> /ID [<404142434445464748494a4b4c4d4e4f> <404142434445464748494a4b4c4d4e4f>] >>\nstartxref\n0\n%%EOF\n"
+        .as_bytes()
+        .to_vec()
+}
+
+/// A reference to a file nothing has read yet, in a directory nobody vouched for, is opened by the
+/// deferred read (`attachment_text`), which never asks a PDF for its password: the label of that
+/// read is the planner's to learn nothing from, and the check and the person are given the file as
+/// it is.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_held_pdf_that_needs_a_password_is_carried_uninspected() {
+    use base64::Engine;
+    let locked = a_pdf_that_needs_a_password();
+    let uri = format!(
+        "data:application/pdf;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&locked)
+    );
+    let cache = Scratch::new("vet-unread-locked-pdf-cache");
+    let mut confirmer = ShownAfterAVet::new(true);
+    let shown = confirmer.shown.clone();
+    let (sent, _sink, _conversation) = vet_a_picture_after(
+        "vet-unread-locked-pdf",
+        ("locked.pdf", locked.clone()),
+        tool_request("list_files", r#"{"directory":"."}"#),
+        bravebot_core::trust::TrustStore::new("/work"),
+        A_SAFE_VERDICT,
+        Task::new("read the locked file"),
+        Some(cache.path.clone()),
+        &mut confirmer,
+        |config| {
+            let model = config.default_model.clone();
+            config.adopt_inputs(&model, &["text".to_string(), "file".to_string()]);
+        },
+    );
+
+    assert!(
+        !sent.iter().any(|body| body.contains("needs a password")),
+        "a held PDF was refused for its password: {sent:?}"
+    );
+    let asked = shown.lock().unwrap();
+    let picture = asked
+        .first()
+        .and_then(|request| request.picture.as_ref())
+        .expect("the person was not handed a copy, so the file was not opened");
+    assert_eq!(picture.media, "application/pdf");
+    assert_eq!(picture.bytes, locked.len());
+    let check = sent
+        .iter()
+        .find(|body| body.contains(A_CHECK_ASKING))
+        .expect("no check was made");
+    assert!(
+        check.contains(&uri),
+        "the check was not shown the file as it is: {check}"
+    );
+}
+
 /// The line the trail keeps about one release, which is the entry a reader checks a promotion
 /// against. Picked out by the sentence the promotion writes rather than by the gate alone, since
 /// accepting the reference and releasing the bytes for a screen pass the same gate.
