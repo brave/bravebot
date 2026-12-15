@@ -9,6 +9,7 @@ governs:
   - crates/ui-bridge/src/bin/bravebot-acp.rs
   - crates/ui-bridge/src/acp_loop.rs
   - crates/ui-bridge/src/acp_auth.rs
+  - crates/ui-bridge/src/acp_form.rs
   - crates/agent/src/sign_in.rs
   - crates/cli/src/acp.rs
 documented-by: docs/website/docs/using/editors.md
@@ -47,7 +48,8 @@ prompt capabilities for text, links and images. It does not call the editor's fi
 methods, so bytes an editor holds reach the agent only as a prompt or an attachment. The options of
 [ACP-14](#ACP-14) are not
 a capability: the agent advertises nothing for them, and an editor reads them from the reply to
-`session/new`.
+`session/new`. The agent reads one capability of the editor, `elicitation.form`, from `initialize`,
+and with it puts the planner's own questions to the editor as forms ([ACP-16](#ACP-16)).
 
 The first prompt of a launch that is reporting crashes is preceded by one message of the session
 saying so, as [CRASH-12](crash-reports.md#CRASH-12) has it. It is a notification like any other
@@ -142,7 +144,9 @@ A yes is kept as it is at the other front ends' question ([TRUST-23](trust-map.m
 the question says so before the editor is asked: the option reads "Trust and remember" and the
 question names the file the yes is written to, or the option reads "Trust for this session" and the
 question says the answer cannot be kept here. A refusal is never kept. Stopping the prompt at that question answers it no, so the session still takes a prompt afterwards. A question of the planner's own is not a permission, so it is
-not put to the editor; the turn continues as it does where nobody could be asked.
+never put to the editor as one. Where the client advertised `elicitation.form` it is put as a form
+([ACP-16](#ACP-16)), and where it did not it is not put to the editor at all: the turn continues
+as it does where nobody could be asked.
 
 The trust question is sent as a permission request of kind `other`. An editor that approves such
 requests without showing them, or that has been set to approve every request, answers it and every
@@ -157,6 +161,7 @@ put for them. The editor is still sent the diff of such a write once it has land
 `verified-by: bravebot_ui_bridge::acp::a_session_asks_about_trust_once`
 `verified-by: bravebot_ui_bridge::acp::a_yes_is_kept_where_the_question_says_so_and_a_later_session_is_not_asked`
 `verified-by: bravebot_ui_bridge::acp::a_refusal_at_the_trust_question_is_not_kept`
+`verified-by: bravebot_ui_bridge::acp::a_client_that_did_not_advertise_forms_is_put_none`
 `verified-by: bravebot_ui_bridge::acp::the_trust_question_says_when_a_yes_cannot_be_kept`
 `verified-by: bravebot_ui_bridge::acp::a_session_stopped_at_the_trust_question_can_still_take_a_prompt`
 `verified-by: bravebot_ui_bridge::acp::a_question_of_the_planners_is_not_put_to_the_editor_as_a_permission`
@@ -564,3 +569,71 @@ the sign-in itself runs in the person's terminal.
 `verified-by: bravebot_ui_bridge::acp::the_binary_writes_only_protocol_messages_to_stdout`
 `verified-by: bravebot_agent::sign_in::every_way_reads_back_from_its_own_word`
 `verified-by: bravebot_agent::sign_in::the_login_arguments_are_the_flag_and_the_way`
+
+<a id="ACP-16"></a>
+### ACP-16: a client that advertised forms is put the planner's own question as one form
+
+**When one is put.** `initialize` keeps whether `clientCapabilities.elicitation.form` is an object
+(`{}` counts, `null`, `false` and a missing key do not). When a turn's `ask_user` reaches the
+bridge as an `ask.request` and the client advertised forms, one `elicitation/create` with
+`mode: "form"`, the `sessionId`, a `message` and a flat `requestedSchema` is sent for the call's
+whole series. Only the planner's own `ask_user` is put this way: the driver sets `closesWhenIdle`
+in the `ask.request` for it ([ASK-9](tools/ask-user.md#ASK-9)) and for no other question, and the
+bridge puts a form only where it is `true`. A plan to approve, a spend limit and a rule to keep are
+never a form, and keep the refusal [ACP-5](#ACP-5) gives. Where the client advertised no forms, the
+question is declined with `answers: []` and the editor is sent nothing, as [ACP-5](#ACP-5) says.
+
+**What the form says.** The prompts are those of the `ask.request`, so the form says what the
+gate checked ([ASK-1](tools/ask-user.md#ASK-1)), and every string sent is cut as a reply is
+([ACP-6](#ACP-6)). The `message` is the sentence of a lone question and the catalog's
+`acp-form-message` for a series. The schema has one property for each question, named `q1`, `q2`
+and so on by position. A question with options is a string with `oneOf`, a question that allows
+several is an array whose `items` are `anyOf` the options, and a question with no options is a
+plain string. Each option's `const` is the index of its row, written as a decimal string, and its
+`title` is the label, with the detail in parentheses where there is one. The tag of a question is
+its `title`, and its sentence is the `description` unless it is the message. No property is
+required, since a question may be skipped ([ASK-6](tools/ask-user.md#ASK-6)).
+
+**What is put.** A series is put whole: the form holds the questions the call leaves outstanding
+after what the session answered earlier ([ASK-8](tools/ask-user.md#ASK-8)), never a part of them,
+and a series answered wholly from memory is put to nobody. An answer from a form is remembered as
+a window's is and a form that gave no answer is not, so the same question is put again.
+
+**The answer.** Only a reply whose `result.action` is exactly `accept` and that holds no `error`
+carries answers. A `decline`, a `cancel`, a JSON-RPC `error` from a client that cannot answer (also
+one that holds a `result` beside it), an `action` that is missing or any other word, and a reply of
+any other shape give no answer, which is what a session where nobody can be asked gives
+([ASK-7](tools/ask-user.md#ASK-7)). An accepted form is read for each question in order. A choice
+is read only when its value is one of the indexes this side listed, so a label, another way of
+writing a number (`01`, `+1`, ` 1`) and an index that was not offered answer nothing, and the
+bridge never compares a person's words with a planner's. Every pick of a multiple choice is kept,
+in the order the editor gave, and a list given for a single choice (or a string for a multiple one)
+answers nothing. Words typed for a question with no options are carried as typed, and an empty or
+absent value is no answer. The answers travel to the bridge as the `chosen` and `typed` shapes a
+window sends in `ask.reply`, where the driver checks and records them as it does a window's
+([ASK-5](tools/ask-user.md#ASK-5)); nothing here branches on a word a person typed.
+
+**Not decided here.** The shape is that of the Agent Client Protocol's `elicitation/create` as the
+repository's author understood it, and was not checked against the published schema from this
+checkout.
+
+`verified-by: bravebot_ui_bridge::acp::a_client_that_advertised_forms_is_put_the_planners_question_as_one`
+`verified-by: bravebot_ui_bridge::acp::a_client_that_did_not_advertise_forms_is_put_none`
+`verified-by: bravebot_ui_bridge::acp::a_planners_question_is_declined_where_the_editor_took_no_forms`
+`verified-by: bravebot_ui_bridge::acp::only_the_question_the_driver_marked_as_the_planners_is_a_form`
+`verified-by: bravebot_ui_bridge::acp::the_wire_marks_only_the_planners_question`
+`verified-by: bravebot_ui_bridge::acp::a_form_that_is_dismissed_or_fails_is_no_answer`
+`verified-by: bravebot_ui_bridge::acp::a_series_is_one_form_and_each_answer_goes_to_its_own_question`
+`verified-by: bravebot_ui_bridge::acp::a_form_holds_only_the_questions_still_open`
+`verified-by: bravebot_ui_bridge::acp::an_answer_from_a_form_is_remembered_and_the_question_is_not_put_again`
+`verified-by: bravebot_ui_bridge::acp::a_form_that_gave_no_answer_is_put_again`
+`verified-by: bravebot_ui_bridge::acp_form::what_the_editor_is_sent_is_cut_as_a_reply_is`
+`verified-by: bravebot_ui_bridge::acp_form::a_lone_question_is_the_message_and_a_series_has_the_catalogs_words`
+`verified-by: bravebot_ui_bridge::acp_form::a_question_that_allows_several_keeps_every_pick`
+`verified-by: bravebot_ui_bridge::acp_form::a_row_is_picked_only_by_the_value_this_side_listed`
+`verified-by: bravebot_ui_bridge::acp_form::words_are_carried_as_typed_and_nothing_is_a_decline`
+`verified-by: bravebot_ui_bridge::acp_form::a_request_with_no_question_is_no_form`
+`verified-by: bravebot_ui_bridge::acp_form::a_row_with_no_index_makes_the_series_no_form`
+`verified-by: bravebot_ui_bridge::acp::a_turn_that_ends_forgets_its_pending_form_and_only_its_own`
+`verified-by: bravebot_ui_bridge::acp::stopping_a_prompt_drops_the_form_it_waits_on`
+`verified-by: bravebot_ui_bridge::acp::the_end_of_the_input_gives_a_waiting_form_no_answer`

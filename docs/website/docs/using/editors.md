@@ -149,7 +149,18 @@ The first prompt in a directory asks whether to trust it, as the terminal does, 
 before you answer. After that, each write, command or fetch that the terminal would ask about is a
 permission request in the editor with the same details. Only choosing an allow option approves.
 Closing the request, an error, or no answer refuses it, and stopping the prompt refuses what is
-waiting. A planner's own question is not shown as an approval and is declined.
+waiting. A planner's own question is never shown as an approval.
+
+Where the editor says it can show forms (it advertises `elicitation.form` when it starts), a question the
+planner asks you with `ask_user` is put as one form: a field for each question, a list to pick
+from for a question with choices, a list you may tick several of where the question allows more
+than one, and a text field for a question with none. The fields are optional, and one left empty
+is a question you skipped. Accepting the form returns your choices and words to the planner as
+they are. Declining or closing it, an error from the editor, stopping the prompt and closing the
+editor give no answer, which the planner is told as it is where nobody could be asked. A
+question you answered in the session is not put again, but one you did not answer is. A plan to
+approve and the other questions that are not the planner's own are never put this way. Where the
+editor does not show forms, the planner's question is declined.
 
 The editor offers a standing allow only for a question that has something to record. A yes to the
 trust question is kept: the option reads **Trust and remember** and the question names the file it is

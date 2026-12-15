@@ -33,6 +33,7 @@ fr:acp-effort-low
 fr:acp-effort-max
 fr:acp-effort-medium
 fr:acp-effort-xhigh
+fr:acp-form-message
 fr:agent-rule-approval-file
 fr:agent-rule-approval-header
 fr:agent-rule-approval-keep

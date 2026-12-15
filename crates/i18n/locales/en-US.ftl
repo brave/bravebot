@@ -5098,6 +5098,9 @@ acp-auth-run-in-a-terminal = Run this in a terminal: { $command }
 # The error `authenticate` answers with where the way is not signed in. The command is the one a
 # person types and is not a translator's to reword.
 acp-auth-not-signed-in = Not signed in by { $way }. Run { $command } in a terminal, then authenticate again.
+# The message above a form that puts a series of the planner's questions to an editor (ACP-16). A
+# lone question's own sentence is the message instead.
+acp-form-message = Questions from the agent
 # Said once, before the first usage ping is sent: on the startup screen, or on standard error for a
 # run without one. The command, the key and the variable are the ways of turning it off, and are not a
 # translator's to reword.

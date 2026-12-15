@@ -12,6 +12,7 @@
 //! [`Acp::handle_line`] and supplies a writer and a waker, which is what keeps this file under the
 //! crate's rule about the standard streams.
 
+use crate::acp_form::Field;
 use crate::bridge::Bridge;
 use crate::protocol::{Event, Request};
 use bravebot_agent::diff::Change;
@@ -166,6 +167,13 @@ enum Asked {
         request: u64,
         remember: bool,
     },
+    /// The planner's own question put as a form (ACP-16), with what each property of the form
+    /// takes, which is all that is needed to read the editor's answer.
+    Form {
+        session: String,
+        request: u64,
+        fields: Vec<Field>,
+    },
 }
 
 /// A call for the bridge that an event wants made, which only the thread holding the bridge may do.
@@ -185,6 +193,9 @@ struct Shared {
     asked: HashMap<u64, Asked>,
     next: u64,
     queued: Vec<Queued>,
+    /// Whether the client advertised `elicitation.form` in `initialize`, which is whether the
+    /// planner's own questions are put to it as forms (ACP-16). Nothing is assumed before then.
+    forms: bool,
 }
 
 impl Shared {
@@ -237,6 +248,24 @@ impl Shared {
         });
     }
 
+    /// Put a form to the editor with `elicitation/create` and remember what its answer is for.
+    fn elicit(&mut self, session: &str, asked: Asked, message: &str, schema: &Value) {
+        self.next += 1;
+        let id = self.next;
+        self.asked.insert(id, asked);
+        self.send(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "elicitation/create",
+            "params": {
+                "mode": "form",
+                "sessionId": session,
+                "message": message,
+                "requestedSchema": schema,
+            },
+        }));
+    }
+
     fn ask(&mut self, session: &str, asked: Asked, tool_call: Value, options: Value) {
         self.next += 1;
         let id = self.next;
@@ -281,6 +310,7 @@ impl Acp {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            forms: false,
         }));
         // A home-only key: no checkout's file is read for it, so no project is passed.
         let slash_commands = crate::settings::layers(None, settings.as_deref()).slash_commands();
@@ -365,7 +395,14 @@ impl Acp {
 
     fn request(&mut self, id: Value, method: &str, params: Value) {
         let outcome = match method {
-            "initialize" => Ok(initialized(&params, &self.sign_in)),
+            "initialize" => {
+                // Kept for the questions a turn raises later (ACP-16). Present and not null, as a
+                // client that lists a capability with no settings of its own sends `{}`.
+                self.lock().forms = params["clientCapabilities"]["elicitation"]["form"]
+                    .as_object()
+                    .is_some();
+                Ok(initialized(&params, &self.sign_in))
+            }
             "authenticate" => self.authenticate(&params),
             "session/new" => self.new_session(&params),
             "session/set_mode" => self.set_mode(&params),
@@ -838,6 +875,19 @@ impl Acp {
         };
         let chosen = chosen(message);
         match asked {
+            // The answer of a form (ACP-16): what the person filled in, from an `accept`, and no
+            // answer for anything else. The values are carried to the bridge and not read.
+            Asked::Form {
+                session,
+                request,
+                fields,
+            } => {
+                let answers = crate::acp_form::answered(message, &fields);
+                drop(self.call(
+                    "ask.reply",
+                    json!({ "session": session, "request": request, "answers": answers }),
+                ));
+            }
             Asked::Trust { session, work } => {
                 let trusted = chosen.is_some();
                 let _ = self.call(
@@ -1066,7 +1116,7 @@ fn pictured(text: &str) -> String {
 
 /// Text the model or a tool wrote, for a place an editor may draw as markdown: pictured, and with
 /// what would make the editor fetch something unasked taken out of it.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     without_loading(&pictured(text))
 }
 
@@ -1366,7 +1416,9 @@ fn finish(shared: &mut Shared, session: &str, reason: &str) {
     // What the editor was still asked is moot with the turn, and an answer to it later has
     // nothing to answer.
     shared.asked.retain(|_, asked| match asked {
-        Asked::Bridge { session: of, .. } | Asked::Trust { session: of, .. } => of != session,
+        Asked::Bridge { session: of, .. }
+        | Asked::Trust { session: of, .. }
+        | Asked::Form { session: of, .. } => of != session,
     });
     let Some(held) = shared.sessions.get_mut(session) else {
         return;
@@ -1577,9 +1629,9 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             let why = data["accountMessage"].as_str().unwrap_or(why);
             let message = format!("the turn failed: {}", plain(why));
             shared.asked.retain(|_, asked| match asked {
-                Asked::Bridge { session: of, .. } | Asked::Trust { session: of, .. } => {
-                    *of != session
-                }
+                Asked::Bridge { session: of, .. }
+                | Asked::Trust { session: of, .. }
+                | Asked::Form { session: of, .. } => *of != session,
             });
             let Some(held) = shared.sessions.get_mut(&session) else {
                 return;
@@ -1633,8 +1685,28 @@ fn question(shared: &mut Shared, session: &str, name: &str, data: &Value) {
     };
     let reply = format!("{stem}.reply");
     // A question of the planner's own is not a permission, and nothing here can put its rows to
-    // an editor as one. Saying nothing is how that question says nobody could be asked.
+    // an editor as one. A client that advertised `elicitation.form` is put it as a form instead
+    // (ACP-16), and only the planner's own `ask_user`, which the driver marks with
+    // `closesWhenIdle`: a plan to approve, a spend limit and a rule to keep are asked of the person
+    // by their own paths and are never a form. Otherwise saying nothing is how the question says
+    // nobody could be asked.
     if stem == "ask" {
+        if shared.forms
+            && data["closesWhenIdle"].as_bool() == Some(true)
+            && let Some(form) = crate::acp_form::form(data)
+        {
+            shared.elicit(
+                session,
+                Asked::Form {
+                    session: session.to_string(),
+                    request,
+                    fields: form.fields,
+                },
+                &form.message,
+                &form.schema,
+            );
+            return;
+        }
         shared.queued.push(Queued {
             method: reply,
             params: json!({ "session": session, "request": request, "answers": [] }),
@@ -3162,6 +3234,7 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            forms: false,
         }));
         on_event(
             &shared,
@@ -3224,6 +3297,7 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            forms: false,
         }));
         let rows = json!({ "rows": [
             { "content": "a", "status": "active" },
@@ -3267,6 +3341,7 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            forms: false,
         }));
         let moved = |mode: &str| json!({ "permissionMode": mode });
         on_event(
@@ -3387,6 +3462,7 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            forms: false,
         }));
         let data = json!({
             "call": 1,
@@ -3426,6 +3502,7 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            forms: false,
         }));
         let started = json!({"call": 1, "verb": "Download", "target": "https://example.com/blob",
             "shownTarget": "https://example.com/blob"});
@@ -3468,6 +3545,7 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            forms: false,
         }));
         (shared, written)
     }
@@ -3674,6 +3752,7 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            forms: false,
         }));
         let event = |name: &'static str, call: Value, failed: bool| {
             let data = json!({"call": call, "verb": "Read", "target": "a.rs", "failed": failed});
@@ -3954,6 +4033,7 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            forms: false,
         };
         question(
             &mut shared,
@@ -3999,6 +4079,7 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            forms: false,
         };
         question(
             &mut shared,
@@ -4044,6 +4125,7 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            forms: false,
         };
         question(
             &mut shared,
@@ -4057,6 +4139,103 @@ mod tests {
         assert_eq!(shared.queued[0].method, "something-new.reply");
         assert_eq!(shared.queued[0].params["decision"], "reject");
         assert_eq!(shared.queued[0].params["request"], 4);
+    }
+
+    /// A `Shared` that has been told whether the editor advertised forms, and what it wrote.
+    fn shared_for(forms: bool) -> (Shared, Arc<Mutex<Vec<Value>>>) {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::new(),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+            forms,
+        };
+        (shared, written)
+    }
+
+    /// The `ask.request` the bridge sends for one question with two options, as the driver marks
+    /// it: `planners` is what [`bravebot_core::ask::Asking::closes_when_idle`] holds.
+    fn an_ask_request(planners: bool) -> Value {
+        use bravebot_core::ask::{self, Choice, Question, Series};
+        let mut asking = ask::asking(&Series::new(vec![Question::new(
+            "Cache",
+            "Which layer?",
+            vec![Choice::new("HTTP", None), Choice::new("Query", None)],
+            false,
+        )]));
+        asking.closes_when_idle = planners;
+        crate::wire::ask_request(4, &asking)
+    }
+
+    /// ACP-5, ACP-16: where the editor advertised no forms, the planner's own question is put to
+    /// nobody: the editor is sent nothing, the question is kept as pending nowhere, and the bridge
+    /// is answered with no answers. Rejects a bridge that sends the form whatever the editor said.
+    #[test]
+    fn a_planners_question_is_declined_where_the_editor_took_no_forms() {
+        let (mut shared, written) = shared_for(false);
+        question(&mut shared, "s", "ask.request", &an_ask_request(true));
+        assert!(written.lock().unwrap().is_empty());
+        assert!(shared.asked.is_empty());
+        assert_eq!(shared.queued.len(), 1);
+        assert_eq!(shared.queued[0].method, "ask.reply");
+        assert_eq!(shared.queued[0].params["request"], 4);
+        assert_eq!(shared.queued[0].params["answers"], json!([]));
+    }
+
+    /// ACP-16: only the planner's own question is a form. The same series the driver did not mark
+    /// (a plan to approve, a spend limit and a rule to keep are asked this way) is declined where
+    /// the editor takes forms, and the planner's own is put. Rejects a bridge that reads every
+    /// `ask.request` as a form, and one that never puts one.
+    #[test]
+    fn only_the_question_the_driver_marked_as_the_planners_is_a_form() {
+        let (mut shared, written) = shared_for(true);
+        question(&mut shared, "s", "ask.request", &an_ask_request(false));
+        assert!(written.lock().unwrap().is_empty());
+        assert!(shared.asked.is_empty());
+        assert_eq!(shared.queued.len(), 1);
+        assert_eq!(shared.queued[0].params["answers"], json!([]));
+
+        let (mut shared, written) = shared_for(true);
+        question(&mut shared, "s", "ask.request", &an_ask_request(true));
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0]["method"], "elicitation/create");
+        assert!(shared.queued.is_empty());
+        assert!(matches!(
+            shared.asked.get(&1),
+            Some(Asked::Form { request: 4, .. })
+        ));
+    }
+
+    /// ACP-4, ACP-16: a turn that ends while a form waits forgets that form, so a late reply finds
+    /// nothing to answer, and a form of another session is kept. Rejects a `finish` whose retain
+    /// leaves `Asked::Form` out.
+    #[test]
+    fn a_turn_that_ends_forgets_its_pending_form_and_only_its_own() {
+        let (mut shared, _written) = shared_for(true);
+        question(&mut shared, "s", "ask.request", &an_ask_request(true));
+        question(&mut shared, "t", "ask.request", &an_ask_request(true));
+        assert_eq!(shared.asked.len(), 2);
+        finish(&mut shared, "s", "end_turn");
+        assert_eq!(shared.asked.len(), 1);
+        assert!(matches!(
+            shared.asked.values().next(),
+            Some(Asked::Form { session, .. }) if session == "t"
+        ));
+    }
+
+    /// ACP-16: `wire::ask_request` carries the driver's `closes_when_idle` as `closesWhenIdle`.
+    /// Rejects a wire that drops the flag (every question would then be declined) or sets it true
+    /// for all (every plan, spend limit and rule would be a form).
+    #[test]
+    fn the_wire_marks_only_the_planners_question() {
+        assert_eq!(an_ask_request(true)["closesWhenIdle"], true);
+        assert_eq!(an_ask_request(false)["closesWhenIdle"], false);
     }
 
     #[test]
@@ -4150,6 +4329,7 @@ mod tests {
                 asked: HashMap::new(),
                 next: 0,
                 queued: Vec::new(),
+                forms: false,
             }));
 
             on_event(&shared, Event::new("turn.error", "s", data));

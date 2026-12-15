@@ -1971,6 +1971,449 @@ fn a_question_of_the_planners_is_not_put_to_the_editor_as_a_permission() {
     assert_eq!(questions, 1, "only the trust question is put");
 }
 
+/// What the model was told a person answered, as the last tool result of a request it was sent.
+fn told(request: &str) -> String {
+    let body: Value = serde_json::from_str(request).unwrap();
+    body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|message| message["role"] == "tool")
+        .and_then(|message| message["content"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A turn on which the model asks `questions` of the person, by an editor that did or did not
+/// advertise `elicitation.form`. Gives the editor, its session, the prompt's id and the requests
+/// the model was sent. The trust question is allowed when it is put.
+fn asking(
+    name: &str,
+    capabilities: Value,
+    questions: Value,
+) -> (
+    Editor,
+    String,
+    u64,
+    mpsc::Receiver<String>,
+    std::thread::JoinHandle<()>,
+) {
+    asking_each(name, capabilities, vec![questions])
+}
+
+/// [`asking`] for a model that makes one `ask_user` call for each entry of `calls`, one after the
+/// other in the same turn, and then answers.
+fn asking_each(
+    name: &str,
+    capabilities: Value,
+    calls: Vec<Value>,
+) -> (
+    Editor,
+    String,
+    u64,
+    mpsc::Receiver<String>,
+    std::thread::JoinHandle<()>,
+) {
+    let project = project(name);
+    let mut script: Vec<String> = calls
+        .into_iter()
+        .map(|questions| endpoint::tool("ask_user", json!({ "questions": questions })))
+        .collect();
+    script.push(endpoint::answer());
+    let (config, requests, server) = endpoint::endpoint(script, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    initialize_with(&mut editor, capabilities);
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("pick"));
+    editor.answer_next(selected("allow-once"));
+    (editor, session, prompt, requests, server)
+}
+
+/// The form the editor is put, and its answer sent as `result`.
+fn fill_in(editor: &mut Editor, result: Value) -> Value {
+    let mut body = json!({});
+    body["result"] = result;
+    reply_to_form(editor, &body)
+}
+
+/// The form the editor is put, answered with `body`: the `result` or the `error` of the reply.
+fn reply_to_form(editor: &mut Editor, body: &Value) -> Value {
+    let asked = editor.until(|message| message["method"] == "elicitation/create");
+    let mut reply = json!({"jsonrpc": "2.0", "id": asked["id"]});
+    for (key, value) in body.as_object().unwrap() {
+        reply[key] = value.clone();
+    }
+    editor.send(reply);
+    asked
+}
+
+/// How many forms the editor was put.
+fn forms_put(editor: &Editor) -> usize {
+    editor
+        .seen
+        .iter()
+        .filter(|message| message["method"] == "elicitation/create")
+        .count()
+}
+
+fn cache_question() -> Value {
+    json!([{"header": "Cache", "question": "Which layer?",
+        "options": [{"label": "HTTP", "detail": "the response"}, {"label": "Query"}]}])
+}
+
+/// ACP-16: a client that advertised `elicitation.form` is put the planner's question as a form
+/// whose one property lists the rows by index, and the row it picks is what the planner is told.
+/// The regressions it rejects: the question never put (the turn goes on with it declined), a form
+/// without `mode`, `sessionId` or the schema, an option named by its label so that the answer
+/// cannot be told from a word the editor made up, and an answer that is not carried back.
+#[test]
+fn a_client_that_advertised_forms_is_put_the_planners_question_as_one() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, session, prompt, requests, server) = asking(
+        "acp-form-put",
+        json!({"elicitation": {"form": {}}}),
+        cache_question(),
+    );
+    let asked = fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {"q1": "1"}}),
+    );
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    assert_eq!(asked["params"]["mode"], "form", "{asked}");
+    assert_eq!(asked["params"]["sessionId"], json!(session), "{asked}");
+    assert_eq!(asked["params"]["message"], "Which layer?", "{asked}");
+    let property = &asked["params"]["requestedSchema"]["properties"]["q1"];
+    assert_eq!(property["type"], "string", "{asked}");
+    assert_eq!(property["title"], "Cache", "{asked}");
+    assert_eq!(
+        property["oneOf"],
+        json!([{"const": "0", "title": "HTTP (the response)"},
+            {"const": "1", "title": "Query"}]),
+        "{asked}"
+    );
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert!(
+        told(&sent[1]).ends_with("The user chose: Query"),
+        "{}",
+        told(&sent[1])
+    );
+}
+
+/// ACP-16: a client that did not advertise `elicitation.form` is put no form, and the question is
+/// declined as it is where nobody can be asked. A capability that is absent, null, `false`, or an
+/// `elicitation` object without a `form` advertises none. The regression it rejects: sending the
+/// method to a client that never said it takes one, or reading a present but empty or false
+/// `form` as a yes.
+#[test]
+fn a_client_that_did_not_advertise_forms_is_put_none() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for (name, capabilities) in [
+        ("acp-form-not-advertised", json!({})),
+        ("acp-form-elicitation-null", json!({"elicitation": null})),
+        ("acp-form-elicitation-bare", json!({"elicitation": {}})),
+        ("acp-form-form-null", json!({"elicitation": {"form": null}})),
+        (
+            "acp-form-form-false",
+            json!({"elicitation": {"form": false}}),
+        ),
+        ("acp-form-url-only", json!({"elicitation": {"url": {}}})),
+    ] {
+        let (mut editor, _session, prompt, requests, server) =
+            asking(name, capabilities, cache_question());
+        let done = editor.response(prompt);
+        server.join().unwrap();
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{name}: {done}");
+        assert!(
+            editor
+                .seen
+                .iter()
+                .all(|message| message["method"] != "elicitation/create"),
+            "{name}: {:#?}",
+            editor.seen
+        );
+        let sent: Vec<String> = requests.try_iter().collect();
+        assert!(
+            told(&sent[1]).contains("declined"),
+            "{name}: {}",
+            told(&sent[1])
+        );
+    }
+}
+
+/// ACP-16: a form the person dismisses, and a reply that is an error, are each no answer, so the
+/// planner is told the question was declined. The regression it rejects: reading `content` of a
+/// `decline` or a `cancel`, or leaving the question unanswered so that the turn never ends.
+#[test]
+fn a_form_that_is_dismissed_or_fails_is_no_answer() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for (name, body) in [
+        ("acp-form-decline", json!({"result": {"action": "decline"}})),
+        (
+            "acp-form-cancel",
+            json!({"result": {"action": "cancel", "content": {"q1": "1"}}}),
+        ),
+        (
+            "acp-form-decline-with-content",
+            json!({"result": {"action": "decline", "content": {"q1": "1"}}}),
+        ),
+        (
+            "acp-form-error",
+            json!({"error": {"code": -32601, "message": "no such method"}}),
+        ),
+        (
+            "acp-form-error-with-a-result",
+            json!({"error": {"code": -32000, "message": "failed"},
+                "result": {"action": "accept", "content": {"q1": "1"}}}),
+        ),
+        (
+            "acp-form-no-action",
+            json!({"result": {"content": {"q1": "1"}}}),
+        ),
+        (
+            "acp-form-unknown-action",
+            json!({"result": {"action": "ACCEPT", "content": {"q1": "1"}}}),
+        ),
+    ] {
+        let (mut editor, _session, prompt, requests, server) =
+            asking(name, json!({"elicitation": {"form": {}}}), cache_question());
+        reply_to_form(&mut editor, &body);
+        let done = editor.response(prompt);
+        server.join().unwrap();
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{name}: {done}");
+        let sent: Vec<String> = requests.try_iter().collect();
+        assert!(
+            told(&sent[1]).contains("declined"),
+            "{name}: {}",
+            told(&sent[1])
+        );
+    }
+}
+
+/// ACP-16: a series is one form with a property for each question, a question that allows several
+/// is an array and one with no options takes words, and each answer goes to its own question. The
+/// regressions it rejects: answers read by label so that a word the editor made up picks a row,
+/// a value that is not one of the listed rows counted as chosen, and answers in the wrong order.
+#[test]
+fn a_series_is_one_form_and_each_answer_goes_to_its_own_question() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, _session, prompt, requests, server) = asking(
+        "acp-form-series",
+        json!({"elicitation": {"form": {}}}),
+        json!([
+            {"header": "Platforms", "question": "Which platforms?", "multiple": true,
+                "options": ["Linux", "macOS", "Windows"]},
+            {"header": "Note", "question": "Anything else?"},
+            {"header": "Cache", "question": "Which layer?", "options": ["HTTP", "Query"]},
+        ]),
+    );
+    let asked = fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {
+            "q1": ["0", "2", "9"], "q2": "later", "q3": "Query"}}),
+    );
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    let properties = &asked["params"]["requestedSchema"]["properties"];
+    assert_eq!(properties["q1"]["type"], "array", "{asked}");
+    assert_eq!(
+        properties["q1"]["items"]["anyOf"],
+        json!([{"const": "0", "title": "Linux"}, {"const": "1", "title": "macOS"},
+            {"const": "2", "title": "Windows"}]),
+        "{asked}"
+    );
+    assert_eq!(
+        properties["q2"],
+        json!({"type": "string", "title": "Note",
+        "description": "Anything else?"}),
+        "{asked}"
+    );
+    assert_eq!(properties["q3"]["description"], "Which layer?", "{asked}");
+    assert_eq!(
+        asked["params"]["message"], "Questions from the agent",
+        "{asked}"
+    );
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let sent: Vec<String> = requests.try_iter().collect();
+    let said = told(&sent[1]);
+    assert!(
+        said.contains("Which platforms?\nThe user chose:\n- Linux\n- Windows"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Anything else?\nThe user answered: later"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Which layer?\nThe user declined"),
+        "a label is not a listed value: {said}"
+    );
+}
+
+/// ACP-16, ASK-8: an answer given in a form is remembered for the session, so the same question
+/// asked again in the turn is not put again and the planner is told the same answer. The
+/// regression it rejects: a bridge that forgets (a second form is put) or that remembers by
+/// putting the answer elsewhere than the planner's result.
+#[test]
+fn an_answer_from_a_form_is_remembered_and_the_question_is_not_put_again() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, _session, prompt, requests, server) = asking_each(
+        "acp-form-remembered",
+        json!({"elicitation": {"form": {}}}),
+        vec![cache_question(), cache_question()],
+    );
+    fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {"q1": "1"}}),
+    );
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(forms_put(&editor), 1, "{:#?}", editor.seen);
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 3, "two calls and the answer");
+    assert!(
+        told(&sent[1]).ends_with("The user chose: Query"),
+        "{}",
+        told(&sent[1])
+    );
+    assert!(told(&sent[2]).contains("Query"), "{}", told(&sent[2]));
+}
+
+/// ACP-16, ASK-8: a form that gave no answer is not remembered as a decline, so the same question
+/// is put again. The regression it rejects: remembering no answer, which would answer for the
+/// person for the rest of the session.
+#[test]
+fn a_form_that_gave_no_answer_is_put_again() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, _session, prompt, requests, server) = asking_each(
+        "acp-form-not-remembered",
+        json!({"elicitation": {"form": {}}}),
+        vec![cache_question(), cache_question()],
+    );
+    fill_in(&mut editor, json!({"action": "decline"}));
+    fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {"q1": "0"}}),
+    );
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(forms_put(&editor), 2, "{:#?}", editor.seen);
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert!(told(&sent[1]).contains("declined"), "{}", told(&sent[1]));
+    assert!(told(&sent[2]).contains("HTTP"), "{}", told(&sent[2]));
+}
+
+/// ACP-16, ASK-8: a series where one question was answered before puts a form of the questions
+/// still open, and one where all were answered puts none. The regression it rejects: a form for
+/// a part of what the call asked while the rest is asked again, and a form for a series the
+/// session already answered.
+#[test]
+fn a_form_holds_only_the_questions_still_open() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut both = cache_question();
+    both.as_array_mut()
+        .unwrap()
+        .push(json!({"header": "Note", "question": "Anything else?"}));
+    let (mut editor, _session, prompt, _requests, server) = asking_each(
+        "acp-form-rest",
+        json!({"elicitation": {"form": {}}}),
+        vec![cache_question(), both.clone(), both],
+    );
+    fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {"q1": "1"}}),
+    );
+    let second = fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {"q1": "later"}}),
+    );
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let properties = second["params"]["requestedSchema"]["properties"]
+        .as_object()
+        .unwrap();
+    assert_eq!(properties.len(), 1, "{second}");
+    assert_eq!(properties["q1"]["title"], "Note", "{second}");
+    assert_eq!(
+        forms_put(&editor),
+        2,
+        "the third call is answered whole from memory"
+    );
+}
+
+/// ACP-16, ACP-4: `session/cancel` while a form waits ends the prompt as cancelled, the form gets
+/// no answer, and an answer the editor sends for it afterwards is ignored and does not disturb the
+/// next prompt. The regressions it rejects: a prompt that never ends because the form still waits,
+/// and a late reply that is read as the answer to a question of a turn that has ended.
+#[test]
+fn stopping_a_prompt_drops_the_form_it_waits_on() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, session, prompt, requests, server) = asking(
+        "acp-form-cancelled",
+        json!({"elicitation": {"form": {}}}),
+        cache_question(),
+    );
+    let asked = editor.until(|message| message["method"] == "elicitation/create");
+    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": session}}));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    editor.send(json!({"jsonrpc": "2.0", "id": asked["id"],
+        "result": {"action": "accept", "content": {"q1": "1"}}}));
+    let next = editor.prompt(&session, text("again"));
+    let done = editor.response(next);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(forms_put(&editor), 1, "{:#?}", editor.seen);
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert!(
+        sent.iter().all(|request| !told(request).contains("Query")),
+        "a late reply reached the planner as an answer"
+    );
+}
+
+/// ACP-16, ACP-4: input that ends while a form waits gives it no answer, and the turn goes on past
+/// it with the planner told nobody answered. The regression it rejects: a turn left waiting on a
+/// form the editor can no longer answer.
+#[test]
+fn the_end_of_the_input_gives_a_waiting_form_no_answer() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, _session, _prompt, requests, server) = asking(
+        "acp-form-ended",
+        json!({"elicitation": {"form": {}}}),
+        cache_question(),
+    );
+    editor.until(|message| message["method"] == "elicitation/create");
+    requests.recv_timeout(endpoint::LIMIT).unwrap();
+    drop(editor);
+    let after = requests.recv_timeout(endpoint::LIMIT).unwrap();
+    server.join().unwrap();
+    assert!(told(&after).contains("declined"), "{}", told(&after));
+}
+
 /// Stopping a prompt that is waiting on the trust question answers it no, so the session takes a
 /// prompt afterwards. Leaving it unanswered would refuse every later turn.
 #[test]
