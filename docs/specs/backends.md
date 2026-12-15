@@ -1811,7 +1811,7 @@ read as the table says.
 | What | How layers combine |
 |---|---|
 | `env`, `keybindings`, `search`, `tui` | per name, one level down; the value under a name is replaced whole |
-| the twenty-four `env` names: those of the network, Google, Bedrock (the key included), Bedrock patience, endpoint and client certificate sets, and `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)) | home layer, and the file `--settings` names, wherever it sits ([PERM-14](permissions.md#PERM-14)); a project or local layer naming one is ignored and reported by `doctor` |
+| the twenty-six `env` names: those of the network, Google, Azure, Bedrock (the key included), Bedrock patience, endpoint and client certificate sets, and `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)) | home layer, and the file `--settings` names, wherever it sits ([PERM-14](permissions.md#PERM-14)); a project or local layer naming one is ignored and reported by `doctor` |
 | `run.scrubEnv` | home layer, and the file `--settings` names, whose entries are kept together; a project or local layer's list is ignored and reported by `doctor`, and the rest of that layer's `run` block is read as before |
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
@@ -2879,7 +2879,7 @@ sent.
 `verified-by: bravebot_agent::turn::a_turn_without_attachments_sends_the_prompt_and_nothing_beside_it`
 
 <a id="BACKEND-33"></a>
-### BACKEND-33: an `env` block names these twenty-eight variables
+### BACKEND-33: an `env` block names these thirty variables
 
 The `env` block of a settings file sets variables under their own names, and these are the names
 something reads:
@@ -2905,6 +2905,8 @@ something reads:
 | `GOOGLE_API_KEY` | the key a request to Google Vertex AI is sent with |
 | `GOOGLE_CLOUD_PROJECT` | the Google Cloud project that request is made under, where there is one |
 | `VERTEX_LOCATION` | the location it is made in, where that is not `global`, and not read with no project |
+| `AZURE_RESOURCE_NAME` | the Azure OpenAI resource a request is made to, where the `azure` entry names none ([BACKEND-79](#BACKEND-79)) |
+| `AZURE_API_KEY` | the key a request to Azure OpenAI is sent with |
 | `BRAVEBOT_CLIENT_CERT` | the file holding the certificate this process presents to a server that asks for one in a TLS handshake ([NET-11](network-egress.md#NET-11)) |
 | `BRAVEBOT_CLIENT_KEY` | the file holding that certificate's private key |
 | `BRAVEBOT_CLIENT_KEY_PASSPHRASE` | the passphrase that opens an encrypted key; once stated, its value is in no `Debug` text, no `doctor` line, no trace and no error |
@@ -2915,7 +2917,7 @@ something reads:
 | `HTTP_PROXY` | the proxy, where neither is set |
 | `NO_PROXY` | the hosts the proxy is not used for |
 
-The last six rows are the network names. Three more rows are the Google names, and seven are the
+The last six rows are the network names. Three more rows are the Google names, two are the Azure names, and seven are the
 Bedrock names: `BRAVEBOT_USE_BEDROCK`, `AWS_REGION`, `AWS_PROFILE`, `AWS_BEARER_TOKEN_BEDROCK` and the three
 `ANTHROPIC_DEFAULT_*_MODEL` tiers. The key is a credential and no destination: it is read from the
 person's own layers alone because a checkout that supplied one would decide which key a request to the
@@ -2933,18 +2935,18 @@ in a TLS handshake, the key that answers for it and the passphrase that opens an
 the client certificate names ([NET-11](network-egress.md#NET-11)): a checkout that named them would
 choose which certificate identifies this machine to a host it talks to, and the passphrase is held
 to a further rule than a layer restriction: once stated, its value is in no `Debug` text, no
-`doctor` line, no trace and no error. All seven come from the person's own layers
+`doctor` line, no trace and no error. All eight come from the person's own layers
 alone, the user's settings file and the file the command line named, wherever it sits
 ([PERM-14](permissions.md#PERM-14)).
 The project and local files arrive with a clone, and a proxy or an authority they chose would decide
-where conversation content is sent and who may read it, a Google key or project, or an AWS account,
+where conversation content is sent and who may read it, a Google key or project, an Azure resource or key, or an AWS account,
 region, profile or tier model, they chose would decide which account receives it, a retry count or an
 idle gap they chose would raise the requests billed to the person's account or hold their turn on a
 dead connection, an endpoint
 they chose would decide which host receives the conversation and which host the premium key is
 presented to, a certificate they chose would decide which host this machine identifies itself to,
 and a default model they chose would decide which of the person's configured services
-receives it, a `provider` entry's gateway or Brave's. So one of these twenty-four names in either file is reported by `doctor` with the file
+receives it, a `provider` entry's gateway or Brave's. So one of these twenty-six names in either file is reported by `doctor` with the file
 that wrote it and decides nothing, and it does not displace what a layer entitled to state it said.
 That holds for the `model` key too ([BACKEND-11](#BACKEND-11)), so a checkout names a model by no
 spelling. `doctor` reports the default model's ignored file with the model, and the network names
@@ -2983,7 +2985,7 @@ choice rather than a variable, and BACKEND-11 is what ranks it.
 reading the source. Anything written *about* this system (the site somebody installs it from, a
 message telling a person what to set) is written from what is stated here, so a backend whose
 variables are named nowhere is a backend that reaches people undocumented however completely its
-behaviour is specified. Naming them is also what makes the set reviewable: a twenty-ninth variable is
+behaviour is specified. Naming them is also what makes the set reviewable: a thirty-first variable is
 a change to this table, which a person reads, rather than a constant added to a file nobody is
 asked to look at.
 
@@ -6722,7 +6724,7 @@ cancel kills it rather than asking it to stop.
   (`provider` and `model`, [BACKEND-24](#BACKEND-24)) are refused from the project layers outright,
   because the credential value comes from the person's own environment under names the layer would
   choose, and a file nobody read must not pick either. The `env` names that choose the account a
-  request goes to are refused from them too: the six network names, the three Google names, the
+  request goes to are refused from them too: the six network names, the three Google names, the two Azure names, the
   seven Bedrock names, the two endpoints, the three client certificate names and
   `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)). A team that shares a
   development endpoint states it in each person's own file, the environment or the build, and not in
@@ -7223,6 +7225,81 @@ cancel kills it rather than asking it to stop.
 - **A level the service refuses inside the stream is not given up.** Only a refusal by status is, so a
   service that answers 200 and then reports the level as an unsupported value fails the turn at that level,
   and the refusal is not remembered. No service has been seen to do this.
+
+<a id="BACKEND-79"></a>
+### BACKEND-79: an Azure OpenAI entry is reached at a host built from its resource name
+
+A `provider` entry keyed `azure` reaches an Azure OpenAI resource through its OpenAI-compatible
+route, `https://<resourceName>.openai.azure.com/openai/v1`. The resource name is the entry's
+`options.resourceName`, and where the entry states neither it nor an `options.baseURL`, the
+`AZURE_RESOURCE_NAME` variable completes it, so a block copied from opencode works unedited. A
+model's key is the name of a deployment, which is the `model` a request carries, and a model
+entry's `id` or `modelID` is sent in its place, as [BACKEND-76](#BACKEND-76) says. The route takes no
+`api-version` query. An `options.baseURL` the entry states is where its requests go regardless, as
+[BACKEND-17](#BACKEND-17) says of every known name, and an entry that states one and no resource
+name is kept.
+
+An entry that states a resource name that is not a host label, which is 1 to 63 ASCII letters,
+digits and `-`, neither starting nor ending with `-`, configures no service, and the variable never
+replaces a name the entry states. A value of `AZURE_RESOURCE_NAME` that is not a host label
+completes nothing. With no `azure` entry, the two variables `AZURE_RESOURCE_NAME` and
+`AZURE_API_KEY` together name a service with no models of its own.
+
+An entry that names no `env` and states no `apiKey` reads its key from `AZURE_API_KEY`, the variable
+opencode reads. The key is sent in `api-key` and not in `authorization`, to the host built from
+the resource name, or to the host of the `baseURL` the entry states where it states one, and a block's
+`options.headers` cannot add `api-key` beside a named key, as [BACKEND-51](#BACKEND-51) says of
+Vertex AI's own header. A block's own `authorization` header is sent as written. A redirect from that host is answered with its status and is not followed, as for an
+xAI account ([XAI-16](xai-sign-in.md#XAI-16)), and the key is attached as a socket header ([NET-2](network-egress.md#NET-2)), so it goes to the host the request names and to no
+address a reply names. Both variables are read from the person's own layers
+and never from a checkout, as the names in [BACKEND-33](#BACKEND-33) are. The variable the entry
+reads its key from, `AZURE_API_KEY` or the one its `env` names, is a gateway token while the service
+is configured, so a program a run starts is not handed it ([RUN-12](tools/run.md#RUN-12)).
+
+Azure has no listing a key can call that names deployments, so the entry is offered its own
+`models` and is never asked for a roster: a request would carry the key to be answered 404.
+`bravebot import` keeps an opencode `azure` entry that names its resource, with `options.resourceName`
+and its models, and leaves one that names none.
+
+`bravebot auth login gateway` does not offer `azure` as a known name that needs no block, because the
+host comes from the resource name, which the sign-in does not ask for, and the key comes from
+`AZURE_API_KEY` or `options.apiKey`. Where an entry or the two variables configure the service, it is
+listed as any configured gateway is. Microsoft Entra ID sign-in is not built and is the subject of issue #3004. The Azure Cognitive
+Services provider opencode lists separately, which reads `AZURE_COGNITIVE_SERVICES_RESOURCE_NAME`, is
+not read. The route, the absence of an `api-version` and the `api-key` header have not been checked
+against Azure's documentation or a live resource.
+
+**Why.** The resource name is written into the host a key is sent to, so one holding `.`, `/`, `@`,
+`?` or `#` would send the key to another host than the one the person named, the argument
+[BACKEND-49](#BACKEND-49) makes about a project. Refusing the entry is the only answer that cannot
+send it anywhere. A variable that replaced a stated name would let the environment choose where a
+file's key goes.
+
+`verified-by: bravebot_config::provider::an_azure_entry_is_reached_at_the_host_its_resource_name_builds`
+`verified-by: bravebot_aichat::client::an_azure_key_does_not_follow_a_redirect_to_another_host`
+`verified-by: bravebot_config::provider::an_azure_resource_name_that_is_not_a_host_label_configures_nothing`
+`verified-by: bravebot_config::provider::a_stated_endpoint_beats_the_azure_host`
+`verified-by: bravebot_config::provider::an_azure_key_is_sent_in_the_api_key_header_and_no_authorization`
+`verified-by: bravebot_config::provider::azure_resource_name_from_the_environment_completes_an_entry_that_states_none`
+`verified-by: bravebot_config::lib::azure_variables_complete_a_block_that_names_neither_resource_nor_key`
+`verified-by: bravebot_config::lib::azure_resource_variable_never_replaces_a_block_that_states_a_host`
+`verified-by: bravebot_config::lib::the_environment_names_an_azure_service_only_with_a_valid_resource_and_a_key`
+`verified-by: bravebot_config::provider::an_opencode_azure_block_with_fields_this_program_does_not_read_is_read_unedited`
+`verified-by: bravebot_config::provider::only_the_id_azure_is_built_a_host_from_a_resource_name`
+`verified-by: bravebot_config::provider::the_azure_host_is_the_compiled_in_suffix_after_a_validated_label`
+`verified-by: bravebot_config::provider::the_known_ids_are_the_ids_an_endpoint_is_compiled_in_for_and_no_other`
+`verified-by: bravebot_cli::auth::the_configured_gateways_are_listed_first_and_a_known_id_is_listed_once_with_its_blocks_host`
+`verified-by: bravebot_config::settings::the_azure_names_are_person_only`
+`verified-by: bravebot_config::settings::a_checkouts_azure_names_configure_no_service_and_the_persons_own_still_do`
+`verified-by: bravebot_config::settings::a_checkouts_file_never_wins_an_azure_name`
+`verified-by: bravebot_config::lib::an_azure_model_is_sent_as_the_deployment_its_model_id_or_id_names`
+`verified-by: bravebot_aichat::client::an_azure_models_model_id_or_id_is_the_deployment_name_sent`
+`verified-by: bravebot_config::import::an_azure_entry_is_imported_with_its_resource_and_one_without_is_left`
+`verified-by: bravebot_aichat::client::an_azure_request_carries_its_key_in_api_key_and_a_refusal_does_not_repeat_it`
+`verified-by: bravebot_aichat::client::an_azure_entry_is_offered_its_own_models_and_never_asked_for_a_roster`
+`verified-by: bravebot_aichat::client::an_azure_key_the_service_echoes_in_its_refusal_is_in_no_error_event_or_log_line`
+`verified-by: bravebot_cli::running::an_azure_key_is_in_no_file_a_run_writes_and_nothing_it_prints`
+`verified-by: bravebot_config::lib::the_azure_key_variable_is_a_gateway_token_wherever_the_service_is_configured`
 
 <a id="BACKEND-67"></a>
 ### BACKEND-67: a Cloudflare entry is reached at a host built from its account id

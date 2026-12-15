@@ -1367,7 +1367,7 @@ fn merge(into: &mut Map<String, Value>, from: Map<String, Value>) {
 /// protocol other than OpenAI's and none of them one this program sends.
 ///
 /// `anthropic` is not here: it is reached in the Messages protocol, which this program does send.
-const OWN_SDK_IDS: [&str; 4] = ["azure", "cohere", "google", "google-vertex-anthropic"];
+const OWN_SDK_IDS: [&str; 3] = ["cohere", "google", "google-vertex-anthropic"];
 
 /// Whether an entry's `npm` names an SDK speaking the protocol this entry is reached by.
 ///
@@ -1389,6 +1389,7 @@ fn speaks_the_protocol(id: &str, npm: Option<&str>, stated: Option<&str>) -> boo
         Some("@openrouter/ai-sdk-provider") => id == "openrouter",
         Some("@ai-sdk/amazon-bedrock") => id == AWS_PROVIDER_ID,
         Some("@ai-sdk/google-vertex") => id == GOOGLE_VERTEX_ID,
+        Some("@ai-sdk/azure") => id == provider::AZURE_ID,
         // Asked of the provider reader rather than decided again here, so this and
         // `protocol_of` cannot answer the question differently: an id whose own protocol is
         // fixed regardless of what SDK it names (`amazon-bedrock`, always read as a signed
@@ -1550,6 +1551,8 @@ fn gateway(
         &["region", "profile"]
     } else if id == GOOGLE_VERTEX_ID {
         &["baseURL", "project", "location"]
+    } else if id == provider::AZURE_ID {
+        &["baseURL", "resourceName"]
     } else {
         &["baseURL"]
     };
@@ -2900,6 +2903,46 @@ mod tests {
             left(&found),
             [("cloudflare-workers-ai", Reason::AnotherSdk)]
         );
+    }
+
+    /// An opencode `azure` entry that names its resource is imported with the resource, the
+    /// deployments it lists and the key variable, so the entry is read back at the same host. One
+    /// that names no resource is left, since only the environment would complete it.
+    #[test]
+    fn an_azure_entry_is_imported_with_its_resource_and_one_without_is_left() {
+        let home = Scratch::new("import-azure");
+        home.write(
+            ".config/opencode/opencode.json",
+            r#"{"provider": {
+                "azure": {
+                    "npm": "@ai-sdk/azure",
+                    "options": {"resourceName": "my-resource"},
+                    "models": {"my-deployment": {}}
+                }
+            }}"#,
+        );
+
+        let found = one(&home.path, &[], Source::Opencode);
+
+        let azure = gateway(&found, "azure");
+        assert_eq!(
+            azure.endpoint,
+            "https://my-resource.openai.azure.com/openai/v1"
+        );
+        assert_eq!(azure.fallback(), Some("AZURE_API_KEY"));
+        assert_eq!(
+            azure.entry.get("options"),
+            Some(&serde_json::json!({"resourceName": "my-resource"}))
+        );
+        assert!(left(&found).is_empty(), "{:?}", left(&found));
+
+        home.write(
+            ".config/opencode/opencode.json",
+            r#"{"provider": {"azure": {"models": {"my-deployment": {}}}}}"#,
+        );
+        let found = one(&home.path, &[], Source::Opencode);
+        assert!(ids(&found).is_empty());
+        assert_eq!(left(&found), [("azure", Reason::NoEndpoint)]);
     }
 
     /// IMPORT-3: `opencode auth login` keeps an Anthropic API key in `auth.json` and writes no

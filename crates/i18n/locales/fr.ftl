@@ -593,6 +593,7 @@ doctor-gateway-keys-unreadable =
     { $path } ne peut pas être lu, donc aucune clé qu'il contient n'est envoyée (bravebot auth login gateway le laisse tel quel)
 doctor-ended = le rapport ci-dessus contient un problème qui fait échouer cette exécution
 doctor-gateway-models-absent = aucun configuré (la passerelle est interrogée)
+doctor-gateway-models-deployments = aucun configuré (ce service n'a pas de liste ; nommez chaque déploiement sous models)
 doctor-gateway-models-compiled = { $models } (intégrés, ce service n'ayant pas de liste ; nommez tout autre modèle de la même façon)
 doctor-gateway-lists-label = listes de modèles
 doctor-gateway-whitelist = la liste blanche nomme { $count } des modèles listés par la passerelle, et les autres sont masqués

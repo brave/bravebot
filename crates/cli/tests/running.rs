@@ -16015,6 +16015,102 @@ fn an_openai_key_is_in_no_file_a_run_writes_and_nothing_it_prints() {
     }
 }
 
+/// BACKEND-79, CRED-14: the key of an `azure` entry is in no file a run writes and in nothing it
+/// prints. One stand-in answers and the other refuses with a body that repeats the key, so a body
+/// copied into a record or a message would carry it. The key comes from `AZURE_API_KEY`, which the
+/// entry names no `env` for, and the entry is reached at the stand-in by its stated `baseURL`.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[test]
+fn an_azure_key_is_in_no_file_a_run_writes_and_nothing_it_prints() {
+    const KEY: &str = "placeholder-azure-key-5d7c02";
+    fn text_under(directory: &Path, found: &mut Vec<(PathBuf, String)>) {
+        for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                text_under(&path, found);
+            } else {
+                let text =
+                    String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
+                found.push((path, text));
+            }
+        }
+    }
+    let environment = [
+        ("SERVICES_KEY_AICHAT", "a-services-key"),
+        ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+        ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ("AZURE_API_KEY", KEY),
+    ];
+    let settings = |port: u16| {
+        format!(
+            r#"{{"provider": {{"azure": {{
+                "options": {{"resourceName": "my-resource",
+                             "baseURL": "http://127.0.0.1:{port}/openai/v1", "maxRetries": 0}},
+                "models": {{"reasons-only": {{}}}}}}}},
+                "model": "azure/reasons-only"}}"#
+        )
+    };
+    let answering = a_gateway(r#"["tools"]"#, answered("a reply"));
+    let refusing = a_gateway(r#"["tools"]"#, |_| {
+        http(
+            401,
+            &format!(r#"{{"error": {{"message": "Access denied due to invalid key {KEY}"}}}}"#),
+        )
+    });
+
+    for (case, gateway) in [("answered", &answering), ("refused", &refusing)] {
+        let scratch = Scratch::new(&format!("cli-running-azure-key-{case}"))
+            .with_settings(&settings(gateway.port));
+        let output = bravebot(
+            &scratch.path,
+            &environment,
+            &["--json", "-p", "say something"],
+        );
+        let (stdout, stderr) = said(&output);
+        assert_eq!(
+            output.status.success(),
+            case == "answered",
+            "{case}: {stdout}{stderr}"
+        );
+        assert!(
+            !requests(gateway).is_empty(),
+            "the {case} run never asked the stand-in: {stdout}{stderr}"
+        );
+
+        let mut files = Vec::new();
+        text_under(&scratch.path.join(".bravebot"), &mut files);
+        if case == "answered" {
+            let id = session_of(&stdout).unwrap_or_else(|| panic!("no session id in {stdout}"));
+            for ending in [format!("{id}.json"), format!("{id}.audit.jsonl")] {
+                assert!(
+                    files
+                        .iter()
+                        .any(|(path, _)| path.to_string_lossy().ends_with(&ending)),
+                    "no file named {ending}: {:?}",
+                    files.iter().map(|(path, _)| path).collect::<Vec<_>>()
+                );
+            }
+        } else {
+            assert!(
+                stderr.contains("the service would not accept the credentials (HTTP 401)"),
+                "the refused run did not report the refusal: {stderr}"
+            );
+        }
+        for (what, text) in [("stdout", &stdout), ("stderr", &stderr)] {
+            assert!(
+                !text.contains(KEY),
+                "the key is in the {what} of the {case} run"
+            );
+        }
+        for (path, text) in &files {
+            assert!(
+                !text.contains(KEY),
+                "the key is in {path:?} after the {case} run"
+            );
+        }
+    }
+}
+
 /// CLI-12, BACKEND-37: a one-shot run whose credentials the service refuses reports it as the
 /// terminal does, in text and in `--json`: that the service would not accept the credentials, with
 /// the status, and the commands that show the sign-in or key in use and the endpoint. The address of

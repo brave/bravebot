@@ -215,10 +215,13 @@ A proxy the environment names carries this request as it carries every other
 one of opencode's `{env:...}` substitutions, is not offered, because this program makes no
 substitution and would send its requests nowhere. It is listed as left ([IMPORT-4](#IMPORT-4)).
 
-**An entry with no `npm` is read as opencode reads it.** opencode serves `azure`, `cohere`, `google`,
+**An entry with no `npm` is read as opencode reads it.** opencode serves `cohere`, `google`,
 `google-vertex` and `google-vertex-anthropic` through their own SDKs when the entry names none, and
-`anthropic` through the Anthropic one. An entry for one of the first five is left as naming another
-SDK ([IMPORT-4](#IMPORT-4)). Any other id with no `npm` is OpenAI-compatible, except `anthropic`.
+`anthropic` through the Anthropic one. An entry for one of the first four is left as naming another
+SDK ([IMPORT-4](#IMPORT-4)), except `google-vertex`, which is read as [BACKEND-49](backends.md#BACKEND-49)
+says. An `azure` entry is offered where it names a resource, since it is reached as
+[BACKEND-79](backends.md#BACKEND-79) says, and its `@ai-sdk/azure` SDK is the one it is read as. Any
+other id with no `npm` is OpenAI-compatible, except `anthropic`.
 
 **An `anthropic` entry is reached through the Messages API** ([BACKEND-57](backends.md#BACKEND-57)),
 whether it names no `npm` or `@ai-sdk/anthropic`, and is offered at `https://api.anthropic.com/v1`

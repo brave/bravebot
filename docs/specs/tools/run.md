@@ -1034,6 +1034,7 @@ as their own terminal does, and nothing else about it is gated either.
 `verified-by: bravebot_config::lib::a_gateway_blocks_token_variables_are_the_ones_it_reads`
 `verified-by: bravebot_config::lib::a_managed_gateway_block_decides_which_variables_are_gateway_tokens`
 `verified-by: bravebot_config::lib::google_api_key_is_a_gateway_token_only_while_vertex_is_configured`
+`verified-by: bravebot_config::lib::the_azure_key_variable_is_a_gateway_token_wherever_the_service_is_configured`
 `verified-by: bravebot_agent::exec::a_gateways_environment_token_does_not_reach_a_program_it_runs`
 `verified-by: bravebot_agent::exec::no_stage_of_a_pipeline_sees_a_gateways_environment_token`
 `verified-by: bravebot_agent::exec::a_steps_own_assignment_of_a_withheld_name_does_not_reach_that_step`

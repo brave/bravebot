@@ -1849,6 +1849,9 @@ pub(crate) fn gateway_models(provider: &bravebot_config::provider::Provider) -> 
             .collect::<Vec<_>>()
             .join(", ");
     }
+    if provider.has_no_roster() {
+        return t!(doctor_gateway_models_deployments).to_string();
+    }
     match provider.compiled_roster() {
         Some(compiled) => {
             let models = compiled

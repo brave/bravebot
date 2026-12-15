@@ -773,6 +773,7 @@ doctor-gateway-keys-unreadable =
 # so the identifier is somewhere a log of the failure holds it (CLI-6).
 doctor-ended = the report above holds a problem that ends this run in failure
 doctor-gateway-models-absent = none configured (the gateway is asked what it serves)
+doctor-gateway-models-deployments = none configured (this service has no listing; name each deployment under models)
 doctor-gateway-models-compiled = { $models } (built in, since this service has no listing; name any other the same way)
 doctor-gateway-lists-label = model lists
 doctor-gateway-whitelist = whitelist names { $count } of the models the gateway lists, and the rest are hidden

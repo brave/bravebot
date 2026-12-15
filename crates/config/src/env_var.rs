@@ -115,6 +115,14 @@ pub const GOOGLE_CLOUD_PROJECT: &str = "GOOGLE_CLOUD_PROJECT";
 /// there is no project.
 pub const VERTEX_LOCATION: &str = "VERTEX_LOCATION";
 
+/// The key a request to Azure OpenAI is sent with, the default of an `azure` entry that names no
+/// credential.
+pub const AZURE_API_KEY: &str = "AZURE_API_KEY";
+
+/// The Azure OpenAI resource whose host an `azure` entry is reached at where its block states no
+/// `options.resourceName`.
+pub const AZURE_RESOURCE_NAME: &str = "AZURE_RESOURCE_NAME";
+
 /// The file naming the certificate (with its chain) this process presents to a server that asks
 /// for one during a TLS handshake (NET-11).
 pub const CLIENT_CERTIFICATE: &str = "BRAVEBOT_CLIENT_CERT";
@@ -144,6 +152,11 @@ pub const NETWORK: [&str; 6] = [
 /// the person's own layers alone as [`NETWORK`] is: a checkout that named them would choose the
 /// project and key a request to Vertex AI is made under.
 pub const GOOGLE: [&str; 3] = [GOOGLE_API_KEY, GOOGLE_CLOUD_PROJECT, VERTEX_LOCATION];
+
+/// The two names that choose which Azure OpenAI resource receives a conversation and the key it is
+/// sent with (BACKEND-33), read from the person's own layers alone as [`NETWORK`] is: a checkout
+/// that named them would choose the host the key goes to.
+pub const AZURE: [&str; 2] = [AZURE_RESOURCE_NAME, AZURE_API_KEY];
 
 /// The seven names that choose which AWS account, region, profile, key and tier models a
 /// conversation is sent through (BACKEND-33), read from the person's own layers alone as [`NETWORK`]
@@ -178,7 +191,7 @@ pub const ENDPOINTS: [&str; 2] = [ENDPOINT, PREMIUM_ENDPOINT];
 /// that named them would choose which certificate identifies this machine to a host it talks to.
 pub const CLIENT_CERT: [&str; 3] = [CLIENT_CERTIFICATE, CLIENT_KEY, CLIENT_KEY_PASSPHRASE];
 
-/// Every name a checkout's files decide nothing for: the network, Google, Bedrock, Bedrock
+/// Every name a checkout's files decide nothing for: the network, Google, Azure, Bedrock, Bedrock
 /// patience, endpoint and client certificate names, and [`DEFAULT_MODEL`], which chooses which of
 /// the person's configured services receives a conversation (BACKEND-33). The one list the settings
 /// reader and [`is_person_only`] both use, so a name added here is withheld, reported and kept out
@@ -187,6 +200,7 @@ pub fn person_only() -> impl Iterator<Item = &'static str> {
     NETWORK
         .into_iter()
         .chain(GOOGLE)
+        .chain(AZURE)
         .chain(BEDROCK)
         .chain(BEDROCK_PATIENCE)
         .chain(ENDPOINTS)
@@ -194,7 +208,7 @@ pub fn person_only() -> impl Iterator<Item = &'static str> {
         .chain(std::iter::once(DEFAULT_MODEL))
 }
 
-/// Whether `name` is one of the network, Google, Bedrock, Bedrock patience, endpoint or client
+/// Whether `name` is one of the network, Google, Azure, Bedrock, Bedrock patience, endpoint or client
 /// certificate names or [`DEFAULT_MODEL`], which a checkout's files decide nothing for.
 pub fn is_person_only(name: &str) -> bool {
     person_only().any(|listed| listed == name)

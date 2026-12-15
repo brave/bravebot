@@ -1768,6 +1768,15 @@ pub fn gateways(
             {
                 providers.extend(provider::Provider::from_environment(lookup));
             }
+            // As for Vertex AI, the environment names an Azure OpenAI resource only where no
+            // configured block already has a host. A block that names no host and no resource is
+            // completed by `AZURE_RESOURCE_NAME`, so a copied opencode block works unedited.
+            if !providers.iter().any(|entry| entry.id == provider::AZURE_ID) {
+                providers.extend(provider::Provider::azure_from_environment(
+                    settings.azure_entry(),
+                    lookup,
+                ));
+            }
             providers
         }
     }
@@ -4819,6 +4828,35 @@ mod tests {
         assert_eq!(route.key, "z-ai/glm-4.6");
     }
 
+    /// BACKEND-76: an Azure model's `modelID`, else `id`, is the deployment name the route sends, and
+    /// the key it is listed under stays the label the person picks it by.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_azure_model_is_sent_as_the_deployment_its_model_id_or_id_names() {
+        let settings = Settings::parse(
+            r#"{"provider": {"azure": {
+                "options": {"resourceName": "my-resource"},
+                "models": {
+                    "coding": {"modelID": "prod-deployment", "id": "loses"},
+                    "by-id": {"id": "other-deployment"},
+                    "plain": {}
+                }
+            }}}"#,
+        );
+        let config =
+            Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
+                .expect("configured");
+        for (picked, sent) in [
+            ("azure/coding", "prod-deployment"),
+            ("azure/by-id", "other-deployment"),
+            ("azure/plain", "plain"),
+        ] {
+            let route = config.provider_for(picked).expect("the azure entry");
+            assert_eq!(route.provider.id, provider::AZURE_ID, "{picked}");
+            assert_eq!(route.sent, sent, "{picked}");
+        }
+    }
+
     /// BACKEND-76: an entry that sets none of `modelID`, `id`, and `name` is sent and labelled as
     /// the key it is listed under. A blank value is the same as a missing one.
     #[test]
@@ -6858,6 +6896,76 @@ mod tests {
         }
     }
 
+    fn azure_env(key: &str) -> Option<String> {
+        match key {
+            env_var::AZURE_RESOURCE_NAME => Some("env-resource".into()),
+            env_var::AZURE_API_KEY => Some("placeholder-azure-key".into()),
+            _ => None,
+        }
+    }
+
+    fn azure_of(config: &Config) -> Option<&provider::Provider> {
+        config.providers.iter().find(|p| p.id == provider::AZURE_ID)
+    }
+
+    /// A copied opencode block has no resource name and no `env`: the variables complete it, and an
+    /// exported key is the one a request reads.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn azure_variables_complete_a_block_that_names_neither_resource_nor_key() {
+        let settings = Settings::parse(r#"{"provider": {"azure": {"models": {"gpt-4o": {}}}}}"#);
+        let config = resolved(&settings, azure_env, |_| None).expect("configured");
+        let azure = azure_of(&config).expect("an azure service");
+        assert_eq!(
+            azure.base_url,
+            "https://env-resource.openai.azure.com/openai/v1"
+        );
+        assert!(azure.offers("gpt-4o"));
+        assert_eq!(
+            token_of(&azure.credential(azure_env)),
+            Some("placeholder-azure-key")
+        );
+    }
+
+    /// A block that names its own resource is read as written: the variable never replaces it, and
+    /// an invalid name configures nothing rather than falling back to the variable's host.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn azure_resource_variable_never_replaces_a_block_that_states_a_host() {
+        for options in [
+            r#"{"resourceName": "block-resource"}"#,
+            r#"{"resourceName": "bad.example/x"}"#,
+            r#"{"baseURL": "https://proxy.example.invalid/v1"}"#,
+        ] {
+            let settings = Settings::parse(&format!(
+                r#"{{"provider": {{"azure": {{"options": {options}}}}}}}"#
+            ));
+            let config = resolved(&settings, azure_env, complete_env).expect("configured");
+            if let Some(azure) = azure_of(&config) {
+                assert!(!azure.base_url.contains("env-resource"), "{options}");
+            }
+        }
+    }
+
+    /// The variables alone name the service only with a key too, and a variable that is not a host
+    /// label names nothing.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn the_environment_names_an_azure_service_only_with_a_valid_resource_and_a_key() {
+        let config = resolved(&Settings::default(), azure_env, complete_env).expect("configured");
+        assert!(azure_of(&config).is_some());
+        let no_key = |key: &str| (key == env_var::AZURE_RESOURCE_NAME).then(|| "r1".to_string());
+        let config = resolved(&Settings::default(), no_key, complete_env).expect("configured");
+        assert!(azure_of(&config).is_none());
+        let evil = |key: &str| match key {
+            env_var::AZURE_RESOURCE_NAME => Some("evil.example/x".to_string()),
+            env_var::AZURE_API_KEY => Some("k".to_string()),
+            _ => None,
+        };
+        let config = resolved(&Settings::default(), evil, complete_env).expect("configured");
+        assert!(azure_of(&config).is_none());
+    }
+
     #[test]
     fn the_environment_names_a_google_vertex_service_when_no_block_does() {
         let config = resolved(&Settings::default(), google_env, |_| None).expect("configured");
@@ -7210,6 +7318,69 @@ mod tests {
         let none = managed::scratch("gateway-variables-no-vertex", r#"{"provider": {}}"#);
         let replaced =
             gateway_variables_under(&Settings::default(), &none, google_env, complete_env);
+        assert!(
+            replaced.is_empty(),
+            "a managed layer with no gateway left {replaced:?}"
+        );
+    }
+
+    /// BACKEND-79, RUN-12: the key an `azure` service reads is a gateway token, so a program a run
+    /// starts is not handed it, whichever way the service is named: by an entry that names no `env`,
+    /// by the two variables alone, or by an entry that names its own variable, which is then the
+    /// one withheld. A key held only in `options.apiKey` is in no variable, as for every gateway.
+    #[test]
+    fn the_azure_key_variable_is_a_gateway_token_wherever_the_service_is_configured() {
+        let withheld = |json: &str, exported: fn(&str) -> Option<String>| {
+            gateway_variables_under(
+                &Settings::parse(json),
+                &Managed::default(),
+                exported,
+                |_| None,
+            )
+        };
+        let key_only = |k: &str| (k == env_var::AZURE_API_KEY).then(|| "placeholder".to_string());
+        let expected = vec![env_var::AZURE_API_KEY.to_string()];
+
+        for json in [
+            r#"{"provider": {"azure": {"options": {"resourceName": "r1"}, "models": {"gpt-4o": {}}}}}"#,
+            r#"{"provider": {"azure": {"options": {"baseURL": "https://proxy.invalid/v1"}}}}"#,
+        ] {
+            assert_eq!(withheld(json, key_only), expected, "{json}");
+        }
+        assert!(
+            withheld(
+                r#"{"provider": {"azure": {"models": {"gpt-4o": {}}}}}"#,
+                key_only
+            )
+            .is_empty(),
+            "an entry with no host and no resource name configures nothing"
+        );
+        let completed = r#"{"provider": {"azure": {"models": {"gpt-4o": {}}}}}"#;
+        assert_eq!(
+            withheld(completed, azure_env),
+            expected,
+            "an entry completed by AZURE_RESOURCE_NAME"
+        );
+        assert_eq!(withheld("{}", azure_env), expected, "the environment route");
+
+        let named = r#"{"provider": {"azure": {"env": ["MY_AZURE_KEY"],
+            "options": {"resourceName": "r1"}}}}"#;
+        assert_eq!(
+            withheld(named, azure_env),
+            vec!["MY_AZURE_KEY".to_string()],
+            "an entry's own variable is the one withheld"
+        );
+
+        let held_in_the_entry = r#"{"provider": {"azure": {"options":
+            {"resourceName": "r1", "apiKey": "placeholder-entry-key"}}}}"#;
+        assert!(
+            withheld(held_in_the_entry, key_only).is_empty(),
+            "a key held in the entry names no variable"
+        );
+        assert!(withheld("{}", |_| None).is_empty(), "no key, no service");
+
+        let none = managed::scratch("gateway-variables-no-azure", r#"{"provider": {}}"#);
+        let replaced = gateway_variables_under(&Settings::default(), &none, azure_env, |_| None);
         assert!(
             replaced.is_empty(),
             "a managed layer with no gateway left {replaced:?}"

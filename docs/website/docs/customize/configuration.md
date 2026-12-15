@@ -273,10 +273,10 @@ spelling: seven of the ten above, plus the seven AWS ones and the two for retrie
 the file, except where an [administrator pinned it](managed-settings.md), and except for
 `BRAVEBOT_DEFAULT_MODEL`, which the top-level [`model`](#model) key outranks.
 
-Twenty-one names are read from your own file and the file `--settings` names, and from no
+Twenty-three names are read from your own file and the file `--settings` names, and from no
 project or local file: `BRAVEBOT_DEFAULT_MODEL`, because it chooses which of your configured
 services receives a conversation, the six network names `SSL_CERT_FILE`, `SSL_CERT_DIR`, `ALL_PROXY`,
-`HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and the three Google names. So are the seven Bedrock names
+`HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, the three Google names and the two Azure names `AZURE_RESOURCE_NAME` and `AZURE_API_KEY`. So are the seven Bedrock names
 `BRAVEBOT_USE_BEDROCK`, `AWS_REGION`, `AWS_PROFILE`, `AWS_BEARER_TOKEN_BEDROCK` and the three `ANTHROPIC_DEFAULT_*_MODEL` tiers,
 because they choose the AWS account a conversation is sent through or, for the key, which key it is sent with, `BRAVEBOT_BEDROCK_MAX_RETRIES` and
 `BRAVEBOT_BEDROCK_IDLE_TIMEOUT_MS`, because a count or a gap a checkout raised would multiply the requests

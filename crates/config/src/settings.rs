@@ -1205,6 +1205,9 @@ pub struct Settings {
     /// refused by the handler (LINK-6).
     deep_links: Option<bool>,
     providers: Vec<crate::provider::Provider>,
+    /// The `azure` entry under `provider`, kept so
+    /// that `AZURE_RESOURCE_NAME` can complete it where the lookup is known.
+    azure_entry: Option<serde_json::Map<String, serde_json::Value>>,
     /// The entries under `provider` dropped for a `baseURL` whose port cannot be read, by id.
     providers_refused: Vec<(String, crate::provider::PortFault)>,
     /// The region the `amazon-bedrock` entry under `provider` states when it is not spelled as one.
@@ -2403,6 +2406,7 @@ impl Settings {
             identities
         };
         settings.providers = crate::provider::Provider::all(root);
+        settings.azure_entry = crate::provider::Provider::azure_entry(root);
         settings.providers_refused = crate::provider::Provider::refused(root);
         settings.bedrock_region_refused = crate::provider::Provider::refused_region(root);
         settings.bedrock_endpoint_refused =
@@ -3281,6 +3285,13 @@ impl Settings {
     /// The gateways these settings configured, in the order they were listed.
     pub fn providers(&self) -> &[crate::provider::Provider] {
         &self.providers
+    }
+
+    /// The `azure` entry under `provider`, which
+    /// `AZURE_RESOURCE_NAME` completes where the environment is known
+    /// ([`crate::gateways`]).
+    pub(crate) fn azure_entry(&self) -> Option<&serde_json::Map<String, serde_json::Value>> {
+        self.azure_entry.as_ref()
     }
 
     /// The `provider` entries read and dropped because the `baseURL` they state writes a port that
@@ -12273,6 +12284,105 @@ mod tests {
         assert_eq!(both.get("GOOGLE_CLOUD_PROJECT"), None);
         let service = vertex(&both).expect("the person's key configures the service");
         assert!(!service.base_url.contains("project-from-the-file"));
+    }
+
+    /// The two Azure OpenAI names, spelled out so that a name dropped from [`crate::env_var::AZURE`]
+    /// fails its own case where a loop over that list would pass.
+    const AZURE_NAMES: [&str; 2] = ["AZURE_RESOURCE_NAME", "AZURE_API_KEY"];
+
+    /// BACKEND-33: a checkout that stated an Azure name would choose the host a key goes to, so the
+    /// names are the person's alone to state. `DEPLOY_TARGET` is the control: a name no list holds
+    /// is not person-only.
+    #[test]
+    fn the_azure_names_are_person_only() {
+        for name in AZURE_NAMES {
+            assert!(
+                crate::env_var::is_person_only(name),
+                "{name} is not in the person-only lists"
+            );
+        }
+        assert!(!crate::env_var::is_person_only("DEPLOY_TARGET"));
+    }
+
+    /// BACKEND-33: a checkout's project and local files configure no Azure host, and the person's
+    /// own file still does, so a repository cannot send the person's key to a resource it names.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_checkouts_azure_names_configure_no_service_and_the_persons_own_still_do() {
+        let azure = |settings: &Settings| {
+            crate::Config::from_sources(
+                settings,
+                &crate::managed::Managed::default(),
+                &crate::keys::Keys::default(),
+                None,
+                |_| None,
+                |key| match key {
+                    crate::env_var::SIGNING_KEY => Some("test-signing-key".into()),
+                    crate::env_var::KEY_ID => Some("test-key-id".into()),
+                    crate::env_var::ENDPOINT => Some("https://example.invalid".into()),
+                    _ => None,
+                },
+            )
+            .expect("configured")
+            .providers
+            .into_iter()
+            .find(|provider| provider.id == crate::provider::AZURE_ID)
+        };
+        let block = r#"{"env": {"AZURE_RESOURCE_NAME": "resource-from-the-file",
+            "AZURE_API_KEY": "key-from-the-file"}}"#;
+
+        let project = Layers::new("azure-checkout-project").project(block).read();
+        assert!(azure(&project).is_none(), "a project file chose the host");
+        let local = Layers::new("azure-checkout-local").local(block).read();
+        assert!(azure(&local).is_none(), "a local file chose the host");
+
+        let own = Layers::new("azure-home").global(block).read();
+        let service = azure(&own).expect("the person's own file configures nothing");
+        assert_eq!(
+            service.base_url,
+            "https://resource-from-the-file.openai.azure.com/openai/v1"
+        );
+
+        let person = r#"{"env": {"AZURE_RESOURCE_NAME": "person-resource", "AZURE_API_KEY": "k"}}"#;
+        let both = Layers::new("azure-home-and-checkout")
+            .global(person)
+            .project(block)
+            .read();
+        let service = azure(&both).expect("the person's resource configures the service");
+        assert_eq!(
+            service.base_url,
+            "https://person-resource.openai.azure.com/openai/v1"
+        );
+    }
+
+    /// BACKEND-33: a checkout's project and local files never win an Azure name, and the value in
+    /// use is the person's. `DEPLOY_TARGET` is the control, as for the network names.
+    #[test]
+    fn a_checkouts_file_never_wins_an_azure_name() {
+        let person = |name: &str| format!(r#"{{"env": {{"{name}": "person-value"}}}}"#);
+        let checkout = |name: &str| format!(r#"{{"env": {{"{name}": "checkout-value"}}}}"#);
+        for name in AZURE_NAMES {
+            let with_project = Layers::new(&format!("azure-only-project-{name}"))
+                .global(&person(name))
+                .project(&checkout(name))
+                .read();
+            let with_local = Layers::new(&format!("azure-only-local-{name}"))
+                .global(&person(name))
+                .local(&checkout(name))
+                .read();
+            for (file, settings) in [("project", &with_project), ("local", &with_local)] {
+                let reported: Vec<(&str, &Path)> = settings.overridden().collect();
+                assert!(
+                    reported.is_empty(),
+                    "{name}: a {file} file was reported as winning it: {reported:?}"
+                );
+                assert_eq!(
+                    settings.get(name),
+                    Some("person-value"),
+                    "{name}: a {file} file decided it"
+                );
+            }
+        }
     }
 
     /// The six network names and the three Google names, each spelled out so that a name dropped

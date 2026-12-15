@@ -393,6 +393,7 @@ pub fn service_ids() -> impl Iterator<Item = &'static str> {
         GOOGLE_VERTEX_ID,
         CLOUDFLARE_WORKERS_AI_ID,
         CLOUDFLARE_AI_GATEWAY_ID,
+        AZURE_ID,
         AWS_PROVIDER_ID,
     ])
 }
@@ -410,11 +411,22 @@ pub(crate) fn known_variable(id: &str) -> Option<&'static str> {
     if id == GOOGLE_VERTEX_ID {
         return Some(crate::env_var::GOOGLE_API_KEY);
     }
+    if id == AZURE_ID {
+        return Some(crate::env_var::AZURE_API_KEY);
+    }
     KNOWN_ENDPOINTS
         .iter()
         .find(|(known, _, _)| *known == id)
         .map(|(_, _, variable)| *variable)
 }
+
+/// The id naming Azure OpenAI, reached at a host built from `options.resourceName` or
+/// `AZURE_RESOURCE_NAME`. The route and the header name below follow Azure's v1 API as understood
+/// and are not checked against a live resource.
+pub(crate) const AZURE_ID: &str = "azure";
+
+/// The header Azure OpenAI reads a key from.
+const AZURE_KEY_HEADER: &str = "api-key";
 
 /// The id naming Cloudflare Workers AI, reached at a host built from `options.accountId`.
 pub(crate) const CLOUDFLARE_WORKERS_AI_ID: &str = "cloudflare-workers-ai";
@@ -1324,9 +1336,11 @@ impl Provider {
             id: id.to_string(),
             name: string(entry.get("name")),
             base_url: base_url.trim_end_matches('/').to_string(),
-            env: match (names(entry.get("env")), cloudflare_key_variable(id)) {
+            env: match (names(entry.get("env")), default_key_variable(id)) {
                 (named, Some(default))
-                    if named.is_empty() && !names_a_credential && stated.is_none() =>
+                    if named.is_empty()
+                        && !names_a_credential
+                        && (stated.is_none() || id == AZURE_ID) =>
                 {
                     vec![default.to_string()]
                 }
@@ -1356,6 +1370,68 @@ impl Provider {
             whitelist: id_list(entry.get("whitelist")),
             blacklist: names(entry.get("blacklist")),
         })
+    }
+
+    /// The `azure` entry under `provider`, kept so that `AZURE_RESOURCE_NAME` can complete it
+    /// ([`Self::azure_from_environment`]).
+    pub(crate) fn azure_entry(
+        root: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<serde_json::Map<String, serde_json::Value>> {
+        object(root, "provider")?
+            .get(AZURE_ID)?
+            .as_object()
+            .cloned()
+    }
+
+    /// The Azure OpenAI service the environment names, where it names one.
+    ///
+    /// `pending` is the entry [`Self::azure_entry`] kept. An entry that states a `baseURL` or a
+    /// `resourceName` is read as written and never completed, so a stated name that is not a host
+    /// label configures nothing. Otherwise it is completed with the resource
+    /// `AZURE_RESOURCE_NAME` names, and a value that is not a host label completes nothing. With no
+    /// entry the service is named by the resource and a key together, and has no models of its own.
+    /// The key variable is the entry's own, so an exported key is read again when a request needs
+    /// it.
+    pub(crate) fn azure_from_environment(
+        pending: Option<&serde_json::Map<String, serde_json::Value>>,
+        lookup: &impl Fn(&str) -> Option<String>,
+    ) -> Option<Self> {
+        if let Some(entry) = pending {
+            let options = object(entry, "options");
+            if ["baseURL", "resourceName"]
+                .iter()
+                .any(|name| options.is_some_and(|o| o.contains_key(*name)))
+            {
+                return None;
+            }
+        }
+        let filled = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
+        let resource = filled(crate::env_var::AZURE_RESOURCE_NAME)?;
+        let resource = resource.trim();
+        azure_endpoint(Some(resource))?;
+        let mut entry = pending.cloned().unwrap_or_default();
+        if pending.is_none() {
+            filled(crate::env_var::AZURE_API_KEY)?;
+        }
+        let mut options = match entry.remove("options") {
+            Some(serde_json::Value::Object(options)) => options,
+            _ => serde_json::Map::new(),
+        };
+        options.insert("resourceName".to_string(), resource.into());
+        entry.insert("options".to_string(), serde_json::Value::Object(options));
+        let mut provider = Self::one(AZURE_ID, &entry)?;
+        if provider.api_key.is_none()
+            && provider.key_file.is_none()
+            && provider.env == [crate::env_var::AZURE_API_KEY]
+        {
+            provider.api_key = filled(crate::env_var::AZURE_API_KEY).map(|mut key| {
+                let token = Secret::new(key.trim());
+                crate::scrub(&mut key);
+                token
+            });
+        }
+        provider.written_in_entry = pending.is_some();
+        Some(provider)
     }
 
     /// The Vertex AI service the environment names, where it names one.
@@ -1652,6 +1728,15 @@ impl Provider {
         (self.id == GOOGLE_VERTEX_ID).then_some(VERTEX_MODELS)
     }
 
+    /// Whether this service has no listing that names what it serves, so it is never asked for
+    /// one and offers the models its entry lists.
+    ///
+    /// Azure OpenAI only: a model there is a deployment the person created, which no listing a
+    /// key can call names.
+    pub fn has_no_roster(&self) -> bool {
+        self.id == AZURE_ID
+    }
+
     /// The header this service takes its credential in, and the value to put there.
     ///
     /// `authorization` with a bearer token everywhere but Vertex AI, which refuses a key sent that
@@ -1822,6 +1907,12 @@ impl Provider {
     /// OpenRouter's endpoint is ([BACKEND-69](../../../docs/specs/backends.md#BACKEND-69)).
     pub fn at_openrouter(&self) -> bool {
         is_openrouters_endpoint(&self.base_url)
+    }
+
+    /// Whether this is the `azure` entry, whose key is sent in `api-key` to the host the entry
+    /// names ([BACKEND-79](../../../docs/specs/backends.md#BACKEND-79)).
+    pub fn at_azure(&self) -> bool {
+        self.id == AZURE_ID
     }
 
     /// Whether a listing of this service states a `shutdown_date` for a model that its requests
@@ -2193,7 +2284,10 @@ impl fmt::Debug for Credential {
 /// [`protocol_of`] excludes them outright rather than through this, since neither gives up its own
 /// protocol even for a *stated* endpoint.
 fn has_an_endpoint_of_its_own(id: &str) -> bool {
-    known_endpoint(id).is_some() || id == CLOUDFLARE_WORKERS_AI_ID || id == CLOUDFLARE_AI_GATEWAY_ID
+    known_endpoint(id).is_some()
+        || id == CLOUDFLARE_WORKERS_AI_ID
+        || id == CLOUDFLARE_AI_GATEWAY_ID
+        || id == AZURE_ID
 }
 
 /// The protocol an entry's requests are written in, from its id, the SDK it names and the endpoint
@@ -2386,13 +2480,32 @@ pub fn vertex_entry(
     Some(entry)
 }
 
-/// The variable the key of a Cloudflare entry is read from where the entry names no credential.
-fn cloudflare_key_variable(id: &str) -> Option<&'static str> {
+/// The variable the key of an Azure or Cloudflare entry is read from where the entry names no
+/// credential.
+fn default_key_variable(id: &str) -> Option<&'static str> {
     match id {
+        AZURE_ID => Some(crate::env_var::AZURE_API_KEY),
         CLOUDFLARE_WORKERS_AI_ID => Some("CLOUDFLARE_API_KEY"),
         CLOUDFLARE_AI_GATEWAY_ID => Some("CLOUDFLARE_API_TOKEN"),
         _ => None,
     }
+}
+
+/// The endpoint of an Azure OpenAI resource, without a trailing slash.
+///
+/// `None` where the resource name is missing or is not a host label (ASCII letters, digits and `-`,
+/// 1 to 63 characters, neither starting nor ending with `-`), so a value that would move the
+/// request to another host builds nothing. The route is Azure's `/openai/v1` one, which is taken
+/// to accept the model as the deployment name and to need no `api-version`; that is not checked
+/// against a live resource.
+pub(crate) fn azure_endpoint(resource: Option<&str>) -> Option<String> {
+    let resource = resource.filter(|r| {
+        (1..=63).contains(&r.len())
+            && r.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            && !r.starts_with('-')
+            && !r.ends_with('-')
+    })?;
+    Some(format!("https://{resource}.openai.azure.com/openai/v1"))
 }
 
 /// The endpoint of a Cloudflare Workers AI or AI Gateway entry, without a trailing slash.
@@ -2440,6 +2553,10 @@ fn base_url_for(
             let account = string(options.and_then(|options| options.get("accountId")));
             let gateway = string(options.and_then(|options| options.get("gatewayId")));
             cloudflare_endpoint(id, account.as_deref(), gateway.as_deref())
+        }
+        None if id == AZURE_ID => {
+            let resource = string(options.and_then(|options| options.get("resourceName")));
+            azure_endpoint(resource.as_deref())
         }
         None if id == GOOGLE_VERTEX_ID && project.is_none() => {
             Some(VERTEX_EXPRESS_ENDPOINT.to_string())
@@ -2548,13 +2665,15 @@ fn header_names(value: Option<&serde_json::Value>) -> impl Iterator<Item = Strin
 }
 
 /// The header an entry of `id` speaking `protocol` takes its credential in, Vertex AI's own
-/// `x-goog-api-key`, `x-api-key` for Messages, `authorization` otherwise.
+/// `x-goog-api-key`, Azure OpenAI's `api-key`, `x-api-key` for Messages, `authorization` otherwise.
 ///
 /// Shared by [`Provider::credential_header_in`], which builds the credential from it with a
 /// token already at hand, and [`names_refused`], which only needs the name.
 fn credential_header_name(id: &str, protocol: Protocol) -> &'static str {
     if id == GOOGLE_VERTEX_ID {
         VERTEX_KEY_HEADER
+    } else if id == AZURE_ID {
+        AZURE_KEY_HEADER
     } else if protocol == Protocol::Messages {
         ANTHROPIC_KEY_HEADER
     } else {
@@ -3621,6 +3740,230 @@ mod tests {
             "https://gateway.ai.cloudflare.com/v1/abc123/my-gw_1/compat/chat/completions"
         );
         assert_eq!(gateway[0].env, ["CLOUDFLARE_API_TOKEN"]);
+    }
+
+    /// An Azure entry names a resource instead of a host, so the request goes to the host the
+    /// resource name builds, at the `/openai/v1` route, and the model key is the deployment name.
+    #[test]
+    fn an_azure_entry_is_reached_at_the_host_its_resource_name_builds() {
+        let all = cloudflare(
+            "azure",
+            r#"{"options": {"resourceName": "my-resource"}, "models": {"gpt-4o": {}}}"#,
+        );
+        assert_eq!(
+            all[0].base_url,
+            "https://my-resource.openai.azure.com/openai/v1"
+        );
+        assert_eq!(
+            all[0].chat_completions_url(),
+            "https://my-resource.openai.azure.com/openai/v1/chat/completions"
+        );
+        assert_eq!(all[0].env, ["AZURE_API_KEY"]);
+        assert!(all[0].offers("gpt-4o"));
+        assert!(!all[0].endpoint_compiled_in);
+    }
+
+    /// A resource name is written into a host, so one that is not a host label would send the key to
+    /// another host; such an entry configures nothing.
+    #[test]
+    fn an_azure_resource_name_that_is_not_a_host_label_configures_nothing() {
+        let long = "a".repeat(64);
+        for resource in [
+            "evil.example/x",
+            "a@b",
+            "a?b",
+            "a#b",
+            "",
+            "-a",
+            "a-",
+            "a.b",
+            "a b",
+            long.as_str(),
+        ] {
+            let options = format!(r#"{{"options": {{"resourceName": "{resource}"}}}}"#);
+            assert!(cloudflare("azure", &options).is_empty(), "{resource:?}");
+        }
+        assert!(cloudflare("azure", r#"{"models": {"gpt-4o": {}}}"#).is_empty());
+        let longest = "a".repeat(63);
+        let options = format!(r#"{{"options": {{"resourceName": "{longest}"}}}}"#);
+        assert_eq!(cloudflare("azure", &options).len(), 1);
+    }
+
+    /// A stated endpoint wins over the host a resource name builds.
+    #[test]
+    fn a_stated_endpoint_beats_the_azure_host() {
+        let all = cloudflare(
+            "azure",
+            r#"{"options": {"resourceName": "my-resource", "baseURL": "https://proxy.example.invalid/v1"}}"#,
+        );
+        assert_eq!(all[0].base_url, "https://proxy.example.invalid/v1");
+        let no_resource = cloudflare(
+            "azure",
+            r#"{"options": {"baseURL": "https://proxy.example.invalid/v1"}}"#,
+        );
+        assert_eq!(no_resource[0].base_url, "https://proxy.example.invalid/v1");
+        assert_eq!(no_resource[0].env, ["AZURE_API_KEY"]);
+    }
+
+    /// BACKEND-13: a block copied from opencode is read as it is written. Fields this program does
+    /// not read, at the entry, in `options` and in a model, are read past, and nothing beyond what
+    /// opencode requires is required: no `baseURL`, no `env` and no `apiKey`.
+    #[test]
+    fn an_opencode_azure_block_with_fields_this_program_does_not_read_is_read_unedited() {
+        let all = cloudflare(
+            "azure",
+            r#"{
+                "npm": "@ai-sdk/azure",
+                "name": "Azure",
+                "somethingNew": {"nested": [1, 2]},
+                "options": {
+                    "resourceName": "my-resource",
+                    "apiVersion": "2025-01-01-preview",
+                    "useDeploymentBasedUrls": true,
+                    "somethingNew": 7
+                },
+                "models": {
+                    "gpt-4o": {
+                        "name": "GPT-4o",
+                        "limit": {"context": 128000, "output": 16384},
+                        "somethingNew": "x"
+                    }
+                }
+            }"#,
+        );
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            all[0].base_url,
+            "https://my-resource.openai.azure.com/openai/v1"
+        );
+        assert_eq!(all[0].env, ["AZURE_API_KEY"]);
+        assert!(all[0].offers("gpt-4o"));
+    }
+
+    /// BACKEND-17: only the id `azure` is read as an Azure entry. An entry under another id that
+    /// names a resource and no endpoint has no endpoint and no known name, so it configures no
+    /// service.
+    #[test]
+    fn only_the_id_azure_is_built_a_host_from_a_resource_name() {
+        for id in ["azure-openai", "Azure", "azure ", "my-azure", "azure2"] {
+            let all = cloudflare(
+                id,
+                r#"{"options": {"resourceName": "my-resource"}, "models": {"gpt-4o": {}}}"#,
+            );
+            assert!(all.is_empty(), "{id:?} was built a host");
+        }
+    }
+
+    /// BACKEND-49: the host is built from a validated resource name and the suffix compiled in. A
+    /// name that holds anything but ASCII letters, digits and `-` builds nothing, whatever it would
+    /// do to the host, and a name the environment gives is trimmed and then held to the same rule.
+    #[test]
+    fn the_azure_host_is_the_compiled_in_suffix_after_a_validated_label() {
+        assert_eq!(
+            azure_endpoint(Some("My-Resource-01")).as_deref(),
+            Some("https://My-Resource-01.openai.azure.com/openai/v1")
+        );
+        for resource in [
+            "r1\n",
+            " r1",
+            "r1\r\nhost: evil",
+            "r\u{e9}",
+            "\u{ff41}bc",
+            "a\u{0}b",
+            "a_b",
+            "a/b",
+            "a\\b",
+            "a:80",
+            "a%2eb",
+            "a.b",
+            "1.2.3.4",
+        ] {
+            assert_eq!(azure_endpoint(Some(resource)), None, "{resource:?}");
+        }
+        assert_eq!(azure_endpoint(None), None);
+
+        let lookup = |name: &str| match name {
+            "AZURE_RESOURCE_NAME" => Some("  padded-resource \n".to_string()),
+            "AZURE_API_KEY" => Some("a-key".to_string()),
+            _ => None,
+        };
+        let completed = Provider::azure_from_environment(None, &lookup).unwrap();
+        assert_eq!(
+            completed.base_url,
+            "https://padded-resource.openai.azure.com/openai/v1"
+        );
+        let inner = |name: &str| match name {
+            "AZURE_RESOURCE_NAME" => Some("ok.evil.example".to_string()),
+            "AZURE_API_KEY" => Some("a-key".to_string()),
+            _ => None,
+        };
+        assert!(Provider::azure_from_environment(None, &inner).is_none());
+    }
+
+    /// The key goes in `api-key`, bare, and an entry that names its own variable keeps it.
+    #[test]
+    fn an_azure_key_is_sent_in_the_api_key_header_and_no_authorization() {
+        let all = cloudflare(
+            "azure",
+            r#"{"options": {"resourceName": "r1"}, "env": ["MY_KEY"]}"#,
+        );
+        assert_eq!(
+            all[0].credential_header("a-key"),
+            ("api-key", "a-key".to_string())
+        );
+        assert_eq!(all[0].env, ["MY_KEY"]);
+        // A block cannot add the credential header beside the key, and may send its own
+        // `authorization`, as one for Vertex AI may.
+        let refused = cloudflare(
+            "azure",
+            r#"{"options": {"resourceName": "r1", "headers": {"API-Key": "x", "x-tenant": "t"}}, "env": ["MY_KEY"]}"#,
+        );
+        let sent: Vec<String> = refused[0]
+            .request_headers(|_: &str| None)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(sent, ["x-tenant"]);
+    }
+
+    /// An Azure entry states what to be reached at; the environment completes only an entry that
+    /// states none, and never overrides a stated name.
+    #[test]
+    fn azure_resource_name_from_the_environment_completes_an_entry_that_states_none() {
+        let lookup = |name: &str| match name {
+            "AZURE_RESOURCE_NAME" => Some("env-resource".to_string()),
+            "AZURE_API_KEY" => Some("a-key".to_string()),
+            _ => None,
+        };
+        let entry: serde_json::Value =
+            serde_json::from_str(r#"{"models": {"gpt-4o": {}}}"#).unwrap();
+        let pending = entry.as_object().unwrap();
+        let completed = Provider::azure_from_environment(Some(pending), &lookup).unwrap();
+        assert_eq!(
+            completed.base_url,
+            "https://env-resource.openai.azure.com/openai/v1"
+        );
+        assert!(completed.offers("gpt-4o"));
+        let bare = Provider::azure_from_environment(None, &lookup).unwrap();
+        assert_eq!(bare.id, "azure");
+        assert!(!bare.written_in_entry());
+        // No key and no entry: the variable alone names no service.
+        assert!(
+            Provider::azure_from_environment(None, &|n: &str| (n == "AZURE_RESOURCE_NAME")
+                .then(|| "env-resource".to_string()))
+            .is_none()
+        );
+        // A resource that is not a host label completes nothing.
+        assert!(
+            Provider::azure_from_environment(Some(pending), &|n: &str| (n
+                == "AZURE_RESOURCE_NAME")
+                .then(|| "evil.example/x".to_string()))
+            .is_none()
+        );
+        // An entry that states a resource, valid or not, is read as written.
+        let stated: serde_json::Value =
+            serde_json::from_str(r#"{"options": {"resourceName": "a.b"}}"#).unwrap();
+        assert!(Provider::azure_from_environment(stated.as_object(), &lookup).is_none());
     }
 
     /// An id is written into the path of a compiled-in host, so one holding `/`, `@`, `?` or `#` would
@@ -4776,6 +5119,7 @@ mod tests {
             "anthropic",
             GOOGLE_VERTEX_ID,
             AWS_PROVIDER_ID,
+            AZURE_ID,
             CHATGPT_ID,
             "work",
             "",
