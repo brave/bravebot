@@ -3008,20 +3008,21 @@ mod tests {
     fn a_malformed_step_is_named_as_the_plan_is_numbered() {
         let read = r#"{"capability":"FILE_READ","args":{"path":"a.md","out_slot":"doc"}}"#;
         let unnamed = format!(r#"{{"steps":[{read},{read},{{"args":{{}}}}]}}"#);
-        let Err(PlanError::Malformed(said)) = parse(&unnamed) else {
-            panic!("a step with no capability was parsed");
-        };
-        assert_eq!(said, "step 3 names no capability");
+        assert_eq!(
+            parse(&unnamed).err().map(|failure| failure.to_string()),
+            Some("the plan was not usable: step 3 names no capability".to_string())
+        );
 
         let nested = format!(
             r#"{{"steps":[{read},{{"capability":"FILE_READ","args":{{"path":{{"a":1}}}}}}]}}"#
         );
-        let Err(PlanError::Malformed(said)) = parse(&nested) else {
-            panic!("an argument outside the grammar was parsed");
-        };
         assert_eq!(
-            said,
-            "step 2: 'path' is not text, a whole number, or a list of names"
+            parse(&nested).err().map(|failure| failure.to_string()),
+            Some(
+                "the plan was not usable: step 2: 'path' is not text, a whole number, or a list \
+                 of names"
+                    .to_string()
+            )
         );
     }
 
