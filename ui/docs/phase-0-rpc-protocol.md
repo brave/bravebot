@@ -1478,6 +1478,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 
 ```json
 { "call": 7, "verb": "read", "target": "src/main.rs", "shownTarget": "src/main.rs", "shownFile": "src/main.rs",
+  "tool": "read_file", "namesAFile": true,
   "why": "see the entry point", "note": "412 lines",
   "failed": false, "untrusted": false, "waitedSeconds": null,
   "changes": [ { "kind": "added", "text": "…" } ] }
@@ -1491,6 +1492,12 @@ and matches a call to its confirmation on `target`. `shownFile` is the name a li
 draws: `shownTarget` of the target with the `ref:N(label):` a reference was drawn under and a
 leading `./` taken off, so a file named two ways is one row and is spelled as the confirmation for
 it is. It equals `shownTarget` where the call names no file.
+
+`tool` is the name dispatch matched the call against, and `namesAFile` is the tool's own routing
+field, saying whether that tool's target is a file's name or path. Both are the driver's own
+record of which tool ran, never a read of `target`, so a client that picks a protocol kind or a
+file location from them is deciding from the call's name and routing field, not from anything the
+call returned.
 
 `why` is the planner's own line on what the call is for, the same on `tool.started` and
 `tool.finished`, and empty where it gave none. It is released for the screen and read by

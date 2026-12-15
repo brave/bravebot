@@ -1087,6 +1087,9 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             // What the editor is shown, spelled so a file name that is blank or ends in whitespace
             // is visible.
             let shown = data["shownTarget"].as_str().unwrap_or(target).to_string();
+            // The file the call is about, with the `ref:N(...)` slot and a leading `./` stripped
+            // (ACP-14), since `shown` can carry the slot and is not a path the editor can open.
+            let shown_file = data["shownFile"].as_str().unwrap_or(target).to_string();
             let Some(held) = shared.sessions.get_mut(&session) else {
                 return;
             };
@@ -1113,7 +1116,7 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             if let Some(locations) = tool_call_locations(
                 &directory,
                 data["namesAFile"].as_bool() == Some(true),
-                &shown,
+                &shown_file,
             ) {
                 update["locations"] = locations;
             }
@@ -1586,16 +1589,17 @@ fn tool_call_kind(tool: &str) -> &'static str {
 /// The `locations` of a `tool_call`, from the tool's own routing field (ACP-14): one `{ path }`
 /// where `Activity::names_a_file` said the call's target is a file's name or path, carried over
 /// the wire as `namesAFile`, and none for a call with no path to show, such as a `run` or a
-/// `fetch_url`. `shown` is the target as the permission request for the same path spells it
-/// (`Activity::shown_target`), joined onto the session's directory as a landed write's diff path
-/// is (ACP-12), so an editor is offered an absolute path, and then pictured, so its control
+/// `fetch_url`. `shown_file` is the target with the `ref:N(...)` slot and a leading `./` stripped
+/// (`Activity::shown_file`), not `shownTarget`, which can still carry the slot and is not a path
+/// an editor can open. It is joined onto the session's directory as a landed write's diff path is
+/// (ACP-12), so an editor is offered an absolute path, and then pictured, so its control
 /// characters cannot reach the editor raw (ACP-6). `None` for an empty target, which names nothing
 /// to open.
-fn tool_call_locations(directory: &str, names_a_file: bool, shown: &str) -> Option<Value> {
-    if !names_a_file || shown.is_empty() {
+fn tool_call_locations(directory: &str, names_a_file: bool, shown_file: &str) -> Option<Value> {
+    if !names_a_file || shown_file.is_empty() {
         return None;
     }
-    let path = Path::new(directory).join(shown);
+    let path = Path::new(directory).join(shown_file);
     Some(json!([{ "path": pictured(&path.to_string_lossy()) }]))
 }
 
@@ -3018,6 +3022,7 @@ mod tests {
             "verb": "Read",
             "target": "notes\u{1b}.md",
             "shownTarget": "notes\u{1b}.md",
+            "shownFile": "notes\u{1b}.md",
             "tool": "read_file",
             "namesAFile": true,
         });
@@ -3031,6 +3036,29 @@ mod tests {
             json!([{ "path": "/work/notes\u{241b}.md" }])
         );
         assert!(!update["locations"].to_string().contains('\u{1b}'));
+    }
+
+    /// ACP-14: `shownTarget` can carry the `ref:N(label):` slot `name_references` draws for a call
+    /// made with a path_ref, which is not a file the editor can open. `locations` is built from
+    /// `shownFile`, which strips the slot and a leading `./`, while the title keeps `shownTarget`.
+    #[test]
+    fn a_call_with_a_reference_slot_in_its_shown_target_opens_the_file_the_slot_names() {
+        let (shared, written) = editor_in_work();
+        let data = json!({
+            "call": 1,
+            "verb": "Read",
+            "target": "ref:3(T,pub):note.md",
+            "shownTarget": "ref:3(T,pub):note.md",
+            "shownFile": "note.md",
+            "tool": "read_file",
+            "namesAFile": true,
+        });
+        on_event(&shared, Event::new("tool.started", "s", data));
+
+        let written = written.lock().unwrap();
+        let update = &written[0]["params"]["update"];
+        assert_eq!(update["title"], "Read ref:3(T,pub):note.md");
+        assert_eq!(update["locations"], json!([{ "path": "/work/note.md" }]));
     }
 
     /// ACP-14: a call whose tool has no path to route by, such as `run`, sends no `locations`,
@@ -3049,6 +3077,26 @@ mod tests {
         let written = written.lock().unwrap();
         let update = &written[0]["params"]["update"];
         assert_eq!(update["kind"], "execute");
+        assert!(update.get("locations").is_none(), "{update}");
+    }
+
+    /// ACP-14: a call whose tool names a file but whose target is empty sends no `locations`,
+    /// since there is nothing to open.
+    #[test]
+    fn a_call_with_namesafile_true_and_an_empty_target_sends_no_locations() {
+        let (shared, written) = editor_in_work();
+        let data = json!({
+            "call": 1,
+            "verb": "Read",
+            "target": "",
+            "shownTarget": "",
+            "tool": "read_file",
+            "namesAFile": true,
+        });
+        on_event(&shared, Event::new("tool.started", "s", data));
+
+        let written = written.lock().unwrap();
+        let update = &written[0]["params"]["update"];
         assert!(update.get("locations").is_none(), "{update}");
     }
 
