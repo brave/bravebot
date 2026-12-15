@@ -1775,6 +1775,14 @@ def selftest():
         len(got) == 1 and "A_MISSING" in got[0],
         got,
     )
+    got = registered(register(rows=register_rows_text.replace(
+        "`AN_AWS_FILE`, `A_FILE` | removed", "the AWS file variables | removed"
+    )))
+    case(
+        "register: a removed row naming no variable fails once",
+        len(got) == 1 and "names no variable" in got[0],
+        got,
+    )
     got = registered(register(rows=register_rows_text.replace("`A_DATA_PATH`", "`A_FILE`")))
     case(
         "register: a fails row naming a variable a list removes fails once",
