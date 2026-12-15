@@ -456,7 +456,7 @@ impl Acp {
                 bravebot_i18n::t!(
                     acp_auth_not_signed_in,
                     way = id,
-                    command = crate::acp_auth::command(way)
+                    command = way.login_command()
                 )
                 .to_string(),
             ))

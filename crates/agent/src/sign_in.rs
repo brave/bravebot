@@ -54,6 +54,21 @@ impl Way {
             .find(|way| way.name().eq_ignore_ascii_case(word))
     }
 
+    /// What a person types in a terminal to sign in by this way. The one spelling of the command:
+    /// the terminal's refusals, a failed turn's remedy and an editor's authentication methods all
+    /// name it.
+    pub fn login_command(self) -> &'static str {
+        match self {
+            Way::Brave => "bravebot auth login brave",
+            Way::Bedrock => "bravebot auth login bedrock",
+            Way::Import => "bravebot auth login import",
+            Way::Gateway => "bravebot auth login gateway",
+            Way::ChatGpt => "bravebot auth login chatgpt",
+            Way::Xai => "bravebot auth login xai",
+            Way::Google => "bravebot auth login google",
+        }
+    }
+
     /// The arguments appended to the agent's own command to run this way's `auth login`.
     pub fn login_arguments(self) -> [&'static str; 2] {
         [LOGIN_FLAG, self.name()]
@@ -75,6 +90,30 @@ mod tests {
         let words: std::collections::HashSet<_> = Way::ALL.iter().map(|way| way.name()).collect();
         assert_eq!(words.len(), Way::ALL.len());
         assert_eq!(Way::named("leo"), None);
+    }
+
+    /// The command a person types names `bravebot auth login` and the way's own word, for every way.
+    #[test]
+    fn the_login_command_is_the_auth_login_command_and_the_way() {
+        let commands: Vec<_> = Way::ALL.iter().map(|way| way.login_command()).collect();
+        assert_eq!(
+            commands,
+            [
+                "bravebot auth login brave",
+                "bravebot auth login bedrock",
+                "bravebot auth login import",
+                "bravebot auth login gateway",
+                "bravebot auth login chatgpt",
+                "bravebot auth login xai",
+                "bravebot auth login google",
+            ]
+        );
+        for way in Way::ALL {
+            assert_eq!(
+                way.login_command(),
+                format!("bravebot auth login {}", way.name())
+            );
+        }
     }
 
     /// The arguments an editor appends to `bravebot acp` name the flag and the way, and nothing

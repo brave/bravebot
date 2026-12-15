@@ -352,7 +352,7 @@ fn unexpected(way: Way, argument: &str) -> ExitCode {
         Ending::Argument,
         t!(
             auth_unexpected_argument,
-            command = format!("bravebot auth login {}", way.name()),
+            command = way.login_command(),
             argument = printable(argument)
         ),
     )

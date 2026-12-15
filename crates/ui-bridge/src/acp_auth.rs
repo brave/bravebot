@@ -35,7 +35,7 @@ pub(crate) fn methods(ways: &[Way], terminal: bool) -> Value {
                         "description": format!(
                             "{} {}",
                             description(*way),
-                            t!(acp_auth_run_in_a_terminal, command = command(*way)),
+                            t!(acp_auth_run_in_a_terminal, command = way.login_command()),
                         ),
                     })
                 }
@@ -48,11 +48,6 @@ pub(crate) fn methods(ways: &[Way], terminal: bool) -> Value {
 /// advertise is none, whatever `bravebot auth login` would take.
 pub(crate) fn offered(ways: &[Way], method_id: &str) -> Option<Way> {
     ways.iter().copied().find(|way| way.name() == method_id)
-}
-
-/// What a person types in a terminal to sign in by `way`.
-pub(crate) fn command(way: Way) -> String {
-    format!("bravebot auth login {}", way.name())
 }
 
 fn name(way: Way) -> String {
@@ -79,21 +74,4 @@ fn description(way: Way) -> String {
         Way::Google => t!(acp_auth_description_google),
     }
     .to_string()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bravebot_agent::chatgpt::Remedy;
-
-    /// ACP-8 and ACP-15: the command a method tells a person to type is the one a failed turn on the
-    /// same account names, so an editor never shows two commands for one sign-in.
-    #[test]
-    fn the_command_a_method_names_is_the_one_a_failed_turn_names() {
-        assert_eq!(command(Way::ChatGpt), Remedy::SignIn.command());
-        assert_eq!(command(Way::Xai), Remedy::XaiSignIn.command());
-        for way in Way::ALL {
-            assert_eq!(command(way), format!("bravebot auth login {}", way.name()));
-        }
-    }
 }

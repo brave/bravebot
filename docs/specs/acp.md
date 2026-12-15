@@ -290,7 +290,7 @@ service wrote, as the category's name does not.
 `verified-by: bravebot_ui_bridge::acp::a_turn_that_failed_on_the_xai_account_tells_the_editor_which_command_signs_in`
 `verified-by: bravebot_ui_bridge::acp::a_summary_that_failed_on_the_chatgpt_account_is_told_to_the_editor_in_the_windows_words`
 `verified-by: bravebot_ui_bridge::acp::an_editor_is_told_the_wait_a_refusal_asked_for_and_no_status`
-`verified-by: bravebot_ui_bridge::acp_auth::the_command_a_method_names_is_the_one_a_failed_turn_names`
+`verified-by: bravebot_agent::sign_in::the_login_command_is_the_auth_login_command_and_the_way`
 
 <a id="ACP-10"></a>
 ### ACP-10: a session an editor opens is told the settings keys that were not read

@@ -13,6 +13,7 @@
 //! would find no file and say nothing was stored to the turn that asks after a picker's listing.
 
 use crate::report::Reporter;
+use crate::sign_in::Way;
 pub use bravebot_aichat::models::Model;
 use bravebot_aichat::protocol::Effort;
 pub use bravebot_aichat::responses::protocol::Refusal;
@@ -506,9 +507,9 @@ impl Remedy {
     /// ([CHATGPT-1](../../../docs/specs/chatgpt-sign-in.md#CHATGPT-1)).
     pub fn command(self) -> &'static str {
         match self {
-            Self::SignIn => "bravebot auth login chatgpt",
+            Self::SignIn => Way::ChatGpt.login_command(),
             Self::Status => "bravebot auth status chatgpt",
-            Self::XaiSignIn => "bravebot auth login xai",
+            Self::XaiSignIn => Way::Xai.login_command(),
             Self::XaiStatus => "bravebot auth status xai",
         }
     }
