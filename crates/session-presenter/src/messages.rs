@@ -7,8 +7,8 @@
 //!
 //! The presenter gives a screen as values and holds no words. Each state names the message that
 //! says it by the id the catalogs hold it under (`phone-` messages in `bravebot-i18n`), with the
-//! values for the message's holes. An app looks the message up by that id, in the language of the
-//! phone, and fills the holes. A word that comes from the agent or from outside is a hole filled
+//! values for the message's holes. The bindings say the message by that id, in the language of the
+//! platform, and fill the holes. A word that comes from the agent or from outside is a hole filled
 //! with segments, so a mark is drawn where one is needed and never becomes part of a catalog's
 //! text. Nothing here is a word: an id is a name.
 //!
@@ -60,6 +60,7 @@ impl Fill {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spec {
     pub id: &'static str,
+    pub name: Id,
     pub holes: &'static [(&'static str, Hole)],
 }
 
@@ -91,10 +92,18 @@ impl Spec {
 /// Every message once, as a constant and in [`ALL`], so a message cannot be named and left out of
 /// the list the catalogs are held to.
 macro_rules! specs {
-    ($($name:ident = $id:literal [$($hole:literal : $kind:ident),*];)*) => {
+    ($($name:ident = $variant:ident $id:literal [$($hole:literal : $kind:ident),*];)*) => {
+        /// A message of the catalog by name: its id without `phone-`, in camel case. The bindings
+        /// join each to the message of the same name in `bravebot-i18n`.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Id {
+            $($variant),*
+        }
+
         $(
             const $name: Spec = Spec {
                 id: $id,
+                name: Id::$variant,
                 holes: &[$(($hole, Hole::$kind)),*],
             };
         )*
@@ -105,198 +114,198 @@ macro_rules! specs {
 
 specs! {
     // The composer.
-    COMPOSER_LABEL = "phone-composer-label" [];
-    COMPOSER_PLACEHOLDER = "phone-composer-placeholder" [];
-    COMPOSER_PROJECT = "phone-composer-project" ["name": Runs];
-    CONTROL_SEND = "phone-control-send" [];
-    CONTROL_CANCEL = "phone-control-cancel" [];
-    CONTROL_CANCEL_HINT = "phone-control-cancel-hint" [];
+    COMPOSER_LABEL = ComposerLabel "phone-composer-label" [];
+    COMPOSER_PLACEHOLDER = ComposerPlaceholder "phone-composer-placeholder" [];
+    COMPOSER_PROJECT = ComposerProject "phone-composer-project" ["name": Runs];
+    CONTROL_SEND = ControlSend "phone-control-send" [];
+    CONTROL_CANCEL = ControlCancel "phone-control-cancel" [];
+    CONTROL_CANCEL_HINT = ControlCancelHint "phone-control-cancel-hint" [];
 
     // The line above the composer.
-    NOTE_DETACHED = "phone-note-detached" [];
-    NOTE_CONNECTION_LOST = "phone-note-connection-lost" [];
-    NOTE_FELL_OUT_OF_STEP = "phone-note-fell-out-of-step" [];
-    NOTE_ANSWER_TRUST = "phone-note-answer-trust" [];
-    NOTE_TRUST_ON_COMPUTER = "phone-note-trust-on-computer" [];
-    NOTE_WATCH_ONLY = "phone-note-watch-only" [];
+    NOTE_DETACHED = NoteDetached "phone-note-detached" [];
+    NOTE_CONNECTION_LOST = NoteConnectionLost "phone-note-connection-lost" [];
+    NOTE_FELL_OUT_OF_STEP = NoteFellOutOfStep "phone-note-fell-out-of-step" [];
+    NOTE_ANSWER_TRUST = NoteAnswerTrust "phone-note-answer-trust" [];
+    NOTE_TRUST_ON_COMPUTER = NoteTrustOnComputer "phone-note-trust-on-computer" [];
+    NOTE_WATCH_ONLY = NoteWatchOnly "phone-note-watch-only" [];
 
     // Why the last action did not do what was asked.
-    PROBLEM_NOT_WAITING = "phone-problem-not-waiting" [];
-    PROBLEM_TURN_RUNNING = "phone-problem-turn-running" [];
-    PROBLEM_REFUSED = "phone-problem-refused" ["code": Runs];
-    PROBLEM_NOT_SENT = "phone-problem-not-sent" ["detail": Runs];
-    PROBLEM_NOTHING_STOPPED = "phone-problem-nothing-stopped" [];
-    PROBLEM_FAILED = "phone-problem-failed" [];
+    PROBLEM_NOT_WAITING = ProblemNotWaiting "phone-problem-not-waiting" [];
+    PROBLEM_TURN_RUNNING = ProblemTurnRunning "phone-problem-turn-running" [];
+    PROBLEM_REFUSED = ProblemRefused "phone-problem-refused" ["code": Runs];
+    PROBLEM_NOT_SENT = ProblemNotSent "phone-problem-not-sent" ["detail": Runs];
+    PROBLEM_NOTHING_STOPPED = ProblemNothingStopped "phone-problem-nothing-stopped" [];
+    PROBLEM_FAILED = ProblemFailed "phone-problem-failed" [];
 
     // The chat screen.
-    CHAT_NEW_SESSION = "phone-chat-new-session" [];
-    CHAT_WORKING = "phone-chat-working" [];
-    CHAT_OMITTED = "phone-chat-omitted" ["count": Count];
-    CHAT_READY_IN = "phone-chat-ready-in" ["name": Runs];
-    CHAT_READY_LEDE = "phone-chat-ready-lede" [];
-    CHAT_SUGGESTIONS = "phone-chat-suggestions-heading" [];
-    CHAT_SUGGEST_SUMMARISE = "phone-chat-suggest-summarise" [];
-    CHAT_SUGGEST_FIND_A_BUG = "phone-chat-suggest-find-a-bug" [];
-    CHAT_CLOSE = "phone-chat-close" [];
-    ANNOUNCE_WRITE = "phone-announce-write" [];
-    ANNOUNCE_RUN = "phone-announce-run" [];
-    ANNOUNCE_FETCH = "phone-announce-fetch" [];
-    ANNOUNCE_ASK = "phone-announce-ask" [];
-    ANNOUNCE_TRUST = "phone-announce-trust" [];
+    CHAT_NEW_SESSION = ChatNewSession "phone-chat-new-session" [];
+    CHAT_WORKING = ChatWorking "phone-chat-working" [];
+    CHAT_OMITTED = ChatOmitted "phone-chat-omitted" ["count": Count];
+    CHAT_READY_IN = ChatReadyIn "phone-chat-ready-in" ["name": Runs];
+    CHAT_READY_LEDE = ChatReadyLede "phone-chat-ready-lede" [];
+    CHAT_SUGGESTIONS = ChatSuggestionsHeading "phone-chat-suggestions-heading" [];
+    CHAT_SUGGEST_SUMMARISE = ChatSuggestSummarise "phone-chat-suggest-summarise" [];
+    CHAT_SUGGEST_FIND_A_BUG = ChatSuggestFindABug "phone-chat-suggest-find-a-bug" [];
+    CHAT_CLOSE = ChatClose "phone-chat-close" [];
+    ANNOUNCE_WRITE = AnnounceWrite "phone-announce-write" [];
+    ANNOUNCE_RUN = AnnounceRun "phone-announce-run" [];
+    ANNOUNCE_FETCH = AnnounceFetch "phone-announce-fetch" [];
+    ANNOUNCE_ASK = AnnounceAsk "phone-announce-ask" [];
+    ANNOUNCE_TRUST = AnnounceTrust "phone-announce-trust" [];
 
     // What a question is, and where a row that summarises it stands.
-    KIND_WRITE = "phone-kind-write" [];
-    KIND_RUN = "phone-kind-run" [];
-    KIND_FETCH = "phone-kind-fetch" [];
-    KIND_ASK = "phone-kind-ask" [];
-    APPROVAL_WAITING = "phone-approval-waiting" [];
-    APPROVAL_APPROVED = "phone-approval-approved" [];
-    APPROVAL_REJECTED = "phone-approval-rejected" [];
-    APPROVAL_ANSWERED = "phone-approval-answered" [];
-    APPROVAL_RESOLVED = "phone-approval-resolved" [];
+    KIND_WRITE = KindWrite "phone-kind-write" [];
+    KIND_RUN = KindRun "phone-kind-run" [];
+    KIND_FETCH = KindFetch "phone-kind-fetch" [];
+    KIND_ASK = KindAsk "phone-kind-ask" [];
+    APPROVAL_WAITING = ApprovalWaiting "phone-approval-waiting" [];
+    APPROVAL_APPROVED = ApprovalApproved "phone-approval-approved" [];
+    APPROVAL_REJECTED = ApprovalRejected "phone-approval-rejected" [];
+    APPROVAL_ANSWERED = ApprovalAnswered "phone-approval-answered" [];
+    APPROVAL_RESOLVED = ApprovalResolved "phone-approval-resolved" [];
 
     // The rows of the transcript.
-    QUARANTINE_HEADING = "phone-quarantine-heading" [];
-    QUARANTINE_LABEL = "phone-quarantine-label" [];
-    QUARANTINE_ORIGIN = "phone-quarantine-origin" [];
-    QUARANTINE_PREVIEW = "phone-quarantine-preview" ["shown": Count, "lines": Count];
-    REACH_NO_MODEL = "phone-reach-no-model" [];
-    REACH_NOT_PLANNER = "phone-reach-not-planner" [];
-    ROW_WITHHELD = "phone-row-withheld" [];
-    UNREADABLE_PROMPT = "phone-unreadable-prompt" [];
-    UNREADABLE_NARRATION = "phone-unreadable-narration" [];
-    UNREADABLE_QUARANTINED = "phone-unreadable-quarantined" [];
-    UNREADABLE_APPROVAL = "phone-unreadable-approval" [];
-    UNREADABLE_REPLY = "phone-unreadable-reply" [];
-    UNREADABLE_ERROR = "phone-unreadable-error" [];
-    UNREADABLE_ACTIVITY = "phone-unreadable-activity" [];
-    FAILURE_CANCELLED = "phone-failure-cancelled" [];
-    FAILURE_FAILED = "phone-failure-failed" [];
-    PROMPT_ATTACHED = "phone-prompt-attached" ["path": Runs];
-    PROMPT_WATCH = "phone-prompt-watch" ["number": Count, "path": Runs];
-    PROMPT_AUTOMATIC = "phone-prompt-automatic" [];
-    PROMPT_CONSOLIDATION = "phone-prompt-consolidation" [];
-    PROMPT_VETTED = "phone-prompt-vetted" ["reference": Runs];
+    QUARANTINE_HEADING = QuarantineHeading "phone-quarantine-heading" [];
+    QUARANTINE_LABEL = QuarantineLabel "phone-quarantine-label" [];
+    QUARANTINE_ORIGIN = QuarantineOrigin "phone-quarantine-origin" [];
+    QUARANTINE_PREVIEW = QuarantinePreview "phone-quarantine-preview" ["shown": Count, "lines": Count];
+    REACH_NO_MODEL = ReachNoModel "phone-reach-no-model" [];
+    REACH_NOT_PLANNER = ReachNotPlanner "phone-reach-not-planner" [];
+    ROW_WITHHELD = RowWithheld "phone-row-withheld" [];
+    UNREADABLE_PROMPT = UnreadablePrompt "phone-unreadable-prompt" [];
+    UNREADABLE_NARRATION = UnreadableNarration "phone-unreadable-narration" [];
+    UNREADABLE_QUARANTINED = UnreadableQuarantined "phone-unreadable-quarantined" [];
+    UNREADABLE_APPROVAL = UnreadableApproval "phone-unreadable-approval" [];
+    UNREADABLE_REPLY = UnreadableReply "phone-unreadable-reply" [];
+    UNREADABLE_ERROR = UnreadableError "phone-unreadable-error" [];
+    UNREADABLE_ACTIVITY = UnreadableActivity "phone-unreadable-activity" [];
+    FAILURE_CANCELLED = FailureCancelled "phone-failure-cancelled" [];
+    FAILURE_FAILED = FailureFailed "phone-failure-failed" [];
+    PROMPT_ATTACHED = PromptAttached "phone-prompt-attached" ["path": Runs];
+    PROMPT_WATCH = PromptWatch "phone-prompt-watch" ["number": Count, "path": Runs];
+    PROMPT_AUTOMATIC = PromptAutomatic "phone-prompt-automatic" [];
+    PROMPT_CONSOLIDATION = PromptConsolidation "phone-prompt-consolidation" [];
+    PROMPT_VETTED = PromptVetted "phone-prompt-vetted" ["reference": Runs];
 
     // The calls a turn made.
-    CALL_RUNNING = "phone-call-running" [];
-    CALL_UNFINISHED = "phone-call-unfinished" [];
-    CALL_DONE = "phone-call-done" [];
-    CALL_FAILED = "phone-call-failed" [];
-    CALL_FROM_OUTSIDE = "phone-call-from-outside" [];
+    CALL_RUNNING = CallRunning "phone-call-running" [];
+    CALL_UNFINISHED = CallUnfinished "phone-call-unfinished" [];
+    CALL_DONE = CallDone "phone-call-done" [];
+    CALL_FAILED = CallFailed "phone-call-failed" [];
+    CALL_FROM_OUTSIDE = CallFromOutside "phone-call-from-outside" [];
 
     // The sessions list.
-    SESSION_NEEDS_SETUP = "phone-session-needs-setup" [];
-    SESSION_READY = "phone-session-ready" [];
-    SESSION_WORKING = "phone-session-working" [];
-    SESSION_NEEDS_ANSWER = "phone-session-needs-answer" [];
-    SESSION_DONE = "phone-session-done" [];
-    SESSION_FAILED = "phone-session-failed" [];
-    SESSION_CANCELLED = "phone-session-cancelled" [];
-    SESSION_CLOSED = "phone-session-closed" [];
-    SESSION_ANSWER = "phone-session-answer" [];
-    LIST_ASKING = "phone-list-asking" [];
-    LIST_NOT_KEPT = "phone-list-not-kept" [];
-    LIST_EMPTY = "phone-list-empty" [];
-    LIST_FAILED = "phone-list-failed" [];
-    LIST_STALE = "phone-list-stale" [];
+    SESSION_NEEDS_SETUP = SessionNeedsSetup "phone-session-needs-setup" [];
+    SESSION_READY = SessionReady "phone-session-ready" [];
+    SESSION_WORKING = SessionWorking "phone-session-working" [];
+    SESSION_NEEDS_ANSWER = SessionNeedsAnswer "phone-session-needs-answer" [];
+    SESSION_DONE = SessionDone "phone-session-done" [];
+    SESSION_FAILED = SessionFailed "phone-session-failed" [];
+    SESSION_CANCELLED = SessionCancelled "phone-session-cancelled" [];
+    SESSION_CLOSED = SessionClosed "phone-session-closed" [];
+    SESSION_ANSWER = SessionAnswer "phone-session-answer" [];
+    LIST_ASKING = ListAsking "phone-list-asking" [];
+    LIST_NOT_KEPT = ListNotKept "phone-list-not-kept" [];
+    LIST_EMPTY = ListEmpty "phone-list-empty" [];
+    LIST_FAILED = ListFailed "phone-list-failed" [];
+    LIST_STALE = ListStale "phone-list-stale" [];
 
     // Where the phone's link to its host is.
-    LINK_NOT_PAIRED = "phone-link-not-paired" [];
-    LINK_BACKGROUND = "phone-link-background" [];
-    LINK_CONNECTING = "phone-link-connecting" [];
-    LINK_CONNECTED = "phone-link-connected" [];
-    LINK_WAITING = "phone-link-waiting" [];
-    LINK_WAITING_LONG = "phone-link-waiting-long" [];
-    LINK_NOT_THE_PAIRED_HOST = "phone-link-not-the-paired-host" [];
-    LINK_NO_LONGER_ACCEPTED = "phone-link-no-longer-accepted" [];
+    LINK_NOT_PAIRED = LinkNotPaired "phone-link-not-paired" [];
+    LINK_BACKGROUND = LinkBackground "phone-link-background" [];
+    LINK_CONNECTING = LinkConnecting "phone-link-connecting" [];
+    LINK_CONNECTED = LinkConnected "phone-link-connected" [];
+    LINK_WAITING = LinkWaiting "phone-link-waiting" [];
+    LINK_WAITING_LONG = LinkWaitingLong "phone-link-waiting-long" [];
+    LINK_NOT_THE_PAIRED_HOST = LinkNotThePairedHost "phone-link-not-the-paired-host" [];
+    LINK_NO_LONGER_ACCEPTED = LinkNoLongerAccepted "phone-link-no-longer-accepted" [];
 
     // A card that offers no answer.
-    NOT_HERE_TITLE = "phone-not-here-title" [];
-    NOT_HERE_KIND = "phone-not-here-kind" [];
-    NOT_HERE_UNREADABLE = "phone-not-here-unreadable" [];
-    NOT_HERE_TRUST_UNREADABLE = "phone-not-here-trust-unreadable" [];
-    NOT_HERE_NOT_THIS_DEVICE = "phone-not-here-not-this-device" [];
-    NOT_HERE_ON_THE_COMPUTER = "phone-not-here-on-the-computer" [];
-    WAY_CANCEL = "phone-way-cancel" [];
-    WAY_NEW_SESSION = "phone-way-new-session" [];
-    WAY_ANOTHER_DEVICE = "phone-way-another-device" [];
+    NOT_HERE_TITLE = NotHereTitle "phone-not-here-title" [];
+    NOT_HERE_KIND = NotHereKind "phone-not-here-kind" [];
+    NOT_HERE_UNREADABLE = NotHereUnreadable "phone-not-here-unreadable" [];
+    NOT_HERE_TRUST_UNREADABLE = NotHereTrustUnreadable "phone-not-here-trust-unreadable" [];
+    NOT_HERE_NOT_THIS_DEVICE = NotHereNotThisDevice "phone-not-here-not-this-device" [];
+    NOT_HERE_ON_THE_COMPUTER = NotHereOnTheComputer "phone-not-here-on-the-computer" [];
+    WAY_CANCEL = WayCancel "phone-way-cancel" [];
+    WAY_NEW_SESSION = WayNewSession "phone-way-new-session" [];
+    WAY_ANOTHER_DEVICE = WayAnotherDevice "phone-way-another-device" [];
 
     // What every card says.
-    CARD_REJECT = "phone-card-reject" [];
-    CARD_SCROLL = "phone-card-scroll" [];
-    CARD_PRIVATE_VALUE = "phone-card-private-value" [];
-    CARD_AMBIENT = "phone-card-ambient" [];
-    CARD_AMBIENT_ENTRY = "phone-card-ambient-entry" ["authority": Runs, "named": Runs];
-    CARD_LENT = "phone-card-lent" [];
+    CARD_REJECT = CardReject "phone-card-reject" [];
+    CARD_SCROLL = CardScroll "phone-card-scroll" [];
+    CARD_PRIVATE_VALUE = CardPrivateValue "phone-card-private-value" [];
+    CARD_AMBIENT = CardAmbient "phone-card-ambient" [];
+    CARD_AMBIENT_ENTRY = CardAmbientEntry "phone-card-ambient-entry" ["authority": Runs, "named": Runs];
+    CARD_LENT = CardLent "phone-card-lent" [];
 
     // A write.
-    INTENT_CREATE = "phone-intent-create" [];
-    INTENT_OVERWRITE = "phone-intent-overwrite" [];
-    INTENT_EDIT = "phone-intent-edit" [];
-    WRITE_PATH = "phone-write-path" [];
-    WRITE_EFFECT = "phone-write-effect" [];
-    WRITE_EFFECT_EXISTING = "phone-write-effect-existing" [];
-    WRITE_EFFECT_NEW = "phone-write-effect-new" [];
-    WRITE_COUNTS = "phone-write-counts" ["added": Count, "removed": Count];
-    WRITE_COUNTS_APPROXIMATE = "phone-write-counts-approximate" ["added": Count, "removed": Count];
-    WRITE_LINE_ENDINGS = "phone-write-line-endings" [];
-    WRITE_SINCE_CHECKOUT = "phone-write-since-checkout" [];
-    WRITE_CREDENTIALS = "phone-write-credentials" [];
-    WRITE_REMARK = "phone-write-remark" ["lines": Count];
-    WRITE_HIDDEN = "phone-write-hidden" ["count": Count];
-    CHANGE_ADDED = "phone-change-added" ["text": Runs];
-    CHANGE_REMOVED = "phone-change-removed" ["text": Runs];
-    CHANGE_KEPT = "phone-change-kept" ["text": Runs];
-    CHANGE_ELIDED = "phone-change-elided" ["count": Count];
-    UNTRUSTED_HEADING = "phone-untrusted-heading" [];
-    UNTRUSTED_DETAIL = "phone-untrusted-detail" [];
-    APPROVE_WRITE = "phone-approve-write" [];
+    INTENT_CREATE = IntentCreate "phone-intent-create" [];
+    INTENT_OVERWRITE = IntentOverwrite "phone-intent-overwrite" [];
+    INTENT_EDIT = IntentEdit "phone-intent-edit" [];
+    WRITE_PATH = WritePath "phone-write-path" [];
+    WRITE_EFFECT = WriteEffect "phone-write-effect" [];
+    WRITE_EFFECT_EXISTING = WriteEffectExisting "phone-write-effect-existing" [];
+    WRITE_EFFECT_NEW = WriteEffectNew "phone-write-effect-new" [];
+    WRITE_COUNTS = WriteCounts "phone-write-counts" ["added": Count, "removed": Count];
+    WRITE_COUNTS_APPROXIMATE = WriteCountsApproximate "phone-write-counts-approximate" ["added": Count, "removed": Count];
+    WRITE_LINE_ENDINGS = WriteLineEndings "phone-write-line-endings" [];
+    WRITE_SINCE_CHECKOUT = WriteSinceCheckout "phone-write-since-checkout" [];
+    WRITE_CREDENTIALS = WriteCredentials "phone-write-credentials" [];
+    WRITE_REMARK = WriteRemark "phone-write-remark" ["lines": Count];
+    WRITE_HIDDEN = WriteHidden "phone-write-hidden" ["count": Count];
+    CHANGE_ADDED = ChangeAdded "phone-change-added" ["text": Runs];
+    CHANGE_REMOVED = ChangeRemoved "phone-change-removed" ["text": Runs];
+    CHANGE_KEPT = ChangeKept "phone-change-kept" ["text": Runs];
+    CHANGE_ELIDED = ChangeElided "phone-change-elided" ["count": Count];
+    UNTRUSTED_HEADING = UntrustedHeading "phone-untrusted-heading" [];
+    UNTRUSTED_DETAIL = UntrustedDetail "phone-untrusted-detail" [];
+    APPROVE_WRITE = ApproveWrite "phone-approve-write" [];
 
     // A command.
-    RUN_AS_WRITTEN = "phone-run-as-written" [];
-    RUN_PLAN = "phone-run-plan" [];
-    RUN_PROGRAMS = "phone-run-programs" ["count": Count];
-    RUN_NAME = "phone-run-name" [];
-    RUN_RESOLVES_TO = "phone-run-resolves-to" [];
-    RUN_NOT_RESOLVED = "phone-run-not-resolved" [];
-    RUN_RUNS = "phone-run-runs" [];
-    RUN_DIRECTORY = "phone-run-directory" [];
-    RUN_WRITES = "phone-run-writes" [];
-    RUN_INPUT = "phone-run-input" [];
-    RUN_PRIVATE_DATA = "phone-run-private-data" [];
-    RUN_PROTECTED = "phone-run-protected" [];
-    RUN_NOT_CONFINED = "phone-run-not-confined" [];
-    RUN_COVERS_ONCE = "phone-run-covers-once" [];
-    APPROVE_ONCE = "phone-approve-once" [];
+    RUN_AS_WRITTEN = RunAsWritten "phone-run-as-written" [];
+    RUN_PLAN = RunPlan "phone-run-plan" [];
+    RUN_PROGRAMS = RunPrograms "phone-run-programs" ["count": Count];
+    RUN_NAME = RunName "phone-run-name" [];
+    RUN_RESOLVES_TO = RunResolvesTo "phone-run-resolves-to" [];
+    RUN_NOT_RESOLVED = RunNotResolved "phone-run-not-resolved" [];
+    RUN_RUNS = RunRuns "phone-run-runs" [];
+    RUN_DIRECTORY = RunDirectory "phone-run-directory" [];
+    RUN_WRITES = RunWrites "phone-run-writes" [];
+    RUN_INPUT = RunInput "phone-run-input" [];
+    RUN_PRIVATE_DATA = RunPrivateData "phone-run-private-data" [];
+    RUN_PROTECTED = RunProtected "phone-run-protected" [];
+    RUN_NOT_CONFINED = RunNotConfined "phone-run-not-confined" [];
+    RUN_COVERS_ONCE = RunCoversOnce "phone-run-covers-once" [];
+    APPROVE_ONCE = ApproveOnce "phone-approve-once" [];
 
     // An address.
-    FETCH_CONNECTS_TO = "phone-fetch-connects-to" [];
-    FETCH_ADDRESS = "phone-fetch-address" [];
-    FETCH_REDIRECTED = "phone-fetch-redirected" [];
-    FETCH_CAPTION = "phone-fetch-caption" [];
-    APPROVE_FETCH = "phone-approve-fetch" [];
+    FETCH_CONNECTS_TO = FetchConnectsTo "phone-fetch-connects-to" [];
+    FETCH_ADDRESS = FetchAddress "phone-fetch-address" [];
+    FETCH_REDIRECTED = FetchRedirected "phone-fetch-redirected" [];
+    FETCH_CAPTION = FetchCaption "phone-fetch-caption" [];
+    APPROVE_FETCH = ApproveFetch "phone-approve-fetch" [];
 
     // The agent's questions.
-    ASK_TITLE = "phone-ask-title" ["count": Count];
-    ASK_HINT = "phone-ask-hint" [];
-    ASK_TYPE = "phone-ask-type" [];
-    ASK_TYPE_OWN = "phone-ask-type-own" [];
-    ASK_OWN_LABEL = "phone-ask-own-label" ["header": Runs];
-    ASK_DECLINE = "phone-ask-decline" [];
-    ASK_SEND = "phone-ask-send" [];
+    ASK_TITLE = AskTitle "phone-ask-title" ["count": Count];
+    ASK_HINT = AskHint "phone-ask-hint" [];
+    ASK_TYPE = AskType "phone-ask-type" [];
+    ASK_TYPE_OWN = AskTypeOwn "phone-ask-type-own" [];
+    ASK_OWN_LABEL = AskOwnLabel "phone-ask-own-label" ["header": Runs];
+    ASK_DECLINE = AskDecline "phone-ask-decline" [];
+    ASK_SEND = AskSend "phone-ask-send" [];
 
     // The startup question about trust.
-    TRUST_TITLE = "phone-trust-title" [];
-    TRUST_QUESTION = "phone-trust-question" [];
-    TRUST_DIRECTORY = "phone-trust-directory" [];
-    TRUST_NOT_KEPT = "phone-trust-not-kept" [];
-    TRUST_KEPT_IN = "phone-trust-kept-in" [];
-    TRUST_KEPT_EXPLAINED = "phone-trust-kept-explained" [];
-    TRUST_YES_EXPLAINED = "phone-trust-yes-explained" [];
-    TRUST_NO_EXPLAINED = "phone-trust-no-explained" [];
-    TRUST_NO = "phone-trust-no" [];
-    TRUST_YES = "phone-trust-yes" [];
+    TRUST_TITLE = TrustTitle "phone-trust-title" [];
+    TRUST_QUESTION = TrustQuestion "phone-trust-question" [];
+    TRUST_DIRECTORY = TrustDirectory "phone-trust-directory" [];
+    TRUST_NOT_KEPT = TrustNotKept "phone-trust-not-kept" [];
+    TRUST_KEPT_IN = TrustKeptIn "phone-trust-kept-in" [];
+    TRUST_KEPT_EXPLAINED = TrustKeptExplained "phone-trust-kept-explained" [];
+    TRUST_YES_EXPLAINED = TrustYesExplained "phone-trust-yes-explained" [];
+    TRUST_NO_EXPLAINED = TrustNoExplained "phone-trust-no-explained" [];
+    TRUST_NO = TrustNo "phone-trust-no" [];
+    TRUST_YES = TrustYes "phone-trust-yes" [];
 }
 
 impl EndReason {
@@ -941,6 +950,27 @@ mod tests {
         for message in given() {
             assert!(listed.contains(message.spec.id), "{}", message.spec.id);
             assert_eq!(message.fills.len(), message.spec.holes.len());
+        }
+    }
+
+    /// Each message's name is its id without `phone-`, in camel case, which is how the bindings join it
+    /// to the phone's own list.
+    #[test]
+    fn each_message_has_the_name_its_id_gives() {
+        for spec in ALL {
+            let camel: String = spec
+                .id
+                .trim_start_matches("phone-")
+                .split('-')
+                .map(|word| {
+                    let mut chars = word.chars();
+                    chars
+                        .next()
+                        .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
+                        .unwrap_or_default()
+                })
+                .collect();
+            assert_eq!(format!("{:?}", spec.name), camel, "{}", spec.id);
         }
     }
 
