@@ -235,10 +235,10 @@ decided. A confirmed gap is decided only once it has an issue number, from the t
 and a merged gap only once the gap it was merged into has one. A unit this run took up and did not
 finish gets no `reviewed` line, so the next run offers it again.
 
-### Step 10: commit the ledger
+### Step 10: commit the ledger and open the pull request
 
 Skip this on a `dry-run` run or where step 9 changed nothing. Otherwise commit the ledger alone on a
-new branch, so it reaches main as a pull request like any other change:
+new branch, then push it and open the pull request, so it reaches main like any other change:
 
 ```bash
 git switch -c peer-features-$(date +%Y-%m-%d)
@@ -246,7 +246,10 @@ git add docs/peer-features-reviewed
 git commit -m "Record <n> peer-feature reviews against <commit>"
 ```
 
-Pushing it and opening the pull request are the user's steps.
+Then push the branch and open the pull request. A run that stops at the local commit leaves the
+ledger on one machine, and the next run on another machine reviews the same units again. Use the
+identity and the remote that the project's instructions name for pushes and pull requests. Name the
+issues the run filed in the description. Do not stop after the commit to ask whether to open it.
 
 ### Step 11: say what happened
 
