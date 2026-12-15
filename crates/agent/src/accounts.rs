@@ -264,6 +264,53 @@ pub enum Which {
     EveryGoogle,
 }
 
+impl Which {
+    /// The listing `bravebot auth status <way>` reads for `way` (CLI-23), with `gateway` the id a
+    /// gateway is asked about by. `None` for `import`, which keeps no sign-in of its own and which
+    /// `auth status` refuses.
+    pub fn of(way: crate::SignInWay, gateway: Option<&str>) -> Option<Self> {
+        use crate::SignInWay as Of;
+        Some(match way {
+            Of::Brave => Which::Brave,
+            Of::Bedrock => Which::Bedrock,
+            Of::Gateway => Which::Gateways(gateway.map(str::to_string)),
+            Of::ChatGpt => Which::ChatGpt,
+            Of::Xai => Which::Xai,
+            Of::Google => Which::EveryGoogle,
+            Of::Import => return None,
+        })
+    }
+}
+
+/// Whether `way` is signed in now, by the standing `bravebot auth status <way>` reports (CLI-23).
+///
+/// For a way `auth status` takes, that is its ending status: every row under the way is usable,
+/// and no row is not a sign-in. For a gateway, the rows are those of `auth status gateway` with no
+/// id, so every configured gateway has to be usable, and for Bedrock every AWS account.
+///
+/// `import` keeps no sign-in and `auth status import` is refused (CLI-23), so it has a criterion
+/// of its own: an import writes gateway entries and the Bedrock switch, and it has left something
+/// usable when at least one gateway row or Bedrock row is. A ChatGPT, xAI, Google or Brave
+/// sign-in made some other way does not count for it.
+///
+/// `inputs` is called once for each listing asked for, since a listing takes its inputs by value.
+pub fn signed_in(
+    way: crate::SignInWay,
+    mut inputs: impl FnMut() -> Inputs,
+) -> Result<bool, ListError> {
+    match Which::of(way, None) {
+        Some(which) => {
+            let rows = list(inputs(), which)?;
+            Ok(!rows.is_empty() && rows.iter().all(|row| row.standing.usable()))
+        }
+        None => {
+            let mut rows = list(inputs(), Which::Bedrock)?;
+            rows.extend(list(inputs(), Which::Gateways(None))?);
+            Ok(rows.iter().any(|row| row.standing.usable()))
+        }
+    }
+}
+
 /// Why a gateway asked about by name has no row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListError {
@@ -1649,6 +1696,124 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// CLI-23 and ACP-15: `signed_in` is `auth status <way>`'s ending status for a way it takes: every
+    /// row of the way usable, and no sign-in where there is nothing to stand on. A gateway or Bedrock
+    /// way with one account of several not usable is not signed in, as `auth status gateway` and
+    /// `auth status bedrock` end with a failure then.
+    #[test]
+    fn signed_in_is_the_ending_auth_status_gives_for_a_way() {
+        use crate::sign_in::Way as Of;
+        let directory = scratch("signed-in");
+        let held = |way, inputs: Inputs| {
+            let mut once = Some(inputs);
+            signed_in(way, move || once.take().unwrap()).unwrap()
+        };
+        let plain = |bedrock, session| inputs(Some(directory.clone()), bedrock, session);
+
+        // Brave: the file is the sign-in.
+        assert!(!held(Of::Brave, plain(BedrockCheck::Skip, good())));
+        store_brave(&directory);
+        assert!(held(Of::Brave, plain(BedrockCheck::Skip, good())));
+
+        // Gateways: `work` needs a key nobody holds, so one of three is not usable.
+        assert!(!held(Of::Gateway, plain(BedrockCheck::Skip, good())));
+        let with_work_key = Inputs {
+            config: Ok(configured(GATEWAYS, &Ok(keys_for(&["work"])))),
+            ..plain(BedrockCheck::Skip, good())
+        };
+        assert!(held(Of::Gateway, with_work_key));
+
+        // Bedrock: two accounts, and both must answer.
+        let check = BedrockCheck::Check {
+            timeout: Duration::from_secs(5),
+        };
+        assert!(held(Of::Bedrock, plain(check, good())));
+        let one_lapsed: Session = Arc::new(|profile| match profile {
+            Some("other") => Err(CredentialError::Refused { detail: "x".into() }),
+            _ => Ok(()),
+        });
+        assert!(!held(Of::Bedrock, plain(check, one_lapsed)));
+        assert!(!held(Of::Bedrock, plain(BedrockCheck::Skip, good())));
+
+        // ChatGPT and xAI: the stored account.
+        let account = || Ok(Some("2026-10-22T21:05:27Z".to_string()));
+        assert!(!held(Of::ChatGpt, plain(BedrockCheck::Skip, good())));
+        let chatgpt = Inputs {
+            chatgpt: account(),
+            ..plain(BedrockCheck::Skip, good())
+        };
+        assert!(held(Of::ChatGpt, chatgpt));
+        let xai = Inputs {
+            xai: account(),
+            ..plain(BedrockCheck::Skip, good())
+        };
+        assert!(held(Of::Xai, xai));
+        let only_chatgpt = Inputs {
+            chatgpt: account(),
+            ..plain(BedrockCheck::Skip, good())
+        };
+        assert!(!held(Of::Xai, only_chatgpt));
+
+        // Google: bravebot's own account where it holds one, else the Google Cloud CLI's, which is
+        // not asked for here.
+        assert!(!held(Of::Google, plain(BedrockCheck::Skip, good())));
+        let google = Inputs {
+            google_account: account(),
+            ..plain(BedrockCheck::Skip, good())
+        };
+        assert!(held(Of::Google, google));
+    }
+
+    /// ACP-15: `import` keeps no sign-in, so it is signed in where it left a usable gateway or Bedrock
+    /// account, and a Brave key or an account of another way does not count. The regression it
+    /// rejects: `import` read as "any way is signed in", which would answer an editor with a success
+    /// for an import that wrote nothing, and `import` read as `auth status` reads a named way, which
+    /// refuses it.
+    #[test]
+    fn import_is_signed_in_by_a_usable_gateway_or_bedrock_account_and_nothing_else() {
+        use crate::sign_in::Way as Of;
+        const NEEDS_A_KEY: &str = r#"{"provider": {"work": {"env": ["WORK_KEY"],
+            "options": {"baseURL": "https://gateway.work.example/v1"}}}}"#;
+        let directory = scratch("signed-in-import");
+        store_brave(&directory);
+        let held = |key_for_work: bool, bedrock_answers: bool| {
+            let mut asked = 0;
+            let found = signed_in(Of::Import, || {
+                asked += 1;
+                let stored = if key_for_work {
+                    Ok(keys_for(&["work"]))
+                } else {
+                    Ok(Keys::default())
+                };
+                let session: Session = if bedrock_answers {
+                    good()
+                } else {
+                    Arc::new(|_| Err(CredentialError::Refused { detail: "x".into() }))
+                };
+                Inputs {
+                    config: Ok(configured(NEEDS_A_KEY, &stored)),
+                    // Held, and not what an import writes.
+                    chatgpt: Ok(Some("2026-10-22T21:05:27Z".into())),
+                    ..inputs(
+                        Some(directory.clone()),
+                        BedrockCheck::Check {
+                            timeout: Duration::from_secs(5),
+                        },
+                        session,
+                    )
+                }
+            });
+            assert_eq!(asked, 2, "one listing for Bedrock and one for the gateways");
+            found.unwrap()
+        };
+        // A Brave key and a ChatGPT account are held, and no gateway or AWS account is usable.
+        assert!(!held(false, false));
+        // A usable AWS account is an import's sign-in, though no gateway is.
+        assert!(held(false, true));
+        // A usable gateway is one, though no AWS account is.
+        assert!(held(true, false));
     }
 
     /// The list follows what is on disk in the directory it is given, in the order Brave, Bedrock,

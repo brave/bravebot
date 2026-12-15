@@ -30,7 +30,45 @@ input and writes it on its standard output, so it prints nothing else there. It 
 because an editor is always asked.
 
 A build of the workspace also makes `bravebot-acp`, which runs the same server and takes the same
-`--settings` option. Use `"command": "bravebot-acp"` with `"args": []` to start it instead.
+`--settings` option. Use `"command": "bravebot-acp"` with `"args": []` to start it instead. That program offers no way to sign in ([below](#signing-in-from-an-editor)).
+
+## Signing in from an editor
+
+An editor that shows authentication methods lists one for each way `bravebot auth login` takes, each
+by the word you would type after `auth login`:
+
+| Method | What it signs in to |
+|---|---|
+| `brave` | Brave's premium service, with a key bravebot keeps |
+| `bedrock` | Amazon Bedrock, with an AWS account |
+| `import` | the model services Claude Code, opencode, Ollama, LM Studio or llama-server have |
+| `gateway` | a model service, with a key bravebot keeps |
+| `chatgpt` | a ChatGPT Plus or Pro account, in a browser |
+| `xai` | an xAI SuperGrok subscription, with a code entered on any device |
+| `google` | Gemini on Vertex AI |
+
+An editor that can run a command in a terminal starts `bravebot acp --login <method>`
+there, adding the two arguments to the command your settings give. That runs `bravebot auth login
+<method>` and ends with its status, so the sign-in happens in a terminal you can see and the editor
+never reads the key or the browser code. `bravebot acp --login` takes one of the words above and
+nothing else. An editor that cannot run a command shows each method's description, which ends with
+the command to type yourself, such as `bravebot auth login brave`.
+
+When you choose a method, the editor asks the agent to authenticate with it. The agent does not sign
+you in. It answers whether `bravebot auth status` finds that way signed in now, and it says no
+with an error that names the command to run in a terminal. Run it, then choose the method again.
+A word that is not one of the methods is refused, `leo` among them, and a refusal changes nothing.
+The check reads your own settings, or the file `--settings` names, and never the project's. Nothing
+it answers holds a key, token, account name or path.
+
+Two ways are checked differently from `bravebot auth status`. `import` keeps no sign-in of its own,
+so it answers yes where at least one model service key or Amazon Bedrock account is usable, which is
+what an import writes. A key for Brave, or a ChatGPT, xAI or Google account made another way, does
+not make it answer yes. `gateway` and `bedrock` answer yes only where every key, or every AWS account,
+the configuration names is usable. The `bedrock` check asks the AWS CLI about every account at once
+and waits up to 5 seconds, and the `google` check waits up to 20 seconds for the Google Cloud CLI. The
+agent does not read the editor's other messages while it waits, so the editor sees no answer until the
+check ends.
 
 ## Crash reports
 

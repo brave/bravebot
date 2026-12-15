@@ -8,6 +8,8 @@ governs:
   - crates/ui-bridge/src/turn.rs
   - crates/ui-bridge/src/bin/bravebot-acp.rs
   - crates/ui-bridge/src/acp_loop.rs
+  - crates/ui-bridge/src/acp_auth.rs
+  - crates/agent/src/sign_in.rs
   - crates/cli/src/acp.rs
 documented-by: docs/website/docs/using/editors.md
 ---
@@ -40,9 +42,10 @@ It ships with the desktop app and an editor starts it, so nobody reads its stand
 took the notice, the shared marker would record it as shown and the desktop window would never say
 it, so the notice stays due for the window.
 
-The agent advertises `loadSession: false`, no authentication methods, and prompt capabilities for
-text, links and images. It does not call the editor's file or terminal methods, so bytes an editor
-holds reach the agent only as a prompt or an attachment. The options of [ACP-14](#ACP-14) are not
+The agent advertises `loadSession: false`, the authentication methods of [ACP-15](#ACP-15), and
+prompt capabilities for text, links and images. It does not call the editor's file or terminal
+methods, so bytes an editor holds reach the agent only as a prompt or an attachment. The options of
+[ACP-14](#ACP-14) are not
 a capability: the agent advertises nothing for them, and an editor reads them from the reply to
 `session/new`.
 
@@ -266,7 +269,8 @@ is asked of the host.
 A prompt whose turn failed ends with an error that says `the turn failed: ` and then why. Where it was the
 ChatGPT account or the xAI account that failed, why is the sentence the window is given for that failure
 ([CHATGPT-8](chatgpt-sign-in.md#CHATGPT-8), [XAI-15](xai-sign-in.md#XAI-15)): one sentence in sentence case,
-which names the command that signs in again where that is the remedy. A refusal that names the account has no status or count after that
+which names the command that signs in again where that is the remedy. That command is the one an editor is offered
+as an authentication method for the same way ([ACP-15](#ACP-15)). A refusal that names the account has no status or count after that
 sentence, which the terminal's line for a failed turn has, and the wait it asked for is in the sentence as
 [CHATGPT-8](chatgpt-sign-in.md#CHATGPT-8) has it. For a failure of any other service it is the name of the
 failure's category. A summary of the conversation the account could not make, which the turn goes on
@@ -281,6 +285,7 @@ service wrote, as the category's name does not.
 `verified-by: bravebot_ui_bridge::acp::a_turn_that_failed_on_the_xai_account_tells_the_editor_which_command_signs_in`
 `verified-by: bravebot_ui_bridge::acp::a_summary_that_failed_on_the_chatgpt_account_is_told_to_the_editor_in_the_windows_words`
 `verified-by: bravebot_ui_bridge::acp::an_editor_is_told_the_wait_a_refusal_asked_for_and_no_status`
+`verified-by: bravebot_ui_bridge::acp_auth::the_command_a_method_names_is_the_one_a_failed_turn_names`
 
 <a id="ACP-10"></a>
 ### ACP-10: a session an editor opens is told the settings keys that were not read
@@ -493,3 +498,69 @@ person's own client, as `session/set_mode` already treats it.
 `verified-by: bravebot_ui_bridge::acp::a_mode_the_bridge_moved_is_told_as_a_mode_and_as_the_options`
 `verified-by: bravebot_ui_bridge::effort::a_turn_names_a_level_of_its_own_or_none_and_a_bad_word_is_refused`
 `verified-by: bravebot_ui_bridge::allowlist::a_parameter_the_method_does_not_name_is_refused`
+
+<a id="ACP-15"></a>
+### ACP-15: an editor is offered the ways to sign in as authentication methods, and `authenticate` takes only those
+
+**The methods.** `initialize` answers `authMethods` with one method for each sign-in way the
+launcher passed to `acp_loop::serve`. `bravebot acp` passes every way of the closed list of
+[CLI-18](cli.md#CLI-18) (`brave`, `bedrock`, `import`, `gateway`, `chatgpt`, `xai`, `google`), in
+that order, and `bravebot-acp` passes none, so it advertises `authMethods: []`: it has no command
+that runs `auth login`, and a method it could not run would send the editor to a terminal that
+cannot start it. The list is `bravebot_agent::sign_in::Way`, which `bravebot auth` reads too, since
+`bravebot-ui-bridge` may not depend on `bravebot-cli` ([layering.md](layering.md)).
+
+Each method has an `id`, which is the word `bravebot auth login` takes for the way; a `name`; and a
+`description`. The names and descriptions are messages of the catalog. None holds a value read
+from a setting, the environment, a stored sign-in or a service, and `env` is never sent: nothing a
+person's configuration holds reaches the editor through a method.
+
+**With a terminal.** A client that sent `clientCapabilities.auth.terminal: true` is offered each
+method with `type: "terminal"` and `args: ["--login", "<id>"]`. The client appends `args` to the
+command it started the agent with, so for an agent started as `bravebot acp` it runs
+`bravebot acp --login brave` in a terminal, which is [CLI-39](cli.md#CLI-39). The agent does not
+start the terminal and does not read what is typed in it.
+
+**Without one.** Any other client (the capability absent, false or not a boolean) is offered the
+same methods without `type`, `args` or `env`, and the description ends with the sentence "Run
+this in a terminal: bravebot auth login <id>", so a person can read what to type. The alternative
+considered was offering none, which leaves the person with no hint that the agent needs a sign-in.
+
+**`authenticate`.** A `methodId` that is none of the ids the agent advertised in this process is
+refused with invalid parameters (-32602), whatever it is: another case (`BRAVE`), a way
+`bravebot auth login` takes that this launcher did not offer, an empty string, a value that is not
+a string, or none. The comparison is exact, against ids built from constants, and no id is built
+from a setting, a provider block's id or a service's reply: `leo` and the ids of the blocks a
+settings file names are refused like any other word. A refused request has no effect.
+
+For an advertised id the agent answers whether `bravebot auth status` finds that way signed in
+now, which is the standing [CLI-23](cli.md#CLI-23) reports: `bravebot_agent::accounts::signed_in`
+lists the rows `Which::of` names for the way, and the answer is `{}` where there is at least one
+row and every row is usable. Where not, including where there is no row, the error is -32000
+(authentication required), and its message is the catalog's sentence naming the way and
+`bravebot auth login <id>`, to be run in a terminal before authenticating again. The settings read are the file
+`--settings` named or the person's own, and no project's. A listing that cannot be made, a
+configuration that cannot be read and a check that times out are each "not signed in". For
+`gateway` the rows are those of `auth status gateway` with no id, so every configured gateway has
+to be usable, and for `bedrock` every AWS account. `import` keeps no sign-in of its own and
+`auth status import` is refused ([CLI-23](cli.md#CLI-23)), so it is advertised and answers
+success where at least one gateway row or Bedrock account is usable, since those are what an
+import writes: a Brave key or a ChatGPT, xAI or Google account made some other way does not
+count. Only the answer leaves the agent: no key, token, account or path crosses the protocol, and
+the sign-in itself runs in the person's terminal.
+
+`verified-by: bravebot_ui_bridge::acp::a_client_that_runs_terminals_is_offered_a_terminal_method_for_each_way`
+`verified-by: bravebot_ui_bridge::acp::every_method_has_a_name_and_a_description_from_the_catalog`
+`verified-by: bravebot_ui_bridge::acp::a_client_that_runs_no_terminal_is_offered_methods_that_name_the_command_to_type`
+`verified-by: bravebot_ui_bridge::acp::a_launcher_that_runs_no_sign_in_offers_no_method`
+`verified-by: bravebot_ui_bridge::acp::only_the_ways_the_launcher_passed_are_offered`
+`verified-by: bravebot_ui_bridge::acp::authenticate_refuses_an_id_the_agent_did_not_advertise`
+`verified-by: bravebot_ui_bridge::acp::authenticate_succeeds_only_for_a_way_that_is_signed_in`
+`verified-by: bravebot_ui_bridge::acp::the_method_ids_are_the_closed_list_whatever_the_settings_name`
+`verified-by: bravebot_cli::acp::acp_authenticate_reports_the_stored_sign_in_and_never_the_key`
+`verified-by: bravebot_cli::acp::acp_methods_carry_nothing_the_environment_or_the_settings_hold`
+`verified-by: bravebot_agent::accounts::signed_in_is_the_ending_auth_status_gives_for_a_way`
+`verified-by: bravebot_agent::accounts::import_is_signed_in_by_a_usable_gateway_or_bedrock_account_and_nothing_else`
+`verified-by: bravebot_ui_bridge::acp::the_binary_writes_only_protocol_messages_to_stdout`
+`verified-by: bravebot_agent::sign_in::every_way_reads_back_from_its_own_word`
+`verified-by: bravebot_agent::sign_in::the_login_arguments_are_the_flag_and_the_way`

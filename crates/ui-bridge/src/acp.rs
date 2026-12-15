@@ -15,6 +15,7 @@
 use crate::bridge::Bridge;
 use crate::protocol::{Event, Request};
 use bravebot_agent::diff::Change;
+use bravebot_agent::sign_in::Way;
 use bravebot_session::store::Effort;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -25,6 +26,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub type Writer = Box<dyn FnMut(Value) + Send>;
 
 const INVALID_PARAMS: i64 = -32602;
+/// The code ACP gives an error that says the person has to authenticate first.
+const AUTH_REQUIRED: i64 = -32000;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INTERNAL: i64 = -32603;
 const PARSE: i64 = -32700;
@@ -254,6 +257,12 @@ pub struct Acp {
     /// Whether `acp.slashCommands` is on in the person's own file or the one `--settings` named,
     /// read once when the server starts (ACP-13).
     slash_commands: bool,
+    /// The settings file `--settings` named, which the standing `authenticate` reports is read
+    /// under (ACP-15).
+    settings: Option<std::path::PathBuf>,
+    /// The sign-in ways the launcher can run, which `initialize` offers as authentication methods
+    /// and `authenticate` accepts (ACP-15). None for a launcher that has no entry point for them.
+    sign_in: Vec<Way>,
 }
 
 impl Acp {
@@ -276,6 +285,7 @@ impl Acp {
         // A home-only key: no checkout's file is read for it, so no project is passed.
         let slash_commands = crate::settings::layers(None, settings.as_deref()).slash_commands();
         let heard = Arc::clone(&shared);
+        let named_settings = settings.clone();
         let bridge = Bridge::new(Box::new(move |event| on_event(&heard, event)))
             .with_settings(settings)
             .with_front_end(bravebot_agent::FrontEnd::Editor)
@@ -287,7 +297,17 @@ impl Acp {
             bridge,
             shared,
             slash_commands,
+            settings: named_settings,
+            sign_in: Vec::new(),
         }
+    }
+
+    /// Offer `ways` as authentication methods. Only a launcher whose own command runs
+    /// `auth login` for each of them passes any (ACP-15): the library cannot start one.
+    #[must_use]
+    pub fn offering_sign_in(mut self, ways: &[Way]) -> Self {
+        self.sign_in = ways.to_vec();
+        self
     }
 
     /// The editor has gone: close every session and wait up to `limit` for the work still running
@@ -345,8 +365,8 @@ impl Acp {
 
     fn request(&mut self, id: Value, method: &str, params: Value) {
         let outcome = match method {
-            "initialize" => Ok(initialized()),
-            "authenticate" => Ok(json!({})),
+            "initialize" => Ok(initialized(&params, &self.sign_in)),
+            "authenticate" => self.authenticate(&params),
             "session/new" => self.new_session(&params),
             "session/set_mode" => self.set_mode(&params),
             "session/set_config_option" => self.set_config_option(&params),
@@ -375,6 +395,34 @@ impl Acp {
                     "availableCommands": available_commands(),
                 }),
             );
+        }
+    }
+
+    /// `authenticate` for a method the agent advertised (ACP-15). An id it did not advertise is
+    /// refused before anything is read. For one it did, the sign-in has been run by the editor in
+    /// a terminal, so the answer is whether `bravebot auth status` now finds that way signed in:
+    /// `{}` where it does and an error where it does not. Only that answer leaves: no credential,
+    /// and nothing about which account.
+    fn authenticate(&self, params: &Value) -> Result<Value, (i64, String)> {
+        let id = params.get("methodId").and_then(Value::as_str).unwrap_or("");
+        let Some(way) = crate::acp_auth::offered(&self.sign_in, id) else {
+            return Err((
+                INVALID_PARAMS,
+                format!("`{id}` is not an authentication method on offer"),
+            ));
+        };
+        if crate::accounts::signed_in(way, self.settings.as_deref()) {
+            Ok(json!({}))
+        } else {
+            Err((
+                AUTH_REQUIRED,
+                bravebot_i18n::t!(
+                    acp_auth_not_signed_in,
+                    way = id,
+                    command = crate::acp_auth::command(way)
+                )
+                .to_string(),
+            ))
         }
     }
 
@@ -854,7 +902,8 @@ fn failed(failure: crate::protocol::Failure) -> (i64, String) {
     (code, failure.message)
 }
 
-fn initialized() -> Value {
+fn initialized(params: &Value, sign_in: &[Way]) -> Value {
+    let terminal = params["clientCapabilities"]["auth"]["terminal"].as_bool() == Some(true);
     json!({
         "protocolVersion": 1,
         "agentCapabilities": {
@@ -868,7 +917,7 @@ fn initialized() -> Value {
             "title": "Bravebot",
             "version": env!("CARGO_PKG_VERSION"),
         },
-        "authMethods": [],
+        "authMethods": crate::acp_auth::methods(sign_in, terminal),
     })
 }
 

@@ -41,50 +41,18 @@ const GOOGLE_LIST_WAIT: Duration = Duration::from_secs(5);
 /// How long `auth status` waits for the same answer before it says the CLI did not answer.
 const GOOGLE_STATUS_WAIT: Duration = Duration::from_secs(20);
 
-/// A way to sign in, in the order the list shows them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Way {
-    Brave,
-    Bedrock,
-    Import,
-    Gateway,
-    ChatGpt,
-    Xai,
-    Google,
-}
+/// A way to sign in, in the order the list shows them. The list is
+/// [`bravebot_agent::sign_in::Way`], which an editor is offered over ACP as well (ACP-15).
+pub(crate) use bravebot_agent::sign_in::Way;
 
-impl Way {
-    const ALL: [Way; 7] = [
-        Way::Brave,
-        Way::Bedrock,
-        Way::Import,
-        Way::Gateway,
-        Way::ChatGpt,
-        Way::Xai,
-        Way::Google,
-    ];
-
-    /// The word that names this way on the command line. Not translated, because a script types it.
-    fn name(self) -> &'static str {
-        match self {
-            Way::Brave => "brave",
-            Way::Bedrock => "bedrock",
-            Way::Import => "import",
-            Way::Gateway => "gateway",
-            Way::ChatGpt => "chatgpt",
-            Way::Xai => "xai",
-            Way::Google => "google",
-        }
-    }
-
-    fn named(word: &str) -> Option<Way> {
-        Way::ALL
-            .into_iter()
-            .find(|way| way.name().eq_ignore_ascii_case(word))
-    }
-
+/// What the list of ways says each is, in the catalog.
+trait Described {
     /// What the list says this way is. The gateway line names the services bravebot knows, read
     /// from the same table a session reaches them by, and Vertex AI, which has no row in it.
+    fn description(self) -> String;
+}
+
+impl Described for Way {
     fn description(self) -> String {
         match self {
             Way::Brave => t!(auth_way_brave).to_string(),
@@ -335,6 +303,12 @@ fn gateways_held(stored: Result<Keys, keys::Unreadable>) -> Option<String> {
 /// Run one way directly with no extra arguments, used by first-run onboarding.
 pub(crate) fn run_way(way: Way) {
     let _status = sign_in(way, &[]);
+}
+
+/// `bravebot auth login <way>` with the way already chosen, and its status: what `bravebot acp
+/// --login <way>` runs for an editor (ACP-15).
+pub(crate) fn login_by(way: Way) -> ExitCode {
+    sign_in(way, &[])
 }
 
 /// Run one way with the arguments that followed its name.
@@ -1773,12 +1747,7 @@ fn status(args: &[String]) -> ExitCode {
 /// Print the standing of each of `ways`, then end as [`verdict`] says.
 fn report(ways: &[Way], gateway_id: Option<&str>, named: bool) -> ExitCode {
     let which = match ways {
-        [Way::Brave] => accounts::Which::Brave,
-        [Way::Bedrock] => accounts::Which::Bedrock,
-        [Way::Gateway] => accounts::Which::Gateways(gateway_id.map(str::to_string)),
-        [Way::ChatGpt] => accounts::Which::ChatGpt,
-        [Way::Xai] => accounts::Which::Xai,
-        [Way::Google] => accounts::Which::EveryGoogle,
+        [way] => accounts::Which::of(*way, gateway_id).unwrap_or(accounts::Which::All),
         _ => accounts::Which::All,
     };
     // No time limit for AWS, so a slow AWS CLI is waited for as a turn would wait for it. The Google

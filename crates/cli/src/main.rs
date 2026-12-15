@@ -776,7 +776,7 @@ fn main() -> ExitCode {
             stopped_before_the_turn(as_json, Ending::Argument, t!(cli_acp_refuses_bypass))
         }
         Some("acp") => match acp::command(&args[1..]) {
-            Some(()) => ExitCode::SUCCESS,
+            Some(code) => code,
             None => {
                 stopped_before_the_turn(as_json, Ending::Argument, t!(cli_acp_takes_nothing_else))
             }

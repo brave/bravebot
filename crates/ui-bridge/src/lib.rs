@@ -36,6 +36,7 @@ mod message_ids;
 mod account_words;
 mod accounts;
 pub mod acp;
+mod acp_auth;
 pub mod acp_loop;
 pub mod allowlist;
 mod answerers;

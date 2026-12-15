@@ -15,6 +15,7 @@ mod endpoint;
 #[path = "../../session/test-support/profile.rs"]
 mod test_profile;
 
+use bravebot_agent::sign_in::Way;
 use bravebot_ui_bridge::acp::Acp;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -223,6 +224,259 @@ fn run_write(answer: impl FnOnce(&mut Editor) -> Value, name: &str) -> (bool, Va
     let asked = answer(&mut editor);
     let done = editor.response(prompt);
     (project.join("output.txt").exists(), asked, done)
+}
+
+/// An adapter that offers `ways` as authentication methods, with no settings file: what a
+/// launcher whose command runs `auth login` for them builds (ACP-15).
+fn offering(ways: &[Way]) -> Editor {
+    let (sent, written) = mpsc::channel();
+    Editor {
+        acp: Acp::new(
+            Box::new(move |message| drop(sent.send(message))),
+            Box::new(|| {}),
+            None,
+        )
+        .offering_sign_in(ways),
+        written,
+        seen: Vec::new(),
+        cursor: 0,
+        next: 0,
+    }
+}
+
+fn initialize_with(editor: &mut Editor, capabilities: Value) -> Value {
+    let mut params = json!({"protocolVersion": 1});
+    params["clientCapabilities"] = capabilities;
+    let id = editor.request("initialize", params);
+    editor.response(id)["result"].clone()
+}
+
+/// ACP-15: a client that advertised `auth.terminal` is offered one terminal method for each way
+/// the launcher can run, whose `args` are the flag and the way's word. The regression it rejects:
+/// `authMethods` left empty, or a method without its type or arguments, which the client cannot
+/// run.
+#[test]
+fn a_client_that_runs_terminals_is_offered_a_terminal_method_for_each_way() {
+    let mut editor = offering(&Way::ALL);
+    let result = initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+    let methods = result["authMethods"].as_array().unwrap();
+    assert_eq!(methods.len(), Way::ALL.len());
+    for (method, way) in methods.iter().zip(Way::ALL) {
+        assert_eq!(method["id"], way.name());
+        assert_eq!(method["type"], "terminal");
+        assert_eq!(method["args"], json!(["--login", way.name()]));
+        assert!(method.get("env").is_none(), "{method}");
+    }
+}
+
+/// ACP-15: every method has an id, a name and a description, and the words are the catalog's: none
+/// is empty and none is the id. The regression it rejects: a method with no words for the editor
+/// to show, or the id drawn as its name.
+#[test]
+fn every_method_has_a_name_and_a_description_from_the_catalog() {
+    for capabilities in [json!({"auth": {"terminal": true}}), json!({})] {
+        let mut editor = offering(&Way::ALL);
+        let result = initialize_with(&mut editor, capabilities);
+        assert_eq!(
+            result["authMethods"].as_array().unwrap().len(),
+            Way::ALL.len()
+        );
+        for method in result["authMethods"].as_array().unwrap() {
+            let id = method["id"].as_str().unwrap();
+            let name = method["name"].as_str().unwrap();
+            let description = method["description"].as_str().unwrap();
+            assert!(!name.is_empty() && name != id, "{method}");
+            assert!(!description.is_empty(), "{method}");
+        }
+    }
+}
+
+/// ACP-15 (3476-12, 3476-13): the ids are the closed list `bravebot auth login` has, `leo` and the
+/// ids of provider blocks the settings name among them not. A settings file that names a provider
+/// block, a model and a service id of its own changes none of the ids offered, and `authenticate`
+/// refuses each of those words with the invalid-parameters code, since the editor's `methodId` is
+/// compared only with the constants the agent built. The regressions it rejects: a method built
+/// per configured provider or from a service's reply, and an id accepted because configuration
+/// holds it.
+#[test]
+fn the_method_ids_are_the_closed_list_whatever_the_settings_name() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("closed-list");
+    let settings = project.with_file_name("closed-list-test-settings.json");
+    std::fs::write(
+        &settings,
+        json!({"model": "work/m", "provider": {
+            "work": {"options": {"baseURL": "https://work.example/v1"}, "models": {"m": {}}},
+            "leo": {"options": {"baseURL": "https://leo.example/v1"}, "models": {"m": {}}},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let (sent, written) = mpsc::channel();
+    let mut editor = Editor {
+        acp: Acp::new(
+            Box::new(move |message| drop(sent.send(message))),
+            Box::new(|| {}),
+            Some(settings),
+        )
+        .offering_sign_in(&Way::ALL),
+        written,
+        seen: Vec::new(),
+        cursor: 0,
+        next: 0,
+    };
+    let result = initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+    let ids: Vec<&str> = result["authMethods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|method| method["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "brave", "bedrock", "import", "gateway", "chatgpt", "xai", "google"
+        ]
+    );
+    for word in ["work", "leo", "work/m", "openrouter"] {
+        let id = editor.request("authenticate", json!({"methodId": word}));
+        let response = editor.response(id);
+        assert_eq!(response["error"]["code"], -32602, "{word}: {response}");
+    }
+}
+
+/// ACP-15: a client that did not advertise `auth.terminal`, or advertised it false, is offered the
+/// same methods without a type, arguments or environment, and each description names the command
+/// to type in a terminal. The regression it rejects: terminal methods sent to a client that cannot
+/// run them, or methods that do not say what to type.
+#[test]
+fn a_client_that_runs_no_terminal_is_offered_methods_that_name_the_command_to_type() {
+    for capabilities in [
+        json!({}),
+        json!({"auth": {}}),
+        json!({"auth": {"terminal": false}}),
+    ] {
+        let mut editor = offering(&Way::ALL);
+        let result = initialize_with(&mut editor, capabilities.clone());
+        let methods = result["authMethods"].as_array().unwrap();
+        assert_eq!(methods.len(), Way::ALL.len(), "{capabilities}");
+        for (method, way) in methods.iter().zip(Way::ALL) {
+            assert_eq!(method["id"], way.name());
+            for key in ["type", "args", "env"] {
+                assert!(method.get(key).is_none(), "{key} in {method}");
+            }
+            let description = method["description"].as_str().unwrap();
+            assert!(
+                description.contains(&format!("bravebot auth login {}", way.name())),
+                "{description}"
+            );
+        }
+    }
+}
+
+/// ACP-15: an adapter whose launcher passed no ways, as `bravebot-acp` does, advertises none,
+/// whatever the client can run, and refuses every id. The regression it rejects: methods
+/// advertised that the launcher's own command cannot run.
+#[test]
+fn a_launcher_that_runs_no_sign_in_offers_no_method() {
+    for capabilities in [json!({"auth": {"terminal": true}}), json!({})] {
+        let mut editor = offering(&[]);
+        let result = initialize_with(&mut editor, capabilities);
+        assert_eq!(result["authMethods"], json!([]));
+        let id = editor.request("authenticate", json!({"methodId": "brave"}));
+        assert!(editor.response(id).get("error").is_some());
+    }
+}
+
+/// ACP-15: only the ways the launcher passed are offered, in the order it passed them. The
+/// regression it rejects: every way offered whatever the launcher passed.
+#[test]
+fn only_the_ways_the_launcher_passed_are_offered() {
+    let mut editor = offering(&[Way::Xai, Way::Brave]);
+    let result = initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+    let ids: Vec<_> = result["authMethods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|method| method["id"].clone())
+        .collect();
+    assert_eq!(ids, [json!("xai"), json!("brave")]);
+}
+
+/// ACP-15: `authenticate` with an id the agent did not advertise is a refusal, whatever the id.
+/// An id `bravebot auth login` would take but this launcher did not offer is refused too. The
+/// regression it rejects: every `authenticate` answered as a success, as before.
+#[test]
+fn authenticate_refuses_an_id_the_agent_did_not_advertise() {
+    let mut editor = offering(&[Way::Brave]);
+    initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+    for params in [
+        json!({"methodId": "nonesuch"}),
+        json!({"methodId": "xai"}),
+        json!({"methodId": "BRAVE"}),
+        json!({"methodId": ""}),
+        json!({"methodId": 7}),
+        json!({}),
+    ] {
+        let id = editor.request("authenticate", params.clone());
+        let response = editor.response(id);
+        assert_eq!(response["error"]["code"], -32602, "{params}: {response}");
+        assert!(response.get("result").is_none(), "{params}: {response}");
+    }
+}
+
+/// ACP-15: `authenticate` for an advertised way answers whether `bravebot auth status` finds that
+/// way signed in now. Before the key is stored it is the authentication-required error, which names
+/// the command to run; once the key is stored it is a success. A way the person is not signed in to
+/// stays refused after another way's key is stored, and the answer never carries the key. The
+/// regressions it rejects: a success for every advertised id whether or not a sign-in is held (the
+/// agent before this row), a refusal for every one, and a success for a way because some other way
+/// is signed in.
+#[test]
+fn authenticate_succeeds_only_for_a_way_that_is_signed_in() {
+    const KEY: &str = "placeholder-brave-key-for-acp-15";
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = offering(&[Way::Brave, Way::Xai]);
+    initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+
+    let id = editor.request("authenticate", json!({"methodId": "brave"}));
+    let response = editor.response(id);
+    assert_eq!(response["error"]["code"], -32000, "{response}");
+    assert!(response.get("result").is_none(), "{response}");
+    let said = response["error"]["message"].as_str().unwrap();
+    assert!(said.contains("bravebot auth login brave"), "{said}");
+    // The words are the catalog's (LOCALE-1), made with the way and the command a person types.
+    assert_eq!(
+        said,
+        bravebot_i18n::t!(
+            acp_auth_not_signed_in,
+            way = "brave",
+            command = "bravebot auth login brave"
+        )
+        .to_string()
+    );
+
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    bravebot_agent::key_entry::store_brave_key(
+        &directory,
+        &bravebot_config::Secret::new(KEY.to_string()),
+    )
+    .unwrap();
+
+    let id = editor.request("authenticate", json!({"methodId": "brave"}));
+    let response = editor.response(id);
+    assert_eq!(response["result"], json!({}), "{response}");
+    assert!(!response.to_string().contains(KEY), "{response}");
+
+    let id = editor.request("authenticate", json!({"methodId": "xai"}));
+    let response = editor.response(id);
+    assert_eq!(response["error"]["code"], -32000, "{response}");
+    assert!(!response.to_string().contains(KEY), "{response}");
 }
 
 #[test]
@@ -1357,7 +1611,7 @@ fn the_binary_writes_only_protocol_messages_to_stdout() {
         stdin,
         "{}",
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {"protocolVersion": 1}})
+        "params": {"protocolVersion": 1, "clientCapabilities": {"auth": {"terminal": true}}}})
     )
     .unwrap();
     writeln!(stdin, "not json at all").unwrap();
@@ -1383,6 +1637,10 @@ fn the_binary_writes_only_protocol_messages_to_stdout() {
         .collect();
     assert_eq!(messages.len(), 3, "{lines:?}");
     assert_eq!(messages[0]["result"]["protocolVersion"], 1);
+    // ACP-15: this program has no `--login` to run `auth login` from, so it offers no method even
+    // to a client that runs terminals. The regression it rejects: methods advertised whose
+    // `args` this program cannot run.
+    assert_eq!(messages[0]["result"]["authMethods"], json!([]));
     assert_eq!(messages[1]["error"]["code"], -32700);
     assert_eq!(messages[2]["error"]["code"], -32601);
     let _ = std::fs::remove_dir_all(&home);
