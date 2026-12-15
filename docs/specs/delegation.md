@@ -9,6 +9,7 @@ governs:
   - crates/core/src/policy.rs
   - crates/agent/src/messages.rs
   - crates/agent/src/tools/team_board.rs
+  - crates/agent/src/team_acceptance.rs
   - crates/agent/src/tools/message.rs
   - crates/agent/src/agents.rs
   - crates/agent/src/delegate.rs
@@ -2020,7 +2021,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-49](#DELEGATE-49). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-51](#DELEGATE-51). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2302,6 +2303,72 @@ planner of the turn can make ([TEAMBOARD-4](tools/team-board.md#TEAMBOARD-4)).
 delegate's reach by it would let one planner write change what an approved delegate may do.
 
 `verified-by: bravebot_agent::tools::tests::team_board::an_append_gives_a_started_delegate_no_new_route_and_a_message_adds_no_task`
+
+<a id="DELEGATE-50"></a>
+### DELEGATE-50: a board may name a producer, a reviewer and held-back tasks, and only a person's acceptance of that pair starts the held-back tasks
+
+A board may carry a checkpoint ([TEAMBOARD-7](tools/team-board.md#TEAMBOARD-7)): a producer task, a
+separate reviewer task that depends on the producer, and one or more tasks that depend on the reviewer
+and are held back. The reviewer is an ordinary task: it starts when the producer is `finished`
+([DELEGATE-38](#DELEGATE-38)) and may finish before anybody answers. A held-back task is left out of
+the tasks that may start while no acceptance stands, however many of its dependencies are `finished`.
+Every other task, the reviewer's other dependents included, starts as [DELEGATE-38](#DELEGATE-38)
+says.
+
+When the producer and the reviewer are both `finished` and nobody has answered about them as they
+stand, the driver puts one question to the person, in the terminal or the window as a plan to approve
+is ([PROMPT-9](prompting.md#PROMPT-9)). It names the two task ids, the attempt of each, the label each
+report carries and the held-back ids, in the driver's own words. It holds no word of either report,
+because the reports reach the person as every delegate's report does ([DELEGATE-8](#DELEGATE-8)). It has
+two fixed choices, and only the first accepts. A refusal, a skipped question, typed words, a timeout and
+a confirmer that asks nobody accept nothing. A refusal is recorded as a refusal. The others record
+nothing, and the question is not put again about the same attempts in that turn. The held-back tasks stay
+`waiting` in every case but an acceptance, and the planner is told so in the driver's words.
+
+An acceptance names the attempt of each of the two tasks it was given for. The driver counts an attempt
+each time it starts a delegate for a task. An acceptance applies only while both tasks are `finished`
+on those attempts, so a task started again, by a resume that restored it `waiting` or by any later
+start, ends it and the person is asked again. A refusal ends the same way.
+
+The answer is kept in the session record with the checkpoint ([DELEGATE-41](#DELEGATE-41)). A record
+whose checkpoint does not stand as a declared one does (an unknown id, a reviewer that does not depend on
+the producer, a held-back task that does not depend on the reviewer, no held-back task) restores no
+board, so a resume cannot start a task the board was written to hold back. An answer whose word is
+neither `accepted` nor `rejected` is no answer and the person is asked again. A record from before the
+checkpoint existed has none.
+
+**What the decision reads.** The checkpoint's task ids, the driver's statuses, the driver's attempt
+counts and the person's choice among two fixed ones. It reads no report, no title and no instruction, so
+a report that claims success, a unanimous vote or command output that claims approval releases nothing
+([LABEL-5](labels.md#LABEL-5)). Acceptance does not change any label: a report keeps the label its
+context gave it ([DELEGATE-40](#DELEGATE-40)).
+
+**Why.** `finished` records that a delegate returned ([DELEGATE-38](#DELEGATE-38)) and says nothing of
+whether the work is right, and a reviewer's report is model output like the producer's. Where a team's
+next step is one a person should decide, the person is the only check that does not rest on a model.
+
+`verified-by: bravebot_core::board::a_held_back_task_waits_for_a_person_whatever_the_reports_claim`
+`verified-by: bravebot_core::board::an_acceptance_releases_only_the_held_back_tasks_whose_other_dependencies_are_met`
+`verified-by: bravebot_core::board::running_either_task_again_ends_an_earlier_acceptance`
+`verified-by: bravebot_core::board::a_resume_keeps_the_checkpoint_and_honours_an_answer_only_for_its_attempts`
+`verified-by: bravebot_agent::team_acceptance::only_the_first_choice_accepts`
+`verified-by: bravebot_agent::team_acceptance::the_question_names_both_tasks_their_attempts_and_what_it_releases`
+`verified-by: bravebot_agent::team_acceptance::each_question_carries_a_key_no_earlier_question_had`
+`verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
+`verified-by: bravebot_agent::team_board::anything_but_a_choice_to_accept_leaves_the_held_back_task_waiting`
+`verified-by: bravebot_agent::team_board::the_checkpoint_and_the_answer_survive_a_resume_and_an_edited_one_restores_no_board`
+
+<a id="DELEGATE-51"></a>
+### DELEGATE-51: the trail records each answer to an acceptance by task ids and attempts
+
+The audit trail records an answer to the question of [DELEGATE-50](#DELEGATE-50) as a board entry
+naming the producer's id and attempt, the reviewer's id and attempt and the word `accepted` or
+`not accepted` ([DELEGATE-47](#DELEGATE-47)). The ids are ones the board accepted
+([TEAMBOARD-1](tools/team-board.md#TEAMBOARD-1)). Nothing of a report, a title or an instruction is in
+the entry. A question that got no answer records no entry.
+
+`verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
+`verified-by: bravebot_agent::team_board::anything_but_a_choice_to_accept_leaves_the_held_back_task_waiting`
 
 ## Known costs
 

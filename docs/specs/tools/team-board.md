@@ -155,3 +155,25 @@ are driver values, and the refusal names the two revisions.
 `verified-by: bravebot_agent::team_board::an_appended_task_starts_once_when_ready_and_a_second_append_at_the_same_revision_is_refused`
 `verified-by: bravebot_agent::conversation::an_append_keeps_the_teams_mail_and_a_new_board_starts_it_afresh`
 `verified-by: bravebot_agent::conversation::a_record_with_a_board_and_no_revision_resumes_at_revision_one`
+
+<a id="TEAMBOARD-7"></a>
+### TEAMBOARD-7: `acceptance` names a producer, a reviewer and the tasks held back for a person's acceptance
+
+The call may take `acceptance`, an object with `producer`, `reviewer` and `protected`, each a task id
+and `protected` a list of them. `producer`, `reviewer` and each entry of `protected` decide which tasks
+start and which wait for a person ([DELEGATE-50](../delegation.md#DELEGATE-50)). They name no path, host
+or capability, so they are content, read as `id` and `dependencies` are, and refused with the board
+from a context that has met untrusted content ([TEAMBOARD-3](#TEAMBOARD-3)).
+
+The board is refused whole, and no task starts, when an id names no declared task, the producer and the
+reviewer are one task, the reviewer does not depend on the producer, `protected` is empty, a protected
+task does not depend on the reviewer, or the producer or the reviewer is protected. A board that dropped
+a checkpoint it could not use would start the tasks it was written to hold back. An `acceptance` that is
+not an object, or that lacks a field, is refused with the call. A call with no `acceptance` is
+unchanged.
+
+The result of an accepted board says which tasks are held back and that a person's acceptance releases
+them, in the driver's words.
+
+`verified-by: bravebot_core::board::a_checkpoint_that_holds_back_nothing_or_names_nothing_real_refuses_the_board`
+`verified-by: bravebot_agent::team_board::a_checkpoint_that_does_not_stand_refuses_the_board_and_starts_nothing`

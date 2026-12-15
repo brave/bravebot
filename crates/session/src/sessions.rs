@@ -9392,6 +9392,7 @@ mod tests {
                 pinned: Vec::new(),
                 board: Vec::new(),
                 board_revision: 0,
+                acceptance: None,
             },
             manifest: None,
             rewind: Vec::new(),

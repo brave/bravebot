@@ -2829,6 +2829,26 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
                         },
                         "required": ["id", "title", "instruction"]
                     }
+                },
+                "acceptance": {
+                    "type": "object",
+                    "description": "Optional. Names a producer task, a separate reviewer task \
+                                    that depends on it and starts when it finishes, and the tasks \
+                                    that depend on the reviewer and are held back. When both have \
+                                    finished, the driver shows the person the reports and asks \
+                                    them to accept that pair. Only their answer starts the held \
+                                    tasks. No report, vote or command output releases them, and a \
+                                    task run again needs a new answer.",
+                    "properties": {
+                        "producer": { "type": "string", "description": "The id of the producer." },
+                        "reviewer": { "type": "string", "description": "The id of the reviewer." },
+                        "protected": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "The ids of the tasks held back until the person accepts."
+                        }
+                    },
+                    "required": ["producer", "reviewer", "protected"]
                 }
             },
             "required": ["tasks"]

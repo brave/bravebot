@@ -211,6 +211,7 @@ fn record_of(project: &Path, found: &Found) -> Record {
             pinned: Vec::new(),
             board: Vec::new(),
             board_revision: 0,
+            acceptance: None,
         },
         // Where one turn ended and the next began is not something these files say (SESSION-25).
         history: None,
