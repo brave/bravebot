@@ -1,6 +1,7 @@
 // The one-time crash reports notice in the window: the notice says what a report holds and where to
-// turn it off, the window asks the bridge whether it is due and records it as shown, and every
-// method it uses is one the main process lets the window call and passes only what it reads.
+// turn it off, the window asks the bridge whether it is due and records it as shown
+// (`startup-notice.test.mjs` pins that order), and every method it uses is one the main process
+// lets the window call and passes only what it reads.
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -43,14 +44,8 @@ test('expanded, the notice says what a report holds and both ways to turn report
   assert.ok(markup.includes('Less'), markup)
 })
 
-test('the window shows the notice only when the bridge says it is due, and then records it', () => {
+test('the window draws the startup notices in the conversation panel, beside the usage ping notice', () => {
   const app = readFileSync('src/renderer/App.tsx', 'utf8')
-  const asked = app.indexOf("'crash_reports.notice_due'")
-  const marked = app.indexOf("'crash_reports.mark_notice_shown'")
-  assert.ok(asked > 0 && marked > asked, 'the notice is asked about and then marked')
-  const guard = app.indexOf('answer.due !== true) return', asked)
-  const drawn = app.indexOf('setCrashReportsNoticeShown(true)', asked)
-  assert.ok(guard > asked && guard < drawn && drawn < marked, 'the notice is drawn and marked only after the answer said it was due')
   assert.match(app, /<Transcript\s+notice=\{startupNotices\}/, 'the startup notices are drawn in the conversation panel')
   assert.match(app, /<>\{usagePingNotice\}\{crashReportsNotice\}<\/>/, 'beside the usage ping notice')
 })

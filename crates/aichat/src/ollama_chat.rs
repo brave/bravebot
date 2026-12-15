@@ -16,8 +16,9 @@ pub mod protocol;
 use crate::anthropic::what_was_written;
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, ToolCall, Usage};
+use crate::request_rate::RateKey;
 use crate::{
-    Arrived, BACKOFF, ChatError, Completion, CutOff, Progress, addressed, learned_key,
+    Arrived, BACKOFF, ChatError, Completion, CutOff, Progress, ReplyWithin, addressed, learned_key,
     pause_before_retry, read_in_background, reply_bound, worth_another_attempt_or_report,
 };
 use bravebot_config::Secret;
@@ -30,6 +31,7 @@ use bravebot_core::value::Labelled;
 use bravebot_net::{Egress, Request};
 use protocol::{Decoded, LineDecoder, Response};
 use serde_json::Value;
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 /// How long a reply is allowed to run where nobody stated a ceiling. It bounds how long a reply
@@ -158,6 +160,12 @@ impl<'a> OllamaChatClient<'a> {
         self
     }
 
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
+        self
+    }
+
     /// Also send the headers the gateway's block asked for, already resolved (BACKEND-60).
     pub fn with_gateway_headers(mut self, headers: Vec<(String, Secret)>) -> Self {
         self.headers = headers;
@@ -171,7 +179,7 @@ impl<'a> OllamaChatClient<'a> {
     }
 
     fn refusal_key(&self) -> String {
-        learned_key(&self.provider.completion_url(), &self.model)
+        learned_key(&self.provider.ollama_chat_url(), &self.model)
     }
 
     /// The ceiling somebody stated for this model, exported or in its block.
@@ -217,14 +225,22 @@ impl<'a> OllamaChatClient<'a> {
         let body =
             serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))?;
 
+        // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
+        // gives the entry's protocol: this client is built only where `self.model`'s own is
+        // Ollama's, which a model's `npm` may state though the entry's does not.
+        let bound = reply_bound(self.stated_ceiling().unwrap_or(ASSUMED_CEILING));
         Ok(addressed(
-            self.provider.completion_url(),
+            self.provider.ollama_chat_url(),
             body,
             self.provider,
+            &self.key,
             self.token.as_ref(),
             &self.headers,
-            streaming,
-            reply_bound(self.stated_ceiling().unwrap_or(ASSUMED_CEILING)),
+            if streaming {
+                ReplyWithin::Streamed(bound)
+            } else {
+                ReplyWithin::Whole(bound)
+            },
         ))
     }
 

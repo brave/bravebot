@@ -665,6 +665,9 @@ doctor-settings-advisor-ignored =
 doctor-settings-image-model-ignored =
     imageModel dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-image-gif-ignored =
+    imageGif dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings
 doctor-settings-fallback-ignored =
     fallbackModel dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
@@ -718,6 +721,8 @@ doctor-settings-attribution-ignored =
 # ouverte. Une ligne qui ne fait rien mérite qu'on le dise.
 doctor-settings-retention-ignored =
     retentionDays dans { $path } n'est pas appliqué : il n'est lu que dans ~/.bravebot/settings.json
+doctor-settings-tip-of-the-day-ignored =
+    tipOfTheDay dans { $path } n'est pas appliqué : il n'est lu que dans le fichier de réglages personnel
 # Une clé qu'une copie de travail ne peut pas nommer et qui n'a pas de message propre ci-dessus, de
 # sorte qu'une clé ajoutée à la table est signalée avant que ses mots soient écrits.
 doctor-settings-home-only-ignored =
@@ -764,6 +769,11 @@ doctor-settings-defer-mcp-tools-ignored =
 # nommé par --settings peuvent choisir.
 doctor-settings-prompt-cache-ttl-ignored =
     promptCacheTtl dans { $path } n'est pas appliqué : il peut demander 5m et ne peut pas demander 1h, ce que seuls ~/.bravebot/settings.json et le fichier nommé par --settings peuvent faire
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# démarrer une équipe de délégués qui partagent un tableau de tâches, ce que seuls les réglages de la
+# personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-swarm-ignored =
+    swarm dans { $path } n'est pas appliqué : une équipe de délégués n'est démarrée que par ~/.bravebot/settings.json et le fichier nommé par --settings
 # Une clé qu'une copie de travail ne peut que restreindre et qui n'a pas de message propre ci-dessus,
 # de sorte qu'une clé ajoutée à la table est signalée avant que ses mots soient écrits.
 doctor-settings-narrowed-ignored =
@@ -820,6 +830,7 @@ sandbox-rule-state-directory = aucune liste n'ajoute d'accès au dossier d'état
 sandbox-rule-holds-credentials = sur cette plateforme, une ligne sur un dossier donne accès à tout ce qu'il contient, donc aucune liste n'ajoute un dossier qui contient un emplacement d'identifiants comme ~/.ssh, ~/.aws ou le dossier d'état
 sandbox-rule-too-broad = son joker a regardé plus du disque qu'un motif ne le peut, donc ce qu'il désigne est inconnu
 sandbox-rule-names-a-variable = il commence par une variable, et aucune variable n'est développée dans un chemin, donc il serait lu comme un chemin relatif au dossier de la session ; écrivez le chemin en entier, ou commencez-le par ~/
+sandbox-rule-names-a-network-path = il désigne un chemin réseau, \\hôte\partage, et ouvrir un chemin sur un hôte fait se connecter cette machine à cet hôte, donc il est refusé d'après son texte et jamais consulté
 sandbox-rule-overridden = une autre entrée décide de ce chemin : un refus au même chemin, ou un refus écrit par le fichier géré
 sandbox-rule-cannot-subtract = cette plateforme ne peut pas retenir un chemin situé dans un dossier accordé à chaque étape, donc une étape est refusée au lieu d'être lancée avec le chemin accessible
 doctor-settings-allow-ignored =
@@ -1551,8 +1562,8 @@ mcp-problem-value = la valeur qu'env donne à { $name } n'est pas un texte qu'un
 mcp-problem-twice =
     { $name } est donnée deux fois : une variable a une valeur, enregistrée ou lue dans votre
     environnement
-mcp-problem-reads = reads n'est pas une liste de chemins absolus
-mcp-problem-directory = le répertoire n'est pas un chemin absolu
+mcp-problem-reads = reads n'est pas une liste de chemins absolus locaux
+mcp-problem-directory = le répertoire n'est pas un chemin absolu local
 mcp-problem-url = l'url n'est pas en http ou en https avec un hôte et, si elle écrit un port, un nombre jusqu'à 65535
 mcp-problem-credentials =
     l'url porte un utilisateur ou un mot de passe, ce qui garderait un identifiant en clair
@@ -2115,6 +2126,10 @@ config-usage-ping-reason-incognito = incognito
 config-usage-ping-hint-on = un décompte par jour envoyé à Brave, qui n'identifie personne
 config-usage-ping-hint-off = rien n'est envoyé
 config-usage-ping-hint-locked = désactivé hors de ce panneau, donc non modifiable ici
+config-tip-of-the-day-on = conseil du jour activé
+config-tip-of-the-day-off = conseil du jour désactivé
+config-tip-of-the-day-hint-on = afficher un conseil quotidien sur l'écran d'accueil
+config-tip-of-the-day-hint-off = masquer le conseil quotidien sur l'écran d'accueil
 
 effort-picker-heading-every-session = effort · toutes les sessions
 effort-picker-heading-this-project = effort · ce projet
@@ -2946,6 +2961,7 @@ turn-cancelled = tour { $turn } annulé
 ## Reprendre une session qui tournait ailleurs, ou sur autre chose
 
 session-reopen-failed = impossible de rouvrir { $directory } : { $problem }
+session-directory-network-path = est un chemin réseau ou de périphérique, qui n'est pas ouvert
 session-reopen-not-the-recorded-directory = ce nom ne mène plus au répertoire que cette session avait ajouté, il n'a donc pas été ouvert
 session-checkout-not-restored =
     { $count ->
@@ -3469,6 +3485,10 @@ session-editing-ordinary = édition avec les flèches et les raccourcis readline
 session-usage-ping-on = signal d'usage activé : un décompte par jour envoyé à Brave, qui n'identifie personne
 session-usage-ping-off = signal d'usage désactivé : rien n'est envoyé
 session-usage-ping-locked = signal d'usage désactivé ({ $reason }), donc non modifiable ici
+session-tip-of-the-day-on = conseil du jour activé : affiché sur l'écran d'accueil
+session-tip-of-the-day-off = conseil du jour désactivé : masqué sur l'écran d'accueil
+session-tip-of-the-day-unsaved-on = conseil du jour activé pour cette session uniquement (le réglage n'a pas pu être enregistré)
+session-tip-of-the-day-unsaved-off = conseil du jour désactivé pour cette session uniquement (le réglage n'a pas pu être enregistré)
 session-effort-set = réflexion à { $effort }
 session-model-session-cleared = modèle de session effacé ; utilisation de { $model }
 session-model-session-not-set = aucun modèle de session n'est défini
@@ -3752,6 +3772,8 @@ desktop-chatgpt-models-compiled = Impossible de charger les modèles de ChatGPT,
 desktop-chatgpt-models-usage-limit = Impossible de charger les modèles de ChatGPT parce que le compte a atteint sa limite d'utilisation, donc réessayez plus tard.
 desktop-chatgpt-models-not-permitted = Impossible de charger les modèles de ChatGPT parce qu'OpenAI n'autorise pas ce compte à être utilisé de cette façon, donc utilisez un autre compte ou un modèle d'un autre service.
 desktop-xai-models-unreadable = Impossible de charger les modèles de xAI, donc réessayez, ou lancez { $command } dans un terminal pour vous reconnecter.
+desktop-chatgpt-models-empty = Le compte ChatGPT ne propose aucun modèle que cette machine autorise, donc aucun de ses modèles ne peut être choisi.
+desktop-xai-models-empty = Le compte xAI ne propose aucun modèle que cette machine autorise, donc aucun de ses modèles ne peut être choisi.
 
 ## Ce que la fenêtre dit du compte xAI
 
@@ -4354,6 +4376,51 @@ opening-network-closed = réseau fermé
 opening-filesystem-rules = règles de fichiers en vigueur
 opening-path-sockets-reachable = les programmes atteignent les sockets avec un chemin : D-Bus, agent SSH, docker.sock
 opening-invitation = Posez une question sur cet espace de travail.
+opening-tip-of-the-day = Conseil du jour
+tip-shell-mode-title = Exécutez vos propres commandes shell avec ! ou !!
+tip-shell-mode-body = Commencez une ligne par ! dans le terminal pour exécuter une commande shell et partager sa sortie avec le modèle, ou utilisez !! pour garder la sortie à l'écran hors du contexte du modèle.
+tip-rewind-and-hunks-title = Annulez un tour complet ou un bloc de diff précis
+tip-rewind-and-hunks-body = Utilisez /undo ou /rewind pour revenir à un tour précédent, ou /hunks pour annuler un bloc de diff sans perdre le reste d'une modification.
+tip-manifest-mode-title = Planifiez une fois et exécutez en sûreté avec le mode Manifest
+tip-manifest-mode-body = Pour un traitement par lot sur des entrées non fiables, le mode Manifest planifie chaque étape avant toute lecture. Vous approuvez le plan une fois et il s'exécute sans autre décision du modèle.
+tip-vetting-title = Vérifiez le contenu en quarantaine avant de le promouvoir
+tip-vetting-body = Lorsque des pages web, PDF ou fichiers non fiables sont en quarantaine, un second modèle peut les inspecter pour détecter une injection de prompt avant toute promotion dans le contexte.
+tip-file-watches-title = Surveillez des fichiers pour lancer des tours automatiques
+tip-file-watches-body = Configurez une surveillance pour qu'une modification de fichier déclenche automatiquement un tour, utile pour la revue continue ou les tests.
+tip-audit-trail-title = Consultez chaque décision de confiance et d'approbation
+tip-audit-trail-body = Chaque lecture, écriture, requête réseau et approbation est enregistrée dans un journal d'audit indiquant pourquoi une action a été exécutée ou refusée.
+tip-permission-modes-title = Adaptez le mode d'autorisation à votre tâche
+tip-permission-modes-body = Basculez entre les modes Demander, Accepter les modifications et Plan. Le mode Plan explore le dépôt et propose des changements, et refuse ses outils d'écriture de fichiers. Une commande que vous approuvez peut tout de même modifier des fichiers.
+tip-permission-rules-title = Pré-approuvez ou bloquez des actions avec des règles
+tip-permission-rules-body = Ajoutez des règles d'autorisation dans settings.json pour autoriser des commandes de test fiables ou bloquer des chemins sensibles entre les sessions.
+tip-sandbox-controls-title = Confinez les commandes et nettoyez les identifiants
+tip-sandbox-controls-body = Par défaut, les commandes lancées par l'outil run s'exécutent dans un bac à sable, et les identifiants détenus par bravebot ainsi que les variables nommées dans vos paramètres sont retirés de leur environnement. Le reste de votre environnement est hérité : listez dans run.scrubEnv ce que vous voulez aussi retenir.
+tip-custom-agents-title = Créez des bots et délégués spécialisés
+tip-custom-agents-body = Définissez des agents réutilisables avec leurs instructions, limites d'outils, modèle et copie de travail isolée, puis appelez-les avec @.
+tip-hooks-title = Automatisez vos vérifications avec les hooks
+tip-hooks-body = Attachez vos commandes aux événements de session, de tour, d'outil ou d'approbation pour lancer formateurs, linters ou notifications automatiquement.
+tip-incognito-title = Utilisez le mode incognito pour les sessions sensibles
+tip-incognito-body = Démarrez une session incognito lorsqu'aucun historique, enregistrement de session ou fichier d'audit ne doit être écrit sur le disque.
+tip-context-attachments-title = Joignez fichiers et images par @, copier-coller ou glisser-déposer
+tip-context-attachments-body = Tapez @chemin pour joindre des fichiers, collez une image du presse-papiers ou glissez-déposez un fichier : chaque pièce reçoit un libellé de confiance explicite.
+tip-session-fork-title = Dupliquez une session pour explorer une autre piste
+tip-session-fork-body = Dupliquez une conversation depuis un prompt précédent pour tester une autre approche sans perdre le fil d'origine, ou transférez un résumé vers une nouvelle discussion.
+tip-mcp-connectors-title = Connectez Brave Browser, GitHub, Gmail ou Calendar
+tip-mcp-connectors-body = Ajoutez des serveurs MCP confinés avec approbation par outil pour lire onglets, tickets ou courriels sans exposer de contenu non fiable au planificateur.
+tip-plugins-title = Installez des plugins regroupant compétences, hooks et agents
+tip-plugins-body = Installez un plugin depuis un dossier ou une URL git et passez en revue chaque compétence, hook et serveur MCP avant de l'activer.
+tip-skills-and-instructions-title = Partagez vos conventions dans AGENTS.md et des compétences
+tip-skills-and-instructions-body = Placez un fichier AGENTS.md dans votre dépôt pour les consignes permanentes, ou regroupez vos workflows dans des compétences réutilisables.
+tip-reasoning-effort-title = Ajustez l'effort de raisonnement avec /effort
+tip-reasoning-effort-body = Augmentez l'effort de raisonnement pour le débogage complexe ou l'architecture, ou réduisez-le pour les modifications simples et rapides.
+tip-local-models-title = Exécutez localement avec Ollama, LM Studio ou llama-server
+tip-local-models-body = Connectez Bravebot à un serveur de modèle local afin que les requêtes traitées par ce modèle restent sur votre machine.
+tip-prompt-queue-and-vi-title = Mettez des prompts en file et éditez en mode vi
+tip-prompt-queue-and-vi-body = Ajoutez des prompts suivants pendant qu'un tour s'exécute, ou passez aux raccourcis vi dans /config pour l'édition modale.
+tip-headless-automation-title = Automatisez Bravebot sans interface ou depuis un éditeur
+tip-headless-automation-body = Envoyez des tâches à bravebot avec sortie JSON structurée pour la CI, les exécutions planifiées ou les intégrations d'éditeur via ACP.
+tip-how-it-works-title = Protection structurelle contre l'injection de prompt
+tip-how-it-works-body = Le contenu non fiable issu du web, des fichiers ou des serveurs MCP est transporté par le pilote sans jamais entrer dans le contexte du planificateur.
 
 
 ## Ce qu'un tour a fait, dans les mots qui ouvrent une ligne de transcription
@@ -4387,6 +4454,7 @@ verb-watch-file = Surveiller
 verb-advisor = Conseiller
 verb-propose-plan = Planifier
 verb-message-session = Message
+verb-team-board = Équipe
 verb-remember = Retenir
 verb-propose-rule = Proposer
 verb-set-link = Lier
@@ -4561,10 +4629,16 @@ jobs-hint = { $count ->
 # que personne ne tape : une boucle, une ligne que /after retient, une surveillance de fichier ou une
 # tâche en arrière-plan. Le libellé ouvre la ligne, et le renvoi la ferme là où elle tient en entier.
 standing-label = toujours actif
-standing-pointer = /status pour la liste
+standing-pointer = clic ou /status pour la liste
 standing-watches = { $count ->
     [one] surveille 1 fichier
    *[other] surveille { $count } fichiers
+    }
+# Les tâches en arrière-plan dans la ligne au-dessus de la zone de saisie, dites comme ce qui se passe
+# et non comme l'endroit où elles sont, puisque la ligne au-dessus dit que le tour est terminé.
+standing-jobs = { $count ->
+    [one] 1 tâche en arrière-plan en cours
+   *[other] { $count } tâches en arrière-plan en cours
     }
 # Où en est une tâche en arrière-plan, dans la vue qu'ouvre sa ligne et dans /status. La durée vient
 # de l'horloge de ce côté, comptée depuis le lancement de la ligne.
@@ -5082,6 +5156,9 @@ deep-link-too-long = Ce lien dépasse les { $limit } octets lus
 deep-link-parameter = Un lien peut porter dir et prompt, chacun une fois, et rien d'autre
 deep-link-encoding = Le texte de ce lien n'est pas de l'UTF-8 encodé en pourcentage valide
 deep-link-directory = Le dir du lien n'est pas un chemin absolu
+# Un dir qui est un partage sur une autre machine ou un chemin de périphérique. Il n'est pas ouvert,
+# car l'ouvrir sous Windows se connecte à la machine qu'il désigne.
+deep-link-network-path = Le dir du lien est un chemin réseau ou de périphérique, qu'un lien ne peut pas ouvrir
 # La première ligne d'une session qu'un lien a démarrée dans le répertoire personnel à cause de ce
 # qu'il désignait. Le chemin est celui du lien et arrive échappé.
 deep-link-started-in-home = Le lien désignait { $dir }, qui n'est pas un répertoire auquel vous avez accordé votre confiance ici, donc cette session a démarré dans votre répertoire personnel
@@ -5140,6 +5217,7 @@ hover-footer-watch = cliquer pour ouvrir la vue de ce qu'a fait le tour
 hover-footer-outputs = cliquer pour ouvrir ce que les commandes ont affiché
 hover-footer-background = cliquer pour passer la commande en arrière-plan
 hover-footer-held = cliquer pour revenir à la fin
+hover-standing = cliquer pour lister ce qui continue
 hover-footer-cancel-shell = cliquer pour quitter le mode shell
 hover-footer-paste = cliquer pour coller l'image
 hover-item = cliquer pour choisir celui-ci, cliquer encore pour le prendre
@@ -5227,6 +5305,14 @@ ui-unconfigured-body = Connectez-vous à un compte, ou configurez une passerelle
 ui-unconfigured-open-settings = Ouvrir les réglages de l'agent
 ui-unconfigured-continue = Continuer la navigation
 ui-unconfigured-details = Détails techniques
+ui-pick-account-model-title = Choisir un modèle
+ui-pick-account-model-use = Utiliser
+ui-pick-account-model-not-now = Pas maintenant
+ui-pick-account-model-open = Choisir un modèle
+ui-pick-account-model-open-hint = Rien de ce qui est configuré ne sert le modèle de cette conversation. Choisissez l'un des modèles de vos comptes.
+ui-pick-account-model-none-title = Aucun modèle à choisir
+ui-pick-account-model-picked = Cette conversation utilisera { $name }
+ui-pick-account-model-picked-hint = Vous pouvez en changer dans le sélecteur de modèle.
 ui-usage-ping-notice = Une fois par jour, BraveBot envoie à Brave un signal d'utilisation anonyme avec la version, votre système d'exploitation, la façon dont il a été installé, l'interface et le type de service que vous utilisez, si vous avez premium, et s'il s'agit de votre première utilisation du jour, de la semaine et du mois. Il ne contient jamais vos invites, vos fichiers ni vos clés. Vous pouvez le désactiver dans les réglages, sous Général.
 ui-usage-ping-notice-short = Une fois par jour, BraveBot envoie à Brave un signal d'utilisation anonyme. Il ne contient jamais vos invites, vos fichiers ni vos clés.
 ui-usage-ping-notice-more = Plus…
@@ -5246,6 +5332,15 @@ ui-settings-crash-reports-locked-admin = Désactivé par votre administrateur.
 ui-settings-crash-reports-locked-incognito = Désactivé dans une session privée, qui ne garde aucun rapport.
 ui-settings-crash-reports-unread = Impossible de lire le réglage des rapports de plantage.
 ui-settings-crash-reports-unsaved = Impossible d'enregistrer le réglage des rapports de plantage. Réessayez.
+ui-settings-tip-of-the-day = Conseil du jour
+ui-settings-tip-of-the-day-explained = Afficher un conseil quotidien sur l'écran d'accueil présentant des fonctionnalités utiles.
+ui-settings-tip-of-the-day-unread = Impossible de lire le réglage du conseil du jour.
+ui-settings-tip-of-the-day-unsaved = Impossible d'enregistrer le réglage du conseil du jour. Réessayez.
+ui-tip-of-the-day-label = Conseil du jour
+ui-tip-of-the-day-docs = Lire la documentation
+ui-tip-of-the-day-previous = Conseil précédent
+ui-tip-of-the-day-next = Conseil suivant
+ui-tip-of-the-day-turn-off = Désactiver les conseils
 ui-folders-heading = Dossiers
 ui-folders-about = Dossiers ouverts à côté du projet dans cette conversation. L'agent peut lire et modifier leurs fichiers jusqu'à ce que vous les fermiez.
 ui-folders-empty = Seul le projet est ouvert.
@@ -5326,7 +5421,7 @@ auth-status-google-account-nowhere = il n'y a nulle part où garder une connexio
 auth-status-google-account-none = aucune connexion Google propre à bravebot n'est enregistrée
 doctor-gateway-token-google-cloud = aucun requis (la CLI Google Cloud fournit un jeton d'accès)
 schedule-usage = schedule accepte add, list, remove, pause, resume et clear avec un numéro, pending avec ou sans numéro, run-now avec un numéro, ou history avec ou sans numéro
-schedule-add-usage = schedule add accepte --cron et cinq champs entre guillemets, --prompt et le texte, et peut y ajouter --dir et un répertoire, --scheduler et crontab, launchd ou systemd, --deliver-to et le chemin absolu d'un programme, et --accept-edits ou --dangerously-skip-permissions
+schedule-add-usage = schedule add accepte --cron et cinq champs entre guillemets, --prompt et le texte, et peut y ajouter --dir et un répertoire, --scheduler et crontab, launchd ou systemd, --deliver-to et le chemin absolu d'un programme, --quiet, et --accept-edits ou --dangerously-skip-permissions
 schedule-add-needs-a-terminal = schedule add se tape dans un terminal, pour qu'une exécution ne puisse pas ajouter une entrée qui s'exécutera de nouveau.
 schedule-add-mode-on-the-command-line = une entrée ajoutée ici ne peut que lire. Pour que son exécution puisse écrire, ajoutez-la avec bravebot schedule add en ligne de commande et donnez-y --accept-edits ou --dangerously-skip-permissions.
 schedule-command-unclosed-quote = /schedule : un guillemet est ouvert et jamais fermé.
@@ -5353,5 +5448,192 @@ schedule-row = { $id }  { $cron }  { $scheduler }  { $directory }  { $limit }  {
 schedule-missing = La planification { $id } n'existe pas.
 schedule-removed = Planification { $id } retirée.
 schedule-ran = la planification { $id } s'est exécutée, statut { $status }, session { $session }
+schedule-ran-quiet = la planification { $id } s'est exécutée, statut { $status }, session { $session }, silencieuse
 schedule-history-none = Aucune exécution planifiée n'est enregistrée.
-schedule-history-row = { $id }  { $when }  statut { $status }  session { $session }  jetons { $tokens }
+schedule-history-row = { $id }  { $when }  { $outcome }  statut { $status }  { $duration }  session { $session }  jetons { $tokens }
+schedule-state-failing = en échec ({ $count } échecs consécutifs)
+schedule-flag-quiet = silencieuse
+
+# The words the phone's apps draw for the states the session presenter gives (LOCALE-9).
+# The presenter names each by id in crates/session-presenter/src/messages.rs, and the phone's
+# library says them from a table written from here, so a message goes in this file and nowhere else.
+phone-composer-label = Message
+phone-composer-placeholder = Faisons quelque chose de génial
+phone-composer-project = Projet { $name }
+phone-control-send = Envoyer
+phone-control-cancel = Annuler
+phone-control-cancel-hint = Arrête le tour et refuse toute question en attente
+phone-note-detached = Cette session est fermée.
+phone-note-connection-lost = La connexion a été perdue. Démarrez une nouvelle session pour continuer.
+phone-note-fell-out-of-step = Cette session n'est plus synchronisée. Démarrez une nouvelle session pour continuer.
+phone-note-answer-trust = Répondez à la question de confiance pour commencer.
+phone-note-trust-on-computer = Ce répertoire n'est pas encore approuvé. Répondez à la question sur l'ordinateur où s'exécute l'hôte.
+phone-note-watch-only = Ce téléphone peut suivre cette session, mais pas agir dessus.
+phone-problem-not-waiting = Cette question n'est plus en attente.
+phone-problem-turn-running = Un tour est déjà en cours.
+phone-problem-refused = La requête a été refusée ({ $code }).
+phone-problem-not-sent = Impossible de l'envoyer : { $detail }
+phone-problem-nothing-stopped = Ce tour était déjà terminé : rien n'a donc été arrêté.
+phone-problem-failed = Un problème est survenu. Réessayez.
+phone-chat-new-session = Nouvelle session
+phone-chat-working = En cours…
+phone-chat-omitted = { $count ->
+    [one] { $count } élément précédent n'est plus conservé, il n'est donc pas affiché.
+   *[other] { $count } éléments précédents ne sont plus conservés, ils ne sont donc pas affichés.
+    }
+phone-chat-ready-in = Prêt dans { $name }
+phone-chat-ready-lede = Demandez une modification, une revue ou une explication. Rien n'est écrit sans votre accord.
+phone-chat-suggestions-heading = Essayez l'une de ces idées
+phone-chat-suggest-summarise = Résumer ce projet
+phone-chat-suggest-find-a-bug = Trouver et corriger un bogue
+phone-chat-close = Fermer la session
+phone-announce-write = Une écriture de fichier attend votre réponse.
+phone-announce-run = Une commande attend votre réponse.
+phone-announce-fetch = Le chargement d'une page attend votre réponse.
+phone-announce-ask = Une question attend votre réponse.
+phone-announce-trust = Ce projet a besoin de votre réponse sur la confiance avant de démarrer.
+phone-kind-write = Écrire un fichier
+phone-kind-run = Exécuter une commande
+phone-kind-fetch = Charger une page
+phone-kind-ask = Une question
+phone-approval-waiting = En attente de votre réponse
+phone-approval-approved = Approuvé
+phone-approval-rejected = Refusé
+phone-approval-answered = Réponse donnée
+phone-approval-resolved = Résolu
+phone-quarantine-heading = Contenu extérieur non fiable
+phone-quarantine-label = Étiquette
+phone-quarantine-origin = Origine
+phone-quarantine-preview = Aperçu, lignes affichées : { $shown } sur { $lines }
+phone-reach-no-model = Aucun modèle ne l'a lu.
+phone-reach-not-planner = Le planificateur ne l'a pas lu.
+phone-row-withheld = Le contenu extérieur est affiché sur l'ordinateur, pas sur ce téléphone.
+phone-unreadable-prompt = Un message n'a pas pu être affiché.
+phone-unreadable-narration = Une note n'a pas pu être affichée.
+phone-unreadable-quarantined = Un contenu extérieur n'a pas pu être affiché.
+phone-unreadable-approval = Une question n'a pas pu être affichée.
+phone-unreadable-reply = La réponse n'a pas pu être affichée.
+phone-unreadable-error = Un échec n'a pas pu être affiché.
+phone-unreadable-activity = Une action n'a pas pu être affichée.
+phone-failure-cancelled = Annulé
+phone-failure-failed = Le tour a échoué
+phone-prompt-attached = Lecture de { $path }
+phone-prompt-watch = Veille { $number } sur { $path }
+phone-prompt-automatic = Tour automatique · le contenu des fichiers reste soumis aux permissions de lecture habituelles
+phone-prompt-consolidation = A reçu la demande de mettre sa mémoire à jour
+phone-prompt-vetted = Lecture du fichier vérifié { $reference }
+phone-call-running = En cours
+phone-call-unfinished = Non terminé
+phone-call-done = Terminé
+phone-call-failed = Échec
+phone-call-from-outside = De l'extérieur
+phone-session-needs-setup = À configurer
+phone-session-ready = Prête
+phone-session-working = En cours
+phone-session-needs-answer = Attend votre réponse
+phone-session-done = Terminée
+phone-session-failed = Échec
+phone-session-cancelled = Annulée
+phone-session-closed = Fermée
+phone-session-answer = À répondre
+phone-list-asking = Chargement des sessions…
+phone-list-not-kept = Cet hôte ne tient pas de liste de sessions.
+phone-list-empty = Aucune session pour l'instant.
+phone-list-failed = Impossible de lister les sessions.
+phone-list-stale = Impossible d'actualiser les sessions. Voici la dernière liste obtenue.
+phone-link-not-paired = Non appairé à un hôte.
+phone-link-background = Non connecté tant que l'application est en arrière-plan.
+phone-link-connecting = Connexion…
+phone-link-connected = Connecté
+phone-link-waiting = Hôte injoignable. Nouvelle tentative…
+phone-link-waiting-long = L'hôte ne répond plus depuis un moment. Vérifiez qu'il est lancé, puis réessayez.
+phone-link-not-the-paired-host = Ce n'est pas l'hôte auquel ce téléphone est appairé.
+phone-link-no-longer-accepted = L'hôte n'accepte plus ce téléphone.
+phone-not-here-title = Réponse impossible ici
+phone-not-here-kind = Type de question
+phone-not-here-unreadable = La requête n'a pas pu être lue en entier, elle n'est donc pas proposée à la réponse.
+phone-not-here-trust-unreadable = La question de confiance n'a pas pu être lue en entier, elle n'est donc pas proposée à la réponse.
+phone-not-here-not-this-device = Cet appareil ne peut pas répondre à ce type de question.
+phone-not-here-on-the-computer = Cette question est traitée sur l'ordinateur, elle n'est donc pas proposée ici.
+phone-way-cancel = Annulez le tour pour refuser cette question.
+phone-way-new-session = Aucun tour n'a démarré, il n'y a donc rien à annuler. Ouvrez le menu et démarrez une nouvelle session.
+phone-way-another-device = Cette question est traitée sur un autre appareil.
+phone-card-reject = Refuser
+phone-card-scroll = Faites défiler pour lire la suite avant d'approuver
+phone-card-private-value = Cela contient une valeur que vous avez enregistrée comme privée : la question vous est donc posée.
+phone-card-ambient = Atteint un accès que rien ici ne détient
+phone-card-ambient-entry = { $authority } : { $named }
+phone-card-lent = Demande qu'on lui prête
+phone-intent-create = Créer un fichier
+phone-intent-overwrite = Remplacer un fichier
+phone-intent-edit = Modifier un fichier
+phone-write-path = Chemin
+phone-write-effect = Effet
+phone-write-effect-existing = Modifie un fichier existant
+phone-write-effect-new = Crée un nouveau fichier
+phone-write-counts = Lignes ajoutées : { $added }, supprimées : { $removed }
+phone-write-counts-approximate = Lignes ajoutées : { $added }, supprimées : { $removed } (approximatif)
+phone-write-line-endings = Fins de ligne
+phone-write-since-checkout = Ce chemin a été écrit après l'extraction dont cette modification est issue.
+phone-write-credentials = Identifiants trouvés dans le texte
+phone-write-remark = { $lines ->
+    [one] Note, { $lines } ligne
+   *[other] Note, { $lines } lignes
+    }
+phone-write-hidden = { $count ->
+    [one] { $count } caractère caché des lignes modifiées est écrit en toutes lettres
+   *[other] { $count } caractères cachés des lignes modifiées sont écrits en toutes lettres
+    }
+phone-change-added = Ajoutée : { $text }
+phone-change-removed = Supprimée : { $text }
+phone-change-kept = Conservée : { $text }
+phone-change-elided = { $count ->
+    [one] { $count } ligne inchangée non affichée
+   *[other] { $count } lignes inchangées non affichées
+    }
+phone-untrusted-heading = Contenu non fiable
+phone-untrusted-detail = Ce texte vient de l'extérieur et personne ne l'a authentifié. Le relire n'est pas la même chose que relire le travail du modèle lui-même.
+phone-approve-write = Approuver l'écriture
+phone-run-as-written = Tel qu'écrit
+phone-run-plan = Plan
+phone-run-programs = { $count ->
+    [one] { $count } programme
+   *[other] { $count } programmes
+    }
+phone-run-name = Nom
+phone-run-resolves-to = Résolu en
+phone-run-not-resolved = N'a pas été résolu en fichier
+phone-run-runs = Exécute
+phone-run-directory = Répertoire
+phone-run-writes = Écrit dans
+phone-run-input = Entrée
+phone-run-private-data = Cela transmet vos données privées à un programme.
+phone-run-protected = Une destination est un chemin protégé.
+phone-run-not-confined = Non confiné
+phone-run-covers-once = L'approbation ne vaut que pour cette exécution. Elle n'est jamais mémorisée depuis cet appareil.
+phone-approve-once = Approuver une fois
+phone-fetch-connects-to = Se connecte à
+phone-fetch-address = Adresse telle qu'envoyée
+phone-fetch-redirected = Redirigé depuis
+phone-fetch-caption = Ce qui revient reste séparé du modèle, quelle que soit votre réponse. L'approbation ne vaut que pour cette adresse.
+phone-approve-fetch = Approuver le chargement
+phone-ask-title = { $count ->
+    [one] { $count } question
+   *[other] { $count } questions
+    }
+phone-ask-hint = Choisissez ou saisissez une réponse pour l'envoyer, ou refusez.
+phone-ask-type = Saisissez votre réponse
+phone-ask-type-own = Ou saisissez votre propre réponse
+phone-ask-own-label = Votre propre réponse à : { $header }
+phone-ask-decline = Refuser
+phone-ask-send = Envoyer les réponses
+phone-trust-title = Confiance dans le projet
+phone-trust-question = Faites-vous confiance à ce répertoire ?
+phone-trust-directory = Répertoire
+phone-trust-not-kept = Cette réponse n'est pas conservée. Elle ne vaut que pour cette session.
+phone-trust-kept-in = Un oui est conservé dans
+phone-trust-kept-explained = Un oui est écrit dans ce fichier et vaut pour les sessions suivantes dans ce répertoire.
+phone-trust-yes-explained = Faites-lui confiance et les fichiers ici sont lus normalement : le travail courant avance sans question à chaque modification.
+phone-trust-no-explained = Refusez et rien ici n'est approuvé. L'agent travaille toujours sur ces fichiers, mais ne les lit jamais : ils vont à un processeur isolé, et vous voyez chaque modification avant qu'elle soit appliquée.
+phone-trust-no = Ne pas faire confiance
+phone-trust-yes = Faire confiance à ce répertoire

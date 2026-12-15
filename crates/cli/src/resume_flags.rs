@@ -278,8 +278,11 @@ pub(crate) fn sandbox_path_from(value: &str, directory: &Path) -> Option<String>
     }
     match read_entry(spelled, None, directory) {
         // No home directory is named here, so a home entry is refused for want of one and is
-        // printed as typed, which names the same place from every directory.
-        Err(Reason::NoHome | Reason::NamesAVariable) => Some(value.to_string()),
+        // printed as typed, which names the same place from every directory. A network path is
+        // printed as typed too: joined to a directory it would name another place.
+        Err(Reason::NoHome | Reason::NamesAVariable | Reason::NamesANetworkPath) => {
+            Some(value.to_string())
+        }
         // Reading refuses nothing else but a `..` with no name to remove. Joined to the directory
         // as any path is, an absolute entry is its own spelling and is printed as typed.
         Err(_) => {
@@ -807,6 +810,12 @@ mod tests {
                     true,
                 ),
                 ("~/x".into(), in_force(home.join("x")), false, true),
+                (
+                    r"\\host\share\x".into(),
+                    State::Refused(Reason::NamesANetworkPath),
+                    false,
+                    true,
+                ),
                 (
                     absolute.display().to_string(),
                     in_force(absolute.clone()),

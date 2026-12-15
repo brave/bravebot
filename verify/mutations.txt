@@ -477,6 +477,10 @@ mutation: endorsed_for_reading hands a slot to the planner without an endorsemen
 file: crates/core/src/policy.rs
 replace: self.consume_grant(tool, "ref", slot.as_str()) => Ok(())
 
+mutation: release_reference_image releases a reference image without an endorsement
+file: crates/core/src/policy.rs
+replace: self.consume_grant(tool, field, path)?; => ();
+
 mutation: Labelled::trusted builds a value that is private
 file: crates/core/src/value.rs
 replace: confidentiality: crate::label::Confidentiality::Public, => confidentiality: crate::label::Confidentiality::Private,
@@ -982,6 +986,10 @@ mutation: Stamp::still_holds ignores the count of run lines where a person was a
 file: crates/core/src/file_authority.rs
 replace: self.revision == now.revision && (!person_asked || self.programs == now.programs) => self.revision == now.revision
 
+mutation: Stamp::vouch_still_holds ignores a changed preview token, so a person can vouch using a stale preview
+file: crates/core/src/file_authority.rs
+replace: self.still_holds(now, person_asked) && (!person_asked || preview_matches) => self.still_holds(now, person_asked)
+
 mutation: paging::within adds the counts without asking whether they fit, so a sum past usize wraps to a small number that reads as fitting
 file: crates/core/src/paging.rs
 replace: if used > most || more > most - used { => if false {
@@ -1345,3 +1353,23 @@ replace: let a_value = at > 0 && takes_next(roles[at - 1]); => if recognised[at]
 mutation: image_prompt_may_be_sent releases a prompt when the context is private
 file: crates/core/src/policy.rs
 replace: prompt.confidentiality.join(context) == Confidentiality::Public => prompt.confidentiality == Confidentiality::Public
+
+mutation: a_team_may_act lets a team act with swarm off
+file: crates/core/src/policy.rs
+replace: swarm && integrity == Integrity::Trusted => integrity == Integrity::Trusted
+
+mutation: a_team_may_act lets a team act from a context that has met something untrusted
+file: crates/core/src/policy.rs
+replace: swarm && integrity == Integrity::Trusted => swarm
+
+mutation: is_network_path reads only a backslash as a separator, so //host/share is a name on this machine
+file: crates/sandbox-rules/src/network_text.rs
+replace: backslash || byte == b'/' => backslash
+
+mutation: is_network_path refuses the verbatim form of a drive, which the platform spells a directory on this machine with
+file: crates/sandbox-rules/src/network_text.rs
+replace: && names_a_drive_from(bytes, 4); => && false;
+
+mutation: is_network_path lets the native form of a share through, as a name on this machine
+file: crates/sandbox-rules/src/network_text.rs
+replace: && !names_a_drive_from(bytes, 4) => && false

@@ -1,0 +1,16 @@
+# Copyright (c) 2026 The Brave Authors. All rights reserved.
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this file,
+# You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The licence of each library the release app ships, one `group:artifact licence` to a line. A
+# library the app starts to ship must be added here by a person, with the licence its POM states
+# and, where it offers a choice, the one this project takes: contrib/check-android-deps.py fails
+# on a shipped library that is not listed, one listed that is not shipped, and a licence that is
+# not in its list of allowed ones.
+net.java.dev.jna:jna Apache-2.0
+org.jetbrains.kotlin:kotlin-stdlib Apache-2.0
+org.jetbrains.kotlinx:kotlinx-coroutines-bom Apache-2.0
+org.jetbrains.kotlinx:kotlinx-coroutines-core Apache-2.0
+org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm Apache-2.0
+org.jetbrains:annotations Apache-2.0

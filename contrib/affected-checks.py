@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 AREAS = (
     "rust", "ui", "sdk", "build", "installers", "docs", "help", "npm", "deps", "fuzz", "verus",
+    "android",
 )
 EVERYTHING = frozenset(AREAS)
 NOTHING = frozenset()
@@ -76,6 +77,7 @@ READ_BY_THE_SEAM_GUARD = frozenset({
 # Rust checks to what their own area needs.
 ALSO_READ_BY_RUST = frozenset({
     "contrib/linux-install-check.sh",
+    "docs/website/docs/customize/mcp/gmail.md",
     "docs/website/docs/install.md",
     "docs/website/docs/using/sessions.md",
 })
@@ -152,6 +154,14 @@ QUIET_UNDER = ("docs/", "agents/", "contrib/", ".githooks/", "verify/")
 # The crates the desktop app spawns, which it builds, with everything they name, before it runs.
 DESKTOP = ("ui-bridge", "ui-files")
 
+# The crates the Android app builds: the session client's bindings with everything they name, and
+# the one that holds the phone's words. A test of this file holds the list to
+# what the manifests say.
+ANDROID_CRATES = frozenset({
+    "core", "i18n", "listener", "session-bindings", "session-client", "session-presenter",
+    "view-wire",
+})
+
 # What the Verus job reads: the crates whose contracts contrib/check-verus.py verifies, the file
 # bravebot-core includes by path, the copies and lists under verify/, and the scripts that run them.
 # The Makefile and the workflows need every job already.
@@ -167,6 +177,20 @@ VERUS_FILES = frozenset({
 # The package that fuzzes the crates its manifest names, and everything those name. It is a
 # workspace of its own, so no rule below reaches it through crates/.
 FUZZ_MANIFEST = "fuzz/Cargo.toml"
+
+# What the Android job's recipe runs beside Gradle, and the files the dependency job's check of the
+# libraries the app ships reads.
+ANDROID_SCRIPTS = frozenset({
+    "contrib/android-rust.py",
+    "contrib/check-android-modules.py",
+    "contrib/check-android-apk.py",
+    "contrib/check-android-device.py",
+})
+ANDROID_DEPENDENCY_FILES = frozenset({
+    "apps/android/app/gradle.lockfile",
+    "apps/android/licences.txt",
+    "contrib/check-android-deps.py",
+})
 
 # The local gates, the ones taking seconds first. Cross-building has none, since the container
 # gates cover what it checks short of linking every target. The fuzz targets have none either:
@@ -207,9 +231,17 @@ def classify_by_area(path, desktop, fuzz):
     if path == "Cargo.toml":
         # Every crate the fuzz package builds takes its version and dependencies from here, so
         # its lockfile goes stale with this one. Cargo.lock below is not read by that build.
-        return frozenset({"rust", "ui", "build", "deps", "fuzz", "sdk"})
+        return frozenset({"rust", "ui", "build", "deps", "fuzz", "sdk", "android"})
     if path == "Cargo.lock":
-        return frozenset({"rust", "ui", "build", "deps", "sdk"})
+        return frozenset({"rust", "ui", "build", "deps", "sdk", "android"})
+    if path in ANDROID_DEPENDENCY_FILES or (
+        path.startswith("apps/android/") and path.endswith("/gradle.lockfile")
+    ):
+        # The libraries the Android app ships and the licence of each, which the dependency job's
+        # check of them reads.
+        return frozenset({"android", "deps"})
+    if path.startswith("apps/android/") or path in ANDROID_SCRIPTS:
+        return frozenset({"android"})
     if path in (".config/deny.toml", "contrib/check-patched-crates.py"):
         return frozenset({"deps", "rust"})
     if path == "contrib/check-deny-reasons.py":
@@ -230,6 +262,8 @@ def classify_by_area(path, desktop, fuzz):
     parts = path.split("/")
     if parts[0] == "crates" and len(parts) > 2:
         found = {"rust", "sdk"}
+        if parts[1] in ANDROID_CRATES:
+            found.add("android")
         if parts[1] in desktop:
             found.add("ui")
         if parts[1] in fuzz:
@@ -245,8 +279,8 @@ def classify_by_area(path, desktop, fuzz):
         # UniFFI's generator, a workspace of its own that `make check-mobile` checks, in the job
         # the Rust paths select. Its manifest and lockfile are what the dependency policy reads.
         if path in ("uniffi-bindgen/Cargo.toml", "uniffi-bindgen/Cargo.lock"):
-            return frozenset({"rust", "deps"})
-        return frozenset({"rust"})
+            return frozenset({"rust", "deps", "android"})
+        return frozenset({"rust", "android"})
     if path.startswith("fuzz/"):
         # Nothing in the root workspace reads it, so the Rust jobs have nothing to check. Its
         # manifest and lockfile are what the dependency policy reads of it.
@@ -458,6 +492,9 @@ def local(root, base, containers):
     if "fuzz" in because and not containers:
         print("affected-checks: the fuzz job is not run here: make check-fuzz runs it, and needs the "
               "nightly toolchain and cargo-fuzz", file=sys.stderr)
+    if "android" in because and not containers:
+        print("affected-checks: the Android job is not run here: make check-android runs it, and "
+              "needs the Android SDK, JDK 21 and NDK 27.1", file=sys.stderr)
     if "verus" in because and not containers:
         print("affected-checks: the Verus job is not run here: make check-verus runs it, and needs "
               "Verus and the toolchain it pins", file=sys.stderr)
@@ -476,8 +513,8 @@ CASES = (
     (".github/actions/setup/action.yml", EVERYTHING),
     ("crates/README.md", EVERYTHING),
     ("somewhere-new/file.txt", EVERYTHING),
-    ("Cargo.lock", {"rust", "ui", "build", "deps", "sdk"}),
-    ("Cargo.toml", {"rust", "ui", "build", "deps", "fuzz", "sdk"}),
+    ("Cargo.lock", {"rust", "ui", "build", "deps", "sdk", "android"}),
+    ("Cargo.toml", {"rust", "ui", "build", "deps", "fuzz", "sdk", "android"}),
     (".config/deny.toml", {"deps", "rust"}),
     ("contrib/check-deny-reasons.py", {"deps"}),
     ("contrib/check-patched-crates.py", {"deps", "rust"}),
@@ -488,8 +525,8 @@ CASES = (
     ("third_party/README.md", EVERYTHING),
     ("contrib/Dockerfile.cross", {"build", "rust"}),
     ("crates/tui/src/render.rs", {"rust", "sdk"}),
-    ("crates/core/src/policy.rs", {"rust", "ui", "fuzz", "sdk", "verus"}),
-    ("crates/core/src/spec.rs", {"rust", "ui", "fuzz", "sdk", "verus"}),
+    ("crates/core/src/policy.rs", {"rust", "ui", "fuzz", "sdk", "verus", "android"}),
+    ("crates/core/src/spec.rs", {"rust", "ui", "fuzz", "sdk", "verus", "android"}),
     ("crates/ui-files/src/short_name.rs", {"rust", "sdk", "verus"}),
     ("verify/mutations.txt", {"verus"}),
     ("crates/sandbox-rules/src/quote.rs", {"rust", "sdk", "verus"}),
@@ -503,10 +540,10 @@ CASES = (
     ("crates/agent/src/regex.rs", {"rust", "fuzz", "sdk"}),
     ("crates/agent/Cargo.toml", {"rust", "build", "deps", "fuzz", "sdk"}),
     ("crates/tui/Cargo.toml", {"rust", "build", "deps", "sdk"}),
-    ("uniffi-bindgen/src/main.rs", {"rust"}),
+    ("uniffi-bindgen/src/main.rs", {"rust", "android"}),
     ("contrib/check-bindings.py", {"rust"}),
-    ("uniffi-bindgen/Cargo.toml", {"rust", "deps"}),
-    ("uniffi-bindgen/Cargo.lock", {"rust", "deps"}),
+    ("uniffi-bindgen/Cargo.toml", {"rust", "deps", "android"}),
+    ("uniffi-bindgen/Cargo.lock", {"rust", "deps", "android"}),
     ("fuzz/src/lib.rs", {"fuzz"}),
     ("fuzz/fuzz_targets/regex.rs", {"fuzz"}),
     ("fuzz/seeds/regex/0a1b", {"fuzz"}),
@@ -522,6 +559,7 @@ CASES = (
     ("docs/specs/routing.md", {"rust"}),
     ("docs/specs/tools/read-file.md", {"rust"}),
     ("docs/website/docs/install.md", {"docs", "help", "rust"}),
+    ("docs/website/docs/customize/mcp/gmail.md", {"docs", "help", "rust"}),
     ("contrib/linux-install-check.sh", {"rust"}),
     ("docs/website/docs/using/sessions.md", {"docs", "help", "rust"}),
     ("docs/website/docs/intro.md", {"docs", "help"}),
@@ -555,6 +593,20 @@ CASES = (
     ("docs/specs/sdk.md", {"rust"}),
     ("contrib/check-pnpm-lockfiles.py", {"npm"}),
     ("contrib/check-lint-increase.py", {"rust"}),
+    ("apps/android/app/build.gradle.kts", {"android"}),
+    ("apps/android/app/src/main/kotlin/com/brave/bravebot/MainActivity.kt", {"android"}),
+    ("apps/android/app/gradle.lockfile", {"android", "deps"}),
+    ("apps/android/session/gradle.lockfile", {"android", "deps"}),
+    ("apps/android/session/build.gradle.kts", {"android"}),
+    ("apps/android/core/src/main/kotlin/com/brave/bravebot/core/WindowPolicy.kt", {"android"}),
+    ("contrib/check-android-modules.py", {"android"}),
+    ("apps/android/licences.txt", {"android", "deps"}),
+    ("contrib/android-rust.py", {"android"}),
+    ("contrib/check-android-apk.py", {"android"}),
+    ("contrib/check-android-device.py", {"android"}),
+    ("contrib/check-android-deps.py", {"android", "deps"}),
+    ("crates/session-bindings/src/objects.rs", {"rust", "sdk", "android"}),
+    ("crates/i18n/src/said.rs", {"rust", "sdk", "android"}),
     ("contrib/check-mobile.py", {"rust"}),
     ("contrib/check-code-selectors.py", {"rust"}),
     ("contrib/check-refused-locations.py", {"rust"}),
@@ -677,6 +729,9 @@ def selftest():
 
     real = desktop_crates(ROOT)
     real_fuzz = fuzz_crates(ROOT)
+    built = reaching(crate_manifests(ROOT), ["session-bindings", "i18n"])
+    checks.append(("the Android app builds the crates ANDROID_CRATES lists",
+                   built == ANDROID_CRATES, sorted(built ^ ANDROID_CRATES)))
     for crate in (*DESKTOP, "core"):
         checks.append((f"the desktop app builds {crate}", crate in real, sorted(real)))
     for crate in ("agent", "aichat", "bedrock", "core"):
@@ -839,7 +894,7 @@ def selftest():
             checks.append((f"a local run for a change to {path} runs check-security",
                            status == 0 and "check-security" in gates, gates))
 
-    for area in set(AREAS) - {"build", "installers", "fuzz", "verus"}:
+    for area in set(AREAS) - {"build", "installers", "fuzz", "verus", "android"}:
         runs = targets({area}, HOST) + targets({area}, CONTAINERS)
         checks.append((f"a local run needing {area} runs a gate for it", bool(runs), runs))
     containers = targets({"rust"}, CONTAINERS)

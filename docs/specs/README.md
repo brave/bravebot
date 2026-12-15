@@ -20,7 +20,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [processors.md](processors.md) | `PROC` | 17 | the one component that reads untrusted content, and what it may do with it |
 | [vetting.md](vetting.md) | `CHECK` | 16 | checking quarantined content for an injection attempt before every prompt that would promote it, so a person deciding has a second opinion |
 | [grounding.md](grounding.md) | `GROUND` | 6 | counting what a delegate or a goal's turns actually ran and wrote, and telling the planner and the goal judge (proposed: not built) |
-| [delegation.md](delegation.md) | `DELEGATE` | 35 | a second planner, narrower than the first, and what crosses back from one |
+| [delegation.md](delegation.md) | `DELEGATE` | 48 | a second planner, narrower than the first, and what crosses back from one |
 | [addressing-a-definition.md](addressing-a-definition.md) | `ADDRESS` | 13 | running one of those definitions yourself, in place of describing the work and hoping the planner picks it |
 | [definition-memory.md](definition-memory.md) | `MEMORY` | 14 | what a definition keeps between conversations, which checkout it works in, and the desktop's bots as definitions (the desktop's bots proposed, not built) |
 | [bots.md](bots.md) | `BOT` | 18 | how the terminal gets the bots the GUI has: one set of rows both read and write, one module that holds the code, the writes a window cannot reach, where a turn runs, the memory view, and a second layout for bots (proposed, not built) |
@@ -42,17 +42,17 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [skill-evals.md](skill-evals.md) | `SKILLEVAL` | 9 | `bravebot skill eval <name>`: a skill's saved cases run with the skill and without it, graded from the driver's own record of each run, and the two scores set side by side |
 | [instructions.md](instructions.md) | `INSTR` | 17 | which instruction files are looked for, where, in what order, and where what they say ends up |
 | [cli.md](cli.md) | `CLI` | 43 | running without the interactive interface: one-shot tasks, piped input, `doctor` and `auth`, and opening it on a task |
-| [schedule.md](schedule.md) | `SCHEDULE` | 8 | what a stored `bravebot schedule` entry does with nobody there: pausing it, stopping at a question, skipping an overlapping firing, which expressions and flags it may hold, where a run's result goes, and `/schedule` in a session |
+| [schedule.md](schedule.md) | `SCHEDULE` | 12 | what a stored `bravebot schedule` entry does with nobody there: pausing it, stopping at a question, skipping an overlapping firing, which expressions and flags it may hold, where a run's result goes, `/schedule` in a session, opt-in quiet runs, bounded outcome history, 3-strikes escalation, and the desktop Schedules view |
 | [manifest.md](manifest.md) | `MANIFEST` | 17 | plan the whole run first, then execute it with no model in the control path |
-| [terminal-input.md](terminal-input.md) | `INPUT` | 54 | what the user types into: the box, the keys, and where a terminal's own limits show through |
+| [terminal-input.md](terminal-input.md) | `INPUT` | 55 | what the user types into: the box, the keys, and where a terminal's own limits show through |
 | [commands.md](commands.md) | `CMD` | 35 | a line beginning with `/`: where one may come from, when a line is one, what it does to the line, which desktop menu items stand in for `/compact`, `/handoff`, `/bg`, `/clear`, `/branch` and `/resume`, what a slash word is offered, what `/copy` copies, what `/caffeinate` holds awake, what `/init` asks the planner to write, what `/review` asks the planner to review, what `/help` asks the planner to answer from the documentation, what `/changelog` shows, what `/todos` prints, what `/issues` and `/prs` list, what `/sidebar` opens, what `/redraw` repairs, how `/resume` leaves for another session, what `/request` opens, what `/context` divides, what `/lsp` says, what `/open` lists, what `/recap` asks for, when one is given unasked, what `/effort` shows and completes, what `/effort session` sets and records nothing, what `/sandbox`, `/limit`, `/review` and `/reach` show after the word, how a prompt file is expanded, how a line that starts with the word of an MCP server's prompt runs it, and what `/mode` keeps applied |
 | [terminal-transcript.md](terminal-transcript.md) | `VIEW` | 46 | what is drawn back: the transcript, a resumed session, a fenced block in a reply, the model and effort pickers' scopes, the prompt drawn above a view it has scrolled off, the button that returns a held view to its tail, and how content reaches the screen |
 | [session-view.md](session-view.md) | `RPCVIEW` | 14 | the opt-in shared Rust view for fresh local bridge sessions and its bounded snapshot, the message id every send carries and the record and lookup of each send, the stdio TypeScript client that applies it, joins a session another client opened, settles a send whose connection was lost, which host client acted last, and the anonymous channel they speak over |
 | [local-host.md](local-host.md) | `HOST` | 15 | the process that keeps a bridge's sessions while the programs that drive it come and go: who starts it, what a client may ask, where its records are, when a session is closed, that it has no name to be found by, stopping a connection held to a ceiling when a session goes past it, and the copy of a view such a connection is sent |
 | [device-listener.md](device-listener.md) | `LISTEN` | 9 | how the host accepts a connection from a phone: the keys that name each end, which connection is closed with nothing sent, the limits before a connection is a device, and the check made before each line is answered, the QR code an invitation is shown as, how a phone is paired with an invitation and a code typed on the host, what a paired phone is answered, revoking a phone, a command-line phone for trying a host by hand, and ending a paired phone that goes quiet |
 | [session-client.md](session-client.md) | `CLIENT` | 19 | the client of a bridge or host session in Rust that the phone apps link: framing, matching answers to requests, applying the view and recovering it from a snapshot, joining a session the host holds, the message id of every send with its lookup and one resend, a recorded session that plays only in a test build, the pin check, the phone's certificate, pairing, the heartbeat, why a join was refused, connecting only in the foreground, telling ended connections apart, joining sessions again and keeping a send across a restart of the app |
-| [session-bindings.md](session-bindings.md) | `BIND` | 7 | the session client's bindings for the phone apps: objects that wrap the core's, payloads that cross whole, values that keep their meaning, deadlines on the platform's read queue, UniFFI's unsafe code kept in three modules, the Kotlin generated by the generator of the same release, and the presenter that tells the platform each chat screen |
-| [session-presenter.md](session-presenter.md) | `PRESENT` | 15 | what the phone's screens show: payloads that read completely or offer no answer, the view deciding where an answer goes, placeholders that keep their place, the marks for each character that could hide, reorder or forge what is shown, the person's own answers, the composer, when a card may be answered, a connection that may answer nothing, the rows as display models and as changes, the sessions list and the connection, the cards of the questions a phone answers, the screen states the apps' screenshot tests draw, a question card that sends what it shows, and a drawer that shows the newest list and the newest pick |
+| [session-bindings.md](session-bindings.md) | `BIND` | 9 | the session client's bindings for the phone apps: objects that wrap the core's, payloads that cross whole, values that keep their meaning, deadlines on the platform's read queue, UniFFI's unsafe code kept in three modules, the Kotlin generated by the generator of the same release, the presenter that tells the platform each chat screen, the recorded session only a debug build carries, and the message that says each state |
+| [session-presenter.md](session-presenter.md) | `PRESENT` | 16 | what the phone's screens show: payloads that read completely or offer no answer, the view deciding where an answer goes, placeholders that keep their place, the marks for each character that could hide, reorder or forge what is shown, the person's own answers, the composer, when a card may be answered, a connection that may answer nothing, the rows as display models and as changes, the sessions list and the connection, the cards of the questions a phone answers, the screen states the apps' screenshot tests draw, a question card that sends what it shows, a drawer that shows the newest list and the newest pick, and the message that says each state |
 | [desktop-host-client.md](desktop-host-client.md) | `HOSTCLIENT` | 7 | the desktop started by the local host as one of its clients: when it is one, what its window draws from the shared view, what it may ask the host for, a refused send keeping its draft, closing the window closing no session, and offering the phones a yes would stop |
 | [sdk.md](sdk.md) | `SDK` | 10 | the TypeScript library that runs the command line and reads its event stream: the options it offers, the labels on what it sends, and what it reads of what comes back |
 | [watching.md](watching.md) | `WATCH` | 25 | work done outside the transcript: a delegate's own lines, what a command printed, a question asked beside it, the mode Ctrl-L opens over the delegates and the questions, `/outputs` and Alt-L, which open it over what commands printed, and the row that says a session whose turn has ended is still active |
@@ -64,7 +64,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [google-sign-in.md](google-sign-in.md) | `GOOGLE` | 16 | signing in to Google for Vertex AI with an OAuth client of the person's own, through a browser and with no Google Cloud CLI, the file the tokens and the client are kept in, replacing the access token before it expires, and what the commands, the credential record and the sandbox say of it (proposed; the command and the turn's request are built; whether Google's terms allow a person's own client is unconfirmed) |
 | [sandboxing.md](sandboxing.md) | `SANDBOX` | 35 | operating-system confinement for processes running code we did not write |
 | [mcp.md](mcp.md) | `MCP` | 17 | tools that come from outside this repository, the prompts such a server offers a person, the events a listed server may leave, and what they are allowed to do |
-| [mcp-servers.md](mcp-servers.md) | `SERVERS` | 29 | how a person declares one of those servers, what that declaration is trusted for, what is asked before a tool from one runs, and how a server an installed plugin carries is read and asked about |
+| [mcp-servers.md](mcp-servers.md) | `SERVERS` | 30 | how a person declares one of those servers, what that declaration is trusted for, what is asked before a tool from one runs, and how a server an installed plugin carries is read and asked about |
 | [connectors.md](connectors.md) | `CONNECTOR` | 21 | the installed definitions a connector call is made against, and the client that hands a credential authority one request and reads its one reply |
 | [browser.md](browser.md) | `BROWSER` | 46 | reaching a Brave extension from a session: the relay between them, who starts each half, and how each trusts the other |
 | [hooks.md](hooks.md) | `HOOK` | 11 | a command a person asked to have run when something happens, and the question before a plugin's hook first fires |
@@ -91,7 +91,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [incognito.md](incognito.md) | `INCOG` | 8 | a session that runs normally and adds nothing to `~/.bravebot` |
 | [diagnostic-log.md](diagnostic-log.md) | `DIAG` | 11 | a file of hosts, statuses, counts and fixed words, never content, for a person to attach to a bug report, and the bug report that names it, from the terminal or the desktop app, the level the desktop window sets, and a failure of the desktop window's page |
 | [trace.md](trace.md) | `TRACE` | 12 | what is recorded about every decision the system makes, what that record may contain, and the view of the request a turn built |
-| [localization.md](localization.md) | `LOCALE` | 8 | every word said to a person, and which of them change with the reader's language |
+| [localization.md](localization.md) | `LOCALE` | 9 | every word said to a person, which of them change with the reader's language, and the phone's words written once and said in Rust |
 | [acp.md](acp.md) | `ACP` | 14 | an editor hosting a session over the Agent Client Protocol: what a prompt, an attachment and an answer may carry, what a failed turn says, the settings keys a new session names, how a waiting task is shown, what a finished write and command send the editor, the kind and the path a started call names, and the two commands an editor may run where the person turned them on |
 | [layering.md](layering.md) | `LAYER` | 6 | which crate is allowed to do what |
 | [releases.md](releases.md) | `RELEASE` | 22 | what names a version, what starts a release, and what an installer trusts about what it fetched |
@@ -109,26 +109,27 @@ the routing-versus-content split they share.
 |---|---|---|---|
 | [tools/tool-surface.md](tools/tool-surface.md) | `TOOL` | 8 | the surface every tool shares |
 | [tools/read-file.md](tools/read-file.md) | `READ` | 11 | `read_file` |
-| [tools/list-files.md](tools/list-files.md) | `LIST` | 7 | `list_files` |
-| [tools/search.md](tools/search.md) | `SEARCH` | 14 | `search` |
+| [tools/list-files.md](tools/list-files.md) | `LIST` | 8 | `list_files` |
+| [tools/search.md](tools/search.md) | `SEARCH` | 15 | `search` |
 | [tools/repo-map.md](tools/repo-map.md) | `MAP` | 6 | `repo_map` |
 | [tools/read-git.md](tools/read-git.md) | `GIT` | 18 | `read_git` |
 | [tools/lsp.md](tools/lsp.md) | `LSP` | 14 | `lsp` |
 | [tools/write-file.md](tools/write-file.md) | `WRITE` | 9 | `write_file` |
-| [tools/edit-file.md](tools/edit-file.md) | `EDIT` | 8 | `edit_file` |
+| [tools/edit-file.md](tools/edit-file.md) | `EDIT` | 9 | `edit_file` |
 | [tools/spawn-processor.md](tools/spawn-processor.md) | `SPAWN` | 6 | `spawn_processor` |
 | [tools/spawn-agent.md](tools/spawn-agent.md) | `AGENT` | 8 | `spawn_agent` |
 | [tools/run.md](tools/run.md) | `RUN` | 30 | `run` |
-| [tools/command-line.md](tools/command-line.md) | `CMDLINE` | 17 | `run`'s command line, compiled rather than interpreted |
+| [tools/command-line.md](tools/command-line.md) | `CMDLINE` | 18 | `run`'s command line, compiled rather than interpreted |
 | [tools/read-output.md](tools/read-output.md) | `OUTPUT` | 6 | `read_output` |
 | [tools/vet-content.md](tools/vet-content.md) | `VET` | 6 | `vet_content` |
 | [tools/fetch-url.md](tools/fetch-url.md) | `FETCH` | 9 | `fetch_url` |
 | [tools/web-search.md](tools/web-search.md) | `WEBSEARCH` | 10 | `web_search` |
 | [tools/download-url.md](tools/download-url.md) | `DOWNLOAD` | 5 | `download_url` |
-| [tools/image-generate.md](tools/image-generate.md) | `IMAGEGEN` | 10 | `image_generate` |
+| [tools/image-generate.md](tools/image-generate.md) | `IMAGEGEN` | 12 | `image_generate` |
 | [tools/load-skill.md](tools/load-skill.md) | `LOAD` | 5 | `load_skill` |
 | [tools/search-skills.md](tools/search-skills.md) | `FINDSKILL` | 4 | `search_skills` |
 | [tools/todo-write.md](tools/todo-write.md) | `TODO` | 4 | `todo_write` |
+| [tools/team-board.md](tools/team-board.md) | `TEAMBOARD` | 5 | `team_board`, offered only with `swarm` on: a board of tasks the driver starts in dependency order |
 | [tools/schedule-next.md](tools/schedule-next.md) | `SCHED` | 5 | `schedule_next` |
 | [tools/watch-file.md](tools/watch-file.md) | `ARM` | 6 | `watch_file` |
 | [tools/ask-user.md](tools/ask-user.md) | `ASK` | 13 | `ask_user` |
@@ -213,7 +214,9 @@ Front matter, then numbered clauses. Everything outside a clause is commentary a
   `none (gap: ...)` for a page still owed, which is the site's backlog.
 - **`verified-by:`** lines name the tests that pin a clause, as `crate::module::test_name`. The
   coverage check reads them, fails when a name does not resolve to a test that exists, and drafts a
-  bug for any clause whose value is `none`. `by-construction` is for a clause nothing can execute,
+  bug for any clause whose value is `none`. A pin is a line of its own, indented or not and with or
+  without the backticks, or a cell of a table a clause carries; the token written inside a sentence
+  pins nothing, for the same reason that a sentence about a clause is not the clause. `by-construction` is for a clause nothing can execute,
   such as a crate having no dependencies, and says in brackets what makes it hold. A file the
   bracket names by its path from a repository-root directory has to exist: the check fails a path
   that does not, so a test file that is renamed or deleted fails here and not only in the job that

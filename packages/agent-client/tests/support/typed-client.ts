@@ -52,6 +52,26 @@ export class Typed {
     )
   }
 
+  /**
+   * The first line this client has said, at any point since it started, that matches `wanted`. It
+   * does not move the position `next` reads from. A client says what it sent and the view update the
+   * send caused in either order, so a wait for the update that starts after `next` has read the
+   * line about the answer misses an update that was said first.
+   */
+  async reached(wanted: RegExp): Promise<string> {
+    return within(
+      new Promise<string>((resolve) => {
+        const look = () => {
+          const found = this.host.lines(this.name).find((line) => wanted.test(line))
+          if (found !== undefined) return resolve(found)
+          this.host.waiters.push(look)
+        }
+        look()
+      }),
+      `${this.name} to have said ${wanted}`,
+    )
+  }
+
   /** End the client by typing `quit`, and release this end of its input. */
   leave(): void {
     try {

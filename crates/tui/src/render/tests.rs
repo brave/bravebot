@@ -7135,7 +7135,7 @@ fn each_kind_of_thing_still_active_is_named_in_the_row() {
     let mut session = a_session_whose_turn_has_ended();
     job_event(&mut session, started("job:1"));
     let (row, _) = the_still_active_row(&session, 120).expect("a job is running");
-    assert!(row.contains("1 in the background"), "{row}");
+    assert!(row.contains("1 background job running"), "{row}");
     assert!(
         !row.contains("looping") && !row.contains("watching"),
         "{row}"
@@ -7146,7 +7146,7 @@ fn each_kind_of_thing_still_active_is_named_in_the_row() {
     let (row, _) = the_still_active_row(&session, 120).expect("a watch is armed");
     assert!(row.contains("watching 1 file"), "{row}");
     assert!(
-        !row.contains("looping") && !row.contains("in the background"),
+        !row.contains("looping") && !row.contains("background job"),
         "{row}"
     );
     assert!(
@@ -7172,7 +7172,7 @@ fn each_kind_of_thing_still_active_is_named_in_the_row() {
     job_event(&mut session, started("job:1"));
     let (row, _) = the_still_active_row(&session, 120).expect("both are going on");
     assert!(
-        row.contains("watching 1 file") && row.contains("1 in the background"),
+        row.contains("watching 1 file") && row.contains("1 background job running"),
         "{row}"
     );
 }
@@ -7252,16 +7252,16 @@ fn a_narrow_terminal_gives_up_the_pointer_then_the_parts_whole() {
     let (wide, _) = the_still_active_row(&session, 120).expect("room for all of it");
     assert!(wide.contains(&pointer), "{wide}");
 
-    let (row, _) = the_still_active_row(&session, 70).expect("room for the parts");
+    let (row, _) = the_still_active_row(&session, 80).expect("room for the parts");
     assert!(!row.contains(&pointer), "{row}");
     assert!(
-        row.contains("looping, next in") && row.contains("1 in the background"),
+        row.contains("looping, next in") && row.contains("1 background job running"),
         "{row}"
     );
 
     let (row, _) = the_still_active_row(&session, 50).expect("room for one part");
     assert!(row.contains("looping, next in"), "{row}");
-    assert!(!row.contains("in the background"), "{row}");
+    assert!(!row.contains("background job"), "{row}");
     assert!(!row.contains('…'), "a part was cut at the edge: {row}");
 
     let (row, _) = the_still_active_row(&session, 20).expect("room for the label");
@@ -8161,6 +8161,8 @@ fn the_key_list_names_the_mouse_only_where_it_is_reported() {
         let mut session = Session::new("none");
         session.adopt_mouse(mouse);
         session.adopt_context_menu(menu);
+        // The tip of the day is chosen by date and can mention dragging.
+        session.set_tip_of_the_day(false);
         session.type_char('?');
         rendered_at(&session, 120, 40)
     };
@@ -8865,6 +8867,7 @@ fn the_hint_line_shows_the_last_turns_cache_hit_rate() {
     let mut session = Session::new("none");
     session.served_from_cache(
         bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 41_200,
             written_tokens: 1_800,
             stated: true,
@@ -8884,6 +8887,7 @@ fn the_hint_line_says_nothing_for_a_write_only_cache_turn() {
     let mut session = Session::new("none");
     session.served_from_cache(
         bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 0,
             written_tokens: 1_800,
             stated: true,
@@ -10707,7 +10711,9 @@ fn the_caret_past_the_end_of_the_line_is_a_block() {
 #[test]
 fn a_full_row_is_not_clipped() {
     let width = 24u16;
-    let session = typed(&"x".repeat(input_text_width(width)));
+    let mut session = typed(&"x".repeat(input_text_width(width)));
+    // The tip of the day is chosen by date and can contain an "x".
+    session.set_tip_of_the_day(false);
     let output = rendered_at(&session, width, 12);
 
     assert_eq!(

@@ -467,6 +467,7 @@ fn the_notes_that_start_a_job_say_each_look_is_a_slice() {
             blank().moved_to_the_background(
                 "job:3".to_string(),
                 std::time::Duration::from_secs(2),
+                crate::exec::MoveCause::ByThePerson,
                 false,
                 Beside::every(),
             ),
@@ -505,6 +506,7 @@ fn the_notes_that_start_a_job_name_job_output_only_where_it_is_offered() {
             .moved_to_the_background(
                 "job:3".to_string(),
                 std::time::Duration::from_secs(2),
+                crate::exec::MoveCause::ByThePerson,
                 false,
                 beside,
             )

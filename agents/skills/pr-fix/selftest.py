@@ -2224,6 +2224,19 @@ def test_the_skill_gives_check_the_remote_and_loopback_scopes_on_macos_and_not_a
         assert '`scopes: ["remote", "loopback"]`' in one.split(". ")[0] and "`unconfined: true`" not in one, one
 
 
+def test_step_3_of_the_skill_has_two_kinds_and_leaves_no_failure_unowned():
+    text = (HERE / "SKILL.md").read_text()
+    step_3 = " ".join(text[text.index("\n3. `... ci <pr>`") : text.index("\n4. `... comments <pr>`")].split())
+    report = " ".join(text[text.index("\nReport the old and new head") :].split("\n\n")[0].split())
+    assert "one of two kinds" in step_3, step_3
+    assert "three kinds" not in text and "either unrelated kind" not in text
+    for exemption in ("leave the code alone", "report it and leave", "Check that the same check fails"):
+        assert exemption not in text and exemption not in step_3, exemption
+    for owner in ("issue-poster", "new pull request from `upstream/main`", "rerun <pr> --job", "deterministic", "a pass does not show"):
+        assert owner in step_3, (owner, step_3)
+    assert "why it was left" not in report and "not related to the diff" in report, report
+
+
 def main():
     tests =[(name, one) for name, one in globals().items() if name.startswith("test_")]
     for name, one in tests:

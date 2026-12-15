@@ -20,6 +20,7 @@ use crate::anthropic::protocol::Failure;
 use crate::anthropic::what_was_written;
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, Effort, SseDecoder, ToolCall, Usage};
+use crate::request_rate::RateKey;
 use crate::{
     AccountAccess, Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress,
     learned_key, pause_before_retry, read_in_background, refuses_the_body, reply_bound,
@@ -35,6 +36,7 @@ use bravebot_core::value::Labelled;
 use bravebot_net::{Egress, EgressError, Request};
 use protocol::{Decoded, Ending, Event, WireUsage};
 use serde_json::Value;
+use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
 /// Writes the end of a request by a failure the service reported and this build cannot name.
@@ -278,6 +280,12 @@ impl<'a> ResponsesClient<'a> {
         self
     }
 
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
+        self
+    }
+
     /// Also send the headers the gateway's block asked for, already resolved (BACKEND-60).
     ///
     /// Separate from [`Self::new`] because a value may name a variable and this crate reads none:
@@ -299,7 +307,7 @@ impl<'a> ResponsesClient<'a> {
 
     /// What a refusal is remembered against: the service, and the name the model goes out under.
     fn refusal_key(&self) -> String {
-        learned_key(&self.provider.completion_url(), &self.model)
+        learned_key(&self.provider.responses_url(), &self.model)
     }
 
     /// The ceiling somebody stated for this model, exported or in its block.
@@ -368,17 +376,20 @@ impl<'a> ResponsesClient<'a> {
 
     /// The request for one attempt, addressed and authenticated.
     fn build(&self, body: Vec<u8>, token: Option<&Secret>) -> Request {
-        let mut http = Request::post(self.provider.completion_url(), body)
+        // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
+        // gives the entry's protocol: this client is built only where `self.model`'s own is the
+        // Responses one, which a model's `npm` may state though the entry's does not.
+        let mut http = Request::post(self.provider.responses_url(), body)
             .with_client_certificate()
             .header("content-type", "application/json")
             .header("accept", "text/event-stream");
-        for (name, value) in self.provider.fixed_headers() {
+        for (name, value) in Provider::fixed_headers_for(self.provider.protocol_for(&self.key)) {
             http = http.header(*name, *value);
         }
         if let Some(token) = token.map(Secret::expose) {
             // Kept on the socket the request was addressed to, so a redirect to another host does
             // not carry the key along, which is the footing a bearer token has everywhere here.
-            let (name, value) = self.provider.credential_header(token);
+            let (name, value) = self.provider.credential_header_for(&self.key, token);
             http = http.socket_header(name, value);
         }
         if let Some(account) = &self.account {

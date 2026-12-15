@@ -1516,11 +1516,14 @@ impl Session {
                 // confirmer of the run that made the call, on this server's own pipe, and answered
                 // `cancel` where that run cannot ask (SERVERS-28).
                 let (confirmer, caller, told) = asking;
+                // One full form's allowance, which this call keeps as its own form time: the first
+                // request may have all of it and a later one only what is left (SERVERS-28).
+                let left = server.elicitation_limit();
                 let mut putting = Putting {
                     confirmer,
                     alias,
                     caller,
-                    limit: server.elicitation_limit(),
+                    left,
                     told,
                     put: false,
                 };
@@ -1551,6 +1554,76 @@ impl Session {
         }
     }
 
+    /// The declaration of `alias` at `url`: the one the server was started from with only its
+    /// address changed, as a recorded move writes it, so the scopes it signs in for are kept
+    /// (SERVERS-11, SERVERS-30). Where no declaration of that digest is to be read, the bare one.
+    fn declared_at(&self, alias: &str, from: &Digest, url: &str) -> Result<Declaration, Problem> {
+        let current = self
+            .0
+            .directory
+            .as_deref()
+            .and_then(|directory| Declarations::read(directory).ok())
+            .and_then(|declarations| {
+                declarations
+                    .get(alias)
+                    .and_then(|entry| entry.declaration.ok())
+            })
+            .filter(|declaration| declaration.digest() == *from);
+        match current {
+            Some(current) => current.moved_to(url.to_string()),
+            None => Declaration::http(url.to_string()),
+        }
+    }
+
+    /// The server `server` reached at `url`, after its handshake there, or `None` with the person
+    /// told why it was not reached.
+    ///
+    /// A server the person signed in to is sent the access token of a sign-in made for the
+    /// declaration it moved to. None is stored for it until the person signs in there, so the
+    /// handshake ends as needing a sign-in, which is told in the sentence that names the command
+    /// (SERVERS-30).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the one caller holds the policy, the egress and the reporter as well as the fields of the move"
+    )]
+    fn moved_server_after_handshake<S: Sink, R: Reporter>(
+        policy: &mut Policy<'_, S>,
+        egress: &bravebot_net::Egress,
+        reporter: &mut R,
+        server: &Server,
+        url: &str,
+        declaration: &Declaration,
+        signed_in: bool,
+        startup: Duration,
+    ) -> Option<HttpServer> {
+        let alias = server.alias.as_str();
+        let mut moved = HttpServer::new(alias, url)
+            .with_headers(server.headers.clone())
+            .starting_within(startup);
+        if signed_in {
+            moved = moved.signed_in_with(Box::new(crate::mcp_oauth::StoredSignIn::open(
+                alias,
+                &declaration.digest().to_string(),
+            )));
+        }
+        let Err(error) = moved.initialize(policy, egress, "bravebot", env!("CARGO_PKG_VERSION"))
+        else {
+            return Some(moved);
+        };
+        match (policy.take_server_hop(), &error) {
+            (Some(_), _) => reporter.notice(t!(mcp_move_again, alias = alias)),
+            (None, McpError::SignInNeeded) => {
+                reporter.notice(crate::mcp_oauth::the_sign_in_is_needed(alias))
+            }
+            (None, _) => reporter.notice(t!(
+                mcp_move_no_handshake,
+                alias = alias,
+                reason = error.to_string()
+            )),
+        }
+        None
+    }
+
     /// Put where `alias`'s reply pointed to the person, and on a yes move the server there
     /// (SERVERS-11). Whether it moved, so the request may be made again to where it now is.
     ///
@@ -1577,8 +1650,13 @@ impl Session {
             reporter.notice(t!(mcp_move_declined, alias = alias));
             return false;
         }
-        let (declared, startup, bound) = match &*held(&server.connection) {
-            Connection::Http(http) => (http.url().to_string(), http.startup(), http.bound()),
+        let (declared, startup, bound, signed_in) = match &*held(&server.connection) {
+            Connection::Http(http) => (
+                http.url().to_string(),
+                http.startup(),
+                http.bound(),
+                http.is_signed_in(),
+            ),
             Connection::Stdio(_) => return false,
         };
         let from = *held(&server.declaration);
@@ -1610,7 +1688,7 @@ impl Session {
         else {
             return false;
         };
-        let declaration = match Declaration::http(url.clone()) {
+        let declaration = match self.declared_at(alias, &from, &url) {
             Ok(declaration) => declaration,
             Err(problem) => {
                 reporter.notice(t!(
@@ -1632,21 +1710,18 @@ impl Session {
             return false;
         }
 
-        let mut moved = HttpServer::new(alias, url.as_str())
-            .with_headers(server.headers.clone())
-            .starting_within(startup);
-        if let Err(error) = moved.initialize(policy, egress, "bravebot", env!("CARGO_PKG_VERSION"))
-        {
-            match policy.take_server_hop() {
-                Some(_) => reporter.notice(t!(mcp_move_again, alias = alias)),
-                None => reporter.notice(t!(
-                    mcp_move_no_handshake,
-                    alias = alias,
-                    reason = error.to_string()
-                )),
-            }
+        let Some(mut moved) = Self::moved_server_after_handshake(
+            policy,
+            egress,
+            reporter,
+            server,
+            &url,
+            &declaration,
+            signed_in,
+            startup,
+        ) else {
             return false;
-        }
+        };
 
         moved.set_bound(bound);
         // The digest of what is written where something is written, and otherwise of the address
@@ -2155,6 +2230,7 @@ impl Told {
                     NobodyToAsk::Plan => t!(mcp_elicit_why_plan).to_string(),
                     NobodyToAsk::NoGrant => t!(mcp_elicit_why_no_grant).to_string(),
                     NobodyToAsk::NotAForm => t!(mcp_elicit_why_not_a_form).to_string(),
+                    NobodyToAsk::Spent => t!(mcp_elicit_why_spent).to_string(),
                 };
                 t!(mcp_elicit_unasked, alias = alias, reason = reason)
             }
@@ -2174,8 +2250,11 @@ struct Putting<'a, C: Confirmer> {
     confirmer: &'a mut C,
     alias: &'a str,
     caller: Caller,
-    /// How long the form may stay unanswered, which the front end closes it on.
-    limit: Duration,
+    /// The time this call may still wait for forms: one full form's allowance at its first request,
+    /// less every form already put, and never below zero. A later form is offered only this, so a
+    /// server that asks again cannot hold the call open for a fresh full allowance each time. Read
+    /// once per request and never from anything a server wrote (SERVERS-28).
+    left: Duration,
     told: &'a RefCell<Vec<Told>>,
     /// Whether the last [`ElicitationHandler::elicit`] put a form to the person, as opposed to
     /// answering `cancel` for a caller that cannot ask or a grant that was withdrawn.
@@ -2201,7 +2280,10 @@ impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
             // longer call is not asked for anything either (SERVERS-9).
             let held = policy.holds_capability(Capability::McpCall(ServerAlias::new(self.alias)));
             (!held).then_some(NobodyToAsk::NoGrant)
-        });
+        })
+        // A call the person was already asked by has spent that form time, so a later request is
+        // answered `cancel` without a form rather than given a fresh full allowance (SERVERS-28).
+        .or_else(|| self.left.is_zero().then_some(NobodyToAsk::Spent));
         if let Some(why) = nobody {
             policy.record_elicitation_unasked(self.alias, Some(fields), why);
             self.told.borrow_mut().push(Told::Unasked(why));
@@ -2209,7 +2291,7 @@ impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
         }
         policy.record_elicitation_put(self.alias, fields);
         self.put = true;
-        let asking = form(policy, &request, self.alias, self.limit);
+        let asking = form(policy, &request, self.alias, self.left);
         let answers = self.confirmer.ask_user(&asking);
         if answers
             .iter()
@@ -2225,10 +2307,14 @@ impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
     }
 
     /// The time the form was open, which is the whole call where one was put and none where the
-    /// request was answered `cancel` without asking anybody (SERVERS-28).
+    /// request was answered `cancel` without asking anybody (SERVERS-28). The same time comes off
+    /// this call's allowance for forms, so the next request is offered only what is left of it.
     fn open_for(&mut self, handled: Duration) -> Duration {
         match self.put {
-            true => handled,
+            true => {
+                self.left = self.left.saturating_sub(handled);
+                handled
+            }
             false => Duration::ZERO,
         }
     }
@@ -2898,7 +2984,7 @@ pub(crate) fn offer_for_test(entries: &[(&str, &str, &str)]) -> Offer {
 }
 
 /// An offer of the tools in `entries`, as [`offer_for_test`] makes it, called through `session`.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn offer_over_for_test(session: &Session, entries: &[(&str, &str, &str)]) -> Offer {
     Offer {
         session: session.clone(),
@@ -3303,7 +3389,18 @@ pub(crate) fn call<S: Sink, C: Confirmer, R: Reporter>(
         Err(error @ (McpError::Server { .. } | McpError::Unusable(_))) => {
             Called::Unusable(reply_failure(&name, &error))
         }
-        Err(error) => Called::Problem(format!("error: calling {name} failed: {error}")),
+        Err(error) => ended_without_a_result(&name, alias, &error),
+    }
+}
+
+/// How a call ended that no reply answered and the server did not report as a failure: a sign-in the
+/// server turned away, which is the one sentence that names the command that signs in again, drawn
+/// from the alias and nothing the server said (SERVERS-30), and otherwise the error as this process
+/// words it.
+fn ended_without_a_result(name: &str, alias: &str, error: &McpError) -> Called {
+    match error {
+        McpError::SignInNeeded => Called::Problem(crate::mcp_oauth::the_sign_in_is_needed(alias)),
+        other => Called::Problem(format!("error: calling {name} failed: {other}")),
     }
 }
 
@@ -3402,7 +3499,7 @@ pub(crate) fn call_applied<S: Sink, C: Confirmer, R: Reporter>(
         Err(error @ (McpError::Server { .. } | McpError::Unusable(_))) => {
             Called::Unusable(reply_failure(&name, &error))
         }
-        Err(error) => Called::Problem(format!("error: calling {name} failed: {error}")),
+        Err(error) => ended_without_a_result(&name, alias, &error),
     }
 }
 
@@ -3436,6 +3533,7 @@ pub(crate) mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: read,
                 written_tokens: 0,
                 stated: true,
@@ -3469,6 +3567,7 @@ pub(crate) mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: read,
                 written_tokens: 0,
                 stated: true,
@@ -3692,7 +3791,7 @@ pub(crate) mod tests {
                 confirmer,
                 alias: "weather",
                 caller,
-                limit: Duration::from_secs(300),
+                left: Duration::from_secs(300),
                 told: &told,
                 put: false,
             },
@@ -3763,7 +3862,7 @@ pub(crate) mod tests {
                 confirmer: &mut confirmer,
                 alias: "weather",
                 caller,
-                limit: Duration::from_secs(300),
+                left: Duration::from_secs(300),
                 told: &told,
                 put: false,
             };
@@ -3775,6 +3874,82 @@ pub(crate) mod tests {
                 "{caller:?}, granted {granted}, can ask {can_ask}"
             );
         }
+    }
+
+    /// The second form a call is offered where its allowance for forms is `allowance` and its first
+    /// form was open for `first_open`, with what the call was told: `None` where no second form was
+    /// put.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn over_two_forms(
+        allowance: Duration,
+        first_open: Duration,
+    ) -> (Option<ask::Asking>, Vec<Told>) {
+        let mut confirmer = can();
+        let mut sink = RecordingSink::new();
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "put a server's question");
+        let mut policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::McpCall(ServerAlias::new("weather"))]),
+            &mut sink,
+        )
+        .expect("policy");
+        let told = RefCell::new(Vec::new());
+        let mut putting = Putting {
+            confirmer: &mut confirmer,
+            alias: "weather",
+            caller: Caller::Turn,
+            left: allowance,
+            told: &told,
+            put: false,
+        };
+        let mut second = None;
+        for at in 0..2 {
+            ElicitationHandler::elicit(&mut putting, &mut policy, a_form());
+            if putting.put && at == 1 {
+                second = putting.confirmer.forms.get(1).cloned();
+            }
+            ElicitationHandler::<RecordingSink>::open_for(&mut putting, first_open);
+        }
+        (second, told.into_inner())
+    }
+
+    /// SERVERS-28: a call's form time is one full form's, and the whole call spends it. A call whose
+    /// first form took all of it is offered no second one, and one whose first form took part of it
+    /// is offered only the rest, so a server that asks again cannot hold a call open for a fresh
+    /// full allowance each time. Rejects: an implementation that gives every form the whole
+    /// allowance, which lets one call wait a multiple of the time a person agreed to.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_second_form_is_offered_only_what_is_left_of_the_calls_one_form_allowance() {
+        let allowance = Duration::from_secs(300);
+
+        let (second, told) = over_two_forms(allowance, allowance);
+        assert!(second.is_none(), "a form was put with nothing left");
+        assert_eq!(told, [Told::Unasked(NobodyToAsk::Spent)]);
+        let mut reporter = crate::report::RecordingReporter::default();
+        say_what_was_told(
+            &mut reporter,
+            "weather",
+            RefCell::new(vec![Told::Unasked(NobodyToAsk::Spent)]),
+        );
+        assert_eq!(
+            reporter.notices,
+            [t!(
+                mcp_elicit_unasked,
+                alias = "weather",
+                reason = t!(mcp_elicit_why_spent)
+            )]
+        );
+
+        let (second, told) = over_two_forms(allowance, Duration::from_secs(150));
+        assert!(told.is_empty(), "{told:?}");
+        let server = second.expect("a second form was put");
+        assert_eq!(
+            server.server.expect("a server's form").closes_after,
+            Duration::from_secs(150)
+        );
     }
 
     pub(crate) fn can() -> Putting1 {
@@ -3833,7 +4008,7 @@ pub(crate) mod tests {
                 confirmer: &mut confirmer,
                 alias: "weather",
                 caller: Caller::Turn,
-                limit: Duration::from_secs(300),
+                left: Duration::from_secs(300),
                 told: &told,
                 put: false,
             },
@@ -4471,23 +4646,7 @@ done
             &mut sink,
         )
         .expect("policy");
-        let resolved = Labelled::new(
-            bravebot_core::apply::Resolved {
-                calls: vec![bravebot_core::apply::Call {
-                    tool: 0,
-                    name: "ask".to_string(),
-                    arguments: Vec::new(),
-                    sent: Vec::new(),
-                    after: None,
-                }],
-                dropped: Default::default(),
-            },
-            bravebot_core::label::Label::trusted_public(),
-        );
-        policy
-            .keep_applied("weather", &resolved, &[0])
-            .map_err(|denial| denial.message)
-            .expect("the call is kept");
+        let resolved = kept_one_call(&mut policy, "weather", "ask");
         let mut confirmer = can();
         let mut reporter = crate::report::RecordingReporter::default();
         let Called::Answered(output) = call_applied(
@@ -4591,6 +4750,168 @@ done
                 "a number a server chose reached the sentence: {told}"
             );
         }
+    }
+
+    /// A resolved list of one call to `tool` of `alias`, as an `apply` step makes it, with the call
+    /// kept as the person's tick keeps it.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn kept_one_call<S: Sink>(
+        policy: &mut Policy<'_, S>,
+        alias: &str,
+        tool: &str,
+    ) -> Labelled<bravebot_core::apply::Resolved> {
+        let resolved = Labelled::new(
+            bravebot_core::apply::Resolved {
+                calls: vec![bravebot_core::apply::Call {
+                    tool: 0,
+                    name: tool.to_string(),
+                    arguments: Vec::new(),
+                    sent: Vec::new(),
+                    after: None,
+                }],
+                dropped: Default::default(),
+            },
+            bravebot_core::label::Label::trusted_public(),
+        );
+        policy
+            .keep_applied(alias, &resolved, &[0])
+            .map_err(|denial| denial.message)
+            .expect("the call is kept");
+        resolved
+    }
+
+    /// A source of tokens with no sign-in behind it, as a server whose stored sign-in ended is.
+    #[derive(Debug)]
+    struct NoSignIn;
+
+    impl bravebot_mcp::oauth::Bearer for NoSignIn {
+        fn token(&mut self) -> Result<bravebot_config::Secret, bravebot_mcp::oauth::Unsigned> {
+            Err(bravebot_mcp::oauth::Unsigned::SignInNeeded)
+        }
+        fn replace(
+            &mut self,
+            _: &bravebot_config::Secret,
+        ) -> Result<bravebot_config::Secret, bravebot_mcp::oauth::Unsigned> {
+            Err(bravebot_mcp::oauth::Unsigned::SignInNeeded)
+        }
+    }
+
+    /// SERVERS-30: a call to a server whose sign-in is needed, made when the session is already
+    /// running, ends in the one sentence the start-up note gives, which names the alias and
+    /// `bravebot mcp auth <alias>`, and not in the error's own text. The sentence is the planner's
+    /// and the person's, so a model told only that the call failed would try again or look for another
+    /// route to the mailbox.
+    ///
+    /// The regression it rejects: the catch-all for other errors, which says the call failed with the
+    /// transport's words and names no command.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_call_to_a_server_whose_sign_in_is_needed_names_the_command_that_signs_in() {
+        let listing = bravebot_mcp::protocol::listed_or_none(
+            "mail",
+            Err(McpError::Server {
+                code: -32601,
+                method: "tools/list".to_string(),
+            }),
+        )
+        .expect("an empty listing");
+        let reached = Reached::new(
+            Connection::Http(
+                bravebot_mcp::HttpServer::new("mail", "http://127.0.0.1:9/mcp")
+                    .signed_in_with(Box::new(NoSignIn)),
+            ),
+            listing,
+            Digest::parse(&"d".repeat(64)).expect("a digest"),
+        );
+        let session = Session::new(
+            vec![reached],
+            PathBuf::new(),
+            None,
+            false,
+            Managed::default(),
+        );
+        let offer = offer_over_for_test(&session, &[("mcp__mail__list", "mail", "list")]);
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for(&mut sink, "mail");
+
+        let called = call(
+            &mut policy,
+            &offer,
+            &bravebot_net::Egress::new(),
+            &mut can(),
+            &mut crate::report::RecordingReporter::default(),
+            Caller::Turn,
+            "mail",
+            "list",
+            &json!({}),
+            None,
+            false,
+        );
+
+        let Called::Problem(said) = called else {
+            panic!("the call did not end as a problem");
+        };
+        assert_eq!(said, crate::mcp_oauth::the_sign_in_is_needed("mail"));
+        assert!(said.contains("bravebot mcp auth mail"), "{said}");
+        assert!(!said.contains("error: calling"), "{said}");
+    }
+
+    /// SERVERS-30: a call of an `apply` step to a server whose sign-in is needed ends in the same
+    /// sentence a turn's call does, which names `bravebot mcp auth <alias>`, and not in the
+    /// catch-all's words.
+    ///
+    /// The regression it rejects: `call_applied` wording the error itself as `error: calling
+    /// <name> failed: ...`, which names no command.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn an_apply_steps_call_to_a_server_whose_sign_in_is_needed_names_the_command_that_signs_in() {
+        let listing = bravebot_mcp::protocol::listed_or_none(
+            "mail",
+            Err(McpError::Server {
+                code: -32601,
+                method: "tools/list".to_string(),
+            }),
+        )
+        .expect("an empty listing");
+        let reached = Reached::new(
+            Connection::Http(
+                bravebot_mcp::HttpServer::new("mail", "http://127.0.0.1:9/mcp")
+                    .signed_in_with(Box::new(NoSignIn)),
+            ),
+            listing,
+            Digest::parse(&"d".repeat(64)).expect("a digest"),
+        );
+        let session = Session::new(
+            vec![reached],
+            PathBuf::new(),
+            None,
+            false,
+            Managed::default(),
+        );
+        let offer = offer_over_for_test(&session, &[("mcp__mail__list", "mail", "list")]);
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for(&mut sink, "mail");
+        let resolved = kept_one_call(&mut policy, "mail", "list");
+
+        let called = call_applied(
+            &mut policy,
+            &offer,
+            &bravebot_net::Egress::new(),
+            &mut can(),
+            &mut crate::report::RecordingReporter::default(),
+            "mail",
+            0,
+            &resolved,
+            false,
+        );
+
+        let Called::Problem(said) = called else {
+            panic!("the call did not end as a problem");
+        };
+        assert!(said.contains("bravebot mcp auth mail"), "{said}");
+        assert!(!said.contains("error: calling"), "{said}");
     }
 
     /// A server only a manifest run calls is never asked for a prompt by a turn: the request is

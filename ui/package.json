@@ -1,6 +1,6 @@
 {
   "name": "bravebot-ui",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "A macOS and Linux desktop interface to bravebot",
   "license": "MPL-2.0",
   "private": true,
@@ -67,6 +67,7 @@
     "drive:theme": "pnpm run bridge && electron-vite build && node scripts/drive-theme.mjs",
     "drive:language": "pnpm run bridge && electron-vite build && node scripts/drive-language.mjs",
     "drive:crash-reports": "BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1 BACKTRACE_SUBMIT_URL=https://127.0.0.1:1/x cargo build -p bravebot-ui-bridge --bin bravebot-rpc && electron-vite build && node scripts/drive-crash-reports.mjs",
+    "drive:tip-of-the-day": "pnpm run bridge && electron-vite build && node scripts/drive-tip-of-the-day.mjs",
     "drive:bots": "pnpm run bridge && electron-vite build && node scripts/drive-bots.mjs",
     "drive:bot-turn": "pnpm run bridge && electron-vite build && node scripts/drive-bot-turn.mjs",
     "drive:bot-memory": "pnpm run bridge && electron-vite build && node scripts/drive-bot-memory.mjs",

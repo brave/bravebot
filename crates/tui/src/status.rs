@@ -1008,6 +1008,8 @@ fn running_lines(facts: &Facts<'_>) -> Vec<Line> {
             None => t!(status_job, name = job.name.clone()),
         };
         let origin = match job.moved_after {
+            // True of both a line a person moved and one the deadline handed on: either way it was
+            // waited for in the foreground first.
             Some(after) => t!(status_job_moved, after = crate::loops::spell(after)),
             None => t!(status_job_started).to_string(),
         };
@@ -1083,6 +1085,12 @@ fn usage_lines(facts: &Facts<'_>) -> Vec<Line> {
                 );
             }
         }
+        // Under the file-wait row rather than beside it, the same way the cache figures sit under
+        // their heading: this is what the one row above divides between the four tools #3727
+        // asked about, not a fifth figure of its own. Shown only once there is a wait worth
+        // dividing, so a session with nothing to say about file access says nothing about any
+        // tool either.
+        push_file_wait_by_tool(&mut lines, facts);
     }
 
     // Beside the token count because it answers the question that count cannot. A prompt is the
@@ -1130,6 +1138,43 @@ fn usage_lines(facts: &Facts<'_>) -> Vec<Line> {
     }
 
     lines
+}
+
+/// The file-wait row's breakdown by tool (see [`bravebot_agent::timing::FileWaitByTool`]), pushed
+/// only where the combined figure is itself worth a second, and only for a tool whose own share
+/// reaches one.
+fn push_file_wait_by_tool(lines: &mut Vec<Line>, facts: &Facts<'_>) {
+    if facts.timing.file_wait_ms < 1_000 {
+        return;
+    }
+    for (millis, note) in [
+        (
+            facts.timing.file_wait_by_tool.read_file_ms,
+            t!(status_time_file_wait_read_file).to_string(),
+        ),
+        (
+            facts.timing.file_wait_by_tool.search_ms,
+            t!(status_time_file_wait_search).to_string(),
+        ),
+        (
+            facts.timing.file_wait_by_tool.run_ms,
+            t!(status_time_file_wait_run).to_string(),
+        ),
+        (
+            facts.timing.file_wait_by_tool.write_file_ms,
+            t!(status_time_file_wait_write_file).to_string(),
+        ),
+    ] {
+        if millis >= 1_000 {
+            lines.push(
+                Line::new(
+                    "",
+                    crate::indicator::format_elapsed(std::time::Duration::from_millis(millis)),
+                )
+                .with_note(note),
+            );
+        }
+    }
 }
 
 /// The other standing answer that stops a prompt appearing, and the one a person is least able
@@ -2690,6 +2735,7 @@ mod tests {
                     .map(String::from)
                     .to_vec(),
                 matched: Vec::new(),
+                hardened: false,
                 environment: Vec::new(),
                 expansions: Vec::new(),
                 routes: Vec::new(),
@@ -4591,6 +4637,62 @@ mod tests {
         );
     }
 
+    /// The file-wait row is split into the four tools #3727 asked about (FILEWAIT-1), each only
+    /// where it was worth a second. Rejects an implementation that reports only the combined
+    /// total, and one that reports a tool whose own figure never reached a second.
+    #[test]
+    fn the_panel_breaks_the_file_wait_down_by_tool() {
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let mut waited = facts(&config, &trust);
+        waited.timing = bravebot_agent::timing::Timing {
+            wall_ms: 100_000,
+            inference_ms: 10_000,
+            tools_ms: 10_000,
+            stalled_ms: 0,
+            file_wait_ms: 70_000,
+            file_wait_by_tool: bravebot_agent::timing::FileWaitByTool {
+                read_file_ms: 3_000,
+                search_ms: 40_000,
+                run_ms: 500,
+                write_file_ms: 26_500,
+            },
+            ..Default::default()
+        };
+
+        let shown = rendered(&report(&waited));
+        assert!(shown.contains("reading a file"), "{shown}");
+        assert!(shown.contains("searching"), "{shown}");
+        assert!(shown.contains("writing a file"), "{shown}");
+        assert!(
+            shown.contains("3s"),
+            "the read figure was not reported: {shown}"
+        );
+        assert!(
+            shown.contains("40s"),
+            "the search figure was not reported: {shown}"
+        );
+        assert!(
+            shown.contains("26s"),
+            "the write figure was not reported: {shown}"
+        );
+        // 500 ms floors to 0s, which reads as "none" beside a note, so a part this small says
+        // nothing at all rather than a row of 0s.
+        assert!(
+            !shown.contains("running a command"),
+            "a tool whose own figure never reached a second was still reported: {shown}"
+        );
+
+        // No breakdown at all where the combined figure itself is under a second: the row above
+        // this one is not drawn, and nothing beneath it should be either.
+        waited.timing.file_wait_ms = 400;
+        let shown = rendered(&report(&waited));
+        assert!(
+            !shown.contains("reading a file") && !shown.contains("searching"),
+            "a breakdown was drawn under a file-wait row that was not itself drawn: {shown}"
+        );
+    }
+
     /// The remainder says what share of the wall time it is, rounded down, so the reader sees a
     /// turn whose delegates ran for a long time as mostly unaccounted for without dividing.
     ///
@@ -4663,6 +4765,7 @@ mod tests {
         let trust = trusting();
         let mut hit = facts(&config, &trust);
         hit.cached = Some(bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 41_200,
             written_tokens: 1_800,
             stated: true,
@@ -4732,6 +4835,7 @@ mod tests {
             let trust = trusting();
             let mut turn = facts(&config, &trust);
             turn.cached = Some(bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 2_400,
                 stated: true,
@@ -4777,6 +4881,7 @@ mod tests {
         let trust = trusting();
         let mut first = facts(&config, &trust);
         first.cached = Some(bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 0,
             written_tokens: 2_400,
             stated: true,

@@ -26,8 +26,9 @@ pub mod protocol;
 
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, SseDecoder, Usage};
+use crate::request_rate::RateKey;
 use crate::{
-    Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress, addressed,
+    Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress, ReplyWithin, addressed,
     attempts_allowed, learned_key, pause_before_retry, read_in_background, refuses_the_body,
     reply_bound, worth_another_attempt,
 };
@@ -44,6 +45,7 @@ use protocol::{
     STOP_REASON_CONTEXT_FULL, STOP_REASON_MAX_TOKENS, STOP_REASON_REFUSAL, StreamEvent, WireUsage,
 };
 use serde_json::Value;
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 /// The status the service answers with when it is overloaded.
@@ -219,6 +221,12 @@ impl<'a> AnthropicClient<'a> {
         self
     }
 
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
+        self
+    }
+
     /// Also send the headers the gateway's block asked for, already resolved (BACKEND-60).
     ///
     /// Separate from [`Self::new`] because a value may name a variable and this crate reads none:
@@ -240,7 +248,7 @@ impl<'a> AnthropicClient<'a> {
 
     /// What a refusal is remembered against: the service, and the name the model goes out under.
     fn refusal_key(&self) -> String {
-        learned_key(&self.provider.completion_url(), &self.model)
+        learned_key(&self.provider.messages_url(), &self.model)
     }
 
     /// The order a refusal of the body is answered in by [`AnthropicClient::complete`]: the level,
@@ -359,14 +367,21 @@ impl<'a> AnthropicClient<'a> {
         let body =
             serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))?;
 
+        // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
+        // gives the entry's protocol: this client is built only where `self.model`'s own is the
+        // Messages one, which a model's `npm` may state though the entry's does not.
         Ok(addressed(
-            self.provider.completion_url(),
+            self.provider.messages_url(),
             body,
             self.provider,
+            &self.key,
             self.token.as_ref(),
             &self.headers,
-            streaming,
-            bound,
+            if streaming {
+                ReplyWithin::Streamed(bound)
+            } else {
+                ReplyWithin::Whole(bound)
+            },
         ))
     }
 

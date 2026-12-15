@@ -52,6 +52,8 @@ that program unasked.
 `verified-by: bravebot_mcp::http::a_tool_level_error_is_reported_as_a_failure`
 `verified-by: bravebot_agent::mcp::a_servers_answer_fed_to_a_vouched_line_is_still_put_to_a_person`
 `verified-by: bravebot_agent::browser_group_servers::what_a_person_held_out_in_the_browser_is_a_reference_and_the_planner_never_holds_it`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_without_read_never_shows_the_planner_an_injected_answer_whatever_it_asks_for`
+`verified-by: bravebot_agent::manifest_server_calls::an_injected_read_reply_cannot_add_or_replace_a_planned_effect`
 
 <a id="MCP-2"></a>
 ### MCP-2: a call needs the capability, like any other effect
@@ -97,6 +99,13 @@ request the server made between calls, because the server has stopped reading, m
 failed: the next call is not handed to the writer even where it has room, and ends with the
 transport's failure and not at its bound. A line taken after the call's own clock has reached its
 bound is not acted on, so no request in it reaches the handler and no reply in it is the result.
+What the call may credit for forms in all is one form's allowance
+([SERVERS-28](mcp-servers.md#SERVERS-28)): no more than what the call has left of it is added to the
+call's deadline, so a form open past that time is charged to the call and the call ends no later than
+its bound plus that allowance however many forms the server asks. A request that arrives once none of
+it is left is handed over like any other, and the handler answers `cancel` without putting a form. An
+answer that came after the form's own time, or after the time the call had left, is not delivered:
+the transport writes `cancel` in place of what the handler answered.
 A `ping` is answered with an empty result, and every other method
 (sampling, roots, one this client does not know) with the error for a method not found (-32601),
 without its parameters being read, so a server does not wait on a client that skipped its request. A
@@ -138,6 +147,8 @@ rounded by the parse, so none is offered for it and the person types the value.
 
 `verified-by: bravebot_mcp::protocol::initialize_advertises_no_capabilities`
 `verified-by: bravebot_mcp::protocol::initialize_advertises_elicitation_only_when_the_caller_opts_in`
+`verified-by: bravebot_mcp::stdio::a_calls_total_time_in_forms_is_capped`
+`verified-by: bravebot_mcp::stdio::an_answer_after_the_time_a_call_had_left_for_a_form_is_not_delivered`
 `verified-by: bravebot_mcp::protocol::a_line_is_classified_by_its_method_and_its_id`
 `verified-by: bravebot_mcp::protocol::call_params_carry_the_name_and_arguments`
 `verified-by: bravebot_mcp::stdio::the_handshake_a_server_receives_names_elicitation_only_when_the_caller_opted_in`
@@ -614,6 +625,8 @@ server, and an argument the server defined must not be taken from it. The manife
 (`crates/agent/src/server_calls.rs`) presents no reply to the planner, so it takes no `read`.
 
 `verified-by: bravebot_agent::mcp::a_servers_tool_called_with_read_in_bypass_is_answered_in_the_same_result`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_with_read_in_bypass_hands_the_planner_an_injected_answer_and_nothing_follows`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_without_read_never_shows_the_planner_an_injected_answer_whatever_it_asks_for`
 `verified-by: bravebot_agent::mcp::a_servers_tool_called_without_read_in_bypass_still_comes_back_as_a_reference`
 `verified-by: bravebot_agent::mcp::a_servers_own_read_argument_is_the_servers_and_asks_for_nothing_to_be_released`
 `verified-by: bravebot_agent::mcp::a_servers_tool_called_with_a_read_that_is_not_a_boolean_is_refused_before_the_server_is_called`

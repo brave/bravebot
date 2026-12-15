@@ -158,9 +158,10 @@ A request for input an MCP server makes while a call waits ([SERVERS-28](mcp-ser
 is recorded as a pass under `elicitation`, naming the alias the person gave the server. Where the
 form was put to the person, the entry says so and gives the number of fields. Where nobody was
 asked and the server was answered `cancel`, the entry says so, gives the number of fields when the
-request was a form, and gives one of six fixed reasons: every check is bypassed, the run has nobody
-to put it to, a delegate is not asked, a plan run has no moment to put it at, the run holds no
-grant to call the server, or the request is not a form. It is a pass and not a refusal, since no
+request was a form, and gives one of seven fixed reasons: every check is bypassed, the run has
+nobody to put it to, a delegate is not asked, a plan run has no moment to put it at, the run holds
+no grant to call the server, the request is not a form, or the call has spent the time it may wait
+for forms. It is a pass and not a refusal, since no
 person said no. The entry holds no message, title, description, default, choice or answer, and the
 server's own words are never written ([TRACE-2](#TRACE-2)).
 

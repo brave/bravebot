@@ -146,7 +146,8 @@ pub struct JobView {
     /// When this end was told it started, so how long it has run is this end's clock and not a
     /// figure the worker sent.
     pub since: Instant,
-    /// How long the run had been waited for when the person moved it, where they did.
+    /// How long the run had been waited for when it stopped being waited for, where it did: a
+    /// person may move it, or the clock may reach the deadline it was given.
     pub moved_after: Option<Duration>,
     pub state: JobState,
     /// The token `/jobs stop` sets, which the turn reads at its next step (RUN-27).

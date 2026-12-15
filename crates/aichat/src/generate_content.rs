@@ -21,8 +21,9 @@ pub mod protocol;
 use crate::anthropic::what_was_written;
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, SseDecoder, ToolCall, Usage};
+use crate::request_rate::RateKey;
 use crate::{
-    Arrived, BACKOFF, ChatError, Completion, CutOff, Progress, addressed, learned_key,
+    Arrived, BACKOFF, ChatError, Completion, CutOff, Progress, ReplyWithin, addressed, learned_key,
     pause_before_retry, read_in_background, refuses_the_body, reply_bound,
     worth_another_attempt_or_report,
 };
@@ -36,6 +37,7 @@ use bravebot_core::value::Labelled;
 use bravebot_net::{Egress, Request};
 use protocol::{Decoded, FINISH_MAX_TOKENS, Response, WireUsage};
 use serde_json::Value;
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 /// How long a reply is allowed to run where nobody stated a ceiling: what the largest model this
@@ -174,6 +176,12 @@ impl<'a> GenerateContentClient<'a> {
         self
     }
 
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
+        self
+    }
+
     /// Also send the headers the gateway's block asked for, already resolved (BACKEND-60).
     ///
     /// Separate from [`Self::new`] because a value may name a variable and this crate reads none:
@@ -253,14 +261,19 @@ impl<'a> GenerateContentClient<'a> {
         let body =
             serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))?;
 
+        let bound = reply_bound(self.stated_ceiling().unwrap_or(ASSUMED_CEILING));
         Ok(addressed(
             url,
             body,
             self.provider,
+            &self.key,
             self.token.as_ref(),
             &self.headers,
-            streaming,
-            reply_bound(self.stated_ceiling().unwrap_or(ASSUMED_CEILING)),
+            if streaming {
+                ReplyWithin::Streamed(bound)
+            } else {
+                ReplyWithin::Whole(bound)
+            },
         ))
     }
 

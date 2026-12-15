@@ -48,6 +48,7 @@ mod image_generate;
 mod link;
 mod message;
 mod recall;
+mod team_board;
 mod web_search;
 use image_generate::image_generate;
 use link::set_link;
@@ -61,9 +62,10 @@ use offered::state_withheld;
 pub use offered::{
     Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
     for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_propose_plan,
-    offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_tool_loader,
-    offer_web_search, state_confinement, state_read_output_answer, state_vet_content_answer,
-    state_watching_route, state_what_is_beside, state_what_is_held, state_withheld_variables,
+    offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_team_board,
+    offer_team_message, offer_tool_loader, offer_web_search, state_confinement,
+    state_read_output_answer, state_vet_content_answer, state_watching_route, state_what_is_beside,
+    state_what_is_held, state_withheld_variables, team_may_call,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -403,6 +405,9 @@ pub struct Output {
     /// own name (TOOL-8) or a server tool's wire name (SERVERS-16). Carried back because what is
     /// held back is the turn's to hold.
     pub tool_loaded: Option<String>,
+    /// The board the planner declared with `team_board`, for the turn to keep in the conversation
+    /// and start tasks from (DELEGATE-37, DELEGATE-38). Built by the gate, never from a result.
+    pub board: Option<bravebot_core::board::Board>,
 }
 
 /// The directory `run` lines land in when they name none, carried from the last line that ran.
@@ -687,6 +692,14 @@ pub struct Tools<'a> {
     /// Whether the front end can put a line that starts with no sandbox to a person
     /// ([`Task::asks_about_unconfined`](crate::turn::Task)).
     pub asks_about_unconfined: bool,
+    /// Whether a task of this turn's board has a delegate running, which is when a new board may not
+    /// replace it (DELEGATE-39). The driver's own record, read from the conversation's board.
+    pub board_running: bool,
+    /// What a delegate that is a task of a team sends messages with, or `None` for a turn and for
+    /// every delegate the driver did not start from a board (DELEGATE-42).
+    ///
+    /// Read by dispatch as well as by the tool list, for the reason `messaging` is.
+    pub team: Option<crate::messages::Team>,
 }
 
 /// A host list a unit test sets for the runs on its thread, read in place of the settled one.
@@ -2110,6 +2123,12 @@ struct Produced {
     /// The name of the built-in (TOOL-8) or the wire name of the server tool (SERVERS-16) the
     /// planner loaded, for the turn to offer.
     tool_loaded: Option<String>,
+    /// The board a `team_board` call declared, for the turn to keep.
+    board: Option<bravebot_core::board::Board>,
+    /// Set by `spawn_agent` where the gate refused a delegate because the turn already has as many
+    /// running as its ceiling allows, which a running delegate ending lifts. Taken from the gate's
+    /// own answer, never from the words of the refusal.
+    tree_is_full: bool,
 }
 
 impl Produced {
@@ -2177,6 +2196,8 @@ impl Produced {
             skill: None,
             message_sent: None,
             tool_loaded: None,
+            board: None,
+            tree_is_full: false,
         }
     }
 
@@ -2315,25 +2336,43 @@ impl Produced {
         self
     }
 
-    /// Say a person stopped waiting for a line, and the job it went on running as.
+    /// Say a line stopped being waited for and became a job, and the job it went on running as.
     ///
     /// Whose choice it was comes first, because a planner that reads this as its own line coming
-    /// back early will run it again. Driver-made text, like [`Produced::started_in_the_background`]:
-    /// a name minted here and a count of seconds read off a clock.
+    /// back early will run it again. A planner told the person moved a line the clock handed on
+    /// would be told something untrue, and would read the turn as one the person had steered.
+    /// Driver-made text either way, like [`Produced::started_in_the_background`]: a name minted
+    /// here and a count of seconds read off a clock.
     fn moved_to_the_background(
         mut self,
         job: String,
         after: std::time::Duration,
+        cause: crate::exec::MoveCause,
         kept: bool,
         beside: Beside,
     ) -> Self {
+        let (subject, since) = match cause {
+            crate::exec::MoveCause::ByThePerson => (
+                format!(
+                    "the user moved this command to the background after {:.1}s",
+                    after.as_secs_f64()
+                ),
+                "including what it printed before the move",
+            ),
+            crate::exec::MoveCause::AtTheDeadline => (
+                format!(
+                    "this command reached the deadline it was given and went on in the \
+                     background after {:.1}s",
+                    after.as_secs_f64()
+                ),
+                "including what it printed before the deadline",
+            ),
+        };
         self.text = Labelled::trusted(format!(
-            "the user moved this command to the background after {:.1}s, and it is still running \
-             as {job}. Do not run it again. Nothing has been read from it yet, including what it \
-             printed before the move. If it ends while this turn is still going you are told so, \
+            "{subject}, and it is still running as {job}. Do not run it again. Nothing has been \
+             read from it yet, {since}. If it ends while this turn is still going you are told so, \
              with how it ended and what it printed, without having to ask{} It no longer has a \
              deadline. {}",
-            after.as_secs_f64(),
             how_to_look_at_a_job(&job, beside),
             what_becomes_of_a_job(kept)
         ));
@@ -2570,6 +2609,25 @@ pub(crate) fn strip_namespace(name: &str) -> &str {
         }
     }
     name
+}
+
+/// The name to tag a capture with while `name` is dispatched, for a wait blocked inside it to be
+/// read by `crate::timing::share_by_tool`.
+///
+/// `read_file`, `search`, `run` and `write_file` are the four #3727 asked a figure by. `list_files`
+/// is named too, though it is not one of the four and so is never credited to a bucket of its own:
+/// it shares a read-ahead batch with `search` (`tools::can_read_ahead`), and without a name of its
+/// own a batch of the two would have a listing's wait read as a search's. Every other call is
+/// untagged, so its wait stays in `Timing::file_wait_ms` and in none of the four.
+pub(crate) fn file_wait_tag(name: &str) -> Option<&'static str> {
+    match strip_namespace(name) {
+        "read_file" => Some("read_file"),
+        "search" => Some("search"),
+        "run" => Some("run"),
+        "write_file" => Some("write_file"),
+        "list_files" => Some("list_files"),
+        _ => None,
+    }
 }
 
 /// Which argument names what a call is about.
@@ -3295,6 +3353,12 @@ pub(crate) fn read_ahead<S: Sink>(
                         // beside it holds.
                         let held = workspace.clone();
                         held.hold_bypass_reach(reach);
+                        // Named for this read's own tool, so a capture blocked inside it is read
+                        // by that name and not another read's beside it (several run at once,
+                        // each on its own branch of the policy, so each tags its own).
+                        branch.exchange_file_authority(
+                            branch.file_authority().tagged(reading.name()),
+                        );
                         let produced = reading.run(&mut branch, &held, &arguments);
                         drop(branch);
                         done.lock()
@@ -3587,12 +3651,13 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
                     && !delegate
                         .capabilities
                         .contains(&bravebot_core::capability::Capability::FileWrite))
-                && !delegate_may_call(
+                && !team_may_call(
                     &name,
                     delegate.capabilities,
                     tools.confined_to,
                     delegate.may_delegate,
                     delegate.in_checkout,
+                    tools.team.is_some() && policy.swarm(),
                 ) =>
         {
             Some(delegate.kind)
@@ -3865,6 +3930,16 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         "message_session" if !tools.delegated && tools.messaging.is_some() => {
             message::message_session(policy, tools, confirmer, reporter, &arguments)
         }
+        // A delegate the driver started from a board, with swarm on, sends text to another task of
+        // the board (DELEGATE-42). Any other delegate was refused above.
+        "message_session" if tools.delegated && tools.team.is_some() && policy.swarm() => {
+            message::team_message(policy, tools, &arguments)
+        }
+        // Offered only with `swarm` on and never to a delegate, so with it off, or from a
+        // delegate, a call is answered as an unknown name is (TEAMBOARD-4).
+        "team_board" if !tools.delegated && policy.swarm() => {
+            team_board::team_board(policy, tools, &arguments)
+        }
         other => match &server_tool {
             // A server declared to ask every call is put to the person, and a delegate's task came
             // from a planner and not from them, so the call is refused unasked (SERVERS-21).
@@ -4050,6 +4125,7 @@ fn output_of(
         skill: produced.skill,
         message_sent: produced.message_sent,
         tool_loaded: produced.tool_loaded,
+        board: produced.board,
     }
 }
 
@@ -4404,10 +4480,13 @@ fn target_text(arguments: &Value, key: &str) -> Option<String> {
 /// Extract a string argument the model supplied, labelled untrusted because it is.
 fn argument(arguments: &Value, key: &str) -> Option<Labelled<String>> {
     let raw = arguments.get(key)?.as_str()?.to_string();
-    Some(Labelled::new(
-        raw,
-        bravebot_core::label::Label::untrusted_public(),
-    ))
+    Some(untrusted_argument(raw))
+}
+
+/// A string the planner wrote, labelled untrusted because it is: what [`argument`] makes of one
+/// field, for a caller that holds the text already (a member of a list argument).
+fn untrusted_argument(raw: String) -> Labelled<String> {
+    Labelled::new(raw, bravebot_core::label::Label::untrusted_public())
 }
 
 /// Which references [`accept_named_reference`] lists when it refuses a name no slot holds.
@@ -4742,7 +4821,7 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
             // be told.
             shown: found.shown.clone(),
         };
-        respelled = Some(Respelled);
+        respelled = Some(Respelled::File);
     }
     // What the reference that comes back is said to be of. The planner's own path where it
     // typed one, and the reference's name where it did not: a read through a reference must not
@@ -4855,10 +4934,13 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
         // preview and decides nothing further: the head of it is cut inside the kernel, so the
         // driver never holds the text, and a file with nothing to show is asked about like any
         // other. The prompt says so in place of the preview.
-        let (body, preview_stamp) = policy.capture_files_shared(|policy| {
+        let (body, preview_stamp, preview_token) = policy.capture_files_shared(|policy| {
+            // As in READ-7, sample metadata before reading the bytes it describes.
+            let token = workspace.file_change_token(&proposed_path);
             (
                 workspace.peek_labelled_for_review(&proposed_path),
                 policy.file_authority().stamp_of(&keyed),
+                token,
             )
         });
         // The characters that draw as nothing in the head are written out in the same reshape and
@@ -4953,7 +5035,11 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
             Some(mode) => policy.record_vouch_answered_by_mode(&keyed, mode),
         }
         if decision == Decision::Approve {
-            approval_outlived = !policy.vouch_if_unchanged(&keyed, preview_stamp, answered_by);
+            approval_outlived =
+                !policy.vouch_if_unchanged(&keyed, preview_stamp, answered_by, || {
+                    preview_token.is_some()
+                        && preview_token == workspace.file_change_token(&proposed_path)
+                });
             nobody_asked = answered_by.is_some();
             // A record that outlived the yes would take it back on the next turn (MEMORY-5).
             if !approval_outlived {
@@ -5929,12 +6015,34 @@ fn file_tool_problem<S: Sink>(
     ))
 }
 
-/// [`file_tool_problem`] for `read_file`, which adds to a not-found on the name the planner typed
-/// that the file may be named with another kind of space (READ-11).
+/// [`file_tool_problem`] for a call on a name the planner typed, which adds to a not-found on it
+/// that the file may be named with another kind of space (READ-11). `read_file`'s and
+/// `edit_file`'s; [`directory_tool_problem`] is `list_files`'s and `search`'s, worded for a
+/// directory instead.
 ///
 /// The hint is decided from `typed` and not from `shown_path` or from any name read from disk, and
 /// it is added only where the destination is the named path: a name reached through a reference
 /// is an entry of a directory listing, which may not pick a sentence (LIST-2).
+fn named_path_problem<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &Workspace,
+    tool: &str,
+    destination: Destination,
+    typed: &str,
+    e: &crate::workspace::WorkspaceError,
+    shown_path: &str,
+) -> Produced {
+    let hint = match destination {
+        Destination::Named => workspace.kind_of_space_hint(e, typed, "file"),
+        Destination::Reference => String::new(),
+    };
+    Produced::problem(format!(
+        "error: {}{hint}",
+        workspace_failure(policy, tool, path_field(destination), e, shown_path)
+    ))
+}
+
+/// [`named_path_problem`] for `read_file`.
 fn read_file_problem<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,
@@ -5943,13 +6051,51 @@ fn read_file_problem<S: Sink>(
     e: &crate::workspace::WorkspaceError,
     shown_path: &str,
 ) -> Produced {
-    let hint = match destination {
-        Destination::Named => workspace.kind_of_space_hint(e, typed),
-        Destination::Reference => "",
-    };
+    named_path_problem(
+        policy,
+        workspace,
+        "read_file",
+        destination,
+        typed,
+        e,
+        shown_path,
+    )
+}
+
+/// [`named_path_problem`] for `edit_file`.
+fn edit_file_problem<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &Workspace,
+    destination: Destination,
+    typed: &str,
+    e: &crate::workspace::WorkspaceError,
+    shown_path: &str,
+) -> Produced {
+    named_path_problem(
+        policy,
+        workspace,
+        "edit_file",
+        destination,
+        typed,
+        e,
+        shown_path,
+    )
+}
+
+/// [`file_tool_problem`] for `list_files` and `search`, which take a directory with no reference
+/// form, so the hint is decided from the directory as given with no `Destination` to test
+/// (READ-11, worded with `"directory"` in place of `"file"`).
+fn directory_tool_problem<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &Workspace,
+    tool: &str,
+    typed: &str,
+    e: &crate::workspace::WorkspaceError,
+) -> Produced {
+    let hint = workspace.kind_of_space_hint(e, typed, "directory");
     Produced::problem(format!(
         "error: {}{hint}",
-        workspace_failure(policy, "read_file", path_field(destination), e, shown_path)
+        workspace_failure(policy, tool, "directory", e, typed)
     ))
 }
 
@@ -6204,11 +6350,16 @@ struct PathArgument {
     released: String,
 }
 
-/// The fact that `read_file` read a file under another spelling of the name it was given, in the
-/// kind of space in the last component (READ-11). It carries no name: the turn's sentence about it
-/// is fixed words, so no filename is in a sentence the driver signs for.
+/// The fact that a call read or edited a file, or listed or searched a directory, under another
+/// spelling of the name it was given, in the kind of space in the last component (READ-11). It
+/// carries no name: the turn's sentence about it is fixed words, so no filename is in a sentence
+/// the driver signs for. `File` is `read_file`'s and `edit_file`'s; `Directory` is `list_files`'s
+/// and `search`'s, whose sentence says "directory" in its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Respelled;
+pub enum Respelled {
+    File,
+    Directory,
+}
 
 /// Put the file a reference names into a line a person is about to read.
 ///
@@ -6346,7 +6497,7 @@ fn list_files<S: Sink>(
         )
     });
 
-    let directory = match policy.promote_confined_read("list_files", "directory", &proposed) {
+    let mut directory = match policy.promote_confined_read("list_files", "directory", &proposed) {
         Ok(d) => d,
         Err(denial) => return Produced::problem(format!("refused: {denial}")),
     };
@@ -6360,14 +6511,40 @@ fn list_files<S: Sink>(
     if let Err(refusal) = refuse_denied_path(policy, workspace, Purpose::Read, &proposed_dir) {
         return Produced::problem(refusal);
     }
-    let proposed_dir = workspace.climbed_to(&proposed_dir).unwrap_or(proposed_dir);
+    // The name the planner typed, after a `..` is climbed: the only name shown back to it, and
+    // the only name a not-found hint may be about. The directory a respelling opens is chosen by
+    // the file system, never the planner's own words, so it does not replace this.
+    let typed_dir = workspace.climbed_to(&proposed_dir).unwrap_or(proposed_dir);
+
+    // A name that matches no directory but differs from one only in the kind of space in its
+    // last component is listed as that directory (LIST-8, as READ-11 does for `read_file`: a
+    // directory is only ever read here, never created, so there is no "create a new one" reading
+    // of a miss for this tool to lose). The candidates are made from the typed name and probed by
+    // path, so no directory is listed and nothing read decides it.
+    let mut respelled = None;
+    if let Some(other) = workspace.respelled_directory_when_missing(&typed_dir) {
+        if let Err(refusal) =
+            refuse_denied_path_as(policy, workspace, Purpose::Read, &other, &typed_dir)
+        {
+            return Produced::problem(refusal);
+        }
+        directory = Labelled::new(other, directory.label());
+        respelled = Some(Respelled::Directory);
+    }
+    // Applied to every result from here on, so a failure after the directory was found under
+    // another spelling still says so (READ-11): the field is set directly, since `respelling`
+    // leaves a failed result alone.
+    let priced = |mut produced: Produced| {
+        produced.respelled = respelled;
+        produced
+    };
 
     // A filter only narrows a confined, non-destructive read, so it is promotable on the
     // same terms as the directory itself.
     let pattern = match argument(arguments, "pattern") {
         Some(proposed) => match policy.promote_confined_read("list_files", "pattern", &proposed) {
             Ok(p) => Some(p),
-            Err(denial) => return Produced::problem(format!("refused: {denial}")),
+            Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
         },
         None => None,
     };
@@ -6379,7 +6556,7 @@ fn list_files<S: Sink>(
         .and_then(Value::as_u64)
         .map(|depth| depth.max(1).min(usize::MAX as u64) as usize);
 
-    match workspace.list(policy, &directory, pattern.as_ref(), depth) {
+    let listed = match workspace.list(policy, &directory, pattern.as_ref(), depth) {
         Ok(listing) => {
             let note = note_for(policy, "list_files", &listing, |listing| {
                 tally(
@@ -6487,22 +6664,27 @@ fn list_files<S: Sink>(
                 } else {
                     Labelled::trusted(String::new())
                 };
-                return Produced::new(text, proposed_dir.clone(), note)
-                    .of_content()
-                    .capped(incomplete)
-                    .timed_out(timed_out)
-                    .linked(links)
-                    // A listing that ran out of time did not look at the whole tree, so its empty
-                    // selection is not the pattern's doing and the time sentence says so instead.
-                    .unmatched((had_pattern && files == 0 && !timed_out).then_some(unmatched_note))
-                    .with_entries(Entries {
-                        origin: format!("an entry in \"{proposed_dir}\""),
-                        paths,
-                        count,
-                        directories,
-                        left_out,
-                        at_the_cap,
-                    });
+                return priced(
+                    Produced::new(text, typed_dir.clone(), note)
+                        .of_content()
+                        .capped(incomplete)
+                        .timed_out(timed_out)
+                        .linked(links)
+                        // A listing that ran out of time did not look at the whole tree, so its
+                        // empty selection is not the pattern's doing and the time sentence says
+                        // so instead.
+                        .unmatched(
+                            (had_pattern && files == 0 && !timed_out).then_some(unmatched_note),
+                        )
+                        .with_entries(Entries {
+                            origin: format!("an entry in \"{typed_dir}\""),
+                            paths,
+                            count,
+                            directories,
+                            left_out,
+                            at_the_cap,
+                        }),
+                );
             }
 
             let rendered = render_listing(policy, &listing, had_pattern, &unmatched_note);
@@ -6522,7 +6704,7 @@ fn list_files<S: Sink>(
             });
             Produced {
                 glimpsed: Some(glimpsed),
-                ..Produced::new(rendered, proposed_dir, note)
+                ..Produced::new(rendered, typed_dir, note)
                     .of_content()
                     .capped(incomplete)
                     .timed_out(timed_out)
@@ -6530,8 +6712,9 @@ fn list_files<S: Sink>(
             }
         }
         // Worded about the name typed. The error carries where it landed, which a link can choose.
-        Err(e) => file_tool_problem(policy, "list_files", "directory", &e, &proposed_dir),
-    }
+        Err(e) => directory_tool_problem(policy, workspace, "list_files", &typed_dir, &e),
+    };
+    priced(listed)
 }
 
 /// What a directory a per-directory cap cut left out, worded for the end of its line in a listing:
@@ -8292,7 +8475,7 @@ fn edit_file<S: Sink, C: Confirmer>(
     if let Err(refused) = refuse_unless_writing_is_held(policy, "edit_file") {
         return Produced::problem(refused);
     }
-    let found = match path_argument(
+    let mut found = match path_argument(
         policy,
         workspace,
         "edit_file",
@@ -8303,11 +8486,45 @@ fn edit_file<S: Sink, C: Confirmer>(
         Ok(found) => found,
         Err(refusal) => return Produced::problem(refusal),
     };
+    // The name the planner typed, which is the only name a not-found hint may be about.
+    let typed = found.released.clone();
+    // A name that matches no file but differs from one only in the kind of space in its last
+    // component is edited as that file (EDIT-9, as READ-11 does for `read_file`: this tool
+    // always reads an existing file first, so a miss is never the start of a new one). The
+    // candidates are made from the typed name and probed by path, so no directory is listed and
+    // nothing read decides it.
+    let mut respelled = None;
+    if found.destination == Destination::Named
+        && let Some(other) = workspace.respelled_when_missing(&found.released)
+    {
+        if let Err(refusal) =
+            refuse_denied_path_as(policy, workspace, Purpose::Effect, &other, &found.shown)
+        {
+            return Produced::problem(refusal);
+        }
+        found = PathArgument {
+            path: Labelled::new(other.clone(), found.path.label()),
+            destination: Destination::Named,
+            released: other,
+            // The name the planner typed, which is what a reference to the file is described by:
+            // the spelling on disk was chosen by the file system, so it is not the planner's to
+            // be told.
+            shown: found.shown.clone(),
+        };
+        respelled = Some(Respelled::File);
+    }
+    // Applied to every result from here on, so a failure after the file was found under another
+    // spelling still says so (READ-11): the field is set directly, exactly as `read_file`'s stop
+    // during its vouch check sets it, since `respelling` leaves a failed result alone.
+    let priced = |mut produced: Produced| {
+        produced.respelled = respelled;
+        produced
+    };
     let (proposed, destination, shown_path, proposed_path) =
         (found.path, found.destination, found.shown, found.released);
     let cell_request = match cell_request(arguments) {
         Ok(request) => request,
-        Err(problem) => return Produced::problem(problem),
+        Err(problem) => return priced(Produced::problem(problem)),
     };
     let pairs = match &cell_request {
         // A cell edit carries its text in `new_text` alone and locates nothing by it.
@@ -8321,12 +8538,12 @@ fn edit_file<S: Sink, C: Confirmer>(
             if destination == Destination::Named
                 && !crate::notebook::is_notebook_path(&proposed_path) =>
         {
-            return Produced::problem(NOT_A_NOTEBOOK);
+            return priced(Produced::problem(NOT_A_NOTEBOOK));
         }
         Some(_) => Vec::new(),
         None => match edit_pairs(arguments) {
             Ok(pairs) => pairs,
-            Err(problem) => return Produced::problem(problem),
+            Err(problem) => return priced(Produced::problem(problem)),
         },
     };
     // Absent or non-boolean means the strict single-match behaviour, which is the safe
@@ -8348,11 +8565,11 @@ fn edit_file<S: Sink, C: Confirmer>(
     for (old_text, new_text) in &pairs {
         let old_text = match policy.read_planner_argument("edit_file", "old_text", old_text) {
             Ok(text) => text,
-            Err(denial) => return Produced::problem(format!("refused: {denial}")),
+            Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
         };
         let new_text = match policy.read_planner_argument("edit_file", "new_text", new_text) {
             Ok(text) => text,
-            Err(denial) => return Produced::problem(format!("refused: {denial}")),
+            Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
         };
         passages.push((old_text, new_text));
     }
@@ -8362,7 +8579,7 @@ fn edit_file<S: Sink, C: Confirmer>(
             let source = match &request.new_text {
                 Some(text) => match policy.read_planner_argument("edit_file", "new_text", text) {
                     Ok(text) => text,
-                    Err(denial) => return Produced::problem(format!("refused: {denial}")),
+                    Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
                 },
                 None => String::new(),
             };
@@ -8386,7 +8603,7 @@ fn edit_file<S: Sink, C: Confirmer>(
     // promoted here exactly as it is for read_file. The write below is what needs a person.
     let path = match policy.promote_confined_read("edit_file", "path", &proposed) {
         Ok(p) => p,
-        Err(denial) => return Produced::problem(format!("refused: {denial}")),
+        Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
     };
 
     // Worded about `shown_path`, which is `ref:N` where the planner named a reference, and never
@@ -8402,13 +8619,14 @@ fn edit_file<S: Sink, C: Confirmer>(
     let (source, read_at) = match workspace.read_stamped(policy, &path) {
         Ok(read) => read,
         Err(e) => {
-            return file_tool_problem(
+            return priced(edit_file_problem(
                 policy,
-                "edit_file",
-                path_field(destination),
+                workspace,
+                destination,
+                &typed,
                 &e,
                 &shown_path,
-            );
+            ));
         }
     };
 
@@ -8448,7 +8666,11 @@ fn edit_file<S: Sink, C: Confirmer>(
         } else {
             ReadToVouch::Not
         };
-        return Produced::problem(closed_to_editing(policy, source.label(), read));
+        return priced(Produced::problem(closed_to_editing(
+            policy,
+            source.label(),
+            read,
+        )));
     };
 
     // The file is trusted, so a name a person vouched for may be tested. For a reference this is
@@ -8457,7 +8679,7 @@ fn edit_file<S: Sink, C: Confirmer>(
         && destination == Destination::Reference
         && !crate::notebook::is_notebook_path(&proposed_path)
     {
-        return Produced::problem(NOT_A_NOTEBOOK);
+        return priced(Produced::problem(NOT_A_NOTEBOOK));
     }
 
     // In order, each on the text the one before it left (EDIT-6). Nothing is kept until every pair
@@ -8470,7 +8692,7 @@ fn edit_file<S: Sink, C: Confirmer>(
         // notebook it is: the file is trusted, as `read_trusted_content` above established.
         match crate::notebook::apply(&current, edit) {
             Ok(contents) => running = contents,
-            Err(e) => return Produced::problem(format!("error: {e}")),
+            Err(e) => return priced(Produced::problem(format!("error: {e}"))),
         }
         occurrences = 1;
     }
@@ -8481,24 +8703,24 @@ fn edit_file<S: Sink, C: Confirmer>(
                 occurrences += r.occurrences;
             }
             Err(e) if total == 1 => {
-                return Produced::problem(format!(
+                return priced(Produced::problem(format!(
                     "error: {}",
                     e.said(policy.writing_is_offered())
-                ));
+                )));
             }
             Err(e) => {
-                return Produced::problem(format!(
+                return priced(Produced::problem(format!(
                     "error: edit {} of {total}: {}. No edit in this call was applied",
                     at + 1,
                     e.said(policy.writing_is_offered())
-                ));
+                )));
             }
         }
     }
     if running == current {
-        return Produced::problem(
+        return priced(Produced::problem(
             "error: the edits together leave the file as it was, so this call would change nothing",
-        );
+        ));
     }
     let replaced = crate::replace::Replaced {
         contents: running,
@@ -8519,7 +8741,7 @@ fn edit_file<S: Sink, C: Confirmer>(
     // And written down where a whole-file write's findings are, for the same reason (CRED-19).
     recording.record(workspace.root(), &scanned.all());
     if !scanned.refused().is_empty() {
-        return credential_refusal(&shown_path, &scanned, false);
+        return priced(credential_refusal(&shown_path, &scanned, false));
     }
 
     // As in a whole-file write: a guess is put to a person rather than deciding on its own, and
@@ -8594,13 +8816,13 @@ fn edit_file<S: Sink, C: Confirmer>(
             policy.refuse_unapproved_write("edit_file");
             let told = answer.note().is_some();
             if !scanned.to_approve().is_empty() {
-                return credential_aware_rejection(&shown_path, &scanned, told);
+                return priced(credential_aware_rejection(&shown_path, &scanned, told));
             }
-            return Produced::problem(format!(
+            return priced(Produced::problem(format!(
                 "refused: the user did not approve editing {shown_path}. Do not retry the \
                  same edit{}",
                 what_next(told)
-            ));
+            )));
         }
     }
 
@@ -8609,7 +8831,7 @@ fn edit_file<S: Sink, C: Confirmer>(
     let occurrences = replaced.occurrences;
     // The path as the planner gave it, not the copy promoted above for the read. A write routed
     // on a promoted value would be routed by the model's own proposal.
-    match workspace.write_endorsed_if_unchanged_reaching(
+    let edited = match workspace.write_endorsed_if_unchanged_reaching(
         policy,
         &proposed,
         &body,
@@ -8618,7 +8840,9 @@ fn edit_file<S: Sink, C: Confirmer>(
         Some(&reach),
     ) {
         Ok(landed) => {
-            workspace.record_write((destination == Destination::Named).then_some(&shown_path));
+            // The spelling recorded is the one opened, which after a respelling is not the one
+            // typed and is the one that names the file (as `read_file` records at READ-11).
+            workspace.record_write((destination == Destination::Named).then_some(&proposed_path));
             let Reviewed {
                 note,
                 changes,
@@ -8701,23 +8925,26 @@ fn edit_file<S: Sink, C: Confirmer>(
                         // The planner is told its edit landed and why the lines are missing, and
                         // nothing about what was found: a finding may not enter a model's context
                         // however the question was answered.
-                        return confirmed(
-                            format!(
-                                "{headline}. The lines around the change are not shown: \
-                                 {shown_path} holds what looks like a credential, and the user \
-                                 did not agree to you being shown it. Do not try to read it \
-                                 another way: work without them, or say in your reply what you \
-                                 needed from them."
-                            ),
-                            format!(
-                                "{note}; the lines around the change were not shown to the planner"
-                            ),
-                        )
-                        .with_changes(changes)
-                        .with_written(written)
-                        .with_texts(texts)
-                        .marked_untrusted(false)
-                        .having_changed_a_file_at(workspace, &landed);
+                        return priced(
+                            confirmed(
+                                format!(
+                                    "{headline}. The lines around the change are not shown: \
+                                     {shown_path} holds what looks like a credential, and the \
+                                     user did not agree to you being shown it. Do not try to \
+                                     read it another way: work without them, or say in your \
+                                     reply what you needed from them."
+                                ),
+                                format!(
+                                    "{note}; the lines around the change were not shown to the \
+                                     planner"
+                                ),
+                            )
+                            .with_changes(changes)
+                            .with_written(written)
+                            .with_texts(texts)
+                            .marked_untrusted(false)
+                            .having_changed_a_file_at(workspace, &landed),
+                        );
                     }
                     policy.allow_exposing_read(&keyed, answered_by);
                 }
@@ -8739,14 +8966,9 @@ fn edit_file<S: Sink, C: Confirmer>(
         }
         // As the read above: the name the planner is told is the one it asked with. `Stale` is the
         // arm that reaches here in practice, and it carries the path the write was routed on.
-        Err(e) => file_tool_problem(
-            policy,
-            "edit_file",
-            path_field(destination),
-            &e,
-            &shown_path,
-        ),
-    }
+        Err(e) => edit_file_problem(policy, workspace, destination, &typed, &e, &shown_path),
+    };
+    priced(edited)
 }
 
 /// What an edit's result holds (EDIT-4 in docs/specs/tools/edit-file.md).
@@ -11218,11 +11440,26 @@ fn request_path<S: Sink, C: Confirmer>(
         Ok(path) => path,
         Err(denial) => return Produced::problem(format!("refused: {denial}")),
     };
-    if path.chars().any(char::is_control) {
-        return Produced::problem(
+    // From the text, before the sandbox judges it: judging a name resolves it, and on Windows
+    // resolving `\\host\share` connects to the host it names. A name a person did not type here is
+    // held to the strict rule, so this machine's own share is refused with the rest (TRUST-18).
+    let unusable = if path.chars().any(char::is_control) {
+        Some(
             "error: 'path' holds a control character, which the person could not be shown; \
-             nothing was asked.",
-        );
+             nothing was asked."
+                .to_string(),
+        )
+    } else if crate::workspace::refuse_network_path_from_settings(&path).is_err() {
+        Some(format!(
+            "refused: 'path' {}; nothing was asked. Name a directory on this machine by its drive \
+             letter or its path.",
+            crate::workspace::NETWORK_PATH_REASON
+        ))
+    } else {
+        None
+    };
+    if let Some(said) = unusable {
+        return Produced::problem(said);
     }
     // Drawn and recorded, and decided on by nothing: a call without a reason asks the person all the
     // same (TOOL-5), and the screen is the one to say whether there is anything to draw.
@@ -11409,6 +11646,7 @@ fn open_for_the_file_tools<S: Sink>(
         .open_directory(text)
         .map_err(|error| match error {
             crate::WorkspaceError::Invalid { reason, .. } => reason,
+            crate::WorkspaceError::NetworkPath { .. } => crate::workspace::NETWORK_PATH_REASON,
             _ => "cannot be opened",
         })?;
     policy.vouch_for_opened_directory(&crate::workspace::key_of(&opened), mode);
@@ -11856,21 +12094,15 @@ const REFUSED_SOURCE_ADVICE: &str = "Do not retry, and do not look for another w
 /// The caller words the refusal around the name it holds: at the plan it names the source, and at
 /// the open the error already does (LABEL-3, TOOL-4).
 fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static str> {
-    use bravebot_sandbox::rules::{
-        Reason, RequestRefusal, denies, judged_request, names_a_wildcard,
-    };
+    use bravebot_sandbox::rules::{List, names_a_wildcard};
     const OUTSIDE: &str =
         "is outside the workspace, and permissions.readsStayInWorkspace keeps reads inside it";
-    const DENIED: &str =
-        "is covered by the user's own sandbox deny list, which no command line reads";
-    const CREDENTIALS: &str =
-        "is at or inside a place that holds credentials, which no command line reads";
     const BROAD: &str = "is a place no command line reads: a filesystem root, the home directory \
          or a directory above it, or a path holding a wildcard";
     const UNPLACED: &str = "cannot be followed to where it lands (a link that loops, or a \
          directory that cannot be searched), so no command line reads it";
-    const NETWORK: &str =
-        "names a share on another machine or a device, which no command line reads";
+    const OTHER_NAMES: &str = "is a file with other names that cannot all be found, so it \
+         cannot be shown that none of them is a place no command line reads";
     let Some(resolved) = crate::workspace::destination(path) else {
         return Some(UNPLACED);
     };
@@ -11891,19 +12123,68 @@ fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static 
     }
     // The person's `denyRead` against the whole landing, where an entry that names a path not on
     // disk keeps its spelling beneath the part that is, so it covers a source made later.
-    if denies(
-        &person,
-        &bravebot_sandbox::rules::resolved(&resolved),
-        false,
-    ) {
+    if let Some(reason) = by_the_rules(tools, &person, &resolved) {
+        return Some(reason);
+    }
+    // A hard link is the file under a name no rule is about, and the landing of a link is the
+    // link. The file is judged under each other name it has, found from the file system alone
+    // (link count, device and inode), and refused where a name cannot be found and a rule could
+    // be about it (CMDLINE-5). No byte of the file is read.
+    let names = tools.workspace.names_of_a_linked_file(&resolved);
+    for name in &names.found {
+        if *name != resolved
+            && let Some(reason) = by_the_rules(tools, &person, name)
+        {
+            return Some(reason);
+        }
+    }
+    if !names.all_found && (tools.profile.is_some() || person.count(List::DenyRead) > 0) {
+        return Some(OTHER_NAMES);
+    }
+    // A second absolute path to the working directory or an open directory (a firmlink, a bind
+    // mount) spells the file in a way no entry about the first path matches, and the landing of
+    // the second path is itself. The file is judged under its spelling beneath each open
+    // directory that is the same directory, found from device and inode alone (CMDLINE-5).
+    let (second_paths, all_second_paths) = tools.workspace.second_paths_of_a_landing(&resolved);
+    for name in &second_paths {
+        if let Some(reason) = by_the_rules(tools, &person, name) {
+            return Some(reason);
+        }
+    }
+    if !all_second_paths && (tools.profile.is_some() || person.count(List::DenyRead) > 0) {
+        return Some(OTHER_NAMES);
+    }
+    None
+}
+
+/// Why a path is refused as a `<` source by the person's `denyRead` and by the judgement of a
+/// granted request, or `None` where neither refuses it. The path is where a source lands, or
+/// another name of the file it lands on (see [`refused_source`]).
+fn by_the_rules(
+    tools: &Tools<'_>,
+    person: &bravebot_sandbox::rules::Rules,
+    resolved: &std::path::Path,
+) -> Option<&'static str> {
+    use bravebot_sandbox::rules::{Reason, RequestRefusal, denies, judged_request};
+    const DENIED: &str =
+        "is covered by the user's own sandbox deny list, which no command line reads";
+    const CREDENTIALS: &str =
+        "is at or inside a place that holds credentials, which no command line reads";
+    const BROAD: &str = "is a place no command line reads: a filesystem root, the home directory \
+         or a directory above it, or a path holding a wildcard";
+    const UNPLACED: &str = "cannot be followed to where it lands (a link that loops, or a \
+         directory that cannot be searched), so no command line reads it";
+    const NETWORK: &str =
+        "names a share on another machine or a device, which no command line reads";
+    if denies(person, &bravebot_sandbox::rules::resolved(resolved), false) {
         return Some(DENIED);
     }
     match judged_request(
-        &resolved,
+        resolved,
         false,
         tools.profile,
         tools.workspace.state_directory(),
-        &person,
+        person,
     ) {
         // Nothing is at the path yet, and no refusal of its name applies. Judged again when it is
         // opened, by then as the file it is.
@@ -11935,6 +12216,7 @@ fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static 
                 | Reason::HoldsCredentials
                 | Reason::TooBroad
                 | Reason::NamesAVariable
+                | Reason::NamesANetworkPath
                 | Reason::Overridden,
             ),
         ) => Some(BROAD),
@@ -12239,6 +12521,8 @@ struct JobStart<'a> {
     confinement: Option<&'a crate::confine::Confinement>,
     /// How long the line was waited for first, for a line that was moved to the background.
     moved_after: Option<std::time::Duration>,
+    /// Why it stopped being waited for, where it did: a person's press or the deadline.
+    move_cause: Option<crate::exec::MoveCause>,
 }
 
 /// Everything `run` does at the point a line becomes a job, whether it was started in the
@@ -12278,7 +12562,12 @@ fn start_the_job<S: Sink, R: Reporter>(
     );
     tools.jobs.tree_found(&name, tree);
     if let Some(after) = job.moved_after {
-        policy.record_handoff(&name, after);
+        match job.move_cause {
+            Some(crate::exec::MoveCause::AtTheDeadline) => {
+                policy.record_deadline_handoff(&name, after)
+            }
+            _ => policy.record_handoff(&name, after),
+        }
     }
     reporter.job(crate::report::JobEvent::Started {
         name: name.clone(),
@@ -13452,6 +13741,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         covered_by_record,
         confinement: confinement.as_ref(),
         moved_after: None,
+        move_cause: None,
     };
 
     // Recorded per line, before anything starts, so a line a stage of which was refused still says
@@ -13595,9 +13885,11 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             Ok(crate::exec::Waited::Moved(moved)) => {
                 // Everything the background branch above does once its line has started, at the
                 // moment this one stopped being waited for. The label goes with it unchanged: a
-                // person pressing a key says nothing about what the line printed.
+                // person pressing a key, or the clock reaching the deadline, says nothing about
+                // what the line printed.
                 let started = JobStart {
                     moved_after: Some(moved.after),
+                    move_cause: Some(moved.cause),
                     ..started
                 };
                 let (name, _stop) = start_the_job(
@@ -13610,13 +13902,32 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 );
                 return Produced::new(
                     Labelled::new(String::new(), label),
-                    format!("`{said}` moved to the background"),
-                    format!(
-                        "moved to the background after {:.1}s, as {name}",
-                        moved.after.as_secs_f64()
-                    ),
+                    match moved.cause {
+                        crate::exec::MoveCause::ByThePerson => {
+                            format!("`{said}` moved to the background")
+                        }
+                        crate::exec::MoveCause::AtTheDeadline => {
+                            format!("`{said}` reached its deadline and went on in the background")
+                        }
+                    },
+                    match moved.cause {
+                        crate::exec::MoveCause::ByThePerson => format!(
+                            "moved to the background after {:.1}s, as {name}",
+                            moved.after.as_secs_f64()
+                        ),
+                        crate::exec::MoveCause::AtTheDeadline => format!(
+                            "handed to the background at the deadline after {:.1}s, as {name}",
+                            moved.after.as_secs_f64()
+                        ),
+                    },
                 )
-                .moved_to_the_background(name, moved.after, tools.jobs.is_kept(), tools.beside)
+                .moved_to_the_background(
+                    name,
+                    moved.after,
+                    moved.cause,
+                    tools.jobs.is_kept(),
+                    tools.beside,
+                )
                 .having_run_a_program();
             }
             Ok(crate::exec::Waited::Ran(ran)) => Ok(ran),
@@ -15636,7 +15947,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
         //
         // Gated once per delegate rather than once per call. A fan-out is several runs, and a
         // gate that saw one of them would be approving the others on the strength of a sibling.
-        let spec = match policy.before_delegate_within(
+        let spec = match policy.before_delegate_or_wait(
             &kind,
             task,
             keeping.as_ref(),
@@ -15644,14 +15955,17 @@ fn spawn_agent<S: Sink, R: Reporter>(
             parent_left,
         ) {
             Ok(spec) => spec,
-            Err(denial) if started.is_empty() => {
-                return Produced::problem(format!("refused: {denial}"));
+            Err(unapproved) if started.is_empty() => {
+                return Produced {
+                    tree_is_full: unapproved.tree_is_full,
+                    ..Produced::problem(format!("refused: {}", unapproved.denial))
+                };
             }
             // The tree filling up is the one refusal that can land partway through a fan-out.
             // The ones before it are started and on the screen, so they run and the planner is
             // told the rest did not.
-            Err(denial) => {
-                rest_refused = Some(denial.to_string());
+            Err(unapproved) => {
+                rest_refused = Some(unapproved.denial.to_string());
                 break;
             }
         };
@@ -15856,6 +16170,61 @@ fn spawn_agent<S: Sink, R: Reporter>(
     produced.origin = format!("a {kind_name} delegate");
     produced.note = note;
     produced
+}
+
+/// How the start of one board task came out (DELEGATE-38).
+pub(crate) enum TaskStart {
+    /// The delegate was started.
+    Started(Vec<(crate::report::DelegateId, crate::delegate::Seeded)>),
+    /// The turn already has as many delegates running as its ceiling allows. The task keeps its
+    /// place and starts when a running delegate ends.
+    WaitsForAPlace,
+    /// The gate or the checkout refused the task for a reason that does not lift by itself, with the
+    /// sentence the driver wrote for it.
+    Refused(String),
+}
+
+/// Start the delegate a board's task asks for, as `spawn_agent` would start one of that kind
+/// with that instruction, and give it the reports of the tasks it depends on (DELEGATE-38,
+/// DELEGATE-40).
+///
+/// The whole of the bounds `spawn_agent` keeps are kept here, because this is that function: the
+/// ceiling on running delegates, the depth, the budget a delegate may be given, the capabilities
+/// the kind holds narrowed by this run's, and the checkout a definition asks for. A task the gate
+/// refuses starts nothing. Whether the refusal is the ceiling, which a delegate ending lifts, is the
+/// gate's own answer carried on the result and never read from the sentence; every other refusal
+/// comes back with the sentence `spawn_agent` gave. `reports` are carried to the delegate with the
+/// labels they have and are never read here.
+pub(crate) fn start_task<S: Sink, R: Reporter>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    reporter: &mut R,
+    kind: &str,
+    isolation: Option<&str>,
+    instruction: &str,
+    reports: &[(String, Labelled<String>)],
+) -> TaskStart {
+    let mut arguments = json!({ "kind": kind, "task": instruction });
+    if let Some(isolation) = isolation {
+        arguments["isolation"] = json!(isolation);
+    }
+    let produced = spawn_agent(policy, tools, reporter, &arguments);
+    if produced.delegate.is_empty() {
+        return match produced.tree_is_full {
+            true => TaskStart::WaitsForAPlace,
+            false => TaskStart::Refused(produced.text.into_trusted().unwrap_or_default()),
+        };
+    }
+    TaskStart::Started(
+        produced
+            .delegate
+            .into_iter()
+            .map(|(id, mut seeded)| {
+                seeded.reports.clone_from(&reports.to_vec());
+                (id, seeded)
+            })
+            .collect(),
+    )
 }
 
 /// One sentence naming what the delegates of a call were started without, or nothing where they
@@ -17088,7 +17457,7 @@ fn search<S: Sink>(
         )
     });
 
-    let directory = match policy.promote_confined_read("search", "directory", &proposed_dir) {
+    let mut directory = match policy.promote_confined_read("search", "directory", &proposed_dir) {
         Ok(d) => d,
         Err(denial) => return Produced::problem(format!("refused: {denial}")),
     };
@@ -17102,14 +17471,40 @@ fn search<S: Sink>(
     if let Err(refusal) = refuse_denied_path(policy, workspace, Purpose::Read, &proposed_where) {
         return Produced::problem(refusal);
     }
-    let proposed_where = workspace
+    // The name the planner typed, after a `..` is climbed: the only name shown back to it, and
+    // the only name a not-found hint may be about. The directory a respelling opens is chosen by
+    // the file system, never the planner's own words, so it does not replace this.
+    let typed_where = workspace
         .climbed_to(&proposed_where)
         .unwrap_or(proposed_where);
+
+    // A name that matches no directory but differs from one only in the kind of space in its
+    // last component is searched as that directory (SEARCH-15, as READ-11 does for `read_file`:
+    // a directory is only ever read here, never created, so there is no "create a new one"
+    // reading of a miss for this tool to lose). The candidates are made from the typed name and
+    // probed by path, so no directory is listed and nothing read decides it.
+    let mut respelled = None;
+    if let Some(other) = workspace.respelled_directory_when_missing(&typed_where) {
+        if let Err(refusal) =
+            refuse_denied_path_as(policy, workspace, Purpose::Read, &other, &typed_where)
+        {
+            return Produced::problem(refusal);
+        }
+        directory = Labelled::new(other, directory.label());
+        respelled = Some(Respelled::Directory);
+    }
+    // Applied to every result from here on, so a failure after the directory was found under
+    // another spelling still says so (READ-11): the field is set directly, since `respelling`
+    // leaves a failed result alone.
+    let priced = |mut produced: Produced| {
+        produced.respelled = respelled;
+        produced
+    };
 
     let include = match argument(arguments, "include") {
         Some(proposed) => match policy.promote_confined_read("search", "include", &proposed) {
             Ok(p) => Some(p),
-            Err(denial) => return Produced::problem(format!("refused: {denial}")),
+            Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
         },
         None => None,
     };
@@ -17150,16 +17545,16 @@ fn search<S: Sink>(
             {
                 Some(output) => output,
                 None => {
-                    return Produced::problem(
+                    return priced(Produced::problem(
                         "error: 'output' must be one of lines, files or count",
-                    );
+                    ));
                 }
             },
-            Err(denial) => return Produced::problem(format!("refused: {denial}")),
+            Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
         },
     };
 
-    match workspace.grep_shaped(
+    let searched = match workspace.grep_shaped(
         policy,
         &patterns,
         &directory,
@@ -17358,7 +17753,7 @@ fn search<S: Sink>(
             let glimpsed = policy.render_in_place("search", &found, |found| match_lines(&found));
             Produced {
                 glimpsed: Some(glimpsed),
-                ..Produced::new(rendered, proposed_where, note)
+                ..Produced::new(rendered, typed_where, note)
                     .of_content()
                     .capped(incomplete)
                     .linked(links)
@@ -17366,8 +17761,9 @@ fn search<S: Sink>(
             }
         }
         // Worded about the name typed. The error carries where it landed, which a link can choose.
-        Err(e) => file_tool_problem(policy, "search", "directory", &e, &proposed_where),
-    }
+        Err(e) => directory_tool_problem(policy, workspace, "search", &typed_where, &e),
+    };
+    priced(searched)
 }
 
 /// A `read_git` argument the planner wrote as text, promoted as routing: `None` when it was not
@@ -17914,6 +18310,7 @@ mod tests {
     /// person is asked, the bound and the standing answer, and what the planner and the screen are
     /// told (MSG-1 to MSG-5, MSG-10, MSG-12).
     mod session_messages;
+    mod team_board;
 
     /// TRUST-4 at the `read_file` call: the stamp is taken beside the preview and handed to the
     /// vouch, so a yes given while a `run` line started is not spent on the file.

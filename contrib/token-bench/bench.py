@@ -40,9 +40,14 @@ HERE = pathlib.Path(__file__).resolve().parent
 # of a fresh token on both Anthropic and OpenAI models. Anthropic charges a quarter more for a
 # cache write and OpenAI charges nothing extra. Output is the usual list-price ratio. A contestant
 # can name a profile or state its own numbers under `weights`.
+#
+# `write_1h` is the price of a cache write for the one-hour lifetime. Anthropic charges twice the base
+# price for it and 1.25 times for a five-minute write. A turn's `cache_write_1h` is the part of its
+# `cache_write` that the tool reported as a one-hour write, so the rest is weighted at `write`. A
+# weights table with no `write_1h` prices a one-hour write as `write`.
 WEIGHT_PROFILES = {
-    "anthropic": {"write": 1.25, "read": 0.10, "output": 5.0},
-    "openai": {"write": 1.0, "read": 0.10, "output": 8.0},
+    "anthropic": {"write": 1.25, "write_1h": 2.0, "read": 0.10, "output": 5.0},
+    "openai": {"write": 1.0, "write_1h": 1.0, "read": 0.10, "output": 8.0},
 }
 
 
@@ -52,11 +57,12 @@ class BenchError(Exception):
 
 @dataclass
 class Usage:
-    """What one turn cost, with every tool's accounting reduced to the same five numbers.
+    """What one turn cost, with every tool's accounting reduced to the same six numbers.
 
     `fresh` is prompt tokens that were neither read from nor written to a cache, so the prompt is
-    the sum of the first three. `requests` counts model calls and is approximate for tools that
-    do not report it.
+    the sum of the first three. `cache_write_1h` is the part of `cache_write` written for the
+    one-hour lifetime, 0 where the tool does not say, and is not added to the prompt a second time.
+    `requests` counts model calls and is approximate for tools that do not report it.
     """
 
     fresh: int = 0
@@ -64,6 +70,7 @@ class Usage:
     cache_write: int = 0
     output: int = 0
     requests: int = 0
+    cache_write_1h: int = 0
 
     def __add__(self, other):
         return Usage(
@@ -72,6 +79,7 @@ class Usage:
             self.cache_write + other.cache_write,
             self.output + other.output,
             self.requests + other.requests,
+            self.cache_write_1h + other.cache_write_1h,
         )
 
     @property
@@ -79,9 +87,12 @@ class Usage:
         return self.fresh + self.cache_read + self.cache_write
 
     def cost(self, weights):
+        # A one-hour share past the write is cut to it, so a wrong figure cannot price a token twice.
+        long = min(self.cache_write_1h, self.cache_write)
         return (
             self.fresh
-            + weights["write"] * self.cache_write
+            + weights["write"] * (self.cache_write - long)
+            + weights.get("write_1h", weights["write"]) * long
             + weights["read"] * self.cache_read
             + weights["output"] * self.output
         )
@@ -145,7 +156,9 @@ class TurnResult:
     by_tool: object = None
     reads: object = None
     # One dict per model request of the turn, from the `request` object of each `usage` event of a
-    # `--json-stream` run: input, output, cache_read, cache_write, delegate_depth (None where the
+    # `--json-stream` run: input, output, cache_read, cache_write, cache_write_1h (the part of
+    # cache_write written for the one-hour lifetime, 0 from a bravebot that does not write it),
+    # delegate_depth (None where the
     # turn's own planner made the request) and since_previous_request_ms (None for the turn's first
     # request, and from a bravebot that does not write it). None where the tool does not say.
     requests_detail: object = None
@@ -289,8 +302,6 @@ def _filler_body(name, lines=40):
 
 
 STUB_MCP_SERVER = HERE / "fixtures" / "stub_mcp_server.py"
-# Seconds the selftest lets the stand-in server take for its whole exchange.
-STUB_DEADLINE = 30
 
 
 def _setup_configured_home(home):
@@ -800,6 +811,7 @@ def parse_bravebot(stdout):
             by_tool[c.get("tool")] = by_tool.get(c.get("tool"), 0) + 1
     reads = [c.get("target") for c in calls if c.get("tool") == "read_file" and not c.get("refused")]
     detail = []
+    written_1h = 0
     for line in stdout.strip().splitlines():
         try:
             event = json.loads(line)
@@ -807,10 +819,16 @@ def parse_bravebot(stdout):
             continue
         own = event.get("request") if isinstance(event, dict) and event.get("event") == "usage" else None
         if own:
+            long = own.get("cache_written_1h", 0)
+            written_1h += long
             detail.append({"input": own["input"], "output": own["output"],
                            "cache_read": own["cache_read"], "cache_write": own["cache_written"],
+                           "cache_write_1h": long,
                            "delegate_depth": own.get("delegate_depth"),
                            "since_previous_request_ms": own.get("since_previous_request_ms")})
+    # The result object's totals hold no one-hour figure, so it is the sum of the requests' own. A
+    # bravebot that predates the field leaves it at 0, which prices every write at the five-minute rate.
+    usage.cache_write_1h = min(written_1h, usage.cache_write)
     return (TurnResult(usage, result.get("reply") or "", len(calls), delegates=delegates,
                        loaded=loaded, by_tool=by_tool, reads=reads,
                        requests_detail=detail or None),
@@ -1303,11 +1321,6 @@ def applies(contestant, scenario):
     return bool(scenario.home) == bool(contestant.get("configured"))
 
 
-def home_path(scenario):
-    """The same path on every run, so a path that reaches the prompt does not change the prefix."""
-    return pathlib.Path(tempfile.gettempdir()) / "tokbench-home" / scenario.name
-
-
 def with_home(contestant, home):
     """The contestant with `BRAVEBOT_HOME` set to `home`, so the person's own directory is not read."""
     return dict(contestant, env=dict(contestant.get("env", {}), BRAVEBOT_HOME=str(home)))
@@ -1499,37 +1512,32 @@ def fault_ok(fault, stats):
 
 
 def run_scenario(contestant, scenario, rep, sink):
-    # The path is the same on every run: tools put the working directory in the system prompt, and
-    # a path that changed would change the cached prefix and hide cross-run cache reuse.
-    workdir = pathlib.Path(tempfile.gettempdir()) / "tokbench" / scenario.name
-    shutil.rmtree(workdir, ignore_errors=True)
-    workdir.mkdir(parents=True)
+    """Run a standalone scenario with its own fixtures."""
+    with tempfile.TemporaryDirectory(prefix="tokbench-") as root:
+        _run_scenario(contestant, scenario, rep, sink, pathlib.Path(root))
+
+
+def _run_scenario(contestant, scenario, rep, sink, root):
+    # Tools include paths in the prompt. Reuse each scenario's paths within this invocation.
+    workdir = root / scenario.name
+    workdir.mkdir()
     state = {}
     single = len(scenario.turns) == 1
     weights = weights_of(contestant)
     if scenario.env:
         contestant = dict(contestant, env=dict(contestant.get("env", {}), **scenario.env))
     home = None
-    if scenario.home:
-        # The fixture state directory replaces the person's own for every command of the run,
-        # the session purge below included.
-        home = home_path(scenario)
-        shutil.rmtree(home, ignore_errors=True)
-        home.mkdir(parents=True)
+    if scenario.home or (scenario.fault and contestant["tool"] == "bravebot"):
+        # The fixture home applies to every command, including the session purge below.
+        home = root / (scenario.name + "-home")
+        home.mkdir()
         contestant = with_home(contestant, home)
     endpoint = None
-    if scenario.fault:
-        # The fake endpoint is the contestant's whole route. bravebot reads it from the settings
-        # file of a fixture state directory, so that directory is made here and is not the person's.
-        endpoint = start_endpoint(*scenario.fault)
-        if contestant["tool"] == "bravebot":
-            home = home_path(scenario)
-            shutil.rmtree(home, ignore_errors=True)
-            home.mkdir(parents=True)
-            contestant = with_home(contestant, home)
-        contestant = at_endpoint(contestant, endpoint, home)
     try:
-        if home and scenario.home:
+        if scenario.fault:
+            endpoint = start_endpoint(*scenario.fault)
+            contestant = at_endpoint(contestant, endpoint, home)
+        if scenario.home:
             scenario.home(home)
         scenario.setup(workdir)
         for index, turn in enumerate(scenario.turns):
@@ -1559,6 +1567,7 @@ def run_scenario(contestant, scenario, rep, sink):
                               requests_detail=result.requests_detail,
                               fresh=result.usage.fresh, cache_read=result.usage.cache_read,
                               cache_write=result.usage.cache_write, output=result.usage.output,
+                              cache_write_1h=result.usage.cache_write_1h,
                               requests=result.usage.requests,
                               cost=result.usage.cost(weights), cost_usd=result.cost_usd)
             except BenchError as error:
@@ -2116,7 +2125,6 @@ def cmd_run(args):
     chosen = pick(scenarios(), args.scenarios, "scenario")
     out = pathlib.Path(args.out or HERE / "results" / time.strftime("%Y%m%d-%H%M%S.jsonl"))
     out.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(out, "a")
     for line in left_out(contestants, chosen):
         print(line, file=sys.stderr)
 
@@ -2128,17 +2136,18 @@ def cmd_run(args):
               f"turn {record['turn']} cost {record['cost']:>8.0f} "
               f"{record.get('error', '')}", file=sys.stderr)
 
-    if not args.no_warmup:
-        for c in contestants:
-            first = next((s for s in scenarios() if applies(c, s)), None)
-            if first and not first.fault:
-                run_scenario(c, first, -1, lambda record: None)
-    for rep in range(args.repeats):
-        for scenario in chosen:
+    with open(out, "a") as handle, tempfile.TemporaryDirectory(prefix="tokbench-") as tmp:
+        root = pathlib.Path(tmp)
+        if not args.no_warmup:
             for c in contestants:
-                if applies(c, scenario):
-                    run_scenario(c, scenario, rep, sink)
-    handle.close()
+                first = next((s for s in scenarios() if applies(c, s)), None)
+                if first and not first.fault:
+                    _run_scenario(c, first, -1, lambda record: None, root)
+        for rep in range(args.repeats):
+            for scenario in chosen:
+                for c in contestants:
+                    if applies(c, scenario):
+                        _run_scenario(c, scenario, rep, sink, root)
     print(f"wrote {out}", file=sys.stderr)
     records = load_records(out)
     print(render_report(summarize(records)))

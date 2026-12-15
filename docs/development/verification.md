@@ -27,12 +27,14 @@ says there is none. Contracts sit on the code that ships, so an edit that breaks
 | `Context::absorb`, `Context::hold`, `Context::fresh` | A turn's context starts trusted and public. Integrity only meets and confidentiality only joins, so nothing shown later restores what was already lost. `Policy::absorb` meets `spec_context` with what was observed |
 | `Grants::spend`, `Grants::issue` | An endorsement is spent only for exactly the tool, field and value it was issued for, and a spent one is gone, so it cannot authorise a second action or another value. `Policy::consume_grant` spends from `spec_grants` |
 | `Stamp::still_holds` | An approval drawn at one stamp still holds at another exactly when the path's revision is equal, and, where a person was asked, the count of started programs is equal too. Where nobody was asked, the count is not compared |
+| `Stamp::vouch_still_holds` | A vouch needs the same stamp comparison as a write approval and, when a person answered, a matching file change token. The agent samples and compares the metadata; the proof checks how the guard uses that comparison |
 | `Labelled::new`, `Labelled::trusted`, `Label::new` | Each builds the value and label it is given, `trusted` at `(T,pub)` |
 | `Policy::read_planner_argument`, `Policy::promote_confined_read` | Each passes exactly when the argument is public and the planner's context has met nothing untrusted, and `promote_confined_read` returns `(T,pub)` |
 | `Policy::declassify`, `Policy::declassify_into_place` | Each releases exactly the slots the release plan named before any content was seen, `declassify_into_place` only to the destination named with the slot |
 | `Policy::declassify_into_workspace`, `Policy::declassify_written_into_workspace`, `Policy::declassify_checkout_into_workspace` | Each returns the value at public with the integrity it had, so a release never raises integrity |
 | `Policy::endorsed_for_reading` | `read_output`, `promote_vetted` and `promote_vetted_picture` hand a slot to the planner only where it is the kind the gate serves and a single-use endorsement for it was issued |
 | `Policy::promote_a_tool_list`, `Policy::promote_a_server_move` | Each passes exactly when a single-use endorsement for the server's alias was issued, and returns `(T,pub)` |
+| `Policy::release_reference_image` | The bytes of a reference image for `image_generate` are released exactly when a single-use endorsement for that tool, field and path was issued (IMAGEGEN-12). The trail line is `external_body` |
 | `ReleasePlan::contains`, `ReleasePlan::allows_into`, `Policy::precommitted`, `Policy::precommitted_into` | A slot is precommitted exactly where the plan the turn began with names it, and released to a place exactly where the plan names that slot with that destination byte for byte |
 | `Policy::record_note`, `Policy::promote_reference_for_read` | A note a person typed is kept at `(T,pub)`, and a reference promoted for a read comes back `(T,pub)` |
 | `Policy::adopt_edited_body` | It adopts a body a person edited exactly when the proposed body was `(T,pub)`, and records the saved body at `(T,pub)` |
@@ -65,6 +67,7 @@ says there is none. Contracts sit on the code that ships, so an edit that breaks
 | `permissions::names_it_or_above` | A path pattern covers a path where it names the whole path, and a `deny` or `ask` pattern also where it names any prefix of it, the empty prefix included, so a rule naming the workspace or the filesystem root covers every path under it (PERM-3). A grant covers only what it names. `PathPattern::matches` hands it the pattern, the path and how case is compared, and it chooses each prefix it asks about as a length into that path. `names_prefix`, which slices the path to that length and asks `PathPattern::names`, is assumed, so whether a pattern names a prefix, from its wildcards and case, is not proved |
 | `Policy::before_fetch_rules`, `Policy::before_search_rules`, `Policy::before_mcp_call_rules`, `Policy::before_read`, `Policy::refuse_denied_write` | Each refuses exactly where a `deny` rule covers the action: the host, the search, the call, the path read, and for a write the path edited or read. `Policy::rules_for_*` are assumed to return what `Permissions` says, which matches patterns Verus does not read |
 | `credentials::hex_value`, `credentials::sextet_of` | Each gives the value of a hexadecimal or base64 character exactly where the byte is one, and nothing for any other byte |
+| `network_text::is_network_bytes` | A name is read as on another machine or a device, from its encoded bytes alone, exactly as `network_text::is_network_path` says: it starts with two separators, each `\` or `/` in any mix, except the verbatim form of a drive (`\\?\C:\work`), or it starts with `\??\` and what follows is not a drive. A drive path, a name from the root of the current drive and a relative name are not. The answer is the same on every host, so a name a checkout, a settings file or a link supplies is refused before a Windows call on it connects to its host (TRUST-18, RECALL-1, LINK-3). `bravebot-filetype` includes the module by path and `bravebot_filetype::network_path::is_network_path` calls it, so every caller reads the bytes the proof covers. `bravebot-core` has no copy |
 | `credentials::escape_at`, `credentials::percent_bytes` | Every offset read is inside the text, a whole `%` escape is always decoded, including one that ends the text, and the output is never longer than the input and is shorter where an escape was decoded |
 | `credentials::base64_bytes` | Fewer than eight bits are held between characters and the bits held are below two to the power of how many are held, so no shift is by 32 or more, no mask underflows, and there is at most one byte out for each character in |
 | `carried_ipv4::carried_octets`, `carried_ipv4::starts_with`, `ambient::dotted_octets` | An IPv6 address is read as the IPv4 address in its last four bytes exactly where its first twelve are `::ffff:0:0/96` or `64:ff9b::/96`, so `::1` is never read as `0.0.0.1` (`carried_ipv4::loopback_carries_no_ipv4`). `carried_ipv4` is a module of `bravebot-sandbox-rules`, which `bravebot-sandbox` calls for the host list and the public check, and `bravebot-core` includes it by path, so both read the bytes the rules do. A numeric host spelled in dotted parts is an address only with at most three earlier parts, each below 256, and a last part below 256 to the power of the bytes left, which fill the address from its end, most significant first. No part's low bytes stand in for a part too large, so `169.254.169.256` and `169.254.65705` are not the metadata service's neighbours (CRED-5). How `part_value` reads a part's digits in decimal, octal or hexadecimal is not proved |
@@ -174,11 +177,30 @@ Then:
   refused or listed in `verify/survivors.txt`, and `verify/history.rs` has to verify and be refused
   under each `before_<commit>` cfg.
 
-CI's `Verus` job runs `make check-verus` on a pull request that changes `crates/core/`, `verify/`
-or the scripts that run them, on the merge queue's branch, and on `main`. It installs the release
-`VERUS_VERSION` names with `make verus-install`, which refuses a download that does not match
-`VERUS_SHA256`, and the toolchain `VERUS_TOOLCHAIN` names. A bump of the release changes all three
-together.
+`make check-verus` takes over an hour, so it does not run on a pull request, on the merge queue's
+branch or on a push to `main`. It runs in two places:
+
+- CI's `Verus` job in `ci.yml` runs it on a version tag (`v*`) and on a manual run of the CI
+  workflow. A release tag is checked there, but the release pipeline does not wait for the job, so
+  the person tagging confirms it ([releasing.md](releasing.md)). On a pull request, the merge queue and a push to `main` the
+  job is skipped, which reports as passing, so the required `Verus` context does not hold a merge.
+- The [Verus nightly](../../.github/workflows/verus-nightly.yml) workflow runs it against `main`
+  every day, and on a manual dispatch. When the run fails it opens an issue titled
+  `Verus check fails on main`, labelled `infrastructure` and assigned to netzenbot. While that issue
+  is open, a later failing run adds a comment to it and opens no second issue. Close the issue once
+  a run passes.
+
+A change to a contract, a mutation or a survivor is therefore first checked by Verus on the next
+nightly run, up to a day after it merges. To check one before merging, run `make check-verus` here,
+or dispatch the `CI` or `Verus nightly` workflow on the branch. A failing dispatch on a branch opens
+no issue: read the result on that run's page. The issue is filed only for a run of `main`. A tag
+cut from a commit that fails the check fails its `Verus` job, whether or not the issue is open or the
+failure is already fixed on `main`. The `Proof weakened` workflow below
+runs on every pull request and needs no Verus run.
+
+Both jobs install the release `VERUS_VERSION` names with `make verus-install`, which refuses a
+download that does not match `VERUS_SHA256`, and the toolchain `VERUS_TOOLCHAIN` names. A bump of
+the release changes all three together.
 
 A pull request that weakens what these hold is flagged for a person. After CI runs on a pull
 request, the `Proof weakened` workflow runs `contrib/check-verus-weakened.py` against the merge base

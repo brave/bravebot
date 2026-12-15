@@ -21,10 +21,12 @@ guards:
       - crates/agent/src/mcp.rs: 3
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
-      - crates/agent/src/tools.rs: 32
+      - crates/agent/src/tools.rs: 35
+      - crates/agent/src/tools/image_generate.rs: 1
+      - crates/agent/src/tools/team_board.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/turn.rs: 1
-      - crates/agent/src/workspace.rs: 20
+      - crates/agent/src/workspace.rs: 21
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/workspace.rs: 47
       - crates/aichat/src/anthropic.rs: 6
@@ -36,7 +38,8 @@ guards:
       - crates/aichat/src/ollama_chat.rs: 5
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
-      - crates/core/src/policy.rs: 161
+      - crates/core/src/board.rs: 3
+      - crates/core/src/policy.rs: 164
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/browser_group_aliases.rs: 1
@@ -74,7 +77,7 @@ guards:
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 83
+      - crates/core/src/policy.rs: 86
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 6
@@ -87,7 +90,8 @@ guards:
       - crates/agent/src/attached.rs: 1
       - crates/agent/src/commit_message.rs: 3
       - crates/agent/src/connectors.rs: 1
-      - crates/agent/src/tools/message.rs: 1
+      - crates/agent/src/tools/message.rs: 2
+      - crates/agent/src/tools/team_board.rs: 1
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/manifest.rs: 13
       - crates/agent/src/mcp.rs: 1
@@ -100,25 +104,26 @@ guards:
       - crates/agent/src/tools/tests/editing.rs: 9
       - crates/agent/src/tools/tests/todos.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
-      - crates/agent/src/turn.rs: 10
+      - crates/agent/src/turn.rs: 12
       - crates/agent/src/workspace.rs: 19
+      - crates/core/src/board.rs: 3
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/turn.rs: 2
       - crates/agent/tests/mcp.rs: 2
       - crates/agent/tests/trust_fold_volume.rs: 1
-      - crates/agent/tests/workspace.rs: 330
+      - crates/agent/tests/workspace.rs: 333
       - crates/core/src/policy.rs: 33
       - crates/core/src/value.rs: 3
       - crates/ui-bridge/tests/workspace.rs: 2
   - symbol: Labelled::relabel
     sites:
-      - crates/core/src/policy.rs: 1
+      - crates/core/src/policy.rs: 2
       - crates/core/src/slot.rs: 1
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 77
+      - crates/core/src/policy.rs: 79
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5
@@ -171,7 +176,7 @@ guards:
       - crates/agent/src/goal.rs: 1
       - crates/agent/src/lsp.rs: 4
       - crates/agent/src/tools/image_generate.rs: 1
-      - crates/agent/src/turn.rs: 15
+      - crates/agent/src/turn.rs: 17
       - crates/core/src/policy.rs: 11
   - symbol: Policy::render_in_place
     sites:
@@ -201,7 +206,7 @@ guards:
       - crates/agent/src/mcp.rs: 1
       - crates/agent/src/tools.rs: 7
       - crates/agent/src/tools/recall.rs: 3
-      - crates/core/src/policy.rs: 26
+      - crates/core/src/policy.rs: 27
   - symbol: Policy::adopt_model_output
     sites:
       - crates/agent/src/advisor.rs: 1
@@ -251,14 +256,16 @@ guards:
     sites:
       - crates/agent/src/mcp.rs: 1
       - crates/agent/src/tools.rs: 19
+      - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/tools/web_search.rs: 1
       - crates/agent/src/workspace.rs: 1
-      - crates/core/src/policy.rs: 7
+      - crates/core/src/policy.rs: 13
   - symbol: Policy::promote_confined_read
     sites:
       - crates/agent/src/lsp.rs: 1
       - crates/agent/src/tools.rs: 20
+      - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/recall.rs: 2
       - crates/agent/src/workspace.rs: 1
       - crates/core/src/policy.rs: 6
@@ -281,6 +288,7 @@ guards:
       - crates/bedrock/src/lib.rs: 2
       - crates/core/src/policy.rs: 2
       - crates/mcp/src/http.rs: 1
+      - crates/mcp/src/oauth.rs: 1
       - crates/net/src/lib.rs: 1
       - crates/net/tests/egress.rs: 3
       - crates/update/src/lib.rs: 1
@@ -387,6 +395,7 @@ guards:
       - crates/agent/src/mcp.rs: 3
       - crates/agent/src/servers.rs: 1
       - crates/core/src/policy.rs: 10
+      - crates/mcp/tests/oauth.rs: 1
       - crates/mcp/tests/http.rs: 1
       - crates/net/tests/egress.rs: 2
 documented-by: docs/website/docs/how-it-works.md
@@ -485,6 +494,10 @@ file that could not be read to send to the server carries no path ([LSP-4](tools
 `verified-by: bravebot_agent::turn::a_finished_jobs_account_names_the_directory_as_typed_and_not_where_a_link_led`
 `verified-by: bravebot_agent::turn::a_checkout_with_changes_names_a_redirection_through_a_link_by_the_typed_spelling`
 `verified-by: bravebot_agent::turn::a_kept_checkouts_redirection_through_a_link_is_named_by_the_typed_spelling`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_reaches_no_planner_request_and_starts_no_effect`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_without_read_never_shows_the_planner_an_injected_answer_whatever_it_asks_for`
+`verified-by: bravebot_agent::browser_group_servers::an_injected_page_read_before_acting_changes_no_request_and_adds_no_effect`
+`verified-by: bravebot_agent::demo::a_fetched_page_is_quarantined`
 
 <a id="LABEL-4"></a>
 ### LABEL-4: nothing untrusted in the driver's context
@@ -664,6 +677,13 @@ within the caps the plan states ([manifest.md](manifest.md#MANIFEST-17)).
 `verified-by: bravebot_agent::tools::tests::references::a_context_that_has_met_something_untrusted_collects_nothing_from_the_planners_arguments`
 `verified-by: bravebot_agent::tools::tests::references::a_command_the_planner_wrote_names_the_items_it_works_on_even_where_the_call_then_fails`
 `verified-by: bravebot_agent::manifest_server_calls::a_step_whose_tools_are_all_marked_runs_on_the_plans_approval`
+`verified-by: bravebot_core::policy::a_tainted_plan_is_refused_the_same_way_whatever_it_says`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_reaches_no_planner_request_and_starts_no_effect`
+`verified-by: bravebot_agent::manifest::an_injected_fetched_slot_cannot_add_or_replace_a_planned_step`
+`verified-by: bravebot_agent::manifest_server_calls::an_injected_read_reply_cannot_add_or_replace_a_planned_effect`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_with_read_in_bypass_hands_the_planner_an_injected_answer_and_nothing_follows`
+`verified-by: bravebot_agent::mcp::a_servers_tool_called_without_read_never_shows_the_planner_an_injected_answer_whatever_it_asks_for`
+`verified-by: bravebot_agent::browser_group_servers::an_injected_page_read_before_acting_changes_no_request_and_adds_no_effect`
 
 <a id="LABEL-6"></a>
 ### LABEL-6: minting a witness is not permission to inspect
@@ -1643,32 +1663,33 @@ arrives at all.
   and is not one of the twelve.** A `run` is not started while an entry of `sandbox.filesystem.denyRead`
   or `denyWrite` cannot be applied ([SANDBOX-25](sandboxing.md#SANDBOX-25)). Where the project or
   local settings file of a checkout wrote that entry, the sentence the planner reads names the list,
-  one reason and the file, and not the spelling. The reason is one of five sentences the driver
+  one reason and the file, and not the spelling. The reason is one of six sentences the driver
   wrote (`sandbox-rule-*` in the catalog): the entry starts with a variable, starts with `~` in a
-  session with no home directory, climbs out of the directory it is read from, holds a wildcard in a
-  write list, or holds a wildcard that looks at more of the disk than a pattern may. `resolve` in
-  `bravebot-sandbox` picks it by reading the entry's text, and for the last one by counting the
-  paths the wildcard visits on the disk. The same function, reading the same text, already decided
-  whether the entry is refused, and so whether the stage started and whether the planner was told it
-  did not. What is new is which of five sentences that refusal carries.
+  session with no home directory, spells a network path, climbs out of the directory it is read from,
+  holds a wildcard in a write list, or holds a wildcard that looks at more of the disk than a pattern
+  may. `resolve` in `bravebot-sandbox` picks it by reading the entry's text, and for the last one by
+  counting the paths the wildcard visits on the disk. The same function, reading the same text,
+  already decided whether the entry is refused, and so whether the stage started and whether the
+  planner was told it did not. What is new is which of six sentences that refusal carries.
 
-  What the planner can learn is which of those five the first refused entry hit: one of five, about
-  2.3 bits, and for the last one that the wildcard's directory held more entries than a pattern may
+  What the planner can learn is which of those six the first refused entry hit: one of six, about
+  2.6 bits, and for the last one that the wildcard's directory held more entries than a pattern may
   visit. This is a branch on bytes a checkout wrote whose result reaches the planner, and it is
   recorded here for that reason. It is not counted among the twelve because the same function, reading
   the same text, already decided that the entry is refused and the stage not started, which the
   planner was already told, and because the sentence chosen carries no byte of the entry. The file
   that holds the entry is a checkout's file the person did not trust, and its author wrote the entry
   and already knows which reason it hits. The choice names no tool, argument, destination or label
-  and changes no effect: the stage is refused whichever of the five is named, a checkout can add a
+  and changes no effect: the stage is refused whichever of the six is named, a checkout can add a
   refusal and never an allowance ([SANDBOX-25](sandboxing.md#SANDBOX-25)), and which entry is
   reported is the first refused one in list order. A sentence that put any part of the spelling in
   it, a reason outside the closed set, or a different sentence chosen from the entry for any other
   purpose is a violation and not covered here.
 
-- **Whether a `run` line is refused for standing for too many names, or for reading too many
-  directories, is not one of the twelve, and is one bit per call about a directory nobody vouched
-  for.** [CMDLINE-4](tools/command-line.md#CMDLINE-4) bounds a word at 100 arguments and a walk at
+- **Whether a `run` line is refused for standing for too many names, for reading too many
+  directories, or for a pattern reaching a name that is not valid UTF-8 is not one of the twelve,
+  and is one bit per call about a directory nobody vouched for.** [CMDLINE-4](tools/command-line.md#CMDLINE-4)
+  bounds a word at 100 arguments and a walk at
   4,096 directories. The compile compares the number of names the patterns matched with the first,
   and the number of directories it read with the second, and a line past either is refused. The
   refusal states the cap, which is a constant, and states no count taken from the directory's
@@ -1686,6 +1707,21 @@ arrives at all.
   than a pattern may, which is the entry above this one. The refusal carries no name, no
   count and no fact about which pattern matched. A change that spells the count, or a name, or
   chooses the sentence from either, is a violation of shape 1 or 3 and is not covered here.
+  A name that is not valid UTF-8 cannot be an operand and is not rendered lossily into one, so a
+  pattern that would match it, or a directory with such a name that the walk would enter, refuses
+  the line with one fixed sentence. The walk compares the pattern with the entry's lossy
+  rendering to decide that the pattern reaches it, and keeps neither the rendering nor any part
+  of the name. A planner that writes patterns learns from one call whether some name that is not
+  UTF-8 matches the pattern, which is the same kind of bit as whether a count passes the bound.
+  The bit is bounded by the calls the planner makes, and the sentence is the
+  same for every name and every count. A change that spells the name, its rendering or a count,
+  or chooses the sentence from any of them, is a violation of shape 1 or 3 and is not covered
+  here. A `~` whose home directory is not valid UTF-8 is refused the same way and is not this
+  cost: the home is read from the person's own environment rather than out of a directory, so no
+  entry of any directory decides whether the line is refused and nothing the planner learns is
+  about a directory nobody vouched for. The bit is whether this machine's home can be an operand,
+  the same kind as whether it has a home at all, and the sentence is one fixed sentence that
+  spells no byte of the home and no count ([CMDLINE-4](tools/command-line.md#CMDLINE-4)).
 
 - **Whether a checkout is refused for an entry under a path nobody vouched for is one bit per call
   about that path.** [CHECKOUT-4](checkouts.md#CHECKOUT-4) refuses a checkout with one fixed
@@ -1845,3 +1881,28 @@ arrives at all.
   least two of the three released verdicts are a pass, and it counts a rubric with a withheld
   verdict apart from one with no verdict because the request was denied or failed. It reads the
   text of neither.
+
+- **Notebook output quarantine is specific to notebook-aware reads.** [READ-9](tools/read-file.md#READ-9)
+  omits saved outputs from the cells view, and [READ-10](tools/read-file.md#READ-10) returns them by
+  reference. Other routes can carry saved outputs under their ordinary release rules; passage edits
+  of trusted notebooks can also report match information or return excerpts that include saved
+  outputs, subject to the ordinary edit-result rules. See the
+  Known costs in [read-file.md](tools/read-file.md#known-costs) and
+  [edit-file.md](tools/edit-file.md#known-costs).
+
+- **A scheduled `--quiet` run reads one driver-computed boolean (`silent`) from its one-shot `--json`
+  output to decide whether to skip delivery, and is not one of the twelve.** Only when the one-shot
+  driver runs a `--quiet` scheduled entry (`BRAVEBOT_SCHEDULE_ENTRY` naming a stored entry beside
+  `BRAVEBOT_SCHEDULE_QUIET=1`, setting `Task::check_quiet_marker`), `is_silent_answer` inside
+  `bravebot-agent` checks `answer.label().is_trusted()` while the policy is still open and reads
+  only a trusted `Outcome::answer` through `Policy::read_trusted_content("quiet-marker", &answer)` to
+  test whether its trimmed text equals `[SILENT]` ([SCHEDULE-9](schedule.md#SCHEDULE-9)). Ordinary
+  turns never run this gate, and an untrusted answer never enters the gate and always sets `silent`
+  to `false`. The CLI writes that boolean as a top-level `"silent"` field on its `--json` result
+  object ([CLI-12](cli.md#CLI-12)), set to `true` only when the run ended cleanly with
+  `outcome.silent`. `bravebot-schedule` scans only that top-level boolean outside JSON strings
+  (rejecting multiline output, nested keys, duplicate keys and malformed output) and never decodes
+  `reply` or any untrusted field. It is not counted among the twelve because no untrusted byte is
+  compared: an untrusted answer can never set `silent` to `true` or suppress delivery. A change that
+  reads `reply` directly in `bravebot-schedule`, or that drops the `Policy::read_trusted_content`
+  gate or the trusted-label requirement, is a violation of shape 1 or 3 and is not covered here.

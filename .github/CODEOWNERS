@@ -12,6 +12,18 @@
 /crates/*/Cargo.toml @bbondy
 /uniffi-bindgen/Cargo.toml @bbondy
 /fuzz/Cargo.toml @bbondy
+/apps/android/gradle/libs.versions.toml @bbondy
+/apps/android/*.gradle.kts @bbondy
+/apps/android/app/build.gradle.kts @bbondy
+/apps/android/app/lint.xml @bbondy
+/apps/android/session/build.gradle.kts @bbondy
+/apps/android/session/lint.xml @bbondy
+/apps/android/core/build.gradle.kts @bbondy
+# A line in gradle.properties can turn dependency verification off.
+/apps/android/gradle.properties @bbondy
+/apps/android/app/src/*/AndroidManifest.xml @bbondy
+/apps/android/session/src/*/AndroidManifest.xml @bbondy
+/apps/android/licences.txt @bbondy
 /package.json @bbondy
 /ui/package.json @bbondy
 
@@ -19,6 +31,9 @@
 /Cargo.lock @bbondy
 /uniffi-bindgen/Cargo.lock @bbondy
 /fuzz/Cargo.lock @bbondy
+/apps/android/app/gradle.lockfile @bbondy
+/apps/android/settings-gradle.lockfile @bbondy
+/apps/android/gradle/verification-metadata.xml @bbondy
 /ui/pnpm-lock.yaml @bbondy
 /docs/website/pnpm-lock.yaml @bbondy
 /packages/agent-client/pnpm-lock.yaml @bbondy
@@ -57,7 +72,21 @@
 /Makefile @bbondy
 /contrib/check-pnpm-lockfiles.py @bbondy
 /contrib/measure-flakes.py @bbondy
+
+# The Gradle wrapper runs a downloaded build tool, so its jar and the checksum of the distribution
+# it fetches are owned, and so are the scripts the Android build and its checks run by path, and
+# the key every Android build is signed with.
+/apps/android/gradlew @bbondy
+/apps/android/gradlew.bat @bbondy
+/apps/android/gradle/wrapper/ @bbondy
+/apps/android/app/shared.keystore @bbondy
+/contrib/android-rust.py @bbondy
+/contrib/check-android-apk.py @bbondy
+/contrib/check-android-deps.py @bbondy
+/contrib/check-android-device.py @bbondy
+/contrib/check-android-modules.py @bbondy
 /contrib/measure-mutants.py @bbondy
+/contrib/check-stale-issue-marks.py @bbondy
 /ui/scripts/check-windows-install.mjs @bbondy
 /ui/scripts/windows-installer.mjs @bbondy
 

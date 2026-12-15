@@ -16,7 +16,7 @@ use bravebot_session_client as core;
 use bravebot_session_presenter::{cards, local, questions, rows, screens, text};
 use local::PromptAnswer as Drafted;
 
-use super::{EndReason, LinkState, NotAccepted, RowKind, Status};
+use super::{EndReason, LinkState, RowKind, Status};
 
 /// A run of text: as it is, or a mark that stands for one character, which the platform draws in
 /// a style content cannot take.
@@ -26,7 +26,7 @@ pub struct Segment {
     pub escaped: bool,
 }
 
-fn runs(segments: Vec<text::Segment>) -> Vec<Segment> {
+pub(super) fn runs(segments: Vec<text::Segment>) -> Vec<Segment> {
     segments
         .into_iter()
         .map(|segment| Segment {
@@ -1041,19 +1041,7 @@ pub struct ConnectionScreen {
 /// The connection screen for `link`, with `kept` the sends kept with no answer.
 #[uniffi::export]
 pub fn connection_screen(link: LinkState, kept: u64) -> ConnectionScreen {
-    let read = match link {
-        LinkState::NotPaired => screens::Link::NotPaired,
-        LinkState::Background => screens::Link::Background,
-        LinkState::Connecting => screens::Link::Connecting,
-        LinkState::Connected => screens::Link::Connected,
-        LinkState::Waiting { past_bound, .. } => screens::Link::Waiting { past_bound },
-        LinkState::NotAccepted {
-            reason: NotAccepted::NotThePairedHost,
-        } => screens::Link::NotThePairedHost,
-        LinkState::NotAccepted {
-            reason: NotAccepted::NoLongerAccepted,
-        } => screens::Link::NoLongerAccepted,
-    };
+    let read = super::messages::link_of(link);
     let screen = screens::connection(read, usize::try_from(kept).unwrap_or(usize::MAX));
     ConnectionScreen {
         link,

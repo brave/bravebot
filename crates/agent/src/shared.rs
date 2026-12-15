@@ -1977,6 +1977,7 @@ mod tests {
                 output_tokens: 100,
                 context_tokens: 900,
                 cached: Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 50,
                     written_tokens: 5,
                     stated: true,
@@ -1988,6 +1989,7 @@ mod tests {
                 output_tokens: 7,
                 context_tokens: 30_000,
                 cached: Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 20,
                     written_tokens: 2,
                     stated: true,
@@ -2002,6 +2004,7 @@ mod tests {
                 output_tokens: 107,
                 context_tokens: 900,
                 cached: Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 70,
                     written_tokens: 7,
                     stated: true,

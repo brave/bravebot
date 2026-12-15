@@ -243,6 +243,16 @@ class Work(unittest.TestCase):
                 fields = {"kind": "bug", "security": False, "area": area}
                 self.assertEqual(pa.labels_for(fields), [f"area/{area}", "bug", "release-blocking"])
 
+    def test_the_area_names_are_the_pipelines_area_labels_without_the_prefix(self):
+        spec = importlib.util.spec_from_file_location("review_pipeline", HERE.parents[1] / "review_pipeline.py")
+        pipeline = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pipeline)
+        self.assertEqual({label.removeprefix("area/") for label in pipeline.AREAS}, set(pa.AREAS))
+        self.assertEqual(len(pa.AREAS), len(set(pa.AREAS)))
+        self.assertNotIn("infrastructure", pa.AREAS)
+        fields = {"kind": "bug", "security": False, "area": "infrastructure"}
+        self.assertEqual(pa.labels_for(fields), ["bug", "infrastructure", "release-blocking"])
+
     def test_a_draft_has_no_em_dash_pings_nobody_and_does_not_name_the_machine(self):
         self.vet(A, verdict="affected", issue=self.issue)
         self.check(A, verdict="confirmed")

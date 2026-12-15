@@ -313,3 +313,42 @@ what a read of the notebook shows.
 `verified-by: bravebot_agent::notebook::an_insert_at_zero_goes_first_and_past_the_end_is_refused`
 `verified-by: bravebot_agent::notebook::an_insert_into_a_format_without_cell_ids_adds_none`
 `verified-by: bravebot_agent::notebook::a_delete_removes_exactly_the_named_cell`
+
+<a id="EDIT-9"></a>
+### EDIT-9: a name that matches no file is edited as the file that differs from it in the kind of space
+
+`edit_file` respells a typed `path` the same way `read_file` does
+([READ-11](read-file.md#READ-11)): the same three kinds of space, the same strategy for choosing the
+candidates, and the same fixed sentence, which names neither spelling. Once a file is read under
+another spelling, every result the call comes back with after that carries the sentence, including
+one `edit_file` refuses for a reason unrelated to the respelling itself: a missing or ambiguous
+passage, a stale file, or an edit a person declines. `read_file`'s own respelling leaves a result
+it refuses for such a reason without the sentence; `edit_file`'s does not. `edit_file` always reads
+a file that is already there before it writes one, so a miss is never the start of a new file the
+way it is for `write_file`, which does not respell ([READ-11](read-file.md#READ-11)). The spelling
+opened is gated as itself: a deny rule, confinement, the trust key and label, the vouch offer and
+the change token all apply to it, exactly as they do for a respelled read. Where no candidate is a
+file either, and the last component of the typed name holds a space, the not-found error gets the
+same hint `read_file` gives.
+
+**Why.** A model that typed a space another kind of space replaces on disk cannot edit the file by
+name any more than it can read it, for the reason [read-file.md](read-file.md) gives: the model
+types the space it sees, and the file holds another.
+
+`verified-by: bravebot_agent::turn::an_edit_finds_the_file_whose_space_is_another_kind`
+`verified-by: bravebot_agent::turn::a_respelled_edit_records_the_spelling_opened_as_touched`
+`verified-by: bravebot_agent::turn::an_edit_of_a_name_that_is_there_or_matches_nothing_is_not_respelled`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_the_spelling_opened_refuses_the_edit`
+`verified-by: bravebot_agent::turn::no_trust_store_refuses_the_edit_of_the_spelling_opened_as_closed_to_editing`
+`verified-by: bravebot_agent::turn::an_edit_refused_after_a_respelling_keeps_the_respelling_note`
+
+## Known costs
+
+- **Passage edits of trusted notebooks can report matches in saved outputs.** An edit without
+  `cell` matches against the notebook's JSON, including saved outputs. The ordinary passage-edit
+  rules apply: a missing passage is refused, an ambiguous match reports the occurrence count,
+  and a successful edit reports the number of replacements. When [EDIT-4](#EDIT-4) releases an
+  excerpt, it contains changed JSON lines and their surrounding lines, which can include saved
+  outputs. If the excerpt's label is untrusted, only the replacement count is returned.
+  [EDIT-2](#EDIT-2) still requires a trusted file. Use the
+  numbered cell edit in [EDIT-8](#EDIT-8) to change a cell's source.

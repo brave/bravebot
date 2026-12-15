@@ -632,7 +632,17 @@ left to the shell, which ordinarily expands it before this ever sees the path, a
 one is read as an ordinary directory component rather than as the home directory, since a second
 reading of it here is a second place for it to resolve apart from the shell's own. A path that is
 not absolute once resolved, does not exist, is not a directory, or is already inside the working
-one is refused by name and the run stops before the turn.
+one is refused by name and the run stops before the turn. So is a path that is a network path
+(`\\host\share`, `//host/share`, `\\?\UNC\host\share`, a `\\.\` device path), which is refused
+from its text before the file system is asked about it, since on Windows that call connects to the
+host ([TRUST-18](trust-map.md#TRUST-18)). The same text check comes before the count of the
+written roots that runs at startup, ahead of the settings load, so no call on the name is made
+before the refusal. This machine's own share, `\\localhost\C$\work`, is resolved as the drive path
+it names, and the count takes the same decision (one function, `is_refused_as_a_typed_network_path`),
+so it is counted as the name is opened. On Windows it is counted under the drive path it names, the
+root it is recorded under; on any other host `//localhost/C$/work` is an absolute native path and
+`\\localhost\C$\work` a relative filename, so the name is counted as it is and the count names the
+directory that is opened.
 
 Where the map the run starts with trusts its working directory, through `--trust-workspace`
 ([TRUST-26](trust-map.md#TRUST-26)), a kept answer ([TRUST-23](trust-map.md#TRUST-23)) or the
@@ -682,6 +692,10 @@ in, over a file it was told it could open.
 `verified-by: bravebot_cli::main::a_directory_the_command_line_named_is_reachable`
 `verified-by: bravebot_cli::main::a_relative_directory_the_command_line_named_is_resolved_against_the_working_directory`
 `verified-by: bravebot_cli::main::a_directory_that_cannot_be_opened_stops_the_run`
+`verified-by: bravebot_cli::main::a_network_path_named_by_add_dir_stops_the_run_before_it_is_resolved`
+`verified-by: bravebot_cli::workspace::a_network_path_named_by_add_dir_is_not_resolved_by_the_startup_count`
+`verified-by: bravebot_cli::workspace::the_startup_count_looks_at_this_machines_own_share_and_not_another_host`
+`verified-by: bravebot_cli::workspace::an_own_share_name_is_counted_as_the_drive_path_it_names`
 `verified-by: bravebot_cli::main::a_trusted_run_trusts_the_directories_the_command_line_opened_and_nothing_beside_them`
 `verified-by: bravebot_cli::main::an_untrusted_run_trusts_no_directory_the_command_line_opened`
 `verified-by: bravebot_cli::main::a_run_trusting_a_kept_answer_trusts_the_directories_the_command_line_opened`
@@ -736,6 +750,12 @@ included, as the driver counted them when it started each one. One `spawn_agent`
 several with `each`, so the number of `spawn_agent` entries in the calls is not this count. A run
 that started none says `0`.
 
+`silent` is another: a driver-computed boolean that is `true` only when a `--quiet` scheduled firing
+ended cleanly with a trusted answer whose trimmed text is `[SILENT]`, decided inside the driver
+through `Policy::read_trusted_content` while the policy is open ([SCHEDULE-9](schedule.md#SCHEDULE-9)).
+It is `false` on non-quiet runs (which never invoke that gate), when no answer was produced, when
+the answer is untrusted, when the text differs from `[SILENT]`, or when the run did not end cleanly.
+
 **Why.** The prose reply is written for a person, and a program can recover almost nothing from it:
 which files changed, what the turn cost, which tools ran and why an effect was refused are either
 absent or recoverable only by reading English that changes with the reader's language. Distinct
@@ -764,6 +784,8 @@ what may change, every field is either frozen by accident or broken without warn
 `verified-by: bravebot_cli::json::a_refusal_names_the_principle_it_upholds`
 `verified-by: bravebot_cli::json::content_cannot_break_out_of_the_object_it_is_written_in`
 `verified-by: bravebot_cli::json::a_run_says_how_many_delegates_it_started_apart_from_its_calls`
+`verified-by: bravebot_cli::json::silent_is_written_as_a_boolean_field`
+`verified-by: bravebot_cli::running::a_manifest_answer_from_an_unvouched_file_is_never_marked_silent`
 `verified-by: bravebot_cli::progress::every_delegate_the_driver_starts_is_counted_however_many_calls_started_them`
 `verified-by: bravebot_cli::running::a_result_object_counts_every_delegate_one_call_started`
 `verified-by: bravebot_cli::running::a_run_under_a_definition_names_it_in_the_result_object`
@@ -902,7 +924,9 @@ and ends, which is one of the modes this mode does not take: reading the queue a
 needs the terminal put in a state a session in lines does not put it in.
 
 **A server's form has a time.** A request for input an MCP server makes while a call waits is put as
-lines like any other question, and it closes 5 minutes after it is put ([SERVERS-28](mcp-servers.md#SERVERS-28)).
+lines like any other question, and it closes 5 minutes after it is put, or sooner where the call has
+less than that left of its one form's time, which every form one call puts shares
+([SERVERS-28](mcp-servers.md#SERVERS-28)).
 When the time passes the end of the input is read at the question, every question of the form is
 answered as timed out, the server is sent `cancel` and the person is told in a notice. A line that is
 already in the read buffer is read however late it is.
@@ -1809,7 +1833,9 @@ line, to stdout as each of these happens, in the order they happen:
   `usage`, with `tokens` holding the counts CLI-12 gives under that name. A report that leaves the
   counts as they were is not an event. The event of a finished model request also holds `request`,
   an object of that request's own `input` (the prompt it sent, the cache read and written figures
-  included), `output`, `cache_read` and `cache_written`, `delegate_depth` where a delegate made
+  included), `output`, `cache_read` and `cache_written`, `cache_written_1h` (of `cache_written`, what
+  the service wrote for the one-hour lifetime, which it charges above the five-minute rate, and 0 where
+  the service states no split, [BACKEND-31](backends.md#BACKEND-31)), `delegate_depth` where a delegate made
   the request (1 for one the turn spawned), and `since_previous_request_ms` for every request but
   the first of the turn; `tokens` stays the cumulative counts. `since_previous_request_ms` is the
   whole milliseconds from the end of the latest earlier request of the turn, a delegate's included

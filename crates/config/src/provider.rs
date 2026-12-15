@@ -14,6 +14,7 @@
 
 use crate::settings::{object, positive};
 use crate::{Secret, key_file};
+use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
 
@@ -467,6 +468,19 @@ pub(crate) const OLLAMA_SDKS: [&str; 2] = ["ollama-ai-provider-v2", "ollama-ai-p
 /// The publisher a model named without one is taken to belong to.
 const VERTEX_PUBLISHER: &str = "google";
 
+/// The publisher and model of a generateContent path, if both are valid path segments.
+fn generate_content_model_parts(model: &str) -> Option<(&str, &str)> {
+    let (publisher, name) = model.split_once('/').unwrap_or((VERTEX_PUBLISHER, model));
+    // Dots alone are a step up or in place, which a client resolves before it sends.
+    let part_ok = |part: &str| {
+        !part.chars().all(|c| c == '.')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    (part_ok(publisher) && part_ok(name)).then_some((publisher, name))
+}
+
 /// The header a Vertex AI key travels in.
 ///
 /// The service refuses the same key as a bearer token, so this is where it goes instead of
@@ -508,6 +522,19 @@ pub struct Model {
     pub id: String,
     /// The picker label: `name`, else [`Model::key`].
     pub name: String,
+    /// The SDK this model's own requests are written for, where the file stated one, as opencode
+    /// reads it on a model and not only on a provider.
+    ///
+    /// Outranks the entry's own `npm` for this model alone ([`Provider::protocol_for`],
+    /// [BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)), so one entry may offer one model
+    /// over chat completions and another over the Responses API. `None` reads as the entry's own.
+    pub npm: Option<String>,
+    /// The protocol this model's own requests are written in, resolved once from [`Self::npm`]
+    /// where it names one and from the entry's protocol otherwise.
+    ///
+    /// Not read directly: [`Provider::protocol_for`] is the one place this is read, so a model
+    /// found by id and one that is not answer the same way.
+    pub(crate) protocol: Protocol,
     /// The context window, where the file stated one.
     ///
     /// `None` reads as the provider's [`Provider::assumed_window`]. Kept distinct from a stated
@@ -519,6 +546,13 @@ pub struct Model {
     /// Read for the service that states a ceiling in every request, which is Anthropic's. Nothing
     /// else sends one, so for every other gateway it is carried and unused.
     pub output_limit: Option<u64>,
+    /// How often a request to this model may be sent, where its own `options` states a figure.
+    ///
+    /// Read from the same `options` a request carries ([`Model::request_options`]), and read for
+    /// nothing else. [`RequestsPerMinute::Unlimited`] is a model that stated `0`, which cancels the
+    /// figure its entry stated. Resolved against the entry by
+    /// [`Provider::requests_per_minute_for`].
+    pub requests_per_minute: Option<RequestsPerMinute>,
     /// Whatever `options` held, merged into the request body. Except for the key names a client
     /// holds back (BACKEND-15) and, for `plugins` at a chat-completions or Responses gateway, the
     /// `id` of each entry, the program reads none of it.
@@ -556,10 +590,12 @@ impl Model {
     /// nothing, so a pick made for one model does not reach another. `None` where there is nothing
     /// to add.
     ///
-    /// Nothing is reserved here: the keys come back as the person wrote them. The chat-completions
-    /// client skips the ones that name a request's tools, the Responses client skips the fields it
-    /// owns, and both skip the ones that switch on the service's own web retrieval (BACKEND-15),
-    /// since only a client knows the names its wire uses.
+    /// Two kinds of key are held back rather than passed on. The ones that are this program's own
+    /// business: `requestsPerMinute` states how often a request may be sent, which is read here and
+    /// must not be sent to a gateway that never asked for it. The ones that name a request's tools,
+    /// which the chat-completions client skips, the fields the Responses client owns, and the ones
+    /// that switch on the service's own web retrieval (BACKEND-15), since only a client knows the
+    /// names its wire uses.
     pub fn request_options(
         &self,
         variant: Option<&str>,
@@ -569,7 +605,61 @@ impl Model {
         for (key, value) in self.options.iter().flatten() {
             merged.entry(key.clone()).or_insert_with(|| value.clone());
         }
+        merged.remove(REQUESTS_PER_MINUTE);
         (!merged.is_empty()).then_some(merged)
+    }
+}
+
+/// The key that states how often a request may be sent, in a `provider` entry's `options` or in
+/// one model's own.
+///
+/// Named here because the read of the figure and the removal of it from a request body both spell
+/// it here, and a gateway must not be sent a field this program invented.
+pub const REQUESTS_PER_MINUTE: &str = "requestsPerMinute";
+
+/// How often a request may be sent, where a `provider` entry or one of its models states it.
+///
+/// Zero is a statement here rather than an absence, which is how the other figures in `options` are
+/// read: on a model it means the entry's own figure does not apply to that model. A value that is
+/// not a whole number states nothing at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestsPerMinute {
+    /// No ceiling: a model that stated `0`, cancelling the figure its entry stated.
+    Unlimited,
+    /// At most this many requests in a minute, above zero.
+    AtMost(u64),
+}
+
+impl RequestsPerMinute {
+    /// How many requests a minute this statement holds a request to, where it holds it to one.
+    ///
+    /// Zero stated no ceiling, which is a model saying the figure above it does not apply to it, so
+    /// this answers `None` for it. [`Provider::requests_per_minute_for`] and
+    /// [`crate::bedrock::Bedrock::requests_per_minute_for`] both resolve their figure through it, so
+    /// zero means the same thing to a gateway entry and to an AWS account.
+    pub fn at_most(self) -> Option<u64> {
+        match self {
+            Self::AtMost(per_minute) => Some(per_minute),
+            Self::Unlimited => None,
+        }
+    }
+}
+
+/// What `options.requestsPerMinute` states, where it states anything.
+///
+/// A whole number above zero is that many requests a minute. Zero is [`RequestsPerMinute::Unlimited`],
+/// a statement rather than an absence. Anything else (a negative number, a fractional one, a string,
+/// `true`, `null`, an array or an object) states nothing, so whatever the layer above said stays in
+/// force, as `contextWindow` and the figures of [`Patience`] are read.
+///
+/// Public, and read for a gateway entry's `options`, for each of its models, for an AWS entry's
+/// `options` and for each model an AWS entry lists, so a value that states nothing is handled the
+/// same way at all four.
+pub fn per_minute(value: Option<&serde_json::Value>) -> Option<RequestsPerMinute> {
+    match value.and_then(serde_json::Value::as_u64) {
+        Some(0) => Some(RequestsPerMinute::Unlimited),
+        Some(per_minute) => Some(RequestsPerMinute::AtMost(per_minute)),
+        None => None,
     }
 }
 
@@ -885,6 +975,11 @@ pub struct Provider {
     /// Nothing for an AWS entry: its account is what a client reaches and carries its own
     /// ([`crate::bedrock::Bedrock::patience`]), so the figures have one home.
     pub patience: Patience,
+    /// How often a request to this gateway may be sent, where its `options` states a figure.
+    ///
+    /// The gateway's own figure, which a model's own outranks and a model stating `0` cancels
+    /// ([`Provider::requests_per_minute_for`]). Nothing stated holds no request back.
+    pub requests_per_minute: Option<RequestsPerMinute>,
     /// Whether a `provider` entry wrote this provider, as against the environment naming it.
     ///
     /// `options.maxRetries` is stated in an entry, so a failure line names that setting only where
@@ -955,6 +1050,20 @@ pub enum Protocol {
     /// Ollama's own `/api/chat`, which an entry naming one of [`OLLAMA_SDKS`] speaks
     /// ([BACKEND-72](../../../docs/specs/backends.md#BACKEND-72)).
     Ollama,
+}
+
+impl Protocol {
+    /// The model ID for quota accounting. A Google path may spell its default publisher implicitly;
+    /// use the explicit spelling so both forms share a quota. Other protocols keep the sent ID.
+    pub(crate) fn quota_id(self, sent: &str) -> Cow<'_, str> {
+        if self == Self::GenerateContent
+            && let Some((publisher, name)) = generate_content_model_parts(sent)
+            && name == sent
+        {
+            return Cow::Owned(format!("{publisher}/{name}"));
+        }
+        Cow::Borrowed(sent)
+    }
 }
 
 impl Provider {
@@ -1152,6 +1261,11 @@ impl Provider {
         {
             protocol = Protocol::GenerateContent;
         }
+        // Read before the block's own headers are, so a header that would collide with one a
+        // model's own protocol fixes, not only the entry's, is refused: a model's `npm` may move
+        // its own requests to a protocol the entry's own headers were never checked against
+        // ([`Provider::protocol_for`]).
+        let models = models(entry.get("models"), id, stated, protocol, true);
         // A stated endpoint wins, so a block pointing a known name at a proxy or a private
         // deployment reaches the host it named rather than the one compiled in.
         //
@@ -1165,59 +1279,26 @@ impl Provider {
         // The credential header is this provider's own, whichever one `credential_header` chooses,
         // and a block naming a credential has already said how the request authenticates. Settled
         // here rather than in the parse so that Vertex refuses `x-goog-api-key` and nothing else
-        // has to know that is the name.
+        // has to know that is the name. A model whose own protocol differs from the entry's takes
+        // its credential in another header too, so every one a listed model may reach is refused
+        // beside the entry's own.
         let names_a_credential = !names(entry.get("env")).is_empty()
             || key_file.is_some()
             || options
                 .and_then(|options| string(options.get("apiKey")))
                 .is_some();
-        let credential_name = if id == GOOGLE_VERTEX_ID {
-            VERTEX_KEY_HEADER
-        } else if protocol == Protocol::Messages {
-            ANTHROPIC_KEY_HEADER
-        } else {
-            "authorization"
-        };
+        let (credential_names, fixed_names) = names_refused(id, protocol, &models);
         let (headers, headers_refused) = header_entries(
             options.and_then(|options| options.get("headers")),
-            credential_name,
+            &credential_names,
             names_a_credential,
-            Provider::fixed_header_names(protocol),
+            &fixed_names,
         );
         let endpoint_compiled_in = stated.is_none()
             && id != GOOGLE_VERTEX_ID
             && id != AWS_PROVIDER_ID
             && known_endpoint(id).is_some();
-        let cloudflare_ids = || {
-            (
-                string(options.and_then(|options| options.get("accountId"))),
-                string(options.and_then(|options| options.get("gatewayId"))),
-            )
-        };
-        let base_url = match stated {
-            Some(url) => url.to_string(),
-            None if id == CLOUDFLARE_WORKERS_AI_ID || id == CLOUDFLARE_AI_GATEWAY_ID => {
-                let (account, gateway) = cloudflare_ids();
-                cloudflare_endpoint(id, account.as_deref(), gateway.as_deref())?
-            }
-            None if id == GOOGLE_VERTEX_ID && project.is_none() => {
-                VERTEX_EXPRESS_ENDPOINT.to_string()
-            }
-            None if id == GOOGLE_VERTEX_ID => vertex_endpoint(
-                project.as_deref(),
-                string(options.and_then(|options| options.get("location"))).as_deref(),
-            )?,
-            // The table's address for this id is the one its own protocol is spoken at, so an entry
-            // that names another protocol has no address here and says where its service is.
-            None if id == ANTHROPIC_ID && protocol != Protocol::Messages => return None,
-            // The reverse, for an id of someone's choosing: `protocol_of` only resolves one of
-            // those to Messages when it names the Anthropic SDK, and there is no compiled or
-            // generated address here for it either. A known id or a Cloudflare one never reaches
-            // this arm with `protocol == Messages`, since `protocol_of` excepts an id with an
-            // address of its own unless it also states one.
-            None if id != ANTHROPIC_ID && protocol == Protocol::Messages => return None,
-            None => known_endpoint(id)?.to_string(),
-        };
+        let base_url = base_url_for(id, protocol, stated, project.as_deref(), options)?;
 
         Some(Self {
             id: id.to_string(),
@@ -1237,9 +1318,11 @@ impl Provider {
             key_file,
             stored_key: None,
             endpoint_compiled_in,
-            models: models(entry.get("models"), true),
+            models,
             context_window: options.and_then(|options| positive(options.get("contextWindow"))),
             patience: Patience::from_options(options),
+            requests_per_minute: options
+                .and_then(|options| per_minute(options.get("requestsPerMinute"))),
             written_in_entry: true,
             set_cache_key: options
                 .and_then(|options| options.get("setCacheKey"))
@@ -1296,6 +1379,7 @@ impl Provider {
             models: Vec::new(),
             context_window: None,
             patience: Patience::default(),
+            requests_per_minute: None,
             written_in_entry: false,
             set_cache_key: false,
             output_budget: None,
@@ -1321,10 +1405,26 @@ impl Provider {
     ) -> Option<Self> {
         let region = string(options?.get("region"))?;
         let profile = string(options.and_then(|options| options.get("profile")));
-        let models = models(entry.get("models"), false);
+        // Bedrock is reached on its own signed protocol, never through `Protocol`, so a model's own
+        // `npm` has nothing to outrank here.
+        let models = models(
+            entry.get("models"),
+            id,
+            None,
+            Protocol::ChatCompletions,
+            false,
+        );
         let entries = bedrock_entries(entry.get("models"));
+        let rates = bedrock_rates(entry.get("models"));
         let bedrock = crate::bedrock::Bedrock::from_provider(region, profile, entries)?
-            .with_patience(Patience::from_options(options));
+            .with_patience(Patience::from_options(options))
+            // The same key the gateway path reads, stated once for the account and once for each
+            // model the block lists, which is what an AWS entry has in place of a gateway's entry
+            // figure.
+            .with_requests_per_minute(
+                options.and_then(|options| per_minute(options.get("requestsPerMinute"))),
+                rates,
+            );
         // Bedrock takes a signature over the request and the headers it is computed across, so a
         // header added from a file would either be left out of the signature or change what was
         // signed. Every name an AWS entry writes is refused for that reason rather than some of
@@ -1345,6 +1445,8 @@ impl Provider {
             models,
             context_window: None,
             patience: Patience::default(),
+            requests_per_minute: options
+                .and_then(|options| per_minute(options.get("requestsPerMinute"))),
             written_in_entry: true,
             set_cache_key: false,
             output_budget: None,
@@ -1368,6 +1470,21 @@ impl Provider {
         self.protocol
     }
 
+    /// The protocol the model listed under `key` has its own requests written in: its own `npm`
+    /// where the block names one on it, which outranks the entry's, and [`Self::protocol`]
+    /// otherwise ([BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)).
+    ///
+    /// Read by the map key, not the sent id: two keys may share one sent id and still speak
+    /// different protocols, as they may hold different options
+    /// ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
+    ///
+    /// A name this block does not list is not a model it can answer this about: a row a listing
+    /// fetched cannot say which protocol it takes, so it is offered under the entry's.
+    pub fn protocol_for(&self, key: &str) -> Protocol {
+        self.model(key)
+            .map_or(self.protocol, |model| model.protocol)
+    }
+
     /// Whether a `provider` entry wrote this provider, so `options.maxRetries` has a place to be
     /// stated. False for the Vertex service the environment names.
     pub fn written_in_entry(&self) -> bool {
@@ -1379,24 +1496,60 @@ impl Provider {
         format!("{}/chat/completions", self.base_url)
     }
 
+    /// The URL one request in the Messages protocol goes to.
+    pub fn messages_url(&self) -> String {
+        format!("{}/messages", self.base_url)
+    }
+
+    /// The URL one request in the Responses protocol goes to.
+    pub fn responses_url(&self) -> String {
+        format!("{}/responses", self.base_url)
+    }
+
+    /// The URL one request in Ollama's own protocol goes to.
+    pub fn ollama_chat_url(&self) -> String {
+        format!("{}/chat", self.base_url)
+    }
+
     /// The URL one OpenAI-style image generation request goes to.
     pub fn images_generations_url(&self) -> String {
         format!("{}/images/generations", self.base_url)
     }
 
+    /// The URL one OpenAI-style image edit request goes to (IMAGEGEN-12).
+    pub fn images_edits_url(&self) -> String {
+        format!("{}/images/edits", self.base_url)
+    }
+
     /// The URL one request for a reply goes to, whichever protocol it is written in.
     ///
-    /// The one a refusal is remembered against and a diagnostic names, so neither says a route this
-    /// service does not have.
+    /// This is the entry's own route. A diagnostic names it for the entry, and a refusal is
+    /// remembered against [`Self::learned_route_for`], the fixed route a particular model's own
+    /// protocol gives ([`Self::protocol_for`]), not necessarily this one.
     pub fn completion_url(&self) -> String {
-        match self.protocol() {
+        self.url_for(self.protocol())
+    }
+
+    /// The URL a refusal of a field is remembered against for the model listed under `key`: the
+    /// fixed route its own protocol speaks at ([`Self::protocol_for`]), not necessarily the
+    /// entry's.
+    ///
+    /// Two models that share one sent id but speak different protocols are learned apart, as
+    /// they are addressed apart, rather than one's refusal of a field answering for the other's.
+    pub fn learned_route_for(&self, key: &str) -> String {
+        self.url_for(self.protocol_for(key))
+    }
+
+    /// The URL a request in `protocol` goes to.
+    fn url_for(&self, protocol: Protocol) -> String {
+        match protocol {
             Protocol::ChatCompletions => self.chat_completions_url(),
-            Protocol::Messages => format!("{}/messages", self.base_url),
+            Protocol::Messages => self.messages_url(),
             Protocol::GenerateContent => {
                 format!("{}/publishers/{VERTEX_PUBLISHER}/models", self.base_url)
             }
-            Protocol::Responses => format!("{}/responses", self.base_url),
-            Protocol::Ollama => format!("{}/chat", self.base_url),
+            Protocol::Responses => self.responses_url(),
+            Protocol::Ollama => self.ollama_chat_url(),
         }
     }
 
@@ -1414,20 +1567,7 @@ impl Provider {
     /// `@` or `:` would send the key to another route than the one named; such a name has no URL.
     /// `streaming` picks the route that answers as server-sent events.
     pub fn generate_content_url(&self, model: &str, streaming: bool) -> Option<String> {
-        let (publisher, name) = match model.split_once('/') {
-            Some((publisher, name)) => (publisher, name),
-            None => (VERTEX_PUBLISHER, model),
-        };
-        // Dots alone are a step up or in place, which a client resolves before it sends.
-        let part_ok = |part: &str| {
-            !part.chars().all(|c| c == '.')
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        };
-        if !part_ok(publisher) || !part_ok(name) {
-            return None;
-        }
+        let (publisher, name) = generate_content_model_parts(model)?;
         let route = if streaming {
             "streamGenerateContent?alt=sse"
         } else {
@@ -1489,12 +1629,27 @@ impl Provider {
     /// way and takes it in `x-goog-api-key`. The only place either header is chosen, so a request
     /// and a roster cannot disagree about it.
     pub fn credential_header(&self, token: &str) -> (&'static str, String) {
-        if self.id == GOOGLE_VERTEX_ID {
-            (VERTEX_KEY_HEADER, token.to_string())
-        } else if self.protocol == Protocol::Messages {
-            (ANTHROPIC_KEY_HEADER, token.to_string())
+        self.credential_header_in(self.protocol, token)
+    }
+
+    /// [`Self::credential_header`] for the model listed under `key`, in its own protocol rather
+    /// than the entry's where its `npm` moved it to another one
+    /// ([`Self::protocol_for`], [BACKEND-57](../../../docs/specs/backends.md#BACKEND-57),
+    /// [BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)): a request this client signs for
+    /// that model carries the credential the model's own protocol takes, not the entry's.
+    pub fn credential_header_for(&self, key: &str, token: &str) -> (&'static str, String) {
+        self.credential_header_in(self.protocol_for(key), token)
+    }
+
+    /// [`Self::credential_header`] and [`Self::credential_header_for`], once: both differ only in
+    /// which protocol they read, so a block naming a credential header's name is read once here
+    /// for both.
+    fn credential_header_in(&self, protocol: Protocol, token: &str) -> (&'static str, String) {
+        let name = credential_header_name(&self.id, protocol);
+        if name == "authorization" {
+            (name, format!("Bearer {token}"))
         } else {
-            ("authorization", format!("Bearer {token}"))
+            (name, token.to_string())
         }
     }
 
@@ -1558,7 +1713,14 @@ impl Provider {
     /// is written for. Here beside [`Provider::credential_header`] so a request and a roster state
     /// both and cannot disagree about either.
     pub fn fixed_headers(&self) -> &'static [(&'static str, &'static str)] {
-        match self.protocol() {
+        Self::fixed_headers_for(self.protocol())
+    }
+
+    /// [`Self::fixed_headers`] for `protocol` directly, so a client whose request is in a model's
+    /// own protocol rather than the entry's ([`Self::protocol_for`]) asks for the headers that
+    /// protocol fixes, not the ones the entry's own would.
+    pub fn fixed_headers_for(protocol: Protocol) -> &'static [(&'static str, &'static str)] {
+        match protocol {
             Protocol::ChatCompletions
             | Protocol::GenerateContent
             | Protocol::Responses
@@ -1676,16 +1838,26 @@ impl Provider {
     /// [BACKEND-15]: ../../../docs/specs/backends.md#BACKEND-15
     /// [BACKEND-61]: ../../../docs/specs/backends.md#BACKEND-61
     pub fn retrieving_models(&self) -> &'static [&'static str] {
-        if self.protocol == Protocol::ChatCompletions {
+        Self::retrieving_models_for_protocol(self.protocol)
+    }
+
+    /// [`Self::retrieving_models`] for `protocol` directly, so a model whose own `npm` moved it to
+    /// another protocol than the entry's ([`Self::protocol_for`]) is asked by the one its own
+    /// requests are sent in, not the entry's: a search model sent over chat completions still
+    /// searches, whatever route the entry defaults to.
+    fn retrieving_models_for_protocol(protocol: Protocol) -> &'static [&'static str] {
+        if protocol == Protocol::ChatCompletions {
             RETRIEVING_MODELS
         } else {
             &[]
         }
     }
 
-    /// Whether `wire`, the name this service is sent, is one of [`Provider::retrieving_models`].
-    pub fn retrieves(&self, wire: &str) -> bool {
-        self.retrieving_models().contains(&wire)
+    /// Whether `wire`, the name this service is sent for the model listed under `key`, is one of
+    /// the ids that search the web before they reply, in `key`'s own protocol
+    /// ([`Self::protocol_for`]) rather than the entry's.
+    pub fn retrieves(&self, key: &str, wire: &str) -> bool {
+        Self::retrieving_models_for_protocol(self.protocol_for(key)).contains(&wire)
     }
 
     /// Whether a request to this service carries `cache_control` marks on the prefix it will send
@@ -1785,6 +1957,17 @@ impl Provider {
             .context_window
             .or(self.context_window)
             .unwrap_or(self.assumed_window())
+    }
+
+    /// How often a request to `model` may be sent, where anything states a figure.
+    ///
+    /// The model's own statement, else this entry's, else nothing. A model that stated `0` said it
+    /// is not held to the entry's figure, so it answers `None` rather than the entry's number.
+    pub fn requests_per_minute_for(&self, model: &Model) -> Option<u64> {
+        model
+            .requests_per_minute
+            .or(self.requests_per_minute)
+            .and_then(RequestsPerMinute::at_most)
     }
 
     /// The budget a conversation with `model` gets: [`Provider::window_of`], less the reply's share
@@ -2024,6 +2207,64 @@ pub(crate) fn protocol_of(id: &str, npm: Option<&str>, stated: Option<&str>) -> 
     }
 }
 
+/// The protocol a model's own `npm` moves it to, where the entry's own address can speak it, and
+/// `entry_protocol` otherwise: `npm` naming none, `google-vertex` and `amazon-bedrock`, whose
+/// protocols are fixed by the id and never by a model's `npm` any more than by the entry's
+/// (BACKEND-57, BACKEND-58), and an override [`protocol_of`] resolves to a protocol this entry has
+/// no address for.
+///
+/// The last of those is [BACKEND-17](#BACKEND-17)'s requirement applied to a model rather than the
+/// entry: a stated endpoint speaks whatever protocol the block says, but with none, every id's
+/// compiled or generated address speaks only the protocols [`compiled_endpoint_speaks`] lists for
+/// it, so a model naming an SDK that would move it to any other protocol, with no endpoint of its
+/// own to reach, is left on `entry_protocol`, exactly as the whole entry would be dropped for the
+/// same mismatch in [`Provider::one`].
+fn model_protocol(
+    gateway_id: &str,
+    npm: Option<&str>,
+    stated: Option<&str>,
+    entry_protocol: Protocol,
+) -> Protocol {
+    let Some(npm) = npm else {
+        return entry_protocol;
+    };
+    if gateway_id == GOOGLE_VERTEX_ID || gateway_id == AWS_PROVIDER_ID {
+        return entry_protocol;
+    }
+    let protocol = protocol_of(gateway_id, Some(npm), stated);
+    if stated.is_none() && !compiled_endpoint_speaks(gateway_id, protocol) {
+        return entry_protocol;
+    }
+    protocol
+}
+
+/// Whether `id`'s own compiled or generated address, reached with no stated `baseURL`, speaks
+/// `protocol`.
+///
+/// `anthropic`'s compiled address speaks Messages alone ([BACKEND-57](#BACKEND-57)). `openai`'s
+/// speaks the Responses protocol as well as chat completions, both at the one host
+/// ([BACKEND-17](#BACKEND-17), [BACKEND-61](#BACKEND-61)). Every other id with
+/// [an endpoint of its own](has_an_endpoint_of_its_own), a known name or a Cloudflare one, speaks
+/// chat completions alone there: the protocol [`protocol_of`] gives such an id naming no SDK of its
+/// own. An id with no address of its own speaks whatever is asked of it, since
+/// [`Provider::one`] already refuses such an entry unless it is one of these, or states a
+/// `baseURL`, which this is never asked about.
+///
+/// Used only to decide whether a model's own `npm` may move it to `protocol` with no endpoint of
+/// the model's own: an `openai` model naming an Ollama SDK, or any other id's naming the Responses
+/// one, would otherwise keep that id's compiled address and reach a route it does not speak there.
+fn compiled_endpoint_speaks(id: &str, protocol: Protocol) -> bool {
+    if id == ANTHROPIC_ID {
+        protocol == Protocol::Messages
+    } else if id == OPENAI_ID {
+        matches!(protocol, Protocol::Responses | Protocol::ChatCompletions)
+    } else if has_an_endpoint_of_its_own(id) {
+        protocol == Protocol::ChatCompletions
+    } else {
+        true
+    }
+}
+
 /// Whether `url` reaches the same host and port as the endpoint compiled in for [`OPENAI_ID`].
 ///
 /// Case, a trailing dot on the host and a port that is the scheme's default are spellings of the
@@ -2152,6 +2393,45 @@ pub(crate) fn cloudflare_endpoint(
     ))
 }
 
+/// [`Provider::one`]'s base URL for an entry of `id`, speaking `protocol`, or `None` where it
+/// describes no reachable service.
+///
+/// A stated endpoint wins, so a block pointing a known name at a proxy or a private deployment
+/// reaches the host it named rather than the one compiled in.
+fn base_url_for(
+    id: &str,
+    protocol: Protocol,
+    stated: Option<&str>,
+    project: Option<&str>,
+    options: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Option<String> {
+    match stated {
+        Some(url) => Some(url.to_string()),
+        None if id == CLOUDFLARE_WORKERS_AI_ID || id == CLOUDFLARE_AI_GATEWAY_ID => {
+            let account = string(options.and_then(|options| options.get("accountId")));
+            let gateway = string(options.and_then(|options| options.get("gatewayId")));
+            cloudflare_endpoint(id, account.as_deref(), gateway.as_deref())
+        }
+        None if id == GOOGLE_VERTEX_ID && project.is_none() => {
+            Some(VERTEX_EXPRESS_ENDPOINT.to_string())
+        }
+        None if id == GOOGLE_VERTEX_ID => vertex_endpoint(
+            project,
+            string(options.and_then(|options| options.get("location"))).as_deref(),
+        ),
+        // The table's address for this id is the one its own protocol is spoken at, so an entry
+        // that names another protocol has no address here and says where its service is.
+        None if id == ANTHROPIC_ID && protocol != Protocol::Messages => None,
+        // The reverse, for an id of someone's choosing: `protocol_of` only resolves one of those
+        // to Messages when it names the Anthropic SDK, and there is no compiled or generated
+        // address here for it either. A known id or a Cloudflare one never reaches this arm with
+        // `protocol == Messages`, since `protocol_of` excepts an id with an address of its own
+        // unless it also states one.
+        None if id != ANTHROPIC_ID && protocol == Protocol::Messages => None,
+        None => known_endpoint(id).map(ToString::to_string),
+    }
+}
+
 /// A string value with surrounding space removed, or `None` when nothing is left.
 fn string(value: Option<&serde_json::Value>) -> Option<String> {
     value
@@ -2204,6 +2484,31 @@ fn bedrock_entries(value: Option<&serde_json::Value>) -> Vec<crate::bedrock::Ent
         .collect()
 }
 
+/// The rate one of a `provider` block's models states for itself, keyed by the id a request names.
+///
+/// Read from the same `options` a request carries, and only where the value states something, so a
+/// model that states nothing is not held to a figure of its own. An AWS entry's model id is the key
+/// it was listed under, which is the id a request names
+/// ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
+fn bedrock_rates(value: Option<&serde_json::Value>) -> Vec<(String, RequestsPerMinute)> {
+    let Some(serde_json::Value::Object(block)) = value else {
+        return Vec::new();
+    };
+    block
+        .iter()
+        .filter_map(|(id, entry)| {
+            // A value met while iterating the block, with no key to look it up by.
+            let entry = entry.as_object();
+            per_minute(
+                entry
+                    .and_then(|entry| object(entry, "options"))
+                    .and_then(|options| options.get("requestsPerMinute")),
+            )
+            .map(|stated| (id.clone(), stated))
+        })
+        .collect()
+}
+
 /// The names one `headers` block is keyed by.
 fn header_names(value: Option<&serde_json::Value>) -> impl Iterator<Item = String> + '_ {
     let block = match value {
@@ -2213,19 +2518,65 @@ fn header_names(value: Option<&serde_json::Value>) -> impl Iterator<Item = Strin
     block.into_iter().flat_map(|block| block.keys().cloned())
 }
 
+/// The header an entry of `id` speaking `protocol` takes its credential in, Vertex AI's own
+/// `x-goog-api-key`, `x-api-key` for Messages, `authorization` otherwise.
+///
+/// Shared by [`Provider::credential_header_in`], which builds the credential from it with a
+/// token already at hand, and [`names_refused`], which only needs the name.
+fn credential_header_name(id: &str, protocol: Protocol) -> &'static str {
+    if id == GOOGLE_VERTEX_ID {
+        VERTEX_KEY_HEADER
+    } else if protocol == Protocol::Messages {
+        ANTHROPIC_KEY_HEADER
+    } else {
+        "authorization"
+    }
+}
+
+/// [`Provider::one`]'s credential header name and fixed header names for `header_entries` to
+/// refuse: the entry's own, speaking `protocol`, and every listed model's own
+/// ([`Provider::protocol_for`]), deduplicated.
+///
+/// A model whose own protocol differs from the entry's takes its credential in another header
+/// too, so every one a listed model may reach is refused beside the entry's own, and the same
+/// for the fixed headers each protocol attaches.
+fn names_refused(
+    id: &str,
+    protocol: Protocol,
+    models: &[Model],
+) -> (Vec<&'static str>, Vec<&'static str>) {
+    let mut credential_names = vec![credential_header_name(id, protocol)];
+    let mut fixed_names = Provider::fixed_header_names(protocol).to_vec();
+    for model in models {
+        let name = credential_header_name(id, model.protocol);
+        if !credential_names.contains(&name) {
+            credential_names.push(name);
+        }
+        for name in Provider::fixed_header_names(model.protocol) {
+            if !fixed_names.contains(name) {
+                fixed_names.push(name);
+            }
+        }
+    }
+    (credential_names, fixed_names)
+}
+
 /// The `headers` block as headers to send and names refused.
 ///
-/// `credential_name` is the header this provider's credential goes in, refused where the block
-/// named somewhere for a credential to live: two things authenticating one request is a request
-/// nobody can read the authentication of, and which of them won would depend on the order headers
-/// were attached in.
+/// `credential_names` are the headers a credential of this block's own may go in, refused where
+/// the block named one of them: two things authenticating one request is a request nobody can
+/// read the authentication of, and which of them won would depend on the order headers were
+/// attached in. More than one name where a model the block lists has its own `npm` moving it to
+/// another protocol than the entry's: that model's request is signed in the header its own
+/// protocol takes, not the entry's ([`Provider::protocol_for`]).
 ///
-/// `fixed_names` is `Provider::fixed_header_names` for this entry's protocol, refused the same
-/// way and for the same reason: those are attached before a configured header regardless of a
-/// credential, and a block naming one would go out beside it rather than in its place.
+/// `fixed_names` is `Provider::fixed_header_names` for the entry's protocol and every listed
+/// model's own, refused the same way and for the same reason: those are attached before a
+/// configured header regardless of a credential, and a block naming one would go out beside it
+/// rather than in its place, whichever of the block's requests carries it.
 fn header_entries(
     value: Option<&serde_json::Value>,
-    credential_name: &str,
+    credential_names: &[&str],
     names_a_credential: bool,
     fixed_names: &[&str],
 ) -> (Vec<Header>, Vec<(String, HeaderFault)>) {
@@ -2252,7 +2603,10 @@ fn header_entries(
             fault(HeaderFault::NotAName)
         } else if FRAMING.contains(&name.as_str())
             || fixed_names.contains(&name.as_str())
-            || (names_a_credential && name == credential_name.to_ascii_lowercase())
+            || (names_a_credential
+                && credential_names
+                    .iter()
+                    .any(|credential_name| name == credential_name.to_ascii_lowercase()))
             || kept.iter().any(|held| held.name == name)
         {
             fault(HeaderFault::Reserved)
@@ -2351,9 +2705,18 @@ pub(crate) fn account_models(
 
 /// The `models` block, in the order the file listed it.
 ///
-/// `aliases` is set for a gateway and not for AWS. An AWS entry's model id is the key, and `modelID`
-/// and `id` do not replace it ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
-fn models(value: Option<&serde_json::Value>, aliases: bool) -> Vec<Model> {
+/// `gateway_id` and `stated` are the entry's own, read again for a model that names its own `npm`
+/// ([BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)); `entry_protocol` is the entry's
+/// already-resolved protocol, kept for a model that names none. `aliases` is set for a gateway and
+/// not for AWS. An AWS entry's model id is the key, and `modelID` and `id` do not replace it
+/// ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
+fn models(
+    value: Option<&serde_json::Value>,
+    gateway_id: &str,
+    stated: Option<&str>,
+    entry_protocol: Protocol,
+    aliases: bool,
+) -> Vec<Model> {
     let Some(serde_json::Value::Object(block)) = value else {
         return Vec::new();
     };
@@ -2362,6 +2725,8 @@ fn models(value: Option<&serde_json::Value>, aliases: bool) -> Vec<Model> {
         .map(|(key, body)| {
             // A value met while iterating the block, with no key to look it up by.
             let entry = body.as_object();
+            let npm = entry.and_then(|entry| string(entry.get("npm")));
+            let protocol = model_protocol(gateway_id, npm.as_deref(), stated, entry_protocol);
             let sent = if aliases {
                 entry
                     .and_then(|entry| {
@@ -2382,8 +2747,13 @@ fn models(value: Option<&serde_json::Value>, aliases: bool) -> Vec<Model> {
                 key: key.clone(),
                 id: sent,
                 name,
+                npm,
+                protocol,
                 context_window: entry.and_then(|entry| window(entry.get("limit"))),
                 output_limit: entry.and_then(|entry| ceiling(entry.get("limit"))),
+                requests_per_minute: entry
+                    .and_then(|entry| object(entry, "options"))
+                    .and_then(|options| per_minute(options.get("requestsPerMinute"))),
                 options: entry.and_then(|entry| {
                     object(entry, "options")
                         .filter(|options| !options.is_empty())
@@ -3566,6 +3936,158 @@ mod tests {
             provider.window_of(provider.model("pinned").expect("offered")),
             8192
         );
+    }
+
+    /// A block states how often a request may be sent, on the entry and on one model, and a model's
+    /// own figure is the one that applies to it (BACKEND-55).
+    #[test]
+    fn a_block_states_how_often_a_request_may_be_sent() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"plain": {}, "pinned": {"options": {"requestsPerMinute": 20}}}
+            }}}"#);
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("plain").unwrap()),
+            Some(200)
+        );
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("pinned").unwrap()),
+            Some(20),
+            "a model's own figure is not the one that applied to it"
+        );
+    }
+
+    /// A model that states zero is not held to its entry's figure, and the entry's figure stays in
+    /// force for its other models.
+    #[test]
+    fn a_model_stating_zero_is_not_held_to_its_entrys_figure() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"free": {"options": {"requestsPerMinute": 0}}, "held": {}}
+            }}}"#);
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("free").unwrap()),
+            None
+        );
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("held").unwrap()),
+            Some(200),
+            "cancelling the figure for one model left no other model held to it"
+        );
+    }
+
+    /// Nothing stated holds no request back, on a gateway and on a model, which is how a block
+    /// written before this figure existed is read.
+    #[test]
+    fn a_gateway_stating_no_figure_holds_no_request_back() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1"},
+                "models": {"m": {}}
+            }}}"#);
+        assert_eq!(provider.requests_per_minute, None);
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("m").unwrap()),
+            None
+        );
+    }
+
+    /// A value that is not a whole number states nothing, on the footing `contextWindow` is read:
+    /// a mistyped figure costs the setting and leaves the entry reachable.
+    #[test]
+    fn a_figure_for_a_request_rate_that_is_not_a_whole_number_states_nothing() {
+        for spelling in [r#""200""#, "-1", "1.5", "true", "null", "[]", r#"{"n": 2}"#] {
+            let text = r#"{"provider": {"gw": {"options": {
+                "baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"m": {"options": {"requestsPerMinute": SPELLING}}}}}}"#;
+            let provider = one(&text.replace("SPELLING", spelling));
+            assert_eq!(
+                provider.requests_per_minute_for(provider.model("m").unwrap()),
+                Some(200),
+                "{spelling} was read as a statement"
+            );
+        }
+    }
+
+    /// The figure is this program's own, so neither model options nor the chosen variant may
+    /// supply it in a request. Other options are still carried (BACKEND-15).
+    #[test]
+    fn the_request_body_carries_no_figure_for_how_often_a_request_may_be_sent() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"m": {
+                    "options": {"temperature": 0.2, "requestsPerMinute": 20},
+                    "variants": {"cold": {"temperature": 0.1, "requestsPerMinute": 1}}
+                }}
+            }}}"#);
+        let model = provider.model("m").unwrap();
+        for (variant, temperature) in [(None, 0.2), (Some("cold"), 0.1)] {
+            let options = model.request_options(variant).unwrap();
+            assert_eq!(
+                options,
+                serde_json::Map::from_iter([(
+                    "temperature".to_string(),
+                    serde_json::json!(temperature)
+                ),])
+            );
+            assert_eq!(provider.requests_per_minute_for(model), Some(20));
+        }
+    }
+
+    /// BACKEND-55: an AWS entry states the same figure a gateway's block states, once for the
+    /// account and once for a model of it, and the two resolve the way they do for a gateway. A
+    /// model's own figure is the one that applies to it, and a model that stated zero is not held to
+    /// the account's. The regression rejected is the block carrying a figure no client reaching the
+    /// account can read, which leaves every request to it pacing on whatever a client assumed.
+    #[test]
+    fn an_aws_block_states_how_often_a_request_to_it_may_be_sent() {
+        let account = one(r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "requestsPerMinute": 60},
+                "models": {
+                    "pinned-arn": {"options": {"requestsPerMinute": 5}},
+                    "free-arn": {"options": {"requestsPerMinute": 0}},
+                    "plain-arn": {}
+                }
+            }}}"#)
+        .bedrock
+        .unwrap();
+        assert_eq!(account.requests_per_minute_for("pinned-arn"), Some(5));
+        assert_eq!(
+            account.requests_per_minute_for("plain-arn"),
+            Some(60),
+            "a model stating none was not held to the account's figure"
+        );
+        assert_eq!(account.requests_per_minute_for("free-arn"), None);
+        assert_eq!(
+            account.requests_per_minute_for("an-arn-the-block-never-listed"),
+            Some(60),
+            "a name the account does not offer lost the account's figure"
+        );
+
+        let silent = one(r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2"},
+                "models": {"plain-arn": {}}
+            }}}"#)
+        .bedrock
+        .unwrap();
+        assert_eq!(silent.requests_per_minute_for("plain-arn"), None);
+    }
+
+    /// A value that is not a whole number states nothing on an AWS model's own `options` too, so a
+    /// mistyped figure costs the setting and leaves the account's figure in force, as it does for a
+    /// gateway's model.
+    #[test]
+    fn an_aws_model_stating_a_figure_that_is_not_a_whole_number_is_held_to_the_accounts() {
+        for spelling in [r#""200""#, "-1", "1.5", "true", "null", "[]", r#"{"n": 2}"#] {
+            let text = r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "requestsPerMinute": 60},
+                "models": {"an-arn": {"options": {"requestsPerMinute": SPELLING}}}}}}"#;
+            let account = one(&text.replace("SPELLING", spelling)).bedrock.unwrap();
+            assert_eq!(
+                account.requests_per_minute_for("an-arn"),
+                Some(60),
+                "{spelling} was read as a statement"
+            );
+        }
     }
 
     /// A provider window that is not a whole number above zero says nothing, as an unusable model
@@ -4911,6 +5433,276 @@ mod tests {
         assert_eq!(vertex.protocol(), Protocol::ChatCompletions);
     }
 
+    /// BACKEND-61: a model's own `npm` outranks its entry's, so one entry may offer one model over
+    /// the Responses API and another over chat completions. An entry naming none is reached in chat
+    /// completions by default here, so a model that also names none keeps that, and a name this
+    /// block does not list, such as a row a listing fetched, is not a model it can answer this
+    /// about and keeps the entry's protocol too ([BACKEND-19](../../../docs/specs/backends.md#BACKEND-19)).
+    #[test]
+    fn a_model_naming_ai_sdk_openai_under_an_entry_that_names_none_sends_to_responses() {
+        let provider = one(r#"{"provider": {"a-gateway": {
+                "env": ["A_KEY"],
+                "options": {"baseURL": "https://gateway.example.invalid/v1"},
+                "models": {
+                    "responds": {"npm": "@ai-sdk/openai"},
+                    "default": {}
+                }
+            }}}"#);
+        assert_eq!(provider.protocol(), Protocol::ChatCompletions);
+        assert_eq!(provider.protocol_for("responds"), Protocol::Responses);
+        assert_eq!(provider.protocol_for("default"), Protocol::ChatCompletions);
+        // A name this block does not list keeps the entry's protocol, as a fetched roster row does.
+        assert_eq!(provider.protocol_for("unlisted"), Protocol::ChatCompletions);
+    }
+
+    /// BACKEND-61, the reverse of the test above: an entry naming `@ai-sdk/openai` is reached in the
+    /// Responses protocol by default, so a model naming `@ai-sdk/openai-compatible` moves only that
+    /// model to chat completions, and a sibling naming none keeps the entry's Responses.
+    #[test]
+    fn a_model_naming_ai_sdk_openai_compatible_overrides_an_entrys_ai_sdk_openai_to_chat_completions()
+     {
+        let provider = one(r#"{"provider": {"a-gateway": {
+                "npm": "@ai-sdk/openai",
+                "env": ["A_KEY"],
+                "options": {"baseURL": "https://gateway.example.invalid/v1"},
+                "models": {
+                    "compatible": {"npm": "@ai-sdk/openai-compatible"},
+                    "default": {}
+                }
+            }}}"#);
+        assert_eq!(provider.protocol(), Protocol::Responses);
+        assert_eq!(
+            provider.protocol_for("compatible"),
+            Protocol::ChatCompletions
+        );
+        assert_eq!(provider.protocol_for("default"), Protocol::Responses);
+    }
+
+    /// BACKEND-61: a model naming `@ai-sdk/openai-compatible` under the `openai` id, whose entry
+    /// also names `@ai-sdk/openai`, sends that model's requests to chat completions, as naming it on
+    /// the entry already does ([BACKEND-17](../../../docs/specs/backends.md#BACKEND-17)).
+    #[test]
+    fn a_model_naming_ai_sdk_openai_compatible_under_an_entry_naming_ai_sdk_openai_sends_to_chat_completions()
+     {
+        let provider = one(r#"{"provider": {"openai": {
+                "npm": "@ai-sdk/openai",
+                "env": ["A_KEY"],
+                "models": {"compatible": {"npm": "@ai-sdk/openai-compatible"}}
+            }}}"#);
+        assert_eq!(provider.protocol(), Protocol::Responses);
+        assert_eq!(
+            provider.protocol_for("compatible"),
+            Protocol::ChatCompletions
+        );
+    }
+
+    /// BACKEND-57, BACKEND-61: a model's own `npm` naming the Anthropic SDK moves only that model
+    /// to the Messages protocol, under a `baseURL` of the entry's own stating the gateway it moves
+    /// to is reachable there. The request that model is sent is signed as Messages is, in
+    /// `x-api-key` beside `anthropic-version`, and a sibling naming none still goes as chat
+    /// completions does, with a bearer token and no fixed header.
+    #[test]
+    fn a_models_own_npm_naming_the_anthropic_sdk_moves_only_that_model_to_messages() {
+        let provider = one(r#"{"provider": {"a-gateway": {
+                "env": ["A_KEY"],
+                "options": {"baseURL": "https://gateway.example.invalid/v1"},
+                "models": {
+                    "claude": {"npm": "@ai-sdk/anthropic"},
+                    "default": {}
+                }
+            }}}"#);
+        assert_eq!(provider.protocol(), Protocol::ChatCompletions);
+        assert_eq!(provider.protocol_for("claude"), Protocol::Messages);
+        assert_eq!(provider.protocol_for("default"), Protocol::ChatCompletions);
+
+        assert_eq!(
+            provider.credential_header_for("claude", "a-token"),
+            ("x-api-key", "a-token".to_string())
+        );
+        assert_eq!(
+            Provider::fixed_headers_for(provider.protocol_for("claude")),
+            [("anthropic-version", "2023-06-01")]
+        );
+
+        assert_eq!(
+            provider.credential_header_for("default", "a-token"),
+            ("authorization", "Bearer a-token".to_string())
+        );
+        assert!(Provider::fixed_headers_for(provider.protocol_for("default")).is_empty());
+    }
+
+    /// The reverse of the test above: a model naming the OpenAI-compatible SDK under an `anthropic`
+    /// entry that states its own `baseURL`, as the chat completions it moves that model to needs
+    /// ([BACKEND-17](../../../docs/specs/backends.md#BACKEND-17)), moves only that model off
+    /// Messages, to a bearer token and no fixed header, while a sibling naming none is still
+    /// signed as the entry's own Messages protocol is.
+    #[test]
+    fn a_models_own_npm_naming_the_openai_compatible_sdk_moves_only_that_model_off_messages() {
+        let provider = one(r#"{"provider": {"anthropic": {
+                "env": ["A_KEY"],
+                "options": {"baseURL": "https://litellm.example.invalid/v1"},
+                "models": {
+                    "compatible": {"npm": "@ai-sdk/openai-compatible"},
+                    "default": {}
+                }
+            }}}"#);
+        assert_eq!(provider.protocol(), Protocol::Messages);
+        assert_eq!(
+            provider.protocol_for("compatible"),
+            Protocol::ChatCompletions
+        );
+        assert_eq!(provider.protocol_for("default"), Protocol::Messages);
+
+        assert_eq!(
+            provider.credential_header_for("compatible", "a-token"),
+            ("authorization", "Bearer a-token".to_string())
+        );
+        assert!(Provider::fixed_headers_for(provider.protocol_for("compatible")).is_empty());
+
+        assert_eq!(
+            provider.credential_header_for("default", "a-token"),
+            ("x-api-key", "a-token".to_string())
+        );
+        assert_eq!(
+            Provider::fixed_headers_for(provider.protocol_for("default")),
+            [("anthropic-version", "2023-06-01")]
+        );
+    }
+
+    /// A header a listed model's own protocol fixes is refused though the entry's own protocol
+    /// does not fix it, since that model's own request carries it before a configured header does
+    /// just as the entry's own protocol's fixed headers are: a block naming `anthropic-version` or
+    /// `x-api-key` here would have gone out beside the one `claude`'s request already carries.
+    #[test]
+    fn a_header_a_listed_models_own_protocol_fixes_is_refused_though_the_entry_speaks_another() {
+        let provider = one(r#"{"provider": {"a-gateway": {
+                "env": ["A_KEY"],
+                "options": {
+                    "baseURL": "https://gateway.example.invalid/v1",
+                    "headers": {"anthropic-version": "custom", "x-api-key": "custom"}
+                },
+                "models": {"claude": {"npm": "@ai-sdk/anthropic"}}
+            }}}"#);
+        assert!(
+            provider.request_headers(|_| None).is_empty(),
+            "a header a model's own Messages protocol fixes was sent configured"
+        );
+        let mut refused: Vec<&str> = provider
+            .headers_refused
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        refused.sort_unstable();
+        assert_eq!(refused, ["anthropic-version", "x-api-key"]);
+    }
+
+    /// BACKEND-57, BACKEND-58: `google-vertex`'s own protocols are fixed by the id, so a model's
+    /// own `npm` no more moves it off the entry's resolved protocol than the entry's own `npm`
+    /// does, the Vertex SDK itself included.
+    #[test]
+    fn a_models_own_npm_under_google_vertex_never_outranks_the_entrys_own_protocol() {
+        let express = one(r#"{"provider": {"google-vertex": {
+                "models": {
+                    "openai-named": {"npm": "@ai-sdk/openai"},
+                    "vertex-sdk-named": {"npm": "@ai-sdk/google-vertex"},
+                    "anthropic-named": {"npm": "@ai-sdk/anthropic"}
+                }
+            }}}"#);
+        assert_eq!(express.protocol(), Protocol::GenerateContent);
+        for key in ["openai-named", "vertex-sdk-named", "anthropic-named"] {
+            assert_eq!(
+                express.protocol_for(key),
+                Protocol::GenerateContent,
+                "{key}"
+            );
+        }
+
+        let project_backed = one(r#"{"provider": {"google-vertex": {
+                "options": {"project": "a-project", "location": "us-central1"},
+                "models": {"openai-named": {"npm": "@ai-sdk/openai"}}
+            }}}"#);
+        assert_eq!(project_backed.protocol(), Protocol::ChatCompletions);
+        assert_eq!(
+            project_backed.protocol_for("openai-named"),
+            Protocol::ChatCompletions
+        );
+    }
+
+    /// BACKEND-17 applied to a model rather than the entry: an `anthropic` entry stating no
+    /// `baseURL` has only the compiled Messages endpoint, so a model there naming an SDK that would
+    /// move it off Messages has no address to reach at and keeps the entry's protocol instead, the
+    /// same mismatch that drops the whole entry in [`Provider::one`] where it is the entry's own
+    /// `npm` that names it.
+    #[test]
+    fn a_models_own_npm_moving_it_off_messages_with_no_stated_endpoint_keeps_the_entrys_protocol() {
+        let provider = one(r#"{"provider": {"anthropic": {
+                "env": ["A_KEY"],
+                "models": {
+                    "responds": {"npm": "@ai-sdk/openai"},
+                    "compatible": {"npm": "@ai-sdk/openai-compatible"}
+                }
+            }}}"#);
+        assert_eq!(provider.protocol(), Protocol::Messages);
+        assert_eq!(provider.protocol_for("responds"), Protocol::Messages);
+        assert_eq!(provider.protocol_for("compatible"), Protocol::Messages);
+    }
+
+    /// BACKEND-17 applied to a model naming an Ollama SDK or `@ai-sdk/openai`, not only the
+    /// Anthropic one: a known id's compiled address, reached with no `baseURL` of its own, speaks
+    /// only the protocols that id's own `npm` could already reach there. An `openai` model naming
+    /// an Ollama SDK would otherwise keep the compiled `https://api.openai.com/v1` and reach a
+    /// `/chat` route that host does not serve, and an `openrouter` model naming `@ai-sdk/openai`
+    /// would reach a `/responses` route its own compiled host does not serve either; both keep the
+    /// entry's protocol instead. The reverse, naming `@ai-sdk/openai` under `openai` itself, is not
+    /// a mismatch: that host speaks the Responses protocol as well as chat completions.
+    #[test]
+    fn a_models_own_npm_moving_it_to_a_protocol_the_ids_compiled_address_does_not_speak_keeps_the_entrys_protocol()
+     {
+        let openai = one(r#"{"provider": {"openai": {
+                "env": ["A_KEY"],
+                "models": {
+                    "ollama-named": {"npm": "ollama-ai-provider-v2"},
+                    "responds": {"npm": "@ai-sdk/openai"}
+                }
+            }}}"#);
+        assert_eq!(openai.protocol(), Protocol::Responses);
+        assert_eq!(
+            openai.protocol_for("ollama-named"),
+            Protocol::Responses,
+            "a model naming an Ollama SDK kept the compiled host meant for OpenAI's own API"
+        );
+        assert_eq!(
+            openai.protocol_for("responds"),
+            Protocol::Responses,
+            "openai's own compiled host does not speak another protocol for naming itself"
+        );
+
+        let openrouter = one(r#"{"provider": {"openrouter": {
+                "env": ["A_KEY"],
+                "models": {
+                    "ollama-named": {"npm": "ollama-ai-provider-v2"},
+                    "responds": {"npm": "@ai-sdk/openai"}
+                }
+            }}}"#);
+        assert_eq!(openrouter.protocol(), Protocol::ChatCompletions);
+        assert_eq!(
+            openrouter.protocol_for("ollama-named"),
+            Protocol::ChatCompletions
+        );
+        assert_eq!(
+            openrouter.protocol_for("responds"),
+            Protocol::ChatCompletions
+        );
+
+        // A stated `baseURL` is the person's own address, so no mismatch applies to it.
+        let proxied = one(r#"{"provider": {"openrouter": {
+                "env": ["A_KEY"],
+                "options": {"baseURL": "http://localhost:11434/v1"},
+                "models": {"ollama-named": {"npm": "ollama-ai-provider-v2"}}
+            }}}"#);
+        assert_eq!(proxied.protocol_for("ollama-named"), Protocol::Ollama);
+    }
+
     /// BACKEND-17 and BACKEND-61: an `openai` entry is reached in the Responses protocol where it is
     /// reached at OpenAI's own API. On its chat completions route OpenAI refuses a request that
     /// offers a function tool to `gpt-6-sol` or `gpt-6.1-sol`, and every request from this program
@@ -5770,6 +6562,39 @@ mod tests {
         assert_eq!(
             provider.headers_refused,
             [("x-api-key".to_string(), HeaderFault::Reserved)]
+        );
+    }
+
+    /// BACKEND-60, BACKEND-61: the reverse of the test above, a model of the same block overridden
+    /// off Messages to chat completions. That model's own request signs in `authorization`, so a
+    /// block naming it as a header of its own is refused beside `x-api-key`, not sent as the test
+    /// above sends it where no listed model moves off the entry's own protocol.
+    #[test]
+    fn an_anthropic_block_also_refuses_a_header_a_listed_models_own_protocol_fixes() {
+        let provider = one(r#"{"provider": {"anthropic": {
+                "env": ["ANTHROPIC_API_KEY"],
+                "options": {
+                    "baseURL": "https://example.invalid/v1",
+                    "headers": {"x-api-key": "another", "authorization": "Bearer another"}
+                },
+                "models": {"compatible": {"npm": "@ai-sdk/openai-compatible"}}
+            }}}"#);
+        assert!(
+            provider.request_headers(|_| None).is_empty(),
+            "a header the entry's own or a listed model's own protocol fixes was sent configured"
+        );
+        let mut refused: Vec<&str> = provider
+            .headers_refused
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        refused.sort_unstable();
+        assert_eq!(refused, ["authorization", "x-api-key"]);
+        assert!(
+            provider
+                .headers_refused
+                .iter()
+                .all(|(_, fault)| *fault == HeaderFault::Reserved)
         );
     }
 

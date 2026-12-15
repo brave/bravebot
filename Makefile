@@ -64,6 +64,7 @@ help:
 	@echo "  make check-refused-locations Whether each judge of a path that refuses credential locations also refuses persistence locations"
 	@echo "  make check-lint-increase   Whether this branch adds sites of the clippy lints held to the base"
 	@echo "  make check-narration       Whether this branch's commits and lines narrate their writer's process [BASE=ref]"
+	@echo "  make check-stale-issue-marks  Whether a spec names a closed issue as the reason a case is missing; needs the network and a gh token, or TRACKER=<file> of the JSON gh issue list --json number,title,state prints"
 	@echo "  make check-docs            Build the documentation website under docs/website"
 	@echo "  make docs-changes          What has landed in the specs since the site was updated"
 	@echo "  make docs-updated-to-sha   The commit the documentation site is current as of"
@@ -84,6 +85,9 @@ help:
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
 	@echo "  make check-sdk             Build and test the TypeScript SDK against a real bravebot"
 	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
+	@echo "  make check-android         Build the Android app (Kotlin, lint, JVM tests, both build types) and check the release APK holds no recorded session; needs the Android SDK, JDK 21 and NDK 27.1, and no device"
+	@echo "  make check-android-deps    Check the libraries the Android app ships against advisories and the licence list"
+	@echo "  make check-android-device  Install the debug and the release build on the one attached device or emulator, or SERIAL=..., and check the debug window can be screenshotted and the release one cannot"
 	@echo "  make check-all             All local checks, including Linux, UI and the security scan"
 	@echo "  make locales               What each translation has, and what it is missing"
 	@echo "  make check-linux           The same checks on Linux, current stable toolchain"
@@ -568,13 +572,14 @@ check-fuzz: fuzz-prerequisites check-fuzz-lints
 # on a change Verus still verifies that verify/survivors.txt does not list.
 # verify/history.rs holds the fixes from the history that are not yet contracts in their crates,
 # each refused under the `before_<commit>` cfg that restores the code before the fix. Verus brings
-# its own toolchain, so `check` does not run this; the Verus job in ci.yml does.
+# its own toolchain, so `check` does not run this; the Verus job in ci.yml runs it on a version tag
+# and verus-nightly.yml runs it every day.
 VERUS_VERSION = 0.2026.11.02.8bf68ee
 # The Rust toolchain this release of Verus runs on, which `verus --version` reports and rustup has to
 # hold. Bumped with VERUS_VERSION, never on its own.
 VERUS_TOOLCHAIN = 1.99.1
 # The x86_64 Linux release CI installs, checked against this digest before it is unpacked, since the
-# job runs what it downloads on every pull request that reaches it.
+# job runs what it downloads on every tag and every night.
 VERUS_SHA256 = f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c
 VERUS_HOME = $(HOME)/.cache/bravebot-verus/$(VERUS_VERSION)
 VERUS ?= verus
@@ -600,8 +605,8 @@ check-verus: check-verus-contracts
 		echo "verus: verify/history.rs --cfg $$cfg refused, as it must be"; \
 	done
 
-# The release and the toolchain it runs on, for the Verus job in ci.yml to read without writing
-# either twice.
+# The release and the toolchain it runs on, for the Verus job in ci.yml and verus-nightly.yml to read
+# without writing either twice.
 .PHONY: verus-version verus-toolchain
 verus-version:
 	@echo $(VERUS_VERSION)
@@ -942,6 +947,40 @@ check-mobile:
 	python3 contrib/check-bindings.py --selftest
 	python3 contrib/check-bindings.py
 
+# The Android app (apps/android), built by Gradle, which runs contrib/android-rust.py for the
+# Rust half. `check-android` needs the Android SDK (ANDROID_HOME), JDK 21 and NDK 27.1, and no
+# device. It builds both build types: the debug one carries the replay transport and the release
+# one cannot, which contrib/check-android-apk.py reads from the two APKs.
+ANDROID_BUILD = apps/android/app/build/outputs/apk
+.PHONY: check-android
+check-android:
+	python3 contrib/android-rust.py --selftest
+	python3 contrib/check-android-apk.py --selftest
+	python3 contrib/check-android-deps.py --selftest
+	python3 contrib/check-android-device.py --selftest
+	python3 contrib/check-android-modules.py --selftest
+	python3 contrib/check-android-modules.py
+	rustup target add aarch64-linux-android x86_64-linux-android
+	cargo test --locked -q -p bravebot-session-bindings --features replay -- --list | grep -qx 'tests::the_replay_build_carries_the_recorded_session: test'
+	cargo test --locked -q -p bravebot-session-bindings --features replay -- --exact tests::the_replay_build_carries_the_recorded_session
+	cd apps/android && ./gradlew --no-daemon --console=plain --dependency-verification=strict :core:test :session:lintDebug :session:lintRelease :session:testDebugUnitTest :session:testReleaseUnitTest :app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease
+	python3 contrib/check-android-apk.py --debug $(ANDROID_BUILD)/debug/app-debug.apk --release $(ANDROID_BUILD)/release/app-release.apk
+
+# The libraries the release app ships: advisories (OSV-Scanner, a pinned release) and the list of
+# licences in apps/android/licences.txt. Needs network, for the advisories.
+.PHONY: check-android-deps
+check-android-deps:
+	python3 contrib/check-android-deps.py --selftest
+	python3 contrib/check-android-deps.py
+
+# Installs the debug build on one device or emulator, which changes it, and so is not part of
+# check-android or check-all. Run `make check-android` first, which builds the APK.
+.PHONY: check-android-device
+check-android-device:
+	python3 contrib/check-android-device.py --selftest
+	python3 contrib/check-android-device.py --build debug $(if $(SERIAL),--serial $(SERIAL))
+	python3 contrib/check-android-device.py --build release $(if $(SERIAL),--serial $(SERIAL))
+
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
 # steps below.
 UI_INSTALL ?= pnpm --dir ui install --frozen-lockfile
@@ -987,6 +1026,19 @@ locales:
 check-narration:
 	python3 contrib/check-narration.py --selftest
 	python3 contrib/check-narration.py $(if $(BASE),--base '$(BASE)')
+
+# Whether a spec under docs/specs/ names a closed issue as the reason a case is missing, such as a
+# PROMPT-11 cell or a Not built paragraph. Reading an issue's state needs the network and a token
+# `gh` already holds, which check-spec and check-security cannot use and so leave out
+# (docs/development/checks.md), so this is not part of either and not part of check-all: it runs
+# on its own schedule, in .github/workflows/stale-issue-marks.yml, which calls the script by path
+# rather than this target, so .github/CODEOWNERS owns it directly, the way it owns
+# contrib/measure-flakes.py and contrib/measure-mutants.py for their own scheduled workflows.
+# TRACKER=<file> reads that file's JSON instead of calling gh, for a run with no network.
+.PHONY: check-stale-issue-marks
+check-stale-issue-marks:
+	python3 contrib/check-stale-issue-marks.py --selftest
+	python3 contrib/check-stale-issue-marks.py $(if $(TRACKER),--tracker '$(TRACKER)')
 
 # Whether every catalog matches contrib/untranslated-messages.txt, which records the messages each
 # translation is knowingly missing. A gap is allowed and silence about one is not: falling back to

@@ -23,9 +23,9 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(all(feature = "scripted", not(debug_assertions)))]
+#[cfg(all(feature = "replay", not(debug_assertions)))]
 compile_error!(
-    "the scripted transport plays a session no host sent, so a release build cannot include it"
+    "the replay transport plays a session no host sent, so a release build cannot include it"
 );
 
 mod client;
@@ -33,9 +33,9 @@ mod error;
 mod framing;
 pub mod link;
 pub mod pairing;
+#[cfg(any(test, feature = "replay"))]
+pub mod replay;
 mod reply;
-#[cfg(any(test, feature = "scripted"))]
-pub mod scripted;
 mod view;
 mod wire;
 

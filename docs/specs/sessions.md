@@ -142,6 +142,15 @@ empty name is refused. The issue and the pull request the person said the sessio
 restores both, `bravebot --fork` copies both, `/clear` begins a session with neither, and a record
 written before they were kept reads as having neither.
 
+The branch is read out of the checkout's own files when the session begins, resumes or moves to
+another directory. A `gitdir:` value in a `.git` file that is a network path (`\\host\share`,
+`//host/share`, `\\?\UNC\host\share`, a `\\.\` device path, in any case, with `\` or `/`) is refused
+from its text before it is joined or any file-system call is made on it, because on Windows such a
+call connects to the host the checkout named before the person has been asked about the directory
+([TRUST-7](trust-map.md#TRUST-7)). The session then records no branch, and the walk up from the
+directory ends at that file. An absolute path on a local drive or root is followed, since
+`git worktree add` writes one ([VIEW-32](terminal-transcript.md#VIEW-32) holds the same for the remote).
+
 The list carries the branch and both links beside the title, as optional fields, so a record
 without them is listed as before and the desktop list ([SESSION-28](#SESSION-28)) is unaffected. The
 Sessions screen narrows on what is typed against the title, the branch and either link, without
@@ -192,6 +201,9 @@ names the kind settles.
 `verified-by: bravebot_tui::sessions::an_empty_name_is_refused`
 `verified-by: bravebot_session::sessions::a_link_is_written_at_once_and_a_resume_and_a_fork_keep_it`
 `verified-by: bravebot_session::sessions::a_record_from_before_the_links_reads_as_having_none`
+`verified-by: bravebot_session::sessions::a_gitdir_that_is_a_network_path_is_not_followed`
+`verified-by: bravebot_session::sessions::a_refused_gitdir_does_not_leave_the_checkout_above_to_answer`
+`verified-by: bravebot_session::sessions::a_commondir_that_is_a_network_path_is_not_followed`
 `verified-by: bravebot_session::sessions::setting_a_link_neither_makes_nor_gives_up_a_rewind_point`
 `verified-by: bravebot_tui::app::tests::sessions_records::a_cleared_session_has_neither_link`
 `verified-by: bravebot_session::sessions::the_list_carries_the_links_and_lists_a_record_without_them`
@@ -676,12 +688,33 @@ trail ([TRACE-8](trace.md#TRACE-8)) and in the notice the planner is given. A re
 this was kept reads as an empty breakdown, which is not the same as a session that took no time, and
 one written before the file-wait figure existed reads that figure as zero.
 
+`file_wait_ms` is further split by tool, into the four a reader needs apart to tell a session
+stuck behind a slow `run` line from one re-reading a large tree with `search`: `read_file`,
+`search`, `run` and `write_file`. A capture made during a turn's own call to one of the four is
+named for it, for exactly the span that call's own figure already counts; `file_wait_ms` is never
+derived from or capped by this breakdown. `search` names a read taken ahead of
+the round it answers the same way it would be named inside its own call, and `list_files`, which
+shares a read-ahead batch with `search`, is named too though it is not one of the four, so a
+batch that mixes the two still tells them apart rather than crediting a listing's wait to a
+search. A capture inside a delegate keeps the name its own call gave it as it crosses back to the
+parent at the delegate's end, and the parent's four figures are a union with the delegate's own,
+the way [DELEGATE-18](delegation.md#DELEGATE-18) already builds the combined figure, never a
+plain sum, so they stay no more than it. Where two of the four were both blocked at once (two
+delegates, or a delegate and the parent, each inside a different one at the same instant) the
+instant is credited to the first of the four in a fixed order, `read_file`, `search`, `run`,
+`write_file`, and a later one only for what an earlier one does not already cover. A capture that
+named no tool, or named one other than these four, moves `file_wait_ms` and none of the four.
+`/status` draws a row for each of the four beneath the file-wait row, and only where that row is
+drawn and the tool's own figure has itself reached a second.
+
 **Why.** A duration alone is unactionable, and the three things it conflates want three different
 fixes. A turn that took four minutes on the model, one that took four minutes running a test suite,
 and one that took four minutes with a diff on the screen while its user was at lunch are the same
 number. Only the last is not the machine's fault, and it is the one a total can never reveal:
 without a figure of its own, stalled time is indistinguishable from inference, and so is the
-harness's own overhead.
+harness's own overhead. The same reasoning splits `file_wait_ms` itself by tool: a session stuck
+behind a slow `run` line and one re-reading a large tree with `search` are the same number until
+the total is split by which tool it went to.
 
 `verified-by: bravebot_tui::state::tests::each_turn_records_where_its_time_went`
 `verified-by: bravebot_tui::state::tests::an_aside_charges_its_wait_to_the_turn_it_interrupted`
@@ -713,6 +746,15 @@ harness's own overhead.
 `verified-by: bravebot_agent::mcp::a_turn_stopped_at_the_list_keeps_the_time_it_waited`
 `verified-by: bravebot_agent::mcp::a_turn_with_no_server_charges_nothing_to_the_person`
 `verified-by: bravebot_agent::manifest_server_calls::the_time_taken_to_answer_a_list_before_a_plan_is_charged_to_the_person`
+`verified-by: bravebot_agent::timing::collected_credits_file_wait_to_the_tool_a_blocked_span_names`
+`verified-by: bravebot_agent::timing::collected_splits_file_wait_between_two_tools_blocked_in_disjoint_spans`
+`verified-by: bravebot_agent::timing::collected_credits_an_overlapping_instant_to_one_tool_in_the_fixed_order`
+`verified-by: bravebot_agent::timing::collected_excludes_a_requests_coverage_from_the_tool_it_covers_before_dividing`
+`verified-by: bravebot_agent::timing::file_wait_by_tool_capped_to_shrinks_in_the_fixed_order`
+`verified-by: bravebot_agent::timing::file_wait_by_tool_is_left_out_while_empty_and_survives_a_round_trip`
+`verified-by: bravebot_tui::status::the_panel_breaks_the_file_wait_down_by_tool`
+`verified-by: bravebot_agent::turn::a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_blocked_in`
+`verified-by: bravebot_agent::turn::a_read_ahead_batch_credits_each_reads_wait_to_its_own_tool`
 
 <a id="SESSION-13"></a>
 ### SESSION-13: a session that changes directory is recorded where it moved to
@@ -1732,8 +1774,11 @@ and a session never runs it.
 
 A session is the workspace's when the directory Claude Code recorded inside it is that workspace,
 resolved as paths are everywhere else. The name of the directory it sits in is not consulted, since
-it is lossy ([Known costs](#known-costs)). A session that records no directory is skipped, as is one
-in which nobody said anything in words.
+it is lossy ([Known costs](#known-costs)). A recorded directory that spells a network path
+(`\\host\share\x`, `//host/share/x`, `\\?\UNC\host\share`, `\\.\pipe\x`) is not resolved, since
+Windows connects to the host a network path names when it is resolved: it is the workspace's only
+where its text is the workspace's own, and is judged from the text on every host. A session that
+records no directory is skipped, as is one in which nobody said anything in words.
 
 What is taken is what a person typed and what the model answered in prose. Tool calls and their
 results, the model's reasoning, pictures, summaries and the other program's own notes to itself are
@@ -1769,6 +1814,8 @@ second copy a no-op without a field in the record that every earlier build would
 `verified-by: bravebot_session::import::only_what_was_said_in_words_is_taken`
 `verified-by: bravebot_session::import::the_programs_own_bookkeeping_is_not_a_prompt`
 `verified-by: bravebot_session::import::a_session_without_a_workspace_or_from_another_one_is_skipped`
+`verified-by: bravebot_session::import::a_session_recorded_in_a_network_path_is_skipped_without_resolving_it`
+`verified-by: bravebot_filetype::network_path::a_name_starting_with_two_separators_is_a_network_path`
 `verified-by: bravebot_session::import::a_session_nobody_spoke_in_is_skipped`
 `verified-by: bravebot_session::import::nothing_that_draws_or_reorders_survives`
 `verified-by: bravebot_session::import::a_line_that_is_not_text_does_not_end_the_reading`
@@ -1937,6 +1984,16 @@ stay behind because they were given for work that the brief describes only in wo
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/handoff.test.mjs asserts that a handoff is armed with the brief, keeps the draft it replaced, is dropped by Escape or an emptied box and is taken on send, and reads the Composer, Transcript, App and use-handoff sources to assert that Escape in the box reaches the rule that drops the brief and puts the draft back; make check-ui runs it)`
 
 ## Known costs
+
+- **A local absolute `gitdir:` is followed wherever it leads.** A `.git` file whose `gitdir:` value
+  is a network path is refused from its text ([SESSION-3](#SESSION-3)), so no call reaches the host
+  it names. Any other absolute path, on this machine's drives, is followed when the session opens,
+  before the startup question is answered, because `git worktree add` writes one and the text
+  cannot tell a worktree's directory from another. A checkout can therefore choose which local
+  directory's `HEAD` supplies the branch shown, and which `config` supplies the remote a link in a
+  reply opens ([VIEW-32](terminal-transcript.md#VIEW-32)). A drive-relative (`C:x`) or rooted
+  (`\x`) value is followed as well. The same is recorded for the project id in
+  [RECALL-1](recall.md#RECALL-1).
 
 - **The desktop rewind does not put back a protected name, and the terminal's question does not
   show the bytes.** A path a rewind or `/hunks` would put back that is a protected name, or lands on

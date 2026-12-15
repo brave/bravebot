@@ -11,6 +11,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { buildSync } from 'esbuild'
 import { allowedMethods } from './allow-list.mjs'
 
 function allowed() {
@@ -25,6 +27,23 @@ test('no method the window may send approves or decides, whatever its capitalisa
 
 test('model discovery is on the allow-list', () => {
   assert.ok(allowed().includes('models.list'), 'the model picker asks for models.list')
+})
+
+// BACKEND-39 in the window: whether to ask which of the stored accounts' models a conversation uses
+// is asked of the session's bridge, and only the session and the picked model reach it.
+test('the question about the accounts\' models is allowed and carries only a session and a model', () => {
+  assert.ok(allowed().includes('models.startOn'), 'the window asks models.startOn')
+  const source = buildSync({ entryPoints: ['src/main/sanitise.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['electron'] }).outputFiles[0].text
+  const module = { exports: {} }
+  const require = createRequire(import.meta.url)
+  const electron = { app: { getPath: () => '/nonexistent', getAppPath: () => process.cwd(), isPackaged: false } }
+  new Function('require', 'module', 'exports', source)(id => id === 'electron' ? electron : require(id), module, module.exports)
+  const { sanitised } = module.exports
+  assert.deepEqual(
+    sanitised('models.startOn', { session: 's1', model: 'chatgpt/gpt-5.5', directory: '/etc', settings: '/tmp/x.json' }),
+    { session: 's1', model: 'chatgpt/gpt-5.5' },
+  )
+  assert.deepEqual(JSON.parse(JSON.stringify(sanitised('models.startOn', { session: 's1' }))), { session: 's1' }, 'no model picked is none sent')
 })
 
 // LOOP-4, LOOP-6: a loop's tick is sent by the main process's clock, so the window can start, stop

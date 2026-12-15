@@ -54,7 +54,7 @@ The composer is the desktop's two-tier object: a message box with a round send c
 
 ### Empty session
 
-A session with no rows shows "Ready in" and the project name, one sentence on what to ask and that nothing is written without approval, and, once trusted, the suggested prompts.
+A session with no rows shows "Ready in" and the project name, one sentence on what to ask and that nothing is written without approval, and, once trusted, the suggested prompts: "Summarise this project" and "Find and fix a bug".
 
 ### Look
 
@@ -68,6 +68,10 @@ Differences from the desktop: cards carry no elevation shadow, decision cards ha
 
 On a narrow window the sessions list and Calls made are drawers. On a wide window, an iPad or an Android tablet, the sessions list, the conversation and Calls made sit side by side, as the desktop's window does. The composer sits against the keyboard while it is open. Accessibility checks (screen reader labels, text size) and keyboard and scrolling behavior are recorded as the device evidence Q1 requires.
 
+## Words
+
+Each state a screen draws is said with a message of the catalogs every front end reads, the `phone-` messages, in the language of the phone. The presenter names the message by its id and gives the values for its holes, and the bindings say it in Rust, in the language tag the app passes, so neither app holds a word of its own for a state or forms a plural itself ([BIND-9](../../specs/session-bindings.md#BIND-9), [LOCALE-9](../../specs/localization.md#LOCALE-9), [PRESENT-16](../../specs/session-presenter.md#PRESENT-16)). What an app is given is the words as pieces: the catalog's words with every number written in, and the content from the agent or from outside as the segments the presenter marked, in the place the message holds them, so its marks are drawn and the content is never part of a message's words. A composable or a view draws the pieces and does not look a string up.
+
 ## Rendering untrusted text
 
 Escaping and the reading of approval payloads are the Rust core's ([work out each screen's content in Rust](implementation-plan.md#2-work-out-each-screens-content-in-rust)), from `bravebot_core::invisible` and LAYER-3's marking rules, so neither platform keeps a copy. Native marking and label drawing are tested on each platform, since the desktop's DOM tests do not cover them ([LAYER-5](../../specs/layering.md#LAYER-5)).
@@ -75,3 +79,5 @@ Escaping and the reading of approval payloads are the Rust core's ([work out eac
 ## Dependencies
 
 Each shell's dependencies are reviewed under [decision 9](decisions-and-tradeoffs.md#9-mobile-dependencies-and-builds) when it lands, and recorded in [app-dependencies.md](app-dependencies.md). The shells use the platform's own UI libraries, with no navigation library, UI kit or state framework beyond them.
+
+The Android app is a Gradle project in `apps/android` with a debug and a release build type and three modules. `:core` is plain Kotlin for the JVM, so no Android class is on its classpath and the build refuses an `android.` import in it. `:session` is an Android library that holds what comes from Rust: the generated Kotlin bindings and the native libraries. `:app` is the application and is kept as small as the application allows: the manifest and its resources, the activity, the signing and the build types. No module depends on `:app`, and `contrib/check-android-modules.py` holds that shape. The debug build carries the replay transport and leaves its window open to screenshots and recordings, so a developer or an agent can see it run; the release build has neither, and its window is secure. Gradle builds the Rust client and writes the Kotlin bindings through `contrib/android-rust.py`, so none of them is committed, and `make check-android` builds, lints and tests both build types without a device.

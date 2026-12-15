@@ -60,7 +60,8 @@ answered as an unknown tool even in plan mode or read-only sandbox. No delegate 
 <a id="IMAGEGEN-3"></a>
 ### IMAGEGEN-3: fixed schema, no `model` or `path_ref`, and refused in plan mode and read-only sandbox
 
-`image_generate` accepts `path` (routing) and `prompt` and `why` (content). It takes no `model`
+`image_generate` accepts `path` (routing), `prompt` and `why` (content), the three GIF controls of
+[IMAGEGEN-11](#IMAGEGEN-11) and the `reference_paths` of [IMAGEGEN-12](#IMAGEGEN-12). It takes no `model`
 argument; an undeclared `model` argument is refused ([TOOL-3](tool-surface.md#TOOL-3)). A `path_ref`
 argument is refused with its own message telling the planner to name the file to save to. Because
 the tool writes a file, plan mode ([MODE-3](../permission-modes.md#MODE-3)) and the `read-only`
@@ -201,3 +202,71 @@ a pick applies to the session only and changes no inherited default
 `verified-by: bravebot_tui::app::tests::image_model::an_image_picker_opened_under_a_turn_is_settled_by_the_step_the_turn_takes_each_frame`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_command_sets_model_and_turns_off`
 `verified-by: bravebot_tui::command_table::tab_completes_the_image_model_words`
+
+<a id="IMAGEGEN-11"></a>
+### IMAGEGEN-11: an animated GIF is asked for only with `imageGif`, a `.gif` path and bounded controls
+
+`imageGif` in `settings.json` is a boolean with `Entitled::OwnOrNamed`. Only `~/.bravebot/settings.json`
+and a file passed with `--settings` may set it, a project or local file that names it is ignored and
+reported by `bravebot doctor`, and anything but `true` leaves GIF output off. The endpoint and model
+are the person's own and are not checked for GIF support, so the setting is the person saying the
+endpoint answers a GIF request.
+
+With it on, `image_generate` accepts `output_format` (the word `gif`, or absent for a still image),
+`frame_count` (a whole number from 2 to 16) and `frame_duration_ms` (a whole number from 20 to 2000).
+All three are JSON literals and routing ([TOOL-1](tool-surface.md#TOOL-1)). A call is refused before
+the person is asked and before any request is sent when `output_format` is anything but `gif`,
+`imageGif` is off, the destination does not end in `.gif`, either number is absent, not a whole number
+or outside its range, or a number is given without `output_format`. The approval names the format,
+the count and the duration beside the model and host, and the request carries the same three fields.
+A still-image request carries none of them.
+
+The result keeps everything [IMAGEGEN-7](#IMAGEGEN-7) and [IMAGEGEN-8](#IMAGEGEN-8) say of a still
+image: bounded decoding, staged replacement, `Label::untrusted_public()`, no read-back and no derived
+still preview.
+
+`verified-by: bravebot_config::settings::only_a_boolean_true_in_the_persons_own_layers_lets_an_image_be_a_gif`
+`verified-by: bravebot_config::settings::each_home_only_key_is_refused_to_the_layers_its_rule_names`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_refuses_a_badly_asked_gif_before_prompting_or_sending`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_sends_and_shows_the_gif_controls_and_quarantines_the_result`
+`verified-by: bravebot_cli::doctor::a_checkout_naming_any_home_only_key_is_reported_with_the_key_and_the_file`
+
+<a id="IMAGEGEN-12"></a>
+### IMAGEGEN-12: reference images are uploaded to `/images/edits` only as the person approved them by name
+
+`image_generate` accepts `reference_paths`, a list of one to four workspace file paths, to edit or
+restyle existing pictures. Without it a call is a generation as [IMAGEGEN-7](#IMAGEGEN-7) says. With
+it the request is a `multipart/form-data` `POST {base_url}/images/edits` carrying the same fields a
+generation carries and one `image[]` part for each file, through the same egress, refusing redirects,
+with the same decoding, staged replacement, labelling and no read-back as
+[IMAGEGEN-7](#IMAGEGEN-7) and [IMAGEGEN-8](#IMAGEGEN-8).
+
+Each path is routing ([TOOL-1](tool-surface.md#TOOL-1)) that a person can approve alone
+([TOOL-2](tool-surface.md#TOOL-2)). A reference image is a file the person is shown and agrees to
+send, and that agreement is the only thing that releases it. A read of a workspace file is private
+([LABEL-1](../labels.md#LABEL-1)), so no label makes its bytes releasable and no confidentiality
+rule is relaxed. The approval of [IMAGEGEN-6](#IMAGEGEN-6) lists every path beside the model and
+host, and after it is answered `Policy::issue_grant` issues one single-use endorsement for each
+listed path. `Policy::release_reference_image` spends the endorsement for the exact path and hands
+the bytes to the request builder, so a path that was not listed, one already sent, or one whose
+approval was declined releases nothing. A file that an untrusted label or an untrusted directory
+makes untrusted is uploaded on the same approval, since the bytes are carried to the endpoint and
+nothing in the driver reads them ([LABEL-4](../labels.md#LABEL-4)). The prompt is held to
+[IMAGEGEN-4](#IMAGEGEN-4) as for a generation.
+
+A call is refused before the person is asked and before any file is read for its bytes when
+`reference_paths` is not a list of one to four strings, a path is outside the workspace, is
+refused by a `deny` rule for reading, is not there or is a directory, does not end in `.png`,
+`.jpg`, `.jpeg` or `.webp` (the extension decides the media type, never the bytes), names the same
+file twice, or is over 8 MiB. The multipart body is built in `bravebot-aichat` with a random boundary,
+quoted file names, and a cap of 32 MiB on the whole body, counted before it is assembled. `path_ref`
+remains refused ([IMAGEGEN-3](#IMAGEGEN-3)), so a reference image is named by its path and a file
+the planner was never shown the name of cannot be sent.
+
+`verified-by: bravebot_agent::tools::image_generate::image_generate_uploads_the_approved_reference_images_to_the_edits_route`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_edit_declined_sends_no_request_and_writes_nothing`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_refuses_badly_named_references_before_prompting_or_sending`
+`verified-by: bravebot_agent::tools::image_generate::a_reference_is_released_only_for_the_exact_path_that_was_endorsed`
+`verified-by: bravebot_aichat::images::edit_body_carries_fields_and_each_file_under_the_boundary_its_header_names`
+`verified-by: bravebot_aichat::images::edit_body_is_refused_over_its_cap_and_built_at_it`
+`verified-by: bravebot_aichat::images::edit_body_quotes_a_file_name_and_picks_a_fresh_boundary`

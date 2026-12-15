@@ -3140,6 +3140,185 @@ fn a_delegate_that_names_request_path_is_told_no_such_tool_and_nobody_is_asked()
     }
 }
 
+/// TRUST-18, PATHREQ-2: a `request_path` whose name is a network or device path is refused from
+/// its text, before the sandbox judges it. Judging a name resolves it, and on Windows resolving
+/// `\\host\share` connects to the host. `//<directory>` is an existing directory on a Unix host, so
+/// a call that judged first would resolve it, find nothing to refuse, and put the question to the
+/// person.
+///
+/// The question is counted through the confirmer: a name that was judged and not refused reaches
+/// `confirm_path`, so a text check moved after the judgment asks about the doubled name. The plain
+/// name is the control and is asked about once, so a gate that refused everything would not pass.
+/// The judgment call itself is not observed, since `judged_request` is the sandbox's own function. A
+/// check that ran after a judgment which then refused for another reason would not be seen here, and
+/// that ordering is reasoned from the call order in `request_path` and not pinned by this test.
+///
+/// The failure this rejects: the text check removed or moved after the judgment, which asks about
+/// the directory the doubled name resolves to.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+fn request_path_refuses_a_network_path_before_the_sandbox_resolves_it() {
+    use crate::confirm::{
+        CallDecision, Confirmer, Decision, ExposureRequest, FetchRequest, HostRequest,
+        ManifestRequest, McpCallRequest, MoveRequest, OutputRequest, PathRequest, RunDecision,
+        RunRequest, ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision,
+        WriteRequest,
+    };
+    use bravebot_core::ask::{Answer, Asking};
+
+    #[derive(Default)]
+    struct CountsPathQuestions {
+        asked: usize,
+    }
+
+    impl Confirmer for CountsPathQuestions {
+        fn confirm_path(&mut self, _request: &PathRequest) -> Decision {
+            self.asked += 1;
+            Decision::Reject
+        }
+        fn confirm_host(&mut self, _request: &HostRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_message(
+            &mut self,
+            _request: &crate::confirm::MessageRequest,
+        ) -> crate::confirm::MessageDecision {
+            crate::confirm::MessageDecision::Decline
+        }
+        fn confirm_server(&mut self, _request: &ServerRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_move(&mut self, _request: &MoveRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_manifest(&mut self, _request: &ManifestRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_write(&mut self, _request: &WriteRequest) -> WriteDecision {
+            WriteDecision::reject()
+        }
+        fn confirm_run(&mut self, _request: &RunRequest) -> RunDecision {
+            RunDecision::reject()
+        }
+        fn confirm_read_output(&mut self, _request: &OutputRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_vetted_read(&mut self, _request: &VetRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_fetch(&mut self, _request: &FetchRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_vouch(&mut self, _request: &VouchRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_exposing_read(&mut self, _request: &ExposureRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_tool_list(&mut self, _request: &ToolListRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_mcp_call(&mut self, _request: &McpCallRequest) -> CallDecision {
+            CallDecision::reject()
+        }
+        fn ask_user(&mut self, _asking: &Asking) -> Vec<Answer> {
+            Vec::new()
+        }
+        fn interjection(&mut self) -> Option<String> {
+            None
+        }
+    }
+
+    let scratch = Scratch::new("request-path-network");
+    let home = scratch.path.join("home");
+    let beside = scratch.path.join("beside");
+    let project = scratch.path.join("project");
+    for directory in [&home, &beside, &project] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    let home: &'static std::path::Path = Box::leak(home.canonicalize().unwrap().into_boxed_path());
+    let beside = beside.canonicalize().unwrap();
+    let plain = beside.display().to_string();
+    let doubled = format!("/{plain}");
+    assert!(
+        std::path::Path::new(&doubled).is_dir(),
+        "the fixture must name a directory that exists on a Unix host"
+    );
+
+    // This machine's own share is the name only the strict rule refuses: the rule for a name a
+    // person typed lets it through (TRUST-18), so a `request_path` that used that rule would answer
+    // that nothing is at the path and not give the network path reason.
+    let own_share = "//localhost/C$/work";
+    assert!(
+        !crate::workspace::is_refused_as_a_typed_network_path(own_share),
+        "the fixture must be a name the typed-name rule lets through"
+    );
+
+    for (name, network) in [
+        (plain.as_str(), false),
+        (doubled.as_str(), true),
+        (own_share, true),
+    ] {
+        let call: ToolCall = serde_json::from_value(json!({
+            "id": "1",
+            "function": {
+                "name": "request_path",
+                "arguments": json!({"path": name, "why": "the build reads it"}).to_string(),
+            }
+        }))
+        .expect("a call");
+        let workspace = Workspace::new(&project).expect("workspace");
+        let mut trust = bravebot_core::trust::TrustStore::new("/work");
+        trust.trust(".");
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "build it");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::ShellExec]),
+            &mut sink,
+        )
+        .expect("policy")
+        .with_trust(trust);
+        let mut confirmer = CountsPathQuestions::default();
+
+        let output = with_tools(&workspace, |tools| {
+            tools.confine_runs = true;
+            tools.profile = Some(home);
+            dispatch(
+                &mut policy,
+                tools,
+                &mut confirmer,
+                &mut crate::report::IgnoreReports,
+                &call,
+            )
+        });
+        let said = told(&mut policy, &output.text);
+
+        assert_eq!(
+            said.contains(crate::workspace::NETWORK_PATH_REASON),
+            network,
+            "{name}: {said}"
+        );
+        assert!(
+            said.starts_with("refused:"),
+            "{name} was not refused or declined: {said}"
+        );
+        assert_eq!(
+            confirmer.asked,
+            usize::from(!network),
+            "{name}: the person was asked about a network path, or not asked about the control: {said}"
+        );
+        assert!(
+            workspace.path_reach().is_empty(),
+            "{name} was held for programs: {said}"
+        );
+    }
+}
+
 /// SANDBOX-24: hosts a run was refused for want of an entry are put to the person once, as
 /// one question, and the answer is kept for the session. A yes allows them from the next
 /// line; a no is kept so they are not asked again; no more than the cap are asked at once;
@@ -3661,6 +3840,68 @@ fn a_checkouts_home_entry_without_a_home_is_told_by_its_reason_in_both_starts() 
             !said.contains("ignore-previous-instructions"),
             "the refusal repeats the entry: {said}"
         );
+    }
+}
+
+/// SANDBOX-25, #5063: a checkout's network-path entry is refused for a reason of its own, in the
+/// foreground and in the background, and the planner is told the reason, the list and the file and
+/// not the spelling, which holds the host the checkout chose. The regressions it rejects: the entry
+/// being resolved and the stage started, the reason being told by quoting the entry, and the
+/// reason being the one for a variable or a home directory so that the planner is told what is
+/// not true of the entry.
+#[cfg(unix)]
+#[test]
+fn a_checkouts_network_path_entry_is_told_by_its_reason_in_both_starts() {
+    use bravebot_sandbox::rules::{Entry, Lists, Reason};
+    let scratch = Scratch::new("run-unapplied-checkout-network");
+    let by = scratch.path.join(".bravebot/settings.json");
+    for spelling in [
+        r"\\evil-host\share\x",
+        "//evil-host/share/x",
+        r"\\?\UNC\evil-host\share\x",
+    ] {
+        for list in ["denyRead", "denyWrite"] {
+            let entries = || {
+                vec![Entry {
+                    path: spelling.to_string(),
+                    by: Some(by.clone()),
+                    pinned: false,
+                    from_a_checkout: true,
+                }]
+            };
+            let lists = || match list {
+                "denyRead" => Lists {
+                    deny_read: entries(),
+                    ..Lists::default()
+                },
+                _ => Lists {
+                    deny_write: entries(),
+                    ..Lists::default()
+                },
+            };
+            let foreground =
+                told_for_lists(&scratch, lists(), json!({"command": "echo hi"}), false);
+            let background = told_for_lists(
+                &scratch,
+                lists(),
+                json!({"command": "echo hi", "background": true}),
+                false,
+            );
+            for said in [&foreground, &background] {
+                assert!(said.contains(list), "{spelling}: {said}");
+                assert!(
+                    said.contains(crate::permissions::filesystem_reason(
+                        Reason::NamesANetworkPath
+                    )),
+                    "{spelling}: the refusal does not give the network-path reason: {said}"
+                );
+                assert!(said.contains(&by.display().to_string()), "{said}");
+                assert!(
+                    !said.contains("evil-host"),
+                    "{spelling}: the refusal repeats the entry: {said}"
+                );
+            }
+        }
     }
 }
 

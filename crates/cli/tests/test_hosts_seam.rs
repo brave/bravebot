@@ -1960,8 +1960,10 @@ fn the_bodies_that_make_a_host_and_every_reader_of_the_stand_in_variable_and_the
         release_callers(".access_token()"),
         [
             ("crates/agent/src/chatgpt.rs".to_string(), 1),
+            ("crates/agent/src/mcp_oauth.rs".to_string(), 1),
             ("crates/agent/src/xai.rs".to_string(), 1),
             ("crates/aichat/src/responses.rs".to_string(), 1),
+            ("crates/skus/src/mcp_oauth/mod.rs".to_string(), 1),
         ]
     );
     assert_eq!(
@@ -1970,6 +1972,7 @@ fn the_bodies_that_make_a_host_and_every_reader_of_the_stand_in_variable_and_the
             ("crates/agent/src/chatgpt.rs".to_string(), 1),
             ("crates/agent/src/xai.rs".to_string(), 2),
             ("crates/aichat/src/lib.rs".to_string(), 1),
+            ("crates/skus/src/mcp_oauth/mod.rs".to_string(), 1),
             ("crates/skus/src/oauth/renew.rs".to_string(), 1),
         ]
     );

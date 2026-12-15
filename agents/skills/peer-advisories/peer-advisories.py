@@ -34,6 +34,9 @@ ROOT = HERE.parents[2]
 _shared = importlib.util.spec_from_file_location("work_dir", HERE.parents[1] / "work_dir.py")
 workdir = importlib.util.module_from_spec(_shared)
 _shared.loader.exec_module(workdir)
+_areas = importlib.util.spec_from_file_location("areas", HERE.parents[1] / "areas.py")
+areas = importlib.util.module_from_spec(_areas)
+_areas.loader.exec_module(areas)
 
 LEDGER = "docs/peer-advisories-vetted"
 RELEASE_BLOCKING = "release-blocking"
@@ -77,11 +80,7 @@ FINAL = ("affected", "known", "holds", "absent")
 VERIFY_VERDICTS = ("confirmed", "known", "holds", "absent")
 KINDS = ("bug", "spec-bug", "spec-mismatch", "enhancement")
 SEVERITIES = ("high", "medium", "low")
-AREAS = (
-    "trust", "sandbox", "tools", "mcp", "browser", "connectors", "turns", "background", "delegation",
-    "plugins", "backends", "skus", "interface", "desktop", "acp", "remote", "cli", "release", "i18n",
-    "caching",
-)
+AREAS = areas.NAMES
 ISSUE_TEXT = ("title", "what_happens", "code_path", "reproduce", "fix")
 TITLE_LIMIT = 120
 EM_DASH = "\u2014"

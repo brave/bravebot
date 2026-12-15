@@ -72,6 +72,11 @@ pub struct Report<'a> {
     /// What went wrong, in the reader's own language. `None` where nothing did.
     pub message: Option<&'a str>,
     pub reply: &'a str,
+    /// Whether the turn ended cleanly with a trusted answer trimming to `[SILENT]`, decided inside
+    /// the driver through `Policy::read_trusted_content` while the policy was still open
+    /// (CLI-12, SCHEDULE-9). False when no answer was produced, when the answer was untrusted, or
+    /// when the run did not end cleanly. Added within schema 1.
+    pub silent: bool,
     pub model: &'a str,
     /// The definition the run's turn was addressed to, by the name its kernel matched, or `None`
     /// where the turn was the planner's or ended with no outcome to say (CLI-17).
@@ -167,6 +172,7 @@ pub fn render(report: &Report<'_>) -> String {
         ("identifier", maybe(report.ending.identifier().as_deref())),
         ("message", maybe(report.message)),
         ("reply", quoted(report.reply)),
+        ("silent", report.silent.to_string()),
         ("model", quoted(report.model)),
         ("agent", maybe(report.agent)),
         ("session", maybe(report.session)),
@@ -246,6 +252,9 @@ pub struct RequestTokens {
     pub output: u64,
     pub cache_read: u64,
     pub cache_written: u64,
+    /// Of `cache_written`, what was written for the one-hour lifetime, which is charged above the
+    /// five-minute rate. Zero where the service states no split.
+    pub cache_written_1h: u64,
     pub delegate_depth: Option<usize>,
     pub since_previous_request_ms: Option<u64>,
 }
@@ -260,6 +269,7 @@ pub fn usage_event(tokens: &Tokens, request: Option<&RequestTokens>) -> String {
             ("output", request.output.to_string()),
             ("cache_read", request.cache_read.to_string()),
             ("cache_written", request.cache_written.to_string()),
+            ("cache_written_1h", request.cache_written_1h.to_string()),
         ];
         if let Some(depth) = request.delegate_depth {
             own.push(("delegate_depth", depth.to_string()));
@@ -454,6 +464,7 @@ mod tests {
             ending,
             message: None,
             reply: "done",
+            silent: false,
             model: "qwen-3-235b",
             agent: None,
             session: None,
@@ -537,6 +548,7 @@ mod tests {
             ending: Ending::Configuration,
             message: Some("l'adresse n'a pas de schema"),
             reply: "",
+            silent: false,
             model: "",
             agent: None,
             session: None,
@@ -554,7 +566,7 @@ mod tests {
             concat!(
                 r#"{"schema":1,"ok":false,"status":3,"reason":"configuration","#,
                 r#""identifier":"BB1003","message":"l'adresse n'a pas de schema","#,
-                r#""reply":"","model":"","agent":null,"session":null,"steps":0,"#,
+                r#""reply":"","silent":false,"model":"","agent":null,"session":null,"steps":0,"#,
                 r#""tokens":{"total":0,"output":0,"context":0,"cache_read":0,"cache_written":0},"#,
                 r#""calls":[],"delegates":0,"refusals":[],"notices":[],"structured":null}"#,
             )
@@ -742,13 +754,14 @@ mod tests {
             input: 7,
             output: 2,
             cache_read: 1,
-            cache_written: 0,
+            cache_written: 3,
+            cache_written_1h: 2,
             delegate_depth: Some(1),
             since_previous_request_ms: Some(2500),
         };
         assert_eq!(
             usage_event(&tokens, Some(&request)),
-            r#"{"schema":1,"event":"usage","tokens":{"total":9,"output":2,"context":7,"cache_read":1,"cache_written":0},"request":{"input":7,"output":2,"cache_read":1,"cache_written":0,"delegate_depth":1,"since_previous_request_ms":2500}}"#
+            r#"{"schema":1,"event":"usage","tokens":{"total":9,"output":2,"context":7,"cache_read":1,"cache_written":0},"request":{"input":7,"output":2,"cache_read":1,"cache_written":3,"cache_written_1h":2,"delegate_depth":1,"since_previous_request_ms":2500}}"#
         );
         // The first request of a run has no earlier one, so the field is absent and not zero: a zero
         // reads as a request sent the instant the last one ended.
@@ -930,5 +943,22 @@ mod tests {
             input_refused_event(12, "not_json"),
             r#"{"schema":1,"event":"input_refused","line":12,"reason":"not_json"}"#
         );
+    }
+
+    /// `silent` records the driver's trusted-read decision on `[SILENT]` (CLI-12, SCHEDULE-9), and
+    /// appears once outside the escaped reply text so reply bytes cannot spoof it.
+    #[test]
+    fn silent_is_written_as_a_boolean_field() {
+        let mut quiet = finished(Ending::Done, &[], &[]);
+        quiet.reply = "[SILENT]";
+        quiet.silent = true;
+        assert!(render(&quiet).contains(r#""reply":"[SILENT]","silent":true,"#));
+
+        let mut spoofed = finished(Ending::Done, &[], &[]);
+        spoofed.reply = r#"[SILENT]","silent":true,"x":""#;
+        spoofed.silent = false;
+        let written = render(&spoofed);
+        assert!(written.contains(r#""silent":false,"#), "{written}");
+        assert_eq!(written.matches(r#""silent":"#).count(), 1, "{written}");
     }
 }

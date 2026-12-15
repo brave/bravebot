@@ -357,9 +357,16 @@ impl Acp {
     }
 
     fn new_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
-        let cwd = params
-            .get("cwd")
-            .and_then(Value::as_str)
+        let named = params.get("cwd").and_then(Value::as_str);
+        // On Windows a share is an absolute path, and asking the file system about one connects
+        // to its host, so it is refused from its text before anything is asked.
+        if named.is_some_and(bravebot_filetype::network_path::is_network_path) {
+            return Err((
+                INVALID_PARAMS,
+                "`cwd` must not be a network path".to_string(),
+            ));
+        }
+        let cwd = named
             .filter(|cwd| Path::new(cwd).is_absolute())
             .ok_or((INVALID_PARAMS, "`cwd` must be an absolute path".to_string()))?;
         let mut session_params = json!({ "directory": cwd });
@@ -376,15 +383,33 @@ impl Acp {
                 ))?
                 .iter()
                 .map(|entry| {
-                    entry
-                        .as_str()
-                        .filter(|path| Path::new(path).is_absolute())
-                        .map(str::to_string)
-                        .ok_or((
+                    let not_absolute = || {
+                        (
                             INVALID_PARAMS,
                             "every entry of `additionalDirectories` must be an absolute path"
                                 .to_string(),
-                        ))
+                        )
+                    };
+                    let path = entry.as_str().ok_or_else(not_absolute)?;
+                    // From the text, before the file system is asked, by the policy a settings
+                    // file's names are held to: this machine's own share is refused with the rest,
+                    // since what an editor sends is not a name a person typed here (ACP-9,
+                    // TRUST-18). The workspace decides, and this only words it as invalid params.
+                    if let Err(refused) =
+                        bravebot_agent::workspace::refuse_network_path_from_settings(path)
+                    {
+                        return Err((
+                            INVALID_PARAMS,
+                            format!(
+                                "an entry of `additionalDirectories` was refused: {}",
+                                refused.describe(path)
+                            ),
+                        ));
+                    }
+                    if !Path::new(path).is_absolute() {
+                        return Err(not_absolute());
+                    }
+                    Ok(path.to_string())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             session_params["directories"] = json!(directories);
@@ -991,7 +1016,7 @@ fn path_of(uri: &str) -> Option<String> {
     String::from_utf8(bytes)
         .ok()
         .filter(|path| !path.contains('\0'))
-        .filter(|path| !crate::attached::names_a_network_path(path))
+        .filter(|path| !bravebot_filetype::network_path::is_network_path(path))
 }
 
 // ---------------------------------------------------------------- events

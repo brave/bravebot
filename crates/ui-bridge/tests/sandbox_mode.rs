@@ -836,8 +836,11 @@ fn a_session_stays_in_the_directory_it_opened_on() {
 }
 
 /// How long a `run` call may take is read from the settings at the start of every turn, so a
-/// limit written while a session is open applies from its next turn (the scope sources table in architecture.md). The failure this rejects
-/// is a session that keeps the limits it opened under.
+/// limit written while a session is open applies from its next turn (the scope sources table in
+/// architecture.md). The line is one a job can hold, so the deadline hands it to the background
+/// rather than stopping it (RUN-11). The failure this rejects is a session that keeps the limits
+/// it opened under, which would let the line run to the four seconds it asked for instead of
+/// being handed on about a second in.
 #[test]
 fn a_run_time_limit_written_while_a_session_is_open_holds_from_its_next_turn() {
     if !confinement_is_usable() {
@@ -859,7 +862,15 @@ fn a_run_time_limit_written_while_a_session_is_open_holds_from_its_next_turn() {
     );
     let after = run_once(&mut front, &rounds, &session, &json!({}));
     assert!(
-        after.contains("was still running after 1 second and was stopped"),
+        after.contains("reached the deadline it was given and went on in the background after 1."),
         "the limit written after the session opened did not apply: {after}"
+    );
+    assert!(
+        after.contains("and it is still running as job:1"),
+        "the handoff did not name the job the line became: {after}"
+    );
+    assert!(
+        !after.contains("after 4.") && !after.contains("so it was stopped"),
+        "the line ran under the limit the session opened with: {after}"
     );
 }

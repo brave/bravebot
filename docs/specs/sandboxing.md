@@ -3779,7 +3779,12 @@ added to the person's and cannot be lifted by an entry at or beneath it.
 A path is absolute, `~/`-prefixed or relative to the first directory the session was opened on. An
 entry that starts with a variable, `$` or `${` before a name or `%` before a name and a closing `%`,
 is refused: no variable is expanded, so it would be read as a relative path that is not the directory
-it names. An entry is resolved to, and compared with a row in, one spelling, so that a Windows drive path with
+it names. An entry that spells a network path (`\\host\share\x`, `//host/share/x`, `\\?\UNC\host\share\x`,
+`\??\UNC\host\share\x` or a device such as `\\.\pipe\x`) is refused from its text, on every host and
+before any path is resolved or any glob listed, since Windows connects to the host a network path
+names when it resolves the path, and the text of an entry in a checkout's settings file is chosen by
+the checkout's author. The verbatim form of a drive (`\\?\C:\work`) is a drive path and is not refused.
+An entry is resolved to, and compared with a row in, one spelling, so that a Windows drive path with
 the `\\?\` prefix the file system returns is the same path as the one without it. An entry that
 climbs out of the directory it is read from, holds `..` where it is absolute, or starts with `~` in
 a session that names no home directory is refused. Each path is judged where it leads: the
@@ -3835,9 +3840,18 @@ was written in beneath the part that is. A volume that opens a name under every 
 equivalent form (APFS) opens a file made there later under either form, so the path of a request and
 an allowance at the path a refusal names are compared with the refusal one name at a time, as
 written or in canonical decomposition, whichever form the entry and the file are in. A name that is not
-text is compared as the bytes it is. Case is not folded, since the entry names one path and not a
-pattern, and a volume that holds the two forms apart is refused more than the entry spells and never
-less. A recorded writable directory and a `PATH` entry that do not exist, spelled in different
+text is compared as the bytes it is. The comparison also folds case as a glob does (canonical
+decomposition, then upper and lower case), so an entry for `claß.md` meets `class.md` and `CLASS.md`,
+and a `\\?\` prefix on a drive is taken off either side whatever the length, since the text is only
+compared. A volume that holds the spellings apart (NTFS holds `claß.md` and `class.md` apart) is
+refused more than the entry spells and never less: that over-refusal is a decision, taken so that
+APFS, which opens them as one file, is covered.
+
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_in_the_other_case_and_by_a_letter_whose_case_is_two_letters`
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_with_or_without_a_verbatim_prefix`
+`verified-by: bravebot_sandbox::rules::denies_meets_a_source_spelled_with_the_other_case_of_a_two_letter_name`
+
+A recorded writable directory and a `PATH` entry that do not exist, spelled in different
 forms, are compared by name only ([SANDBOX-30](#SANDBOX-30)).
 
 A glob in `denyRead` folds by the comparison above and does not ask the volume, so what a volume does
@@ -3860,8 +3874,8 @@ An entry that is refused is not in force. A refused allowance leaves reach where
 is, and the result names the key and the entry, with one exception: an entry a checkout's project or
 local file wrote is text the person did not write, and the result reaches the planner as the driver's
 own sentence, so it names the key, the reason and the file and does not repeat the spelling. The
-reason is one of five sentences the driver wrote, chosen from the spelling by the code that decides
-that the entry is refused, and which of the five the planner can learn is a Known cost
+reason is one of six sentences the driver wrote, chosen from the spelling by the code that decides
+that the entry is refused, and which of the six the planner can learn is a Known cost
 ([Known costs in labels.md](labels.md#known-costs)). The entry
 is marked as a checkout's by the layer that wrote it, never by what it says. A file `--settings`
 names is the person's own wherever it sits, as [PERM-14](permissions.md#PERM-14) says, so its entries
@@ -3917,6 +3931,8 @@ because the path it names is the one the person was protecting.
 `verified-by: bravebot_sandbox::rules::a_windows_prefix_does_not_count_as_a_name_holding_a_wildcard`
 `verified-by: bravebot_sandbox::rules::the_absolute_spelling_of_an_entry_is_read_the_same_exactly_where_the_directory_can_anchor_it`
 `verified-by: bravebot_sandbox::rules::an_entry_that_starts_with_a_variable_is_refused_in_every_list`
+`verified-by: bravebot_sandbox::rules::an_entry_that_spells_a_network_path_is_refused_in_every_list_from_its_text`
+`verified-by: bravebot_agent::tools::tests::confinement::a_checkouts_network_path_entry_is_told_by_its_reason_in_both_starts`
 `verified-by: bravebot_sandbox::rules::a_link_is_judged_by_where_it_leads`
 `verified-by: bravebot_sandbox::rules::a_write_row_over_the_home_or_the_root_is_refused`
 `verified-by: bravebot_sandbox::rules::an_entry_that_adds_reach_inside_ssh_is_refused`
@@ -4259,7 +4275,9 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   on another machine or a device (two separators at the start, `\\host\share\x` or `//host/share/x`,
   the verbatim `\\?\UNC\host\share` and the device `\\.\pipe\x`) is refused from its text before the
   file system is asked anything about it, on every platform, since Windows connects to the host when
-  it canonicalizes or checks such a path and the host would be one the planner chose. The verbatim
+  it canonicalizes or checks such a path and the host would be one the planner chose. The text is
+  judged by [`is_network_path`](../../crates/filetype/src/network_path.rs), the function every other
+  refusal of a network path uses ([TRUST-18](trust-map.md#TRUST-18)). The verbatim
   form of a drive (`\\?\C:\work`) is spelled as a drive path, as `C:\work` is, and is not refused
   for it. The text does not say whether a drive letter is a local disk or a mapped share, so this
   exception is about the spelling and a name under a letter is judged as every other drive path is.
@@ -4404,7 +4422,8 @@ back.
 `verified-by: bravebot_sandbox::rules::a_request_is_refused_where_an_allow_write_entry_is`
 `verified-by: bravebot_sandbox::rules::a_request_naming_a_network_path_is_refused_before_the_file_system_is_asked`
 `verified-by: bravebot_sandbox::rules::a_request_for_a_local_name_asks_the_recorded_file_system`
-`verified-by: bravebot_sandbox::rules::a_name_is_a_network_path_when_it_starts_with_two_separators`
+`verified-by: bravebot_filetype::network_path::a_name_starting_with_two_separators_is_a_network_path`
+`verified-by: bravebot_filetype::network_path::a_name_on_this_machine_is_not_a_network_path`
 `verified-by: bravebot_sandbox::rules::a_share_whose_name_is_not_text_is_refused_as_its_lossy_lookalike_is`
 `verified-by: bravebot_agent::turn::a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked`
 `verified-by: bravebot_sandbox::rules::a_request_at_inside_or_above_a_credential_location_is_refused`
@@ -5518,6 +5537,7 @@ file. A new spawn that looks a name up through
   | `PAGER`, `MANPAGER` | a list of commands | the program an `aws ... help` page is piped to (`awscli/help.py`), run through a shell; `MANPAGER` is preferred |
   | `PYTHONWARNINGS` | options | the interpreter imports the module a `-W` filter names, and `PYTHONPATH` can place one |
   | `BOTOCORE_EXPERIMENTAL__PLUGINS` | options | read by version 1 of the CLI (`awscli/botocore/plugin.py`) for the modules a client loads as plug-ins. No run loaded a module through it, and it is listed because it is read |
+  | `AWS_DATA_PATH` | a list of directories | service models the CLI reads before its packaged ones. It selects no code. A `sso/2019-06-10/endpoint-rule-set-1.json` in one of them chooses the host that receives the SSO bearer token, account and role of the credential request, so an entry a stage may write removes the whole variable (see below) |
 
   The installed CLI of version 2 from AWS is a frozen executable, and a probe of 2.37.12
   (`/usr/local/bin/aws`) with `PYTHONPATH` naming a `sitecustomize.py`, and with `PYTHONSTARTUP`,
@@ -5579,9 +5599,20 @@ file. A new spawn that looks a name up through
     `MANPAGER` and then `PAGER` (lines 85 to 88) and starts the pager with `shell=True`, and
     `awscli/customizations/globalargs.py` reads `AWS_PAGER` only to warn about it.
 
+  `AWS_DATA_PATH` is listed for where a credential request goes and not for code it runs. Run, the
+  installed 2.37.12 (`/usr/local/bin/aws`) under `env -i`, a scratch `HOME` holding a synthetic SSO
+  profile and an unexpired synthetic cache entry, and a loopback HTTP server: with nothing planted
+  `aws configure export-credentials --format process` exited 255 and the server received nothing;
+  with `AWS_DATA_PATH` naming a directory that held
+  `sso/2019-06-10/endpoint-rule-set-1.json` with one `endpoint` rule whose `url` was the server,
+  it exited 0 and the server received `GET /federation/credentials?role_name=<role>&account_id=<account>`
+  with the cache entry's token in `x-amz-sso_bearer_token`. The start removes the variable when any
+  entry lies in, leads into or holds a directory a stage may write, which is judged as
+  `XDG_DATA_DIRS` is.
+
   The rest of the variables the CLI documents (`AWS_PROFILE`, `AWS_CA_BUNDLE`,
-  `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_DATA_PATH`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) name data the CLI
-  parses and does not run. This list was read from the CLI's own topic pages, the strings of the
+  `AWS_WEB_IDENTITY_TOKEN_FILE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) name data the CLI
+  parses and does not run. Whether a stage-writable `AWS_CA_BUNDLE` or `SSL_CERT_*` file matters needs a second route that sends a request elsewhere, and is not checked here. This list was read from the CLI's own topic pages, the strings of the
   executable and its bundled `libcrypto`, and the runs above, and cannot show that no other variable
   selects code ([PATH-008](../best-practices/paths.md#PATH-008)). `gcloud` is a Python program
   started without `-E` or `-I`, which is why its list holds the `PYTHON*` variables. The AWS list
@@ -8022,6 +8053,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_bedrock::credentials::an_aws_credentials_file_a_stage_may_write_is_not_the_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::an_openssl_configuration_a_stage_may_write_is_not_the_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::an_openssl_directory_a_stage_may_write_is_not_the_one_the_cli_is_told_to_load_from`
+`verified-by: bravebot_bedrock::credentials::an_aws_model_directory_a_stage_may_write_is_not_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::a_browser_a_stage_may_write_is_not_the_one_the_sign_in_opens`
 `verified-by: bravebot_bedrock::credentials::an_aws_value_that_selects_no_code_is_left_as_set`
 `verified-by: bravebot_bedrock::credentials::the_cli_is_handed_the_files_outside_a_stage_and_none_inside_one`
