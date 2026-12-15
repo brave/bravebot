@@ -29261,6 +29261,71 @@ fn a_gateway_that_lists_until_reporting(rounds: usize, usage: Option<(u64, u64)>
     })
 }
 
+/// The listing gateway with every reply held back for `delay`, so a run's wall-clock time is a
+/// number the test can state.
+fn a_gateway_that_lists_slowly(rounds: usize, delay: std::time::Duration) -> Gateway {
+    a_gateway(r#"["tools"]"#, move |body| {
+        std::thread::sleep(delay);
+        let given = body.matches(r#""role":"tool""#).count();
+        let directory = if given.is_multiple_of(2) { "." } else { "./" };
+        let frame = match given >= rounds {
+            true => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","content":"done"},
+                "finish_reason":"stop"}]}),
+            false => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","tool_calls":[{
+                    "index":0,"id":"call-1","type":"function","function":{
+                        "name":"list_files",
+                        "arguments":serde_json::json!({"directory": directory}).to_string()}}]},
+                "finish_reason":"tool_calls"}]}),
+        };
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+}
+
+/// CLI-38, TURN-14: `--max-seconds` ends the run before the request that would follow the time it
+/// ran out, with status 8, and the result object says the round it stopped on.
+///
+/// Each reply takes 1.3 seconds and the limit is 1, so the first request is sent (nothing had
+/// passed) and the second is not. A run that checked the clock after the request, or never, would
+/// send more than one, and one that ignored the flag would send ten.
+#[test]
+fn a_run_that_has_used_max_seconds_sends_no_further_request_and_ends_on_status_eight() {
+    let gateway = a_gateway_that_lists_slowly(10, std::time::Duration::from_millis(1300));
+    let (output, result) =
+        limited_run("cli-running-max-seconds", &gateway, &["--max-seconds", "1"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(8), "{stdout} {stderr}");
+    assert!(stderr.contains("BB1008: "), "{stderr}");
+    assert!(stderr.contains("limit on seconds (1)"), "{stderr}");
+    assert_eq!(result["status"], 8, "{stdout}");
+    assert_eq!(result["reason"], "limit");
+    assert_eq!(result["steps"], 1, "{stdout}");
+    assert_eq!(gateway.asked.try_iter().count(), 1);
+}
+
+/// CLI-38: a run that finishes inside `--max-seconds` ends as it would without the flag. A limit
+/// that fired on a count of requests, or at the start, would stop this run.
+#[test]
+fn a_run_that_finishes_within_max_seconds_ends_as_it_would_without_it() {
+    let gateway = a_gateway_that_lists_until(2);
+    let (output, result) = limited_run(
+        "cli-running-max-seconds-within",
+        &gateway,
+        &["--max-seconds", "3600"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout} {stderr}");
+    assert_eq!(result["reply"], "done");
+    assert_eq!(gateway.asked.try_iter().count(), 3);
+}
+
 /// TURN-2: a one-shot `-p` run is held to the default bound, because nobody is watching it.
 ///
 /// The model asks for more rounds than the default allows. A run that carried no bound would
@@ -29485,6 +29550,10 @@ fn a_limit_that_names_no_count_is_refused_before_anything_is_sent() {
         &["--max-tokens", "1.5"],
         &["--max-tokens", ""],
         &["--max-tokens"],
+        &["--max-seconds", "0"],
+        &["--max-seconds", "1.5"],
+        &["--max-seconds", "-1"],
+        &["--max-seconds"],
     ] {
         let mut arguments = typed.to_vec();
         arguments.extend(["--json", "-p", "keep looking"]);
@@ -29506,7 +29575,11 @@ fn a_manifest_run_refuses_a_limit_and_sends_nothing() {
     let gateway = a_gateway_that_lists_until(10);
     let scratch = Scratch::new("cli-running-limit-manifest").with_settings(&settings_for(&gateway));
 
-    for flag in [["--max-rounds", "3"], ["--max-tokens", "1000"]] {
+    for flag in [
+        ["--max-rounds", "3"],
+        ["--max-tokens", "1000"],
+        ["--max-seconds", "60"],
+    ] {
         let output = bravebot_started_in(
             &scratch.path,
             &scratch.path,
@@ -29529,7 +29602,11 @@ fn a_goal_run_refuses_a_limit_and_sends_nothing() {
     let gateway = a_gateway_that_lists_until(10);
     let scratch = Scratch::new("cli-running-limit-goal").with_settings(&settings_for(&gateway));
 
-    for flag in [["--max-rounds", "3"], ["--max-tokens", "1000"]] {
+    for flag in [
+        ["--max-rounds", "3"],
+        ["--max-tokens", "1000"],
+        ["--max-seconds", "60"],
+    ] {
         let output = bravebot_started_in(
             &scratch.path,
             &scratch.path,

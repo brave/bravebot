@@ -1379,6 +1379,7 @@ mod tests {
             team: None,
             remembering: None,
             budget_left: None,
+            deadline: None,
             advising: None,
             image_model,
             classifying: None,

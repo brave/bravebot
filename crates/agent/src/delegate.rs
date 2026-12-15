@@ -664,6 +664,10 @@ pub struct Seeded {
     /// What it sends and receives messages with where it is a task of a team (DELEGATE-42). Set by
     /// the driver as it starts the task, and `None` for every other delegate.
     pub team: Option<crate::messages::Team>,
+    /// The instant the run that started it was to end by, where a person bounded that run by
+    /// seconds. The delegate does not end at it; the delegates it starts are checked against it
+    /// (DELEGATE-29). Copied from the parent's clock reading, never from anything read.
+    pub deadline: Option<std::time::Instant>,
 }
 
 /// How long a delegate waits for the first delegate of its call to have its first request
@@ -880,6 +884,7 @@ pub fn seed<S: Sink>(
         inherited: None,
         reports: Vec::new(),
         team: None,
+        deadline: None,
     }
 }
 
@@ -1085,6 +1090,7 @@ pub fn run(
     task.inherited = seeded.inherited.clone();
     task.dependency_reports = seeded.reports.clone();
     task.team = seeded.team.clone();
+    task.spawn_deadline = seeded.deadline;
 
     // Its own, and it dies here. A reference minted inside a delegate names nothing once it has
     // gone, which is what makes "nothing but the report crosses back" a fact about the data rather

@@ -495,13 +495,29 @@ its report, and all of it to the parent's spend, so a parent cannot spend more t
 handing work down. A child still running when its parent's budget is reached keeps
 running to its own figure, which is at most what the parent had left.
 
+**The time a run has left.** A run a person bounded by seconds ([TURN-14](turns.md#TURN-14)) keeps
+30 seconds for itself, a constant of the driver, so it can integrate what its delegates found, run
+the checks it was asked for and report. The gate is given the time left at each delegate of a call,
+read again for each one, so a fan-out that outlasts its time is refused part-way: the delegates that
+fit start, and the rest are reported as not started, as for a full tree. With 30 seconds left or
+fewer, and with the limit already passed, the gate refuses with a sentence the driver wrote, which
+names no figure from the call, starts no worker and takes no number. A refusal for time comes after
+the integrity gate of [DELEGATE-2](#DELEGATE-2), which an untrusted context meets first, and the
+delegate rounds of [DELEGATE-6](#DELEGATE-6) are unchanged. A delegate is started with the instant
+its parent was held to, so the delegates it starts are checked against the same limit, and it does
+not end at it. A run with no limit in seconds is never refused for time. The tool's description
+names no figure.
+
 **Known limits.** Tokens are known only after a request completes, so a delegate may pass its
 budget by one request. A backend that reports no usage is counted from the words of its replies
 ([TURN-5](turns.md#TURN-5)), and a budget is compared with that count. Credits are a session-wide
 counter and cannot be attributed to one delegate while its siblings run, so a budget is in tokens
 only. The tokens a delegate's checks and processors spend are not bounded by its budget either, so
 a delegate whose work is mostly checks or processor calls spends more than its budget names. They
-are in the turn's spend, which the person's own limits read ([TURN-8](turns.md#TURN-8)).
+are in the turn's spend, which the person's own limits read ([TURN-8](turns.md#TURN-8)). The
+reserve is a figure chosen and not measured, and a late delegate is refused even where it could have
+started and finished, so a run bounded by seconds delegates less than one that is not. A delegate
+that started with more than the reserve left is not stopped when its parent's limit passes.
 
 **Why a call may set it though the call sets no round bound.** [DELEGATE-6](#DELEGATE-6) keeps
 the round bound out of the planner's call because a number that lengthens a bound is authority a
@@ -511,8 +527,10 @@ reach are exactly what they were.
 
 **What the comparison reads.** Two counts the driver holds, the tokens its backends reported for
 requests that are neither checks nor processors and a figure from a vouched definition or a public
-call field. It reads no reply or tool result, so no decision is taken from untrusted bytes
-([LABEL-5](labels.md#LABEL-5)).
+call field, and, for time, a clock reading, the instant the turn began, the person's figure from the
+flag and the constant reserve. It reads no reply or tool result, so no decision is taken from
+untrusted bytes ([LABEL-5](labels.md#LABEL-5)). Nothing from the task text, a delegate's output, a
+tool result or a command's deadline enters it.
 
 `verified-by: bravebot_core::delegate::a_later_definition_meets_the_budget_of_the_one_it_replaces`
 `verified-by: bravebot_core::policy::a_call_budget_can_only_lower_the_definitions`
@@ -521,6 +539,12 @@ call field. It reads no reply or tool result, so no decision is taken from untru
 `verified-by: bravebot_core::policy::each_delegate_of_a_fan_out_carries_the_figure`
 `verified-by: bravebot_core::policy::a_child_is_never_given_more_than_its_parent_has_left`
 `verified-by: bravebot_core::policy::a_run_with_no_budget_left_starts_no_delegate`
+`verified-by: bravebot_core::policy::a_run_with_no_time_to_integrate_starts_no_delegate`
+`verified-by: bravebot_core::policy::time_left_does_not_open_an_untrusted_run_to_delegation`
+`verified-by: bravebot_agent::turn::a_run_inside_the_integration_reserve_starts_no_delegate`
+`verified-by: bravebot_agent::turn::a_run_with_time_over_the_reserve_starts_its_delegate`
+`verified-by: bravebot_agent::turn::a_fan_out_that_meets_the_reserve_part_way_starts_what_fits_and_says_what_did_not`
+`verified-by: bravebot_agent::turn::a_delegate_inside_the_reserve_of_its_turn_starts_no_delegate_of_its_own`
 `verified-by: bravebot_agent::outcome::a_check_is_part_of_the_cost_and_not_of_the_budgeted_figure`
 `verified-by: bravebot_agent::outcome::a_processor_is_part_of_the_cost_and_not_of_the_budgeted_figure`
 `verified-by: bravebot_agent::turn::a_processors_document_size_does_not_change_what_a_delegate_is_told`
@@ -629,7 +653,8 @@ round limit ([TURN-2](turns.md#TURN-2)), so what bounds it is a person's stop an
 set, the session's spend limit, which only the terminal session sets
 ([TURN-8](turns.md#TURN-8)). A one-shot `-p` run and a manifest run carry a round limit of 200
 ([TURN-2](turns.md#TURN-2)), which bounds the calls the turn's own planner makes to start delegates and not the
-delegates those start.
+delegates those start. A person's limit in seconds ([TURN-14](turns.md#TURN-14)) bounds when the
+turn starts another one, at the gate of [DELEGATE-29](#DELEGATE-29), and not how many it starts.
 
 **Why a definition's list decides it.** A child is narrowed by its parent's capabilities, not by
 the tools its parent's file named. A definition naming `read_file` alone would otherwise start a

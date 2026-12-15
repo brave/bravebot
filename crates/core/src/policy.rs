@@ -237,6 +237,20 @@ impl fmt::Display for Denial {
 
 impl std::error::Error for Denial {}
 
+/// What a run has left to give a delegate, both read from the driver: the tokens under its own
+/// budget and the time under a person's limit in seconds. `None` is no bound of that kind.
+#[derive(Debug, Clone, Copy)]
+struct Left {
+    tokens: Option<u64>,
+    time: Option<std::time::Duration>,
+}
+
+/// The time a run keeps for itself when a person has bounded it by seconds: with this much left
+/// or less, the gate starts no delegate, so the run can integrate what its delegates found, run
+/// the checks it was asked for and report (DELEGATE-29). A constant of the driver, not a setting
+/// and not anything a task, a reply or a tool result can change.
+pub const INTEGRATION_RESERVE: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// A delegate the gate did not approve, and whether the reason is the turn's ceiling on running
 /// delegates, which lifts when a running one ends ([`Policy::before_delegate_or_wait`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -7058,7 +7072,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         task: &Labelled<String>,
         keeping: Option<&Labelled<Vec<String>>>,
     ) -> Gated<crate::delegate::DelegateSpec> {
-        self.before_delegate_within(kind, task, keeping, None, None)
+        self.before_delegate_within(kind, task, keeping, None, None, None)
     }
 
     /// [`Policy::before_delegate`] for a call that may also name a token budget, and from a run
@@ -7077,8 +7091,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         keeping: Option<&Labelled<Vec<String>>>,
         budget: Option<&Labelled<u64>>,
         parent_left: Option<u64>,
+        time_left: Option<std::time::Duration>,
     ) -> Gated<crate::delegate::DelegateSpec> {
-        self.approve_delegate(kind, task, keeping, budget, parent_left, &mut false)
+        self.approve_delegate(
+            kind,
+            task,
+            keeping,
+            budget,
+            Left {
+                tokens: parent_left,
+                time: time_left,
+            },
+            &mut false,
+        )
     }
 
     /// [`Policy::before_delegate_within`] that also says whether a refusal is the turn's ceiling on
@@ -7094,13 +7119,24 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         keeping: Option<&Labelled<Vec<String>>>,
         budget: Option<&Labelled<u64>>,
         parent_left: Option<u64>,
+        time_left: Option<std::time::Duration>,
     ) -> Result<crate::delegate::DelegateSpec, Unapproved> {
         let mut tree_is_full = false;
-        self.approve_delegate(kind, task, keeping, budget, parent_left, &mut tree_is_full)
-            .map_err(|denial| Unapproved {
-                denial,
-                tree_is_full,
-            })
+        self.approve_delegate(
+            kind,
+            task,
+            keeping,
+            budget,
+            Left {
+                tokens: parent_left,
+                time: time_left,
+            },
+            &mut tree_is_full,
+        )
+        .map_err(|denial| Unapproved {
+            denial,
+            tree_is_full,
+        })
     }
 
     /// The checks of [`Policy::before_delegate_within`], setting `tree_is_full` where the refusal is
@@ -7111,9 +7147,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         task: &Labelled<String>,
         keeping: Option<&Labelled<Vec<String>>>,
         budget: Option<&Labelled<u64>>,
-        parent_left: Option<u64>,
+        left: Left,
         tree_is_full: &mut bool,
     ) -> Gated<crate::delegate::DelegateSpec> {
+        let Left {
+            tokens: parent_left,
+            time: time_left,
+        } = left;
         let next = self.spawned + 1;
         let Some(id) = self.number(next) else {
             let at = self.at.map(|at| at.to_string()).unwrap_or_default();
@@ -7154,6 +7194,20 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 Principle::IntegrityGate,
                 "this run's context has met something untrusted, so nothing it says may become a \
                  planner's prompt"
+                    .to_string(),
+            ));
+        }
+
+        // Time the person bounded the run by, read from the driver's clock and never from a
+        // reply (DELEGATE-29). At the reserve or under it, a delegate would not finish before the
+        // run has to integrate what it found and report.
+        if time_left.is_some_and(|left| left <= INTEGRATION_RESERVE) {
+            return Err(self.deny(
+                "delegate",
+                Principle::Capability,
+                "this run has too little of its time limit left to start a delegate and still \
+                 integrate its result; answer with what you have and say in the report what is \
+                 left"
                     .to_string(),
             ));
         }
@@ -28565,6 +28619,7 @@ five
                         None,
                         call.as_ref(),
                         None,
+                        None,
                     )
                     .expect("a resolved definition may be selected")
                     .budget()
@@ -28596,6 +28651,7 @@ five
                     None,
                     Some(&call),
                     None,
+                    None,
                 )
                 .expect("a call may bound a definition that names none");
             assert_eq!(bounded.budget(), Some(40_000));
@@ -28620,6 +28676,7 @@ five
                     &argument("fix it"),
                     None,
                     Some(&private),
+                    None,
                     None,
                 )
                 .expect_err("a private figure must not steer a delegate");
@@ -28649,6 +28706,7 @@ five
                             None,
                             Some(&call),
                             None,
+                            None,
                         )
                         .expect("a reader may be started")
                         .budget()
@@ -28674,6 +28732,7 @@ five
                         None,
                         call.as_ref(),
                         left,
+                        None,
                     )
                     .expect("a resolved definition may be selected")
                     .budget()
@@ -28692,6 +28751,7 @@ five
                     None,
                     None,
                     Some(70_000),
+                    None,
                 )
                 .expect("a reader may be started");
             assert_eq!(
@@ -28715,6 +28775,7 @@ five
                     None,
                     None,
                     Some(0),
+                    None,
                 )
                 .expect_err("an exhausted run must not delegate");
             assert_eq!(err.principle, Principle::Capability);
@@ -28728,10 +28789,81 @@ five
                     None,
                     None,
                     Some(1),
+                    None,
                 )
                 .expect("one token left is still a figure");
             assert_eq!(spec.budget(), Some(1));
             assert_eq!(spec.id().to_string(), "d1");
+        }
+
+        /// DELEGATE-29. A run bounded by seconds starts a delegate only with more than the
+        /// integration reserve left: at the reserve and under it the gate refuses and takes no
+        /// number, and a run with no such limit is never refused for time.
+        ///
+        /// Rejects a comparison that lets equality through (`<` instead of `<=`), a check that
+        /// reads nothing (every case starts), one that refuses a run with no limit, and a refusal
+        /// that takes a number or a place in the tree.
+        #[test]
+        fn a_run_with_no_time_to_integrate_starts_no_delegate() {
+            use std::time::Duration;
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let reserve = INTEGRATION_RESERVE;
+            assert_eq!(reserve, Duration::from_secs(30));
+
+            let ask = |policy: &mut Policy<'_, RecordingSink>, left: Option<Duration>| {
+                policy.before_delegate_within(
+                    &argument("reader"),
+                    &argument("read it"),
+                    None,
+                    None,
+                    None,
+                    left,
+                )
+            };
+
+            for refused in [
+                Duration::ZERO,
+                Duration::from_secs(29),
+                reserve - Duration::from_nanos(1),
+                reserve,
+            ] {
+                let err = ask(&mut policy, Some(refused)).unwrap_err();
+                assert_eq!(err.principle, Principle::Capability, "{refused:?}");
+                assert!(format!("{err}").contains("time limit"), "{err}");
+                assert_eq!(
+                    policy.delegates_started().count(),
+                    0,
+                    "a refusal for time took a number at {refused:?}"
+                );
+            }
+
+            let spec = ask(&mut policy, Some(reserve + Duration::from_nanos(1))).unwrap();
+            assert_eq!(spec.id().to_string(), "d1");
+            ask(&mut policy, Some(Duration::from_secs(31))).unwrap();
+            ask(&mut policy, None).unwrap();
+        }
+
+        /// DELEGATE-2 and DELEGATE-29. A run that has met something untrusted is refused by the
+        /// integrity gate whatever time it has, so the time check does not reopen it.
+        ///
+        /// Rejects a time check placed ahead of the integrity gate and returning early with
+        /// success for a run with time left.
+        #[test]
+        fn time_left_does_not_open_an_untrusted_run_to_delegation() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).resuming(Integrity::Untrusted);
+            let err = policy
+                .before_delegate_within(
+                    &argument("reader"),
+                    &argument("read it"),
+                    None,
+                    None,
+                    None,
+                    Some(std::time::Duration::from_secs(3_600)),
+                )
+                .unwrap_err();
+            assert_eq!(err.principle, Principle::IntegrityGate);
         }
 
         /// DELEGATE-29. The trail names which bound ended the run: the token budget, the round

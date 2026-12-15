@@ -231,7 +231,7 @@ exiting successfully with an explanation on stdout, and each of them has a statu
 | 5 | `BB1005` | never reached the backend |
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` (CLI-28) asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` (CLI-35) gave, and it did not hold |
-| 8 | `BB1008` | reached a limit `--max-rounds` or `--max-tokens` (CLI-38) gave it, and stopped before going past it |
+| 8 | `BB1008` | reached a limit `--max-rounds`, `--max-tokens` or `--max-seconds` (CLI-38) gave it, and stopped before going past it |
 
 A status is never renumbered and never given a second meaning. A failure kind nothing here names
 is 1, and one worth telling apart takes the next number.
@@ -2476,8 +2476,8 @@ The condition is recorded nowhere else, so `--resume` carries that conversation 
 
 The flag is refused with the status for an argument (CLI-6) before anything is sent when no
 condition follows it, when the condition is blank or is the next flag, with `--mode manifest`, which
-is planned once and has no conversation to send the work back into, with `--max-rounds` or
-`--max-tokens`, which count from nothing in each round (CLI-38), and where a background session
+is planned once and has no conversation to send the work back into, with `--max-rounds`,
+`--max-tokens` or `--max-seconds`, which count from nothing in each round (CLI-38), and where a background session
 is started, whose words after `--bg` are all its prompt. A model for the judge
 that cannot be used, because `summaryModel` names one that needs a sign-in this machine has not
 made or that the machine-level layer excludes ([COMPACT-15](compaction.md#COMPACT-15)), is refused
@@ -2987,10 +2987,12 @@ reading the answer, so none of it goes to a planner.
 `verified-by: bravebot_ui_bridge::stats::a_model_answered_by_two_services_is_a_row_for_each_with_its_cache_figures`
 
 <a id="CLI-38"></a>
-### CLI-38: `--max-rounds` and `--max-tokens` stop a one-shot run at a limit, on a status of their own
+### CLI-38: `--max-rounds`, `--max-tokens` and `--max-seconds` stop a one-shot run at a limit, on a status of their own
 
-`--max-rounds <n>` is the most rounds of tool calls the run may make, and `--max-tokens <n>` is the
-most tokens it may have spent when it is about to send a request. A run that reaches either stops
+`--max-rounds <n>` is the most rounds of tool calls the run may make, `--max-tokens <n>` is the
+most tokens it may have spent when it is about to send a request, and `--max-seconds <n>` is the
+most whole seconds it may have been going, counted from the start of the turn, when it is about to
+send one. A run that reaches any of them stops
 before the round or the request that would pass it ([TURN-14](turns.md#TURN-14)) and ends on status
 8 (`BB1008`), with the identifier in front of the message on stderr as CLI-6 has it. The message
 says which limit was reached. Without `--json` nothing goes to stdout, as for any failure. With it
@@ -2998,14 +3000,19 @@ the result object (CLI-12) has `reason` `limit` and says what the run had done: 
 in `steps`, the tokens it spent and the calls it made, with `reply` and `model` empty. `--trace`
 puts a line in the trail that says which limit it was.
 
-A run that finishes within both limits ends as it would without them. A planner that answers after
+A run that finishes within every limit it was given ends as it would without them. A planner that answers after
 its last allowed round has not reached the limit, and an answer that carries the total past
-`--max-tokens` is still the answer, since the limit stops a request from being sent and none is
-left. Status 8 is given only to a run that was cut short.
+`--max-tokens` or the time past `--max-seconds` is still the answer, since the limit stops a request
+from being sent and none is left. Status 8 is given only to a run that was cut short.
+
+`--max-seconds` also bounds delegation. A run given it starts no delegate while 30 seconds or less
+of it is left ([DELEGATE-29](delegation.md#DELEGATE-29)), so the planner has that time to integrate
+what its delegates found and report. The refusal is a tool result the planner reads, and the run
+goes on. A run not given the flag has no such check. `skill eval` does not take the flag.
 
 Each value is a whole number written in digits, 1 or more. A value that is not, a flag with no
 value, a `--max-rounds` of 200 or more, which is the bound a one-shot run carries
-([TURN-2](turns.md#TURN-2)), and either flag given with `--mode manifest` or `--goal` are refused
+([TURN-2](turns.md#TURN-2)), and any of the flags given with `--mode manifest` or `--goal` are refused
 with status 2 before anything is sent, and the refusal names the flag. A flag given twice takes the
 last value. A session's own limit is the `limit` setting, changed with `/limit` in the terminal
 session and with `session.limit` in the desktop window. It applies in those two, which ask the
@@ -3025,18 +3032,19 @@ run's tools away ([TURN-1](turns.md#TURN-1)) ends the run first, on status 0 wit
 the script expects 8.
 
 A manifest run plans the whole run first and makes no rounds of tool calls, so a limit has no round
-to stop before. Both flags are refused there, as `--output-schema` is, since the script would
+to stop before. All three flags are refused there, as `--output-schema` is, since the script would
 believe it had a limit that nothing enforces.
 
 A goal run (CLI-35) is a turn for each round, and each turn counts rounds of tool calls and tokens
 from nothing. A limit given with it would bound each round, and the run could spend it in the first
-round and in each of the ten that follow. Both flags are refused there for the reason a manifest
+round and in each of the ten that follow. All three flags are refused there for the reason a manifest
 run refuses them: the script would believe it had capped the run.
 
 **Known costs.** A limit in tokens is passed by the request that reached it, as the session limit is
 ([TURN-8](turns.md#TURN-8)), so it bounds what the run sends next and not what it has spent. It is
 counted from the usage the backend reports, so a backend that reports none never stops a run at it.
-A delegate still running when the run ends is waited for, and what it spends is in the result. No
+A limit in seconds is passed by as long as the request in flight takes, and a command or delegate
+that is running is not interrupted at it. A delegate still running when the run ends is waited for, and what it spends is in the result. No
 limit in money is offered, because the tree holds no price table. A run that ends on a limit writes
 no session record, so `--resume` cannot carry it on. No limit applies across the rounds of a
 `--goal` run. The flags are refused with it, and the rounds of CLI-35 are what bound its spend.
@@ -3045,6 +3053,8 @@ no session record, so `--resume` cannot carry it on. No limit applies across the
 `verified-by: bravebot_cli::running::a_run_stopped_at_max_rounds_writes_nothing_to_stdout`
 `verified-by: bravebot_cli::running::a_run_that_finishes_within_max_rounds_ends_as_it_would_without_it`
 `verified-by: bravebot_cli::running::a_run_that_has_spent_max_tokens_sends_no_further_request_and_ends_on_status_eight`
+`verified-by: bravebot_cli::running::a_run_that_has_used_max_seconds_sends_no_further_request_and_ends_on_status_eight`
+`verified-by: bravebot_cli::running::a_run_that_finishes_within_max_seconds_ends_as_it_would_without_it`
 `verified-by: bravebot_cli::running::an_answer_that_passes_max_tokens_is_still_written`
 `verified-by: bravebot_cli::running::a_limit_that_names_no_count_is_refused_before_anything_is_sent`
 `verified-by: bravebot_cli::running::a_manifest_run_refuses_a_limit_and_sends_nothing`

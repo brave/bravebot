@@ -637,6 +637,13 @@ pub struct Tools<'a> {
     /// (DELEGATE-29). Two counts the driver holds: the budget the spec fixed and the tokens the
     /// run has reported so far, the delegates it has collected included.
     pub budget_left: Option<u64>,
+    /// The instant a person's wall-clock limit ends, where the run carries one, or one the run
+    /// that started this delegate was held to.
+    ///
+    /// Read again before each delegate of a call, so a fan-out that outlasts the time it had is
+    /// refused part-way (DELEGATE-29). An instant the driver took from the clock and a figure from
+    /// the flag, never anything a reply or a tool result said.
+    pub deadline: Option<std::time::Instant>,
     /// The advisor this turn may consult, and what it has been asked so far, or `None` where the
     /// session named none.
     ///
@@ -15953,6 +15960,10 @@ fn spawn_agent<S: Sink, R: Reporter>(
             keeping.as_ref(),
             budget.as_ref(),
             parent_left,
+            // Read for each delegate, not once for the call: a fan-out takes time of its own.
+            tools
+                .deadline
+                .map(|deadline| deadline.saturating_duration_since(std::time::Instant::now())),
         ) {
             Ok(spec) => spec,
             Err(unapproved) if started.is_empty() => {
@@ -16073,6 +16084,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
         let mut seeded =
             crate::delegate::seed(policy, spec, tools.remembering.filter(|_| made.is_none()));
         seeded.stop = stop;
+        seeded.deadline = tools.deadline;
         if let Some(made) = made {
             if let Some(checkout) = made.checkout() {
                 seeded.file_authority = seeded.file_authority.rooted_at(checkout.key());

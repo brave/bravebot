@@ -922,9 +922,10 @@ a transport failure's note about a hundred.
 ### TURN-14: a limit a person gave a run ends it before it goes past
 
 A task may carry limits from the person who started it: the most rounds of tool calls the run may
-make and the most tokens it may spend. `--max-rounds` and `--max-tokens` set them for a one-shot run
-([CLI-38](cli.md#CLI-38)), and nothing else does. A run that reaches one ends there. The turn returns
-which limit it was and the rounds the run made. The tokens it spent are reported as for any turn
+make, the most tokens it may spend and the most seconds it may have been going. `--max-rounds`,
+`--max-tokens` and `--max-seconds` set them for a one-shot run ([CLI-38](cli.md#CLI-38)), and
+nothing else does. A run that reaches one ends there. The turn returns which limit it was and the
+rounds the run made. The tokens it spent are reported as for any turn
 that stops ([TURN-5](#TURN-5)).
 
 **Rounds.** When the planner asks for a round of tool calls and the run has made the most it may,
@@ -939,6 +940,13 @@ and again after it, since the summary spends tokens of its own and the planner r
 is the one held back. An answer that carries the total past the limit is the turn's answer, since no
 request is left to stop.
 
+**Seconds.** The driver takes an instant when the turn begins. Before a request is sent, the time
+since that instant is compared with the limit, at the two places the limit in tokens is compared.
+At or over the limit the request is not sent. The same instant and figure are what delegation reads:
+a run with this limit starts no delegate while it has no more than the integration reserve of 30
+seconds left ([DELEGATE-29](delegation.md#DELEGATE-29)). A run with no limit in seconds has no
+instant to compare, so it is not stopped by time and its delegates are not refused for it.
+
 **It ends the turn where [TURN-1](#TURN-1) takes the tools.** The bound of TURN-1 has the planner
 answer with what it has, so the run ends on an answer. A person who set a limit has a script that
 needs to tell a run that was cut short from one that finished, and an answer written to a limit
@@ -948,13 +956,15 @@ the one reached.
 **Nobody is asked.** The question of [TURN-8](#TURN-8) is not put. A run given limits has nobody to
 put it to, and a higher limit is the same task run again.
 
-**The figures are counts and the stop depends on no content.** Rounds are counted by the driver and
-tokens are the usage the backends reported ([BACKEND-31](backends.md#BACKEND-31)), so no reply and
-no tool result decides it. A request that reports nothing adds nothing, so a backend that reports no
+**The figures are counts and the stop depends on no content.** Rounds are counted by the driver,
+tokens are the usage the backends reported ([BACKEND-31](backends.md#BACKEND-31)) and seconds are
+read from a clock against an instant the driver took, so no reply and no tool result decides it. A request that reports nothing adds nothing, so a backend that reports no
 usage never stops a run at a limit in tokens, as it never stops a session at one ([TURN-8](#TURN-8)).
 
 **Only a caller with a flag to read them from sets them.** The terminal session, the desktop window,
-a manifest run and a delegate carry none. A delegate's spend reaches the run's total when it is
+a manifest run and a delegate carry none. A delegate has no limit in seconds of its own either: it
+is started with the instant its parent was held to, which bounds the delegates it starts
+([DELEGATE-29](delegation.md#DELEGATE-29)) and does not end it. A delegate's spend reaches the run's total when it is
 collected, and a delegate still running when the run ends is collected first, as for any stop
 ([TURN-5](#TURN-5)).
 
@@ -964,7 +974,9 @@ the limit counts and the limit, which carries no content ([TRACE-2](trace.md#TRA
 **Known costs.** The check comes before a request, so a limit in tokens is passed by the request that
 reached it. A delegate still running when the run ends is waited for and not stopped, so what it
 spends before it finishes is in the total and is not held to the limit. A backend that reports no
-usage never reaches a limit in tokens. A run that ends on a limit writes no session record, so
+usage never reaches a limit in tokens. The check in seconds is also made before a request, so the
+run passes the limit by as long as the request in flight takes, and a command or a delegate that is
+running is not interrupted at it. A run that ends on a limit writes no session record, so
 `--resume` cannot carry it on, and the files it changed stay changed.
 
 `verified-by: bravebot_agent::turn::a_planner_that_asks_for_a_round_past_the_limit_ends_the_run_before_it_runs`
@@ -972,6 +984,8 @@ usage never reaches a limit in tokens. A run that ends on a limit writes no sess
 `verified-by: bravebot_agent::turn::a_run_that_has_spent_its_token_limit_sends_no_further_request`
 `verified-by: bravebot_agent::turn::a_compaction_that_spends_the_token_limit_is_not_followed_by_a_planner_request`
 `verified-by: bravebot_agent::turn::what_a_delegate_spent_counts_towards_the_token_limit`
+`verified-by: bravebot_agent::turn::a_run_that_has_used_its_seconds_sends_no_further_request`
+`verified-by: bravebot_agent::turn::a_run_inside_its_seconds_ends_as_an_answer`
 `verified-by: bravebot_agent::turn::spending_exactly_the_token_limit_reaches_it`
 `verified-by: bravebot_agent::turn::an_answer_that_carries_the_total_past_the_token_limit_is_still_an_answer`
 `verified-by: bravebot_agent::turn::the_limit_reached_first_is_the_one_that_ends_the_run`

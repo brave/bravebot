@@ -910,6 +910,7 @@ fn background_start(
         "--output-schema",
         "--max-rounds",
         "--max-tokens",
+        "--max-seconds",
     ];
     if skip_permissions {
         return fail(Ending::Argument, t!(bg_bypass_refused));
@@ -5850,6 +5851,8 @@ mod tests {
             "do a thing",
             "--max-tokens",
             "250000",
+            "--max-seconds",
+            "900",
         ]))
         .expect("parses");
         assert_eq!(
@@ -5857,6 +5860,7 @@ mod tests {
             RunLimits {
                 rounds: Some(12),
                 tokens: Some(250_000),
+                seconds: Some(900),
             }
         );
         assert_eq!(invocation.prompt, "do a thing");
@@ -5892,7 +5896,7 @@ mod tests {
     /// among them, since a limit of nothing stops the run before its first request.
     #[test]
     fn a_limit_flag_that_is_not_a_whole_number_of_one_or_more_is_refused() {
-        for flag in ["--max-rounds", "--max-tokens"] {
+        for flag in ["--max-rounds", "--max-tokens", "--max-seconds"] {
             for value in [
                 "",
                 " ",
@@ -5936,11 +5940,16 @@ mod tests {
             "10",
             "--max-tokens",
             "20",
+            "--max-seconds",
+            "60",
+            "--max-seconds",
+            "45",
             "go",
         ]))
         .expect("parses");
         assert_eq!(invocation.limits.rounds, Some(3));
         assert_eq!(invocation.limits.tokens, Some(20));
+        assert_eq!(invocation.limits.seconds, Some(45));
     }
 
     /// A manifest run plans before it makes a round of tool calls, so a limit on rounds has nothing
@@ -5951,14 +5960,17 @@ mod tests {
         let both = RunLimits {
             rounds: Some(3),
             tokens: Some(100),
+            seconds: None,
         };
         let rounds = RunLimits {
             rounds: Some(3),
             tokens: None,
+            seconds: None,
         };
         let tokens = RunLimits {
             rounds: None,
             tokens: Some(100),
+            seconds: None,
         };
 
         let refused = limit_not_with_a_manifest(Mode::Manifest, rounds).expect("refused");
@@ -5967,6 +5979,12 @@ mod tests {
         assert!(refused.contains("--max-tokens"), "{refused}");
         let refused = limit_not_with_a_manifest(Mode::Manifest, both).expect("refused");
         assert!(refused.contains("--max-rounds"), "{refused}");
+        let seconds = RunLimits {
+            seconds: Some(60),
+            ..RunLimits::default()
+        };
+        let refused = limit_not_with_a_manifest(Mode::Manifest, seconds).unwrap();
+        assert!(refused.contains("--max-seconds"), "{refused}");
 
         assert_eq!(limit_not_with_a_manifest(Mode::Turn, both), None);
         assert_eq!(
@@ -5984,14 +6002,17 @@ mod tests {
         let both = RunLimits {
             rounds: Some(3),
             tokens: Some(100),
+            seconds: None,
         };
         let rounds = RunLimits {
             rounds: Some(3),
             tokens: None,
+            seconds: None,
         };
         let tokens = RunLimits {
             rounds: None,
             tokens: Some(100),
+            seconds: None,
         };
 
         let refused = limit_not_with_a_goal(true, rounds).expect("refused");
@@ -6001,6 +6022,13 @@ mod tests {
         assert!(refused.contains("--max-tokens"), "{refused}");
         let refused = limit_not_with_a_goal(true, both).expect("refused");
         assert!(refused.contains("--max-rounds"), "{refused}");
+        let seconds = RunLimits {
+            seconds: Some(60),
+            ..RunLimits::default()
+        };
+        let refused = limit_not_with_a_goal(true, seconds).unwrap();
+        assert!(refused.contains("--max-seconds"), "{refused}");
+        assert!(refused.contains("--goal"), "{refused}");
 
         assert_eq!(limit_not_with_a_goal(false, both), None);
         assert_eq!(limit_not_with_a_goal(true, RunLimits::default()), None);
@@ -6010,7 +6038,7 @@ mod tests {
     /// is a one-shot run and not an unknown option.
     #[test]
     fn a_limit_flag_may_lead_the_line_like_the_other_task_flags() {
-        for flag in ["--max-rounds", "--max-tokens"] {
+        for flag in ["--max-rounds", "--max-tokens", "--max-seconds"] {
             assert!(TASK_FLAGS.contains(&flag), "{flag}");
             assert!(
                 flags::is_a_one_shot(&args(&[flag, "3", "go"]), false),

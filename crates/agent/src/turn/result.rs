@@ -34,6 +34,16 @@ pub enum LimitReached {
         /// Rounds of tool calls made before the run stopped.
         rounds: usize,
     },
+    /// The run had been going for as long as its person allowed when it was about to send another
+    /// request, which was not sent.
+    Seconds {
+        /// The limit, in whole seconds.
+        most: u64,
+        /// Whole seconds the run had been going, which is at least `most`.
+        spent: u64,
+        /// Rounds of tool calls made before the run stopped.
+        rounds: usize,
+    },
 }
 
 impl LimitReached {
@@ -41,7 +51,7 @@ impl LimitReached {
     pub fn rounds(&self) -> usize {
         match *self {
             Self::Rounds { most } => most,
-            Self::Tokens { rounds, .. } => rounds,
+            Self::Tokens { rounds, .. } | Self::Seconds { rounds, .. } => rounds,
         }
     }
 }
@@ -52,6 +62,9 @@ impl fmt::Display for LimitReached {
             Self::Rounds { most } => write!(f, "{}", t!(run_limit_rounds, most = most)),
             Self::Tokens { most, spent, .. } => {
                 write!(f, "{}", t!(run_limit_tokens, spent = spent, most = most))
+            }
+            Self::Seconds { most, spent, .. } => {
+                write!(f, "{}", t!(run_limit_seconds, spent = spent, most = most))
             }
         }
     }

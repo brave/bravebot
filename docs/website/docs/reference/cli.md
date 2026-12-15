@@ -110,8 +110,9 @@ Anything that is not a recognised flag or subcommand is treated as the task prom
 | `--settings <path>` | read one more settings file, above every layer found ([below](#--settings-path)) |
 | `--output-schema <path>` | hold the reply to the JSON Schema in this file, or end on status 6 ([below](#--output-schema-path)) |
 | `--goal <condition>` | keep working until a judge says the condition holds, or end on status 7 ([below](#--goal-condition)) |
-| `--max-rounds <n>` | stop the run when the agent asks for a round of tool calls past this many, and end on status 8 ([below](#--max-rounds-n-and---max-tokens-n)) |
-| `--max-tokens <n>` | stop the run before a request once it has spent this many tokens, and end on status 8 ([below](#--max-rounds-n-and---max-tokens-n)) |
+| `--max-rounds <n>` | stop the run when the agent asks for a round of tool calls past this many, and end on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
+| `--max-tokens <n>` | stop the run before a request once it has spent this many tokens, and end on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
+| `--max-seconds <n>` | stop the run before a request once it has run this many seconds, and end on status 8; no delegate is started with 30 seconds or fewer left ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
 | `--run-network <open\|closed>` | `closed` takes the network from a program the agent runs unless it needs to fetch or reach a remote ([`run.network`](../security/sandbox.md#runnetwork)) |
 | `--sandbox <mode>` | how far the programs the agent runs may reach: `strict`, `read-only` (which also stops the agent's file tools writing), `workspace-write` or `off`. Without it the mode is `workspace-write` ([`sandbox.mode`](../security/security.md)). Where a machine-level file pins `sandbox.mode`, a mode that reads more of the machine, writes more or both is refused, and the refusal says which and names the pinned mode to run with |
 | `--sandbox-allow-read <path>`, `--sandbox-deny-read <path>`, `--sandbox-allow-write <path>`, `--sandbox-deny-write <path>` | add a path or glob to one of the four lists that move what a program the agent runs reads and writes; repeatable ([`sandbox.filesystem`](../security/sandbox.md#sandboxfilesystem)) |
@@ -577,7 +578,7 @@ the verdict and its reason.
 The run is written down as one session, so `--resume` carries the whole conversation, and the
 condition is not carried with it. The flag is refused with status 2 before anything is sent when no
 condition follows it, when it is blank or is the next flag, and with `--mode manifest`,
-`--max-rounds` or `--max-tokens`. A
+`--max-rounds`, `--max-tokens` or `--max-seconds`. A
 [`summaryModel`](../customize/configuration.md#summarymodel) that cannot be used for the judge is
 refused with status 3 before the first round.
 
@@ -586,21 +587,22 @@ refused with status 3 before the first round.
 turns, and a condition the conversation can never show to be met spends all ten.
 :::
 
-## `--max-rounds <n>` and `--max-tokens <n>`
+## `--max-rounds <n>`, `--max-tokens <n>` and `--max-seconds <n>`
 
 ```sh
-bravebot --json --max-rounds 30 --max-tokens 400000 -p "update the changelog"
+bravebot --json --max-rounds 30 --max-tokens 400000 --max-seconds 900 -p "update the changelog"
 ```
 
-Two limits on a one-shot run, for a job that has to bound what a run costs or how long it takes.
+Three limits on a one-shot run, for a job that has to bound what a run costs or how long it takes.
 
 `--max-rounds` is the most rounds of tool calls the run may make. When the agent asks for another
 round after that many, the calls are not run and the run stops. `--max-tokens` is the most tokens,
 input and output together, the run may have spent when it is about to send a request. At or over it
 the request is not sent. The count is the one the result object reports as `tokens.total`, so the
-figure from an earlier run is the number to choose from.
+figure from an earlier run is the number to choose from. `--max-seconds` is the most whole seconds
+the run may have been going when it is about to send a request, counted from the start of the run.
 
-A run that reaches either ends on status 8 (`BB1008`). The message on stderr says which limit it
+A run that reaches any of them ends on status 8 (`BB1008`). The message on stderr says which limit it
 was and nothing goes to stdout. Under [`--json`](#--json) the object has `"reason": "limit"`, the
 rounds the run made in `steps`, the tokens it spent and the calls it made, and `reply` is empty.
 The files it had changed stay changed, and no session is recorded for it.
@@ -611,6 +613,13 @@ written, because the limit stops a request from being sent and none is left, so 
 bounds what the run sends next and not what it has spent. The count comes from the usage the service
 reports, so a service that reports none never stops a run at it, and a delegate still running
 when the run stops is waited for and its tokens are in the total.
+
+A run given `--max-seconds` also keeps its last 30 seconds for itself. With 30 seconds or fewer
+left, the agent is told that no delegate can be started and answers with what it has, so the run
+has time to integrate what its delegates found and report. A request or a command already running
+is not interrupted at the limit, so a run passes it by as long as that takes. `--max-seconds` is
+refused with `--mode manifest` and `--goal`, as the other two are, and a run without it has no
+time limit.
 
 Each takes a whole number written in digits, 1 or more. `--max-rounds` is below 200, the bound
 every one-shot run carries, which has the agent answer with what it has and exits 0. Either flag
@@ -1386,7 +1395,7 @@ Each run is a one-shot run with nobody to ask, so a call that needs approval is 
 in the report, and none of the flags that let a run write is accepted. A run is stopped after
 `--max-rounds` rounds (12 where it is not given), and before the request that would follow once it
 has spent `--max-tokens` tokens (no limit where it is not given). Each takes a whole number as it
-does for a [one-shot run](#--max-rounds-n-and---max-tokens-n). A stopped run is reported as stopped
+does for a [one-shot run](#--max-rounds-n---max-tokens-n-and---max-seconds-n). A stopped run is reported as stopped
 and has no score. Under each
 case line the report counts, for each arm, the runs, how many searched for skills, how many loaded
 the skill, and how many stopped, failed or were refused a call. It also counts the runs with a
@@ -1643,7 +1652,7 @@ different things to do about a failed run.
 | 5 | `BB1005` | never reached the backend |
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` gave, and it did not hold |
-| 8 | `BB1008` | reached the limit `--max-rounds` or `--max-tokens` gave it, and stopped before going past it |
+| 8 | `BB1008` | reached the limit `--max-rounds`, `--max-tokens` or `--max-seconds` gave it, and stopped before going past it |
 
 Only the transport's own failures are status 5. A non-success answer from the service is the service
 answering, so a refused credential is a configuration problem rather than a connection to retry.
@@ -1670,5 +1679,5 @@ one-shot run is pipeable.
 | piped input | 10 MiB, refused rather than truncated past that |
 | a pasted picture | 10 MB; a larger one is scaled down to 2048 pixels on its longest side and refused only if it will not decode or is still over |
 | a dropped picture | 8 MiB sent as it is; a PNG or JPEG over that or over 2048 pixels is scaled down, up to 64 MiB read, and anything else over 8 MiB is refused |
-| tool rounds in one turn | unbounded interactively; 200 for a one-shot or manifest run, after which the planner answers with what it has; [`--max-rounds`](#--max-rounds-n-and---max-tokens-n) lowers it for a one-shot run and stops the run instead |
+| tool rounds in one turn | unbounded interactively; 200 for a one-shot or manifest run, after which the planner answers with what it has; [`--max-rounds`](#--max-rounds-n---max-tokens-n-and---max-seconds-n) lowers it for a one-shot run and stops the run instead |
 | context budget | the window your model advertises; 24,000 prompt tokens where it advertises none |

@@ -23,7 +23,8 @@ use super::{
     Worked, Working, adopt_and_say, collect_delegates, collect_jobs, fire_hooks,
     narrate_between_calls, note_rules_added, record_answer, rule_notices, say_prompt_notices,
     show_what_running_jobs_have_printed, stopped_at, take_interjections, take_session_messages,
-    take_team_messages, tell_of_kept_jobs, token_limit_reached, wait_for_a_wake,
+    take_team_messages, tell_of_kept_jobs, time_limit_reached, token_limit_reached,
+    wait_for_a_wake,
 };
 use crate::backend::BackendError;
 use crate::confirm::Confirmer;
@@ -565,7 +566,9 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // The person's own limit on the run, which ends it where the session limit above asks
     // (TURN-14). Nobody is asked: a run that has one has nobody to ask, and raising a limit
     // the person set is theirs to do by running it again.
-    if let Some(reached) = token_limit_reached(task, state) {
+    if let Some(reached) =
+        token_limit_reached(task, state).or_else(|| time_limit_reached(task, state))
+    {
         return Err(stopped_at(policy, state.steps, reached));
     }
 
@@ -608,7 +611,9 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
 
     // Again, because the summary a compaction asks for spends tokens of its own, and the
     // request that follows it is the one this limit is meant to hold back (TURN-14).
-    if let Some(reached) = token_limit_reached(task, state) {
+    if let Some(reached) =
+        token_limit_reached(task, state).or_else(|| time_limit_reached(task, state))
+    {
         return Err(stopped_at(policy, state.steps, reached));
     }
     Ok(())
@@ -2364,6 +2369,7 @@ pub(super) fn tools_for_a_call<'a>(
         profile: task.profile.as_deref(),
         cache: task.cache.as_deref(),
         remembering: task.remembering.as_deref(),
+        deadline: state.deadline,
         budget_left: task
             .delegate
             .as_ref()

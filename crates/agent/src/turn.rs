@@ -206,6 +206,21 @@ fn token_limit_reached(task: &Task, state: &State<'_>) -> Option<LimitReached> {
     })
 }
 
+/// The limit on seconds a person gave the run, where the run has been going that long (TURN-14).
+///
+/// Read from an instant the driver took when the turn began and the clock, so no reply and no
+/// tool result decides it.
+fn time_limit_reached(task: &Task, state: &State<'_>) -> Option<LimitReached> {
+    let most = task.limits.seconds?;
+    let deadline = state.deadline.filter(|_| state.ends_at_deadline)?;
+    let now = Instant::now();
+    (now >= deadline).then(|| LimitReached::Seconds {
+        most,
+        spent: most.saturating_add(now.saturating_duration_since(deadline).as_secs()),
+        rounds: state.steps,
+    })
+}
+
 /// End the run at a limit its person gave it, with a line in the trail saying which and how far
 /// the run had got (TURN-14).
 fn stopped_at<S: Sink>(
@@ -216,6 +231,7 @@ fn stopped_at<S: Sink>(
     let (counts, made, limit) = match reached {
         LimitReached::Rounds { most } => ("rounds", round as u64, most as u64),
         LimitReached::Tokens { most, spent, .. } => ("tokens", spent, most),
+        LimitReached::Seconds { most, spent, .. } => ("seconds", spent, most),
     };
     policy.record_run_limit(round, counts, made, limit);
     TurnError::LimitReached(reached)
@@ -615,6 +631,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             cache: task.cache.as_deref(),
             remembering: task.remembering.as_deref(),
             budget_left: None,
+            deadline: None,
             advising: None,
             image_model: None,
             classifying: None,
@@ -2820,6 +2837,12 @@ struct Plan<'p> {
 )]
 struct State<'s> {
     steps: usize,
+    /// The instant the person's wall-clock limit ends, from the instant the turn began and the
+    /// figure on the flag, or one a delegate's parent was held to (TURN-14, DELEGATE-29).
+    deadline: Option<Instant>,
+    /// Whether the run itself ends at `deadline`, which a delegate does not: its limits are its
+    /// definition's, and the deadline only bounds the delegates it starts.
+    ends_at_deadline: bool,
     reminded: round_steps::Reminded,
     worked: Worked,
     may_call_tools: bool,
@@ -4125,6 +4148,12 @@ where
     };
     let mut state = State {
         steps: 0,
+        deadline: task
+            .limits
+            .seconds
+            .and_then(|seconds| began.checked_add(std::time::Duration::from_secs(seconds)))
+            .or(task.spawn_deadline),
+        ends_at_deadline: task.limits.seconds.is_some(),
         // Which reminders the driver has already put to the planner this turn.
         reminded: round_steps::Reminded::default(),
         // The round a file on disk first became different from how this turn found it, where one

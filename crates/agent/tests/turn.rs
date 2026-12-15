@@ -31481,6 +31481,7 @@ mod run_limits {
         RunLimits {
             rounds: Some(limit),
             tokens: None,
+            seconds: None,
         }
     }
 
@@ -31488,6 +31489,7 @@ mod run_limits {
         RunLimits {
             rounds: None,
             tokens: Some(limit),
+            seconds: None,
         }
     }
 
@@ -31622,12 +31624,381 @@ mod run_limits {
         assert!(ran.trail.is_empty(), "{:?}", ran.trail);
     }
 
+    /// As [`run`], with each reply held back for `delay`, so the time a run has spent is a figure
+    /// the test can state.
+    fn run_slowly(
+        name: &str,
+        limits: RunLimits,
+        delay: std::time::Duration,
+        replies: Vec<String>,
+    ) -> Ran {
+        let scratch = Scratch::new(name);
+        std::fs::write(scratch.path.join("marker.txt"), "before").unwrap();
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let mut script = replies.into_iter();
+        let (endpoint, received) = serve_rounds(Vec::new(), false, move |_| {
+            std::thread::sleep(delay);
+            script.next().map(Some)
+        });
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let task = Task::new("keep going").with_run_limits(limits);
+        let ended = turns::run(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut sink,
+        );
+        Ran {
+            ended,
+            requests: received.try_iter().count(),
+            marker: std::fs::read_to_string(scratch.path.join("marker.txt")).unwrap(),
+            trail: sink
+                .events()
+                .iter()
+                .filter_map(|event| match event {
+                    Event::GatePassed { gate, detail } if *gate == "run_limit" => {
+                        Some(detail.clone())
+                    }
+                    _ => None,
+                })
+                .collect(),
+        }
+    }
+
+    fn seconds_of(limit: u64) -> RunLimits {
+        RunLimits {
+            rounds: None,
+            tokens: None,
+            seconds: Some(limit),
+        }
+    }
+
+    /// TURN-14. Each reply takes 1.3 seconds against a limit of 1, so the first request is sent
+    /// and the second is not, and the trail names seconds.
+    ///
+    /// Rejects a limit that is never read (ten requests), one read after the request (two), and
+    /// one that counts requests or rounds in place of time.
+    #[test]
+    fn a_run_that_has_used_its_seconds_sends_no_further_request() {
+        let replies = (0..6).map(|number| round(number, 60, 40)).collect();
+        let ran = run_slowly(
+            "run-limit-seconds",
+            seconds_of(1),
+            std::time::Duration::from_millis(1300),
+            replies,
+        );
+
+        assert!(
+            matches!(
+                ran.ended,
+                Err(TurnError::LimitReached(LimitReached::Seconds {
+                    most: 1,
+                    rounds: 1,
+                    ..
+                }))
+            ),
+            "{:?}",
+            ran.ended.map(|outcome| outcome.steps)
+        );
+        assert_eq!(ran.requests, 1, "a request was sent after the time was up");
+        assert_eq!(ran.trail.len(), 1, "{:?}", ran.trail);
+        assert!(ran.trail[0].contains("seconds"), "{:?}", ran.trail);
+    }
+
+    /// TURN-14. A run that finishes inside its seconds ends as an answer.
+    ///
+    /// Rejects a limit that fires at the start or on the first request.
+    #[test]
+    fn a_run_inside_its_seconds_ends_as_an_answer() {
+        let replies = vec![round(0, 60, 40), reply_with("done")];
+        let ran = run_slowly(
+            "run-limit-seconds-within",
+            seconds_of(3600),
+            std::time::Duration::ZERO,
+            replies,
+        );
+
+        let outcome = ran.ended.unwrap();
+        assert_eq!(outcome.reply_for_display(), "done");
+        assert_eq!(ran.requests, 2);
+        assert!(ran.trail.is_empty(), "{:?}", ran.trail);
+    }
+
+    /// TURN-14. A limit too large to add to the clock is no deadline: `--max-seconds` takes any
+    /// whole number, and the run goes on to its answer instead of panicking on the sum.
+    ///
+    /// The faults it rejects: a deadline computed with `+` on the instant, which panics for
+    /// `u64::MAX` seconds, and an overflow read as a deadline already passed, which stops the run
+    /// before its first request.
+    #[test]
+    fn a_limit_of_seconds_too_large_for_the_clock_is_no_deadline() {
+        let replies = vec![round(0, 60, 40), reply_with("done")];
+        let ran = run_slowly(
+            "run-limit-seconds-overflow",
+            seconds_of(u64::MAX),
+            std::time::Duration::ZERO,
+            replies,
+        );
+
+        let outcome = ran.ended.unwrap();
+        assert_eq!(outcome.reply_for_display(), "done");
+        assert_eq!(ran.requests, 2);
+        assert!(ran.trail.is_empty(), "{:?}", ran.trail);
+    }
+
+    /// DELEGATE-29. A run with fewer seconds left than the integration reserve starts no
+    /// delegate: the call comes back refused, the second request carries the refusal, and the
+    /// planner answers.
+    ///
+    /// Rejects a gate fed no time (the delegate starts, and a third request is made by it) and a
+    /// refusal that ends the run instead of reaching the planner.
+    #[test]
+    fn a_run_inside_the_integration_reserve_starts_no_delegate() {
+        let scratch = Scratch::new("run-limit-seconds-delegate");
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request("spawn_agent", r#"{"kind":"reader","task":"DELEGATE-TASK"}"#),
+            reply_with("answered without it"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let task = Task::new("PARENT-TASK").with_run_limits(seconds_of(20));
+        let outcome = turns::run(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut sink,
+        )
+        .unwrap();
+
+        assert_eq!(outcome.reply_for_display(), "answered without it");
+        let bodies: Vec<String> = received.try_iter().collect();
+        assert_eq!(bodies.len(), 2, "a delegate made a request of its own");
+        assert!(
+            bodies[1].contains("time limit"),
+            "the planner was not told why: {}",
+            bodies[1]
+        );
+        assert!(
+            !bodies.iter().any(|body| body.contains("DELEGATE-TASK")
+                && body.contains("system")
+                && !body.contains("PARENT-TASK")),
+            "a delegate's request went out"
+        );
+    }
+
+    /// DELEGATE-29. With time well over the reserve the same call starts its delegate.
+    ///
+    /// Rejects a gate that refuses every run with a seconds limit.
+    #[test]
+    fn a_run_with_time_over_the_reserve_starts_its_delegate() {
+        let scratch = Scratch::new("run-limit-seconds-delegate-ok");
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let (endpoint, received) = serve_rounds(Vec::new(), false, |body| {
+            Some(Some(
+                if body.contains("DELEGATE-TASK") && !body.contains("PARENT-TASK") {
+                    reply_with("delegate done")
+                } else if body.contains("delegate done") {
+                    reply_with("parent done")
+                } else {
+                    tool_request("spawn_agent", r#"{"kind":"reader","task":"DELEGATE-TASK"}"#)
+                },
+            ))
+        });
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let task = Task::new("PARENT-TASK").with_run_limits(seconds_of(3600));
+        let outcome = turns::run(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut sink,
+        )
+        .unwrap();
+        assert_eq!(outcome.reply_for_display(), "parent done");
+        assert!(
+            received
+                .try_iter()
+                .any(|body| body.contains("DELEGATE-TASK") && !body.contains("PARENT-TASK")),
+            "no delegate request was made"
+        );
+    }
+
+    /// A reporter that holds the turn for `HOLD` while it reports the first delegate started, so
+    /// the time left under a limit of `SECONDS_BEFORE_THE_RESERVE_RUNS_OUT` crosses the
+    /// integration reserve between that delegate and whatever the turn gates next. It records
+    /// the delegates that started.
+    #[derive(Default)]
+    struct SlowFirstStart {
+        started: Vec<String>,
+    }
+
+    /// The limit used with [`SlowFirstStart`]: 32 seconds is two over the 30 of the reserve, so
+    /// the first gate passes with up to two seconds of slack and the second is under the reserve.
+    const SECONDS_BEFORE_THE_RESERVE_RUNS_OUT: u64 = 32;
+    const HOLD: std::time::Duration = std::time::Duration::from_millis(2600);
+
+    impl bravebot_agent::report::Reporter for SlowFirstStart {
+        fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+        fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
+            if self.started.is_empty() {
+                std::thread::sleep(HOLD);
+            }
+            self.started.push(delegation.id.to_string());
+        }
+    }
+
+    /// DELEGATE-29. A fan-out whose time runs under the reserve part-way starts the delegate that
+    /// fit and tells the planner the other two did not start and why, as for a full tree.
+    ///
+    /// Rejects a gate fed the time once for the call (all three start), a refusal that drops the
+    /// delegate that already started (none start), and one that tells the planner nothing about
+    /// the rest.
+    #[test]
+    fn a_fan_out_that_meets_the_reserve_part_way_starts_what_fits_and_says_what_did_not() {
+        let scratch = Scratch::new("run-limit-seconds-fan-out");
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let (endpoint, received) = serve_by_marker(vec![
+            (
+                "FAN-OUT-AGAINST-TIME",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"SHARED-TIME-TASK","each":["one","two","three"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                    reply_with("done"),
+                ],
+            ),
+            ("SHARED-TIME-TASK", vec![reply_with("found it")]),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut reporter = SlowFirstStart::default();
+        let task = Task::new("FAN-OUT-AGAINST-TIME")
+            .with_run_limits(seconds_of(SECONDS_BEFORE_THE_RESERVE_RUNS_OUT));
+
+        turns::run_cancellable(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut sink,
+            trusting_the_workspace(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            reporter.started.len(),
+            1,
+            "{:?}: the delegates that fit were not the only ones started",
+            reporter.started
+        );
+        let bodies: Vec<String> = received.try_iter().collect();
+        assert!(
+            bodies
+                .iter()
+                .any(|body| body.contains("The other 2 were not started")
+                    && body.contains("too little of its time limit")),
+            "the planner was not told which delegates did not start, or why"
+        );
+    }
+
+    /// DELEGATE-29. A delegate is held to the instant its parent was, so a delegate that asks
+    /// for one of its own once the turn is inside the reserve is refused with the same sentence.
+    ///
+    /// Rejects a delegate started with no limit, or with one counted from its own start, which
+    /// would start the nested delegate (two starts).
+    #[test]
+    fn a_delegate_inside_the_reserve_of_its_turn_starts_no_delegate_of_its_own() {
+        let scratch = Scratch::new("run-limit-seconds-nested");
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let (endpoint, received) = serve_by_marker(vec![
+            (
+                "NEST-UNDER-TIME",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"MIDDLE-TIME-TASK"}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "MIDDLE-TIME-TASK",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"INNER-TIME-TASK"}"#,
+                    ),
+                    reply_with("could not delegate"),
+                ],
+            ),
+            (
+                "INNER-TIME-TASK",
+                vec![reply_with("the inner delegate ran")],
+            ),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut reporter = SlowFirstStart::default();
+        let task = Task::new("NEST-UNDER-TIME")
+            .with_run_limits(seconds_of(SECONDS_BEFORE_THE_RESERVE_RUNS_OUT));
+
+        turns::run_cancellable(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut sink,
+            trusting_the_workspace(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            reporter.started.len(),
+            1,
+            "{:?}: a delegate of the delegate was started inside the reserve",
+            reporter.started
+        );
+        let bodies: Vec<String> = received.try_iter().collect();
+        assert!(
+            bodies.iter().any(|body| body.contains("MIDDLE-TIME-TASK")
+                && !body.contains("NEST-UNDER-TIME")
+                && body.contains("too little of its time limit")),
+            "the delegate was not told why its own delegate did not start"
+        );
+    }
+
     /// With both limits given, whichever is reached first ends the run, and the error says which.
     #[test]
     fn the_limit_reached_first_is_the_one_that_ends_the_run() {
         let limits = RunLimits {
             rounds: Some(5),
             tokens: Some(150),
+            seconds: None,
         };
         let replies = (0..6).map(|number| round(number, 60, 40)).collect();
         let ran = run("run-limit-both", limits, replies);
@@ -66043,6 +66414,7 @@ fn a_wait_for_all_of_a_calls_delegates_is_not_a_round_against_the_rounds_limit()
     let task = Task::new("ASK-ALL-ROUNDS").with_run_limits(bravebot_agent::turn::RunLimits {
         rounds: Some(2),
         tokens: None,
+        seconds: None,
     });
 
     let ended = turns::run_cancellable(
@@ -66292,6 +66664,7 @@ fn waits_twice_around_one_tool_round(
     let task = Task::new(marker).with_run_limits(bravebot_agent::turn::RunLimits {
         rounds: limit,
         tokens: None,
+        seconds: None,
     });
     let ended = turns::run_cancellable(
         &config,
@@ -68324,6 +68697,7 @@ fn a_turn_near_its_own_token_limit_is_not_warned_as_a_delegate_is() {
         &Task::new("TOKEN-LIMITED-TURN").with_run_limits(bravebot_agent::turn::RunLimits {
             rounds: None,
             tokens: Some(10_000),
+            seconds: None,
         }),
         &mut bravebot_agent::confirm::ApproveWrites,
         &mut reporter,
