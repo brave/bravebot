@@ -1,0 +1,63 @@
+// Copyright (c) 2026 The Brave Authors. All rights reserved.
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this file,
+// You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package com.brave.bravebot.ui
+
+import uniffi.bravebot_session_bindings.ApprovalState
+import uniffi.bravebot_session_bindings.AskedKind
+import uniffi.bravebot_session_bindings.CallState
+import uniffi.bravebot_session_bindings.ComposerControl
+import uniffi.bravebot_session_bindings.ComposerNote
+import uniffi.bravebot_session_bindings.Label
+import uniffi.bravebot_session_bindings.LinkState
+import uniffi.bravebot_session_bindings.Piece
+import uniffi.bravebot_session_bindings.Reach
+import uniffi.bravebot_session_bindings.RowKind
+import uniffi.bravebot_session_bindings.Segment
+import uniffi.bravebot_session_bindings.Text
+
+/** Words for tests: each state says the name of the function that said it and the state's own name. */
+class FakeSaid : Said {
+    private fun said(what: String, vararg content: List<Segment>): Text =
+        Text(listOf(Piece.Words(what)) + content.map { Piece.Content(it) })
+
+    override fun label(label: Label) = said("label:$label")
+
+    override fun omitted(count: ULong) = said("omitted:$count")
+
+    override fun readyIn(workspace: List<Segment>) = said("readyIn:", workspace)
+
+    override fun suggestedPrompts() = listOf(said("prompt:1"), said("prompt:2"))
+
+    override fun link(state: LinkState) = said("link:${state::class.simpleName}")
+
+    override fun composerControl(control: ComposerControl) =
+        if (control == ComposerControl.NOT_OFFERED) null else said("control:$control")
+
+    override fun composerNote(note: ComposerNote) = said("note:${note::class.simpleName}")
+
+    override fun askedKind(kind: AskedKind) = said("asked:$kind")
+
+    override fun approvalState(state: ApprovalState) = said("approval:$state")
+
+    override fun callState(state: CallState) = said("call:$state")
+
+    override fun failure(cancelled: Boolean) = said("failure:$cancelled")
+
+    override fun reach(reach: Reach) = said("reach:$reach")
+
+    override fun preview(shown: ULong, lines: ULong) = said("preview:$shown/$lines")
+
+    override fun unreadable(kind: RowKind) = said("unreadable:$kind")
+
+    override fun attached(path: List<Segment>) = said("attached:", path)
+
+    override fun watch(number: ULong, path: List<Segment>) = said("watch:$number:", path)
+
+    override fun vetted(reference: List<Segment>) = said("vetted:", reference)
+}
+
+/** Content that came from outside, unmarked. */
+fun outside(text: String) = listOf(Segment(text, false))
