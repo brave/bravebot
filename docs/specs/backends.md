@@ -1106,8 +1106,8 @@ anything the file says, and nothing in a request or a reply changes the host aft
 
 `doctor` names an entry dropped for an endpoint it refuses by the rule broken, one sentence for each of
 the four above, and never prints what was written, since it may state credentials. An `amazon-bedrock`
-entry that states an `endpoint` or `baseURL` that cannot be used was ignored before this clause and now
-configures nothing, so the entry is not held, and `doctor` names the rule the value breaks. Where an entry's
+entry that states an `endpoint` or `baseURL` that cannot be used configures nothing, whatever else it
+states, so the entry is not held, and `doctor` names the rule the value breaks. Where an entry's
 endpoint is used, `doctor` names its host in the `ends` line for the entry's AWS credentials, so a person
 sees which host is presented the signature or the key, and the host is printed as the signed `host` is,
 with no userinfo, which the rule above leaves nothing to carry. A machine-level `provider` block replaces
@@ -7262,8 +7262,9 @@ is configured, so a program a run starts is not handed it ([RUN-12](tools/run.md
 Azure has no listing a key can call that names deployments, so the entry is offered its own
 `models` and is never asked for a roster: a request would carry the key to be answered 404.
 `bravebot import` keeps an opencode `azure` entry that names its resource, with `options.resourceName`
-and its models, and leaves one that names none. An existing `azure` entry that states a `baseURL` is now
-sent its key in the `api-key` header, does not follow redirects and is offered no model roster.
+and its models, and leaves one that names none. An `azure` entry that states a `baseURL` is sent its key
+in the `api-key` header, does not follow redirects and is offered no model roster, whatever host the
+`baseURL` names.
 
 `bravebot auth login gateway` does not offer `azure` as a known name that needs no block, because the
 host comes from the resource name, which the sign-in does not ask for, and the key comes from

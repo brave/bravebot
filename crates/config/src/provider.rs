@@ -3808,8 +3808,7 @@ mod tests {
     /// COMPAT-001: an `azure` entry written before BACKEND-79 that states a `baseURL` on a
     /// non-Azure proxy and an `apiKey`, with no `resourceName`, is still held and reached at that
     /// `baseURL`. Its key goes in the `api-key` header and no `authorization` header, redirects
-    /// are refused, and it offers no roster beyond its own `models`. This is a deliberate change
-    /// for existing files (BACKEND-79).
+    /// are refused, and it offers no roster beyond its own `models`.
     #[test]
     fn an_old_azure_entry_stating_a_proxy_base_url_is_sent_its_key_in_api_key() {
         let all = cloudflare(
@@ -4419,8 +4418,7 @@ mod tests {
     /// COMPAT-001: an `amazon-bedrock` entry written before BACKEND-78 that states an `endpoint`
     /// or `baseURL` that cannot be used, beside a region it can use, is not held after load, as an
     /// entry with an unusable region is not. The same entry with a usable `https` endpoint is held
-    /// and reached at that endpoint's authority. This is a deliberate change for existing files:
-    /// those two keys were ignored before, and the entry was reached at the regional host.
+    /// and reached at that endpoint's authority.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn an_old_bedrock_entry_with_an_unusable_endpoint_is_not_held_after_load() {
