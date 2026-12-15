@@ -119,12 +119,25 @@ The bindings export the presenter's screens as the platform sees them, each valu
 <a id="BIND-8"></a>
 ### BIND-8: only a debug build carries the recorded session
 
-The library the Android app calls is built with the `replay` feature in a debug build and without it in a release build. With it the library exports the recorded session the replay transport plays, and the debug app's Kotlin, written from a host build with the same feature, can call it, so a developer or an agent can see the app run with no host. The release app's Kotlin is written from a host build without the feature, as the release library is built, and names nothing that library lacks. Without the feature the library holds no recording and no transport that plays one, and the client refuses to compile the feature outside a debug build at all, so a release build cannot be made to carry them. The Android build's check reads the debug and the release APK and fails where the release one holds the recording.
+The library the Android app calls is built with the `replay` feature in a debug build and without it in a release build. With it the library exports a phone's link over the recorded session, made with the same options as a real link and connecting once the app is in the foreground, with a way to play the recording's next unasked lines, and the debug app's Kotlin, written from a host build with the same feature, can call it, so a developer or an agent can see the app run with no host. The release app's Kotlin is written from a host build without the feature, as the release library is built, and names nothing that library lacks. Without the feature the library holds no recording and no transport that plays one, and the client refuses to compile the feature outside a debug build at all, so a release build cannot be made to carry them. The Android build's check reads the debug and the release APK and fails where the release one holds the recording.
 
 **Why.** A release build that could play a session no host sent would show a person words and an approval card nothing real asked for.
 
 `verified-by: bravebot_session_bindings::tests::the_replay_build_carries_the_recorded_session`
 `verified-by: by-construction (crates/session-client/src/lib.rs stops the build with compile_error! when the replay feature is asked for without debug assertions, and contrib/check-android-apk.py, which make check-android runs, reads the release APK for the recording)`
+
+<a id="BIND-9"></a>
+### BIND-9: each state is told with the message that says it
+
+For each state the presenter gives, and for the words that stand by themselves, the bindings give the message that says it: the id of a message of the phone's catalog and the values for its holes, a number as a number and words as the segments the presenter marked. Each function gives the state to the presenter's own and converts what it returns, so the bindings choose no message and no value. A variant of a state, or a label, that the presenter adds and the bindings lack does not compile, and a message of the presenter's that no function gives fails a test. The app finds the string resource of a message by its id, and holds no words of its own.
+
+**Why.** An app that chose its own words would write the same rules twice. The ids and values come from one place, the presenter, and the catalogs are held to it from the other side ([PRESENT-16](session-presenter.md#PRESENT-16)).
+
+`verified-by: bravebot_session_bindings::tests::every_message_given_is_one_of_the_catalog_with_the_values_for_its_holes`
+`verified-by: bravebot_session_bindings::tests::the_values_of_a_message_cross_as_the_presenter_gave_them`
+`verified-by: bravebot_session_bindings::tests::each_exported_function_gives_the_message_of_its_own_state`
+`verified-by: bravebot_session_bindings::tests::every_message_of_the_presenter_is_given_by_some_function`
+`verified-by: by-construction (crates/session-bindings/src/ffi/messages.rs maps each variant of each state's type to the presenter's by a match with no catch-all arm, and each label in both directions)`
 
 ## Known costs
 

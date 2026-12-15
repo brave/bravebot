@@ -87,6 +87,13 @@ val phoneResources = tasks.register<RustStep>("generatePhoneResources") {
     output = layout.buildDirectory.dir("generated/rust/res")
 }
 
+val phoneMessages = tasks.register<RustStep>("generatePhoneMessages") {
+    description = "Writes the Kotlin that names the resource of each phone message."
+    script = rustScript.path
+    arguments = listOf("messages")
+    output = layout.buildDirectory.dir("generated/rust/messages")
+}
+
 android {
     namespace = "com.brave.bravebot"
     compileSdk = 35
@@ -190,6 +197,7 @@ androidComponents {
         }
         variant.sources.kotlin?.addGeneratedSourceDirectory(kotlinBindings, RustStep::output)
         variant.sources.res?.addGeneratedSourceDirectory(phoneResources, RustStep::output)
+        variant.sources.kotlin?.addGeneratedSourceDirectory(phoneMessages, RustStep::output)
         val libraries = tasks.register<RustLibraries>("build${variantName}Libraries") {
             description = "Builds the session client for each ABI, with the replay transport in a debug build."
             script = rustScript.path

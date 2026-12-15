@@ -16,15 +16,19 @@
 //! recording has no such step for is refused with `not_recorded`, and nothing moves.
 
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
 use crate::client::{Client, Options, Transport, WeakClient};
+use crate::link::{Attempt, Connector, Link, LinkOptions};
+use crate::pairing::{KeptSend, PairingRecord, Storage};
 
 /// A session a phone joins: a prompt, a quarantined page, a write it asks to make, and the reply.
 pub const ONE_TURN: &str = include_str!("../recordings/one-turn.json");
 
+#[derive(Clone)]
 struct Step {
     on: Option<String>,
     lines: Vec<Value>,
@@ -33,6 +37,25 @@ struct Step {
 struct Script {
     steps: VecDeque<Step>,
     client: Option<WeakClient>,
+    /// What was answered before the connection's client was known, to be read once it is.
+    pending: Vec<Vec<u8>>,
+    /// Whether the connection was closed, after which it answers nothing.
+    closed: bool,
+    /// Whether what was answered before the client was known has been read, after which an answer
+    /// is read as it is written and not before.
+    settled: bool,
+}
+
+impl Script {
+    fn new(steps: VecDeque<Step>) -> Self {
+        Self {
+            steps,
+            client: None,
+            pending: Vec::new(),
+            closed: false,
+            settled: false,
+        }
+    }
 }
 
 /// The transport side: it answers the client's requests from the recording.
@@ -109,8 +132,18 @@ impl ReplayTransport {
 }
 
 impl Transport for ReplayTransport {
-    /// A recording holds no connection to close.
-    fn close(&self) {}
+    /// The connection ends as a real one does when the app asks: nothing more is answered, and the
+    /// client is told its connection is gone.
+    fn close(&self) {
+        let client = {
+            let mut script = self.script.lock().unwrap_or_else(PoisonError::into_inner);
+            script.closed = true;
+            script.client.take().and_then(|client| client.upgrade())
+        };
+        if let Some(client) = client {
+            client.transport_closed("the app closed the connection");
+        }
+    }
 
     fn write_line(&self, line: &str) -> Result<(), String> {
         let request: Value = serde_json::from_str(line)
@@ -119,27 +152,39 @@ impl Transport for ReplayTransport {
             request["id"].clone(),
             request["method"].as_str().unwrap_or_default().to_owned(),
         );
-        let lines = {
-            let mut script = self.script.lock().unwrap_or_else(PoisonError::into_inner);
-            // The first step for this method, among the answers before the next unasked batch.
-            let found = script
-                .steps
-                .iter()
-                .take_while(|step| step.on.is_some())
-                .position(|step| step.on.as_deref() == Some(method.as_str()));
-            match found.and_then(|at| script.steps.remove(at)) {
-                Some(step) => step.lines,
-                None => {
-                    let message = format!("the recording has no answer for {method} here");
-                    vec![
-                        json!({ "id": "$id", "error": { "code": "not_recorded", "message": message } }),
-                    ]
-                }
+        let mut script = self.script.lock().unwrap_or_else(PoisonError::into_inner);
+        if script.closed {
+            return Err("the connection is closed".to_owned());
+        }
+        // The first step for this method, among the answers before the next unasked batch.
+        let found = script
+            .steps
+            .iter()
+            .take_while(|step| step.on.is_some())
+            .position(|step| step.on.as_deref() == Some(method.as_str()));
+        let lines = match found.and_then(|at| script.steps.remove(at)) {
+            Some(step) => step.lines,
+            None => {
+                let message = format!("the recording has no answer for {method} here");
+                vec![
+                    json!({ "id": "$id", "error": { "code": "not_recorded", "message": message } }),
+                ]
             }
         };
         let lines: Vec<Value> = lines.iter().map(|line| with_id(line, &id)).collect();
-        if let Some(client) = self.client() {
-            client.receive(&text(&lines));
+        // Whether the answer is read now or kept is decided under the lock that sets the client,
+        // so it is read once, whichever thread writes.
+        let client = script
+            .client
+            .as_ref()
+            .and_then(WeakClient::upgrade)
+            .filter(|_| script.settled);
+        match client {
+            Some(client) => {
+                drop(script);
+                client.receive(&text(&lines));
+            }
+            None => script.pending.push(text(&lines)),
         }
         Ok(())
     }
@@ -149,36 +194,183 @@ impl Player {
     /// A client over `recording`, with `options` as a real connection would have.
     pub fn new(recording: &str, options: Options) -> Result<Self, BadRecording> {
         let transport = Arc::new(ReplayTransport {
-            script: Mutex::new(Script {
-                steps: steps(recording)?,
-                client: None,
-            }),
+            script: Mutex::new(Script::new(steps(recording)?)),
         });
         let client = Client::new(transport.clone(), options);
-        transport
-            .script
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .client = Some(client.downgrade());
+        {
+            let mut script = transport
+                .script
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            script.client = Some(client.downgrade());
+            script.settled = true;
+        }
         Ok(Self { client, transport })
     }
 
     /// Play the next batch of unasked lines, if the next step is one. Returns whether it played.
     pub fn advance(&self) -> bool {
+        self.transport.advance(&self.client)
+    }
+}
+
+impl ReplayTransport {
+    /// Play the next batch of unasked lines to `client`, if the next step is one.
+    fn advance(&self, client: &Client) -> bool {
         let lines = {
-            let mut script = self
-                .transport
-                .script
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut script = self.script.lock().unwrap_or_else(PoisonError::into_inner);
+            if script.closed {
+                return false;
+            }
             match script.steps.front() {
                 Some(step) if step.on.is_none() => script.steps.pop_front().map(|step| step.lines),
                 _ => None,
             }
         };
         let Some(lines) = lines else { return false };
-        self.client.receive(&text(&lines));
+        client.receive(&text(&lines));
         true
+    }
+}
+
+/// The platform's side of a connection to a recording: each attempt the link makes is served at
+/// once, by a transport of its own that plays the recording from its first step, as a host that
+/// serves the session again would, and the host says it is ready.
+struct ReplayConnector {
+    steps: VecDeque<Step>,
+    /// The transport of the connection made last, which the app plays on through.
+    current: Arc<Mutex<Option<Arc<ReplayTransport>>>>,
+}
+
+impl Connector for ReplayConnector {
+    fn connect(&self, _address: SocketAddr, attempt: Attempt) {
+        let transport = Arc::new(ReplayTransport {
+            script: Mutex::new(Script::new(self.steps.clone())),
+        });
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = Some(transport.clone());
+        let Some(client) = attempt.connected(transport.clone()) else {
+            return;
+        };
+        // The link tells the app it is connected before it returns the client, and the app may
+        // write at once, so what the recording answered meanwhile is read now, in order, before
+        // anything written later is read. A connection closed in the meantime is told so, since
+        // the close found no client to tell.
+        let closed = {
+            let mut script = transport
+                .script
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            script.client = Some(client.downgrade());
+            script.closed
+        };
+        if closed {
+            client.transport_closed("the app closed the connection");
+            return;
+        }
+        loop {
+            let batch = {
+                let mut script = transport
+                    .script
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if script.pending.is_empty() {
+                    script.settled = true;
+                    break;
+                }
+                std::mem::take(&mut script.pending)
+            };
+            for answer in batch {
+                client.receive(&answer);
+            }
+        }
+        client.receive(&text(&[json!({"event": "agent.ready", "data": {}})]));
+    }
+}
+
+/// The pairing a link over a recording holds: an address and a key nothing connects to, and the
+/// sends kept in memory, which nothing reads after the app is gone.
+struct ReplayStorage {
+    sends: Mutex<Vec<KeptSend>>,
+}
+
+impl Storage for ReplayStorage {
+    fn keep_pairing(&self, _record: &PairingRecord) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn pairing(&self) -> Result<Option<PairingRecord>, String> {
+        Ok(Some(PairingRecord {
+            address: SocketAddr::from(([127, 0, 0, 1], 0)),
+            pin: [0; 32],
+            label: Some("Recording".to_owned()),
+            key_alias: "replay".to_owned(),
+        }))
+    }
+
+    fn keep_send(&self, send: &KeptSend) -> Result<(), String> {
+        let mut sends = self.sends.lock().unwrap_or_else(PoisonError::into_inner);
+        sends.retain(|kept| kept.message_id != send.message_id);
+        sends.push(send.clone());
+        Ok(())
+    }
+
+    fn forget_send(&self, message_id: &str) -> Result<(), String> {
+        self.sends
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|kept| kept.message_id != message_id);
+        Ok(())
+    }
+
+    fn kept_sends(&self) -> Result<Vec<KeptSend>, String> {
+        Ok(self
+            .sends
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+}
+
+/// The phone's own link over a recording, and the unasked lines still to play.
+pub struct ReplayHost {
+    pub link: Link,
+    current: Arc<Mutex<Option<Arc<ReplayTransport>>>>,
+}
+
+/// The phone's link over `recording`, with `options` as a real link's: it connects once the app
+/// says it is in the foreground, to a host that serves the recording from its first step on each
+/// connection, and keeps the sends in memory.
+pub fn link(recording: &str, options: LinkOptions) -> Result<ReplayHost, BadRecording> {
+    let current = Arc::new(Mutex::new(None));
+    let link = Link::new(
+        Arc::new(ReplayConnector {
+            steps: steps(recording)?,
+            current: current.clone(),
+        }),
+        Arc::new(ReplayStorage {
+            sends: Mutex::new(Vec::new()),
+        }),
+        options,
+    );
+    Ok(ReplayHost { link, current })
+}
+
+impl ReplayHost {
+    /// Play the next batch of unasked lines of the connection open now, if the next step is one.
+    /// Returns whether it played.
+    pub fn advance(&self) -> bool {
+        let transport = self
+            .current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(transport) = transport else {
+            return false;
+        };
+        match transport.client() {
+            Some(client) => transport.advance(&client),
+            None => false,
+        }
     }
 }
 
@@ -187,6 +379,7 @@ mod tests {
     use super::*;
     use crate::client::Decision;
     use crate::error::ClientError;
+    use crate::link::LinkOptions;
     use bravebot_view_wire::{RowKind, Status};
     use std::future::Future;
     use std::pin::pin;
@@ -235,6 +428,164 @@ mod tests {
         let view = session.view().unwrap();
         assert_eq!((view.status, view.rows.len()), (Status::Completed, 4));
         assert!(!player.advance());
+    }
+
+    /// A timer that never fires: the waits of a link over a recording are never needed, since the
+    /// recording does not drop the connection.
+    struct Idle;
+
+    impl crate::client::Timer for Idle {
+        fn schedule(
+            &self,
+            _after: std::time::Duration,
+            _fire: Box<dyn FnOnce() + Send>,
+        ) -> Box<dyn FnOnce() + Send> {
+            Box::new(|| {})
+        }
+    }
+
+    fn link_options() -> LinkOptions {
+        LinkOptions {
+            client: Options::default(),
+            timer: Arc::new(Idle),
+            backoff: crate::link::Backoff::default(),
+            on_event: None,
+        }
+    }
+
+    /// The phone's own link, over a recording, connects once the app is in the foreground and
+    /// serves its session, so an app can show a session with no host: the same link the real
+    /// connection is held by, and the recording's unasked lines played when the app says.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_link_over_the_recording_connects_serves_its_session_and_plays_on() {
+        let host = link(
+            ONE_TURN,
+            LinkOptions {
+                client: Options::default(),
+                timer: Arc::new(Idle),
+                backoff: crate::link::Backoff::default(),
+                on_event: None,
+            },
+        )
+        .expect("the recording is a list of steps");
+        assert_eq!(host.link.state(), crate::link::LinkState::Background);
+        host.link.foreground();
+        assert_eq!(host.link.state(), crate::link::LinkState::Connected);
+        let client = host.link.client().expect("a connection is open");
+        let session = now(client.attach("s1"))
+            .expect("the recording answers inside the write")
+            .unwrap();
+        assert_eq!(session.view().unwrap().sequence, 2);
+        assert!(host.advance());
+        let pending = session.view().unwrap().pending.clone();
+        assert_eq!(pending.map(|pending| pending.request), Some(1));
+    }
+
+    /// The app leaves the foreground and comes back: the link connects again and the recording
+    /// serves its session from the first step, so the app is not left with an ended session.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_link_over_the_recording_serves_its_session_again_after_the_app_returns() {
+        let host = link(ONE_TURN, link_options()).expect("the recording is a list of steps");
+        host.link.foreground();
+        let first = host.link.client().expect("a connection is open");
+        now(first.attach("s1")).unwrap().unwrap();
+        assert!(host.advance());
+        host.link.background();
+        assert!(
+            first.closed(),
+            "the old connection ended with the app's leaving"
+        );
+        assert!(
+            !host.advance(),
+            "nothing plays into a connection that is gone"
+        );
+        host.link.foreground();
+        assert_eq!(host.link.state(), crate::link::LinkState::Connected);
+        let second = host.link.client().expect("a connection is open again");
+        assert!(
+            now(first.attach("s1")).is_some_and(|attached| attached.is_err()),
+            "the old connection answers nothing"
+        );
+        // The link joined the session again by itself, as it does for a real host.
+        let session = second
+            .sessions()
+            .into_iter()
+            .find(|session| session.id() == "s1")
+            .expect("the session is joined again");
+        assert_eq!(session.view().unwrap().sequence, 2);
+        assert!(host.advance(), "the recording plays on from its start");
+    }
+
+    /// An app that writes the moment it is told the link is connected is answered: what the
+    /// recording says in reply is read once the connection's client is known.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_app_that_writes_as_it_is_told_of_the_connection_is_answered() {
+        type Asking = std::pin::Pin<Box<dyn Future<Output = bool> + Send>>;
+        let made: Arc<Mutex<Option<Link>>> = Arc::new(Mutex::new(None));
+        let asking: Arc<Mutex<Option<Asking>>> = Arc::new(Mutex::new(None));
+        let (seen, held) = (made.clone(), asking.clone());
+        let mut options = link_options();
+        options.on_event = Some(Arc::new(move |event| {
+            if matches!(
+                event,
+                crate::link::LinkEvent::State(crate::link::LinkState::Connected)
+            ) {
+                let link = seen.lock().unwrap().clone();
+                if let Some(client) = link.and_then(|link| link.client()) {
+                    let mut asked: Asking =
+                        Box::pin(async move { client.attach("s1").await.is_ok() });
+                    // The write is made as the app asks, and nothing is read yet.
+                    assert!(
+                        asked
+                            .as_mut()
+                            .poll(&mut Context::from_waker(Waker::noop()))
+                            .is_pending()
+                    );
+                    *held.lock().unwrap() = Some(asked);
+                }
+            }
+        }));
+        let host = link(ONE_TURN, options).expect("the recording is a list of steps");
+        *made.lock().unwrap() = Some(host.link.clone());
+        host.link.foreground();
+        let mut asked = asking.lock().unwrap().take().expect("the app asked");
+        let answered = asked.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(answered, Poll::Ready(true));
+    }
+
+    /// The app leaves the foreground while it is being told the link is connected: the connection
+    /// that was made is ended, not left open with nothing to say it is gone.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_connection_closed_as_the_app_is_told_of_it_ends() {
+        let made: Arc<Mutex<Option<Link>>> = Arc::new(Mutex::new(None));
+        let grabbed: Arc<Mutex<Option<Client>>> = Arc::new(Mutex::new(None));
+        let (seen, held) = (made.clone(), grabbed.clone());
+        let mut options = link_options();
+        options.on_event = Some(Arc::new(move |event| {
+            if matches!(
+                event,
+                crate::link::LinkEvent::State(crate::link::LinkState::Connected)
+            ) {
+                let link = seen.lock().unwrap().clone();
+                if let Some(link) = link {
+                    *held.lock().unwrap() = link.client();
+                    link.background();
+                }
+            }
+        }));
+        let host = link(ONE_TURN, options).expect("the recording is a list of steps");
+        *made.lock().unwrap() = Some(host.link.clone());
+        host.link.foreground();
+        let client = grabbed
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the app held the client");
+        assert!(client.closed(), "the connection is left open");
     }
 
     #[test]

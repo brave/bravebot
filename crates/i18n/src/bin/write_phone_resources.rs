@@ -5,11 +5,13 @@
 
 //! Writes the phone's messages as Android string resources, for the Android build to read.
 //!
-//! `write_phone_resources DIRECTORY` writes `values/phone_messages.xml` and one file for each
+//! `write_phone_resources res DIRECTORY` writes `values/phone_messages.xml` and one file for each
 //! translation under DIRECTORY, which is a resource directory of the app's build, and removes the
-//! phone's file from any other directory under it. It reads the catalogs in `locales/` and
-//! refuses what Android would read differently from what the catalog says, with the reason.
-//! Nothing it writes is committed.
+//! phone's file from any other directory under it. `write_phone_resources kotlin DIRECTORY`
+//! writes `PhoneMessages.kt` there, which names the resource of each message so the app looks one
+//! up by the id the presenter gives and the build fails where a string is missing. Both read the
+//! catalogs in `locales/` and refuse what Android would read differently from what the catalog
+//! says, with the reason. Nothing they write is committed.
 
 // The build script's own modules, which write more than the phone's messages: what this does not
 // call is the rest of what they do.
@@ -40,11 +42,19 @@ const REFERENCE: &str = "en-US";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    let (Some(directory), None) = (args.next(), args.next()) else {
-        eprintln!("usage: write_phone_resources DIRECTORY");
+    let (Some(what), Some(directory), None) = (args.next(), args.next(), args.next()) else {
+        eprintln!("usage: write_phone_resources (res|kotlin) DIRECTORY");
         return ExitCode::from(2);
     };
-    match run(&PathBuf::from(directory)) {
+    let result = match what.to_str() {
+        Some("res") => run(&PathBuf::from(directory), true),
+        Some("kotlin") => run(&PathBuf::from(directory), false),
+        _ => {
+            eprintln!("usage: write_phone_resources (res|kotlin) DIRECTORY");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
             eprintln!("write_phone_resources: {problem}");
@@ -53,11 +63,15 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(directory: &Path) -> Result<(), String> {
+fn run(directory: &Path, resources: bool) -> Result<(), String> {
     let locales = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
     let catalogs = generate::load(&locales, REFERENCE);
     let Some(reference) = catalogs.first() else {
         return Err(format!("{} holds no catalog", locales.display()));
     };
-    android::write(&android::android(&catalogs, reference)?, directory)
+    if resources {
+        android::write(&android::android(&catalogs, reference)?, directory)
+    } else {
+        android::write_kotlin(&android::kotlin(reference), directory)
+    }
 }
