@@ -2206,7 +2206,11 @@ esac"#,
     /// cannot write PackBits: [`compressed_black_tiff`] needs both, a canvas declared larger than
     /// the bytes behind it and a packing that keeps the file small while it does.
     #[cfg(unix)]
-    #[expect(clippy::cast_possible_truncation, reason = "a fixture")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "strip.len() stays well under u32::MAX: the strips this file builds are at \
+                  most a few megabytes"
+    )]
     fn tiff_with(width: u16, height: u16, compression: u16, strip: &[u8]) -> Vec<u8> {
         let mut tiff = vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 9];
         // Tag, type (3 is SHORT, 4 is LONG), count, then the value or the offset of it. The values
@@ -2243,7 +2247,11 @@ esac"#,
     /// A TIFF of black, `side` pixels square, packed with PackBits: a few megabytes that declare a
     /// canvas of gigabytes once it is drawn.
     #[cfg(unix)]
-    #[expect(clippy::cast_possible_truncation, reason = "a fixture")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "(257 - n) is the PackBits run header, and its wrap at n == 1 is the intended \
+                  literal-run header of 0"
+    )]
     fn compressed_black_tiff(side: u16) -> Vec<u8> {
         let row_bytes = usize::from(side) * 3;
         // A run of `n` zero bytes is the header `257 - n` and the byte, and `n` is at most 128.
