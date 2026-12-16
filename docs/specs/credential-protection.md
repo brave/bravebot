@@ -649,7 +649,10 @@ own is covered without a list of well-known gateways. A Bedrock API key, `AWS_BE
 ([BACKEND-77](backends.md#BACKEND-77)), is one of the credentials this agent holds for itself and is
 withheld in the same way: it is the fourth name that is always withheld, beside the signing key, its
 key id and the crash report submission URL, so no program a stage runs and no `aws` this crate
-starts is handed it.
+starts is handed it. The passphrase that opens an encrypted client key for a mutual-TLS handshake,
+`BRAVEBOT_CLIENT_KEY_PASSPHRASE` ([NET-11](network-egress.md#NET-11)), is withheld the same way, as
+the fifth name: this agent presents the handshake to the host it is configured for, and a program a
+stage runs has no use for a passphrase it never holds.
 
 **Why not wider.** The person's own environment is left alone: asking a program to use credentials
 they already have is an ordinary request, and a name filter cannot tell one of those from an
@@ -738,6 +741,7 @@ is owed there is the test, which scans the trail for every secret the process ho
 `verified-by: bravebot_bedrock::credentials::the_machines_own_aws_configuration_still_reaches_the_cli`
 `verified-by: bravebot_config::scrub::a_name_from_the_settings_file_is_not_one_of_this_agents_own`
 `verified-by: bravebot_config::scrub::a_bedrock_api_key_is_withheld_without_being_configured`
+`verified-by: bravebot_config::scrub::a_client_key_passphrase_is_withheld_without_being_configured`
 `verified-by: bravebot_config::scrub::the_variables_a_provider_block_names_are_withheld`
 `verified-by: bravebot_agent::exec::a_gateways_environment_token_does_not_reach_a_program_it_runs`
 `verified-by: bravebot_agent::confine::tests::a_windows_session_on_the_home_directory_is_refused_for_the_state_directory`

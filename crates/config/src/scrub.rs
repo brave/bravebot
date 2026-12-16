@@ -338,7 +338,8 @@ mod tests {
                 "SERVICES_KEY_AICHAT",
                 "BRAVE_SERVICES_KEY_ID",
                 "BACKTRACE_SUBMIT_URL",
-                "AWS_BEARER_TOKEN_BEDROCK"
+                "AWS_BEARER_TOKEN_BEDROCK",
+                "BRAVEBOT_CLIENT_KEY_PASSPHRASE"
             ]
         );
     }
@@ -354,6 +355,25 @@ mod tests {
             own_credentials()
                 .iter()
                 .any(|name| name == "AWS_BEARER_TOKEN_BEDROCK")
+        );
+    }
+
+    /// NET-11: the passphrase that opens an encrypted client key for a mutual-TLS handshake is one
+    /// of this agent's own credentials, withheld from a program a stage runs with no configuration,
+    /// on the same footing as the Bedrock API key above. The fault this rejects is leaving the name
+    /// out of the set, which hands the passphrase to every program a shell that exports it started.
+    #[test]
+    fn a_client_key_passphrase_is_withheld_without_being_configured() {
+        let names = names(&Settings::default());
+        assert!(
+            names
+                .iter()
+                .any(|name| name == "BRAVEBOT_CLIENT_KEY_PASSPHRASE")
+        );
+        assert!(
+            own_credentials()
+                .iter()
+                .any(|name| name == "BRAVEBOT_CLIENT_KEY_PASSPHRASE")
         );
     }
 
@@ -523,6 +543,7 @@ mod tests {
                 "BRAVE_SERVICES_KEY_ID",
                 "BACKTRACE_SUBMIT_URL",
                 "AWS_BEARER_TOKEN_BEDROCK",
+                "BRAVEBOT_CLIENT_KEY_PASSPHRASE",
                 "GATEWAY_TOKEN"
             ]
         );

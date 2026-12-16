@@ -42115,6 +42115,7 @@ fn a_turn_tells_the_planner_which_variables_run_removes() {
         "`BRAVE_SERVICES_KEY_ID`",
         "`BACKTRACE_SUBMIT_URL`",
         "`AWS_BEARER_TOKEN_BEDROCK`",
+        "`BRAVEBOT_CLIENT_KEY_PASSPHRASE`",
         "says nothing about whether the person set it",
     ] {
         assert!(

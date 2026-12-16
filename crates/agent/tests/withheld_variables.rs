@@ -120,6 +120,7 @@ fn the_planner_is_told_the_fixed_credentials_and_no_string_a_settings_file_wrote
         "`BRAVE_SERVICES_KEY_ID`",
         "`BACKTRACE_SUBMIT_URL`",
         "`AWS_BEARER_TOKEN_BEDROCK`",
+        "`BRAVEBOT_CLIENT_KEY_PASSPHRASE`",
     ] {
         assert!(described.contains(told), "{told} is not named: {described}");
     }
