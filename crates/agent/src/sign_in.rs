@@ -92,7 +92,8 @@ mod tests {
         assert_eq!(Way::named("leo"), None);
     }
 
-    /// The command a person types names `bravebot auth login` and the way's own word, for every way.
+    /// ACP-8: the terminal's refusals, a failed turn's remedy and an editor's authentication methods
+    /// all print this one command, so a person is never told two different commands for one sign-in.
     #[test]
     fn the_login_command_is_the_auth_login_command_and_the_way() {
         let commands: Vec<_> = Way::ALL.iter().map(|way| way.login_command()).collect();
