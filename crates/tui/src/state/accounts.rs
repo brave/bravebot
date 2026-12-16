@@ -79,10 +79,8 @@ impl Session {
     }
 
     /// Keep a completed planner request's attribution under the turn running now (SESSION-42).
-    pub fn request_served(&mut self, mut served: bravebot_agent::outcome::Served) {
-        served.turn = self.turns;
-        self.attributed.push(served);
-        bravebot_agent::outcome::Served::keep_latest(&mut self.attributed);
+    pub fn request_served(&mut self, served: bravebot_agent::outcome::Served) {
+        bravebot_agent::outcome::Served::record_under(&mut self.attributed, self.turns, served);
     }
 
     /// The attributed requests of this session so far, oldest first (SESSION-42).
@@ -93,7 +91,7 @@ impl Session {
     /// Put the attribution back to the turns up to `turns`, as an undo puts the spend back
     /// (SESSION-42): an entry of a later turn belongs to a prompt that is no longer sent.
     pub fn truncate_attributed(&mut self, turns: usize) {
-        self.attributed.retain(|served| served.turn <= turns);
+        bravebot_agent::outcome::Served::truncate_to_turn(&mut self.attributed, turns);
     }
 
     /// Take on the attribution a record kept, which a record written before it was leaves empty.

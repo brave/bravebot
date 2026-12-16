@@ -3693,7 +3693,7 @@ impl Bridge {
         state.spend = snapshot.spend;
         state.timing = snapshot.timing;
         // The requests of the turns gone are not the session's any more (SESSION-42).
-        state.served.retain(|served| served.turn <= snapshot.turns);
+        bravebot_agent::outcome::Served::truncate_to_turn(&mut state.served, snapshot.turns);
         // The snapshot's approvals that are still held. The terminal takes the snapshot's whole,
         // which is the same set there, since its approvals only grow; here one can be revoked
         // after the turn that is being undone, and a rewind must not hand it back.
@@ -6606,11 +6606,9 @@ fn work(work: Work) {
     state.turns = turn;
     // Each request the turn completed, whichever way it ends: a failed turn's requests still cost
     // what they measured (SESSION-42).
-    for mut served in reporter.take_served() {
-        served.turn = turn;
-        state.served.push(served);
+    for served in reporter.take_served() {
+        bravebot_agent::outcome::Served::record_under(&mut state.served, turn, served);
     }
-    bravebot_agent::outcome::Served::keep_latest(&mut state.served);
     let ended = match &outcome {
         Ok(_) => bravebot_session::sessions::StoredOutcome::Completed,
         Err(error) => bravebot_session::sessions::StoredOutcome::ended_by(

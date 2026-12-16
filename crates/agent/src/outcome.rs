@@ -519,6 +519,21 @@ impl Served {
         entries.drain(..over);
     }
 
+    /// Add `served` to `entries` as a request of `turn`, the turn the session sets when it takes
+    /// the entry in, and keep the latest [`Served::KEPT`] (SESSION-42). Both clients take an entry
+    /// in through this, so the terminal and the window attribute a request the same way.
+    pub fn record_under(entries: &mut Vec<Self>, turn: usize, mut served: Self) {
+        served.turn = turn;
+        entries.push(served);
+        Self::keep_latest(entries);
+    }
+
+    /// Put `entries` back to the turns up to `turns`, as an undo puts the spend back: an entry of a
+    /// later turn belongs to a prompt that is no longer sent (SESSION-42).
+    pub fn truncate_to_turn(entries: &mut Vec<Self>, turns: usize) {
+        entries.retain(|served| served.turn <= turns);
+    }
+
     /// The entry for a request whose own usage was `usage`, sent to `provider` for `model`.
     pub fn of(provider: &str, model: &str, usage: Usage) -> Self {
         Self {
@@ -1368,6 +1383,59 @@ mod tests {
             "the sum was classified as one request"
         );
         assert_eq!(parent.cached.read_tokens, 1000);
+    }
+
+    /// SESSION-42: a request is filed under the turn it was taken in under, whatever turn the
+    /// service-side entry carried, and the list keeps the latest [`Served::KEPT`].
+    ///
+    /// Rejects: an entry that keeps the turn it arrived with, a list that grows past the bound,
+    /// and one that drops the newest entries instead of the oldest.
+    #[test]
+    fn a_request_is_recorded_under_the_turn_it_is_taken_in_under_and_the_list_is_bounded() {
+        let entry = |model: &str, turn: usize| Served {
+            turn,
+            model: model.to_string(),
+            ..Served::default()
+        };
+        let mut entries = Vec::new();
+        Served::record_under(&mut entries, 4, entry("first", 99));
+        Served::record_under(&mut entries, 5, entry("second", 0));
+        let turns: Vec<usize> = entries.iter().map(|each| each.turn).collect();
+        assert_eq!(turns, [4, 5]);
+
+        let mut full: Vec<Served> = (0..Served::KEPT)
+            .map(|n| entry(&n.to_string(), 1))
+            .collect();
+        Served::record_under(&mut full, 2, entry("newest", 0));
+        assert_eq!(full.len(), Served::KEPT);
+        assert_eq!(full.first().map(|each| each.model.as_str()), Some("1"));
+        assert_eq!(
+            full.last().map(|each| (each.model.as_str(), each.turn)),
+            Some(("newest", 2))
+        );
+    }
+
+    /// SESSION-42: a rewind to a turn keeps the entries of that turn and the turns before it, and
+    /// drops those of later turns, including a request made before any prompt (turn 0) being kept.
+    ///
+    /// Rejects: a cut that is strict (`<`) and drops the turn rewound to, one that keeps later
+    /// turns, and one that drops the turn-0 entries.
+    #[test]
+    fn a_rewind_keeps_the_requests_up_to_its_turn_and_drops_later_ones() {
+        let mut entries: Vec<Served> = [0, 1, 1, 2, 3, 3]
+            .into_iter()
+            .map(|turn| Served {
+                turn,
+                ..Served::default()
+            })
+            .collect();
+        Served::truncate_to_turn(&mut entries, 2);
+        let turns: Vec<usize> = entries.iter().map(|each| each.turn).collect();
+        assert_eq!(turns, [0, 1, 1, 2]);
+        Served::truncate_to_turn(&mut entries, 0);
+        assert_eq!(entries.len(), 1);
+        Served::truncate_to_turn(&mut entries, 7);
+        assert_eq!(entries.len(), 1, "a later turn removes nothing");
     }
 
     fn stated(micros: u64) -> Usage {

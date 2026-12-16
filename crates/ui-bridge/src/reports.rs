@@ -155,10 +155,8 @@ impl Held {
 
     /// A planner request of the running turn completed and is attributed (SESSION-42). Replaced
     /// whole by the state's list when the turn ends.
-    pub fn request_served(&mut self, mut served: bravebot_agent::outcome::Served) {
-        served.turn = self.turns;
-        self.served.push(served);
-        bravebot_agent::outcome::Served::keep_latest(&mut self.served);
+    pub fn request_served(&mut self, served: bravebot_agent::outcome::Served) {
+        bravebot_agent::outcome::Served::record_under(&mut self.served, self.turns, served);
     }
 
     /// The turn has ended and been charged to `state`, whose conversation compaction has taken
