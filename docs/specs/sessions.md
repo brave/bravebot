@@ -2576,7 +2576,7 @@ Each request is charged to one purpose: planner, compaction, processor, check, s
 
 Where a reply states what it cost, the figure is read from its usage object as a non-negative number no larger than 1000000000, kept in millionths of the currency, in credits or US dollars (`usd`), with the count of replies that stated one, under `cost` in the split. A figure that is not a usable number or names another unit is dropped and does not fail the reply. Costs of different currencies are never added. `/cost`, the desktop cost report, `bravebot stats` and `session.stats` state the figure in a sentence that says it covers only the replies that stated one, and say nothing where none did. The cost is display only: no limit, budget, total or stop reads it ([TURN-8](turns.md#TURN-8)), and it is not an input to the tokens above. The figure is read in the same read of the transport envelope as the token counts, and the only decision made from its value is to drop it where it is not a usable number or names another unit. The sentence that states it tests only whether a figure was stated.
 
-**Why.** A person reading `/cost` could not tell what a session spent on compaction, goal checks or side requests, and the figures a gateway states were thrown away.
+**Why.** Without a purpose split, `/cost` cannot say what went to compaction, goal checks or side requests, and a cost a gateway states and nobody keeps leaves the person no figure in money.
 
 `verified-by: bravebot_agent::breakdown::the_purposes_are_listed_in_order_and_what_they_leave_is_unsplit`
 `verified-by: bravebot_agent::outcome::every_charge_is_filed_under_the_purpose_it_was_given`
