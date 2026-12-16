@@ -129288,6 +129288,27 @@ mod request_attribution {
         );
     }
 
+    /// SESSION-43: a reply that failed after the service stated its cost is charged once, so the
+    /// turn's total holds that cost once, from one reply, under the planner.
+    ///
+    /// The regression it rejects: the failed reply's usage added to the turn's account twice, which
+    /// doubles the cost, the reply count and the planner's tokens.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_failed_reply_that_stated_its_cost_is_charged_once() {
+        let reply = r#"{"model":"test-model","usage":{"prompt_tokens":100,"completion_tokens":7,"cost":0.0025},"choices":[{"message":{"role":"assistant","content":"lost"}}]}"#;
+        let (reporter, _sink) = run_one_failed_reply(reply.to_string());
+        let spent = reporter.spent.last().expect("a total");
+        assert_eq!(spent.cost.credits_micros, Some(2500));
+        assert_eq!(spent.cost.replies, 1);
+        assert_eq!(spent.tokens, 107);
+        assert_eq!(
+            spent.purposes.of(bravebot_agent::outcome::Purpose::Planner),
+            107
+        );
+        assert_eq!(reporter.requests_served.len(), 1);
+    }
+
     /// SESSION-42: a delegate's requests are charged to the turn that started it but are not in
     /// that turn's list of requests served, which holds the planner's own.
     ///

@@ -2589,7 +2589,8 @@ Where a reply states what it cost, the figure is read from its usage object as a
 `verified-by: bravebot_aichat::protocol::adding_usage_adds_the_costs`
 `verified-by: bravebot_aichat::protocol::a_streamed_usage_chunk_states_its_cost`
 `verified-by: bravebot_aichat::call::a_retried_and_a_failed_request_each_add_the_stated_cost_once`
-`verified-by: bravebot_agent::outcome::a_failed_request_adds_its_stated_cost_once`
+`verified-by: bravebot_agent::outcome::add_request_sums_the_cost_and_the_purpose`
+`verified-by: bravebot_agent::turn::a_failed_reply_that_stated_its_cost_is_charged_once`
 `verified-by: bravebot_session::sessions::a_splits_purposes_and_cost_are_written_when_held_and_read_back`
 `verified-by: bravebot_session::stats::the_stats_total_adds_the_stated_costs_per_currency_and_is_silent_without_one`
 `verified-by: bravebot_tui::state::tests::cost_lists_the_purposes_and_the_tokens_no_purpose_accounts_for`

@@ -1480,15 +1480,13 @@ mod tests {
         assert_eq!(parent.purposes.total(), parent.tokens);
     }
 
-    /// SESSION-43: a request that failed after the service stated its cost is charged once, through
-    /// `add_request`, and the cost lands in the same purpose's tokens and in the session's cost
-    /// together.
+    /// SESSION-43: `add_request` adds a request's cost and tokens to the total and to the purpose
+    /// it is given, and each request adds its own.
     ///
-    /// The faults it rejects: a failed request whose cost is added twice, once for the failure and
-    /// once for the reply it would have been; a failed request whose tokens are charged and whose
-    /// cost is not; a cost charged under a purpose other than the one given.
+    /// The faults it rejects: a cost added under a purpose other than the one given; a request
+    /// whose tokens are charged and whose cost is not.
     #[test]
-    fn a_failed_request_adds_its_stated_cost_once() {
+    fn add_request_sums_the_cost_and_the_purpose() {
         let mut spent = Spent::default();
         spent.add_request(Purpose::Planner, stated(40));
         assert_eq!(spent.cost.credits_micros, Some(40));
