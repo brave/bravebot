@@ -240,7 +240,7 @@ fn appending(revision: serde_json::Value, list: &[(&str, &[&str])]) -> serde_jso
 
 /// TEAMBOARD-6. An append is taken while a task of the board is running, which a replacement is
 /// not. It returns the board with the old tasks as they were and the new ones after them, names the
-/// new revision, and the new task that depends on a finished or running task is not said to start.
+/// new revision, and the new task with an unfinished dependency is not said to start.
 ///
 /// Rejects: an append that is held back by the replacement's refusal, one that returns only the new
 /// tasks, and one that says a task with an unfinished dependency starts now.
