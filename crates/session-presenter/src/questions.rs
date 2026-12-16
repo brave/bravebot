@@ -435,6 +435,10 @@ pub struct AskPrompt {
 #[serde(deny_unknown_fields)]
 pub struct Ask {
     pub request: u64,
+    /// True only for the planner's own `ask_user`. An editor reads it to tell those from a plan, a
+    /// spend limit and a rule; a card draws every question the same way and ignores it.
+    #[serde(default, rename = "closesWhenIdle")]
+    pub closes_when_idle: bool,
     pub prompts: Vec<AskPrompt>,
 }
 

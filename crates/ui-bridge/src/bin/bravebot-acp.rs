@@ -87,6 +87,9 @@ fn main() {
         std::io::BufReader::new(std::io::stdin()),
         std::io::stdout(),
         settings,
+        // This program has no `--login` of its own to run `auth login` from, so it offers no
+        // authentication method (ACP-15). `bravebot acp` offers them.
+        &[],
         || eprintln!("bravebot-acp: unreadable line"),
     );
     if !finished {

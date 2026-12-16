@@ -7,6 +7,33 @@
 # No count is kept here. Two branches that each translate a message both edit the count, so it
 # conflicts where the lists themselves merge cleanly, and a count nothing reads is wrong quietly.
 
+fr:acp-auth-description-bedrock
+fr:acp-auth-description-brave
+fr:acp-auth-description-chatgpt
+fr:acp-auth-description-gateway
+fr:acp-auth-description-google
+fr:acp-auth-description-import
+fr:acp-auth-description-xai
+fr:acp-auth-name-bedrock
+fr:acp-auth-name-brave
+fr:acp-auth-name-chatgpt
+fr:acp-auth-name-gateway
+fr:acp-auth-name-google
+fr:acp-auth-name-import
+fr:acp-auth-name-xai
+fr:acp-auth-not-signed-in
+fr:acp-auth-run-in-a-terminal
+fr:acp-config-effort
+fr:acp-config-mode
+fr:acp-config-model
+fr:acp-effort-default
+fr:acp-effort-default-hint
+fr:acp-effort-high
+fr:acp-effort-low
+fr:acp-effort-max
+fr:acp-effort-medium
+fr:acp-effort-xhigh
+fr:acp-form-message
 fr:agent-rule-approval-file
 fr:agent-rule-approval-header
 fr:agent-rule-approval-keep

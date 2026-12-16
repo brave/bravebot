@@ -6,6 +6,7 @@
 //! this file prints nothing and ends nothing, as the crate's layering test requires.
 
 use crate::acp::Acp;
+use bravebot_agent::sign_in::Way;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -25,7 +26,9 @@ enum Input {
 
 /// Serve one editor until `input` ends.
 ///
-/// `settings` is the settings file the process was started on, if one was named. `unreadable` is
+/// `settings` is the settings file the process was started on, if one was named. `sign_in` is the
+/// ways this launcher's own command can run `auth login` for, which are offered to the editor as
+/// authentication methods (ACP-15). `unreadable` is
 /// called, from the reading thread, for each line that is not valid UTF-8. Such a line is skipped,
 /// since an editor that wrote one bad line will write another and ending loses the rest.
 ///
@@ -36,6 +39,7 @@ pub fn serve<R, W>(
     input: R,
     output: W,
     settings: Option<PathBuf>,
+    sign_in: &[Way],
     unreadable: impl Fn() + Send + 'static,
 ) -> bool
 where
@@ -52,7 +56,8 @@ where
             let _ = waker.send(Input::Wake);
         }),
         settings,
-    );
+    )
+    .offering_sign_in(sign_in);
 
     let reader = events.clone();
     std::thread::spawn(move || {

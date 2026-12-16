@@ -68,6 +68,26 @@ pub fn set(request: &Request) -> Result<Value, Failure> {
     Ok(json!({ "recorded": recorded.map(Effort::as_str) }))
 }
 
+/// The level a `turn.send` names for itself, or `None` where it names none.
+///
+/// A level named here is in force for that turn and records nothing, as `/effort session` puts one
+/// in force for a session (CMD-35). It outranks every recorded level and settings file, which is
+/// where a session pick ranks (BACKEND-43). A word that names no level refuses the send, as
+/// `effort.set` refuses one, so a typing error is not read as asking for none.
+pub fn requested(value: Option<&Value>) -> Result<Option<Effort>, Failure> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(word)) => Effort::named(word).map(Some).ok_or_else(|| {
+            Failure::bad_request(format!(
+                "`{}` is not an effort level; the levels are {}",
+                word.trim(),
+                Effort::ALL.map(Effort::as_str).join(", ")
+            ))
+        }),
+        Some(_) => Err(Failure::bad_request("effort must be a word or null")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +171,28 @@ mod tests {
         assert_eq!(report["inForce"], "max", "{report}");
         assert_eq!(report["outranked"], true);
         assert_eq!(report["overriddenByProject"], false, "{report}");
+    }
+
+    /// ACP-14: the level a turn names for itself is read from the one field. A turn that names
+    /// none, or null, asks for none of its own, a level is read as `effort.set` reads one, and a
+    /// word that is no level, or a value that is no word, refuses the send.
+    ///
+    /// Rejects: a reader that takes a misspelt level or a number as no level, so the turn runs on
+    /// a different level than the editor chose without saying so.
+    #[test]
+    fn a_turn_names_a_level_of_its_own_or_none_and_a_bad_word_is_refused() {
+        assert!(matches!(requested(None), Ok(None)));
+        assert!(matches!(requested(Some(&Value::Null)), Ok(None)));
+        assert!(matches!(
+            requested(Some(&json!("high"))),
+            Ok(Some(Effort::High))
+        ));
+        assert!(matches!(
+            requested(Some(&json!("xhigh"))),
+            Ok(Some(Effort::Xhigh))
+        ));
+        assert!(requested(Some(&json!("bogus"))).is_err());
+        assert!(requested(Some(&json!(""))).is_err());
+        assert!(requested(Some(&json!(5))).is_err());
     }
 }
