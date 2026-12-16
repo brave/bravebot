@@ -191,12 +191,13 @@ fn undoing_a_desktop_turn_puts_back_its_file_and_its_conversation() {
 /// SESSION-42: the gateway charged for the tool call even though the next request failed.
 /// The saved record must keep that call until undo and retain the earlier turn afterwards.
 #[test]
-fn undo_removes_only_the_failed_desktop_turns_completed_requests() {
+fn undo_removes_only_the_failed_desktop_turns_completed_requests()
+-> Result<(), Box<dyn std::error::Error>> {
     use bravebot_agent::outcome::Served;
     use bravebot_session::sessions;
 
     if !test_profile::in_isolated_profile() {
-        return;
+        return Ok(());
     }
     let project = project("rewind-served");
     let measured = |delta: Value, finish: &str, sent: u64, written: u64| {
@@ -229,12 +230,11 @@ fn undo_removes_only_the_failed_desktop_turns_completed_requests() {
         input_tokens: 11,
         output_tokens: 3,
     };
-    let saved = || {
-        sessions::load(&project, id)
-            .expect("saved desktop session")
-            .served
+    let saved = || -> Result<Vec<Served>, Box<dyn std::error::Error>> {
+        let record = sessions::load(&project, id).ok_or("saved desktop session")?;
+        Ok(record.served)
     };
-    assert_eq!(saved(), std::slice::from_ref(&first));
+    assert_eq!(saved()?, std::slice::from_ref(&first));
 
     let failed = window.turn(&session, "list the project");
     assert_eq!(failed.name, "turn.error", "{:?}", failed.data);
@@ -246,11 +246,12 @@ fn undo_removes_only_the_failed_desktop_turns_completed_requests() {
         output_tokens: 5,
         ..first.clone()
     };
-    assert_eq!(saved(), [first.clone(), second]);
+    assert_eq!(saved()?, [first.clone(), second]);
 
     let undone = window.rewind(&session, 1).unwrap();
     assert_eq!(undone["turn"], 2);
-    assert_eq!(saved(), [first]);
+    assert_eq!(saved()?, [first]);
+    Ok(())
 }
 
 /// Two turns back puts a path both turns wrote to what it held before the first.

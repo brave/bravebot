@@ -54319,9 +54319,11 @@ fn with_auto_vetting_a_safe_verdict_releases_command_output_unasked() {
 ///
 /// Rejects: a check's request charged to the planner, which hides the check's share of the turn.
 #[test]
-fn a_check_is_charged_to_the_check_purpose() {
+fn a_check_is_charged_to_the_check_purpose() -> Result<(), Box<dyn std::error::Error>> {
+    use bravebot_agent::outcome::Purpose;
+
     let scratch = Scratch::new("read-output-check-purpose");
-    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let workspace = Workspace::new(&scratch.path)?;
     std::fs::write(scratch.path.join("where.txt"), "SENTINEL-XYZZY\n").unwrap();
 
     let (endpoint, _received) = serve_sequence_answering_checks_with(
@@ -54354,10 +54356,8 @@ fn a_check_is_charged_to_the_check_purpose() {
         None,
         &bravebot_core::cancel::Cancel::new(),
     )
-    .outcome
-    .expect("the turn runs");
+    .outcome?;
 
-    use bravebot_agent::outcome::Purpose;
     assert_eq!(
         outcome.purposes.of(Purpose::Check),
         100,
@@ -54369,15 +54369,19 @@ fn a_check_is_charged_to_the_check_purpose() {
         "the planner's rounds were charged to another purpose, or the check to the planner"
     );
     assert_eq!(outcome.purposes.of(Purpose::Processor), 0);
+    Ok(())
 }
 
 /// SESSION-43: a check made inside the result of a `run` that asked to read is the check's cost.
 ///
 /// Rejects: that check charged to the planner or to another purpose.
 #[test]
-fn a_check_inside_a_runs_result_is_charged_to_the_check_purpose() {
+fn a_check_inside_a_runs_result_is_charged_to_the_check_purpose()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bravebot_agent::outcome::Purpose;
+
     let scratch = Scratch::new("run-read-check-purpose");
-    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let workspace = Workspace::new(&scratch.path)?;
     std::fs::write(scratch.path.join("where.txt"), "one\ntwo\nthree\n").unwrap();
 
     let (endpoint, _received) = serve_sequence_answering_checks_with(
@@ -54412,10 +54416,8 @@ fn a_check_inside_a_runs_result_is_charged_to_the_check_purpose() {
         None,
         &bravebot_core::cancel::Cancel::new(),
     )
-    .outcome
-    .expect("the turn runs");
+    .outcome?;
 
-    use bravebot_agent::outcome::Purpose;
     assert_eq!(reporter.checks_finished, 1, "no check was made");
     assert_eq!(
         outcome.purposes.of(Purpose::Check),
@@ -54427,6 +54429,7 @@ fn a_check_inside_a_runs_result_is_charged_to_the_check_purpose() {
         22 + 44,
         "the check was charged to the planner"
     );
+    Ok(())
 }
 
 /// SESSION-43: the check made at the end of a round for a background job that ended after a look
@@ -54434,7 +54437,8 @@ fn a_check_inside_a_runs_result_is_charged_to_the_check_purpose() {
 ///
 /// Rejects: that check charged to the planner or to another purpose.
 #[test]
-fn a_check_on_an_ended_jobs_account_is_charged_to_the_check_purpose() {
+fn a_check_on_an_ended_jobs_account_is_charged_to_the_check_purpose()
+-> Result<(), Box<dyn std::error::Error>> {
     let scratch = Scratch::new("job-finish-check-purpose");
     let script = scratch.path.join("noisy");
     std::fs::write(&script, "#!/bin/sh\nsleep 1\necho three words here\n").unwrap();
@@ -54443,7 +54447,7 @@ fn a_check_on_an_ended_jobs_account_is_charged_to_the_check_purpose() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let workspace = Workspace::new(&scratch.path)?;
     let (endpoint, _received) = serve_until_job_1_finishes_answering_checks_slowly_after(
         std::time::Duration::ZERO,
         vec![reply_saying_with_usage(
@@ -54472,8 +54476,7 @@ fn a_check_on_an_ended_jobs_account_is_charged_to_the_check_purpose() {
         None,
         &bravebot_core::cancel::Cancel::new(),
     )
-    .outcome
-    .expect("the turn runs");
+    .outcome?;
 
     assert_eq!(reporter.checks_finished, 1, "no check was made");
     assert_eq!(
@@ -54481,6 +54484,7 @@ fn a_check_on_an_ended_jobs_account_is_charged_to_the_check_purpose() {
         100,
         "the check was charged to another purpose"
     );
+    Ok(())
 }
 
 /// SESSION-43: what a processor cost is charged to the processor and what the rounds cost to the
@@ -54488,9 +54492,11 @@ fn a_check_on_an_ended_jobs_account_is_charged_to_the_check_purpose() {
 ///
 /// Rejects: a processor's request charged to the planner, the advisor or a check.
 #[test]
-fn a_processor_is_charged_to_the_processor_purpose() {
+fn a_processor_is_charged_to_the_processor_purpose() -> Result<(), Box<dyn std::error::Error>> {
+    use bravebot_agent::outcome::Purpose;
+
     let scratch = Scratch::new("processor-purpose");
-    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let workspace = Workspace::new(&scratch.path)?;
     std::fs::write(scratch.path.join("where.txt"), "one\ntwo\nthree\n").unwrap();
 
     let (endpoint, _received) = serve_sequence(vec![
@@ -54522,10 +54528,8 @@ fn a_processor_is_charged_to_the_processor_purpose() {
         None,
         &bravebot_core::cancel::Cancel::new(),
     )
-    .outcome
-    .expect("the turn runs");
+    .outcome?;
 
-    use bravebot_agent::outcome::Purpose;
     assert_eq!(
         outcome.purposes.of(Purpose::Processor),
         230,
@@ -54538,6 +54542,7 @@ fn a_processor_is_charged_to_the_processor_purpose() {
     );
     assert_eq!(outcome.purposes.of(Purpose::Advisor), 0);
     assert_eq!(outcome.purposes.of(Purpose::Check), 0);
+    Ok(())
 }
 
 /// SESSION-43: what a processor cost when it answered nothing usable is still the processor's.
@@ -54545,9 +54550,12 @@ fn a_processor_is_charged_to_the_processor_purpose() {
 /// Rejects: the failure branch of `spawn_processor` charging that cost to the planner, the advisor
 /// or a check.
 #[test]
-fn a_processor_that_failed_is_charged_to_the_processor_purpose() {
+fn a_processor_that_failed_is_charged_to_the_processor_purpose()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bravebot_agent::outcome::Purpose;
+
     let scratch = Scratch::new("processor-failed-purpose");
-    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let workspace = Workspace::new(&scratch.path)?;
     std::fs::write(scratch.path.join("where.txt"), "one\ntwo\nthree\n").unwrap();
 
     let (endpoint, _received) = serve_sequence(vec![
@@ -54579,10 +54587,8 @@ fn a_processor_that_failed_is_charged_to_the_processor_purpose() {
         None,
         &bravebot_core::cancel::Cancel::new(),
     )
-    .outcome
-    .expect("the turn runs");
+    .outcome?;
 
-    use bravebot_agent::outcome::Purpose;
     assert!(
         reporter
             .finished
@@ -54600,6 +54606,7 @@ fn a_processor_that_failed_is_charged_to_the_processor_purpose() {
         22 + 33 + 44,
         "the failed processor was charged to the planner"
     );
+    Ok(())
 }
 
 /// The wait a person is left with. Reading one slot runs a whole model call over the whole of it,
@@ -129318,7 +129325,7 @@ fn a_withheld_stash_reflog_keeps_the_repository_closed_for_stashes() {
 /// SESSION-43: the turn must keep the image service's usage separate from the two planner
 /// requests, even when the tool reports its usage correctly at dispatch.
 #[test]
-fn image_generation_is_charged_to_the_image_purpose() {
+fn image_generation_is_charged_to_the_image_purpose() -> Result<(), Box<dyn std::error::Error>> {
     use bravebot_agent::outcome::Purpose;
 
     let scratch = Scratch::new("image-purpose");
@@ -129347,12 +129354,12 @@ fn image_generation_is_charged_to_the_image_purpose() {
             .with_image_model(Some("openai/gpt-image-1".to_string())),
         &mut RecordingConfirmer::approving(),
         &mut RecordingSink::new(),
-    )
-    .expect("the turn runs");
+    )?;
 
     assert!(scratch.path.join("out.png").is_file());
     assert_eq!(outcome.purposes.of(Purpose::Image), 12 + 34);
     assert_eq!(outcome.purposes.of(Purpose::Planner), 22 + 44);
+    Ok(())
 }
 
 /// IMAGEGEN-2, IMAGEGEN-6. A turn whose effective image model is set carries it to the tools of

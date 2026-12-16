@@ -449,7 +449,8 @@ fn opened(
 /// TURN-8: with exactly 50k of 250k left, only the session configured to ask at 20%
 /// should hold the second request. Reading just the limit would let both turns finish.
 #[test]
-fn the_desktop_asks_at_the_share_in_settings_only_when_set() {
+fn the_desktop_asks_at_the_share_in_settings_only_when_set()
+-> Result<(), Box<dyn std::error::Error>> {
     for (name, settings, expected) in [
         (
             "bridge-share-set",
@@ -471,10 +472,10 @@ fn the_desktop_asks_at_the_share_in_settings_only_when_set() {
                 || message["event"] == "turn.done"
                 || message["event"] == "turn.error"
         });
-        let _ = child.kill();
-        let _ = child.wait();
+        child.kill()?;
+        child.wait()?;
         assert_eq!(event["event"], expected, "{settings}: {event}");
-        requests.try_recv().expect("the first request");
+        requests.try_recv().map_err(|_| "the first request")?;
         if expected == "ask.request" {
             let question = question_text(&event);
             for count in ["200000", "250000", "50000"] {
@@ -485,10 +486,11 @@ fn the_desktop_asks_at_the_share_in_settings_only_when_set() {
             }
             assert!(requests.try_recv().is_err(), "sent the held request");
         } else {
-            requests.try_recv().expect("the second request");
+            requests.try_recv().map_err(|_| "the second request")?;
             assert_eq!(event["data"]["reply"], "done");
         }
     }
+    Ok(())
 }
 
 /// Call `session.limit` with `params` and return its whole answer.
