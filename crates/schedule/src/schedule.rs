@@ -1993,12 +1993,13 @@ fn run_now_in(store: &Path, id: &str) -> Reply {
             return Reply::said(Outcome::Failed, t!(schedule_failed));
         }
     };
-    // The question an earlier firing stopped at is no longer the one this run is waiting on.
-    kept.clear_pending(id);
     let granted = match reserve_allowance(store, id, &entry, &kept) {
         Ok(granted) => granted,
         Err(reply) => return reply,
     };
+    // The question an earlier firing stopped at is no longer the one this run is waiting on. A
+    // firing that starts no run (SCHEDULE-13) leaves it for `pending` to show.
+    kept.clear_pending(id);
     let began = sessions::now();
     let Ok(me) = bravebot_sandbox::programs::Resolved::own_executable() else {
         settle_unstarted(&kept, id, granted.as_ref());

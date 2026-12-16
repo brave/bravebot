@@ -81,7 +81,9 @@ A person reading the question later is told what the run needed.
 at, and says so when none has. `schedule clear <id>` deletes the kept question and leaves the entry.
 It takes no text and no answer: the prompt is fixed when the entry is written, so a person who wants
 the run to continue with an answer removes the entry and adds it again with a prompt that holds it.
-A `run-now` of the entry deletes a question an earlier firing kept. An id that names no entry is
+A `run-now` of the entry that starts a run deletes a question an earlier firing kept; a firing that
+starts none (a paused entry, one still running, a spent cap or an unusable ledger, [SCHEDULE-13](#SCHEDULE-13))
+leaves it. An id that names no entry is
 refused with the status for an argument.
 
 `verified-by: bravebot_cli::scheduled_runs::a_stored_question_is_shown_by_pending_and_deleted_by_clear`
@@ -468,7 +470,8 @@ spent in full. A firing that finds nothing left starts no run, says that the ent
 cap, records a `skipped` outcome ([SCHEDULE-10](#SCHEDULE-10)) and exits successfully. A ledger that
 cannot be read, or that this program did not write, is recorded as a failed firing and nothing is
 started, so no firing runs without a ceiling. Sums saturate and do not wrap. A paused entry and a
-firing skipped as still running are skipped before a reservation is made and cost nothing.
+firing skipped as still running are skipped before a reservation is made and cost nothing. A
+firing that starts no run leaves the question an earlier firing kept ([SCHEDULE-3](#SCHEDULE-3)).
 
 Every figure is the person's (the cap, the period, the zone), the host's clock, or a count the
 backends reported that the run wrote as a number. Nothing a run printed, no reply and no text a
@@ -507,6 +510,7 @@ is removed and added again, which starts a new ledger.
 `verified-by: bravebot_cli::scheduled_runs::a_firing_that_fails_still_settles_what_the_run_wrote`
 `verified-by: bravebot_cli::scheduled_runs::a_cap_in_credits_settles_credits_and_skips_a_firing_past_it`
 `verified-by: bravebot_cli::scheduled_runs::a_firing_skipped_for_its_cap_delivers_nothing_and_says_the_entry_has_spent_its_cap`
+`verified-by: bravebot_cli::scheduled_runs::a_firing_skipped_for_its_cap_keeps_the_question_an_earlier_firing_stopped_at`
 
 <a id="SCHEDULE-14"></a>
 ### SCHEDULE-14: a firing of a capped entry runs under the allowance it was given and writes its counts as numbers

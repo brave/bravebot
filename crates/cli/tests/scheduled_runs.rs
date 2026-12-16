@@ -2149,6 +2149,43 @@ fn a_cap_in_credits_settles_credits_and_skips_a_firing_past_it() {
     assert_eq!(after["reserved"], "0", "{after:?}");
 }
 
+/// SCHEDULE-13, SCHEDULE-3: a firing that finds nothing left starts no run, so the question an
+/// earlier firing stopped at is still the one `pending` shows.
+///
+/// The fault it rejects: a skipped firing that deletes the pending question before it finds that
+/// the cap is spent, which leaves a person with nothing to answer and no run waiting on it.
+#[test]
+fn a_firing_skipped_for_its_cap_keeps_the_question_an_earlier_firing_stopped_at() {
+    let scratch = Scratch::new("schedule-cap-skip-keeps-question");
+    let port = a_gateway_reporting("done", Some(1000));
+    let env = configure_gateway(&scratch, port);
+    assert!(
+        out(&added(&scratch, &["--cap", "2000", "--per", "year"])).contains("Added schedule 1.")
+    );
+    assert!(fired(&scratch, &env).contains("schedule 1 ran"));
+    let window = ledger_of(&scratch, "1")["period"].clone();
+    std::fs::write(
+        scratch.state().join("1.spent"),
+        format!("period={window}\nsettled=2000\nreserved=0\n"),
+    )
+    .unwrap();
+    let question = "Pick: Which cache?\n";
+    std::fs::write(scratch.state().join("1.pending"), question).unwrap();
+
+    let said = fired(&scratch, &env);
+    assert!(said.contains("has spent its cap"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(scratch.state().join("1.pending")).ok(),
+        Some(question.to_string()),
+        "a firing that started no run deleted the pending question"
+    );
+    let history = std::fs::read_to_string(scratch.state().join("1.history")).unwrap();
+    assert!(
+        history.lines().last().unwrap().contains(" skipped "),
+        "{history}"
+    );
+}
+
 /// SCHEDULE-13, SCHEDULE-7: a firing that finds nothing left starts no run and hands nothing to
 /// the entry's destination, and the line it prints says that the entry has spent its cap.
 ///
