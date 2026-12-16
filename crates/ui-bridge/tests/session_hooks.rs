@@ -623,6 +623,21 @@ fn declare_file_changed(home: &Path, run: &Value) {
     .unwrap();
 }
 
+/// Declares `cannot_run` and then `logging` for the same file, so that the log says a look has
+/// been through both: the entry that cannot start has been tried by the time the second one ran.
+fn declare_file_changed_and_a_log(home: &Path, cannot_run: &Value, log: &Path) {
+    std::fs::create_dir_all(home).unwrap();
+    std::fs::write(
+        bravebot_config::hooks::hooks_file(home),
+        json!({"hooks": [
+            {"on": "file-changed", "path": WATCHED, "run": cannot_run},
+            {"on": "file-changed", "path": WATCHED, "run": logging(log)},
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+}
+
 /// A command that appends `changed <directory it ran in>` to `log`.
 fn logging(log: &Path) -> Value {
     json!([
@@ -829,9 +844,11 @@ fn a_file_changed_hook_that_cannot_run_is_said_with_the_next_turn() {
         return;
     }
     let project = project("window-file-changed-trouble");
-    declare_file_changed(
+    let log = project.join("log");
+    declare_file_changed_and_a_log(
         &bravebot_agent::home::directory().unwrap(),
         &json!(["/no/such/program"]),
+        &log,
     );
     change_the_file(&project, "before");
     let (config, _requests, _server) = endpoint::endpoint(
@@ -843,8 +860,8 @@ fn a_file_changed_hook_that_cannot_run_is_said_with_the_next_turn() {
 
     let first = window.turn(&session, "one");
     change_the_file(&project, "after the turn, and longer");
-    // Longer than a look and shorter than the stand-in model waits for its next request.
-    std::thread::sleep(Duration::from_secs(7));
+    // The look that found the change has run the hook that cannot start and then the one that logs.
+    runs_reaching(&log, 1);
     let second = window.turn(&session, "two");
     let third = window.turn(&session, "three");
 
@@ -870,9 +887,11 @@ fn a_file_changed_hook_that_cannot_run_is_said_when_the_next_turn_fails() {
         return;
     }
     let project = project("window-file-changed-trouble-failed");
-    declare_file_changed(
+    let log = project.join("log");
+    declare_file_changed_and_a_log(
         &bravebot_agent::home::directory().unwrap(),
         &json!(["/no/such/program"]),
+        &log,
     );
     change_the_file(&project, "before");
     let (config, _requests, _server) =
@@ -882,8 +901,8 @@ fn a_file_changed_hook_that_cannot_run_is_said_when_the_next_turn_fails() {
 
     window.turn(&session, "one");
     change_the_file(&project, "after the turn, and longer");
-    // Longer than a look and shorter than the stand-in model waits for its next request.
-    std::thread::sleep(Duration::from_secs(7));
+    // The look that found the change has run the hook that cannot start and then the one that logs.
+    runs_reaching(&log, 1);
     let failed = window.turn(&session, "two");
 
     assert_eq!(failed["event"], "turn.error", "{failed}");
