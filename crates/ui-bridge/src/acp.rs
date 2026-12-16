@@ -3598,6 +3598,30 @@ mod tests {
         assert!(!update["locations"].to_string().contains('\u{1b}'));
     }
 
+    /// ACP-17: `wire::activity` is what a real `tool.started` carries, so a location is sent for
+    /// an activity built the way dispatch builds one, and not only for hand-written JSON. Ties the
+    /// key `tool_call_locations` reads to the key `wire::activity` writes: renaming either fails
+    /// this test.
+    #[test]
+    fn an_activity_naming_a_file_sends_a_location_through_wires_own_json() {
+        use bravebot_agent::report::{Activity, CallId};
+
+        let (shared, written) = editor_in_work();
+        let activity = Activity::running("Read", "notes.md")
+            .for_call(CallId::next())
+            .of_tool("read_file")
+            .naming_a_file(true);
+        let data = crate::wire::activity(&activity);
+        assert_eq!(data["tool"], "read_file");
+        assert_eq!(data["namesAFile"], true);
+        on_event(&shared, Event::new("tool.started", "s", data));
+
+        let written = written.lock().unwrap();
+        let update = &written[0]["params"]["update"];
+        assert_eq!(update["kind"], "read");
+        assert_eq!(update["locations"], json!([{ "path": "/work/notes.md" }]));
+    }
+
     /// ACP-17: `shownTarget` can carry the `ref:N(label):` slot `name_references` draws for a call
     /// made with a path_ref, which is not a file the editor can open. `locations` is built from
     /// `shownFile`, which strips the slot and a leading `./`, while the title keeps `shownTarget`.
