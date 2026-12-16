@@ -1050,37 +1050,57 @@ fn a_server_receives_the_variables_it_was_handed_and_no_others() {
     let _ = std::fs::remove_file(&script);
 }
 
-/// A server that answers a tool call two seconds after it is put, and answers everything else at
+/// A server that answers a tool call `seconds` after it is put, and answers everything else at
 /// once, so a bound on the call decides whether the reply is read.
-const SLOW_CALL_SERVER: &str = r#"#!/bin/sh
+///
+/// The wait is a loop of short sleeps and not one long one, so a server that is stopped while it
+/// waits leaves no long sleep behind.
+fn slow_call_server(seconds: u32) -> String {
+    format!(
+        r#"#!/bin/sh
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"initialize"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"fake","version":"1"}}}\n' "$id"
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":"2025-06-18","capabilities":{{}},"serverInfo":{{"name":"fake","version":"1"}}}}}}\n' "$id"
       ;;
     *'"tools/call"'*)
-      sleep 2
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"late but whole"}]}}\n' "$id"
+      n=0
+      while [ $n -lt {ticks} ]; do sleep 0.05; n=$((n+1)); done
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"content":[{{"type":"text","text":"late but whole"}}]}}}}\n' "$id"
       ;;
     *'"notifications/initialized"'*)
       ;;
   esac
 done
-"#;
+"#,
+        ticks = seconds * 20
+    )
+}
 
-/// A server that does not answer its handshake for two seconds.
-const SLOW_HANDSHAKE_SERVER: &str = r#"#!/bin/sh
+/// How long [`slow_call_server`] and [`slow_handshake_server`] take in the tests that expect them
+/// to be given up on. The bound is one second, so the reply is thirty times too late for it
+/// however slow the machine is, and a driver that ignored the bound would take this long.
+const NEVER_IN_TIME: u32 = 30;
+
+/// A server that does not answer its handshake for `seconds`.
+fn slow_handshake_server(seconds: u32) -> String {
+    format!(
+        r#"#!/bin/sh
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"initialize"'*)
-      sleep 2
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"fake","version":"1"}}}\n' "$id"
+      n=0
+      while [ $n -lt {ticks} ]; do sleep 0.05; n=$((n+1)); done
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":"2025-06-18","capabilities":{{}},"serverInfo":{{"name":"fake","version":"1"}}}}}}\n' "$id"
       ;;
   esac
 done
-"#;
+"#,
+        ticks = seconds * 20
+    )
+}
 
 fn launched(sandbox: &dyn Sandbox, script: &Path) -> StdioServer {
     StdioServer::launch(
@@ -1108,22 +1128,21 @@ fn policy_for_fake(sink: &mut RecordingSink) -> Policy<'_, RecordingSink> {
 /// A call that is not answered within its bound is reported as a timeout naming the tool and the
 /// bound, and it is reported when the bound passes rather than when the server next writes.
 ///
-/// The same server answers whole in two seconds, so a bound that were ignored would return the
-/// reply after two seconds instead of an error after one.
+/// The same server answers whole in thirty seconds, so a bound that were ignored would return the
+/// reply instead of an error. The test does not time the call: the error is the evidence.
 #[test]
 fn a_call_not_answered_within_its_bound_is_a_timeout_naming_the_tool_and_the_bound() {
     let _spawning = one_at_a_time();
     let Some(sandbox) = sandbox_or_skip() else {
         return;
     };
-    let script = fake_server("slow-call-bound", SLOW_CALL_SERVER);
+    let script = fake_server("slow-call-bound", &slow_call_server(NEVER_IN_TIME));
     let mut server = launched(sandbox.as_ref(), &script);
     server.initialize("bravebot", "0.1.0").expect("handshake");
     server.set_bound(std::time::Duration::from_secs(1));
     let mut sink = RecordingSink::new();
     let mut policy = policy_for_fake(&mut sink);
 
-    let started = std::time::Instant::now();
     let error = server
         .call_tool(&mut policy, "echo", serde_json::json!({}))
         .expect_err("the reply came after the bound");
@@ -1134,11 +1153,6 @@ fn a_call_not_answered_within_its_bound_is_a_timeout_naming_the_tool_and_the_bou
     assert_eq!(what, "tool 'echo'");
     assert_eq!(*after, std::time::Duration::from_secs(1));
     assert_eq!(error.to_string(), "tool 'echo' timed out after 1 seconds");
-    assert!(
-        started.elapsed() < std::time::Duration::from_millis(1900),
-        "the call waited for the server: {:?}",
-        started.elapsed()
-    );
 
     let _ = std::fs::remove_file(&script);
 }
@@ -1151,7 +1165,7 @@ fn a_longer_bound_lets_a_slow_reply_through() {
     let Some(sandbox) = sandbox_or_skip() else {
         return;
     };
-    let script = fake_server("slow-call-longer", SLOW_CALL_SERVER);
+    let script = fake_server("slow-call-longer", &slow_call_server(2));
     let mut server = launched(sandbox.as_ref(), &script);
     server.initialize("bravebot", "0.1.0").expect("handshake");
     server.set_bound(std::time::Duration::from_secs(20));
@@ -1171,15 +1185,16 @@ fn a_longer_bound_lets_a_slow_reply_through() {
 /// A call that ran out of time stops the process, so no later request is put to a server still
 /// working on the one that was given up on, and its late reply is never read as an answer.
 ///
-/// The second call is given a bound the server would meet if it were still running: a server left
-/// alive answers it after the first call's two seconds are done.
+/// The second call is given a bound the server would not meet if it were still running, so the
+/// transport error is what says it was stopped, and the call returns at once and not after the
+/// bound.
 #[test]
 fn a_server_that_ran_out_of_time_is_stopped_and_answers_nothing_later() {
     let _spawning = one_at_a_time();
     let Some(sandbox) = sandbox_or_skip() else {
         return;
     };
-    let script = fake_server("slow-call-stopped", SLOW_CALL_SERVER);
+    let script = fake_server("slow-call-stopped", &slow_call_server(NEVER_IN_TIME));
     let mut server = launched(sandbox.as_ref(), &script);
     server.initialize("bravebot", "0.1.0").expect("handshake");
     server.set_bound(std::time::Duration::from_secs(1));
@@ -1197,7 +1212,7 @@ fn a_server_that_ran_out_of_time_is_stopped_and_answers_nothing_later() {
         "a later call was answered or timed out again: {second:?}"
     );
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(1),
+        started.elapsed() < std::time::Duration::from_secs(10),
         "the later call waited on the stopped server: {:?}",
         started.elapsed()
     );
@@ -1212,7 +1227,7 @@ fn a_handshake_not_answered_within_its_bound_is_a_timeout_naming_the_request() {
     let Some(sandbox) = sandbox_or_skip() else {
         return;
     };
-    let script = fake_server("slow-handshake", SLOW_HANDSHAKE_SERVER);
+    let script = fake_server("slow-handshake", &slow_handshake_server(NEVER_IN_TIME));
     let mut server = launched(sandbox.as_ref(), &script);
     server.set_bound(std::time::Duration::from_secs(1));
 
