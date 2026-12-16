@@ -1784,12 +1784,13 @@ fn report(ways: &[Way], gateway_id: Option<&str>, named: bool) -> ExitCode {
     }
 }
 
-/// How the run ends: done where the sign-ins asked about are usable, else the ending CLI-6 gives
-/// the failure. A configuration that could not be read is that ending, and anything else is a
+/// How the run ends: done where the sign-ins asked about are usable (every one of a named way, by
+/// [`accounts::all_usable`], the rule `signed_in` answers by, and any one otherwise), else the
+/// ending CLI-6 gives the failure. A configuration that could not be read is that ending, and anything else is a
 /// plain failure.
 fn verdict(lines: &[Line], named: bool) -> Ending {
     let usable = if named {
-        lines.iter().all(|(_, standing)| standing.usable())
+        accounts::all_usable(lines.iter().map(|(_, standing)| standing.usable()))
     } else {
         lines.iter().any(|(_, standing)| standing.usable())
     };
@@ -5741,6 +5742,8 @@ mod tests {
         assert_eq!(verdict(&[good(), absent()], false), Ending::Done);
         assert_eq!(verdict(&[good(), absent()], true), Ending::Failed);
         assert_eq!(verdict(&[good(), good()], true), Ending::Done);
+        assert_eq!(verdict(&[absent(), good()], true), Ending::Failed);
+        assert_eq!(verdict(&[], true), Ending::Done);
         assert_eq!(verdict(&[absent(), unusable()], false), Ending::Failed);
         assert_eq!(verdict(&[], false), Ending::Failed);
         assert_eq!(

@@ -282,10 +282,20 @@ impl Which {
     }
 }
 
+/// The rule `bravebot auth status <way>` ends by and [`signed_in`] answers by: every sign-in under
+/// a named way is usable (CLI-23, ACP-15). `usable` is one bit for each row, so a caller that has
+/// worded its rows asks the same rule as one that holds them.
+///
+/// It is true for no rows. A named way always lists a row, so the empty case does not reach
+/// `auth status`'s ending; `signed_in` states that no row is not a sign-in before asking this.
+pub fn all_usable(usable: impl IntoIterator<Item = bool>) -> bool {
+    usable.into_iter().all(|usable| usable)
+}
+
 /// Whether `way` is signed in now, by the standing `bravebot auth status <way>` reports (CLI-23).
 ///
-/// For a way `auth status` takes, that is its ending status: every row under the way is usable,
-/// and no row is not a sign-in. For a gateway, the rows are those of `auth status gateway` with no
+/// For a way `auth status` takes, that is its ending status, [`all_usable`] over the rows under the
+/// way, and no row is not a sign-in. For a gateway, the rows are those of `auth status gateway` with no
 /// id, so every configured gateway has to be usable, and for Bedrock every AWS account.
 ///
 /// `import` keeps no sign-in and `auth status import` is refused (CLI-23), so it has a criterion
@@ -301,7 +311,7 @@ pub fn signed_in(
     match Which::of(way, None) {
         Some(which) => {
             let rows = list(inputs(), which)?;
-            Ok(!rows.is_empty() && rows.iter().all(|row| row.standing.usable()))
+            Ok(!rows.is_empty() && all_usable(rows.iter().map(|row| row.standing.usable())))
         }
         None => {
             let mut rows = list(inputs(), Which::Bedrock)?;
@@ -1696,6 +1706,18 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// CLI-23 and ACP-15: the rule `auth status <way>` ends by and `signed_in` answers by is one
+    /// function, so the two cannot disagree about a way where one row is not usable. It is true for
+    /// no rows, which is why `signed_in` states that no row is not a sign-in before asking it.
+    #[test]
+    fn a_named_way_is_usable_only_where_every_row_is() {
+        assert!(all_usable([true]));
+        assert!(all_usable([true, true, true]));
+        assert!(!all_usable([true, false, true]));
+        assert!(!all_usable([false]));
+        assert!(all_usable([]));
     }
 
     /// CLI-23 and ACP-15: `signed_in` is `auth status <way>`'s ending status for a way it takes: every
