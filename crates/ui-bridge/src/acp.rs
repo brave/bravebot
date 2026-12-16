@@ -3942,9 +3942,11 @@ mod tests {
 
     /// ACP-14: a `compact.done` that adopted a summary is a `compaction_update` completed and its
     /// summary in one `compaction_summary_chunk` addressed by the same id, for a client that
-    /// advertised `session.compaction`, cut as a reply is. A client that did not, and a
-    /// `compact.done` with nothing to shorten, stopped, or failed, whatever was advertised, are
-    /// all the one line of text they always were.
+    /// advertised `session.compaction`, cut as a reply is. A second compaction settled on the same
+    /// session mints its own id, unique within the session, and its own chunk carries that id and
+    /// not the first's. A client that did not advertise the capability, and a `compact.done` with
+    /// nothing to shorten, stopped, or failed, whatever was advertised, are all the one line of
+    /// text they always were.
     #[test]
     fn a_compaction_a_client_advertised_is_one_update_and_text_otherwise() {
         let settled = |wants_compaction: bool, data: Value| {
@@ -3963,25 +3965,49 @@ mod tests {
             "kept": 4,
             "summary": "what the earlier exchanges covered <script>steal()</script>",
         });
-        let advertised = settled(true, done.clone());
-        assert_eq!(advertised.len(), 2, "{advertised:?}");
+
+        // Two compactions settled on the same session: each mints its own id, and each
+        // `compaction_summary_chunk` carries the id of the `compaction_update` beside it.
+        let session = Session {
+            compacting: true,
+            ..Session::default()
+        };
+        let (shared, written) = shared_with(true, false, session);
+        on_event(&shared, Event::new("compact.done", "s", done.clone()));
+        shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .get_mut("s")
+            .unwrap()
+            .compacting = true;
+        on_event(&shared, Event::new("compact.done", "s", done.clone()));
+        let advertised = written.lock().unwrap().clone();
+        assert_eq!(advertised.len(), 4, "{advertised:?}");
         assert_eq!(
             advertised[0]["params"]["update"]["sessionUpdate"],
             "compaction_update"
         );
         assert_eq!(advertised[0]["params"]["update"]["status"], "completed");
-        let id = advertised[0]["params"]["update"]["compactionId"].clone();
-        assert!(id.is_string(), "{advertised:?}");
+        let first_id = advertised[0]["params"]["update"]["compactionId"].clone();
+        assert!(first_id.is_string(), "{advertised:?}");
         assert_eq!(
             advertised[1]["params"]["update"],
             json!({
                 "sessionUpdate": "compaction_summary_chunk",
-                "compactionId": id,
+                "compactionId": first_id,
                 // Cut as a reply is (ACP-6): `<script>` and `</script>` are both cut, loading
                 // or not, exactly as a model's own reply would be.
                 "content": {"type": "text", "text": "what the earlier exchanges covered < script>steal()< /script>"},
             })
         );
+        assert_eq!(
+            advertised[2]["params"]["update"]["sessionUpdate"],
+            "compaction_update"
+        );
+        let second_id = advertised[2]["params"]["update"]["compactionId"].clone();
+        assert_ne!(first_id, second_id, "{advertised:?}");
+        assert_eq!(advertised[3]["params"]["update"]["compactionId"], second_id);
 
         // Not advertised: the terminal's one sentence, as agent text.
         let as_text = settled(false, done);

@@ -610,8 +610,8 @@ impl Reporter for BridgeReporter {
     /// A summary could not be made and the turn goes on without it. Where it was the ChatGPT
     /// account that failed the window is told in its own sentences, tagged `summary-failed`
     /// ([ACP-14](../../../docs/specs/acp.md#ACP-14)), with the command the second names beside it
-    /// to draw as code. Any other failure is said in the terminal's words, as it was, and untagged:
-    /// ACP-14 reads the tag to find the account's own two sentences, and nothing else.
+    /// to draw as code. Any other failure is said in the terminal's words, untagged: ACP-14 reads
+    /// the tag to find the account's own two sentences, and nothing else.
     fn summary_failed(&mut self, why: Why) {
         match why {
             Why::Account(failure) => {
