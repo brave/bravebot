@@ -2566,6 +2566,7 @@ be checked against the totals without changing them.
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::the_save_a_turn_makes_keeps_the_requests_it_attributed`
 `verified-by: bravebot_tui::state::tests::resuming_restores_the_attributed_requests_the_record_kept`
 `verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_lists_the_requests_by_service_and_model`
+`verified-by: bravebot_ui_bridge::rewind::undo_removes_only_the_failed_desktop_turns_completed_requests`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles, so ui/scripts/reports.test.mjs asserts that the cost notice lists the requests by service and model after the turn rows and draws none for an answer that has none; make check-ui runs it)`
 
 <a id="SESSION-43"></a>

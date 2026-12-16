@@ -188,6 +188,71 @@ fn undoing_a_desktop_turn_puts_back_its_file_and_its_conversation() {
     );
 }
 
+/// SESSION-42: the gateway charged for the tool call even though the next request failed.
+/// The saved record must keep that call until undo and retain the earlier turn afterwards.
+#[test]
+fn undo_removes_only_the_failed_desktop_turns_completed_requests() {
+    use bravebot_agent::outcome::Served;
+    use bravebot_session::sessions;
+
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("rewind-served");
+    let measured = |delta: Value, finish: &str, sent: u64, written: u64| {
+        let chunk = json!({
+            "model": "reported-model",
+            "choices": [{"delta": delta, "finish_reason": finish}],
+            "usage": {"prompt_tokens": sent, "completion_tokens": written}
+        });
+        format!("data: {chunk}\n\ndata: [DONE]\n\n")
+    };
+    let listing = json!({"tool_calls": [{"index": 0, "id": "call", "type": "function",
+        "function": {"name": "list_files", "arguments": json!({"directory": "."}).to_string()}}]});
+    let (config, _requests, server) = endpoint::endpoint(
+        vec![
+            measured(json!({"content": "done"}), "stop", 11, 3),
+            measured(listing, "tool_calls", 23, 5),
+            "fail".into(),
+        ],
+        None,
+    );
+    let (mut window, session) = Window::on(&project, &config.endpoint);
+    let done = window.turn(&session, "first");
+    assert_eq!(done.name, "turn.done", "{:?}", done.data);
+    let id = done.data["id"].as_str().unwrap();
+    let first = Served {
+        turn: 1,
+        provider: "undo-test".into(),
+        model: "undo-test/test".into(),
+        tokens: 14,
+        input_tokens: 11,
+        output_tokens: 3,
+    };
+    let saved = || {
+        sessions::load(&project, id)
+            .expect("saved desktop session")
+            .served
+    };
+    assert_eq!(saved(), std::slice::from_ref(&first));
+
+    let failed = window.turn(&session, "list the project");
+    assert_eq!(failed.name, "turn.error", "{:?}", failed.data);
+    server.join().unwrap();
+    let second = Served {
+        turn: 2,
+        tokens: 28,
+        input_tokens: 23,
+        output_tokens: 5,
+        ..first.clone()
+    };
+    assert_eq!(saved(), [first.clone(), second]);
+
+    let undone = window.rewind(&session, 1).unwrap();
+    assert_eq!(undone["turn"], 2);
+    assert_eq!(saved(), [first]);
+}
+
 /// Two turns back puts a path both turns wrote to what it held before the first.
 #[test]
 fn undoing_two_desktop_turns_puts_a_file_back_to_before_the_first() {
