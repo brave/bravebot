@@ -625,6 +625,7 @@ fn declare_file_changed(home: &Path, run: &Value) {
 
 /// Declares `cannot_run` and then `logging` for the same file, so that the log says a look has
 /// been through both: the entry that cannot start has been tried by the time the second one ran.
+/// The sentence is held a moment after that, which [`settled`] allows for.
 fn declare_file_changed_and_a_log(home: &Path, cannot_run: &Value, log: &Path) {
     std::fs::create_dir_all(home).unwrap();
     std::fs::write(
@@ -636,6 +637,13 @@ fn declare_file_changed_and_a_log(home: &Path, cannot_run: &Value, log: &Path) {
         .to_string(),
     )
     .unwrap();
+}
+
+/// The time the collector that holds a look's sentences needs after the hooks ran. It reads what
+/// the look sent every 50 ms (`COLLECTING` in the agent's hooks), so a pause of twenty times that is
+/// not a guess at how long a look takes. Waiting longer than needed cannot fail a test.
+fn settled() {
+    std::thread::sleep(Duration::from_secs(1));
 }
 
 /// A command that appends `changed <directory it ran in>` to `log`.
@@ -862,6 +870,7 @@ fn a_file_changed_hook_that_cannot_run_is_said_with_the_next_turn() {
     change_the_file(&project, "after the turn, and longer");
     // The look that found the change has run the hook that cannot start and then the one that logs.
     runs_reaching(&log, 1);
+    settled();
     let second = window.turn(&session, "two");
     let third = window.turn(&session, "three");
 
@@ -903,6 +912,7 @@ fn a_file_changed_hook_that_cannot_run_is_said_when_the_next_turn_fails() {
     change_the_file(&project, "after the turn, and longer");
     // The look that found the change has run the hook that cannot start and then the one that logs.
     runs_reaching(&log, 1);
+    settled();
     let failed = window.turn(&session, "two");
 
     assert_eq!(failed["event"], "turn.error", "{failed}");
