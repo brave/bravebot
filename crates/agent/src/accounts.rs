@@ -1722,31 +1722,39 @@ mod tests {
 
     /// Asked one after another, a few slow profiles would push the listing past its deadline.
     ///
-    /// Each check waits until both are running, so checks that took turns could never meet and the
-    /// test would see it, whatever the clock does. The wait is bounded so a listing that takes
-    /// turns fails the assertion instead of hanging.
+    /// Each check counts itself in while it runs and out when it returns, and the check that sees
+    /// two inside at once records that they met and wakes the other. The checks wait for that
+    /// record and not for the count, so checks that took turns could never meet: the first would
+    /// give up and leave, and the second would find it gone. The wait is bounded so a listing
+    /// that takes turns fails the assertion instead of hanging.
     #[test]
     fn every_aws_account_is_asked_at_once() {
         use std::sync::{Condvar, Mutex};
-        let running = Arc::new((Mutex::new(0usize), Condvar::new()));
-        let met = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (together, reached) = (Arc::clone(&running), Arc::clone(&met));
+        /// How many checks are inside now, and whether two ever were at once.
+        #[derive(Default)]
+        struct Overlap {
+            inside: usize,
+            met: bool,
+        }
+        let overlap = Arc::new((Mutex::new(Overlap::default()), Condvar::new()));
+        let together = Arc::clone(&overlap);
         let slow: Session = Arc::new(move |_| {
-            let (count, told) = &*together;
-            let mut count = count.lock().expect("not poisoned");
-            *count += 1;
-            told.notify_all();
+            let (state, told) = &*together;
+            let mut state = state.lock().expect("not poisoned");
+            state.inside += 1;
+            if state.inside >= 2 {
+                state.met = true;
+                told.notify_all();
+            }
             let bound = Duration::from_secs(10);
             let began = std::time::Instant::now();
-            while *count < 2 && began.elapsed() < bound {
-                count = told
-                    .wait_timeout(count, bound.saturating_sub(began.elapsed()))
+            while !state.met && began.elapsed() < bound {
+                state = told
+                    .wait_timeout(state, bound.saturating_sub(began.elapsed()))
                     .expect("not poisoned")
                     .0;
             }
-            if *count >= 2 {
-                reached.store(true, std::sync::atomic::Ordering::SeqCst);
-            }
+            state.inside -= 1;
             Ok(())
         });
         let rows = list(
@@ -1763,7 +1771,7 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|row| row.standing.usable()));
         assert!(
-            met.load(std::sync::atomic::Ordering::SeqCst),
+            overlap.0.lock().expect("not poisoned").met,
             "the two accounts' checks were never running at the same time"
         );
     }
