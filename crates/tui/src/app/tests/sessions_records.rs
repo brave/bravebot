@@ -1318,6 +1318,12 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
     aside_answered(&mut asked, "why?".to_string(), answered(Some("a brief")));
     assert_eq!(charged(&asked), expected_for(Purpose::Side), "/btw");
 
+    let mut enhancing = Session::new("none");
+    type_line(&mut enhancing, "fix the bug");
+    enhancing.begin_aside();
+    enhance_answered(&mut enhancing, "fix the bug", Ok(answered(Some("Fix it."))));
+    assert_eq!(charged(&enhancing), expected_for(Purpose::Side), "/enhance");
+
     let mut judged = having_sent(&["first question"]);
     judged.begin_aside();
     judged.start_goal("cargo test exits 0".to_string());
