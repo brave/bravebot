@@ -2600,6 +2600,7 @@ Where a reply states what it cost, the figure is read from its usage object as a
 `verified-by: bravebot_agent::turn::a_check_on_an_ended_jobs_account_is_charged_to_the_check_purpose`
 `verified-by: bravebot_agent::turn::a_processor_is_charged_to_the_processor_purpose`
 `verified-by: bravebot_agent::turn::a_processor_that_failed_is_charged_to_the_processor_purpose`
+`verified-by: bravebot_agent::turn::image_generation_is_charged_to_the_image_purpose`
 `verified-by: bravebot_agent::turn::an_advisor_call_is_counted_and_recorded`
 `verified-by: bravebot_agent::tools::tests::model_requests::a_cancelled_request_is_worded_as_cancelled_and_carried_as_a_cancellation`
 `verified-by: bravebot_agent::tools::tests::model_requests::a_failed_request_is_worded_by_its_category_and_is_not_marked_cancelled`

@@ -129315,6 +129315,46 @@ fn a_withheld_stash_reflog_keeps_the_repository_closed_for_stashes() {
     );
 }
 
+/// SESSION-43: the turn must keep the image service's usage separate from the two planner
+/// requests, even when the tool reports its usage correctly at dispatch.
+#[test]
+fn image_generation_is_charged_to_the_image_purpose() {
+    use bravebot_agent::outcome::Purpose;
+
+    let scratch = Scratch::new("image-purpose");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let call = r#"{"path":"out.png","prompt":"a cat","why":"test"}"#;
+    let (endpoint, _planner_requests) = serve_sequence(vec![
+        tool_request_with_usage("image_generate", call, 20, 2),
+        reply_with_usage("done", 40, 4),
+    ]);
+    let (image_endpoint, _image_requests) = serve_pages(vec![page_of_type(
+        "application/json",
+        r#"{"data":[{"b64_json":"iVBORw0KGgpGQUtF"}],"usage":{"input_tokens":12,"output_tokens":34}}"#,
+    )]);
+    let mut config = config_for(&endpoint);
+    let root = serde_json::json!({"provider": {"openai": {
+        "options": {"baseURL": image_endpoint, "apiKey": "SYNTHETIC_TOKEN"},
+        "models": {"gpt-image-1": {}}
+    }}});
+    config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
+    let outcome = turns::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("draw a cat")
+            .offering_every_tool_in_full()
+            .with_image_model(Some("openai/gpt-image-1".to_string())),
+        &mut RecordingConfirmer::approving(),
+        &mut RecordingSink::new(),
+    )
+    .expect("the turn runs");
+
+    assert!(scratch.path.join("out.png").is_file());
+    assert_eq!(outcome.purposes.of(Purpose::Image), 12 + 34);
+    assert_eq!(outcome.purposes.of(Purpose::Planner), 22 + 44);
+}
+
 /// IMAGEGEN-2, IMAGEGEN-6. A turn whose effective image model is set carries it to the tools of
 /// each call, so an `image_generate` call the planner makes reaches the handler and puts its
 /// approval to the person, and a turn with the tool turned off for the session answers the same
