@@ -511,6 +511,7 @@ is removed and added again, which starts a new ledger.
 `verified-by: bravebot_cli::scheduled_runs::a_cap_in_credits_settles_credits_and_skips_a_firing_past_it`
 `verified-by: bravebot_cli::scheduled_runs::a_firing_skipped_for_its_cap_delivers_nothing_and_says_the_entry_has_spent_its_cap`
 `verified-by: bravebot_cli::scheduled_runs::a_firing_skipped_for_its_cap_keeps_the_question_an_earlier_firing_stopped_at`
+`verified-by: bravebot_cli::scheduled_runs::a_firing_whose_ledger_cannot_be_read_fails_to_start_and_runs_nothing`
 
 <a id="SCHEDULE-14"></a>
 ### SCHEDULE-14: a firing of a capped entry runs under the allowance it was given and writes its counts as numbers

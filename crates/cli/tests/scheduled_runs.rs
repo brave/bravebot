@@ -2232,3 +2232,46 @@ fn a_firing_skipped_for_its_cap_delivers_nothing_and_says_the_entry_has_spent_it
         "{history}"
     );
 }
+
+/// SCHEDULE-13: a ledger this program did not write is not read as an empty one. The firing is
+/// recorded as a failed start, no request reaches the gateway, no counts file is made, and the
+/// ledger is left as it was.
+///
+/// The fault it rejects: an entry with a cap that cannot read its ledger and starts the run anyway,
+/// which spends with no ceiling.
+#[test]
+fn a_firing_whose_ledger_cannot_be_read_fails_to_start_and_runs_nothing() {
+    let scratch = Scratch::new("schedule-cap-unusable-ledger");
+    let (port, asked) = a_gateway_asking_for_a_write();
+    let env = configure_gateway(&scratch, port);
+    assert!(
+        out(&added(&scratch, &["--cap", "5000", "--per", "year"])).contains("Added schedule 1.")
+    );
+    let ledger = scratch.state().join("1.spent");
+    std::fs::write(&ledger, "nonsense\n").unwrap();
+
+    let ran = run_now_with(&scratch, &env);
+    assert!(
+        !ran.status.success(),
+        "a firing with an unusable ledger succeeded: {}",
+        out(&ran)
+    );
+    let history = std::fs::read_to_string(scratch.state().join("1.history")).unwrap();
+    let last: Vec<&str> = history.lines().last().unwrap().split(' ').collect();
+    assert_eq!(last.get(1), Some(&"-1"), "{history}");
+    assert_eq!(last.get(3), Some(&"failed"), "{history}");
+    let bodies: Vec<String> = asked.try_iter().collect();
+    assert!(
+        bodies.is_empty(),
+        "a request reached the gateway: {bodies:?}"
+    );
+    assert!(
+        !scratch.state().join("1.usage").exists(),
+        "a counts file was made for a run that did not start"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ledger).unwrap(),
+        "nonsense\n",
+        "the ledger was rewritten"
+    );
+}
