@@ -144,6 +144,13 @@ pub struct Picker {
     /// Whether the picker is selecting the image-generation model (`/image-model`) rather than
     /// the main conversation model (`/model`).
     image: bool,
+    /// Whether a key or the mouse has put the cursor somewhere since the picker opened.
+    ///
+    /// Unset, [`Picker::grow`] keeps looking for the model a prompt file named or the one in use
+    /// among each arrival, since the configured rows a settings file names often answer before the
+    /// service carrying that model does, and holding the cursor by key would leave it on whatever
+    /// arrived first rather than on the model the person opened the picker to find.
+    moved: bool,
 }
 
 impl Picker {
@@ -162,6 +169,7 @@ impl Picker {
             page: Cell::new(0),
             scope: Scope::EverySession,
             image: false,
+            moved: false,
         };
         picker.select_current();
         picker
@@ -269,9 +277,15 @@ impl Picker {
         }
     }
 
-    /// Fold what [`Picker::chunks`] now holds into [`Picker::models`], keeping the cursor on the
-    /// model it was on, or putting it on the model a prompt file named or the one in use where
-    /// this is the first service to answer ([`Picker::select_current`]).
+    /// Fold what [`Picker::chunks`] now holds into [`Picker::models`], putting the cursor on the
+    /// model a prompt file named or the one in use where the person has not yet put it anywhere
+    /// themselves ([`Picker::select_current`]), or keeping it on the model it was on once they have.
+    ///
+    /// The configured rows BACKEND-4 asks for are usually sent before any network reply, so the
+    /// first arrival often does not carry the model being looked for, and holding the cursor by key
+    /// from there would leave it on whichever of those configured rows happened to answer first.
+    /// Re-running the search on every arrival until the person moves the cursor or types means a
+    /// later arrival that does carry that model still gets a chance to be found.
     ///
     /// A model found by its key survives an index shift the way a typed search already has to
     /// ([`Picker::searching`]): a later service's rows can land above an already-drawn row, since
@@ -280,10 +294,9 @@ impl Picker {
     ///
     /// [BACKEND-4]: ../../../docs/specs/backends.md#BACKEND-4
     fn grow(&mut self) {
-        let had_rows_before = !self.models.is_empty();
         let was = self.under_cursor().map(|model| model.key.clone());
         self.models = self.chunks.values().flatten().cloned().collect();
-        if had_rows_before {
+        if self.moved {
             if let Some(was) = was {
                 self.selected = self
                     .matching()
@@ -430,6 +443,18 @@ impl Picker {
         stops
     }
 
+    /// Record that a key or the mouse has put the cursor somewhere, so [`Picker::grow`] holds it by
+    /// key from here rather than still looking for the model a prompt file named or the one in use.
+    ///
+    /// Nothing is recorded while nothing has arrived: a letter typed into the search box, or a key
+    /// pressed, before any row is on screen reaches no model and moves no cursor, so it is not yet
+    /// the person choosing where the cursor goes over the search `grow` is still running.
+    fn note_moved(&mut self) {
+        if !self.models.is_empty() {
+            self.moved = true;
+        }
+    }
+
     /// The next row the cursor can be on: a model, or the heading of a folded section.
     fn down(&mut self) {
         let selected = self.selected;
@@ -437,6 +462,7 @@ impl Picker {
             self.selected = next;
         }
         self.held_from = None;
+        self.note_moved();
     }
 
     /// The previous row the cursor can be on: a model, or the heading of a folded section.
@@ -451,6 +477,7 @@ impl Picker {
             self.selected = previous;
         }
         self.held_from = None;
+        self.note_moved();
     }
 
     /// The next model drawn, over the headings of folded sections. A turn of the wheel counts
@@ -461,6 +488,7 @@ impl Picker {
             self.selected = next;
         }
         self.held_from = None;
+        self.note_moved();
     }
 
     /// The previous model drawn, over the headings of folded sections.
@@ -475,6 +503,7 @@ impl Picker {
             self.selected = previous;
         }
         self.held_from = None;
+        self.note_moved();
     }
 
     /// The first row the cursor can be on, which is a folded heading where the first section is
@@ -484,6 +513,7 @@ impl Picker {
             self.selected = *first;
         }
         self.held_from = None;
+        self.note_moved();
     }
 
     /// The last row the cursor can be on, which is the heading of the last section where that is
@@ -493,6 +523,7 @@ impl Picker {
             self.selected = *last;
         }
         self.held_from = None;
+        self.note_moved();
     }
 
     /// Move the cursor a screenful through the models drawn, going `forward` or back.
@@ -545,6 +576,7 @@ impl Picker {
             self.selected = index;
         }
         self.held_from = None;
+        self.note_moved();
     }
 
     /// Fold the section the cursor is in, and put the cursor on its heading, which is then drawn as
@@ -567,6 +599,7 @@ impl Picker {
         self.folded.push(service);
         self.selected = first;
         self.held_from = None;
+        self.note_moved();
     }
 
     /// Open a folded section and put the cursor on its first model: the section the cursor is in,
@@ -598,6 +631,7 @@ impl Picker {
         self.folded.retain(|folded| *folded != service);
         self.selected = first;
         self.held_from = None;
+        self.note_moved();
     }
 
     fn typed(&mut self, c: char) {
@@ -632,6 +666,7 @@ impl Picker {
             .position(|model| Some(&model.key) == was.as_ref());
         self.selected = found.unwrap_or(0);
         self.held_from = None;
+        self.note_moved();
     }
 
     /// Whether this row is the model already in use.
@@ -805,6 +840,7 @@ pub fn handle_mouse(
     // The rows drawn stay where they were: the cursor moves to a model already on the screen.
     picker.held_from = Some(first_drawn(picker, placed.list));
     picker.selected = index;
+    picker.note_moved();
     let (click, count) = select::count_press_on(*last, now, (mouse.row, mouse.column), &model);
     *last = Some(click);
     if count == 2 {
@@ -2036,6 +2072,49 @@ mod tests {
             picker.chosen().unwrap().key,
             "later/two",
             "the cursor followed the index instead of the model when a row inserted above it"
+        );
+    }
+
+    /// A service configured ahead of the rest, such as a Bedrock account or a named gateway, often
+    /// answers before Brave does, so the first arrival is usually the one that does not carry the
+    /// model in use. Nobody has pressed a key or typed by the time the service carrying it answers,
+    /// so the cursor is still free to move onto it.
+    #[test]
+    fn the_cursor_finds_the_model_in_use_in_a_later_arrival_when_an_earlier_one_did_not_carry_it() {
+        let (answer, listing) = mpsc::channel();
+        let mut picker = Picker::loading(Some("later/one"), listing);
+
+        answer
+            .send(Listed::Settled {
+                slot: 0,
+                rows: vec![served_by("Earlier", "earlier/one", "earlier-one")],
+                problem: None,
+            })
+            .unwrap();
+        assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
+        assert_eq!(
+            picker.chosen().unwrap().key,
+            "earlier/one",
+            "the model in use had not arrived yet, so the cursor opens on the only row there is"
+        );
+
+        answer
+            .send(Listed::Settled {
+                slot: 1,
+                rows: vec![
+                    served_by("Later", "later/one", "later-one"),
+                    served_by("Later", "later/two", "later-two"),
+                ],
+                problem: None,
+            })
+            .unwrap();
+        answer.send(Listed::Done).unwrap();
+        assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
+
+        assert_eq!(
+            picker.chosen().unwrap().key,
+            "later/one",
+            "a later arrival carrying the model in use left the cursor on an earlier row instead"
         );
     }
 
