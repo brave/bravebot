@@ -3,7 +3,7 @@
 
     bench.py list   [--config FILE]
     bench.py run    --config FILE [--only a,b] [--scenarios x,y] [--repeats N] [--out FILE]
-    bench.py report RESULTS.jsonl [--plot DIR]
+    bench.py report RESULTS.jsonl [--cache] [--plot DIR]
     bench.py --selftest
 
 A contestant is one tool (bravebot, Claude Code, Codex, opencode, or the `reference` loop that talks to an
@@ -166,6 +166,7 @@ class TurnResult:
     # this turn started, as the `--trace` trail records them. None where the trail was not read.
     compactions: object = None
     nested: object = None
+    reported_model: object = None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -831,7 +832,7 @@ def parse_bravebot(stdout):
     usage.cache_write_1h = min(written_1h, usage.cache_write)
     return (TurnResult(usage, result.get("reply") or "", len(calls), delegates=delegates,
                        loaded=loaded, by_tool=by_tool, reads=reads,
-                       requests_detail=detail or None),
+                       requests_detail=detail or None, reported_model=result.get("model")),
             result.get("session"))
 
 
@@ -1090,6 +1091,7 @@ def ref_turn(contestant, workdir, prompt, state, extra_system):
     history.append({"role": "user", "content": prompt})
     system = REF_SYSTEM + ("\n\n" + extra_system if extra_system else "")
     total, calls, reply = Usage(), 0, ""
+    detail = []
     for _ in range(contestant.get("max_requests", 25)):
         body = {"model": model_of(contestant), "tools": REF_TOOLS, "max_tokens": 4096,
                 "messages": ref_messages(system, history), "usage": {"include": True}}
@@ -1099,6 +1101,9 @@ def ref_turn(contestant, workdir, prompt, state, extra_system):
         answer = ref_post(contestant, request)
         u = answer.get("usage", {})
         details = u.get("prompt_tokens_details") or {}
+        detail.append({"input": u.get("prompt_tokens"), "cache_read": details.get("cached_tokens"),
+                       "cache_write": details.get("cache_write_tokens"), "model": answer.get("model"),
+                       "provider": answer.get("provider")})
         read = details.get("cached_tokens") or 0
         write = details.get("cache_write_tokens") or 0
         total += Usage(max(u.get("prompt_tokens", 0) - read - write, 0), read, write,
@@ -1119,7 +1124,7 @@ def ref_turn(contestant, workdir, prompt, state, extra_system):
                             "content": ref_tool(workdir, call["function"]["name"], args)})
     else:
         raise BenchError("the reference loop hit its request limit")
-    return TurnResult(total, reply, calls)
+    return TurnResult(total, reply, calls, requests_detail=detail, reported_model=answer.get("model"))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1321,11 +1326,6 @@ def applies(contestant, scenario):
     return bool(scenario.home) == bool(contestant.get("configured"))
 
 
-def home_path(scenario):
-    """The same path on every run, so a path that reaches the prompt does not change the prefix."""
-    return pathlib.Path(tempfile.gettempdir()) / "tokbench-home" / scenario.name
-
-
 def with_home(contestant, home):
     """The contestant with `BRAVEBOT_HOME` set to `home`, so the person's own directory is not read."""
     return dict(contestant, env=dict(contestant.get("env", {}), BRAVEBOT_HOME=str(home)))
@@ -1517,37 +1517,32 @@ def fault_ok(fault, stats):
 
 
 def run_scenario(contestant, scenario, rep, sink):
-    # The path is the same on every run: tools put the working directory in the system prompt, and
-    # a path that changed would change the cached prefix and hide cross-run cache reuse.
-    workdir = pathlib.Path(tempfile.gettempdir()) / "tokbench" / scenario.name
-    shutil.rmtree(workdir, ignore_errors=True)
-    workdir.mkdir(parents=True)
+    """Run a standalone scenario with its own fixtures."""
+    with tempfile.TemporaryDirectory(prefix="tokbench-") as root:
+        _run_scenario(contestant, scenario, rep, sink, pathlib.Path(root))
+
+
+def _run_scenario(contestant, scenario, rep, sink, root):
+    # Tools include paths in the prompt. Reuse each scenario's paths within this invocation.
+    workdir = root / scenario.name
+    workdir.mkdir()
     state = {}
     single = len(scenario.turns) == 1
     weights = weights_of(contestant)
     if scenario.env:
         contestant = dict(contestant, env=dict(contestant.get("env", {}), **scenario.env))
     home = None
-    if scenario.home:
-        # The fixture state directory replaces the person's own for every command of the run,
-        # the session purge below included.
-        home = home_path(scenario)
-        shutil.rmtree(home, ignore_errors=True)
-        home.mkdir(parents=True)
+    if scenario.home or (scenario.fault and contestant["tool"] == "bravebot"):
+        # The fixture home applies to every command, including the session purge below.
+        home = root / (scenario.name + "-home")
+        home.mkdir()
         contestant = with_home(contestant, home)
     endpoint = None
-    if scenario.fault:
-        # The fake endpoint is the contestant's whole route. bravebot reads it from the settings
-        # file of a fixture state directory, so that directory is made here and is not the person's.
-        endpoint = start_endpoint(*scenario.fault)
-        if contestant["tool"] == "bravebot":
-            home = home_path(scenario)
-            shutil.rmtree(home, ignore_errors=True)
-            home.mkdir(parents=True)
-            contestant = with_home(contestant, home)
-        contestant = at_endpoint(contestant, endpoint, home)
     try:
-        if home and scenario.home:
+        if scenario.fault:
+            endpoint = start_endpoint(*scenario.fault)
+            contestant = at_endpoint(contestant, endpoint, home)
+        if scenario.home:
             scenario.home(home)
         scenario.setup(workdir)
         for index, turn in enumerate(scenario.turns):
@@ -1558,7 +1553,8 @@ def run_scenario(contestant, scenario, rep, sink):
                 _idle(waited)
             started = time.monotonic()
             record = {"contestant": contestant["name"], "scenario": scenario.name,
-                      "category": scenario.category, "rep": rep, "turn": index}
+                      "category": scenario.category, "rep": rep, "turn": index,
+                      "configured_model": contestant.get("model")}
             if waited is not None:
                 record["gap_s"] = waited
             if contestant.get("baseline"):
@@ -1571,10 +1567,14 @@ def run_scenario(contestant, scenario, rep, sink):
                                   trace=any(t.min_compactions or t.min_nested for t in scenario.turns))
                 ok = turn_ok(turn, result, workdir) and (
                     endpoint is None or fault_ok(scenario.fault, endpoint.state.stats()))
+                prompt_cost = replace(result.usage, output=0).cost(weights)
+                if any(r.get("input") is None for r in result.requests_detail or []):
+                    prompt_cost = None
                 record.update(ok=ok, reply=result.reply[:200], tool_calls=result.tool_calls,
                               delegates=result.delegates, loaded=result.loaded,
                               by_tool=result.by_tool, reads=result.reads,
-                              requests_detail=result.requests_detail,
+                              requests_detail=result.requests_detail, reported_model=result.reported_model,
+                              prompt_cost=prompt_cost,
                               fresh=result.usage.fresh, cache_read=result.usage.cache_read,
                               cache_write=result.usage.cache_write, output=result.usage.output,
                               cache_write_1h=result.usage.cache_write_1h,
@@ -1723,6 +1723,115 @@ def render_report(table):
                          f"prompt {v['prompt']:>8.0f}  hit {v['hit'] * 100:>3.0f}%  "
                          f"req {v['requests']:>3.0f}  delegates {v['delegates']:>2.0f}  "
                          f"solved {v['success'] * 100:>3.0f}%")
+    return "\n".join(lines)
+
+
+def _requests(row):
+    if "error" in row:
+        return None
+    return len(row.get("requests_detail") or []) or row.get("requests")
+
+
+def _first_cache_state(turns):
+    details = turns[0].get("requests_detail")
+    if turns[0]["turn"] != 0 or not details or "error" in turns[0]:
+        return "unknown"
+    first = details[0]
+    read, size = first.get("cache_read"), first.get("input")
+    if not size or read is None or not 0 <= read <= size:
+        return "unknown"
+    return "warm" if read else "cold"
+
+
+def _complete_sum(values):
+    values = list(values)
+    return None if None in values else sum(values)
+
+
+def _units(value):
+    return "n/a" if value is None else f"{value:.2f}"
+
+
+def _p95(values):
+    # Nearest rank. Missing usage cannot count as a zero-cost attempt.
+    if None in values:
+        return None
+    return sorted(values)[math.ceil(0.95 * len(values)) - 1]
+
+
+def _display(value):
+    return "n/a" if value is None else str(value)
+
+
+def _model_name(value):
+    return json.dumps(value)[1:-1] if isinstance(value, str) and value else "n/a"
+
+
+def _cache_turns(turns):
+    seen = set()
+    for row in turns:
+        details = row.get("requests_detail") or []
+        count = _requests(row)
+        requests = f"~{count}" if count is not None and not details else _display(count)
+        reads = row.get("reads")
+        repeats = notes = None
+        if seen is None or reads is None or not all(reads):
+            seen = None
+        else:
+            repeats = notes = 0
+            for target in reads:
+                if target in seen:
+                    repeats += 1
+                    notes += target == "notes.txt"
+                seen.add(target)
+        suffix = f", notes.txt repeats {_display(notes)}" if row["scenario"] == "multi_turn" else ""
+        yield (f"    rep {row['rep']} turn {row['turn'] + 1}: requests {requests}, "
+               f"repeated targets {_display(repeats)}{suffix}, "
+               f"configured model {_model_name(row.get('configured_model'))}, "
+               f"reported model {_model_name(row.get('reported_model'))}")
+        for index, request in enumerate(details, 1):
+            size, read = request.get("input"), request.get("cache_read")
+            share = f"{read / size:.1%}" if size and read is not None and 0 <= read <= size else "n/a"
+            source = ""
+            if "provider" in request:
+                source = (f", reported provider {_model_name(request.get('provider'))}, "
+                          f"model {_model_name(request.get('model'))}")
+            yield (f"      request {index} depth {request.get('delegate_depth') or 0}: "
+                   f"read {_display(read)}/{_display(size)} ({share}), "
+                   f"write {_display(request.get('cache_write'))}{source}")
+
+
+def render_cache(records):
+    """Compare repeats by their first observed request, independently of the ranking."""
+    expected = {s.name: len(s.turns) for s in scenarios()}
+    cells = {}
+    for row in records:
+        runs = cells.setdefault((row["contestant"], row["scenario"]), {})
+        runs.setdefault(row["rep"], []).append(row)
+    lines = ["Prompt units exclude output. First request: cold = zero read, warm = positive read. "
+             "~ marks fallback counts. Model names do not confirm endpoints."]
+    for (name, scenario), runs in sorted(cells.items()):
+        groups = {}
+        successes = 0
+        costs = []
+        for turns in runs.values():
+            turns.sort(key=lambda r: r["turn"])
+            complete = [t["turn"] for t in turns] == list(range(expected.get(scenario, len(turns))))
+            successes += complete and all(t["ok"] and "error" not in t for t in turns)
+            cost = _complete_sum(t.get("prompt_cost") if "error" not in t else None for t in turns)
+            costs.append(cost)
+            requests = _complete_sum(_requests(t) for t in turns)
+            groups.setdefault(_first_cache_state(turns), []).append((requests, cost))
+        total = _complete_sum(costs)
+        per_success = total / successes if successes and total is not None else None
+        lines.append(f"  {name} {scenario}: attempts {len(runs)}, successes {successes}, "
+                     f"prompt units {_units(total)}, per success {_units(per_success)}")
+        for state, samples in sorted(groups.items()):
+            requests, units = zip(*samples)
+            lines.append(f"    {state}: n={len(samples)}, p95 requests {_display(_p95(requests))}, "
+                         f"p95 prompt units {_units(_p95(units))}")
+        for rep in sorted(runs):
+            lines.extend(_cache_turns(runs[rep]))
     return "\n".join(lines)
 
 
@@ -2135,7 +2244,6 @@ def cmd_run(args):
     chosen = pick(scenarios(), args.scenarios, "scenario")
     out = pathlib.Path(args.out or HERE / "results" / time.strftime("%Y%m%d-%H%M%S.jsonl"))
     out.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(out, "a")
     for line in left_out(contestants, chosen):
         print(line, file=sys.stderr)
 
@@ -2147,17 +2255,18 @@ def cmd_run(args):
               f"turn {record['turn']} cost {record['cost']:>8.0f} "
               f"{record.get('error', '')}", file=sys.stderr)
 
-    if not args.no_warmup:
-        for c in contestants:
-            first = next((s for s in scenarios() if applies(c, s)), None)
-            if first and not first.fault:
-                run_scenario(c, first, -1, lambda record: None)
-    for rep in range(args.repeats):
-        for scenario in chosen:
+    with open(out, "a") as handle, tempfile.TemporaryDirectory(prefix="tokbench-") as tmp:
+        root = pathlib.Path(tmp)
+        if not args.no_warmup:
             for c in contestants:
-                if applies(c, scenario):
-                    run_scenario(c, scenario, rep, sink)
-    handle.close()
+                first = next((s for s in scenarios() if applies(c, s)), None)
+                if first and not first.fault:
+                    _run_scenario(c, first, -1, lambda record: None, root)
+        for rep in range(args.repeats):
+            for scenario in chosen:
+                for c in contestants:
+                    if applies(c, scenario):
+                        _run_scenario(c, scenario, rep, sink, root)
     print(f"wrote {out}", file=sys.stderr)
     records = load_records(out)
     print(render_report(summarize(records)))
@@ -2169,12 +2278,15 @@ def cmd_run(args):
 
 def cmd_report(args):
     records = load_records(args.results)
-    table = summarize(records)
-    print(render_report(table))
-    extra = render_extra(records)
-    if extra:
-        print()
-        print(extra)
+    table = summarize(records) if not args.cache or args.plot else None
+    if args.cache:
+        print(render_cache(records))
+    else:
+        print(render_report(table))
+        extra = render_extra(records)
+        if extra:
+            print()
+            print(extra)
     if args.plot:
         for name in plot(records, table, args.plot):
             print(f"wrote {pathlib.Path(args.plot) / name}")
@@ -2209,6 +2321,7 @@ def main():
     report = sub.add_parser("report")
     report.add_argument("results")
     report.add_argument("--plot", metavar="DIR")
+    report.add_argument("--cache", action="store_true", help="show cache diagnostics instead of scores")
     args = parser.parse_args()
     {"list": cmd_list, "run": cmd_run, "report": cmd_report}[args.command](args)
 

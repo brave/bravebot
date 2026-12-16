@@ -376,6 +376,11 @@ pub fn list_from_gateway<S: Sink>(
     if provider.protocol() == bravebot_config::provider::Protocol::Ollama {
         return list_from_ollama(policy, provider, token, headers, egress);
     }
+    // Azure OpenAI has no listing that names deployments, so asking would carry the key to be
+    // answered 404.
+    if provider.has_no_roster() {
+        return Ok(Vec::new());
+    }
 
     if token.is_some() && provider.answers_for_an_account() {
         // Any failure falls through to the wide roster: a gateway with no such route answers 404,

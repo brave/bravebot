@@ -116,10 +116,38 @@ The bindings export the presenter's screens as the platform sees them, each valu
 `verified-by: bravebot_session_bindings::tests::a_presenter_left_mid_call_or_mid_telling_tells_nothing_more`
 `verified-by: bravebot_session_bindings::tests::the_drawer_follows_the_session_on_screen_from_the_start`
 
+<a id="BIND-8"></a>
+### BIND-8: only a debug build carries the recorded session
+
+The library the Android app calls is built with the `replay` feature in a debug build and without it in a release build. With it the library exports a phone's link over the recorded session, made with the same options as a real link and connecting once the app is in the foreground, with a way to play the recording's next unasked lines, and the debug app's Kotlin, written from a host build with the same feature, can call it, so a developer or an agent can see the app run with no host. The release app's Kotlin is written from a host build without the feature, as the release library is built, and names nothing that library lacks. Without the feature the library holds no recording and no transport that plays one, and the client refuses to compile the feature outside a debug build at all, so a release build cannot be made to carry them. The Android build's check reads the debug and the release APK and fails where the release one holds the recording.
+
+**Why.** A release build that could play a session no host sent would show a person words and an approval card nothing real asked for.
+
+`verified-by: bravebot_session_bindings::tests::the_replay_build_carries_the_recorded_session`
+`verified-by: by-construction (crates/session-client/src/lib.rs stops the build with compile_error! when the replay feature is asked for without debug assertions, and contrib/check-android-apk.py, which make check-android runs, reads the release APK for the recording)`
+
+<a id="BIND-9"></a>
+### BIND-9: each state is told with the message that says it
+
+For each state the presenter gives, and for the words that stand by themselves, the bindings give the words that say it, in the language of the tag the platform passes first. Each function gives the state to the presenter's own, which names the message and the values for its holes, and says that message with the phone's words ([LOCALE-9](localization.md#LOCALE-9)), so the bindings choose no message and no value, and each message the presenter names is joined to the phone's message of the same name by a match with no catch-all arm. The words come back as pieces: the catalog's words with each number written into them, and the content from the agent or from outside as the segments the presenter marked, in the place the message holds them, so an app draws each mark and never has the words and the content in one string. A variant of a state, or a label, that the presenter adds and the bindings lack does not compile, and a message of the presenter's that no function gives fails a test. The app draws the pieces and holds no words of its own.
+
+**Why.** An app that chose its own words, or its own plural forms, would write the same rules twice. The ids and values come from one place, the presenter, the words from one place, the catalogs, and both are said in Rust, so Kotlin and Swift draw the same text ([PRESENT-16](session-presenter.md#PRESENT-16)).
+
+`verified-by: bravebot_session_bindings::tests::every_message_given_is_one_of_the_catalog_with_the_values_for_its_holes`
+`verified-by: bravebot_session_bindings::tests::a_state_is_said_in_the_language_the_platform_names`
+`verified-by: bravebot_session_bindings::tests::content_from_outside_is_kept_apart_from_the_words_with_its_marks`
+`verified-by: bravebot_session_bindings::tests::every_message_given_is_said_in_every_catalog`
+`verified-by: bravebot_session_bindings::tests::every_message_given_is_joined_to_the_message_of_its_own_id`
+`verified-by: by-construction (the phones! macro in crates/session-bindings/src/ffi/messages.rs is a match over the presenter's message names with no catch-all arm, and each arm names a message of the phone's own list, so a message either side lacks does not compile)`
+`verified-by: bravebot_session_bindings::tests::each_exported_function_gives_the_message_of_its_own_state`
+`verified-by: bravebot_session_bindings::tests::each_exported_function_says_the_message_of_its_own_state`
+`verified-by: bravebot_session_bindings::tests::every_message_of_the_presenter_is_given_by_some_function`
+`verified-by: by-construction (crates/session-bindings/src/ffi/messages.rs maps each variant of each state's type to the presenter's by a match with no catch-all arm, and each label in both directions)`
+
 ## Known costs
 
 - **A trust answer given up is not held.** The client keeps no record of a trust reply in flight, so a second tap on the trust card sends a second reply. The host takes the first answer to a question and refuses a later one, so the second is refused and said, and decides nothing.
-- **The Kotlin is generated, not compiled.** `make check-mobile` rejects the patterns known not to compile, and compiling it waits for the Android app's Gradle build, so another pattern UniFFI writes that Kotlin refuses is found then.
+- **The Kotlin is compiled only by the Android build.** `make check-mobile` rejects the patterns known not to compile, and compiling it is the Android app's Gradle build, which `make check-android` runs, so another pattern UniFFI writes that Kotlin refuses is found then.
 - **A release build aborts on a panic.** The workspace's release profile sets `panic = "abort"`, so in a library built with it, a throw in one of the platform's interfaces that returns no error, which UniFFI makes a panic, ends the app where a test build catches it. The app's own build of the library decides its profile, with the Android app's Gradle build.
 - **A drawer keeps each session it opens watched.** The list shows a held session as its live view says, so every session the drawer opens or is given stays subscribed, with its handle, until the drawer is dropped. A drawer kept for a long time with many sessions opened holds that many.
 - **Each timer starts a thread.** The core keeps no timer of its own, so the bindings keep one thread per timer, the link's and each pairing's, which waits for the next wait to fall due and stops when the timer is dropped.

@@ -70,3 +70,8 @@ jobs:
       # the version once, so there is nothing to drift.
       - name: Check the dependency policy
         run: make check-deps
+
+      # The libraries the Android app ships, against advisories (OSV-Scanner, a release pinned in
+      # the script and checked against its checksum) and apps/android/licences.txt.
+      - name: Check the libraries the Android app ships
+        run: make check-android-deps

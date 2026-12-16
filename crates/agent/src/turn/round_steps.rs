@@ -375,7 +375,19 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // A file the last round read or wrote may match the paths of a rule held back. The rule is
     // appended to the system prompt before this request goes out, after every byte the last
     // one carried, and the person is told which file brought it (INSTR-16).
-    let loaded = state.held_rules.take_for(workspace);
+    //
+    // Not on the first request of a turn whose system prompt is its parent's (DELEGATE-35). That
+    // prompt is the parent's as it stood when the call started this turn, and until this turn has
+    // run a call of its own the only files in the touch record it shares with the parent are ones
+    // the parent touched, in the round that started this turn. A rule taken from one of those here
+    // would be in this request exactly when the parent's round landed the touch first, which is a
+    // race between the two threads. The take is skipped rather than the rule dropped, so the next
+    // request of this turn, after it has run a round of its own, takes it as any turn does.
+    let inherited_first_request = task.inherited.is_some() && state.steps == 0;
+    let loaded = match inherited_first_request {
+        true => Vec::new(),
+        false => state.held_rules.take_for(workspace),
+    };
     if !loaded.is_empty() {
         let (system, system_text) =
             grown.get_or_insert_with(|| (plan.system.clone(), plan.system_text.clone()));

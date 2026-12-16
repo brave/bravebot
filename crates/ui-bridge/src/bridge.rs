@@ -2605,6 +2605,11 @@ impl Bridge {
             sandbox,
             mcp_requested,
         } = RunSettings::read(Some(&open.project), &settings, open.sandbox);
+        // A level the request names is the one this turn asks for, above every recorded level and
+        // settings file, as a level chosen for the running session ranks (CMD-35, BACKEND-43). The
+        // editor holds its pick and sends it with each turn, since the bridge has no session-only
+        // level of its own.
+        let effort = crate::effort::requested(request.params.get("effort"))?.or(effort);
         // The variant the window picked for this session, read when the turn starts so a pick
         // made while a turn runs applies to the next one (BACKEND-66).
         let variant = open.variant.clone();

@@ -512,6 +512,10 @@ Check the body first where a brave-dev-loop checkout exists, from the worktree:
 what `... open` does not read: the screen a change under `crates/tui/` has to show, whether the
 reproduction reproduces anything, and the filler phrases. Fix its errors and read its warnings.
 
+Right after `... open` exits cleanly, run `gh pr view <number> --repo brave/bravebot` with the number
+it printed, so the session takes the pull request as its link
+([commits.md](../../../docs/development/commits.md#opening-the-pull-request)).
+
 If the pull request is merged or closed before this step or a later push (`gh pr view <n> --json
 state,mergedAt`, read in the same turn), stop and report. Fixes after a merge go in a new pull
 request.

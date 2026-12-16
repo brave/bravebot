@@ -1,7 +1,9 @@
 """The selftest of bench.py: `bench.py --selftest` imports this module and calls `selftest()`."""
 
+import contextlib
 import http.client
 import http.server
+import io
 import json
 import math
 import os
@@ -13,6 +15,8 @@ import sys
 import tempfile
 import threading
 import urllib.request
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import bench
 
@@ -93,6 +97,61 @@ print(json.dumps({"schema": 1, "ok": True, "status": 0, "reply": reply, "session
 
 # Seconds the selftest lets the stand-in server take for its whole exchange.
 STUB_DEADLINE = 30
+
+
+def selftest_overlapping_runs_keep_private_fixtures():
+    """A second invocation can finish while the first still needs its workspace and home."""
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = pathlib.Path(tmp)
+        config = scratch / "config.json"
+        config.write_text(json.dumps({"contestants": [
+            {"name": name, "tool": "bravebot", "configured": True} for name in ("a", "b")]}))
+        outer, inner = [], []
+
+        def invoke(name, seen):
+            args = SimpleNamespace(config=config, only=None, scenarios="configured_hello",
+                                   out=scratch / name, no_warmup=False, repeats=2)
+
+            def turn(contestant, workdir, *args, **kwargs):
+                home = pathlib.Path(contestant["env"]["BRAVEBOT_HOME"])
+                seen.append((workdir, home))
+                marker = workdir / "marker"
+                assert not marker.exists()
+                marker.write_text(name)
+                if seen is outer and len(seen) == 1:
+                    invoke("inner", inner)
+                    assert marker.read_text() == name
+                    assert (home / "settings.json").is_file()
+                    assert all(not path.parent.exists() for path in inner[0])
+                if name == "failed":
+                    raise RuntimeError("interrupted turn")
+                return bench.TurnResult(bench.Usage(fresh=1), "8 ledger_probe")
+
+            with patch.object(bench, "run_turn", turn), contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                bench.cmd_run(args)
+            # Two contestants each run one warm-up and two scored repeats at the same paths.
+            assert len(seen) == 6 and len(set(seen)) == 1, seen
+            assert len(bench.load_records(args.out)) == 4
+
+        invoke("outer", outer)
+        assert set(outer[0]).isdisjoint(inner[0])
+        failed = []
+        try:
+            invoke("failed", failed)
+            raise AssertionError("the interrupted turn did not propagate")
+        except RuntimeError as error:
+            assert str(error) == "interrupted turn"
+        for workdir, home in (outer[0], inner[0], failed[0]):
+            assert workdir != home and workdir.parent == home.parent
+            assert not workdir.parent.exists()
+
+
+def run_and_check_cleanup(contestant, scenario, records):
+    """Standalone scenarios must leave neither a workspace nor a fixture home behind."""
+    with tempfile.TemporaryDirectory() as tmp, patch.object(tempfile, "tempdir", tmp):
+        bench.run_scenario(contestant, scenario, 0, records.append)
+        assert not list(pathlib.Path(tmp).iterdir())
 
 
 def selftest_configuration():
@@ -237,12 +296,11 @@ def selftest_configuration():
         for loads, passes in ("1", True), ("0", False):
             contestant = dict(real, bin=str(fake), env={"FAKE_LOADS": loads})
             records = []
-            bench.run_scenario(contestant, load, 0, records.append)
+            run_and_check_cleanup(contestant, load, records)
             assert [r["turn"] for r in records] == [0, 1], records
             assert [r["ok"] for r in records] == [passes, True], records
             assert records[0]["loaded"] == ([bench.SKILL_NAME] if passes else []), records
             assert records[0]["baseline"] == "s" and records[0]["cache_read"] == 500
-            assert not bench.home_path(load).exists()
     finally:
         shutil.rmtree(scratch)
 
@@ -693,11 +751,10 @@ def _selftest_retries(slept):
     # run with no cost, and the run is not left half started.
     for scenario in (rate, stream):
         records = []
-        bench.run_scenario(dict(reference, retries=0), scenario, 0, records.append)
+        run_and_check_cleanup(dict(reference, retries=0), scenario, records)
         assert [r["ok"] for r in records] == [False] and "error" in records[0], records
         assert records[0]["endpoint"]["chat_requests"] == 2
         assert "  ref: %s did not finish in 1 of 1 runs" % scenario.name in bench.render_retries(records)
-    assert not bench.home_path(rate).exists()
 
     # bravebot: a stand-in for it gets the endpoint through what the real one reads, a provider entry
     # in the settings file of its own state directory and the endpoint variable, with `--safe`, the
@@ -711,12 +768,11 @@ def _selftest_retries(slept):
                  "args": ["--settings", "x.json"]}
         for scenario in (baseline, rate, stream):
             records = []
-            bench.run_scenario(brave, scenario, 0, records.append)
+            run_and_check_cleanup(brave, scenario, records)
             assert [r["ok"] for r in records] == [True], (scenario.name, records)
             stats = records[0]["endpoint"]
             assert stats["chat_requests"] == (2 if scenario is baseline else 3), stats
             assert records[0]["reads"] == [bench.RETRY_FILE]
-            assert not bench.home_path(scenario).exists()
         # The endpoint is part of the contestant, so a contestant that was left as the config wrote it
         # is not changed by a run.
         assert brave["args"] == ["--settings", "x.json"] and "env" not in brave
@@ -1211,7 +1267,91 @@ class FakeEndpoint(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def selftest_cache_report():
+    """Failed and incomplete repeats still spend prompt units. Only whole successes divide them."""
+    def row(rep, turn, units, **extra):
+        record = dict(contestant="a", scenario="multi_turn", category="cache", rep=rep,
+                      turn=turn, ok=True, fresh=units, cache_read=0, cache_write=0, output=4,
+                      requests=7, tool_calls=0, cost=units + 20, prompt_cost=units, cost_usd=0,
+                      wall_s=1, reads=[])
+        return dict(record, **extra)
+
+    cold = dict(input=10, cache_read=0, cache_write=4)
+    warm = dict(input=20, cache_read=15, cache_write=2, delegate_depth=1)
+    rows = [row(0, 0, 30, reads=["notes.txt"], requests_detail=[cold, warm]),
+            row(0, 1, 10, reads=["other", "notes.txt", "notes.txt"], requests_detail=[warm]),
+            *[row(0, t, 10) for t in range(2, 5)],
+            row(1, 0, 11, reads=["notes.txt"], requests_detail=[warm]),
+            *[row(1, t, 1, ok=t != 2) for t in range(1, 5)],
+            row(2, 0, 5, reads=None)]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp) / "run.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in reversed(rows)))
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            bench.cmd_report(SimpleNamespace(results=path, cache=True, plot=None))
+        text = output.getvalue()
+    assert "a multi_turn: attempts 3, successes 1, prompt units 90.00, per success 90.00" in text, text
+    assert "cold: n=1, p95 requests 24, p95 prompt units 70.00" in text, text
+    assert "warm: n=1, p95 requests 29, p95 prompt units 15.00" in text, text
+    assert "unknown: n=1, p95 requests 7, p95 prompt units 5.00" in text, text
+    assert "rep 0 turn 2: requests 1, repeated targets 2, notes.txt repeats 2" in text, text
+    assert "rep 1 turn 1: requests 1, repeated targets 0, notes.txt repeats 0" in text, text
+    assert "rep 2 turn 1: requests ~7, repeated targets n/a" in text, text
+    assert "request 2 depth 1: read 15/20 (75.0%), write 2" in text, text
+    assert "request 1 depth 0: read 0/10 (0.0%), write 4" in text, text
+    assert "attempts 2, successes 0, prompt units 20.00, per success n/a" in bench.render_cache(rows[5:])
+
+    # Old files have no output weight. An error's zero usage is a placeholder.
+    old = row(0, 0, 10, scenario="hello", requests_detail=[{"input": 20}])
+    del old["prompt_cost"]
+    text = bench.render_cache([old])
+    assert "successes 1, prompt units n/a, per success n/a" in text, text
+    assert "unknown: n=1" in text and "read n/a/20 (n/a), write n/a" in text, text
+    failed = dict(old, rep=1, ok=False, error="timeout", requests=0, cost=0, output=0, requests_detail=None)
+    text = bench.render_cache([dict(old, prompt_cost=10), failed])
+    assert "attempts 2, successes 1, prompt units n/a, per success n/a" in text, text
+    assert "rep 1 turn 1: requests n/a" in text, text
+
+    # Nearest rank over 20 attempts excludes the largest value and sorts each metric separately.
+    sample = [row(i, 0, 2*i, scenario="hello", requests=21-i) for i in range(1, 21)]
+    assert "unknown: n=20, p95 requests 19, p95 prompt units 38.00" in bench.render_cache(sample)
+    assert "per success 21.00" in bench.render_cache(sample)
+    sample[-1]["ok"] = False
+    assert "per success 22.11" in bench.render_cache(sample)
+
+
+def selftest_cache_capture():
+    """Custom weights apply to prompt tokens only, even for an incorrect answer."""
+    contestant = dict(name="a", tool="bravebot", model="route/configured",
+                      weights=dict(read=0.5, write=2, write_1h=3, output=17))
+    result = dict(json.loads(BRAVEBOT_SAMPLE), model="reported", steps=6,
+                  tokens=dict(total=27, output=7, cache_read=10, cache_written=6))
+    usage = dict(input=20, output=7, cache_read=10, cache_written=6, cache_written_1h=2)
+    stream = json.dumps(dict(event="usage", request=usage)) + "\n" + json.dumps(result)
+    rows = []
+    with patch.object(bench, "execute", return_value=stream):
+        bench.run_scenario(contestant, bench.scenarios()[0], 0, rows.append)
+    assert not rows[0]["ok"] and rows[0]["cost"] == 142
+    assert rows[0].get("prompt_cost") == 23, rows
+    assert rows[0]["configured_model"] == "route/configured" and rows[0]["reported_model"] == "reported"
+    assert "configured model route/configured, reported model reported" in bench.render_cache(rows)
+
+    reference = dict(name="ref", tool="reference", model="requested", _key="dummy")
+    answer = dict(model="served", provider="reported-route",
+                  choices=[dict(message=dict(role="assistant", content="ok"))])
+    for usage, units in (({}, None), ({"prompt_tokens": 16}, 16)):
+        rows = []
+        with patch.object(bench, "ref_post", return_value=dict(answer, usage=usage)):
+            bench.run_scenario(reference, bench.scenarios()[0], 0, rows.append)
+        assert rows[0]["prompt_cost"] == units, rows
+        text = bench.render_cache(rows)
+        assert "unknown: n=1" in text and "reported provider reported-route, model served" in text, text
+        assert "read n/a/" in text and "write n/a" in text, text
+
+
 def selftest():
+    selftest_cache_report()
+    selftest_cache_capture()
     # Claude: the invocation's usage is already summed, and the prompt is the three parts added.
     claude, session = bench.parse_claude(CLAUDE_SAMPLE)
     assert (claude.usage.fresh, claude.usage.cache_write, claude.usage.cache_read,
@@ -1466,6 +1606,7 @@ def selftest():
     finally:
         server.shutdown()
         shutil.rmtree(work)
+    selftest_overlapping_runs_keep_private_fixtures()
     selftest_configuration()
     selftest_modes()
     selftest_retries()

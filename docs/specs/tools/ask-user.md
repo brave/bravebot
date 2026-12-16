@@ -132,10 +132,13 @@ them.
 `verified-by: bravebot_core::policy::private_questions_are_asked_and_the_reply_stays_private`
 
 <a id="ASK-6"></a>
-### ASK-6: skipping answers a question, and questions are put one at a time
+### ASK-6: skipping answers a question, and questions are put one at a time except in an editor's form
 
 Questions are put one at a time with the position shown, in the terminal picker, the line-by-line
-interface and the desktop window alike. A series of one has no position to show. For each question,
+interface and the desktop window alike. A client of `bravebot acp` that advertised forms is put the
+questions of a call still open as one form instead ([ACP-16](../acp.md#ACP-16)), which the editor
+draws as it draws any form, so the position is not shown there and a person may fill the fields in
+any order. A series of one has no position to show. For each question,
 the user may pick an option, pick several where allowed, answer in their own words, or skip.
 Skipping moves to the next question rather than abandoning the rest, and the planner is told,
 question by question, what was answered and what was passed over.
@@ -169,6 +172,7 @@ only which question it is on, its drafts and its focus. What the planner is told
 `verified-by: bravebot_core::policy::more_answers_than_questions_are_dropped`
 `verified-by: bravebot_core::ask::an_answer_with_no_question_is_dropped_rather_than_attributed_to_one`
 `verified-by: bravebot_agent::turn::a_skipped_question_comes_back_as_a_decline_beside_the_rest`
+`verified-by: bravebot_ui_bridge::acp::a_series_is_one_form_and_each_answer_goes_to_its_own_question`
 
 <a id="ASK-7"></a>
 ### ASK-7: where nobody can be asked, every question is declined
@@ -178,13 +182,18 @@ on the user's behalf. A run given `--input-format lines` puts the questions to t
 its lines instead, which answers by position among the choices offered, and in words of its own only
 where the person typed `--trust-input-lines` and the question has one prompt, in which case the
 trail records the words as arriving on a vouched channel and not as typed
-([CLI-36](../cli.md#CLI-36)).
+([CLI-36](../cli.md#CLI-36)). A session an editor hosts over `bravebot acp` is one where nobody can
+be asked unless the editor advertised forms; then the questions are put as a form
+([ACP-16](../acp.md#ACP-16)), and a form the person declines or cancels, that fails, or that is
+still waiting when the turn stops or the input ends gives no answer, the same as here.
 
 **Why.** The planner is told the reply came from a person, so inventing one would be worse than
 not asking.
 
 `verified-by: bravebot_agent::turn::an_unattended_run_declines_every_question_in_the_series`
 `verified-by: bravebot_cli::main::a_one_shot_declines_every_question_even_where_it_may_ask_about_a_plan`
+`verified-by: bravebot_ui_bridge::acp::a_form_that_is_dismissed_or_fails_is_no_answer`
+`verified-by: bravebot_ui_bridge::acp::the_end_of_the_input_gives_a_waiting_form_no_answer`
 
 <a id="ASK-8"></a>
 ### ASK-8: an answer is remembered for the session, question by question
@@ -318,7 +327,8 @@ question that was put: its tag and sentence, then the options picked, the words 
 ([ASK-10](#ASK-10)) and the blocks follow it. A question a remembered answer settled was not put and
 has no block ([ASK-8](#ASK-8)). Where nobody could be asked ([ASK-7](#ASK-7)) and the interface
 returned no answers, there are no blocks, since `skipped` under each question would read as the
-person's choice.
+person's choice. The same holds for a form of an editor ([ACP-16](../acp.md#ACP-16)) that gave no
+answer.
 
 The blocks are built once, in `bravebot_core::ask::settled_rows`, from the questions that were put
 and the answers the interface returned. They are worded in `bravebot-i18n` and assembled in
@@ -459,6 +469,12 @@ says only that they did not understand it.
 `verified-by: bravebot_agent::turn::the_request_carries_the_ask_user_sentences_where_a_task_is_to_send_an_email`
 
 ## Known costs
+
+- An editor's form puts the questions of a call at once, so a question can be answered out of
+  order and the position of [ASK-6](#ASK-6) is not shown. A form is not closed on the clock
+  ([ASK-9](#ASK-9)); it waits until the editor answers, the prompt is stopped or the input ends.
+- An editor's form is put as the protocol's flat schema, which has no field that reads as a
+  question's position, so the tag is the title of each field.
 
 - The blocks of ASK-13 are not kept in the session record, so a conversation resumed later shows the
   count line without them.

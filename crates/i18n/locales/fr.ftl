@@ -593,6 +593,7 @@ doctor-gateway-keys-unreadable =
     { $path } ne peut pas être lu, donc aucune clé qu'il contient n'est envoyée (bravebot auth login gateway le laisse tel quel)
 doctor-ended = le rapport ci-dessus contient un problème qui fait échouer cette exécution
 doctor-gateway-models-absent = aucun configuré (la passerelle est interrogée)
+doctor-gateway-models-deployments = aucun configuré (ce service n'a pas de liste ; nommez chaque déploiement sous models)
 doctor-gateway-models-compiled = { $models } (intégrés, ce service n'ayant pas de liste ; nommez tout autre modèle de la même façon)
 doctor-gateway-lists-label = listes de modèles
 doctor-gateway-whitelist = la liste blanche nomme { $count } des modèles listés par la passerelle, et les autres sont masqués
@@ -1026,7 +1027,7 @@ import-left-heading = Trouvés dans { $source } et non importés :
 import-left-anthropic-api = un réglage de l'API native d'Anthropic, non repris : ajoutez un bloc provider.anthropic qui indique où se trouve la clé
 import-left-vertex = Google Vertex AI sans projet Google Cloud, ou par des identifiants Google Cloud, qu'aucun service ici ne joint
 import-left-bearer-token =
-    une clé d'API Bedrock ; bravebot signe plutôt les requêtes Bedrock avec la chaîne d'identifiants AWS
+    une clé d'API Bedrock sans configuration Bedrock par laquelle l'envoyer : activez Bedrock avec une région, ou exportez-la sous le nom AWS_BEARER_TOKEN_BEDROCK
 import-left-no-region = Bedrock sans région pour laquelle signer
 import-left-sign-in = une connexion qui appartient à opencode
 import-left-another-sdk = une entrée qui passe par un SDK autre qu'un SDK compatible OpenAI
@@ -5455,8 +5456,8 @@ schedule-state-failing = en échec ({ $count } échecs consécutifs)
 schedule-flag-quiet = silencieuse
 
 # The words the phone's apps draw for the states the session presenter gives (LOCALE-9).
-# The presenter names each by id in crates/session-presenter/src/messages.rs, and the Android app
-# reads them from resources written from here, so a message goes in this file and nowhere else.
+# The presenter names each by id in crates/session-presenter/src/messages.rs, and the phone's
+# library says them from a table written from here, so a message goes in this file and nowhere else.
 phone-composer-label = Message
 phone-composer-placeholder = Faisons quelque chose de génial
 phone-composer-project = Projet { $name }
@@ -5484,6 +5485,8 @@ phone-chat-omitted = { $count ->
 phone-chat-ready-in = Prêt dans { $name }
 phone-chat-ready-lede = Demandez une modification, une revue ou une explication. Rien n'est écrit sans votre accord.
 phone-chat-suggestions-heading = Essayez l'une de ces idées
+phone-chat-suggest-summarise = Résumer ce projet
+phone-chat-suggest-find-a-bug = Trouver et corriger un bogue
 phone-chat-close = Fermer la session
 phone-announce-write = Une écriture de fichier attend votre réponse.
 phone-announce-run = Une commande attend votre réponse.

@@ -611,8 +611,9 @@ is asked and nothing is released for output that holds no bytes, and the result 
 printed nothing.
 
 **Every result says how the run ended**, in front of what the program printed: that every step
-exited zero, which step did not and with what code, or that the line outstayed
-[its deadline](#a-line-has-a-deadline) and was stopped. This holds for lines joined with `;` or `||`
+exited zero, which step did not and with what code, or that the line reached
+[its deadline](#a-line-has-a-deadline) and either went on in the background or was stopped. This
+holds for lines joined with `;` or `||`
 too: a later step that succeeds does not hide an earlier failure. A step that `SIGPIPE` ended because
 a later step of the same pipeline closed its input and exited zero, as `producer | head` does, is
 not a failure: the result says the run exited 0 and that the step stopped because the next step
@@ -716,8 +717,10 @@ run and nobody is asked.
 
 ## What a program is handed
 
-A step gets the environment bravebot is running in, **less the credentials bravebot authenticates to
-its own backend with**: `SERVICES_KEY_AICHAT` and `BRAVE_SERVICES_KEY_ID`, and the crash report address, `BACKTRACE_SUBMIT_URL`. Every step, not only the
+A step gets the environment bravebot is running in, **less the credentials bravebot holds for itself**:
+`SERVICES_KEY_AICHAT` and `BRAVE_SERVICES_KEY_ID`, the crash report address, `BACKTRACE_SUBMIT_URL`, and a
+Bedrock API key, `AWS_BEARER_TOKEN_BEDROCK`, which bravebot reads only from your own files and the
+environment and sends only to Bedrock. Every step, not only the
 first, and removed rather than blanked, so a program that tells an unset variable from an empty one
 sees what a machine that never held the credential sees. A `NAME=value` written in front of a program
 does not bring one of the removed credentials back: the removal is applied again after the line's own
@@ -765,10 +768,19 @@ cache again, and the agent is told so, so it starts such a command in the backgr
 shorter waits. The agent is told whichever figures are in force, so a ceiling you
 raise is one it knows it may ask for.
 
-When the deadline runs out the steps are stopped, and **what they printed before that comes back exactly
-as it would from a line that ended on its own**, under the same label. Reaching the deadline ends a run
-rather than failing it, so a program that never exits, like a server told to serve a page, still gives
-you everything it printed. The result says it was stopped, which is how you tell the two apart. A line stopped at the longest deadline a call may name is told so: a longer deadline cannot be asked for, and the agent is told to start the line again with `background: true`. A build or test that may outlast the ceiling is started in the background from the first.
+When the deadline runs out, what happens depends on the shape of the line. A line a job can hold, which
+is one pipeline with no redirection, is **handed to the background** rather than stopped: the same
+programs go on running, the call returns at once, and the agent reads what they printed with
+[`job_output`](tools.md#job_output). A line no job can hold, because it is joined with `&&` or `||` or
+sends a stream where a job would not read it, is **stopped**, and what it printed before that comes back
+exactly as it would from a line that ended on its own, under the same label. Reaching the deadline ends a
+run rather than failing it either way, so a program that never exits, like a server told to serve a page,
+still gives you everything it printed. The result says which of the two happened.
+
+If a line is stopped at the longest deadline a call may name, the result says that a longer deadline
+is unavailable. If the work can run as one pipeline without redirections or supplied input, the agent
+can use `background: true` for that pipeline. A build or test that may outlast the ceiling can start
+in the background from the first if it meets those conditions.
 
 On Linux and macOS each step leads a process group of its own. A stop asks the group to end first, so
 the programs the step started are asked with it, and gives it two seconds to finish what it holds, such
@@ -847,8 +859,19 @@ asked for its output with `read: true` can be moved: the result for the call is 
 **The deadline goes with the wait.** A moved line is not killed when its `deadline_seconds` would
 have run out, because a deadline is how long the turn will wait and the turn is no longer waiting.
 
-**The turn still owns it.** Ending the turn kills it, as it kills every job. Stopping the turn with
-Ctrl-C at the moment of the press stops the command: a stop always wins over a move.
+**The turn still owns it in one-shot mode and an incognito session.** Ending the turn
+kills it, as it kills every job. In the terminal interface the session owns it instead, so it
+outlives the turn exactly as one started with `background: true` does. Stopping the turn with Ctrl-C
+at the moment of the press stops the command: a stop always wins over a move.
 
-The audit trail records the move as a `handoff` entry naming the job and when it happened, so a
-command that went on without a deadline is shown to be your choice and not the agent's.
+**The deadline moves a line without anybody pressing the key.** A line the key is offered for is
+handed to the background when its `deadline_seconds` runs out, rather than stopped by it, so a build
+nobody pressed the key for still finishes and can be read with [`job_output`](tools.md#job_output).
+The key is the terminal client's; the deadline hands a line on wherever the line is one a job can
+hold. A line fed with `stdin_ref` and a delegate's line are stopped at their deadline, because neither
+is offered the handoff.
+
+The audit trail records the move as a `handoff` entry naming the job and when it happened. A person's
+move says the user moved the line, and the deadline's says it was handed to the background at the
+deadline, so a command that went on without a deadline is told apart from an agent that decided not to
+wait for one.

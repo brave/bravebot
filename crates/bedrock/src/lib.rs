@@ -25,8 +25,9 @@ pub mod protocol;
 
 #[cfg(test)]
 use bravebot_aichat::ATTEMPTS;
-use bravebot_aichat::call::{CallState, Concession, Driven, Plan, drive};
+use bravebot_aichat::call::{CallState, Concession, Driven, Plan, drive_prepared};
 use bravebot_aichat::protocol::{ChatRequest, Usage};
+use bravebot_aichat::request_rate::RateKey;
 use bravebot_aichat::{
     Arrived, Completion, CutOff, OpenCall, Progress, attempts_allowed, backoff,
     pause_after_failure, rate_limit_backoff, rate_limit_without_wait, read_in_background,
@@ -42,6 +43,7 @@ use bravebot_net::{Egress, EgressError, Request};
 use eventstream::FrameDecoder;
 use protocol::StreamEvent;
 use std::fmt;
+use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
 /// The service name SigV4 signs for.
@@ -105,6 +107,14 @@ pub enum BedrockError {
     NoModel,
     /// The caller asked for the reply to stop arriving.
     Cancelled,
+    /// AWS refused the Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`) the request was sent with, with
+    /// 401 or 403.
+    ///
+    /// Apart from [`BedrockError::Egress`] because a held key has no session, so the remedy for a
+    /// refused signature, signing in again, is not one for it. Carries the refusal as it came, for
+    /// the status. A person-facing sentence is the agent's to write, as this crate has no catalog
+    /// ([BACKEND-77](../../../docs/specs/backends.md#BACKEND-77)).
+    KeyRefused(EgressError),
 }
 
 impl fmt::Display for BedrockError {
@@ -121,6 +131,7 @@ impl fmt::Display for BedrockError {
                  likely expired: sign in again, and the next turn will offer to",
             ),
             Self::Egress(e) => write!(f, "{e}"),
+            Self::KeyRefused(_) => f.write_str("AWS refused the Bedrock API key this request was sent with"),
             Self::Frame(e) => write!(f, "{e}"),
             Self::NoContent => f.write_str("the response contained no message content"),
             Self::ThoughtOnly => {
@@ -385,10 +396,11 @@ impl BedrockError {
     /// Not a decision taken from content. A status is the transport's own report, and nothing in the
     /// body is read to reach it.
     pub fn is_credential_refused(&self) -> bool {
-        matches!(
-            self,
-            Self::Egress(EgressError::Status { status, .. }) if REFUSED_STATUSES.contains(status)
-        )
+        match self {
+            Self::KeyRefused(_) => true,
+            Self::Egress(EgressError::Status { status, .. }) => REFUSED_STATUSES.contains(status),
+            _ => false,
+        }
     }
 
     /// Whether AWS refused this request on what it contained.
@@ -474,6 +486,7 @@ pub struct BedrockClient<'a> {
     // Tests replace signing and credentials while exercising the real HTTP and retry paths.
     #[cfg(test)]
     test_request: Option<Request>,
+    wire_model: Option<String>,
     config: &'a Bedrock,
     egress: &'a Egress,
     /// The model the refusals were loaded for, so what is learned is written back under it.
@@ -607,6 +620,7 @@ impl<'a> BedrockClient<'a> {
             call: CallState::new(BACKOFF),
             #[cfg(test)]
             test_request: None,
+            wire_model: None,
             config,
             egress,
             learned_for: String::new(),
@@ -629,6 +643,30 @@ impl<'a> BedrockClient<'a> {
         self
     }
 
+    /// Send to the invocation ID selected by the driver. Only a named provider entry can set a
+    /// request cap, and the cap and its key both use this same ID.
+    pub fn for_route(
+        config: &'a Bedrock,
+        egress: &'a Egress,
+        wire_model: &str,
+        provider: Option<&str>,
+    ) -> Self {
+        let mut client = Self::new(config, egress);
+        client.wire_model = Some(wire_model.to_string());
+        if let Some(provider) = provider {
+            client.call.set_request_rate(
+                RateKey {
+                    provider,
+                    wire_model,
+                },
+                config
+                    .requests_per_minute_for(wire_model)
+                    .and_then(NonZeroU64::new),
+            );
+        }
+        client
+    }
+
     /// Send a request and wait for the whole reply.
     pub fn complete<S: Sink>(
         &mut self,
@@ -643,16 +681,41 @@ impl<'a> BedrockClient<'a> {
             key: &model,
             order: &Self::CONCESSIONS,
         };
-        let result = drive(
+        let result = drive_prepared(
             self,
             request,
             plan,
             policy,
-            |client, policy, _| client.complete_once(policy, request),
+            Self::credentials_for_attempt,
+            |client, policy, _, credentials| {
+                client.complete_once(policy, request, credentials.as_ref())
+            },
             |_, _| {},
         );
+        let result = self.key_refusal(result);
         self.settle_doubt(&model, result.is_ok());
         result
+    }
+
+    /// Tells a refusal of the held API key from a refusal of a signature: a 401 or 403 on a request
+    /// that carried `AWS_BEARER_TOKEN_BEDROCK` becomes [`BedrockError::KeyRefused`], since there is
+    /// no session to sign in to again. Decided from the status and from whether a key is held, and
+    /// nothing in the body is read.
+    fn key_refusal(
+        &self,
+        result: Result<Completion, BedrockError>,
+    ) -> Result<Completion, BedrockError> {
+        match result {
+            Err(error @ BedrockError::Egress(_))
+                if error.is_credential_refused() && self.config.bearer_token().is_some() =>
+            {
+                match error {
+                    BedrockError::Egress(egress) => Err(BedrockError::KeyRefused(egress)),
+                    other => Err(other),
+                }
+            }
+            other => other,
+        }
     }
 
     /// Where a request that carried the breakpoints and their lifetime was answered, the model reads
@@ -760,8 +823,10 @@ impl<'a> BedrockClient<'a> {
         &mut self,
         policy: &mut Policy<'_, S>,
         request: &ChatRequest,
+        credentials: Option<&credentials::Credentials>,
     ) -> Result<Completion, BedrockError> {
-        let (http, model) = self.build(request, false)?;
+        let model = self.learned_for.clone();
+        let http = self.build(request, &model, false, credentials)?;
         self.call.spent.sent();
         // The body is read in pieces so that a failure before the status, which sent nothing the
         // service could have processed, is told from a failure while the body arrives, which is
@@ -920,18 +985,22 @@ impl<'a> BedrockClient<'a> {
             key: &model,
             order: &Self::STREAMING_CONCESSIONS,
         };
-        let result = drive(
+        let result = drive_prepared(
             self,
             request,
             plan,
             &mut progress,
-            |client, progress, attempt| client.stream_once(policy, request, attempt, progress),
+            Self::credentials_for_attempt,
+            |client, progress, attempt, credentials| {
+                client.stream_once(policy, request, attempt, progress, credentials.as_ref())
+            },
             |progress, retry| {
                 // Announced before the wait rather than after it, so the pause is explained
                 // while it is happening. Reply progress resets; completed costs remain charged.
                 progress(Progress::announcing(retry));
             },
         );
+        let result = self.key_refusal(result);
         self.settle_doubt(&model, result.is_ok());
         result
     }
@@ -942,8 +1011,10 @@ impl<'a> BedrockClient<'a> {
         request: &ChatRequest,
         attempt: u32,
         progress: &mut impl FnMut(Progress),
+        credentials: Option<&credentials::Credentials>,
     ) -> Result<Completion, BedrockError> {
-        let (http, model) = self.build(request, true)?;
+        let model = self.learned_for.clone();
+        let http = self.build(request, &model, true, credentials)?;
         self.call.spent.sent();
         let stream = self.egress.fetch_streaming(
             policy,
@@ -1105,19 +1176,34 @@ impl<'a> BedrockClient<'a> {
         }
     }
 
-    /// The signed request for one attempt, and the model it names.
+    /// Resolve on every attempt because a session can expire during a run. The AWS CLI can
+    /// wait for a browser sign-in, so do this before reserving reply request capacity.
+    fn credentials_for_attempt(&self) -> Result<Option<credentials::Credentials>, BedrockError> {
+        // A Bedrock API key stands in for a signature, so nothing is resolved: no `aws` is run and
+        // no sign-in is waited on (BACKEND-77).
+        if self.config.bearer_token().is_some() {
+            return Ok(None);
+        }
+        #[cfg(test)]
+        if self.test_request.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(credentials::resolve(self.config.profile.as_deref())?))
+    }
+
+    /// The signed request for one attempt on the model resolved at the start of the call.
     fn build(
         &self,
         request: &ChatRequest,
+        model: &str,
         streaming: bool,
-    ) -> Result<(Request, String), BedrockError> {
-        let model = self.model_for(request)?;
-
-        let converse = self.converse_for(request, &model, streaming);
+        credentials: Option<&credentials::Credentials>,
+    ) -> Result<Request, BedrockError> {
+        let converse = self.converse_for(request, model, streaming);
         let bound = reply_bound(converse.inference_config.max_tokens);
         let body =
             serde_json::to_vec(&converse).map_err(|e| BedrockError::Encode(e.to_string()))?;
-        let http = self.signed(&model, streaming, body)?;
+        let http = self.signed(model, streaming, body, credentials);
 
         // A stream's headers come at once and the model writes after them; a reply asked for whole
         // is written before any of it is sent.
@@ -1129,63 +1215,56 @@ impl<'a> BedrockClient<'a> {
         if let Some(gap) = self.config.patience().idle_timeout {
             http = http.idle_within(gap);
         }
-        Ok((http, model))
+        Ok(http)
     }
 
-    /// `body` as a request to `model`, signed.
-    ///
-    /// Credentials are resolved here rather than held, because a session expires during a run and a
-    /// key read once at startup stops working part way through.
-    fn signed(&self, model: &str, streaming: bool, body: Vec<u8>) -> Result<Request, BedrockError> {
+    /// Sign at send time, after any wait for request capacity.
+    fn signed(
+        &self,
+        model: &str,
+        streaming: bool,
+        body: Vec<u8>,
+        credentials: Option<&credentials::Credentials>,
+    ) -> Request {
+        if let Some(token) = self.config.bearer_token() {
+            #[cfg(test)]
+            if let Some(http) = &self.test_request {
+                let mut http = http
+                    .clone()
+                    .header("authorization", format!("Bearer {}", token.expose()));
+                http.body = Some(body);
+                return http;
+            }
+            return bearer_request(
+                self.config.converse_url(model, streaming),
+                self.config.host(),
+                body,
+                token.expose(),
+            );
+        }
+
         #[cfg(test)]
         if let Some(http) = &self.test_request {
             let mut http = http.clone();
             http.body = Some(body);
-            return Ok(http);
+            return http;
         }
 
-        let resolved = credentials::resolve(self.config.profile.as_deref())?;
+        let Some(resolved) = credentials else {
+            unreachable!("credentials are prepared before signing");
+        };
 
-        let url = self.config.converse_url(model, streaming);
-        let host = self.config.host();
-        let path = path_of(&url);
-
-        let signed = bravebot_signing::sigv4::sign_post(
-            bravebot_signing::sigv4::Credentials {
-                access_key_id: &resolved.access_key_id,
-                secret_access_key: resolved.secret_access_key.expose(),
-                session_token: resolved.session_token.as_ref().map(|t| t.expose()),
-            },
-            &self.config.region,
-            SERVICE,
-            &host,
-            &path,
-            &body,
-            now(),
-        );
-
-        let mut http = Request::post(url, body)
-            .with_client_certificate()
-            .header("content-type", "application/json")
-            .header("host", host)
-            .header("x-amz-date", &signed.date)
-            .header("x-amz-content-sha256", &signed.content_sha256)
-            .header("authorization", &signed.authorization);
-
-        if let Some(token) = &signed.security_token {
-            http = http.header("x-amz-security-token", token);
-        }
-
-        Ok(http)
+        sign_request(self.config, resolved, model, streaming, body, now())
     }
 
     /// Which model this request names.
     ///
-    /// Ordinarily the name it arrived with: the backend is selected by asking which one offers the
-    /// model, so a request reaching here names a configured tier. The fallback is for a caller that
-    /// did not ask, since Bedrock rejects an unknown model rather than substituting one, and a name
-    /// this configuration does not have is better replaced here than sent.
+    /// The driver's route, if given. Standalone callers may name an offered model and otherwise
+    /// use the configured default. They cannot set a request cap from the request's model field.
     fn model_for(&self, request: &ChatRequest) -> Result<String, BedrockError> {
+        if let Some(wire_model) = &self.wire_model {
+            return Ok(wire_model.clone());
+        }
         if self.config.offers(&request.model) {
             return Ok(request.model.clone());
         }
@@ -1354,6 +1433,64 @@ impl Reply {
             })
             .collect()
     }
+}
+
+/// The request a Bedrock API key sends: the key as a bearer token and no signature, so none of
+/// the `x-amz-*` headers a signed request carries (BACKEND-77).
+fn bearer_request(url: String, host: String, body: Vec<u8>, token: &str) -> Request {
+    Request::post(url, body)
+        .with_client_certificate()
+        .header("content-type", "application/json")
+        .header("host", host)
+        .header("authorization", format!("Bearer {token}"))
+        .refusing_redirects()
+}
+
+/// The signed request for one model, built from the account's region and host.
+///
+/// The signature is scoped to the region and covers the `host` header, which is the host the
+/// request is sent to: the regional one, or the authority the person's own entry states
+/// ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)). Takes the time as a parameter so a
+/// test can check what was signed.
+fn sign_request(
+    config: &Bedrock,
+    resolved: &credentials::Credentials,
+    model: &str,
+    streaming: bool,
+    body: Vec<u8>,
+    timestamp: u64,
+) -> Request {
+    let url = config.converse_url(model, streaming);
+    let host = config.host();
+    let path = path_of(&url);
+
+    let signed = bravebot_signing::sigv4::sign_post(
+        bravebot_signing::sigv4::Credentials {
+            access_key_id: &resolved.access_key_id,
+            secret_access_key: resolved.secret_access_key.expose(),
+            session_token: resolved.session_token.as_ref().map(|t| t.expose()),
+        },
+        &config.region,
+        SERVICE,
+        &host,
+        &path,
+        &body,
+        timestamp,
+    );
+
+    let mut http = Request::post(url, body)
+        .with_client_certificate()
+        .header("content-type", "application/json")
+        .header("host", host)
+        .header("x-amz-date", &signed.date)
+        .header("x-amz-content-sha256", &signed.content_sha256)
+        .header("authorization", &signed.authorization);
+
+    if let Some(token) = &signed.security_token {
+        http = http.header("x-amz-security-token", token);
+    }
+
+    http
 }
 
 /// The path of a URL, for signing.
@@ -1891,6 +2028,205 @@ mod tests {
         .expect("configured")
     }
 
+    /// BACKEND-77: with a Bedrock API key held, a request carries it as `authorization: Bearer` and
+    /// no signature, and no credential is resolved, so no `aws` is started.
+    ///
+    /// The faults this rejects: the key sent beside a signature (an `x-amz-*` header), the key sent
+    /// without the `Bearer` scheme, and credentials still resolved with a key held, which is an
+    /// `aws` process and a sign-in wait. The client has no test request, so this is the path a
+    /// request takes in production, and an `aws` it started would fail here as not installed or
+    /// run for real.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_held_bedrock_api_key_is_sent_as_a_bearer_token_and_resolves_no_credentials() {
+        let config =
+            config().with_bearer_token(Some(bravebot_config::Secret::new("a-bedrock-key")));
+        let egress = Egress::new();
+        let client = BedrockClient::new(&config, &egress);
+
+        assert!(
+            matches!(client.credentials_for_attempt(), Ok(None)),
+            "credentials were resolved with a key held"
+        );
+        let http = client
+            .build(
+                &ChatRequest::new("opus-arn", vec![]),
+                "opus-arn",
+                true,
+                None,
+            )
+            .expect("a request");
+        let header = |name: &str| {
+            http.headers
+                .iter()
+                .find(|(held, _)| held.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(header("authorization"), Some("Bearer a-bedrock-key"));
+        assert_eq!(
+            header("host"),
+            Some("bedrock-runtime.us-west-2.amazonaws.com")
+        );
+        assert_eq!(header("content-type"), Some("application/json"));
+        assert!(
+            http.redirects_refused,
+            "the key request may follow a redirect"
+        );
+        for (name, _) in &http.headers {
+            assert!(
+                !name.to_ascii_lowercase().starts_with("x-amz-"),
+                "a signed request's header {name} was sent beside the key"
+            );
+        }
+    }
+
+    /// BACKEND-77: with no key held a request is signed as before: SigV4 authorization and the
+    /// `x-amz-*` headers, and no bearer token. The fault this rejects is the bearer branch taken
+    /// without a key.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn with_no_bedrock_api_key_a_request_is_still_signed() {
+        let config = config();
+        assert!(config.bearer_token().is_none());
+        let egress = Egress::new();
+        let client = BedrockClient::new(&config, &egress);
+        let credentials = credentials::Credentials {
+            access_key_id: "AKIDEXAMPLE".to_string(),
+            secret_access_key: bravebot_config::Secret::new("a-secret-key"),
+            session_token: None,
+            expires_at: None,
+        };
+        let http = client
+            .build(
+                &ChatRequest::new("opus-arn", vec![]),
+                "opus-arn",
+                false,
+                Some(&credentials),
+            )
+            .expect("a request");
+        let header = |name: &str| {
+            http.headers
+                .iter()
+                .find(|(held, _)| held.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        };
+        assert!(
+            header("authorization").is_some_and(|value| value.starts_with("AWS4-HMAC-SHA256")),
+            "{:?}",
+            http.headers
+        );
+        assert!(header("x-amz-date").is_some());
+    }
+
+    /// BACKEND-78: a stated endpoint is the host a signed request goes to: the URL, the `host`
+    /// header and the signed `host` are the stated authority, and the signature's scope still names
+    /// the configured region and service. The regressions rejected: the regional host kept in the
+    /// URL or the header, the signature made over the regional host, and the region taken from the
+    /// endpoint.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_stated_endpoint_is_the_host_a_signed_request_goes_to_and_the_signature_names_the_region() {
+        let config = config().with_endpoint(Some("vpce.example.com:8443".to_string()));
+        let credentials = credentials::Credentials {
+            access_key_id: "AKIDEXAMPLE".to_string(),
+            secret_access_key: bravebot_config::Secret::new("a-secret-key"),
+            session_token: None,
+            expires_at: None,
+        };
+        let build = |config: &Bedrock| {
+            sign_request(
+                config,
+                &credentials,
+                "opus-arn",
+                false,
+                b"{}".to_vec(),
+                1_700_000_000,
+            )
+        };
+        let http = build(&config);
+        assert!(
+            http.url.starts_with("https://vpce.example.com:8443/model/"),
+            "{}",
+            http.url
+        );
+        let header = |name: &str| {
+            http.headers
+                .iter()
+                .find(|(held, _)| held.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(header("host").as_deref(), Some("vpce.example.com:8443"));
+        let authorization = header("authorization").expect("signed");
+        assert!(
+            authorization.contains("/us-west-2/bedrock/aws4_request"),
+            "the scope did not name the region: {authorization}"
+        );
+        assert!(
+            authorization.contains("SignedHeaders=host;"),
+            "{authorization}"
+        );
+
+        // The signature covers the host, so the same request for the regional host signs differently.
+        let regional = config.clone().with_endpoint(None);
+        let regional_http = build(&regional);
+        assert!(
+            regional_http
+                .url
+                .starts_with("https://bedrock-runtime.us-west-2.amazonaws.com/"),
+            "{}",
+            regional_http.url
+        );
+        let regional_authorization = regional_http
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            .map(|(_, value)| value.clone())
+            .expect("signed");
+        assert!(
+            regional_authorization.contains("/us-west-2/bedrock/aws4_request"),
+            "{regional_authorization}"
+        );
+        assert_ne!(authorization, regional_authorization);
+    }
+
+    /// BACKEND-78: a Bedrock API key is sent to the stated host as it is to the regional one, as a
+    /// bearer token and with no signature. The regression rejected: the key sent to the regional
+    /// host while the entry states another, or the host header left at the regional one.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_bedrock_api_key_goes_to_the_stated_host() {
+        let config = config()
+            .with_endpoint(Some("proxy.example.com".to_string()))
+            .with_bearer_token(Some(bravebot_config::Secret::new("a-bedrock-key")));
+        let egress = Egress::new();
+        let client = BedrockClient::new(&config, &egress);
+        let http = client
+            .build(
+                &ChatRequest::new("opus-arn", vec![]),
+                "opus-arn",
+                false,
+                None,
+            )
+            .expect("a request");
+        assert!(
+            http.url.starts_with("https://proxy.example.com/model/"),
+            "{}",
+            http.url
+        );
+        let host = http
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("host"))
+            .map(|(_, value)| value.as_str());
+        assert_eq!(host, Some("proxy.example.com"));
+        let authorization = http
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            .map(|(_, value)| value.as_str());
+        assert_eq!(authorization, Some("Bearer a-bedrock-key"));
+    }
+
     /// A credential the CLI produced happily can still be refused here: it caches the role
     /// credentials it derived, so an expired session keeps answering locally with something AWS has
     /// stopped accepting. The bare status said nothing about the remedy, which is a sign-in.
@@ -1908,6 +2244,50 @@ mod tests {
             assert!(said.contains("AWS"), "{said}");
             assert!(said.contains("sign in"), "{said}");
             assert!(!said.contains(&status.to_string()), "{said}");
+        }
+        let key_refused = BedrockError::KeyRefused(EgressError::Status {
+            url: "https://bedrock-runtime.us-west-2.amazonaws.com/model/x/converse".to_string(),
+            status: 403,
+            retry_after: None,
+            body: None,
+        });
+        assert!(key_refused.is_credential_refused());
+        assert!(!key_refused.to_string().contains("sign in"));
+    }
+
+    /// BACKEND-77: a 401 on a request sent with a held API key is a refused key, whose message has
+    /// no sign-in advice, and the same status with no key held is the refused signature it was.
+    #[test]
+    fn a_refused_request_with_a_held_key_is_a_refused_key() {
+        for (key, refused_key) in [(true, true), (false, false)] {
+            let mut config = config_for("opus-arn");
+            if key {
+                config = config.with_bearer_token(Some(bravebot_config::Secret::new("a-key")));
+            }
+            let egress = Egress::new();
+            let (http, _received) = refused_requests(vec![401]);
+            let mut client = BedrockClient::new(&config, &egress);
+            client.test_request = Some(http);
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = bravebot_core::policy::Routing::new();
+            routing.insert_trusted("task", "test");
+            let mut policy = Policy::begin(
+                routing,
+                bravebot_core::policy::ReleasePlan::new(),
+                bravebot_core::capability::CapabilitySet::from_iter([
+                    bravebot_core::capability::Capability::WebFetch,
+                ]),
+                &mut sink,
+            )
+            .unwrap();
+            let request = ChatRequest::new("opus-arn", vec![Message::user("hello")]);
+            let error = client.complete(&mut policy, &request).unwrap_err();
+            assert!(error.is_credential_refused(), "{error}");
+            assert_eq!(
+                matches!(error, BedrockError::KeyRefused(_)),
+                refused_key,
+                "{error:?}"
+            );
         }
     }
 
@@ -3103,6 +3483,70 @@ mod tests {
             })
             .collect();
         (result, sent)
+    }
+
+    /// An offered or stale request model cannot change the invocation ID or quota of a route.
+    #[test]
+    fn request_rate_and_invocation_use_the_selected_bedrock_route() {
+        use bravebot_aichat::request_rate::RequestRate;
+        use bravebot_config::provider::RequestsPerMinute;
+        use bravebot_core::{
+            capability::{Capability, CapabilitySet},
+            event::RecordingSink,
+            policy::{ReleasePlan, Routing},
+        };
+
+        let config = config().with_requests_per_minute(
+            Some(RequestsPerMinute::Unlimited),
+            vec![("haiku-arn".into(), RequestsPerMinute::AtMost(1))],
+        );
+        let egress = Egress::new();
+        for (provider, streaming) in [("bedrock-rate-whole", false), ("bedrock-rate-stream", true)]
+        {
+            for requested in ["opus-arn", "stale-arn"] {
+                // Use distinct buckets so neither case waits on the previous one.
+                let provider = format!("{provider}-{requested}");
+                let (http, _received) =
+                    scripted_responses(vec![if streaming { answered() } else { whole_reply() }]);
+                let mut client =
+                    BedrockClient::for_route(&config, &egress, "haiku-arn", Some(&provider));
+                client.test_request = Some(http);
+                let mut sink = RecordingSink::new();
+                let mut routing = Routing::new();
+                routing.insert_trusted("task", "test");
+                let mut policy = Policy::begin(
+                    routing,
+                    ReleasePlan::new(),
+                    CapabilitySet::from_iter([Capability::WebFetch]),
+                    &mut sink,
+                )
+                .unwrap();
+                let request = ChatRequest::new(requested, vec![Message::user("hello")]);
+                let result = if streaming {
+                    client.complete_streaming(&mut policy, &request, |_| {})
+                } else {
+                    client.complete(&mut policy, &request)
+                };
+                assert_eq!(result.unwrap().model, "haiku-arn");
+                let reserve = |wire_model| {
+                    RequestRate::process().reserve(
+                        RateKey {
+                            provider: &provider,
+                            wire_model,
+                        },
+                        NonZeroU64::MIN,
+                    )
+                };
+                assert!(
+                    reserve("haiku-arn").is_err(),
+                    "no reservation for the invocation"
+                );
+                assert!(reserve("opus-arn").is_ok(), "reservation for the default");
+                if requested != "opus-arn" {
+                    assert!(reserve(requested).is_ok(), "reservation for the stale ID");
+                }
+            }
+        }
     }
 
     fn writing_a_file(model: &str) -> ChatRequest {
@@ -4580,9 +5024,8 @@ mod tests {
         let given = |client: &BedrockClient, model: &str| {
             let stated = |streaming| {
                 client
-                    .build(&ChatRequest::new(model, vec![]), streaming)
+                    .build(&ChatRequest::new(model, vec![]), model, streaming, None)
                     .unwrap()
-                    .0
                     .reply
             };
             match (stated(true), stated(false)) {

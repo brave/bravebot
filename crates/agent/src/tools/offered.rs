@@ -1760,9 +1760,10 @@ fn table(
                     "deadline_seconds": {
                         "type": "integer",
                         "description": format!(
-                            "Default {deadline_default}, from {} to {deadline_ceiling}. One past \
-                             the prompt cache lifetime rewrites the cache; prefer background: \
-                             true, watched with job_output in shorter waits.",
+                            "Default {deadline_default}, from {} to {deadline_ceiling}. One unrouted \
+                             pipeline becomes a job unless delegated or fed stdin_ref. Past prompt \
+                             cache lifetime: rewrites the cache; use background: true, watched \
+                             with job_output in shorter waits.",
                             crate::exec::FLOOR.as_secs()
                         )
                     },
@@ -3057,9 +3058,9 @@ pub(super) fn state_withheld(tools: &mut [Tool], names: &[&str]) {
 fn withheld_variables_sentence(names: &[&str]) -> String {
     let listed: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
     format!(
-        "The agent's own credentials ({}), and unlisted variables the person's settings name as \
-         a gateway token, search key or to be withheld, are removed from every program this tool \
-         starts, so a program reporting one unset says nothing about whether the person set it.",
+        "Agent credentials ({}), and unlisted variables the person's settings name as \
+         a gateway token, search key or to be withheld, are removed from programs it \
+         starts, so one reported unset says nothing about whether the person set it.",
         listed.join(", ")
     )
 }

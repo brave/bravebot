@@ -85,7 +85,7 @@ pub fn ask<'config, S: Sink, U>(
     for provider in &config.providers {
         if let Some(bedrock) = provider.bedrock.as_ref() {
             places.push(Place::Settled(Entry::Bedrock(bedrock)));
-        } else if !provider.models.is_empty() {
+        } else if !provider.models.is_empty() || provider.has_no_roster() {
             places.push(Place::Settled(Entry::Named(provider)));
         } else if scope.asks_gateway(provider) {
             let credential = provider.credential(|name| std::env::var(name).ok());

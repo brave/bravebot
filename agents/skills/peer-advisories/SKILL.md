@@ -184,7 +184,10 @@ Open the pull request on `brave/bravebot` as
 `gh pr create --repo brave/bravebot --base main` where `origin` is `brave/bravebot`, with
 `--head <fork-owner>:<branch>` added where `origin` is a fork. The title is the commit's title.
 The body is a table of the advisories the run recorded, each with its verdict and reason, and the
-issues step 6 filed or found, or a sentence saying it filed none.
+issues step 6 filed or found, or a sentence saying it filed none. Then run
+`gh pr view <number> --repo brave/bravebot` with the number `gh` printed, so the session takes the
+pull request as its link
+([commits.md](../../../docs/development/commits.md#opening-the-pull-request)).
 
 ### Step 9: record that the run happened (zero model tokens)
 

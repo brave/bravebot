@@ -17,6 +17,7 @@ use bravebot_aichat::call::Conceded;
 use bravebot_aichat::generate_content::GenerateContentClient;
 use bravebot_aichat::ollama_chat::OllamaChatClient;
 use bravebot_aichat::protocol::{CacheMissCounts, ChatRequest, Usage};
+use bravebot_aichat::request_rate::RateKey;
 use bravebot_aichat::responses::ResponsesClient;
 use bravebot_aichat::{
     AccountFailure, AichatClient, ChatError, Completion, CutOff, Progress, RenewalFailure,
@@ -34,7 +35,9 @@ use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
 use bravebot_i18n::t;
 use bravebot_net::Egress;
+use std::borrow::Cow;
 use std::fmt;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 /// A failure from whichever backend was asked.
@@ -115,6 +118,9 @@ impl fmt::Display for BackendError {
                 f.write_str(&crate::chatgpt::told_of_failure(*failure))
             }
             Self::Aichat(e) => write!(f, "{e}"),
+            Self::Bedrock(BedrockError::KeyRefused(_)) => {
+                f.write_str(t!(backend_bedrock_key_refused))
+            }
             Self::Bedrock(e) => write!(f, "{e}"),
             Self::NoGatewayToken { provider } => write!(
                 f,
@@ -497,7 +503,9 @@ impl BackendError {
                     return Diagnosis::of(Category::TooLong).at_ceiling(cut_off.ceiling);
                 }
                 BedrockError::NoModel => Category::Unconfigured,
-                BedrockError::Egress(egress) => return of_egress(egress),
+                BedrockError::Egress(egress) | BedrockError::KeyRefused(egress) => {
+                    return of_egress(egress);
+                }
             },
         };
         match self {
@@ -843,6 +851,10 @@ pub enum Backend<'a> {
     },
     Bedrock {
         config: &'a bravebot_config::bedrock::Bedrock,
+        /// The id of the selected account's provider block, if it has one.
+        provider_id: Option<&'a str>,
+        /// The model id selected for the account, which Bedrock accepts as written.
+        wire_model: String,
         egress: &'a Egress,
         cancel: Option<Cancel>,
     },
@@ -867,6 +879,10 @@ pub enum Backend<'a> {
         /// The key the block lists the model under. Options, variants and stated limits are read
         /// from it, which is not [`Self::Gateway::wire_model`] where the entry names a sent id.
         model_key: String,
+        /// The resolved model ID used for quota accounting (BACKEND-55).
+        quota_id: Cow<'a, str>,
+        /// The configured cap already resolved for `quota_id`.
+        requests_per_minute: Option<u64>,
         egress: &'a Egress,
         cancel: Option<Cancel>,
         /// The session the request belongs to, whose identifier is the `prompt_cache_key` where the
@@ -1531,14 +1547,22 @@ impl<'a> Backend<'a> {
         match config.serves(model) {
             Serves::Bedrock(bedrock) => Self::Bedrock {
                 config: bedrock,
+                // Find the owner of the selected account by identity, without resolving the model
+                // again. A tier account is not owned by any provider block.
+                provider_id: config.bedrock_providers().find_map(|(provider, account)| {
+                    std::ptr::eq(account, bedrock).then_some(provider.id.as_str())
+                }),
+                wire_model: model.to_string(),
                 egress,
                 cancel: None,
             },
             Serves::Gateway(route) => Self::Gateway {
                 config,
                 provider: route.provider,
-                wire_model: route.sent.to_string(),
-                model_key: route.key.to_string(),
+                wire_model: route.sent.into_owned(),
+                model_key: route.key.into_owned(),
+                quota_id: route.quota_id,
+                requests_per_minute: route.requests_per_minute,
                 egress,
                 cancel: None,
                 session: None,
@@ -1632,6 +1656,11 @@ impl<'a> Backend<'a> {
         bedrock: &bravebot_config::bedrock::Bedrock,
         say: impl FnMut(String),
     ) -> Result<(), BackendError> {
+        // A Bedrock API key is sent in place of a signature, so there is no session to sign in to and
+        // no `aws` to run (BACKEND-77).
+        if bedrock.bearer_token().is_some() {
+            return Ok(());
+        }
         bravebot_bedrock::credentials::sign_in_if_needed(bedrock.profile.as_deref(), say)
             .map_err(|failure| BedrockError::Credentials(failure).into())
     }
@@ -1643,6 +1672,9 @@ impl<'a> Backend<'a> {
         say: impl FnMut(String),
         stop: &AwsStop,
     ) -> Result<(), AwsStopped> {
+        if bedrock.bearer_token().is_some() {
+            return Ok(());
+        }
         bravebot_bedrock::credentials::sign_in_if_needed_until(
             bedrock.profile.as_deref(),
             say,
@@ -1650,9 +1682,11 @@ impl<'a> Backend<'a> {
         )
     }
 
-    /// Whether one AWS account has a usable session, without signing in to it.
+    /// Whether one AWS account has a usable session, without signing in to it. An account holding a
+    /// Bedrock API key has one always, since the key needs no session (BACKEND-77).
     pub fn signed_in_to(bedrock: &bravebot_config::bedrock::Bedrock) -> bool {
-        bravebot_bedrock::credentials::is_signed_in(bedrock.profile.as_deref())
+        bedrock.bearer_token().is_some()
+            || bravebot_bedrock::credentials::is_signed_in(bedrock.profile.as_deref())
     }
 
     /// [`Backend::signed_in_to`] with the reason a profile has no usable session, `None` being the
@@ -1896,10 +1930,13 @@ impl<'a> Backend<'a> {
             }
             Self::Bedrock {
                 config,
+                provider_id,
+                wire_model,
                 egress,
                 cancel,
             } => {
-                let mut client = bedrock_client(config, egress, cancel.as_ref());
+                let mut client =
+                    bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref());
                 counted!(client, client.complete(policy, request))
             }
             Self::Gateway {
@@ -1907,6 +1944,8 @@ impl<'a> Backend<'a> {
                 provider,
                 wire_model,
                 model_key,
+                quota_id,
+                requests_per_minute,
                 egress,
                 cancel,
                 session,
@@ -1916,6 +1955,7 @@ impl<'a> Backend<'a> {
                     provider,
                     wire_model,
                     model_key,
+                    (quota_id.as_ref(), *requests_per_minute),
                     egress,
                     cancel.as_ref(),
                 )?
@@ -2011,13 +2051,16 @@ impl<'a> Backend<'a> {
             }
             Self::Bedrock {
                 config,
+                provider_id,
+                wire_model,
                 egress,
                 cancel,
             } => {
                 // What an earlier session found the model to refuse is put back before the first
                 // stream, and what this one found is kept after it (BACKEND-63).
-                crate::bedrock_refusals::around(&request.model, || {
-                    let mut client = bedrock_client(config, egress, cancel.as_ref());
+                crate::bedrock_refusals::around(wire_model, || {
+                    let mut client =
+                        bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref());
                     counted!(client, client.complete_streaming(policy, request, progress))
                 })
             }
@@ -2026,6 +2069,8 @@ impl<'a> Backend<'a> {
                 provider,
                 wire_model,
                 model_key,
+                quota_id,
+                requests_per_minute,
                 egress,
                 cancel,
                 session,
@@ -2035,6 +2080,7 @@ impl<'a> Backend<'a> {
                     provider,
                     wire_model,
                     model_key,
+                    (quota_id.as_ref(), *requests_per_minute),
                     egress,
                     cancel.as_ref(),
                 )?
@@ -2095,10 +2141,12 @@ fn aichat_client<'a>(
 /// A client for an AWS Bedrock account, stopped by `cancel` where one is given.
 fn bedrock_client<'a>(
     config: &'a bravebot_config::bedrock::Bedrock,
+    provider_id: Option<&str>,
+    wire_model: &str,
     egress: &'a Egress,
     cancel: Option<&Cancel>,
 ) -> BedrockClient<'a> {
-    let mut client = BedrockClient::new(config, egress);
+    let mut client = BedrockClient::for_route(config, egress, wire_model, provider_id);
     if let Some(cancel) = cancel {
         client = client.with_cancel(cancel.clone());
     }
@@ -2205,6 +2253,7 @@ fn gateway_client<'a>(
     provider: &'a bravebot_config::provider::Provider,
     wire_model: &str,
     model_key: &str,
+    (quota_id, requests_per_minute): (&str, Option<u64>),
     egress: &'a Egress,
     cancel: Option<&Cancel>,
 ) -> Result<GatewayClient<'a>, BackendError> {
@@ -2249,6 +2298,13 @@ fn gateway_client<'a>(
                 )),
         ),
     };
+    let client = client.with_request_rate(
+        RateKey {
+            provider: &provider.id,
+            wire_model: quota_id,
+        },
+        requests_per_minute.and_then(NonZeroU64::new),
+    );
     Ok(match cancel {
         Some(cancel) => client.with_cancel(cancel.clone()),
         None => client,
@@ -2317,6 +2373,18 @@ enum GatewayClient<'a> {
 }
 
 impl GatewayClient<'_> {
+    fn with_request_rate(self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        match self {
+            Self::Chat(client) => Self::Chat(client.with_request_rate(key, limit)),
+            Self::Messages(client) => Self::Messages(client.with_request_rate(key, limit)),
+            Self::GenerateContent(client) => {
+                Self::GenerateContent(client.with_request_rate(key, limit))
+            }
+            Self::Responses(client) => Self::Responses(client.with_request_rate(key, limit)),
+            Self::Ollama(client) => Self::Ollama(client.with_request_rate(key, limit)),
+        }
+    }
+
     /// Carry the identifier of `session` as the `prompt_cache_key`, where the block set
     /// `options.setCacheKey` and the service takes chat completions
     /// ([BACKEND-69](../../../docs/specs/backends.md#BACKEND-69)).
@@ -2494,7 +2562,12 @@ mod tests {
 
     /// Both rosters at once, so a configuration alone cannot say where a request goes.
     fn both_backends() -> Config {
-        Config::from_lookup(|key| match key {
+        Config::from_lookup(both_backends_lookup).expect("configured")
+    }
+
+    /// The variables [`both_backends`] reads, for a test that adds one.
+    fn both_backends_lookup(key: &str) -> Option<String> {
+        match key {
             env_var::USE_BEDROCK => Some("1".to_string()),
             env_var::AWS_REGION => Some("us-west-2".to_string()),
             env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".to_string()),
@@ -2504,8 +2577,7 @@ mod tests {
             // answer from one without.
             env_var::AWS_PROFILE => Some("a-profile-no-machine-has".to_string()),
             other => aichat_only(other),
-        })
-        .expect("configured")
+        }
     }
 
     /// Every roster at once, so a configuration alone cannot say where a request goes.
@@ -3824,6 +3896,148 @@ mod tests {
             sink,
         )
         .expect("policy")
+    }
+
+    /// The configured cap follows the wire ID across alias and protocol choices. A reservation
+    /// under the caller's request model or the configured map key does not fill this bucket.
+    #[test]
+    fn request_rate_gateway_uses_the_resolved_provider_and_wire_model() {
+        use bravebot_aichat::request_rate::RequestRate;
+        let config = with_providers(
+            r#"{"provider": {"rate-wiring-fixture": {
+                "options": {"baseURL": "https://example.invalid/v1", "requestsPerMinute": 9},
+                "models": {
+                    "alias": {"id": "model-on-wire", "npm": "@ai-sdk/anthropic",
+                              "options": {"requestsPerMinute": 0}},
+                    "other-alias": {"id": "model-on-wire", "options": {"requestsPerMinute": 1}}
+                }
+            }}}"#,
+        );
+        let egress = Egress::new();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "say hello");
+        let mut policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            bravebot_core::capability::CapabilitySet::from_iter([]),
+            &mut sink,
+        )
+        .unwrap();
+        let request = ChatRequest::new(
+            "not-the-selected-model",
+            vec![bravebot_aichat::protocol::Message::user("hi")],
+        );
+        let mut backend = Backend::select(&config, &egress, "rate-wiring-fixture/alias");
+        assert!(matches!(
+            &backend,
+            Backend::Gateway {
+                requests_per_minute: Some(1),
+                ..
+            }
+        ));
+        let failure = backend.complete(&mut policy, &request).unwrap_err();
+        assert_eq!(failure.diagnosis().category, Category::Blocked);
+        let key = RateKey {
+            provider: "rate-wiring-fixture",
+            wire_model: "model-on-wire",
+        };
+        assert!(
+            RequestRate::process()
+                .reserve(key, NonZeroU64::MIN)
+                .is_err()
+        );
+    }
+
+    /// The Google publisher can be implicit on the request route. Both reply paths still reserve
+    /// against the explicit quota ID, and a different publisher has its own bucket.
+    #[test]
+    fn request_rate_vertex_shares_the_default_publisher_quota() {
+        use bravebot_aichat::request_rate::RequestRate;
+        let config = with_providers(
+            r#"{"provider": {"google-vertex": {
+                "npm": "@ai-sdk/google-vertex",
+                "options": {"baseURL": "https://example.invalid/v1", "apiKey": "fake-key"},
+                "models": {
+                    "bare": {"modelID": "gemini-quota", "options": {"requestsPerMinute": 2}},
+                    "explicit": {"modelID": "google/gemini-quota"},
+                    "other": {"modelID": "other/gemini-quota", "options": {"requestsPerMinute": 1}}
+                }
+            }}}"#,
+        );
+        let egress = Egress::new();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "say hello");
+        let mut policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            bravebot_core::capability::CapabilitySet::from_iter([]),
+            &mut sink,
+        )
+        .unwrap();
+        let request = ChatRequest::new(
+            "not-the-selected-model",
+            vec![bravebot_aichat::protocol::Message::user("hi")],
+        );
+        let mut bare = Backend::select(&config, &egress, "google-vertex/bare");
+        let explicit = Backend::select(&config, &egress, "google-vertex/explicit");
+        for (backend, spelling) in [(&bare, "gemini-quota"), (&explicit, "google/gemini-quota")] {
+            assert!(matches!(
+                backend,
+                Backend::Gateway { wire_model, quota_id, requests_per_minute: Some(2), .. }
+                    if wire_model == spelling && quota_id == "google/gemini-quota"
+            ));
+        }
+        let whole = bare.complete(&mut policy, &request);
+        let streamed = bare.complete_streaming(&mut policy, &request, |_| {});
+        for result in [whole, streamed] {
+            let failure = result.unwrap_err();
+            assert_eq!(failure.diagnosis().category, Category::Blocked);
+        }
+        let reserve = |wire_model, limit| {
+            RequestRate::process().reserve(
+                RateKey {
+                    provider: "google-vertex",
+                    wire_model,
+                },
+                limit,
+            )
+        };
+        let cap = NonZeroU64::new(2).unwrap();
+        assert!(reserve("google/gemini-quota", cap).is_err());
+        assert!(reserve("gemini-quota", NonZeroU64::MIN).is_ok());
+        assert!(reserve("other/gemini-quota", NonZeroU64::MIN).is_ok());
+    }
+
+    /// A configured block mentioning a tier model must not lend its provider identity or cap to
+    /// the tier account that actually serves the model.
+    #[test]
+    fn request_rate_bedrock_uses_the_selected_accounts_identity() {
+        let config = with_providers(
+            r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "requestsPerMinute": 7},
+                "models": {"opus-arn": {}, "bedrock-rate-fixture": {"options": {"requestsPerMinute": 2}}}
+            }}}"#,
+        );
+        let egress = Egress::new();
+        for (model, provider, limit) in [
+            ("opus-arn", None, None),
+            ("bedrock-rate-fixture", Some("amazon-bedrock"), Some(2)),
+        ] {
+            let Backend::Bedrock {
+                config,
+                provider_id,
+                wire_model,
+                ..
+            } = Backend::select(&config, &egress, model)
+            else {
+                unreachable!("{model} must select Bedrock");
+            };
+            assert_eq!(provider_id, provider);
+            assert_eq!(wire_model, model);
+            assert_eq!(config.requests_per_minute_for(&wire_model), limit);
+        }
     }
 
     /// XAI-16: a request on an account model is made in chat completions to the serving host, with the
@@ -6717,6 +6931,7 @@ mod tests {
             route.provider,
             route.sent.as_ref(),
             route.key.as_ref(),
+            (route.quota_id.as_ref(), route.requests_per_minute),
             &egress,
             None,
         )
@@ -7163,6 +7378,7 @@ mod tests {
                 route.provider,
                 route.sent.as_ref(),
                 route.key.as_ref(),
+                (route.quota_id.as_ref(), route.requests_per_minute),
                 &egress,
                 None
             )
@@ -7294,6 +7510,44 @@ mod tests {
         let config = Config::from_lookup(aichat_only).expect("configured");
         assert!(!Backend::needs_sign_in(&config, DEFAULT_MODEL));
         assert!(!Backend::needs_sign_in(&config, "opus-arn"));
+    }
+
+    /// BACKEND-77: with a Bedrock API key held the account needs no sign-in, and signing in does
+    /// nothing: no `aws` is run and nothing is said. The same account without the key still needs
+    /// one and attempts it, so the answer comes from the key and not from the profile.
+    ///
+    /// The faults this rejects: a key account asked to sign in, and a sign-in run for it, which
+    /// starts the AWS CLI on a machine that has none.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn an_account_holding_a_bedrock_api_key_needs_no_sign_in_and_runs_none() {
+        let configured = |key: Option<&'static str>| {
+            Config::from_lookup(move |name| match name {
+                env_var::BEDROCK_BEARER_TOKEN => key.map(str::to_string),
+                other => both_backends_lookup(other),
+            })
+            .expect("configured")
+        };
+
+        let held = configured(Some("a-bedrock-key"));
+        let bedrock = held.bedrock_for("opus-arn").expect("the account");
+        assert!(bedrock.bearer_token().is_some());
+        assert!(Backend::signed_in_to(bedrock));
+        assert!(!Backend::needs_sign_in(&held, "opus-arn"));
+        let mut said = Vec::new();
+        assert!(Backend::sign_in_if_needed(&held, "opus-arn", |line| said.push(line)).is_ok());
+        assert!(Backend::sign_in_to(bedrock, |line| said.push(line)).is_ok());
+        assert!(
+            Backend::sign_in_to_until(bedrock, |line| said.push(line), &AwsStop::new()).is_ok()
+        );
+        assert!(said.is_empty(), "{said:?}");
+
+        let none = configured(None);
+        assert!(!Backend::signed_in_to(
+            none.bedrock_for("opus-arn").expect("the account")
+        ));
+        assert!(Backend::needs_sign_in(&none, "opus-arn"));
+        assert!(Backend::sign_in_if_needed(&none, "opus-arn", |_| {}).is_err());
     }
 
     /// Signing in is a no-op for anything this configuration does not serve, so a caller may ask
@@ -7752,6 +8006,7 @@ mod tests {
             route.provider,
             route.sent.as_ref(),
             route.key.as_ref(),
+            (route.quota_id.as_ref(), route.requests_per_minute),
             &egress,
             None,
         )
@@ -7795,6 +8050,25 @@ mod tests {
             why.status, None,
             "a status was reported for a request that was never signed: {why:?}"
         );
+    }
+
+    #[test]
+    fn aws_refusing_a_held_api_key_is_unauthorized_and_does_not_say_to_sign_in() {
+        let refused = BackendError::from(BedrockError::KeyRefused(
+            bravebot_net::EgressError::Status {
+                url: "https://bedrock-runtime.example/model/converse".into(),
+                status: 403,
+                retry_after: None,
+                body: None,
+            },
+        ));
+        let why = refused.diagnosis();
+        assert_eq!(why.category, Category::Unauthorized, "{why:?}");
+        assert_eq!(why.status, Some(403), "{why:?}");
+        let said = refused.to_string();
+        assert!(said.contains("AWS_BEARER_TOKEN_BEDROCK"), "{said}");
+        assert!(!said.to_lowercase().contains("sign in"), "{said}");
+        assert!(!said.contains("https://"), "{said}");
     }
 
     /// BACKEND-37: every source of a refused credential is diagnosed as unauthorized, which is the
