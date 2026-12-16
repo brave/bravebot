@@ -129229,4 +129229,131 @@ mod request_attribution {
             "the total changed"
         );
     }
+
+    /// A turn whose one request ends in a reply that cannot be used, after the service measured
+    /// it. A single attempt is allowed, so the failed reply is the only request there is.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn run_one_failed_reply(
+        reply: String,
+    ) -> (bravebot_agent::report::RecordingReporter, RecordingSink) {
+        let scratch = Scratch::new("request-attribution-failed");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) = serve_script(vec![Served::BrokenReply(reply)]);
+        let config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
+            max_retries: Some(0),
+            ..bravebot_config::provider::Patience::default()
+        });
+        let mut reporter = bravebot_agent::report::RecordingReporter::default();
+        let mut sink = RecordingSink::new();
+        let completed = turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("read the file").with_model(Some("primary-model".into())),
+            &mut bravebot_agent::Conversation::new(),
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut sink,
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        );
+        assert!(completed.outcome.is_err(), "the turn did not fail");
+        assert_eq!(received.try_iter().count(), 1, "more than one request");
+        (reporter, sink)
+    }
+
+    /// SESSION-42: a reply that could not be used still cost what the service measured, so it is
+    /// one entry, attributed to the model it was sent for, and the entries add up to the total.
+    ///
+    /// The regression it rejects: a failed reply that is counted in the total and left out of the
+    /// attribution, so that the entries add up to less than the turn spent.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_reply_that_failed_after_it_was_measured_is_one_entry() {
+        let (reporter, sink) = run_one_failed_reply(reply_with_usage("lost", 100, 7));
+        assert_eq!(
+            figures(&reporter.requests_served),
+            vec![("aichat".into(), "primary-model".into(), 107, 100, 7)]
+        );
+        assert_eq!(
+            reporter.spent.last().expect("a total").tokens,
+            107,
+            "the total changed"
+        );
+        assert_eq!(
+            trail(&sink),
+            vec!["round 0: aichat served primary-model, 107 tokens (100 sent, 7 written)"]
+        );
+    }
+
+    /// SESSION-42: a delegate's requests are charged to the turn that started it but are not in
+    /// that turn's list of requests served, which holds the planner's own.
+    ///
+    /// The regression it rejects: listing the delegate's requests as the turn's, which names a
+    /// request the turn's planner never made and counts it a second time beside the delegate's
+    /// own total.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegates_requests_are_not_in_the_turns_list() {
+        let scratch = Scratch::new("request-attribution-delegate");
+        std::fs::write(scratch.path.join("a.txt"), "body").expect("file");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, _received, held) = serve_by_marker_in(
+            vec![
+                (
+                    "DELEGATE-THE-WORK",
+                    vec![
+                        tool_request_with_usage(
+                            "spawn_agent",
+                            r#"{"kind":"reader","task":"DO-THE-WORK"}"#,
+                            50,
+                            5,
+                        ),
+                        reply_with_usage("waiting", 60, 6),
+                        reply_with_usage("done", 70, 7),
+                    ],
+                ),
+                (
+                    "DO-THE-WORK",
+                    vec![
+                        tool_request_with_usage("read_file", r#"{"path":"a.txt"}"#, 1000, 100),
+                        reply_with_usage("read it", 2000, 200),
+                    ],
+                ),
+            ],
+            Order::After {
+                held: "DO-THE-WORK",
+                after: "DELEGATE-THE-WORK",
+                asked: 2,
+            },
+        );
+        let config = config_for(&endpoint);
+        let mut reporter = bravebot_agent::report::RecordingReporter::default();
+        let mut sink = RecordingSink::new();
+        turns::run_cancellable(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("DELEGATE-THE-WORK"),
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut sink,
+            trusting_the_workspace(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("turn runs");
+        assert!(held.load(Ordering::SeqCst), "the delegate was not held");
+        let own: Vec<u64> = reporter.requests_served.iter().map(|e| e.tokens).collect();
+        assert_eq!(
+            own,
+            vec![55, 66, 77],
+            "the list holds more or less than the planner's own requests"
+        );
+        assert!(
+            reporter.spent.last().expect("a total").tokens > 55 + 66 + 77,
+            "the delegate's tokens are not in the turn's total"
+        );
+    }
 }

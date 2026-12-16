@@ -2550,6 +2550,8 @@ be checked against the totals without changing them.
 `verified-by: bravebot_agent::turn::each_request_is_attributed_to_the_service_and_model_it_was_sent_for`
 `verified-by: bravebot_agent::turn::a_request_sent_to_the_fallback_is_attributed_to_it`
 `verified-by: bravebot_agent::turn::a_request_that_needed_retries_is_one_entry`
+`verified-by: bravebot_agent::turn::a_reply_that_failed_after_it_was_measured_is_one_entry`
+`verified-by: bravebot_agent::turn::a_delegates_requests_are_not_in_the_turns_list`
 `verified-by: bravebot_agent::backend::the_service_an_entry_names_is_the_providers_id_or_the_closed_word`
 `verified-by: bravebot_agent::breakdown::the_requests_are_grouped_by_service_and_model_in_first_use_order`
 `verified-by: bravebot_agent::breakdown::a_row_total_saturates`
