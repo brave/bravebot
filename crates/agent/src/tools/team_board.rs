@@ -93,17 +93,10 @@ fn append<S: Sink>(
     };
     let added = proposed.len();
     let ready: Vec<&str> = appended
-        .tasks()
-        .iter()
-        .skip(held.tasks().len())
-        .filter(|task| {
-            task.dependencies().iter().all(|dependency| {
-                appended.tasks().iter().any(|other| {
-                    other.id() == dependency
-                        && other.status() == bravebot_core::board::Status::Finished
-                })
-            })
-        })
+        .ready()
+        .into_iter()
+        .filter(|&at| at >= held.tasks().len())
+        .filter_map(|at| appended.tasks().get(at))
         .map(|task| task.id())
         .collect();
     let ready = match ready.is_empty() {
