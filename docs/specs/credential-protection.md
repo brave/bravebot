@@ -645,13 +645,17 @@ states and pins, covering the signing key, its key id and every variable a gatew
 block names as the home of its token, exempting a line the person typed at the `!` prompt, and switched off
 only by an environment variable rather than by any settings file. The gateway variables come from the
 effective provider configuration ([RUN-12](tools/run.md#RUN-12)), so a block naming a variable of its
-own is covered without a list of well-known gateways.
+own is covered without a list of well-known gateways. A Bedrock API key, `AWS_BEARER_TOKEN_BEDROCK`
+([BACKEND-77](backends.md#BACKEND-77)), is one of the credentials this agent holds for itself and is
+withheld in the same way: it is the fourth name that is always withheld, beside the signing key, its
+key id and the crash report submission URL, so no program a stage runs and no `aws` this crate
+starts is handed it.
 
 **Why not wider.** The person's own environment is left alone: asking a program to use credentials
 they already have is an ordinary request, and a name filter cannot tell one of those from an
 exfiltration.
 
-**What it does not reach.** Where the backend is reached through Bedrock, what this agent
+**What it does not reach.** Where the backend is reached through Bedrock by signing, what this agent
 authenticates with is the machine's own cloud credentials, and those are the ones the paragraph above deliberately leaves in place: the clause
 holds for the signing key and does not hold for that configuration. Withholding there is a question
 about the profile this agent resolved for itself, which it knows, rather than about a name. The CLI
@@ -733,6 +737,7 @@ is owed there is the test, which scans the trail for every secret the process ho
 `verified-by: bravebot_tui::editor::the_editor_a_click_opens_is_started_without_this_agents_own_credentials`
 `verified-by: bravebot_bedrock::credentials::the_machines_own_aws_configuration_still_reaches_the_cli`
 `verified-by: bravebot_config::scrub::a_name_from_the_settings_file_is_not_one_of_this_agents_own`
+`verified-by: bravebot_config::scrub::a_bedrock_api_key_is_withheld_without_being_configured`
 `verified-by: bravebot_config::scrub::the_variables_a_provider_block_names_are_withheld`
 `verified-by: bravebot_agent::exec::a_gateways_environment_token_does_not_reach_a_program_it_runs`
 `verified-by: bravebot_agent::confine::tests::a_windows_session_on_the_home_directory_is_refused_for_the_state_directory`
@@ -748,6 +753,8 @@ is owed there is the test, which scans the trail for every secret the process ho
 `verified-by: bravebot_cli::xai_sign_in::a_sign_in_runs_end_to_end_and_no_value_it_handled_is_shown_or_kept_but_in_the_file`
 `verified-by: bravebot_aichat::client::an_openai_key_is_in_no_error_event_log_or_reply_on_the_roster_and_chat_paths`
 `verified-by: bravebot_cli::running::an_openai_key_is_in_no_file_a_run_writes_and_nothing_it_prints`
+`verified-by: bravebot_cli::running::an_azure_key_is_in_no_file_a_run_writes_and_nothing_it_prints`
+`verified-by: bravebot_aichat::client::an_azure_key_the_service_echoes_in_its_refusal_is_in_no_error_event_or_log_line`
 
 <a id="CRED-15"></a>
 ### CRED-15: what a turn reads is scanned before the planner receives it
@@ -1070,7 +1077,7 @@ settings file makes on the way to one, the buffers a stored gateway key passes t
 the stored premium key passes through.
 The process lowers its core dump limit to nothing before it reads the first credential, and every
 credential the backend configuration resolves is kept in a `Secret`, the gateway token in a settings
-file included. Reading that file fills buffers of its own: the text it was read into, the document
+file and a Bedrock API key ([BACKEND-77](backends.md#BACKEND-77)) included. Reading that file fills buffers of its own: the text it was read into, the document
 the parse made of it, and whatever a stronger layer displaced by restating a gateway a weaker one
 had stated. The text is cleared as the parse answers, whatever it answered, and the document clears
 itself and what it displaced when it goes. Every reader of a settings file holds the document rather
@@ -1233,8 +1240,8 @@ credential would have landed in a file is not thereby told what would end the on
 hold. CRED-15's scan of what a turn reads reports the same way and reaches this record no more
 than the other one does. What exists is the record and one surface that reads it, `doctor`, which
 reports
-what would end each credential this configuration holds, a gateway's bearer token, the premium key and the search key
-included, and the ChatGPT sign-in and the xAI sign-in of a machine that made
+what would end each credential this configuration holds, a gateway's bearer token, the premium key, the search key
+and a Bedrock API key ([BACKEND-77](backends.md#BACKEND-77)) included, and the ChatGPT sign-in and the xAI sign-in of a machine that made
 one ([CHATGPT-6](chatgpt-sign-in.md#CHATGPT-6), [XAI-12](xai-sign-in.md#XAI-12)), each reported from its file
 rather than from the configuration, since the file is held on every machine that made a sign-in. A gateway key stored with `bravebot auth login gateway`
 is named as stored, since neither the environment nor a settings file shows where it came from, and
@@ -1248,11 +1255,16 @@ key in the file has stopped being sent. The
 search key is named by the source it came from: the variable `webSearch.env` names or the file
 `webSearch.keyFile` names, and the account says that unsetting the variable or removing the setting or
 the file ends this machine's custody and that the key keeps working at Brave until it is revoked in the
-Brave Search API dashboard, which is the only surface that revokes it. A scan reaching it later reads
+Brave Search API dashboard, which is the only surface that revokes it. A Bedrock API key is named as held
+and never printed, and the account says that unsetting the variable or removing it from the settings file
+ends this machine's custody and that the key keeps working at AWS until it is deleted or made inactive in the
+AWS console for the IAM user it belongs to. Where a key is held a request signs with neither the AWS access
+key nor the session, so those two are not listed for that account. A scan reaching it later reads
 that record rather than writing a second one.
 
 `verified-by: bravebot_config::lib::a_build_that_cannot_sign_for_itself_holds_no_signing_key_to_account_for`
 `verified-by: bravebot_config::lib::an_aws_account_holds_both_arrangements_and_they_end_differently`
+`verified-by: bravebot_config::lib::an_aws_account_holding_a_bedrock_api_key_is_accounted_for_as_the_key_alone`
 `verified-by: bravebot_config::lib::a_gateway_token_is_a_credential_this_configuration_holds`
 `verified-by: bravebot_config::provider::the_host_a_token_would_be_ended_at_carries_no_other_part_of_the_endpoint`
 `verified-by: bravebot_bedrock::credentials::a_session_token_is_what_says_what_would_end_a_credential`

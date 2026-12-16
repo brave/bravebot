@@ -1222,6 +1222,7 @@ mod tests {
             env_var::KEY_ID,
             env_var::CONTEXT_BUDGET,
             env_var::SUBPROCESS_ENV_SCRUB,
+            env_var::BEDROCK_BEARER_TOKEN,
             "model",
             // How hard a model thinks is what it costs and how long it takes, not where the request
             // goes, so it is a preference on the footing the theme is one (BACKEND-43).
@@ -1441,6 +1442,25 @@ mod tests {
         let gateways = managed.gateways().expect("a block");
         assert_eq!(gateways.len(), 1);
         assert_eq!(gateways[0].id, "approved");
+    }
+
+    /// BACKEND-78: an `amazon-bedrock` entry in the managed file is read as any entry of the block
+    /// is, so the host it states is the one its requests reach. The regression rejected: the
+    /// managed reading dropping the entry or its endpoint, which leaves the regional host where an
+    /// administrator pinned a VPC endpoint.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_managed_amazon_bedrock_entry_states_its_endpoint() {
+        let managed = scratch(
+            "managed-bedrock-endpoint",
+            r#"{"provider": {"amazon-bedrock": {"options": {
+                "region": "us-west-2", "endpoint": "https://vpce-0abc.bedrock-runtime.example.com"
+            }}}}"#,
+        );
+        let gateways = managed.gateways().expect("a block");
+        assert_eq!(gateways.len(), 1);
+        let account = gateways[0].bedrock.as_ref().expect("an AWS account");
+        assert_eq!(account.host(), "vpce-0abc.bedrock-runtime.example.com");
     }
 
     /// The case every machine is in. Nothing is pinned, nothing is reported, and the report says

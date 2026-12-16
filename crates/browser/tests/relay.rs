@@ -459,10 +459,19 @@ fn a_connection_trickling_bytes_without_the_secret_is_closed_in_time() {
 /// Connections that have not presented the secret are held to a number. One past it is closed as
 /// soon as it is accepted, while the ones before it are still being waited for, so connections
 /// nobody authenticates cannot use up the host's threads.
+///
+/// The host closes a waiting connection by itself [`SECRET_TIMEOUT`] after it was accepted, and
+/// that figure is fixed, so the checks have to be made well inside it. A host that has only just
+/// started may be slow to take its first connections, so a request is first carried through the
+/// host as the good peer would, which shows its accept loop is running before the connections that
+/// are counted are opened. They are opened one after another with nothing between them.
 #[test]
 fn connections_waiting_for_the_secret_are_held_to_a_number() {
     let directory = installed_for(OURS);
-    let _extension = Extension::connect(directory.path(), OURS);
+    let extension = Extension::connect(directory.path(), OURS);
+    let mut peer = Peer::connect(directory.path(), &secret(directory.path()));
+    peer.send(&json!({"id": 1, "method": "list_tabs", "params": {}}));
+    assert_eq!(extension.request()["method"], "list_tabs");
 
     let mut waiting: Vec<UnixStream> = (0..WAITING_LIMIT).map(|_| idle(directory.path())).collect();
     let mut one_too_many = idle(directory.path());

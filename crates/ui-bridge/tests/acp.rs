@@ -15,6 +15,7 @@ mod endpoint;
 #[path = "../../session/test-support/profile.rs"]
 mod test_profile;
 
+use bravebot_agent::sign_in::Way;
 use bravebot_ui_bridge::acp::Acp;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -45,8 +46,12 @@ impl Editor {
 
     /// An adapter whose settings are `settings` and the scripted endpoint as a gateway besides.
     fn on_settings(mut settings: Value, endpoint: &str, project: &Path) -> Self {
+        // A test that needs a roster of its own names the models under `provider.acp-test.models`;
+        // the address is the scripted endpoint's either way.
+        let models = settings["provider"]["acp-test"]["models"].clone();
         settings["provider"] = json!({"acp-test": {
-            "options": {"baseURL": endpoint}, "models": {"test": {}}
+            "options": {"baseURL": endpoint},
+            "models": if models.is_null() { json!({"test": {}}) } else { models },
         }});
         // Beside the project and not in it: a file inside a directory a stage may write is read as
         // a checkout's file where the sandbox cannot hold one file back (PERM-14), which would
@@ -219,6 +224,258 @@ fn run_write(answer: impl FnOnce(&mut Editor) -> Value, name: &str) -> (bool, Va
     let asked = answer(&mut editor);
     let done = editor.response(prompt);
     (project.join("output.txt").exists(), asked, done)
+}
+
+/// An adapter that offers `ways` as authentication methods, with no settings file: what a
+/// launcher whose command runs `auth login` for them builds (ACP-15).
+fn offering(ways: &[Way]) -> Editor {
+    let (sent, written) = mpsc::channel();
+    Editor {
+        acp: Acp::new(
+            Box::new(move |message| drop(sent.send(message))),
+            Box::new(|| {}),
+            None,
+        )
+        .offering_sign_in(ways),
+        written,
+        seen: Vec::new(),
+        cursor: 0,
+        next: 0,
+    }
+}
+
+fn initialize_with(editor: &mut Editor, capabilities: Value) -> Value {
+    let mut params = json!({"protocolVersion": 1});
+    params["clientCapabilities"] = capabilities;
+    let id = editor.request("initialize", params);
+    editor.response(id)["result"].clone()
+}
+
+/// ACP-15: a client that advertised `auth.terminal` is offered one terminal method for each way
+/// the launcher can run, whose `args` are the flag and the way's word. The regression it rejects:
+/// `authMethods` left empty, or a method without its type or arguments, which the client cannot
+/// run.
+#[test]
+fn a_client_that_runs_terminals_is_offered_a_terminal_method_for_each_way() {
+    let mut editor = offering(&Way::ALL);
+    let result = initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+    let methods = result["authMethods"].as_array().unwrap();
+    assert_eq!(methods.len(), Way::ALL.len());
+    for (method, way) in methods.iter().zip(Way::ALL) {
+        assert_eq!(method["id"], way.name());
+        assert_eq!(method["type"], "terminal");
+        assert_eq!(method["args"], json!(["--login", way.name()]));
+        assert!(method.get("env").is_none(), "{method}");
+    }
+}
+
+/// ACP-15: every method has an id, a name and a description, and the words are the catalog's: none
+/// is empty and none is the id. The regression it rejects: a method with no words for the editor
+/// to show, or the id drawn as its name.
+#[test]
+fn every_method_has_a_name_and_a_description_from_the_catalog() {
+    for capabilities in [json!({"auth": {"terminal": true}}), json!({})] {
+        let mut editor = offering(&Way::ALL);
+        let result = initialize_with(&mut editor, capabilities);
+        assert_eq!(
+            result["authMethods"].as_array().unwrap().len(),
+            Way::ALL.len()
+        );
+        for method in result["authMethods"].as_array().unwrap() {
+            let id = method["id"].as_str().unwrap();
+            let name = method["name"].as_str().unwrap();
+            let description = method["description"].as_str().unwrap();
+            assert!(!name.is_empty() && name != id, "{method}");
+            assert!(!description.is_empty(), "{method}");
+        }
+    }
+}
+
+/// ACP-15 (3476-12, 3476-13): the ids are the closed list `bravebot auth login` has, `leo` and the
+/// ids of provider blocks the settings name among them not. A settings file that names a provider
+/// block, a model and a service id of its own changes none of the ids offered, and `authenticate`
+/// refuses each of those words with the invalid-parameters code, since the editor's `methodId` is
+/// compared only with the constants the agent built. The regressions it rejects: a method built
+/// per configured provider or from a service's reply, and an id accepted because configuration
+/// holds it.
+#[test]
+fn the_method_ids_are_the_closed_list_whatever_the_settings_name() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("closed-list");
+    let settings = project.with_file_name("closed-list-test-settings.json");
+    std::fs::write(
+        &settings,
+        json!({"model": "work/m", "provider": {
+            "work": {"options": {"baseURL": "https://work.example/v1"}, "models": {"m": {}}},
+            "leo": {"options": {"baseURL": "https://leo.example/v1"}, "models": {"m": {}}},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let (sent, written) = mpsc::channel();
+    let mut editor = Editor {
+        acp: Acp::new(
+            Box::new(move |message| drop(sent.send(message))),
+            Box::new(|| {}),
+            Some(settings),
+        )
+        .offering_sign_in(&Way::ALL),
+        written,
+        seen: Vec::new(),
+        cursor: 0,
+        next: 0,
+    };
+    let result = initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+    let ids: Vec<&str> = result["authMethods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|method| method["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "brave", "bedrock", "import", "gateway", "chatgpt", "xai", "google"
+        ]
+    );
+    for word in ["work", "leo", "work/m", "openrouter"] {
+        let id = editor.request("authenticate", json!({"methodId": word}));
+        let response = editor.response(id);
+        assert_eq!(response["error"]["code"], -32602, "{word}: {response}");
+    }
+}
+
+/// ACP-15: a client that did not advertise `auth.terminal`, or advertised it false, is offered the
+/// same methods without a type, arguments or environment, and each description names the command
+/// to type in a terminal. The regression it rejects: terminal methods sent to a client that cannot
+/// run them, or methods that do not say what to type.
+#[test]
+fn a_client_that_runs_no_terminal_is_offered_methods_that_name_the_command_to_type() {
+    for capabilities in [
+        json!({}),
+        json!({"auth": {}}),
+        json!({"auth": {"terminal": false}}),
+    ] {
+        let mut editor = offering(&Way::ALL);
+        let result = initialize_with(&mut editor, capabilities.clone());
+        let methods = result["authMethods"].as_array().unwrap();
+        assert_eq!(methods.len(), Way::ALL.len(), "{capabilities}");
+        for (method, way) in methods.iter().zip(Way::ALL) {
+            assert_eq!(method["id"], way.name());
+            for key in ["type", "args", "env"] {
+                assert!(method.get(key).is_none(), "{key} in {method}");
+            }
+            let description = method["description"].as_str().unwrap();
+            assert!(
+                description.contains(&format!("bravebot auth login {}", way.name())),
+                "{description}"
+            );
+        }
+    }
+}
+
+/// ACP-15: an adapter whose launcher passed no ways, as `bravebot-acp` does, advertises none,
+/// whatever the client can run, and refuses every id. The regression it rejects: methods
+/// advertised that the launcher's own command cannot run.
+#[test]
+fn a_launcher_that_runs_no_sign_in_offers_no_method() {
+    for capabilities in [json!({"auth": {"terminal": true}}), json!({})] {
+        let mut editor = offering(&[]);
+        let result = initialize_with(&mut editor, capabilities);
+        assert_eq!(result["authMethods"], json!([]));
+        let id = editor.request("authenticate", json!({"methodId": "brave"}));
+        assert!(editor.response(id).get("error").is_some());
+    }
+}
+
+/// ACP-15: only the ways the launcher passed are offered, in the order it passed them. The
+/// regression it rejects: every way offered whatever the launcher passed.
+#[test]
+fn only_the_ways_the_launcher_passed_are_offered() {
+    let mut editor = offering(&[Way::Xai, Way::Brave]);
+    let result = initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+    let ids: Vec<_> = result["authMethods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|method| method["id"].clone())
+        .collect();
+    assert_eq!(ids, [json!("xai"), json!("brave")]);
+}
+
+/// ACP-15: `authenticate` with an id the agent did not advertise is a refusal, whatever the id.
+/// An id `bravebot auth login` would take but this launcher did not offer is refused too. The
+/// regression it rejects: every `authenticate` answered with a success whatever the id.
+#[test]
+fn authenticate_refuses_an_id_the_agent_did_not_advertise() {
+    let mut editor = offering(&[Way::Brave]);
+    initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+    for params in [
+        json!({"methodId": "nonesuch"}),
+        json!({"methodId": "xai"}),
+        json!({"methodId": "BRAVE"}),
+        json!({"methodId": ""}),
+        json!({"methodId": 7}),
+        json!({}),
+    ] {
+        let id = editor.request("authenticate", params.clone());
+        let response = editor.response(id);
+        assert_eq!(response["error"]["code"], -32602, "{params}: {response}");
+        assert!(response.get("result").is_none(), "{params}: {response}");
+    }
+}
+
+/// ACP-15: `authenticate` for an advertised way answers whether `bravebot auth status` finds that
+/// way signed in now. Before the key is stored it is the authentication-required error, which names
+/// the command to run; once the key is stored it is a success. A way the person is not signed in to
+/// stays refused after another way's key is stored, and the answer never carries the key. The
+/// regressions it rejects: a success for every advertised id whether or not a sign-in is held, a
+/// refusal for every one, and a success for a way because some other way is signed in.
+#[test]
+fn authenticate_succeeds_only_for_a_way_that_is_signed_in() {
+    const KEY: &str = "placeholder-brave-key-for-acp-15";
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = offering(&[Way::Brave, Way::Xai]);
+    initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+
+    let id = editor.request("authenticate", json!({"methodId": "brave"}));
+    let response = editor.response(id);
+    assert_eq!(response["error"]["code"], -32000, "{response}");
+    assert!(response.get("result").is_none(), "{response}");
+    let said = response["error"]["message"].as_str().unwrap();
+    assert!(said.contains("bravebot auth login brave"), "{said}");
+    // The words are the catalog's (LOCALE-1), made with the way and the command a person types.
+    assert_eq!(
+        said,
+        bravebot_i18n::t!(
+            acp_auth_not_signed_in,
+            way = "brave",
+            command = "bravebot auth login brave"
+        )
+        .to_string()
+    );
+
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    bravebot_agent::key_entry::store_brave_key(
+        &directory,
+        &bravebot_config::Secret::new(KEY.to_string()),
+    )
+    .unwrap();
+
+    let id = editor.request("authenticate", json!({"methodId": "brave"}));
+    let response = editor.response(id);
+    assert_eq!(response["result"], json!({}), "{response}");
+    assert!(!response.to_string().contains(KEY), "{response}");
+
+    let id = editor.request("authenticate", json!({"methodId": "xai"}));
+    let response = editor.response(id);
+    assert_eq!(response["error"]["code"], -32000, "{response}");
+    assert!(!response.to_string().contains(KEY), "{response}");
 }
 
 #[test]
@@ -576,6 +833,344 @@ fn an_editor_selects_three_modes_and_bypass_is_refused() {
         let answer = editor.response(id);
         assert_eq!(answer["error"]["code"], -32602, "{mode:?}: {answer}");
     }
+}
+
+/// ACP-14: `session/new` lists the options the session has, a `mode` option among them that
+/// mirrors the three modes and the session's own, and `session/set_config_option` answers for it
+/// with the whole list. A value the list does not offer, and an option it does not hold, are errors.
+///
+/// Rejects: a list with no `mode` option, a mode option that offers bypass or auto, a reply that
+/// carries only the changed option, and a value outside the list taken as a change.
+#[test]
+fn an_editor_changes_the_mode_through_the_options_the_session_lists() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("config-mode");
+    let mut editor = Editor::on("http://127.0.0.1:9", &project);
+    let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let made = editor.response(id)["result"].clone();
+    let session = made["sessionId"].as_str().unwrap().to_string();
+    let option_of = |options: &Value, name: &str| {
+        options
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|option| option["id"] == name)
+            .cloned()
+    };
+    let mode = option_of(&made["configOptions"], "mode").unwrap();
+    assert_eq!(mode["category"], "mode");
+    assert_eq!(mode["type"], "select");
+    assert_eq!(mode["currentValue"], "ask");
+    let offered: Vec<&str> = mode["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(offered, ["ask", "acceptEdits", "plan"]);
+    let id = editor.request(
+        "session/set_config_option",
+        json!({"sessionId": session, "configId": "mode", "value": "plan"}),
+    );
+    let answer = editor.response(id);
+    let mode = option_of(&answer["result"]["configOptions"], "mode").unwrap();
+    assert_eq!(mode["currentValue"], "plan", "{answer}");
+    for (config, value) in [("mode", "bypass"), ("mode", "auto"), ("nonsense", "x")] {
+        let id = editor.request(
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": config, "value": value}),
+        );
+        let answer = editor.response(id);
+        assert_eq!(
+            answer["error"]["code"], -32602,
+            "{config} {value}: {answer}"
+        );
+    }
+}
+
+impl Editor {
+    /// Every `session/update` the editor was sent so far whose kind is `kind`, oldest first.
+    fn updates(&self, kind: &str) -> Vec<Value> {
+        self.seen
+            .iter()
+            .filter(|message| message["method"] == "session/update")
+            .map(|message| message["params"]["update"].clone())
+            .filter(|update| update["sessionUpdate"] == kind)
+            .collect()
+    }
+
+    /// `session/set_config_option` and the response to it.
+    fn set_option(&mut self, session: &str, config: &str, value: &str) -> Value {
+        let id = self.request(
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": config, "value": value}),
+        );
+        self.response(id)
+    }
+}
+
+/// The option of the list `options` that has the id `name`.
+fn option_of(options: &Value, name: &str) -> Option<Value> {
+    options
+        .as_array()?
+        .iter()
+        .find(|option| option["id"] == name)
+        .cloned()
+}
+
+/// What an option offers, in the order it lists them.
+fn values_of(option: &Value) -> Vec<String> {
+    option["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["value"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The roster two models large, for a test of the `model` option.
+fn two_models() -> Value {
+    json!({
+        "model": "acp-test/test",
+        "provider": {"acp-test": {"models": {"test": {}, "other": {}}}},
+    })
+}
+
+/// ACP-14, rows 3 and 6: the `model` option lists the models of the person's roster and nothing
+/// else, and a pick of one of them is held for the session and sent as the model of the next turn.
+/// A value that is not in the roster is refused, a free string among them, and the option keeps its
+/// value.
+///
+/// Rejects: a `model` option that is absent or lists models the roster does not have, a pick that
+/// is taken but not sent with the turn (the turn goes to the configured model), a reply that does
+/// not hold the new value, and a model id not in the list taken as a pick.
+#[test]
+fn an_editor_picks_a_model_from_the_roster_and_the_next_turn_runs_on_it() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("config-model");
+    let (config, requests, server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on_settings(two_models(), &config.endpoint, &project);
+    let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let made = editor.response(id)["result"].clone();
+    let session = made["sessionId"].as_str().unwrap().to_string();
+    let model = option_of(&made["configOptions"], "model").unwrap();
+    assert_eq!(model["category"], "model");
+    assert_eq!(model["type"], "select");
+    assert_eq!(model["currentValue"], "acp-test/test", "{model}");
+    let mut offered = values_of(&model);
+    offered.sort();
+    assert_eq!(offered, ["acp-test/other", "acp-test/test"]);
+
+    for value in ["acp-test/missing", "other", "", "acp-test/other "] {
+        let answer = editor.set_option(&session, "model", value);
+        assert_eq!(answer["error"]["code"], -32602, "{value:?}: {answer}");
+    }
+    let answer = editor.set_option(&session, "model", "acp-test/other");
+    let model = option_of(&answer["result"]["configOptions"], "model").unwrap();
+    assert_eq!(model["currentValue"], "acp-test/other", "{answer}");
+    assert!(
+        option_of(&answer["result"]["configOptions"], "mode").is_some(),
+        "the reply was not the whole list: {answer}"
+    );
+
+    let prompt = editor.prompt(&session, text("hello"));
+    editor.answer_next(selected("allow-once"));
+    editor.response(prompt);
+    server.join().unwrap();
+    let sent: Value = serde_json::from_str(&requests.recv().unwrap()).unwrap();
+    assert_eq!(sent["model"], "other", "{sent}");
+}
+
+/// ACP-14, rows 4 and 7: the `thought_level` option offers no pick and the five levels. A pick is
+/// sent with the turns that follow and is recorded nowhere, so the person's own record of a level
+/// is what it was, and the pick that is no pick takes it back. A word that is not offered is
+/// refused.
+///
+/// Rejects: a pick recorded with `effort.set` (the person's file changes), a pick held and not sent
+/// with the turn, a "no pick" that leaves the level in force, a level outside the five taken as a
+/// pick, and a list that offers `bypass`-like extras.
+#[test]
+fn an_editor_picks_an_effort_level_that_rides_on_the_turns_and_is_recorded_nowhere() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("config-effort");
+    let (config, requests, server) = endpoint::endpoint(
+        vec![endpoint::answer(), endpoint::answer(), endpoint::answer()],
+        None,
+    );
+    let mut editor = Editor::on_settings(two_models(), &config.endpoint, &project);
+    let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let made = editor.response(id)["result"].clone();
+    let session = made["sessionId"].as_str().unwrap().to_string();
+    let level = option_of(&made["configOptions"], "thought_level").unwrap();
+    assert_eq!(level["category"], "thought_level");
+    assert_eq!(level["type"], "select");
+    assert_eq!(level["currentValue"], "default", "{level}");
+    assert_eq!(
+        values_of(&level),
+        ["default", "low", "medium", "high", "xhigh", "max"]
+    );
+    let recorded_before = bravebot_session::store::load_effort();
+
+    for value in ["bogus", "", "HIGH ", "off", "bypass"] {
+        let answer = editor.set_option(&session, "thought_level", value);
+        assert_eq!(answer["error"]["code"], -32602, "{value:?}: {answer}");
+    }
+    let answer = editor.set_option(&session, "thought_level", "high");
+    let level = option_of(&answer["result"]["configOptions"], "thought_level").unwrap();
+    assert_eq!(level["currentValue"], "high", "{answer}");
+
+    let sent_for = |editor: &mut Editor, words: &str| -> Value {
+        let prompt = editor.prompt(&session, text(words));
+        if words == "one" {
+            editor.answer_next(selected("allow-once"));
+        }
+        editor.response(prompt);
+        serde_json::from_str(&requests.recv_timeout(endpoint::LIMIT).unwrap()).unwrap()
+    };
+    let first = sent_for(&mut editor, "one");
+    assert_eq!(first["reasoning_effort"], "high", "{first}");
+    let second = sent_for(&mut editor, "two");
+    assert_eq!(
+        second["reasoning_effort"], "high",
+        "kept for the session: {second}"
+    );
+    assert_eq!(
+        bravebot_session::store::load_effort(),
+        recorded_before,
+        "a pick the editor made was recorded as the person's"
+    );
+
+    let answer = editor.set_option(&session, "thought_level", "default");
+    let level = option_of(&answer["result"]["configOptions"], "thought_level").unwrap();
+    assert_eq!(level["currentValue"], "default", "{answer}");
+    let third = sent_for(&mut editor, "three");
+    assert!(
+        third.get("reasoning_effort").is_none(),
+        "the pick was not taken back: {third}"
+    );
+    server.join().unwrap();
+}
+
+/// ACP-14, row 7 with BACKEND-43: a level the person's settings name applies to a session that
+/// picked none, and a level the editor picked for the session ranks above it for as long as it is
+/// picked; the pick that is no pick gives the settings' level back.
+///
+/// Rejects: a pick that is sent below the settings' level (the file wins), and a "no pick" that
+/// leaves the picked level in force.
+#[test]
+fn an_effort_pick_ranks_above_the_settings_level_and_default_gives_it_back() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("config-effort-ranks");
+    let (config, requests, server) = endpoint::endpoint(
+        vec![endpoint::answer(), endpoint::answer(), endpoint::answer()],
+        None,
+    );
+    let mut settings = two_models();
+    settings["effort"] = json!("low");
+    let mut editor = Editor::on_settings(settings, &config.endpoint, &project);
+    let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let session = editor.response(id)["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let sent_for = |editor: &mut Editor, words: &str| -> Value {
+        let prompt = editor.prompt(&session, text(words));
+        if words == "one" {
+            editor.answer_next(selected("allow-once"));
+        }
+        editor.response(prompt);
+        serde_json::from_str(&requests.recv_timeout(endpoint::LIMIT).unwrap()).unwrap()
+    };
+    let first = sent_for(&mut editor, "one");
+    assert_eq!(
+        first["reasoning_effort"], "low",
+        "the settings' level: {first}"
+    );
+    editor.set_option(&session, "thought_level", "high");
+    let second = sent_for(&mut editor, "two");
+    assert_eq!(
+        second["reasoning_effort"], "high",
+        "the pick ranks above the settings' level: {second}"
+    );
+    editor.set_option(&session, "thought_level", "default");
+    let third = sent_for(&mut editor, "three");
+    assert_eq!(
+        third["reasoning_effort"], "low",
+        "no pick gives the settings' level back: {third}"
+    );
+    server.join().unwrap();
+}
+
+/// ACP-14, rows 9 and 10: every change of the mode is told to the editor with `current_mode_update`,
+/// whichever of the two requests made it, and `modes` in the reply to `session/new` still names the
+/// mode. A change the editor made with `session/set_mode` is also told as the options again, since
+/// the `mode` option changed and the reply to that request carries none. A change made with
+/// `session/set_config_option` is answered with the list and is not told again as one. A request
+/// that does not change the mode tells nothing.
+///
+/// Rejects: a mode change that sends no `current_mode_update`, one that sends it for the mode
+/// before the change, a `set_mode` that leaves the `mode` option on the old value, a set_config_option
+/// that sends the list twice, and an update sent for a request the bridge refused.
+#[test]
+fn a_change_of_mode_is_told_to_the_editor_whichever_request_made_it() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("mode-updates");
+    let mut editor = Editor::on("http://127.0.0.1:9", &project);
+    let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let made = editor.response(id)["result"].clone();
+    let session = made["sessionId"].as_str().unwrap().to_string();
+    assert_eq!(made["modes"]["currentModeId"], "ask", "{made}");
+    assert!(editor.updates("current_mode_update").is_empty());
+
+    let id = editor.request(
+        "session/set_mode",
+        json!({"sessionId": session, "modeId": "plan"}),
+    );
+    assert!(editor.response(id).get("error").is_none());
+    let moved = editor.updates("current_mode_update");
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert_eq!(moved[0]["currentModeId"], "plan", "{moved:?}");
+    let listed = editor.updates("config_option_update");
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    let mode = option_of(&listed[0]["configOptions"], "mode").unwrap();
+    assert_eq!(mode["currentValue"], "plan", "{listed:?}");
+
+    let answer = editor.set_option(&session, "mode", "acceptEdits");
+    assert_eq!(
+        option_of(&answer["result"]["configOptions"], "mode").unwrap()["currentValue"],
+        "acceptEdits"
+    );
+    let moved = editor.updates("current_mode_update");
+    assert_eq!(moved.len(), 2, "{moved:?}");
+    assert_eq!(moved[1]["currentModeId"], "acceptEdits", "{moved:?}");
+    assert_eq!(
+        editor.updates("config_option_update").len(),
+        1,
+        "the list went out twice for one request"
+    );
+
+    // The same mode again, a refused word and a refused option change nothing, so tell nothing.
+    editor.set_option(&session, "mode", "acceptEdits");
+    editor.set_option(&session, "mode", "auto");
+    for word in ["bypass", "auto"] {
+        let id = editor.request(
+            "session/set_mode",
+            json!({"sessionId": session, "modeId": word}),
+        );
+        assert_eq!(editor.response(id)["error"]["code"], -32602, "{word}");
+    }
+    assert_eq!(editor.updates("current_mode_update").len(), 2);
+    assert_eq!(editor.updates("config_option_update").len(), 1);
 }
 
 /// AUTO-1, MODE-1: a session an editor opens asks where the person's settings open a window's in
@@ -1015,7 +1610,7 @@ fn the_binary_writes_only_protocol_messages_to_stdout() {
         stdin,
         "{}",
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {"protocolVersion": 1}})
+        "params": {"protocolVersion": 1, "clientCapabilities": {"auth": {"terminal": true}}}})
     )
     .unwrap();
     writeln!(stdin, "not json at all").unwrap();
@@ -1041,6 +1636,10 @@ fn the_binary_writes_only_protocol_messages_to_stdout() {
         .collect();
     assert_eq!(messages.len(), 3, "{lines:?}");
     assert_eq!(messages[0]["result"]["protocolVersion"], 1);
+    // ACP-15: this program has no `--login` to run `auth login` from, so it offers no method even
+    // to a client that runs terminals. The regression it rejects: methods advertised whose
+    // `args` this program cannot run.
+    assert_eq!(messages[0]["result"]["authMethods"], json!([]));
     assert_eq!(messages[1]["error"]["code"], -32700);
     assert_eq!(messages[2]["error"]["code"], -32601);
     let _ = std::fs::remove_dir_all(&home);
@@ -1371,6 +1970,449 @@ fn a_question_of_the_planners_is_not_put_to_the_editor_as_a_permission() {
     assert_eq!(questions, 1, "only the trust question is put");
 }
 
+/// What the model was told a person answered, as the last tool result of a request it was sent.
+fn told(request: &str) -> String {
+    let body: Value = serde_json::from_str(request).unwrap();
+    body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|message| message["role"] == "tool")
+        .and_then(|message| message["content"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A turn on which the model asks `questions` of the person, by an editor that did or did not
+/// advertise `elicitation.form`. Gives the editor, its session, the prompt's id and the requests
+/// the model was sent. The trust question is allowed when it is put.
+fn asking(
+    name: &str,
+    capabilities: Value,
+    questions: Value,
+) -> (
+    Editor,
+    String,
+    u64,
+    mpsc::Receiver<String>,
+    std::thread::JoinHandle<()>,
+) {
+    asking_each(name, capabilities, vec![questions])
+}
+
+/// [`asking`] for a model that makes one `ask_user` call for each entry of `calls`, one after the
+/// other in the same turn, and then answers.
+fn asking_each(
+    name: &str,
+    capabilities: Value,
+    calls: Vec<Value>,
+) -> (
+    Editor,
+    String,
+    u64,
+    mpsc::Receiver<String>,
+    std::thread::JoinHandle<()>,
+) {
+    let project = project(name);
+    let mut script: Vec<String> = calls
+        .into_iter()
+        .map(|questions| endpoint::tool("ask_user", json!({ "questions": questions })))
+        .collect();
+    script.push(endpoint::answer());
+    let (config, requests, server) = endpoint::endpoint(script, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    initialize_with(&mut editor, capabilities);
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("pick"));
+    editor.answer_next(selected("allow-once"));
+    (editor, session, prompt, requests, server)
+}
+
+/// The form the editor is put, and its answer sent as `result`.
+fn fill_in(editor: &mut Editor, result: Value) -> Value {
+    let mut body = json!({});
+    body["result"] = result;
+    reply_to_form(editor, &body)
+}
+
+/// The form the editor is put, answered with `body`: the `result` or the `error` of the reply.
+fn reply_to_form(editor: &mut Editor, body: &Value) -> Value {
+    let asked = editor.until(|message| message["method"] == "elicitation/create");
+    let mut reply = json!({"jsonrpc": "2.0", "id": asked["id"]});
+    for (key, value) in body.as_object().unwrap() {
+        reply[key] = value.clone();
+    }
+    editor.send(reply);
+    asked
+}
+
+/// How many forms the editor was put.
+fn forms_put(editor: &Editor) -> usize {
+    editor
+        .seen
+        .iter()
+        .filter(|message| message["method"] == "elicitation/create")
+        .count()
+}
+
+fn cache_question() -> Value {
+    json!([{"header": "Cache", "question": "Which layer?",
+        "options": [{"label": "HTTP", "detail": "the response"}, {"label": "Query"}]}])
+}
+
+/// ACP-16: a client that advertised `elicitation.form` is put the planner's question as a form
+/// whose one property lists the rows by index, and the row it picks is what the planner is told.
+/// The regressions it rejects: the question never put (the turn goes on with it declined), a form
+/// without `mode`, `sessionId` or the schema, an option named by its label so that the answer
+/// cannot be told from a word the editor made up, and an answer that is not carried back.
+#[test]
+fn a_client_that_advertised_forms_is_put_the_planners_question_as_one() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, session, prompt, requests, server) = asking(
+        "acp-form-put",
+        json!({"elicitation": {"form": {}}}),
+        cache_question(),
+    );
+    let asked = fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {"q1": "1"}}),
+    );
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    assert_eq!(asked["params"]["mode"], "form", "{asked}");
+    assert_eq!(asked["params"]["sessionId"], json!(session), "{asked}");
+    assert_eq!(asked["params"]["message"], "Which layer?", "{asked}");
+    let property = &asked["params"]["requestedSchema"]["properties"]["q1"];
+    assert_eq!(property["type"], "string", "{asked}");
+    assert_eq!(property["title"], "Cache", "{asked}");
+    assert_eq!(
+        property["oneOf"],
+        json!([{"const": "0", "title": "HTTP (the response)"},
+            {"const": "1", "title": "Query"}]),
+        "{asked}"
+    );
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert!(
+        told(&sent[1]).ends_with("The user chose: Query"),
+        "{}",
+        told(&sent[1])
+    );
+}
+
+/// ACP-16: a client that did not advertise `elicitation.form` is put no form, and the question is
+/// declined as it is where nobody can be asked. A capability that is absent, null, `false`, or an
+/// `elicitation` object without a `form` advertises none. The regression it rejects: sending the
+/// method to a client that never said it takes one, or reading a present but empty or false
+/// `form` as a yes.
+#[test]
+fn a_client_that_did_not_advertise_forms_is_put_none() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for (name, capabilities) in [
+        ("acp-form-not-advertised", json!({})),
+        ("acp-form-elicitation-null", json!({"elicitation": null})),
+        ("acp-form-elicitation-bare", json!({"elicitation": {}})),
+        ("acp-form-form-null", json!({"elicitation": {"form": null}})),
+        (
+            "acp-form-form-false",
+            json!({"elicitation": {"form": false}}),
+        ),
+        ("acp-form-url-only", json!({"elicitation": {"url": {}}})),
+    ] {
+        let (mut editor, _session, prompt, requests, server) =
+            asking(name, capabilities, cache_question());
+        let done = editor.response(prompt);
+        server.join().unwrap();
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{name}: {done}");
+        assert!(
+            editor
+                .seen
+                .iter()
+                .all(|message| message["method"] != "elicitation/create"),
+            "{name}: {:#?}",
+            editor.seen
+        );
+        let sent: Vec<String> = requests.try_iter().collect();
+        assert!(
+            told(&sent[1]).contains("declined"),
+            "{name}: {}",
+            told(&sent[1])
+        );
+    }
+}
+
+/// ACP-16: a form the person dismisses, and a reply that is an error, are each no answer, so the
+/// planner is told the question was declined. The regression it rejects: reading `content` of a
+/// `decline` or a `cancel`, or leaving the question unanswered so that the turn never ends.
+#[test]
+fn a_form_that_is_dismissed_or_fails_is_no_answer() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for (name, body) in [
+        ("acp-form-decline", json!({"result": {"action": "decline"}})),
+        (
+            "acp-form-cancel",
+            json!({"result": {"action": "cancel", "content": {"q1": "1"}}}),
+        ),
+        (
+            "acp-form-decline-with-content",
+            json!({"result": {"action": "decline", "content": {"q1": "1"}}}),
+        ),
+        (
+            "acp-form-error",
+            json!({"error": {"code": -32601, "message": "no such method"}}),
+        ),
+        (
+            "acp-form-error-with-a-result",
+            json!({"error": {"code": -32000, "message": "failed"},
+                "result": {"action": "accept", "content": {"q1": "1"}}}),
+        ),
+        (
+            "acp-form-no-action",
+            json!({"result": {"content": {"q1": "1"}}}),
+        ),
+        (
+            "acp-form-unknown-action",
+            json!({"result": {"action": "ACCEPT", "content": {"q1": "1"}}}),
+        ),
+    ] {
+        let (mut editor, _session, prompt, requests, server) =
+            asking(name, json!({"elicitation": {"form": {}}}), cache_question());
+        reply_to_form(&mut editor, &body);
+        let done = editor.response(prompt);
+        server.join().unwrap();
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{name}: {done}");
+        let sent: Vec<String> = requests.try_iter().collect();
+        assert!(
+            told(&sent[1]).contains("declined"),
+            "{name}: {}",
+            told(&sent[1])
+        );
+    }
+}
+
+/// ACP-16: a series is one form with a property for each question, a question that allows several
+/// is an array and one with no options takes words, and each answer goes to its own question. The
+/// regressions it rejects: answers read by label so that a word the editor made up picks a row,
+/// a value that is not one of the listed rows counted as chosen, and answers in the wrong order.
+#[test]
+fn a_series_is_one_form_and_each_answer_goes_to_its_own_question() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, _session, prompt, requests, server) = asking(
+        "acp-form-series",
+        json!({"elicitation": {"form": {}}}),
+        json!([
+            {"header": "Platforms", "question": "Which platforms?", "multiple": true,
+                "options": ["Linux", "macOS", "Windows"]},
+            {"header": "Note", "question": "Anything else?"},
+            {"header": "Cache", "question": "Which layer?", "options": ["HTTP", "Query"]},
+        ]),
+    );
+    let asked = fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {
+            "q1": ["0", "2", "9"], "q2": "later", "q3": "Query"}}),
+    );
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    let properties = &asked["params"]["requestedSchema"]["properties"];
+    assert_eq!(properties["q1"]["type"], "array", "{asked}");
+    assert_eq!(
+        properties["q1"]["items"]["anyOf"],
+        json!([{"const": "0", "title": "Linux"}, {"const": "1", "title": "macOS"},
+            {"const": "2", "title": "Windows"}]),
+        "{asked}"
+    );
+    assert_eq!(
+        properties["q2"],
+        json!({"type": "string", "title": "Note",
+        "description": "Anything else?"}),
+        "{asked}"
+    );
+    assert_eq!(properties["q3"]["description"], "Which layer?", "{asked}");
+    assert_eq!(
+        asked["params"]["message"], "Questions from the agent",
+        "{asked}"
+    );
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let sent: Vec<String> = requests.try_iter().collect();
+    let said = told(&sent[1]);
+    assert!(
+        said.contains("Which platforms?\nThe user chose:\n- Linux\n- Windows"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Anything else?\nThe user answered: later"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Which layer?\nThe user declined"),
+        "a label is not a listed value: {said}"
+    );
+}
+
+/// ACP-16, ASK-8: an answer given in a form is remembered for the session, so the same question
+/// asked again in the turn is not put again and the planner is told the same answer. The
+/// regression it rejects: a bridge that forgets (a second form is put) or that remembers by
+/// putting the answer elsewhere than the planner's result.
+#[test]
+fn an_answer_from_a_form_is_remembered_and_the_question_is_not_put_again() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, _session, prompt, requests, server) = asking_each(
+        "acp-form-remembered",
+        json!({"elicitation": {"form": {}}}),
+        vec![cache_question(), cache_question()],
+    );
+    fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {"q1": "1"}}),
+    );
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(forms_put(&editor), 1, "{:#?}", editor.seen);
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 3, "two calls and the answer");
+    assert!(
+        told(&sent[1]).ends_with("The user chose: Query"),
+        "{}",
+        told(&sent[1])
+    );
+    assert!(told(&sent[2]).contains("Query"), "{}", told(&sent[2]));
+}
+
+/// ACP-16, ASK-8: a form that gave no answer is not remembered as a decline, so the same question
+/// is put again. The regression it rejects: remembering no answer, which would answer for the
+/// person for the rest of the session.
+#[test]
+fn a_form_that_gave_no_answer_is_put_again() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, _session, prompt, requests, server) = asking_each(
+        "acp-form-not-remembered",
+        json!({"elicitation": {"form": {}}}),
+        vec![cache_question(), cache_question()],
+    );
+    fill_in(&mut editor, json!({"action": "decline"}));
+    fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {"q1": "0"}}),
+    );
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(forms_put(&editor), 2, "{:#?}", editor.seen);
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert!(told(&sent[1]).contains("declined"), "{}", told(&sent[1]));
+    assert!(told(&sent[2]).contains("HTTP"), "{}", told(&sent[2]));
+}
+
+/// ACP-16, ASK-8: a series where one question was answered before puts a form of the questions
+/// still open, and one where all were answered puts none. The regression it rejects: a form for
+/// a part of what the call asked while the rest is asked again, and a form for a series the
+/// session already answered.
+#[test]
+fn a_form_holds_only_the_questions_still_open() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut both = cache_question();
+    both.as_array_mut()
+        .unwrap()
+        .push(json!({"header": "Note", "question": "Anything else?"}));
+    let (mut editor, _session, prompt, _requests, server) = asking_each(
+        "acp-form-rest",
+        json!({"elicitation": {"form": {}}}),
+        vec![cache_question(), both.clone(), both],
+    );
+    fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {"q1": "1"}}),
+    );
+    let second = fill_in(
+        &mut editor,
+        json!({"action": "accept", "content": {"q1": "later"}}),
+    );
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let properties = second["params"]["requestedSchema"]["properties"]
+        .as_object()
+        .unwrap();
+    assert_eq!(properties.len(), 1, "{second}");
+    assert_eq!(properties["q1"]["title"], "Note", "{second}");
+    assert_eq!(
+        forms_put(&editor),
+        2,
+        "the third call is answered whole from memory"
+    );
+}
+
+/// ACP-16, ACP-4: `session/cancel` while a form waits ends the prompt as cancelled, the form gets
+/// no answer, and an answer the editor sends for it afterwards is ignored and does not disturb the
+/// next prompt. The regressions it rejects: a prompt that never ends because the form still waits,
+/// and a late reply that is read as the answer to a question of a turn that has ended.
+#[test]
+fn stopping_a_prompt_drops_the_form_it_waits_on() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, session, prompt, requests, server) = asking(
+        "acp-form-cancelled",
+        json!({"elicitation": {"form": {}}}),
+        cache_question(),
+    );
+    let asked = editor.until(|message| message["method"] == "elicitation/create");
+    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": session}}));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    editor.send(json!({"jsonrpc": "2.0", "id": asked["id"],
+        "result": {"action": "accept", "content": {"q1": "1"}}}));
+    let next = editor.prompt(&session, text("again"));
+    let done = editor.response(next);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(forms_put(&editor), 1, "{:#?}", editor.seen);
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert!(
+        sent.iter().all(|request| !told(request).contains("Query")),
+        "a late reply reached the planner as an answer"
+    );
+}
+
+/// ACP-16, ACP-4: input that ends while a form waits gives it no answer, and the turn goes on past
+/// it with the planner told nobody answered. The regression it rejects: a turn left waiting on a
+/// form the editor can no longer answer.
+#[test]
+fn the_end_of_the_input_gives_a_waiting_form_no_answer() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, _session, _prompt, requests, server) = asking(
+        "acp-form-ended",
+        json!({"elicitation": {"form": {}}}),
+        cache_question(),
+    );
+    editor.until(|message| message["method"] == "elicitation/create");
+    requests.recv_timeout(endpoint::LIMIT).unwrap();
+    drop(editor);
+    let after = requests.recv_timeout(endpoint::LIMIT).unwrap();
+    server.join().unwrap();
+    assert!(told(&after).contains("declined"), "{}", told(&after));
+}
+
 /// Stopping a prompt that is waiting on the trust question answers it no, so the session takes a
 /// prompt afterwards. Leaving it unanswered would refuse every later turn.
 #[test]
@@ -1618,7 +2660,7 @@ fn compact_after_exchanges(name: &str, summary: &str) -> (String, Value, Vec<Str
 }
 
 /// [`compact_after_exchanges`], but the editor first advertises `capabilities` under
-/// `clientCapabilities.session`, so ACP-14 reads them before the session opens. Says every
+/// `clientCapabilities.session`, so ACP-17 reads them before the session opens. Says every
 /// message the editor was sent, instead of only its agent text, so a test can look for a
 /// `compaction_update` and not only a line of text.
 fn compact_after_exchanges_advertising(
@@ -1667,7 +2709,7 @@ fn compact_after_exchanges_advertising(
     (editor.seen.clone(), done)
 }
 
-/// ACP-14. A client that advertises `session.compaction` is told `/compact`'s adopted summary as
+/// ACP-17. A client that advertises `session.compaction` is told `/compact`'s adopted summary as
 /// a `compaction_update` completed and the summary itself in one `compaction_summary_chunk`,
 /// addressed by the same id, instead of the terminal's sentence reaching it as agent text.
 ///
@@ -1722,7 +2764,7 @@ fn a_client_advertising_compaction_is_told_the_summary_as_a_compaction_update() 
     );
 }
 
-/// ACP-14. A client that advertises `session.notices` is told a summary that could not be made on
+/// ACP-17. A client that advertises `session.notices` is told a summary that could not be made on
 /// the ChatGPT account as `notice` updates, one for each of the account's two sentences, and not
 /// as lines in the agent's reply. `severity` is the same for both, since it is chosen from which
 /// of the catalog's two cases this is and never from which account failure it was.

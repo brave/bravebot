@@ -75,6 +75,9 @@ pub enum Held {
     Account { expires: String },
     /// The AWS session gives credentials to sign a request with.
     AwsSession,
+    /// A Bedrock API key is held, which a request carries in place of a signature, so there is no
+    /// session to ask the AWS CLI about ([BACKEND-77](../../../docs/specs/backends.md#BACKEND-77)).
+    BedrockApiKey,
     /// The Google Cloud CLI gives an access token for the Vertex AI project the configuration names.
     GoogleCloudToken,
 }
@@ -164,6 +167,10 @@ static IN_FLIGHT: LazyLock<InFlight> = LazyLock::new(InFlight::default);
 
 /// How the Google Cloud CLI is asked whether it gives an access token, which never opens a browser.
 pub type GoogleSession = Arc<dyn Fn() -> Result<(), GcloudError> + Send + Sync>;
+
+/// How long `bravebot auth status` and an editor's `authenticate` each wait for the Google Cloud
+/// CLI to give a token before the sign-in is said not to be found.
+pub const GOOGLE_STATUS_WAIT: Duration = Duration::from_secs(20);
 
 /// Whether to ask the Google Cloud CLI for a token, which can take a while.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,6 +268,63 @@ pub enum Which {
     EveryGoogle,
 }
 
+impl Which {
+    /// The listing `bravebot auth status <way>` reads for `way` (CLI-23), with `gateway` the id a
+    /// gateway is asked about by. `None` for `import`, which keeps no sign-in of its own and which
+    /// `auth status` refuses.
+    pub fn of(way: crate::SignInWay, gateway: Option<&str>) -> Option<Self> {
+        use crate::SignInWay as Of;
+        Some(match way {
+            Of::Brave => Which::Brave,
+            Of::Bedrock => Which::Bedrock,
+            Of::Gateway => Which::Gateways(gateway.map(str::to_string)),
+            Of::ChatGpt => Which::ChatGpt,
+            Of::Xai => Which::Xai,
+            Of::Google => Which::EveryGoogle,
+            Of::Import => return None,
+        })
+    }
+}
+
+/// The rule `bravebot auth status <way>` ends by and [`signed_in`] answers by: every sign-in under
+/// a named way is usable (CLI-23, ACP-15). `usable` is one bit for each row, so a caller that has
+/// worded its rows asks the same rule as one that holds them.
+///
+/// It is true for no rows. A named way always lists a row, so the empty case does not reach
+/// `auth status`'s ending; `signed_in` states that no row is not a sign-in before asking this.
+pub fn all_usable(usable: impl IntoIterator<Item = bool>) -> bool {
+    usable.into_iter().all(|usable| usable)
+}
+
+/// Whether `way` is signed in now, by the standing `bravebot auth status <way>` reports (CLI-23).
+///
+/// For a way `auth status` takes, that is its ending status, [`all_usable`] over the rows under the
+/// way, and no row is not a sign-in. For a gateway, the rows are those of `auth status gateway` with no
+/// id, so every configured gateway has to be usable, and for Bedrock every AWS account.
+///
+/// `import` keeps no sign-in and `auth status import` is refused (CLI-23), so it has a criterion
+/// of its own: an import writes gateway entries and the Bedrock switch, and it has left something
+/// usable when at least one gateway row or Bedrock row is. A ChatGPT, xAI, Google or Brave
+/// sign-in made some other way does not count for it.
+///
+/// `inputs` is called once for each listing asked for, since a listing takes its inputs by value.
+pub fn signed_in(
+    way: crate::SignInWay,
+    mut inputs: impl FnMut() -> Inputs,
+) -> Result<bool, ListError> {
+    match Which::of(way, None) {
+        Some(which) => {
+            let rows = list(inputs(), which)?;
+            Ok(!rows.is_empty() && all_usable(rows.iter().map(|row| row.standing.usable())))
+        }
+        None => {
+            let mut rows = list(inputs(), Which::Bedrock)?;
+            rows.extend(list(inputs(), Which::Gateways(None))?);
+            Ok(rows.iter().any(|row| row.standing.usable()))
+        }
+    }
+}
+
 /// Why a gateway asked about by name has no row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListError {
@@ -334,6 +398,8 @@ pub fn list(inputs: Inputs, which: Which) -> Result<Vec<Row>, ListError> {
                 let deadline = Instant::now().checked_add(timeout);
                 let asks = aws_accounts(config, inherited_profile.as_deref())
                     .into_iter()
+                    // An account holding a Bedrock API key has no session, so the `aws` is not run.
+                    .filter(|(_, account)| account.bearer_token().is_none())
                     .map(|(_, account)| {
                         let profile = account.profile.clone();
                         let ask = ask(&session, &in_flight, profile.clone());
@@ -626,6 +692,9 @@ pub fn bedrock(
     accounts
         .into_iter()
         .map(|(profile, account)| {
+            if account.bearer_token().is_some() {
+                return row(profile, Standing::SignedIn(Held::BedrockApiKey));
+            }
             let standing = match session(account.profile.as_deref()) {
                 Asked::Answered(Ok(())) => Standing::SignedIn(Held::AwsSession),
                 Asked::Answered(Err(CredentialError::Refused { .. })) => {
@@ -1174,6 +1243,14 @@ mod tests {
     use bravebot_config::Secret;
     use bravebot_skus::oauth::Defect;
 
+    /// CLI-23: `auth status` calls a Google Cloud CLI that has not answered within twenty seconds
+    /// unusable. An editor's `authenticate` (ACP-15) reads the same status and the editors guide
+    /// promises the same wait, so the command line and the editor agree about a slow `gcloud`.
+    #[test]
+    fn the_google_status_wait_is_twenty_seconds() {
+        assert_eq!(GOOGLE_STATUS_WAIT, Duration::from_secs(20));
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let path = crate::testutil::scratch_dir("accounts").join(name);
         let _ = std::fs::remove_dir_all(&path);
@@ -1362,6 +1439,33 @@ mod tests {
             spoilt.standing,
             Standing::Unusable(Why::ChatGpt(_))
         ));
+    }
+
+    /// BACKEND-77: an account holding a Bedrock API key stands as signed in, and the AWS CLI is
+    /// never asked about it. An account holding none is still asked.
+    ///
+    /// The faults this rejects: a key account reported as lapsed or as having no CLI because its
+    /// session was asked of `aws`, and a key account skipped from the standing altogether.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[test]
+    fn an_account_holding_a_bedrock_api_key_is_signed_in_and_asks_no_session() {
+        let config = Config::from_lookup(|name| match name {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-east-1".into()),
+            env_var::BEDROCK_BEARER_TOKEN => Some("a-bedrock-key".into()),
+            _ => None,
+        })
+        .expect("a configuration");
+        let rows = bedrock(Ok(config), None, |_| {
+            panic!("the AWS CLI was asked about an account holding a key")
+        });
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(
+            rows[0].standing,
+            Standing::SignedIn(Held::BedrockApiKey)
+        ));
+        assert!(!rows[0].stored);
     }
 
     /// Each AWS session answer is its own standing, an account is listed once per profile, nothing
@@ -1616,6 +1720,136 @@ mod tests {
         }
     }
 
+    /// CLI-23 and ACP-15: the rule `auth status <way>` ends by and `signed_in` answers by is one
+    /// function, so the two cannot disagree about a way where one row is not usable. It is true for
+    /// no rows, which is why `signed_in` states that no row is not a sign-in before asking it.
+    #[test]
+    fn a_named_way_is_usable_only_where_every_row_is() {
+        assert!(all_usable([true]));
+        assert!(all_usable([true, true, true]));
+        assert!(!all_usable([true, false, true]));
+        assert!(!all_usable([false]));
+        assert!(all_usable([]));
+    }
+
+    /// CLI-23 and ACP-15: `signed_in` is `auth status <way>`'s ending status for a way it takes: every
+    /// row of the way usable, and no sign-in where there is nothing to stand on. A gateway or Bedrock
+    /// way with one account of several not usable is not signed in, as `auth status gateway` and
+    /// `auth status bedrock` end with a failure then.
+    #[test]
+    fn signed_in_is_the_ending_auth_status_gives_for_a_way() {
+        use crate::sign_in::Way as Of;
+        let directory = scratch("signed-in");
+        let held = |way, inputs: Inputs| {
+            let mut once = Some(inputs);
+            signed_in(way, move || once.take().unwrap()).unwrap()
+        };
+        let plain = |bedrock, session| inputs(Some(directory.clone()), bedrock, session);
+
+        // Brave: the file is the sign-in.
+        assert!(!held(Of::Brave, plain(BedrockCheck::Skip, good())));
+        store_brave(&directory);
+        assert!(held(Of::Brave, plain(BedrockCheck::Skip, good())));
+
+        // Gateways: `work` needs a key nobody holds, so one of three is not usable.
+        assert!(!held(Of::Gateway, plain(BedrockCheck::Skip, good())));
+        let with_work_key = Inputs {
+            config: Ok(configured(GATEWAYS, &Ok(keys_for(&["work"])))),
+            ..plain(BedrockCheck::Skip, good())
+        };
+        assert!(held(Of::Gateway, with_work_key));
+
+        // Bedrock: two accounts, and both must answer.
+        let check = BedrockCheck::Check {
+            timeout: Duration::from_secs(5),
+        };
+        assert!(held(Of::Bedrock, plain(check, good())));
+        let one_lapsed: Session = Arc::new(|profile| match profile {
+            Some("other") => Err(CredentialError::Refused { detail: "x".into() }),
+            _ => Ok(()),
+        });
+        assert!(!held(Of::Bedrock, plain(check, one_lapsed)));
+        assert!(!held(Of::Bedrock, plain(BedrockCheck::Skip, good())));
+
+        // ChatGPT and xAI: the stored account.
+        let account = || Ok(Some("2026-10-22T21:05:27Z".to_string()));
+        assert!(!held(Of::ChatGpt, plain(BedrockCheck::Skip, good())));
+        let chatgpt = Inputs {
+            chatgpt: account(),
+            ..plain(BedrockCheck::Skip, good())
+        };
+        assert!(held(Of::ChatGpt, chatgpt));
+        let xai = Inputs {
+            xai: account(),
+            ..plain(BedrockCheck::Skip, good())
+        };
+        assert!(held(Of::Xai, xai));
+        let only_chatgpt = Inputs {
+            chatgpt: account(),
+            ..plain(BedrockCheck::Skip, good())
+        };
+        assert!(!held(Of::Xai, only_chatgpt));
+
+        // Google: bravebot's own account where it holds one, else the Google Cloud CLI's, which is
+        // not asked for here.
+        assert!(!held(Of::Google, plain(BedrockCheck::Skip, good())));
+        let google = Inputs {
+            google_account: account(),
+            ..plain(BedrockCheck::Skip, good())
+        };
+        assert!(held(Of::Google, google));
+    }
+
+    /// ACP-15: `import` keeps no sign-in, so it is signed in where it left a usable gateway or Bedrock
+    /// account, and a Brave key or an account of another way does not count. The regression it
+    /// rejects: `import` read as "any way is signed in", which would answer an editor with a success
+    /// for an import that wrote nothing, and `import` read as `auth status` reads a named way, which
+    /// refuses it.
+    #[test]
+    fn import_is_signed_in_by_a_usable_gateway_or_bedrock_account_and_nothing_else() {
+        use crate::sign_in::Way as Of;
+        const NEEDS_A_KEY: &str = r#"{"provider": {"work": {"env": ["WORK_KEY"],
+            "options": {"baseURL": "https://gateway.work.example/v1"}}}}"#;
+        let directory = scratch("signed-in-import");
+        store_brave(&directory);
+        let held = |key_for_work: bool, bedrock_answers: bool| {
+            let mut asked = 0;
+            let found = signed_in(Of::Import, || {
+                asked += 1;
+                let stored = if key_for_work {
+                    Ok(keys_for(&["work"]))
+                } else {
+                    Ok(Keys::default())
+                };
+                let session: Session = if bedrock_answers {
+                    good()
+                } else {
+                    Arc::new(|_| Err(CredentialError::Refused { detail: "x".into() }))
+                };
+                Inputs {
+                    config: Ok(configured(NEEDS_A_KEY, &stored)),
+                    // Held, and not what an import writes.
+                    chatgpt: Ok(Some("2026-10-22T21:05:27Z".into())),
+                    ..inputs(
+                        Some(directory.clone()),
+                        BedrockCheck::Check {
+                            timeout: Duration::from_secs(5),
+                        },
+                        session,
+                    )
+                }
+            });
+            assert_eq!(asked, 2, "one listing for Bedrock and one for the gateways");
+            found.unwrap()
+        };
+        // A Brave key and a ChatGPT account are held, and no gateway or AWS account is usable.
+        assert!(!held(false, false));
+        // A usable AWS account is an import's sign-in, though no gateway is.
+        assert!(held(false, true));
+        // A usable gateway is one, though no AWS account is.
+        assert!(held(true, false));
+    }
+
     /// The list follows what is on disk in the directory it is given, in the order Brave, Bedrock,
     /// the gateways, ChatGPT, xAI.
     #[test]
@@ -1721,18 +1955,48 @@ mod tests {
     }
 
     /// Asked one after another, a few slow profiles would push the listing past its deadline.
+    ///
+    /// Each check counts itself in while it runs and out when it returns, and the check that sees
+    /// two inside at once records that they met and wakes the other. The checks wait for that
+    /// record and not for the count, so checks that took turns could never meet: the first would
+    /// give up and leave, and the second would find it gone. The wait is bounded so a listing
+    /// that takes turns fails the assertion instead of hanging.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn every_aws_account_is_asked_at_once() {
-        let slow: Session = Arc::new(|_| {
-            std::thread::sleep(Duration::from_millis(600));
+        use std::sync::{Condvar, Mutex};
+        /// How many checks are inside now, and whether two ever were at once.
+        #[derive(Default)]
+        struct Overlap {
+            inside: usize,
+            met: bool,
+        }
+        let overlap = Arc::new((Mutex::new(Overlap::default()), Condvar::new()));
+        let together = Arc::clone(&overlap);
+        let slow: Session = Arc::new(move |_| {
+            let (state, told) = &*together;
+            let mut state = state.lock().expect("not poisoned");
+            state.inside += 1;
+            if state.inside >= 2 {
+                state.met = true;
+                told.notify_all();
+            }
+            let bound = Duration::from_secs(10);
+            let began = std::time::Instant::now();
+            while !state.met && began.elapsed() < bound {
+                state = told
+                    .wait_timeout(state, bound.saturating_sub(began.elapsed()))
+                    .expect("not poisoned")
+                    .0;
+            }
+            state.inside -= 1;
             Ok(())
         });
-        let started = std::time::Instant::now();
         let rows = list(
             inputs(
                 None,
                 BedrockCheck::Check {
-                    timeout: Duration::from_secs(5),
+                    timeout: Duration::from_secs(30),
                 },
                 slow,
             ),
@@ -1741,7 +2005,10 @@ mod tests {
         .expect("rows");
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|row| row.standing.usable()));
-        assert!(started.elapsed() < Duration::from_millis(1100));
+        assert!(
+            overlap.0.lock().expect("not poisoned").met,
+            "the two accounts' checks were never running at the same time"
+        );
     }
 
     /// A hung `aws` restarted on every listing would pile up processes until the app quits.
@@ -2045,6 +2312,38 @@ mod tests {
         assert_eq!(
             host_a_key_works_at(&Ok(configured("", &Ok(Keys::default()))), "nobody"),
             None
+        );
+    }
+
+    /// BACKEND-78: an `amazon-bedrock` entry that states an endpoint is no gateway, so a key stored
+    /// for an id of that name is not said to work at the endpoint's host, and the account the entry
+    /// configures is still checked once for its profile, as an account stating no endpoint is.
+    #[test]
+    fn a_bedrock_endpoint_is_no_gateway_host_and_does_not_change_the_account_check() {
+        let settings = r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2",
+            "profile": "work", "endpoint": "https://vpce-0abc.bedrock-runtime.us-west-2.vpce.example"}}}}"#;
+        let config = configured(settings, &Ok(Keys::default()));
+        assert_eq!(
+            host_a_key_works_at(&Ok(config.clone()), "amazon-bedrock"),
+            None
+        );
+        let offers = offered(&config.providers, &Managed::default());
+        assert!(offers.iter().all(|offer| offer.id() != "amazon-bedrock"));
+
+        let asked = std::cell::RefCell::new(Vec::new());
+        let rows = bedrock(Ok(config), None, |profile| {
+            asked.borrow_mut().push(profile.map(str::to_string));
+            Asked::Answered(Ok(()))
+        });
+        assert!(
+            rows.iter()
+                .all(|row| matches!(row.standing, Standing::SignedIn(Held::AwsSession)))
+        );
+        assert_eq!(asked.borrow().len(), rows.len());
+        assert_eq!(
+            *asked.borrow(),
+            [Some("work".to_string())],
+            "the account was checked for anything but the entry's profile"
         );
     }
 

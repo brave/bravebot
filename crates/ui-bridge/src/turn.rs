@@ -496,7 +496,7 @@ impl BridgeReporter {
     /// or `null`, so the window draws them as code without reading the sentence for them. Tagged
     /// with `kind`, which of the catalog's notices this is, chosen by which caller this is and
     /// never by the sentence, so a consumer that tells a notice from an ordinary narration (the
-    /// ACP bridge, [ACP-14](../../../docs/specs/acp.md#ACP-14)) reads the tag rather than the
+    /// ACP bridge, [ACP-17](../../../docs/specs/acp.md#ACP-17)) reads the tag rather than the
     /// text.
     fn narrate_said(&self, kind: &'static str, said: &crate::account_words::Said) {
         self.say(
@@ -609,8 +609,8 @@ impl Reporter for BridgeReporter {
 
     /// A summary could not be made and the turn goes on without it. Where it was the ChatGPT
     /// account that failed the window is told in its own sentences, tagged `summary-failed`
-    /// ([ACP-14](../../../docs/specs/acp.md#ACP-14)), with the command the second names beside it
-    /// to draw as code. Any other failure is said in the terminal's words, untagged: ACP-14 reads
+    /// ([ACP-17](../../../docs/specs/acp.md#ACP-17)), with the command the second names beside it
+    /// to draw as code. Any other failure is said in the terminal's words, untagged: ACP-17 reads
     /// the tag to find the account's own two sentences, and nothing else.
     fn summary_failed(&mut self, why: Why) {
         match why {
@@ -624,7 +624,7 @@ impl Reporter for BridgeReporter {
     }
 
     /// The turn moved to the person's fallback model. Said in the window's own words and tagged
-    /// `fallback` ([ACP-14](../../../docs/specs/acp.md#ACP-14)) where the ChatGPT account was what
+    /// `fallback` ([ACP-17](../../../docs/specs/acp.md#ACP-17)) where the ChatGPT account was what
     /// failed, and in the terminal's words, untagged, otherwise.
     fn fell_back(&mut self, from: &str, to: &str, why: Why) {
         match why {

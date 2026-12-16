@@ -195,7 +195,15 @@ fn acp_answers_initialize_with_one_json_line_and_nothing_else() {
     assert_eq!(answer["result"]["protocolVersion"], 1, "{answer}");
     let capabilities = &answer["result"]["agentCapabilities"];
     assert_eq!(capabilities["loadSession"], false, "{answer}");
-    assert_eq!(answer["result"]["authMethods"], json!([]), "{answer}");
+    assert_eq!(
+        answer["result"]["authMethods"][0]["id"], "brave",
+        "{answer}"
+    );
+    assert_eq!(
+        answer["result"]["authMethods"].as_array().unwrap().len(),
+        7,
+        "{answer}"
+    );
     assert_eq!(
         capabilities["promptCapabilities"]["image"], true,
         "{answer}"
@@ -233,6 +241,211 @@ fn acp_refuses_the_flags_that_would_stop_the_editor_being_asked() {
             "{flag}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+}
+
+/// CLI-39 and ACP-15: `acp --login <way>` runs that way's `auth login` and ends with its status,
+/// so the `args` of a terminal method an editor was offered, appended to the command it started
+/// the agent with, sign the person in. The output and the status are those of `auth login <way>`
+/// run beside it, and nothing reaches standard output as a protocol message. The regression it
+/// rejects: the flag taken and ignored, which would start the protocol loop in a terminal the
+/// editor opened for the person.
+#[test]
+fn acp_login_runs_the_way_s_auth_login_and_ends_with_its_status() {
+    let (home, project) = scratch("login");
+    let by_auth = bravebot(&home, &project, &["auth", "login", "brave"])
+        .output()
+        .unwrap();
+    let by_acp = bravebot(&home, &project, &["acp", "--login", "brave"])
+        .output()
+        .unwrap();
+    assert_eq!(by_acp.status.code(), by_auth.status.code());
+    assert_eq!(by_acp.stdout, by_auth.stdout);
+    assert_eq!(by_acp.stderr, by_auth.stderr);
+    assert!(
+        !String::from_utf8_lossy(&by_acp.stderr).is_empty()
+            || !String::from_utf8_lossy(&by_acp.stdout).is_empty(),
+        "the sign-in said nothing, so it may not have run"
+    );
+}
+
+/// CLI-39 and ACP-15: `--settings <file>` beside `--login <way>`, before or after the command, is
+/// taken out of the arguments as for every command, so the sign-in runs and ends as it does without
+/// the flag. The regression it rejects: `--login` refused, or the loop started, because a word
+/// other than the way followed it.
+#[test]
+fn acp_login_runs_with_a_named_settings_file() {
+    let (home, project) = scratch("login-settings");
+    let settings = home.join("named.json");
+    std::fs::write(&settings, "{}").unwrap();
+    let settings = settings.to_str().unwrap();
+    let plain = bravebot(&home, &project, &["acp", "--login", "brave"])
+        .output()
+        .unwrap();
+    for arguments in [
+        &["acp", "--login", "brave", "--settings", settings][..],
+        &["acp", "--settings", settings, "--login", "brave"][..],
+        &["--settings", settings, "acp", "--login", "brave"][..],
+    ] {
+        let named = bravebot(&home, &project, arguments).output().unwrap();
+        assert_eq!(named.status.code(), plain.status.code(), "{arguments:?}");
+        assert_eq!(named.stdout, plain.stdout, "{arguments:?}");
+        let stderr = String::from_utf8_lossy(&named.stderr);
+        assert!(
+            !stderr.contains("acp takes no arguments but --login"),
+            "{arguments:?}: {stderr}"
+        );
+        assert!(
+            !stderr.is_empty(),
+            "{arguments:?}: the sign-in said nothing"
+        );
+    }
+}
+
+/// CLI-39 and ACP-15: `--login` takes the name of a way and nothing after it. A name no way has,
+/// a missing name and a word after the name are refused with nothing on standard output. The
+/// regression it rejects: an unknown way or a stray word taken, or the loop started for them.
+#[test]
+fn acp_login_takes_one_way_and_nothing_else() {
+    for arguments in [
+        &["acp", "--login"][..],
+        &["acp", "--login", "nonesuch"][..],
+        &["acp", "--login", "brave", "extra"][..],
+        &["acp", "brave"][..],
+    ] {
+        let (home, project) = scratch("login-refused");
+        let output = bravebot(&home, &project, arguments).output().unwrap();
+        assert!(!output.status.success(), "{arguments:?} was taken");
+        assert_eq!(output.stdout, b"", "{arguments:?} wrote to standard output");
+        // The refusal of the command line, and not a sign-in that failed for its own reason.
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("acp takes no arguments but --login"),
+            "{arguments:?}: {stderr}"
+        );
+    }
+}
+
+/// CLI-39 and ACP-15 (3476-9, 3476-10, 3476-16): through the installed command, as an editor
+/// starts it (`bravebot acp`), the terminal method offered for `brave` carries arguments the same
+/// command takes, and `authenticate` for it answers whether that sign-in is held. With nothing
+/// stored it is the authentication-required error naming the command to type. With a key stored in
+/// the state directory it is `{}`, and nothing written to standard output holds the key. The
+/// regressions it rejects: `authenticate` answering success with no sign-in, an answer that echoes
+/// the stored key, and method arguments `bravebot acp` itself does not take.
+#[test]
+fn acp_authenticate_reports_the_stored_sign_in_and_never_the_key() {
+    const KEY: &str = "placeholder-brave-key-for-acp-15-process";
+    let (home, project) = scratch("authenticate");
+    let mut editor = Editor::start(bravebot(&home, &project, &["acp"]));
+    let id = editor.request(
+        "initialize",
+        json!({"protocolVersion": 1, "clientCapabilities": {"auth": {"terminal": true}}}),
+    );
+    let answer = editor.response(id);
+    let method = answer["result"]["authMethods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|method| method["id"] == "brave")
+        .unwrap()
+        .clone();
+    assert_eq!(method["type"], "terminal", "{method}");
+    assert_eq!(method["args"], json!(["--login", "brave"]), "{method}");
+
+    let id = editor.request("authenticate", json!({"methodId": "brave"}));
+    let refused = editor.response(id);
+    assert_eq!(refused["error"]["code"], -32000, "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("bravebot auth login brave"),
+        "{refused}"
+    );
+
+    let key = bravebot_config::Secret::new(KEY.to_string());
+    std::fs::write(
+        home.join(".bravebot")
+            .join(bravebot_config::brave_key::FILE),
+        bravebot_config::brave_key::to_text(&key).expose(),
+    )
+    .unwrap();
+    let id = editor.request("authenticate", json!({"methodId": "brave"}));
+    let accepted = editor.response(id);
+    assert_eq!(accepted["result"], json!({}), "{accepted}");
+
+    // The arguments the method names are ones the same command takes, and run `auth login brave`.
+    let mut arguments = vec!["acp"];
+    arguments.extend(
+        method["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|word| word.as_str().unwrap()),
+    );
+    let by_method = bravebot(&home, &project, &arguments).output().unwrap();
+    let by_auth = bravebot(&home, &project, &["auth", "login", "brave"])
+        .output()
+        .unwrap();
+    assert_eq!(by_method.status.code(), by_auth.status.code());
+    assert_eq!(by_method.stdout, by_auth.stdout);
+
+    let seen = editor.seen.clone();
+    let (status, rest, stderr) = editor.finish();
+    assert!(status.success(), "{status}: {stderr}");
+    for said in seen
+        .iter()
+        .map(Value::to_string)
+        .chain(rest)
+        .chain([stderr])
+    {
+        assert!(!said.contains(KEY), "the key crossed the protocol: {said}");
+    }
+}
+
+/// CLI-39 and ACP-15 (3476-11): no value the person's environment or settings hold reaches the
+/// editor through a method. The program is started with a marker in a variable and in the settings
+/// file it was named, and the `initialize` answer, for a client that runs terminals and one that
+/// does not, holds neither the marker nor an `env` on any method. The regression it rejects: a
+/// method whose `env` or text is built from the environment or the settings.
+#[test]
+fn acp_methods_carry_nothing_the_environment_or_the_settings_hold() {
+    const MARKER: &str = "marker-5f3a9c-must-not-cross";
+    let (home, project) = scratch("method-env");
+    let settings = home.join("marker-settings.json");
+    std::fs::write(
+        &settings,
+        json!({"model": format!("{MARKER}/m"), "provider": {MARKER: {
+            "options": {"baseURL": format!("https://{MARKER}.example/v1")},
+            "models": {"m": {}}
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    for capabilities in [json!({"auth": {"terminal": true}}), json!({})] {
+        let mut command = bravebot(
+            &home,
+            &project,
+            &["acp", "--settings", settings.to_str().unwrap()],
+        );
+        command
+            .env("AWS_PROFILE", MARKER)
+            .env("BRAVEBOT_MODEL", MARKER);
+        let mut editor = Editor::start(command);
+        let id = editor.request(
+            "initialize",
+            json!({"protocolVersion": 1, "clientCapabilities": capabilities}),
+        );
+        let answer = editor.response(id);
+        let methods = answer["result"]["authMethods"].as_array().unwrap();
+        assert_eq!(methods.len(), 7, "{answer}");
+        for method in methods {
+            assert!(method.get("env").is_none(), "{method}");
+        }
+        assert!(!answer.to_string().contains(MARKER), "{answer}");
+        let (status, _rest, stderr) = editor.finish();
+        assert!(status.success(), "{status}: {stderr}");
     }
 }
 

@@ -65,7 +65,7 @@ fn a_move_to_the_fallback_after_the_account_failed_reaches_the_window_as_its_own
     );
 
     // Any other service is narrated as the terminal narrates it, with no command and no `kind`
-    // tag at all, so the ACP bridge (ACP-14) never reads it as a notice, whatever the client
+    // tag at all, so the ACP bridge (ACP-17) never reads it as a notice, whatever the client
     // advertised: the tag names the account's own sentence, and nothing else.
     assert_eq!(
         said_for(Why::Category(Category::Unavailable)),
@@ -80,7 +80,7 @@ fn said_for_summary_failed(why: Why) -> Vec<Value> {
     narrated(|reporter| reporter.summary_failed(why))
 }
 
-/// CHATGPT-8, ACP-14: a summary that could not be made on the ChatGPT account is narrated with the
+/// CHATGPT-8, ACP-17: a summary that could not be made on the ChatGPT account is narrated with the
 /// `summary-failed` tag, which names the account's own sentence to the ACP bridge and nothing
 /// else. The terminal's one sentence for any other service carries no tag, so it is never read as
 /// a notice.

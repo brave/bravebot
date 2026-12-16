@@ -117,8 +117,9 @@ fn fire_until_cancelled(
     )
 }
 
-/// A thread that sets the returned token once `marker` exists, as a person pressing the key while
-/// the hook runs would. Waiting for the file means the hook is under way when the cancel lands.
+/// A thread that sets the returned token once `marker` holds a process number, as a person pressing
+/// the key while the hook runs would. Waiting for the number, and not only for the file, means the
+/// hook is under way when the cancel lands and the file is not read half written.
 fn cancelled_once_there_is(
     marker: &Path,
 ) -> (bravebot_core::cancel::Cancel, std::thread::JoinHandle<()>) {
@@ -127,7 +128,10 @@ fn cancelled_once_there_is(
     let marker = marker.to_path_buf();
     let pressing = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(20);
-        while !marker.exists() && Instant::now() < deadline {
+        let written = || {
+            std::fs::read_to_string(&marker).is_ok_and(|text| text.trim().parse::<u32>().is_ok())
+        };
+        while !written() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
         std::thread::sleep(Duration::from_millis(200));
