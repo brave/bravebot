@@ -32254,7 +32254,9 @@ mod run_limits {
                 std::fs::write(scratch.path.join(format!("f{n}.txt")), format!("value {n}"))
                     .unwrap();
             }
-            let workspace = Workspace::new(&scratch.path).expect("workspace");
+            let Ok(workspace) = Workspace::new(&scratch.path) else {
+                return Vec::new();
+            };
             let (endpoint, received) = serve_a_long_turn(30, |n| {
                 reply_with(&format!("they have been reading files [summary-{n}]"))
             });
@@ -32285,7 +32287,7 @@ mod run_limits {
             bodies
                 .iter()
                 .take_while(|body| !body.contains(A_SUMMARY_ASKING))
-                .count() as u64
+                .count()
         };
 
         let unlimited = run_with("run-limit-compaction-calibration", None);
@@ -32295,18 +32297,26 @@ mod run_limits {
             "the turn was not summarised partway through: {compacted_after} requests before it"
         );
 
-        let limit = PER_ROUND * compacted_after + PER_ROUND / 2;
+        let limit = (0..compacted_after).fold(PER_ROUND / 2, |spent, _| spent + PER_ROUND);
         let bodies = run_with("run-limit-after-compaction", Some(tokens_of(limit)));
         let planner: Vec<&String> = bodies
             .iter()
             .filter(|body| !body.contains(A_SUMMARY_ASKING))
             .collect();
-        let after = planner
-            .get(compacted_after as usize)
-            .unwrap_or_else(|| panic!("{} planner requests", planner.len()));
         assert!(
-            planner[..compacted_after as usize]
+            planner.len() > compacted_after,
+            "the run ended before the request after the compaction: {} planner requests",
+            planner.len()
+        );
+        let after = planner
+            .get(compacted_after)
+            .copied()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            planner
                 .iter()
+                .take(compacted_after)
                 .all(|body| body.contains("\"tools\"")),
             "a request before the compaction lost its tools"
         );

@@ -1298,6 +1298,19 @@ mod tests {
         reporter.check_finished();
     }
 
+    /// A request the planner made, as the worker reports it.
+    fn a_served_request() -> bravebot_agent::outcome::Served {
+        bravebot_agent::outcome::Served::of(
+            "gateway",
+            "m1",
+            bravebot_aichat::protocol::Usage {
+                prompt_tokens: 9,
+                completion_tokens: 1,
+                ..Default::default()
+            },
+        )
+    }
+
     /// Both handles share one channel, and a write still gets its answer with reports interleaved.
     #[test]
     fn questions_and_reports_share_the_channel() {
@@ -1375,15 +1388,7 @@ mod tests {
         reporter.phase(Phase::Planning);
         reporter.narration("about to write".into());
         reporter.notice("AGENTS.md was not loaded".into());
-        reporter.request_served(bravebot_agent::outcome::Served::of(
-            "gateway",
-            "m1",
-            bravebot_aichat::protocol::Usage {
-                prompt_tokens: 9,
-                completion_tokens: 1,
-                ..Default::default()
-            },
-        ));
+        reporter.request_served(a_served_request());
         reporter.streaming("about".into());
         reporter.thinking("weighing it".into());
         reporter.composing(Some("Write"));
