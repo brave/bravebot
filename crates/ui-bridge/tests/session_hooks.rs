@@ -625,7 +625,7 @@ fn declare_file_changed(home: &Path, run: &Value) {
 
 /// Declares `cannot_run` and then `logging` for the same file, so that the log says a look has
 /// been through both: the entry that cannot start has been tried by the time the second one ran.
-/// The sentence is held a moment after that, which [`settled`] allows for.
+/// The sentence reaches the window a moment after that, which [`turns_until_said`] waits for.
 fn declare_file_changed_and_a_log(home: &Path, cannot_run: &Value, log: &Path) {
     std::fs::create_dir_all(home).unwrap();
     std::fs::write(
@@ -639,11 +639,36 @@ fn declare_file_changed_and_a_log(home: &Path, cannot_run: &Value, log: &Path) {
     .unwrap();
 }
 
-/// The time the collector that holds a look's sentences needs after the hooks ran. It reads what
-/// the look sent every 50 ms (`COLLECTING` in the agent's hooks), so a pause of twenty times that is
-/// not a guess at how long a look takes. Waiting longer than needed cannot fail a test.
-fn settled() {
-    std::thread::sleep(Duration::from_secs(1));
+/// How many turns the tests below may take while they wait for a look's sentence to be handed to
+/// the window. The look sends it after its pass and a collector moves it into what the window holds
+/// up to 50 ms later, and the bridge offers nothing to wait on from outside, so the tests ask: a
+/// turn that ends before the hand-off lacks the sentence and leaves it held for the next, and the
+/// first turn that has it is the one the tests assert on. Each turn needs a reply from the stand-in.
+const MOST_TURNS_WAITING: usize = 60;
+
+/// Takes turns with `prompt` until one ends with `sentence` in its notices, and answers that turn
+/// and how many came before it, or fails the test once [`PATIENCE`] has passed. A window that
+/// dropped what the look collected never says it, so this fails after the wait.
+fn turns_until_said(
+    window: &mut Window,
+    session: &str,
+    prompt: &str,
+    sentence: &str,
+) -> (Value, usize) {
+    let until = Instant::now() + PATIENCE;
+    let mut before = 0;
+    loop {
+        let ended = window.turn(session, prompt);
+        if ended["data"]["notices"].to_string().contains(sentence) {
+            return (ended, before);
+        }
+        before += 1;
+        assert!(
+            before < MOST_TURNS_WAITING && Instant::now() < until,
+            "{before} turns ended without the sentence `{sentence}`: {ended}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// A command that appends `changed <directory it ran in>` to `log`.
@@ -859,10 +884,8 @@ fn a_file_changed_hook_that_cannot_run_is_said_with_the_next_turn() {
         &log,
     );
     change_the_file(&project, "before");
-    let (config, _requests, _server) = endpoint::endpoint(
-        vec![endpoint::answer(), endpoint::answer(), endpoint::answer()],
-        None,
-    );
+    let (config, _requests, _server) =
+        endpoint::endpoint(vec![endpoint::answer(); MOST_TURNS_WAITING + 2], None);
     let mut window = Window::on(&config.endpoint, &project);
     let session = window.session(&project);
 
@@ -870,15 +893,13 @@ fn a_file_changed_hook_that_cannot_run_is_said_with_the_next_turn() {
     change_the_file(&project, "after the turn, and longer");
     // The look that found the change has run the hook that cannot start and then the one that logs.
     runs_reaching(&log, 1);
-    settled();
-    let second = window.turn(&session, "two");
+    let sentence = "file-changed hook `/no/such/program`";
+    let (second, _) = turns_until_said(&mut window, &session, "two", sentence);
     let third = window.turn(&session, "three");
 
     let said = |ended: &Value| ended["data"]["notices"].to_string();
-    let sentence = "file-changed hook `/no/such/program`";
     assert_eq!(second["event"], "turn.done", "{second}");
     assert!(!said(&first).contains("file-changed"), "{first}");
-    assert!(said(&second).contains(sentence), "{second}");
     assert!(
         !said(&third).contains("file-changed"),
         "the sentence was said twice: {third}"
@@ -903,8 +924,12 @@ fn a_file_changed_hook_that_cannot_run_is_said_when_the_next_turn_fails() {
         &log,
     );
     change_the_file(&project, "before");
-    let (config, _requests, _server) =
-        endpoint::endpoint(vec![endpoint::answer(), "fail".into()], None);
+    let mut replies = vec![endpoint::answer()];
+    replies.extend(std::iter::repeat_n(
+        String::from("fail"),
+        MOST_TURNS_WAITING + 1,
+    ));
+    let (config, _requests, _server) = endpoint::endpoint(replies, None);
     let mut window = Window::on(&config.endpoint, &project);
     let session = window.session(&project);
 
@@ -912,16 +937,14 @@ fn a_file_changed_hook_that_cannot_run_is_said_when_the_next_turn_fails() {
     change_the_file(&project, "after the turn, and longer");
     // The look that found the change has run the hook that cannot start and then the one that logs.
     runs_reaching(&log, 1);
-    settled();
-    let failed = window.turn(&session, "two");
+    let (failed, _) = turns_until_said(
+        &mut window,
+        &session,
+        "two",
+        "file-changed hook `/no/such/program`",
+    );
 
     assert_eq!(failed["event"], "turn.error", "{failed}");
-    assert!(
-        failed["data"]["notices"]
-            .to_string()
-            .contains("file-changed hook `/no/such/program`"),
-        "{failed}"
-    );
     window.close(&session);
 }
 
