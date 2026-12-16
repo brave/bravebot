@@ -126,9 +126,10 @@ pub fn named_model_or_session<'a>(
     session_model: Option<&'a str>,
 ) -> Result<std::borrow::Cow<'a, str>, SideModelRefusal> {
     let Some(named) = named else {
-        return Ok(std::borrow::Cow::Borrowed(
-            session_model.unwrap_or(&config.default_model),
-        ));
+        return Ok(match session_model {
+            Some(named) => std::borrow::Cow::Borrowed(named),
+            None => std::borrow::Cow::Owned(config.default_model_now()),
+        });
     };
     // The same question `--model` and `--advisor` are put, through the same call, because a name
     // means the same model wherever it was written down. It answers the machine-level refusal
@@ -160,6 +161,9 @@ pub fn side_model_refusal(
         crate::backend::Serving::Refused { .. } => {
             Some(SideModelRefusal::Refused(named.to_string()))
         }
+        crate::backend::Serving::ModelVariableUnset { name } => {
+            Some(SideModelRefusal::VariableUnset { name })
+        }
         crate::backend::Serving::Unconfigured { id } => Some(SideModelRefusal::Unconfigured {
             model: named.to_string(),
             id,
@@ -185,6 +189,9 @@ pub enum SideModelRefusal {
     /// No configured service would answer for it, so a typo degrades a side request rather than
     /// failing it.
     NotServed(String),
+    /// The model is a whole-value `{env:NAME}` and the variable holds nothing, so nothing was
+    /// sent. `name` is the variable.
+    VariableUnset { name: String },
     /// The model is written for a service bravebot recognises and no `provider` block has that id
     /// ([BACKEND-3](../../../docs/specs/backends.md#BACKEND-3)), so nothing was sent.
     Unconfigured {
@@ -448,7 +455,8 @@ mod tests {
                 SideModelRefusal::NeedsSignIn(model)
                 | SideModelRefusal::Refused(model)
                 | SideModelRefusal::NotServed(model)
-                | SideModelRefusal::Unconfigured { model, .. },
+                | SideModelRefusal::Unconfigured { model, .. }
+                | SideModelRefusal::VariableUnset { name: model },
             ) => model,
         };
         assert_eq!(resolved, "haiku-arn", "the tier word did not resolve");

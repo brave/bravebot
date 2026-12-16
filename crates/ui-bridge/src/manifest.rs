@@ -266,7 +266,14 @@ pub(crate) fn walk(walk: Walk) {
             }),
         ),
         Err(error) => {
-            let chosen = task.model.as_deref().unwrap_or(&config.default_model);
+            let resolved;
+            let chosen = match task.model.as_deref() {
+                Some(named) => named,
+                None => {
+                    resolved = config.default_model_now();
+                    resolved.as_str()
+                }
+            };
             // The cause is what failed. The wrapper only says that a run is what it failed in.
             let (cause, attempt) = match error {
                 TurnError::Manifest { attempt, cause } => (cause.as_ref(), Some(attempt.as_ref())),

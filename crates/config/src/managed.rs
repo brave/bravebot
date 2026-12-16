@@ -828,25 +828,33 @@ impl Managed {
     }
 }
 
-/// The gateways as this layer may state them, which is without a token written into the file and
-/// without a file to read one from.
+/// The gateways as this layer may state them.
 ///
 /// A gateway entry has a field for a credential and one for the file holding it, and this file gets
 /// to use neither. Everyone on the machine can read the managed layer, by design, so a token in it
 /// is a token handed to every account rather than one held by its owner. The layer also names the
 /// host a token goes to, so a file it named would let it choose which file's content is sent there.
-/// Naming a variable still works and is the form the gateway block recommends anyway.
+/// Naming a variable for the credential still works and is the form the gateway block recommends.
+///
+/// A whole-value `{env:NAME}` host is dropped with those credentials. The pin is resolved from
+/// this file alone, and a variable the person exports would name the host their stored key is sent
+/// to. A host written as a literal stays. A model id of that form never reaches here: the provider
+/// block drops it when the block is read.
 ///
 /// Dropped rather than refused, because an entry that names a host is worth honouring: what a
 /// stripped token costs is a gateway that has to be given its credential another way, and the
-/// service says so on the first request.
+/// service says so on the first request. An entry whose host was the variable names no host.
 fn approved(gateways: &[Provider]) -> Vec<Provider> {
     gateways
         .iter()
-        .map(|gateway| Provider {
-            api_key: None,
-            key_file: None,
-            ..gateway.clone()
+        .filter_map(|gateway| {
+            if crate::provider::env_reference(&gateway.base_url).is_some() {
+                return None;
+            }
+            let mut gateway = gateway.clone();
+            gateway.api_key = None;
+            gateway.key_file = None;
+            Some(gateway)
         })
         .collect()
 }
@@ -1014,6 +1022,10 @@ fn plain(written: &str) -> Option<String> {
 /// Outside the test module below so the resolution tests in [`crate`] can write one without a
 /// second spelling of the file's name.
 #[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "a scratch directory that cannot be written is a broken test, and the message names it"
+)]
 pub(crate) fn scratch(name: &str, text: &str) -> Managed {
     let dir = crate::testutil::scratch_dir(name);
     std::fs::create_dir_all(&dir).expect("a scratch directory");
@@ -1532,6 +1544,59 @@ mod tests {
             gateways[0].credential(|_| None),
             crate::provider::Credential::NotNeeded
         ));
+    }
+
+    /// BACKEND-16, BACKEND-38: a `{file:path}` in `apiKey` is a key file, so this layer drops it
+    /// with `options.keyFile`. A `{env:NAME}` host is a variable the person exports, so the pin
+    /// would name nothing: the entry is dropped. A model id of `{env:NAME}` is dropped when the
+    /// provider block is read, so a literal host keeps the models that were written as literals.
+    #[test]
+    fn a_file_reference_in_api_key_is_dropped_and_an_env_host_is_not_pinned() {
+        let managed = scratch(
+            "managed-file-reference",
+            r#"{"provider": {"approved": {"options": {
+                "baseURL": "{env:GATEWAY_HOST}",
+                "apiKey": "{file:/etc/a-key}"
+            }}}}"#,
+        );
+        let gateways = managed.gateways().expect("a block");
+        assert!(
+            gateways.is_empty(),
+            "a variable named the host the stored key would be sent to"
+        );
+
+        // The host above is what drops that entry, so it says nothing about the key. A literal
+        // host is kept, and the file the key names is dropped with the key itself.
+        let kept = scratch(
+            "managed-file-key",
+            r#"{"provider": {"approved": {"options": {
+                "baseURL": "https://gateway.example/v1",
+                "apiKey": "{file:/etc/a-key}"
+            }}}}"#,
+        );
+        let gateways = kept.gateways().expect("a block");
+        assert_eq!(gateways.len(), 1);
+        assert_eq!(gateways[0].base_url, "https://gateway.example/v1");
+        assert!(gateways[0].key_file.is_none());
+        assert!(gateways[0].api_key.is_none());
+
+        let beside = scratch(
+            "managed-env-model",
+            r#"{"provider": {"approved": {"options": {
+                "baseURL": "https://gateway.example/v1"
+            }, "models": {"kept": {"id": "a-model"}, "loose": {"id": "{env:MODEL}"}}}}}"#,
+        );
+        let gateways = beside.gateways().expect("a block");
+        assert_eq!(gateways.len(), 1);
+        assert_eq!(gateways[0].base_url, "https://gateway.example/v1");
+        assert_eq!(
+            gateways[0]
+                .models
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a-model"]
+        );
     }
 
     /// A blank is how a line is commented out everywhere else in this configuration, so it cannot

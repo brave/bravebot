@@ -798,6 +798,10 @@ impl std::fmt::Debug for EnvMap {
 /// Clears its `env` block when it goes, that block being a buffer this program owns a credential in
 /// ([CRED-23](../../../docs/specs/credential-protection.md#CRED-23)).
 #[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one setting the file named and the reader refused"
+)]
 pub struct Settings {
     /// [`EnvMap`]'s own `Debug` withholds [`crate::env_var::CLIENT_KEY_PASSPHRASE`]'s value, which
     /// a settings file may state (NET-11): the passphrase is in no `Debug` text, and this block is
@@ -810,6 +814,8 @@ pub struct Settings {
     /// Separate from `env` because it is not a variable: nothing exports `model`, and folding it
     /// into that map would make it collide with a name someone's shell already uses.
     model: Option<String>,
+    /// The top-level `model` held `{env:` or `{file:` inside a longer value, so it names no model.
+    model_fault: bool,
     /// What the top-level `advisorModel` key named, if it named anything.
     ///
     /// The name as the file spelled it. Resolving a tier word is the configuration's to do.
@@ -1207,6 +1213,15 @@ pub struct Settings {
     providers: Vec<crate::provider::Provider>,
     /// The entries under `provider` dropped for a `baseURL` whose port cannot be read, by id.
     providers_refused: Vec<(String, crate::provider::PortFault)>,
+    /// Provider fields refused because the value held `{env:` or `{file:` inside a longer string.
+    ///
+    /// Kept beside the providers because a refused `baseURL` drops the block, and the fault on
+    /// that block would leave with it.
+    provider_value_faults: Vec<(
+        String,
+        crate::provider::ValueField,
+        crate::provider::ValueFault,
+    )>,
     /// The region the `amazon-bedrock` entry under `provider` states when it is not spelled as one.
     bedrock_region_refused: Option<crate::bedrock::RegionFault>,
     /// The models a `provider` entry named `chatgpt` names where it states no endpoint, which is
@@ -2316,7 +2331,11 @@ impl Settings {
         settings.env = env.into();
         settings.scrub = scrub_list(root);
         settings.permissions = permission_lists(root);
-        settings.model = word(root, "model");
+        let model_word = word(root, "model");
+        settings.model_fault = model_word
+            .as_deref()
+            .is_some_and(crate::provider::embedded_substitution);
+        settings.model = model_word.filter(|word| !crate::provider::embedded_substitution(word));
         settings.advisor_model = word(root, "advisorModel");
         settings.image_model = word(root, IMAGE_MODEL_KEY);
         settings.image_gif = flag(root, IMAGE_GIF_KEY);
@@ -2402,6 +2421,7 @@ impl Settings {
         };
         settings.providers = crate::provider::Provider::all(root);
         settings.providers_refused = crate::provider::Provider::refused(root);
+        settings.provider_value_faults = crate::provider::Provider::value_faults(root);
         settings.bedrock_region_refused = crate::provider::Provider::refused_region(root);
         settings.chatgpt_models = crate::provider::account_models(root);
         settings.style = word(root, "style");
@@ -2464,6 +2484,12 @@ impl Settings {
     /// [`Settings::model_outranks_a_pick`] says which.
     pub fn model(&self) -> Option<&str> {
         self.model.as_deref()
+    }
+
+    /// Whether the top-level `model` was refused because it held a substitution inside a longer
+    /// value. The value is not kept.
+    pub fn model_fault(&self) -> bool {
+        self.model_fault
     }
 
     /// Whether [`Settings::model`] came from a file above the person's own: a checkout's, or the
@@ -3134,6 +3160,7 @@ impl Settings {
                 .layers_said_no_permissions
                 .unwrap_or_else(|| self.permissions.is_empty())
             && self.model.is_none()
+            && !self.model_fault
             && self.effort.is_none()
             && self.prompt_cache_ttl.is_none()
             && self.editor_mode.is_none()
@@ -3188,6 +3215,7 @@ impl Settings {
             && self.git_identities_misshapen.is_empty()
             && self.providers.is_empty()
             && self.providers_refused.is_empty()
+            && self.provider_value_faults.is_empty()
             && self.bedrock_region_refused.is_none()
             && self.chatgpt_models.is_empty()
             // A file that named `vetting.auto` and was not obeyed still said something, and
@@ -3282,6 +3310,39 @@ impl Settings {
     /// cannot be read, by id ([BACKEND-62](../../../docs/specs/backends.md#BACKEND-62)).
     pub fn providers_refused(&self) -> &[(String, crate::provider::PortFault)] {
         &self.providers_refused
+    }
+
+    /// Provider fields of blocks that did not load. A block that loaded names its own fault
+    /// beside the gateway, so the settings report is this list.
+    pub fn unloaded_value_faults(
+        &self,
+    ) -> Vec<(
+        &str,
+        crate::provider::ValueField,
+        crate::provider::ValueFault,
+    )> {
+        let loaded: Vec<&str> = self
+            .providers
+            .iter()
+            .map(|provider| provider.id.as_str())
+            .collect();
+        self.provider_value_faults
+            .iter()
+            .filter(|(id, _, _)| !loaded.contains(&id.as_str()))
+            .map(|(id, field, fault)| (id.as_str(), *field, *fault))
+            .collect()
+    }
+
+    /// Provider fields refused because the value held a substitution inside a longer string, by
+    /// the block's id. A refused `baseURL` drops the block, so this is the report of it.
+    pub fn provider_value_faults(
+        &self,
+    ) -> &[(
+        String,
+        crate::provider::ValueField,
+        crate::provider::ValueFault,
+    )] {
+        &self.provider_value_faults
     }
 
     /// The region the `amazon-bedrock` entry under `provider` wrote when it is not spelled as one,
@@ -12005,6 +12066,17 @@ mod tests {
                 "{key}: named file inside the workspace"
             );
         }
+    }
+
+    /// A file whose only content is a refused model still said something, which `doctor` names, so
+    /// the settings are not empty. A refused model is not stored as a model, and a row left out of
+    /// `is_empty` would print "no settings.json" above the report of that refusal.
+    #[test]
+    fn a_refused_model_alone_is_not_an_empty_settings() {
+        let settings = Settings::parse(r#"{"model": "gpt-{env:X}"}"#);
+        assert!(settings.model().is_none());
+        assert!(settings.model_fault());
+        assert!(!settings.is_empty());
     }
 
     /// A file whose only content is a refused key still said something, which `doctor` names, so the

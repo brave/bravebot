@@ -1645,7 +1645,7 @@ fn check_the_model_can_serve_the_run(
     let model = under
         .map(str::to_string)
         .or_else(|| task.model.clone())
-        .unwrap_or_else(|| config.default_model.clone());
+        .unwrap_or_else(|| config.default_model_now());
 
     // The window the endpoint advertises for that model, which is what compaction measures a
     // conversation against. A run opens no picker and holds no session, so this is the only place

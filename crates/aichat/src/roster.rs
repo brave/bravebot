@@ -160,11 +160,18 @@ fn ask_gateway<S: Sink>(
     // Resolved beside the token, from the same environment, for the same reason: a value may name a
     // variable, and one read at startup is stale once somebody exports another.
     let headers = provider.request_headers(|name| std::env::var(name).ok());
+    // A host variable that holds nothing, or holds a value that is not an http URL, names no
+    // destination. Inserting the empty string would vouch for a request to nowhere.
+    let models = provider.models_url();
+    let account_models = provider.account_models_url();
+    if models.is_empty() || account_models.is_empty() {
+        return Err("the gateway host is unset".to_string());
+    }
     // Both destinations are the gateway's own endpoint, which came from configuration. Nothing
     // fetched decides either, which is what makes asking a service for a list of names safe at all.
     let mut routing = Routing::new();
-    routing.insert_trusted("models", provider.models_url());
-    routing.insert_trusted("account-models", provider.account_models_url());
+    routing.insert_trusted("models", models);
+    routing.insert_trusted("account-models", account_models);
     within_policy(sink, routing, |policy, egress| {
         models::list_from_gateway(policy, provider, token, &headers, egress)
     })
@@ -426,6 +433,28 @@ mod tests {
         assert_eq!(
             kinds,
             [("healthy".to_string(), true), ("hung".to_string(), false)]
+        );
+    }
+
+    /// BACKEND-77: a gateway whose `baseURL` is an unset `{env:NAME}` is not asked. The roster
+    /// records the refusal, and the server the variable would have named receives nothing.
+    #[test]
+    fn an_unresolved_host_is_not_asked_for_its_models() {
+        let (url, received) = a_server_that_records(listing(&["fine"]));
+        let config = configured(r#"{"gw": {"options": {"baseURL": "{env:GATEWAY_HOST_UNSET}"}}}"#);
+        let (roster, ()) = ask(&config, everything(), &|| NullSink, || ());
+        let said = format!("{roster:?}");
+        assert!(
+            said.contains("unset")
+                || roster
+                    .entries
+                    .iter()
+                    .any(|entry| matches!(entry, Entry::Asked(_, Err(_)))),
+            "{said}"
+        );
+        assert!(
+            received.try_recv().is_err(),
+            "a roster request was sent to {url}"
         );
     }
 

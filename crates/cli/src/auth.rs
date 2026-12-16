@@ -763,7 +763,7 @@ struct GatewayDisplay {
 fn gateway_display(offer: &Offer<'_>, stored: &Keys) -> GatewayDisplay {
     GatewayDisplay {
         id: printable(offer.id()),
-        host: printable(offer.provider.host()),
+        host: printable(&offer.provider.host_in(|name| std::env::var(name).ok())),
         vertex_note: offer
             .provider
             .is_google_vertex()
@@ -946,7 +946,7 @@ fn sign_in_gateway_with_mode<R: BufRead, W: Write>(
     let question = t!(
         auth_gateway_key_question,
         id = printable(offer.id()),
-        host = printable(offer.provider.host())
+        host = printable(&offer.provider.host_in(|name| std::env::var(name).ok()))
     );
     let key = match read_key(&question) {
         Ok(Some(key)) => key,
@@ -1002,7 +1002,10 @@ fn store_key(
     {
         return not_recorded(err, offer, settings, problem);
     }
-    let (id, host) = (printable(offer.id()), printable(offer.provider.host()));
+    let (id, host) = (
+        printable(offer.id()),
+        printable(&offer.provider.host_in(|name| std::env::var(name).ok())),
+    );
     tell(
         out,
         match (offer.unconfigured, offer.provider.written_in_entry()) {
@@ -1065,7 +1068,7 @@ fn recorded(offer: &Offer<'_>, settings: &Path) -> String {
         auth_gateway_recorded,
         file = shown(settings),
         id = printable(offer.id()),
-        host = printable(offer.provider.host())
+        host = printable(&offer.provider.host_in(|name| std::env::var(name).ok()))
     )
 }
 
@@ -1587,7 +1590,7 @@ fn record_google(
                         auth_google_recorded,
                         file = shown(settings),
                         project = printable(&project),
-                        host = printable(offer.provider.host())
+                        host = printable(&offer.provider.host_in(|name| std::env::var(name).ok()))
                     ),
                 ),
                 Err(problem) => {

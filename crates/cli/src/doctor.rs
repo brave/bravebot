@@ -627,6 +627,10 @@ fn refused_region(refused: &bravebot_config::bedrock::RefusedRegion) -> String {
 
 /// Every setting that was read and not obeyed, or not read at all, from the vetting key through the
 /// narrowing keys. The network and filesystem ones follow in their own sections.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one report walks every ignored setting in the order the person reads it"
+)]
 fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Managed) {
     let managed_file = progress::printable_path(&bravebot_config::managed_file());
     // A key that looks like configuration and does nothing, which is the one worth saying out
@@ -643,6 +647,21 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
         settings.providers_refused(),
         |(id, fault)| refused_provider_port(id, &fault.port),
     );
+    // A block that loaded reports its own fault beside the gateway. One that did not load has
+    // nowhere else to be named, so the report here is the only one.
+    for (id, field, fault) in settings.unloaded_value_faults() {
+        fact(
+            t!(doctor_settings_ignored),
+            format!(
+                "{}: {}",
+                progress::printable(id),
+                refused_provider_value(field, fault)
+            ),
+        );
+    }
+    if settings.model_fault() {
+        fact(t!(doctor_settings_ignored), t!(doctor_model_substitution));
+    }
     // Every key of the table of keys a checkout may not name, from the table itself, so a row
     // added to it is reported without an edit here.
     for line in home_only_lines(settings) {
@@ -1245,6 +1264,17 @@ fn report_serving(config: &Config, ending: &mut Ending) {
             println!();
             println!("{}", crate::model::unconfigured_service(&model, &id));
         }
+        bravebot_agent::backend::Serving::ModelVariableUnset { name } => {
+            *ending = ends_on(*ending, Ending::Configuration);
+            println!();
+            println!(
+                "{}",
+                t!(
+                    backend_model_variable_unset,
+                    name = progress::printable(&name)
+                )
+            );
+        }
         bravebot_agent::backend::Serving::Configured => {}
     }
 }
@@ -1712,7 +1742,10 @@ fn aws_session_line(answer: Result<(), bravebot_agent::backend::CredentialError>
 /// The URL `doctor` gives for a gateway's endpoint for a reply, without the userinfo a `baseURL` may
 /// state.
 fn gateway_endpoint(provider: &bravebot_config::provider::Provider) -> String {
-    bravebot_config::provider::without_userinfo(&provider.completion_url())
+    match provider.completion_url_in(|name| std::env::var(name).ok()) {
+        Ok(url) => bravebot_config::provider::without_userinfo(&url),
+        Err(_) => String::new(),
+    }
 }
 
 /// The URLs `doctor` gives for the Brave backend's free and premium endpoints, without the userinfo
@@ -1747,6 +1780,12 @@ fn report_gateway(provider: &bravebot_config::provider::Provider) {
     // line in the file, and nothing else says the line was read and dropped.
     for (name, fault) in &provider.headers_refused {
         fact(t!(doctor_settings_ignored), refused_header(name, *fault));
+    }
+    for (field, fault) in &provider.value_faults {
+        fact(
+            t!(doctor_settings_ignored),
+            refused_provider_value(*field, *fault),
+        );
     }
     if let Some(bedrock) = provider.bedrock.as_ref() {
         // A block naming no profile is on the one the `aws` it starts inherits, and asked about
@@ -1850,6 +1889,24 @@ pub(crate) fn gateway_credential(
             id = progress::printable(&provider.id)
         ),
         (Credential::NotNeeded, _) => t!(doctor_gateway_token_not_needed).to_string(),
+    }
+}
+
+/// What `doctor` says about one provider field that was refused. The field and the reason: the
+/// value is never said.
+pub(crate) fn refused_provider_value(
+    field: bravebot_config::provider::ValueField,
+    fault: bravebot_config::provider::ValueFault,
+) -> String {
+    use bravebot_config::provider::{ValueFault, ValueField};
+    let field = match field {
+        ValueField::ApiKey => "options.apiKey",
+        ValueField::BaseUrl => "options.baseURL",
+        ValueField::Model => "model",
+    };
+    match fault {
+        ValueFault::Substitution => t!(doctor_provider_substitution, field = field),
+        ValueFault::Whole => t!(doctor_provider_whole, field = field),
     }
 }
 
@@ -5149,6 +5206,90 @@ mod tests {
             refused_header("x tenant", bravebot_config::provider::HeaderFault::NotAName),
             refused_header("x tenant", bravebot_config::provider::HeaderFault::Reserved)
         );
+    }
+
+    /// BACKEND-77: a substitution inside a longer `apiKey` or `model` is reported by the field and
+    /// the reason, and the value is not in the line.
+    #[test]
+    fn a_refused_provider_value_is_reported_by_field_and_never_by_value() {
+        let provider = configured_gateway(
+            r#"{"provider": {"gw": {"options": {
+                "baseURL": "https://example.invalid/v1",
+                "apiKey": "Bearer {env:SECRET_TOKEN}"
+            }}}}"#,
+        );
+        let (field, fault) = provider.value_faults[0];
+        let line = refused_provider_value(field, fault);
+        assert!(line.contains("options.apiKey"), "{line}");
+        assert!(
+            !line.contains("SECRET_TOKEN") && !line.contains("Bearer"),
+            "{line}"
+        );
+        let settings = bravebot_config::Settings::parse(r#"{"model": "gpt-{env:SECRET_MODEL}"}"#);
+        assert!(settings.model_fault());
+        assert!(settings.model().is_none());
+        let model_line = t!(doctor_model_substitution);
+        assert!(!model_line.contains("SECRET_MODEL"));
+
+        let dropped = bravebot_config::Settings::parse(
+            r#"{"provider": {"gone": {"options": {"baseURL": "https://{env:SECRET_HOST}/v1"}}}}"#,
+        );
+        assert!(dropped.providers().is_empty());
+        let faults = dropped.provider_value_faults();
+        assert!(
+            faults.iter().any(|(id, field, _)| {
+                id == "gone" && *field == bravebot_config::provider::ValueField::BaseUrl
+            }),
+            "{faults:?}"
+        );
+        let line = refused_provider_value(faults[0].1, faults[0].2);
+        assert!(
+            line.contains("options.baseURL") && !line.contains("SECRET_HOST"),
+            "{line}"
+        );
+        assert!(
+            line.contains("inside a longer one"),
+            "an embedded reference named the wrong reason: {line}"
+        );
+
+        let whole = bravebot_config::Settings::parse(
+            r#"{"provider": {"gone": {"options": {"baseURL": "{file:/x}"}}}}"#,
+        );
+        let faults = whole.provider_value_faults();
+        let line = refused_provider_value(faults[0].1, faults[0].2);
+        assert!(
+            line.contains("options.baseURL") && line.contains("does not read"),
+            "a whole-value file reference named the wrong reason: {line}"
+        );
+
+        // A block that loads names its fault beside the gateway. The settings report is the
+        // blocks that did not load.
+        let loaded = bravebot_config::Settings::parse(
+            r#"{"provider": {"gw": {"options": {
+                "baseURL": "https://example.invalid/v1",
+                "apiKey": "Bearer {env:SECRET_TOKEN}"
+            }}, "gone": {"options": {"baseURL": "https://{env:SECRET_HOST}/v1"}}}}"#,
+        );
+        assert_eq!(loaded.providers().len(), 1);
+        assert_eq!(loaded.providers()[0].value_faults.len(), 1);
+        let reported = loaded.unloaded_value_faults();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert_eq!(reported[0].0, "gone");
+        assert_eq!(
+            reported[0].1,
+            bravebot_config::provider::ValueField::BaseUrl
+        );
+
+        let marked = bravebot_config::Settings::parse(
+            "{\"provider\": {\"go\\u001bne\": {\"options\": {\"baseURL\": \"https://{env:SECRET_HOST}/v1\"}}}}",
+        );
+        let (id, field, fault) = &marked.provider_value_faults()[0];
+        let shown = format!(
+            "{}: {}",
+            progress::printable(id),
+            refused_provider_value(*field, *fault)
+        );
+        assert!(shown.contains('␛') && !shown.contains('\u{1b}'), "{shown}");
     }
 
     /// CRED-25: a key `bravebot auth login gateway` stored is named as stored, since neither the

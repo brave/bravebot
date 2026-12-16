@@ -10510,6 +10510,9 @@ fn a_frame_drawn_after_a_resize_is_the_frame_of_a_terminal_that_size_from_the_st
 
 fn typed(text: &str) -> Session {
     let mut session = Session::new("test");
+    // The opening screen draws the tip for the UTC day, and a tip's words share the screen with
+    // the input. A count of one character over the whole frame would then pass or fail by the day.
+    session.set_tip_of_the_day(false);
     for c in text.chars() {
         session.type_char(c);
     }
@@ -10711,9 +10714,7 @@ fn the_caret_past_the_end_of_the_line_is_a_block() {
 #[test]
 fn a_full_row_is_not_clipped() {
     let width = 24u16;
-    let mut session = typed(&"x".repeat(input_text_width(width)));
-    // The tip of the day is chosen by date and can contain an "x".
-    session.set_tip_of_the_day(false);
+    let session = typed(&"x".repeat(input_text_width(width)));
     let output = rendered_at(&session, width, 12);
 
     assert_eq!(

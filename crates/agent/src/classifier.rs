@@ -165,7 +165,10 @@ pub fn consult<S: Sink>(
     if !context.is_trusted() || classifying.typed.is_empty() {
         return Classified::NotAsked;
     }
-    let model = chat.model.unwrap_or(&chat.config.default_model).to_string();
+    let model = chat
+        .model
+        .map(str::to_string)
+        .unwrap_or_else(|| chat.config.default_model_now());
     // A model the machine-level settings refuse is refused whichever route names it (BACKEND-48).
     if chat.config.model_refused(&model).is_some() {
         return Classified::NotAsked;

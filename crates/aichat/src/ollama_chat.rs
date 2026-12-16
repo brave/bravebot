@@ -229,8 +229,12 @@ impl<'a> OllamaChatClient<'a> {
         // gives the entry's protocol: this client is built only where `self.model`'s own is
         // Ollama's, which a model's `npm` may state though the entry's does not.
         let bound = reply_bound(self.stated_ceiling().unwrap_or(ASSUMED_CEILING));
+        let url = self
+            .provider
+            .ollama_chat_url_in(|name| std::env::var(name).ok())
+            .map_err(|_| ChatError::UnresolvedHost)?;
         Ok(addressed(
-            self.provider.ollama_chat_url(),
+            url,
             body,
             self.provider,
             &self.key,
