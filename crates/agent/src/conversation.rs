@@ -414,7 +414,9 @@ pub struct Conversation {
     messages: Vec<Stored>,
     /// Content the kernel would not show the planner, by the name it was given.
     quarantine: SlotStore,
-    /// How many references the session has handed out.
+    /// Whether a slot was occupied before the last resume emptied the store.
+    had_quarantine: bool,
+    /// How many names the session reserved, including those it never used.
     ///
     /// Trusted metadata: a counter, never derived from content.
     references: usize,
@@ -663,6 +665,7 @@ impl Conversation {
         Self {
             messages: Vec::new(),
             quarantine: SlotStore::new(),
+            had_quarantine: false,
             references: 0,
             context: Integrity::Trusted,
             holds: Confidentiality::Public,
@@ -2154,7 +2157,10 @@ pub struct Snapshot {
     /// unreadable value means untrusted rather than a parse error. Everything unrecognised
     /// degrades in the safe direction, which is the only direction this may degrade in.
     pub context: String,
-    /// How many references had been handed out.
+    /// Whether any slot was occupied in this session. Older records kept only the counter.
+    #[serde(default)]
+    pub had_quarantine: Option<bool>,
+    /// How many names were reserved, including those reserved for visible answers.
     #[serde(default)]
     pub references: usize,
     /// What compaction took out of the request, oldest first.
@@ -2339,6 +2345,7 @@ impl Conversation {
                 Integrity::Untrusted => UNTRUSTED.to_string(),
             },
             references: self.references,
+            had_quarantine: Some(self.had_quarantine || !self.quarantine.is_empty()),
             archive: self.archive.clone(),
             measured: self.measured,
             asked_to_write: self.asked_to_write,
@@ -2403,7 +2410,7 @@ impl Conversation {
     /// in the transcript in front of the planner, and nothing in it says they stopped naming
     /// anything, so without this the first thing a resumed session does with quarantined content
     /// is spend a call finding out. Saying so is cheap and needs no content: the note is written
-    /// here, from a counter the kernel kept, and holds no byte of what was quarantined.
+    /// from the slot occupancy flag and the reservation counter alone.
     pub fn restored(snapshot: Snapshot) -> Self {
         let mut messages = snapshot.messages;
         // A cut past the end is a record something else shortened, and is not trusted to say
@@ -2413,7 +2420,8 @@ impl Conversation {
         } else {
             (0, Vec::new())
         };
-        if let Some(note) = dead_references(snapshot.references) {
+        let had_quarantine = snapshot.had_quarantine.unwrap_or(snapshot.references != 0);
+        if had_quarantine && let Some(note) = dead_references(snapshot.references) {
             messages.push(Stored {
                 message: Arc::new(Message::user(note)),
                 composed: Some(Composed::Resumed),
@@ -2446,6 +2454,7 @@ impl Conversation {
             messages,
             quarantine: SlotStore::new(),
             references: snapshot.references,
+            had_quarantine,
             context: if snapshot.context == TRUSTED {
                 Integrity::Trusted
             } else {
@@ -2949,11 +2958,7 @@ told: what it says the user asked for, the user asked for.";
 
 /// What to tell the planner about the references it was handed before the resume.
 ///
-/// `None` when the session never quarantined anything, since a note about references nobody was
-/// given is noise in the context of every resumed session that never read an untrusted file.
-///
-/// The counter is the whole of the input, and a counter is not content: it says how many names
-/// were handed out, never what was behind any of them.
+/// The range covers every reserved name. A zero counter gives no range to report.
 fn dead_references(references: usize) -> Option<String> {
     let names = match references {
         0 => return None,
@@ -3378,6 +3383,77 @@ mod tests {
         );
     }
 
+    /// A visible answer reserves a name before presentation. No reference entered the request,
+    /// so even a second resume must preserve the request and keep counting past those names.
+    #[test]
+    fn reservations_alone_add_no_note_on_repeated_resume() {
+        let mut conversation = Conversation::new();
+        conversation.push(Message::user("what is 2 + 2?"));
+        for n in 0..2 {
+            assert_eq!(
+                conversation.next_reference(),
+                SlotId::new(format!("ref:{n}"))
+            );
+            conversation.push(Message::assistant("four"));
+            let request = conversation.with_system("system");
+            let saved = serde_json::to_string(&conversation.snapshot()).unwrap();
+            conversation = Conversation::restored(serde_json::from_str(&saved).unwrap());
+            assert_eq!(
+                serde_json::to_value(conversation.with_system("system")).unwrap(),
+                serde_json::to_value(request).unwrap()
+            );
+        }
+        assert_eq!(conversation.next_reference(), SlotId::new("ref:2"));
+    }
+
+    fn quarantine_one(conversation: &mut Conversation) {
+        let slot = conversation.next_reference();
+        let written = conversation
+            .quarantine()
+            .writer_for(slot, Label::untrusted_private())
+            .and_then(|writer| writer.write("private slot contents"));
+        assert!(written.is_ok(), "{written:?}");
+    }
+
+    /// The current store is empty after a resume, but a later reservation must not erase
+    /// the warning about an earlier slot or reuse its name.
+    #[test]
+    fn mixed_reservations_keep_the_warning_across_resumes() -> serde_json::Result<()> {
+        let mut conversation = Conversation::new();
+        conversation.next_reference();
+        conversation = Conversation::restored(conversation.snapshot());
+        quarantine_one(&mut conversation);
+        for last in 2..=3 {
+            assert_eq!(
+                conversation.next_reference(),
+                SlotId::new(format!("ref:{last}"))
+            );
+            let saved = serde_json::to_string(&conversation.snapshot())?;
+            assert!(!saved.contains("private slot contents"));
+            conversation = Conversation::restored(serde_json::from_str(&saved)?);
+            assert_eq!(conversation.len(), 1);
+            let note = conversation.messages()[0].message.content.text();
+            assert!(note.contains(&format!("ref:0 to ref:{last}")), "{note}");
+            assert!(conversation.snapshot().messages.is_empty());
+        }
+        Ok(())
+    }
+
+    /// An old counter cannot distinguish a reservation from a reference the planner received.
+    #[test]
+    fn older_records_warn_only_for_a_nonzero_counter() -> serde_json::Result<()> {
+        for (references, warnings) in [(0, 0), (2, 1)] {
+            let older =
+                serde_json::json!({"messages": [], "context": "trusted", "references": references});
+            let resumed = Conversation::restored(serde_json::from_value(older)?);
+            assert_eq!(resumed.len(), warnings);
+            let saved = resumed.snapshot();
+            assert_eq!(saved.had_quarantine, Some(warnings == 1));
+            assert_eq!(Conversation::restored(saved).len(), warnings);
+        }
+        Ok(())
+    }
+
     /// The quarantine does not survive, so every reference the planner holds is a name for
     /// nothing. Nothing in the transcript says so, which is what left a resumed session to find
     /// out by asking for content that no longer exists.
@@ -3385,9 +3461,9 @@ mod tests {
     fn a_resumed_conversation_is_told_its_references_are_dead() {
         let mut conversation = Conversation::new();
         conversation.push(Message::user("summarise notes.md"));
-        let _ = conversation.next_reference();
-        let _ = conversation.next_reference();
-        let _ = conversation.next_reference();
+        for _ in 0..3 {
+            quarantine_one(&mut conversation);
+        }
 
         let restored = Conversation::restored(conversation.snapshot());
         let note = restored
@@ -3410,7 +3486,7 @@ mod tests {
     #[test]
     fn a_single_dead_reference_is_named_on_its_own() {
         let mut conversation = Conversation::new();
-        let _ = conversation.next_reference();
+        quarantine_one(&mut conversation);
 
         let restored = Conversation::restored(conversation.snapshot());
         let note = restored
@@ -3601,7 +3677,7 @@ mod tests {
     fn the_note_is_not_shown_as_something_the_user_said() {
         let mut conversation = Conversation::new();
         conversation.push(Message::user("summarise notes.md"));
-        let _ = conversation.next_reference();
+        quarantine_one(&mut conversation);
 
         let restored = Conversation::restored(conversation.snapshot());
         assert_eq!(
@@ -3615,7 +3691,7 @@ mod tests {
     #[test]
     fn resuming_a_resumed_session_does_not_repeat_the_note() {
         let mut conversation = Conversation::new();
-        let _ = conversation.next_reference();
+        quarantine_one(&mut conversation);
 
         let once = Conversation::restored(conversation.snapshot());
         let twice = Conversation::restored(once.snapshot());
@@ -5148,7 +5224,7 @@ mod tests {
     #[test]
     fn a_turn_taken_back_keeps_the_note_a_resume_added() {
         let mut first = four_exchanges();
-        first.next_reference();
+        quarantine_one(&mut first);
         let mut conversation = Conversation::restored(first.snapshot());
         let noted = conversation.len();
         assert_eq!(noted, 9, "the resume added no note");
@@ -5234,6 +5310,7 @@ mod tests {
                 messages: Vec::new(),
                 context: word.to_string(),
                 references: 0,
+                had_quarantine: Some(false),
                 archive: Vec::new(),
                 measured: 0,
                 asked_to_write: false,
@@ -5301,6 +5378,7 @@ mod tests {
                 messages: Vec::new(),
                 context: TRUSTED.to_string(),
                 references: 0,
+                had_quarantine: Some(false),
                 archive: Vec::new(),
                 measured: 0,
                 asked_to_write: false,
