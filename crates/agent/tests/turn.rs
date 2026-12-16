@@ -85365,7 +85365,11 @@ fn job_stops_in(sink: &RecordingSink, job: &str) -> usize {
 fn a_job_the_person_stops_is_killed_at_the_next_round_and_the_planner_told_why() {
     let scratch = Scratch::new("background-stopped-by-the-person");
     let script = scratch.path.join("serve");
-    std::fs::write(&script, "#!/bin/sh\necho $$ > pid\nsleep 30\n").unwrap();
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\nsleep 30\n",
+    )
+    .unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -85441,7 +85445,11 @@ fn a_job_the_person_stops_is_killed_at_the_next_round_and_the_planner_told_why()
 fn a_look_at_a_job_the_person_stopped_stops_it_and_says_who_did() {
     let scratch = Scratch::new("background-look-after-the-persons-stop");
     let script = scratch.path.join("serve");
-    std::fs::write(&script, "#!/bin/sh\necho $$ > pid\nsleep 120\n").unwrap();
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\nsleep 120\n",
+    )
+    .unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -85536,7 +85544,7 @@ fn a_look_at_a_job_stopped_by_a_signal_says_so_ends_it_and_reports_the_end_once(
     let script = scratch.path.join("serve");
     std::fs::write(
         &script,
-        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid\n\
+        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid.part\nmv pid.part pid\n\
          i=0; while [ ! -e go ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done\n\
          kill -STOP $$\nsleep 120\n",
     )
@@ -85647,7 +85655,7 @@ fn a_job_stopped_by_a_signal_is_reported_between_rounds_once() {
     let script = scratch.path.join("serve");
     std::fs::write(
         &script,
-        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid\nkill -STOP $$\nsleep 120\n",
+        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid.part\nmv pid.part pid\nkill -STOP $$\nsleep 120\n",
     )
     .unwrap();
     {
@@ -85726,7 +85734,7 @@ fn a_foreground_run_with_a_stage_stopped_by_a_signal_says_so_and_ends_it() {
     let script = scratch.path.join("serve");
     std::fs::write(
         &script,
-        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid\necho ready\nkill -STOP $$\nsleep 120\n",
+        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid.part\nmv pid.part pid\necho ready\nkill -STOP $$\nsleep 120\n",
     )
     .unwrap();
     {
@@ -85794,7 +85802,11 @@ fn a_foreground_run_with_a_stage_stopped_by_a_signal_says_so_and_ends_it() {
 fn a_look_at_another_job_comes_back_when_the_person_stops_one() {
     let scratch = Scratch::new("background-look-at-another-after-a-stop");
     let script = scratch.path.join("serve");
-    std::fs::write(&script, "#!/bin/sh\necho $$ > pid\nsleep 120\n").unwrap();
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\nsleep 120\n",
+    )
+    .unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
