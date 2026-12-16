@@ -2562,6 +2562,8 @@ be checked against the totals without changing them.
 `verified-by: bravebot_tui::state::tests::cost_with_no_attributed_requests_draws_no_request_rows`
 `verified-by: bravebot_tui::state::tests::undoing_to_a_turn_drops_the_requests_of_the_later_turns`
 `verified-by: bravebot_tui::state::tests::clearing_the_conversation_forgets_the_attributed_requests`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::undoing_a_turn_writes_a_record_without_the_requests_of_that_turn`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::the_save_a_turn_makes_keeps_the_requests_it_attributed`
 `verified-by: bravebot_tui::state::tests::resuming_restores_the_attributed_requests_the_record_kept`
 `verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_lists_the_requests_by_service_and_model`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles, so ui/scripts/reports.test.mjs asserts that the cost notice lists the requests by service and model after the turn rows and draws none for an answer that has none; make check-ui runs it)`
