@@ -2276,6 +2276,31 @@ mod tests {
         }
     }
 
+    /// A retry cannot recover spent tokens or exceed a tighter replacement definition.
+    #[test]
+    fn a_retry_keeps_the_lower_of_the_definition_and_remaining_tokens() {
+        for (budget, remaining, expected) in [
+            (Some(900), 300, 300),
+            (Some(200), 800, 200),
+            (None, 400, 400),
+        ] {
+            let mut definition = Definition::of_kind(Kind::Reader);
+            if let Some(tokens) = budget {
+                definition = definition.with_budget(tokens);
+            }
+            let mut spec = DelegateSpec::new(
+                DelegateId::nth(1),
+                &definition,
+                "read something",
+                Kind::Reader.capabilities(),
+                60,
+                a_place(),
+            );
+            spec.restrict_attempt(None, Some(remaining));
+            assert_eq!(spec.budget(), Some(expected), "{budget:?}, {remaining}");
+        }
+    }
+
     /// A budget only restricts, so a later definition of the name may lower it and may not take
     /// it away: the project file that replaces a person's own cannot spend more than theirs.
     #[test]

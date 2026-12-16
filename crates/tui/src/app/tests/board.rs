@@ -206,6 +206,23 @@ fn the_live_board_pairs_running_with_target_and_marks_a_hold() {
         assert_eq!(shown.contains("new starts on hold"), digit == '0');
         assert!(session.a_turn_is_running());
     }
+
+    session.type_char('x');
+    for digit in ['6', '5'] {
+        assert_eq!(
+            handle_key_while_working(&mut session, key(KeyCode::Char(digit))),
+            Action::Redraw
+        );
+    }
+    assert_eq!(
+        handle_key_while_working(&mut session, key(KeyCode::Enter)),
+        Action::None
+    );
+    publish(&mut session, &board);
+    let shown = screen(&mut session);
+    assert!(shown.contains("1 running · target 2"), "{shown}");
+    assert!(session.a_turn_is_running());
+    assert_eq!(session.input(), "x");
 }
 
 fn hidden_report() -> bravebot_core::Labelled<String> {
