@@ -5410,15 +5410,37 @@ impl bravebot_agent::report::Reporter for SecondDelegateWaitedOn {
     }
 }
 
+/// Sets the flag when it is dropped, so a thread polling it stops when the turn returns and also
+/// when the turn panics.
+struct SetWhenDropped(Arc<AtomicBool>);
+
+impl Drop for SetWhenDropped {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Longest `wait_until_blocked_in` waits. The held capture stops the turn from ending, so a call
+/// that blocks without being named `tool` would otherwise wait forever. It is far above what a
+/// loaded runner needs (the failure in #5273 came at 10 seconds), so it only ends a test that
+/// has already failed.
+const BLOCKED_AT_BOUNDARY_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Polls until a capture made inside `tool`'s call is blocked at the boundary, and panics with a
-/// message at the deadline. The span a blocked capture records is written only once it has
-/// entered, so [`FileAuthority::blocked_now`](bravebot_core::file_authority::FileAuthority::blocked_now)
+/// message once the turn has ended without one or `BLOCKED_AT_BOUNDARY_LIMIT` has passed. The
+/// panic drops the capture the caller holds as it unwinds, so the turn ends and the test reports
+/// the message. The span a blocked capture records is written only once it has entered, so
+/// [`FileAuthority::blocked_now`](bravebot_core::file_authority::FileAuthority::blocked_now)
 /// is what says the call has reached the boundary (TS-005).
-fn wait_until_blocked_in(authority: &bravebot_core::file_authority::FileAuthority, tool: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+fn wait_until_blocked_in(
+    authority: &bravebot_core::file_authority::FileAuthority,
+    tool: &str,
+    turn_ended: &AtomicBool,
+) {
+    let deadline = std::time::Instant::now() + BLOCKED_AT_BOUNDARY_LIMIT;
     while !authority.blocked_now().contains(&Some(tool)) {
         assert!(
-            std::time::Instant::now() < deadline,
+            !turn_ended.load(Ordering::SeqCst) && std::time::Instant::now() < deadline,
             "no {tool} call ever blocked at the file boundary: {:?}",
             authority.blocked_now()
         );
@@ -5499,28 +5521,37 @@ fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_bl
     );
     let (held_tx, held_rx) = std::sync::mpsc::channel();
     let (second_tx, second_rx) = std::sync::mpsc::channel();
+    let turn_ended = Arc::new(AtomicBool::new(false));
     let staged = {
         let authority = authority.clone();
         let second_hold = second_hold.clone();
+        let turn_ended = Arc::clone(&turn_ended);
         std::thread::spawn(move || {
             let first = authority.capture();
             held_tx.send(()).unwrap();
             // Released only once the read delegate's call is blocked on it. The sleep after that
             // is the time a span needs to be long enough to measure, not a wait for the call.
-            wait_until_blocked_in(&authority, "read_file");
+            wait_until_blocked_in(&authority, "read_file", &turn_ended);
             std::thread::sleep(std::time::Duration::from_millis(150));
             drop(first);
             // Waits for the turn itself to say it is now waiting on the second delegate, so this
             // is in place before that delegate's call can reach it, however long the first
-            // delegate and the round trip after it took.
-            second_rx
-                .recv_timeout(std::time::Duration::from_secs(10))
-                .expect("the turn never waited on a second delegate");
+            // delegate and the round trip after it took. It stops waiting only when the turn
+            // has ended, which it cannot do before that delegate has run.
+            while second_rx
+                .recv_timeout(std::time::Duration::from_millis(5))
+                .is_err()
+            {
+                assert!(
+                    !turn_ended.load(Ordering::SeqCst),
+                    "the turn never waited on a second delegate"
+                );
+            }
             let second = authority.capture();
             // The write delegate's first reply is held until now, so its `write_file` cannot
             // reach the boundary before this hold exists.
             second_hold.open();
-            wait_until_blocked_in(&authority, "write_file");
+            wait_until_blocked_in(&authority, "write_file", &turn_ended);
             std::thread::sleep(std::time::Duration::from_millis(150));
             drop(second);
         })
@@ -5532,18 +5563,21 @@ fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_bl
         second: std::sync::Mutex::new(Some(second_tx)),
     };
     let task = Task::new("ASK-ALL").with_file_authority(authority);
-    let outcome = turns::run_cancellable(
-        &config,
-        &egress,
-        &workspace,
-        &task,
-        &mut bravebot_agent::confirm::ApproveWrites,
-        &mut reporter,
-        &mut sink,
-        trusting_the_workspace(),
-        &bravebot_core::cancel::Cancel::new(),
-    )
-    .expect("turn runs");
+    let outcome = {
+        let _ended = SetWhenDropped(Arc::clone(&turn_ended));
+        turns::run_cancellable(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut sink,
+            trusting_the_workspace(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("turn runs")
+    };
     staged.join().unwrap();
 
     assert_eq!(
