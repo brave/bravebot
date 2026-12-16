@@ -32058,26 +32058,44 @@ mod run_limits {
         );
     }
 
-    /// A reporter that holds the turn for `HOLD` while it reports the first delegate started, so
-    /// the time left under a limit of `SECONDS_BEFORE_THE_RESERVE_RUNS_OUT` crosses the
-    /// integration reserve between that delegate and whatever the turn gates next. It records
+    /// A reporter that holds the turn until a given instant when it reports the first delegate
+    /// started, so the time left under a limit of `SECONDS_BEFORE_THE_RESERVE_RUNS_OUT` crosses
+    /// the integration reserve between that delegate and whatever the turn gates next. It records
     /// the delegates that started.
-    #[derive(Default)]
     struct SlowFirstStart {
         started: Vec<String>,
+        until: std::time::Instant,
     }
 
-    /// The limit used with [`SlowFirstStart`]: 32 seconds is two over the 30 of the reserve, so
-    /// the first gate passes with up to two seconds of slack and the second is under the reserve.
-    const SECONDS_BEFORE_THE_RESERVE_RUNS_OUT: u64 = 32;
-    const HOLD: std::time::Duration = std::time::Duration::from_millis(2600);
+    impl SlowFirstStart {
+        /// A reporter that holds the first start until `HOLD` after this call. Made just before
+        /// the turn runs, so the turn's clock begins a moment after the one this holds to.
+        fn holding_from_now() -> Self {
+            Self {
+                started: Vec::new(),
+                until: std::time::Instant::now() + HOLD,
+            }
+        }
+    }
+
+    /// The limit used with [`SlowFirstStart`]: ten seconds over the 30 of the reserve, so the first
+    /// gate passes however slow the first round trip is, up to ten seconds, and the second gate
+    /// comes after the hold below, which leaves less than the reserve.
+    const SECONDS_BEFORE_THE_RESERVE_RUNS_OUT: u64 =
+        bravebot_core::policy::INTEGRATION_RESERVE.as_secs() + 10;
+    /// One second more than the ten of slack, so that what is left at the second gate is under the
+    /// reserve whenever the turn's clock began less than a second after the reporter was made.
+    const HOLD: std::time::Duration = std::time::Duration::from_secs(11);
 
     impl bravebot_agent::report::Reporter for SlowFirstStart {
         fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
 
         fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
             if self.started.is_empty() {
-                std::thread::sleep(HOLD);
+                std::thread::sleep(
+                    self.until
+                        .saturating_duration_since(std::time::Instant::now()),
+                );
             }
             self.started.push(delegation.id.to_string());
         }
@@ -32111,7 +32129,7 @@ mod run_limits {
         let config = config_for(&endpoint);
         let egress = bravebot_net::Egress::new();
         let mut sink = RecordingSink::new();
-        let mut reporter = SlowFirstStart::default();
+        let mut reporter = SlowFirstStart::holding_from_now();
         let task = Task::new("FAN-OUT-AGAINST-TIME")
             .with_run_limits(seconds_of(SECONDS_BEFORE_THE_RESERVE_RUNS_OUT));
 
@@ -32184,7 +32202,7 @@ mod run_limits {
         let config = config_for(&endpoint);
         let egress = bravebot_net::Egress::new();
         let mut sink = RecordingSink::new();
-        let mut reporter = SlowFirstStart::default();
+        let mut reporter = SlowFirstStart::holding_from_now();
         let task = Task::new("NEST-UNDER-TIME")
             .with_run_limits(seconds_of(SECONDS_BEFORE_THE_RESERVE_RUNS_OUT));
 
@@ -32213,6 +32231,92 @@ mod run_limits {
                 && !body.contains("NEST-UNDER-TIME")
                 && body.contains("too little of its time limit")),
             "the delegate was not told why its own delegate did not start"
+        );
+    }
+
+    /// TURN-14. The size the last reply reported belongs to the conversation as it was. A
+    /// compaction shortens it, so the request after one is projected from nothing until a reply
+    /// reports its own size, and a run well under its limit keeps its tools.
+    ///
+    /// Every reply reports 50,010 tokens against a context budget of 1,000. A first run with no
+    /// limit finds the round the conversation is first summarised on. A second sets the limit half a
+    /// reply above what the run has spent by then: kept, the size of the conversation the summary
+    /// replaced projects past the limit and takes the tools from the request that follows it, and
+    /// forgotten, nothing is projected for that request and it keeps them. The hard stop of the next
+    /// round ends the second run, which is not what this test reads.
+    #[test]
+    fn a_request_after_a_compaction_is_not_projected_from_the_size_of_the_conversation_it_replaced()
+    {
+        const PER_ROUND: u64 = 50_010;
+        let run_with = |name: &str, limits: Option<RunLimits>| -> Vec<String> {
+            let scratch = Scratch::new(name);
+            for n in 1..=30 {
+                std::fs::write(scratch.path.join(format!("f{n}.txt")), format!("value {n}"))
+                    .unwrap();
+            }
+            let workspace = Workspace::new(&scratch.path).expect("workspace");
+            let (endpoint, received) = serve_a_long_turn(30, |n| {
+                reply_with(&format!("they have been reading files [summary-{n}]"))
+            });
+            let config = config_with_budget(&endpoint, 1_000);
+            let mut task = Task::new("read f1.txt through f30.txt, one at a time");
+            if let Some(limits) = limits {
+                task = task.with_run_limits(limits);
+            }
+            let completed = turn::resume(
+                &config,
+                &bravebot_net::Egress::new(),
+                &workspace,
+                &task,
+                &mut bravebot_agent::Conversation::new(),
+                &mut bravebot_agent::confirm::ApproveWrites,
+                &mut bravebot_agent::IgnoreReports,
+                &mut RecordingSink::new(),
+                trusting_the_workspace(),
+                bravebot_core::programs::TrustedPrograms::new(),
+                None,
+                &bravebot_core::cancel::Cancel::new(),
+            );
+            drop(completed);
+            received.try_iter().collect()
+        };
+        // The planner requests sent before the first summary was asked for.
+        let before_the_first_summary = |bodies: &[String]| {
+            bodies
+                .iter()
+                .take_while(|body| !body.contains(A_SUMMARY_ASKING))
+                .count() as u64
+        };
+
+        let unlimited = run_with("run-limit-compaction-calibration", None);
+        let compacted_after = before_the_first_summary(&unlimited);
+        assert!(
+            (1..30).contains(&compacted_after),
+            "the turn was not summarised partway through: {compacted_after} requests before it"
+        );
+
+        let limit = PER_ROUND * compacted_after + PER_ROUND / 2;
+        let bodies = run_with("run-limit-after-compaction", Some(tokens_of(limit)));
+        let planner: Vec<&String> = bodies
+            .iter()
+            .filter(|body| !body.contains(A_SUMMARY_ASKING))
+            .collect();
+        let after = planner
+            .get(compacted_after as usize)
+            .unwrap_or_else(|| panic!("{} planner requests", planner.len()));
+        assert!(
+            planner[..compacted_after as usize]
+                .iter()
+                .all(|body| body.contains("\"tools\"")),
+            "a request before the compaction lost its tools"
+        );
+        assert!(
+            after.contains("\"tools\""),
+            "the request after the compaction lost its tools: {after}"
+        );
+        assert!(
+            !after.contains("This request is your last"),
+            "the request after the compaction carries the final-request notice: {after}"
         );
     }
 

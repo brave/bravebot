@@ -574,7 +574,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
         return Err(stopped_at(policy, state.steps, reached));
     }
 
-    compact_if_due(
+    let shortened = compact_if_due(
         config,
         egress,
         task.account_session(),
@@ -610,6 +610,12 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
             Some(_) => None,
         },
     )?;
+    // The size the last reply reported is of the conversation before it was shortened. Kept, the
+    // projection below would count a request that is no longer the one that will be sent. The
+    // next reply reports a size of its own, and no projection is made until then (TURN-14).
+    if shortened {
+        state.last_request_tokens = 0;
+    }
 
     // Again, because the summary a compaction asks for spends tokens of its own, and the
     // request that follows it is the one this limit is meant to hold back (TURN-14).
@@ -2133,6 +2139,9 @@ fn fire_compacted<R: Reporter>(
 ///
 /// Once a summary has been adopted, the hooks declared for `compacted` run (HOOK-2). They read
 /// nothing of the summary and decide nothing about the turn, which goes on as it would have.
+///
+/// Returns whether the conversation was made shorter, by dropping old tool results, by a cut or by
+/// a summary. A measurement of its size taken before that no longer describes it.
 #[expect(
     clippy::too_many_arguments,
     reason = "the arguments are the turn's collaborators, its spend and step counters, the compaction flag and the hooks"
@@ -2154,11 +2163,12 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     retries: &mut Retries,
     retrieving: Option<Retrieving<'_>>,
     afterwards: Option<AfterCompacting<'_>>,
-) -> Result<(), TurnError> {
+) -> Result<bool, TurnError> {
     // Before the request rather than after the reply that overflowed. The figure being
     // compared is the last round's, so this is one round late by construction, which is why
     // the budget sits below any window rather than at it.
     let mut shortened = false;
+    let mut masked = false;
     // The cheaper step first (COMPACT-18): drop what old tool results hold, and summarise only
     // if that was not enough. A refused request has no figure to lower, so it goes straight on.
     if retries.refused.is_none()
@@ -2166,6 +2176,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
         && account.context_tokens >= config.context_budget
         && conversation.mask_old_results().is_some()
     {
+        masked = true;
         account.context_tokens = conversation.last_request_tokens();
         reporter.spent(crate::outcome::Spent {
             timing: spent.finish(&*account),
@@ -2192,7 +2203,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
             (account, spent),
         ) {
             Retrieved::Cut => shortened = true,
-            Retrieved::AsItIs => return Ok(()),
+            Retrieved::AsItIs => return Ok(masked),
             Retrieved::Compact(why) => fell_back = why,
         }
     }
@@ -2270,7 +2281,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     {
         return Err(error.into());
     }
-    Ok(())
+    Ok(shortened || masked)
 }
 
 /// What the turn does once its rounds have returned, whatever way they ended: end the jobs it
