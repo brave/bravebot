@@ -20,6 +20,7 @@ use ureq::ProxyProtocol;
 use ureq::config::ConfigBuilder;
 use ureq::tls::{Certificate, ClientCert, PemItem, PrivateKey, RootCerts, TlsConfig, parse_pem};
 use ureq::typestate::AgentScope;
+use zeroize::Zeroizing;
 
 /// The variable naming a file of certificates to trust instead of the built-in set.
 pub const CERTIFICATE_FILE: &str = "SSL_CERT_FILE";
@@ -109,11 +110,13 @@ impl TrustRoots {
     }
 }
 
-/// The passphrase the environment states, where it states one. Empty names none.
-fn named_passphrase(lookup: &impl Fn(&str) -> Option<OsString>) -> Option<String> {
+/// The passphrase the environment states, where it states one. Empty names none. Returned
+/// zeroizing, so a copy of it is never left behind by whoever reads it from here.
+fn named_passphrase(lookup: &impl Fn(&str) -> Option<OsString>) -> Option<Zeroizing<String>> {
     lookup(CLIENT_KEY_PASSPHRASE)
         .and_then(|value| value.into_string().ok())
         .filter(|value| !value.is_empty())
+        .map(Zeroizing::new)
 }
 
 /// A variable that is set but empty names nothing. A shell that exports one unconditionally leaves
@@ -183,8 +186,9 @@ pub struct Transport {
     /// Every named path that could not be used, in the order the paths are read.
     client_problems: Vec<TrustError>,
     /// The passphrase of the key, kept to open it again when the files are read again (NET-11).
-    /// Never printed: [`Transport`]'s `Debug` says only whether one was given.
-    client_passphrase: Option<String>,
+    /// Never printed: [`Transport`]'s `Debug` says only whether one was given. Zeroized on drop, so
+    /// no copy of it outlives this transport.
+    client_passphrase: Option<Zeroizing<String>>,
     /// Whether the client certificate in force is what a settings file named, the environment
     /// naming neither path.
     client_from_file: bool,
@@ -479,13 +483,14 @@ impl Transport {
                 certificate: certificate.map(Path::to_path_buf),
                 key: key.map(Path::to_path_buf),
             },
-            Some(passphrase.to_string()),
+            Some(Zeroizing::new(passphrase.to_string())),
         );
         transport
     }
 
-    fn use_client_pair(&mut self, paths: ClientPaths, passphrase: Option<String>) {
-        (self.client, self.client_problems) = load_client_pair(&paths, passphrase.as_deref());
+    fn use_client_pair(&mut self, paths: ClientPaths, passphrase: Option<Zeroizing<String>>) {
+        let borrowed = passphrase.as_ref().map(|value| value.as_str());
+        (self.client, self.client_problems) = load_client_pair(&paths, borrowed);
         self.client_paths = paths;
         self.client_passphrase = passphrase;
     }
@@ -502,8 +507,8 @@ impl Transport {
     /// finds the whole of it. Both files are read together and loaded as one pair, so a new
     /// certificate is never presented with the old key.
     pub fn reread_client_pair(&self, previous: &ClientPair) -> Reread {
-        let (cert, problems) =
-            load_client_pair(&self.client_paths, self.client_passphrase.as_deref());
+        let passphrase = self.client_passphrase.as_ref().map(|value| value.as_str());
+        let (cert, problems) = load_client_pair(&self.client_paths, passphrase);
         let failed = problems
             .iter()
             .filter_map(|problem| {
@@ -1057,7 +1062,7 @@ fn stated_client_names(
 fn client_pair_stated(
     environment: &impl Fn(&str) -> Option<OsString>,
     file: &impl Fn(&str) -> Option<OsString>,
-) -> (ClientPaths, Option<String>, bool) {
+) -> (ClientPaths, Option<Zeroizing<String>>, bool) {
     let from_environment = ClientPaths::from_env(environment);
     if from_environment.certificate.is_some() || from_environment.key.is_some() {
         return (from_environment, named_passphrase(environment), false);

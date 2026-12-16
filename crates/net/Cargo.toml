@@ -17,6 +17,7 @@ bravebot-sandbox = { path = "../sandbox" }
 pkcs8 = { workspace = true }
 rustls = { workspace = true }
 ureq = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

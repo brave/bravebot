@@ -71,6 +71,14 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # for the checksum, with only its `xxhash64`.
 ruzstd = { version = "0.9", default-features = false, features = ["hash", "std"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# Wipes the client-key passphrase from memory once the key is decrypted (NET-11). Already in
+# Cargo.lock at this version through pkcs8/der, which use it to zeroize the decrypted key document;
+# this makes it a direct dependency so bravebot-net can zeroize the passphrase string itself, the
+# one secret on that path der's own zeroizing types do not cover. No build script and no native
+# code, MIT or Apache-2.0, maintained by RustCrypto. The alternative is a hand-written `Drop` that
+# overwrites the string's bytes, which needs a volatile write the compiler cannot optimize away,
+# exactly what this crate exists to get right once.
+zeroize = "1"
 # `unstable-rendered-line-info` is `Paragraph::line_count`, which is how the transcript knows
 # how tall it will be once wrapped. Counting logical lines instead loses the bottom of any reply
 # that wraps, and counting wrapped rows by hand means guessing at the widget's own rules.
