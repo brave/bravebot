@@ -665,6 +665,18 @@ pub enum Held<'a> {
     /// asks nobody. Ending it is done at its issuer, because `aws sso logout` clears this
     /// machine's copy rather than the session.
     AwsSession,
+    /// A Bedrock API key, which a request carries as `Authorization: Bearer` in place of a signature
+    /// (BACKEND-77).
+    ///
+    /// Held. It carries no expiry and nothing on this machine ends it: this program presents the key
+    /// itself with nothing deciding a use, and AWS offers no narrower or shorter form of it that was
+    /// asked for. The surface that revokes it is the AWS console, in the IAM page of the user the key
+    /// belongs to, where it is deleted or made inactive. Unsetting the variable or removing it from
+    /// the settings file ends this machine's custody and leaves the key live there.
+    ///
+    /// Listed in place of [`Held::AwsAccessKey`] and [`Held::AwsSession`], since a request signs with
+    /// neither where a key is held.
+    BedrockApiKey,
     /// The bearer token a `provider` block carries or names a variable for, held for the run.
     ///
     /// Held. It carries no expiry and nothing on this machine ends it: `host` is where the token
@@ -762,11 +774,12 @@ impl<'a> Held<'a> {
     /// The gateway arrangement is a credential plus the host that would end it, so a list of the
     /// kinds has to be given one: a caller walking this is asking which arrangements exist rather
     /// than which are configured, and the host it passes is what the gateway entry will name.
-    pub const fn all(gateway_host: &'a str) -> [Self; 9] {
+    pub const fn all(gateway_host: &'a str) -> [Self; 10] {
         [
             Self::SigningKey,
             Self::AwsAccessKey,
             Self::AwsSession,
+            Self::BedrockApiKey,
             Self::GatewayToken { host: gateway_host },
             Self::PremiumKey,
             Self::SearchKey,
@@ -864,7 +877,10 @@ impl<'a> Held<'a> {
             // premium host issued, presented by this program, with nothing asked of that host for
             // something narrower or shorter. The search key is the same again, issued by the Brave
             // Search API dashboard.
-            Self::GatewayToken { .. } | Self::PremiumKey | Self::SearchKey => &[
+            Self::GatewayToken { .. }
+            | Self::PremiumKey
+            | Self::SearchKey
+            | Self::BedrockApiKey => &[
                 GateDrop {
                     condition: Condition::NothingDecidesEachUse,
                     attempt: Attempt::NotAttempted,
@@ -914,6 +930,7 @@ impl<'a> Held<'a> {
             Self::SigningKey
             | Self::AwsAccessKey
             | Self::AwsSession
+            | Self::BedrockApiKey
             | Self::GatewayToken { .. }
             | Self::PremiumKey
             | Self::SearchKey
@@ -952,6 +969,7 @@ impl<'a> Held<'a> {
             Self::AwsSession => Some(Duration::from_secs(15 * 60)),
             Self::SigningKey
             | Self::AwsAccessKey
+            | Self::BedrockApiKey
             | Self::GatewayToken { .. }
             | Self::PremiumKey
             | Self::SearchKey
@@ -1021,6 +1039,7 @@ impl<'a> Held<'a> {
             }
             Self::SigningKey
             | Self::AwsAccessKey
+            | Self::BedrockApiKey
             | Self::GatewayToken { .. }
             | Self::PremiumKey
             | Self::SearchKey => None,
@@ -1749,6 +1768,15 @@ pub fn gateways(
             {
                 providers.extend(provider::Provider::from_environment(lookup));
             }
+            // As for Vertex AI, the environment names an Azure OpenAI resource only where no
+            // configured block already has a host. A block that names no host and no resource is
+            // completed by `AZURE_RESOURCE_NAME`, so a copied opencode block works unedited.
+            if !providers.iter().any(|entry| entry.id == provider::AZURE_ID) {
+                providers.extend(provider::Provider::azure_from_environment(
+                    settings.azure_entry(),
+                    lookup,
+                ));
+            }
             providers
         }
     }
@@ -1942,6 +1970,10 @@ impl Config {
     }
 
     /// Providers must be known before validating credentials for the other backends.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one read of the environment, in the order the backends are decided"
+    )]
     fn from_lookup_with_providers(
         lookup: impl Fn(&str) -> Option<String>,
         providers: Vec<provider::Provider>,
@@ -1955,13 +1987,24 @@ impl Config {
             .filter(|budget| *budget > 0);
         let bedrock =
             bedrock::Bedrock::from_lookup(&lookup).map(|it| it.with_output_budget(output_budget));
+        // A Bedrock API key reaches an account named by a `provider` entry as it reaches the one
+        // the tier variables configure: it is the person's key for their AWS account, which no
+        // entry states (BACKEND-77).
+        let bearer_token = || {
+            lookup(env_var::BEDROCK_BEARER_TOKEN)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .map(Secret::new)
+        };
         let providers: Vec<provider::Provider> = providers
             .into_iter()
             .map(|entry| {
                 let mut entry = entry.with_output_budget(output_budget);
-                entry.bedrock = entry
-                    .bedrock
-                    .map(|account| account.with_output_budget(output_budget));
+                entry.bedrock = entry.bedrock.map(|account| {
+                    account
+                        .with_output_budget(output_budget)
+                        .with_bearer_token(bearer_token())
+                });
                 entry
             })
             .collect();
@@ -2609,7 +2652,21 @@ impl Config {
         if self.serves_aichat() {
             held.push(Held::SigningKey);
         }
-        if self.bedrock.is_some() || self.bedrock_providers().next().is_some() {
+        let accounts: Vec<&bedrock::Bedrock> = self
+            .bedrock
+            .iter()
+            .chain(self.bedrock_providers().map(|(_, account)| account))
+            .collect();
+        if accounts
+            .iter()
+            .any(|account| account.bearer_token().is_some())
+        {
+            held.push(Held::BedrockApiKey);
+        }
+        if accounts
+            .iter()
+            .any(|account| account.bearer_token().is_none())
+        {
             held.push(Held::AwsAccessKey);
             held.push(Held::AwsSession);
         }
@@ -3393,6 +3450,24 @@ mod tests {
         assert!(Held::AwsAccessKey.outlives_revocation());
         assert!(!Held::AwsSession.outlives_revocation());
         assert!(!Held::SigningKey.outlives_revocation());
+    }
+
+    /// CRED-25 and BACKEND-77: an account holding a Bedrock API key is recorded as holding the key,
+    /// and neither the AWS access key nor the session, since a request signs with neither. The faults
+    /// this rejects: the key left out of the record, and the pair listed beside it, which sends a
+    /// person to revoke a credential that is not in use.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn an_aws_account_holding_a_bedrock_api_key_is_accounted_for_as_the_key_alone() {
+        let config = Config::from_lookup(|k| match k {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-west-2".into()),
+            env_var::BEDROCK_BEARER_TOKEN => Some("a-bedrock-key".into()),
+            other => complete_env(other),
+        })
+        .expect("configured");
+        assert_eq!(config.held(), [Held::SigningKey, Held::BedrockApiKey]);
+        assert!(!Held::BedrockApiKey.outlives_revocation());
     }
 
     /// CRED-25: a gateway's bearer token is a credential this configuration holds, so it is in the
@@ -4753,6 +4828,35 @@ mod tests {
         assert_eq!(route.key, "z-ai/glm-4.6");
     }
 
+    /// BACKEND-76: an Azure model's `modelID`, else `id`, is the deployment name the route sends, and
+    /// the key it is listed under stays the label the person picks it by.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_azure_model_is_sent_as_the_deployment_its_model_id_or_id_names() {
+        let settings = Settings::parse(
+            r#"{"provider": {"azure": {
+                "options": {"resourceName": "my-resource"},
+                "models": {
+                    "coding": {"modelID": "prod-deployment", "id": "loses"},
+                    "by-id": {"id": "other-deployment"},
+                    "plain": {}
+                }
+            }}}"#,
+        );
+        let config =
+            Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
+                .expect("configured");
+        for (picked, sent) in [
+            ("azure/coding", "prod-deployment"),
+            ("azure/by-id", "other-deployment"),
+            ("azure/plain", "plain"),
+        ] {
+            let route = config.provider_for(picked).expect("the azure entry");
+            assert_eq!(route.provider.id, provider::AZURE_ID, "{picked}");
+            assert_eq!(route.sent, sent, "{picked}");
+        }
+    }
+
     /// BACKEND-76: an entry that sets none of `modelID`, `id`, and `name` is sent and labelled as
     /// the key it is listed under. A blank value is the same as a missing one.
     #[test]
@@ -5591,6 +5695,7 @@ mod tests {
                 "BRAVEBOT_USE_BEDROCK": "1",
                 "AWS_REGION": "eu-west-1",
                 "AWS_PROFILE": "profile-from-the-file",
+                "AWS_BEARER_TOKEN_BEDROCK": "bedrock-key-from-the-file",
                 "ANTHROPIC_DEFAULT_OPUS_MODEL": "opus-arn",
                 "ANTHROPIC_DEFAULT_SONNET_MODEL": "sonnet-arn",
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL": "haiku-arn",
@@ -5623,6 +5728,10 @@ mod tests {
         let bedrock = config.bedrock.expect("an aws block");
         assert_eq!(bedrock.region, "eu-west-1");
         assert_eq!(bedrock.profile.as_deref(), Some("profile-from-the-file"));
+        assert_eq!(
+            bedrock.bearer_token().map(|token| token.expose()),
+            Some("bedrock-key-from-the-file")
+        );
         assert_eq!(bedrock.output_limit("opus-arn"), 48_000);
         for (tier, named) in [
             (bedrock::Tier::Opus, "opus-arn"),
@@ -6787,6 +6896,76 @@ mod tests {
         }
     }
 
+    fn azure_env(key: &str) -> Option<String> {
+        match key {
+            env_var::AZURE_RESOURCE_NAME => Some("env-resource".into()),
+            env_var::AZURE_API_KEY => Some("placeholder-azure-key".into()),
+            _ => None,
+        }
+    }
+
+    fn azure_of(config: &Config) -> Option<&provider::Provider> {
+        config.providers.iter().find(|p| p.id == provider::AZURE_ID)
+    }
+
+    /// A copied opencode block has no resource name and no `env`: the variables complete it, and an
+    /// exported key is the one a request reads.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn azure_variables_complete_a_block_that_names_neither_resource_nor_key() {
+        let settings = Settings::parse(r#"{"provider": {"azure": {"models": {"gpt-4o": {}}}}}"#);
+        let config = resolved(&settings, azure_env, |_| None).expect("configured");
+        let azure = azure_of(&config).expect("an azure service");
+        assert_eq!(
+            azure.base_url,
+            "https://env-resource.openai.azure.com/openai/v1"
+        );
+        assert!(azure.offers("gpt-4o"));
+        assert_eq!(
+            token_of(&azure.credential(azure_env)),
+            Some("placeholder-azure-key")
+        );
+    }
+
+    /// A block that names its own resource is read as written: the variable never replaces it, and
+    /// an invalid name configures nothing rather than falling back to the variable's host.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn azure_resource_variable_never_replaces_a_block_that_states_a_host() {
+        for options in [
+            r#"{"resourceName": "block-resource"}"#,
+            r#"{"resourceName": "bad.example/x"}"#,
+            r#"{"baseURL": "https://proxy.example.invalid/v1"}"#,
+        ] {
+            let settings = Settings::parse(&format!(
+                r#"{{"provider": {{"azure": {{"options": {options}}}}}}}"#
+            ));
+            let config = resolved(&settings, azure_env, complete_env).expect("configured");
+            if let Some(azure) = azure_of(&config) {
+                assert!(!azure.base_url.contains("env-resource"), "{options}");
+            }
+        }
+    }
+
+    /// The variables alone name the service only with a key too, and a variable that is not a host
+    /// label names nothing.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn the_environment_names_an_azure_service_only_with_a_valid_resource_and_a_key() {
+        let config = resolved(&Settings::default(), azure_env, complete_env).expect("configured");
+        assert!(azure_of(&config).is_some());
+        let no_key = |key: &str| (key == env_var::AZURE_RESOURCE_NAME).then(|| "r1".to_string());
+        let config = resolved(&Settings::default(), no_key, complete_env).expect("configured");
+        assert!(azure_of(&config).is_none());
+        let evil = |key: &str| match key {
+            env_var::AZURE_RESOURCE_NAME => Some("evil.example/x".to_string()),
+            env_var::AZURE_API_KEY => Some("k".to_string()),
+            _ => None,
+        };
+        let config = resolved(&Settings::default(), evil, complete_env).expect("configured");
+        assert!(azure_of(&config).is_none());
+    }
+
     #[test]
     fn the_environment_names_a_google_vertex_service_when_no_block_does() {
         let config = resolved(&Settings::default(), google_env, |_| None).expect("configured");
@@ -7139,6 +7318,69 @@ mod tests {
         let none = managed::scratch("gateway-variables-no-vertex", r#"{"provider": {}}"#);
         let replaced =
             gateway_variables_under(&Settings::default(), &none, google_env, complete_env);
+        assert!(
+            replaced.is_empty(),
+            "a managed layer with no gateway left {replaced:?}"
+        );
+    }
+
+    /// BACKEND-79, RUN-12: the key an `azure` service reads is a gateway token, so a program a run
+    /// starts is not handed it, whichever way the service is named: by an entry that names no `env`,
+    /// by the two variables alone, or by an entry that names its own variable, which is then the
+    /// one withheld. A key held only in `options.apiKey` is in no variable, as for every gateway.
+    #[test]
+    fn the_azure_key_variable_is_a_gateway_token_wherever_the_service_is_configured() {
+        let withheld = |json: &str, exported: fn(&str) -> Option<String>| {
+            gateway_variables_under(
+                &Settings::parse(json),
+                &Managed::default(),
+                exported,
+                |_| None,
+            )
+        };
+        let key_only = |k: &str| (k == env_var::AZURE_API_KEY).then(|| "placeholder".to_string());
+        let expected = vec![env_var::AZURE_API_KEY.to_string()];
+
+        for json in [
+            r#"{"provider": {"azure": {"options": {"resourceName": "r1"}, "models": {"gpt-4o": {}}}}}"#,
+            r#"{"provider": {"azure": {"options": {"baseURL": "https://proxy.invalid/v1"}}}}"#,
+        ] {
+            assert_eq!(withheld(json, key_only), expected, "{json}");
+        }
+        assert!(
+            withheld(
+                r#"{"provider": {"azure": {"models": {"gpt-4o": {}}}}}"#,
+                key_only
+            )
+            .is_empty(),
+            "an entry with no host and no resource name configures nothing"
+        );
+        let completed = r#"{"provider": {"azure": {"models": {"gpt-4o": {}}}}}"#;
+        assert_eq!(
+            withheld(completed, azure_env),
+            expected,
+            "an entry completed by AZURE_RESOURCE_NAME"
+        );
+        assert_eq!(withheld("{}", azure_env), expected, "the environment route");
+
+        let named = r#"{"provider": {"azure": {"env": ["MY_AZURE_KEY"],
+            "options": {"resourceName": "r1"}}}}"#;
+        assert_eq!(
+            withheld(named, azure_env),
+            vec!["MY_AZURE_KEY".to_string()],
+            "an entry's own variable is the one withheld"
+        );
+
+        let held_in_the_entry = r#"{"provider": {"azure": {"options":
+            {"resourceName": "r1", "apiKey": "placeholder-entry-key"}}}}"#;
+        assert!(
+            withheld(held_in_the_entry, key_only).is_empty(),
+            "a key held in the entry names no variable"
+        );
+        assert!(withheld("{}", |_| None).is_empty(), "no key, no service");
+
+        let none = managed::scratch("gateway-variables-no-azure", r#"{"provider": {}}"#);
+        let replaced = gateway_variables_under(&Settings::default(), &none, azure_env, |_| None);
         assert!(
             replaced.is_empty(),
             "a managed layer with no gateway left {replaced:?}"

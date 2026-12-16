@@ -1880,6 +1880,7 @@ fn worded(row: accounts::Row) -> Line {
             }
             (Held::Account { expires }, _) => t!(auth_status_chatgpt_expires, expires = expires),
             (Held::AwsSession, _) => t!(auth_status_bedrock_good).into(),
+            (Held::BedrockApiKey, _) => t!(auth_status_bedrock_api_key).into(),
             (Held::GoogleCloudToken, _) => t!(auth_status_google_good).into(),
         }
     };

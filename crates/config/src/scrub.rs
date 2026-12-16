@@ -337,8 +337,23 @@ mod tests {
             [
                 "SERVICES_KEY_AICHAT",
                 "BRAVE_SERVICES_KEY_ID",
-                "BACKTRACE_SUBMIT_URL"
+                "BACKTRACE_SUBMIT_URL",
+                "AWS_BEARER_TOKEN_BEDROCK"
             ]
+        );
+    }
+
+    /// BACKEND-77: a Bedrock API key is one of this agent's own credentials, withheld from a
+    /// program a stage runs with no configuration. The fault this rejects is leaving the name out
+    /// of the set, which hands the key to every program a shell that exports it started.
+    #[test]
+    fn a_bedrock_api_key_is_withheld_without_being_configured() {
+        let names = names(&Settings::default());
+        assert!(names.iter().any(|name| name == "AWS_BEARER_TOKEN_BEDROCK"));
+        assert!(
+            own_credentials()
+                .iter()
+                .any(|name| name == "AWS_BEARER_TOKEN_BEDROCK")
         );
     }
 
@@ -507,6 +522,7 @@ mod tests {
                 "SERVICES_KEY_AICHAT",
                 "BRAVE_SERVICES_KEY_ID",
                 "BACKTRACE_SUBMIT_URL",
+                "AWS_BEARER_TOKEN_BEDROCK",
                 "GATEWAY_TOKEN"
             ]
         );

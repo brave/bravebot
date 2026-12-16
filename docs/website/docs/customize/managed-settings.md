@@ -32,7 +32,7 @@ to say so.
 `AWS_PROFILE`, the three `ANTHROPIC_DEFAULT_*_MODEL` tiers, and the `provider` block. A project or
 local settings file in a checkout cannot name any of these variables, so what a pin outranks is the
 person's own file, the environment and the build. Every other name
-in the file decides nothing, the signing key and key id included, save the two pairs of lists and the
+in the file decides nothing, the signing key, the key id and `AWS_BEARER_TOKEN_BEDROCK` included, save the two pairs of lists and the
 two refusals: `"mcp": { "allow": [...], "deny": [...] }` name the
 [MCP servers](mcp-servers.md#refused-by-an-administrator)
 a session on the machine may start and may not, by host or by command. The file can keep a server

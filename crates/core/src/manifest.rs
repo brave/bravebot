@@ -434,7 +434,8 @@ impl Manifest {
 /// Why a plan was refused.
 ///
 /// Every variant names the step it failed on, because a plan is a program and "step 3 reads a
-/// slot nothing wrote" is the only form of this message that helps anyone.
+/// slot nothing wrote" is the only form of this message that helps anyone. `step` is the step's
+/// position from 0; the message counts from 1, as the plan is numbered where it is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestError {
     Empty,
@@ -501,61 +502,76 @@ pub enum ManifestError {
     },
 }
 
+impl ManifestError {
+    /// The position from 0 of the step the plan was refused at, where it was refused at one.
+    fn step(&self) -> Option<usize> {
+        match self {
+            Self::Empty => None,
+            Self::UnknownTool { step, .. }
+            | Self::Missing { step, .. }
+            | Self::WrongType { step, .. }
+            | Self::Unknown { step, .. }
+            | Self::Alternatives { step, .. }
+            | Self::SlotWrittenTwice { step, .. }
+            | Self::SlotNotYetWritten { step, .. }
+            | Self::EscapingPath { step, .. }
+            | Self::ActionFillsSlot { step, .. }
+            | Self::ReadAfterAction { step, .. }
+            | Self::AnswerRepeated { step }
+            | Self::DuplicateRead { step, .. } => Some(*step),
+        }
+    }
+}
+
 impl fmt::Display for ManifestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Named once, here, and from 1, as the plan is numbered where it is shown.
+        if let Some(step) = self.step() {
+            write!(f, "step {}", step + 1)?;
+        }
         match self {
             Self::Empty => write!(f, "the plan has no steps"),
-            Self::UnknownTool { step, tool } => {
-                write!(f, "step {step}: '{tool}' is not a capability in this plan")
+            Self::UnknownTool { tool, .. } => {
+                write!(f, ": '{tool}' is not a capability in this plan")
             }
-            Self::Missing { step, tool, field } => {
-                write!(f, "step {step} ({tool}): '{field}' is required and empty")
+            Self::Missing { tool, field, .. } => {
+                write!(f, " ({tool}): '{field}' is required and empty")
             }
             Self::WrongType {
-                step,
                 tool,
                 field,
                 wanted,
-            } => write!(f, "step {step} ({tool}): '{field}' must be {wanted}"),
-            Self::Unknown { step, tool, field } => {
+                ..
+            } => write!(f, " ({tool}): '{field}' must be {wanted}"),
+            Self::Unknown { tool, field, .. } => {
+                write!(f, " ({tool}): '{field}' is not an argument it takes")
+            }
+            Self::Alternatives { tool, fields, .. } => {
+                write!(f, " ({tool}): give exactly one of {}", fields.join(" or "))
+            }
+            Self::SlotWrittenTwice { slot, .. } => write!(
+                f,
+                ": '{slot}' is already written by an earlier step; every slot is written once"
+            ),
+            Self::SlotNotYetWritten { slot, .. } => {
+                write!(f, ": '{slot}' is read before anything writes it")
+            }
+            Self::EscapingPath { field, path, .. } => {
                 write!(
                     f,
-                    "step {step} ({tool}): '{field}' is not an argument it takes"
+                    ": '{field}' is '{path}', which is not inside the workspace"
                 )
             }
-            Self::Alternatives { step, tool, fields } => write!(
+            Self::ActionFillsSlot { tool, .. } => write!(
                 f,
-                "step {step} ({tool}): give exactly one of {}",
-                fields.join(" or ")
+                " ({tool}): an action writes no slot, so nothing can depend on what it did"
             ),
-            Self::SlotWrittenTwice { step, slot } => write!(
+            Self::ReadAfterAction { tool, .. } => write!(
                 f,
-                "step {step}: '{slot}' is already written by an earlier step; \
-                 every slot is written once"
+                " ({tool}): every read and every processor comes before the first action"
             ),
-            Self::SlotNotYetWritten { step, slot } => {
-                write!(f, "step {step}: '{slot}' is read before anything writes it")
-            }
-            Self::EscapingPath { step, field, path } => write!(
-                f,
-                "step {step}: '{field}' is '{path}', which is not inside the workspace"
-            ),
-            Self::ActionFillsSlot { step, tool } => write!(
-                f,
-                "step {step} ({tool}): an action writes no slot, so nothing can depend on \
-                 what it did"
-            ),
-            Self::ReadAfterAction { step, tool } => write!(
-                f,
-                "step {step} ({tool}): every read and every processor comes before the first \
-                 action"
-            ),
-            Self::AnswerRepeated { step } => {
-                write!(f, "step {step}: the plan already answers the user")
-            }
-            Self::DuplicateRead { step, slot } => {
-                write!(f, "step {step}: '{slot}' is read more than once")
-            }
+            Self::AnswerRepeated { .. } => write!(f, ": the plan already answers the user"),
+            Self::DuplicateRead { slot, .. } => write!(f, ": '{slot}' is read more than once"),
         }
     }
 }
@@ -1771,6 +1787,124 @@ mod tests {
         ]))
         .unwrap_err();
         assert_eq!(err, ManifestError::AnswerRepeated { step: 2 });
+    }
+
+    /// A refusal numbers steps from 1, as the plan is numbered where it is shown, so the step it
+    /// names is the one the person and the planner see under that number.
+    #[test]
+    fn a_refusal_names_the_step_as_the_plan_is_numbered() {
+        let err = validate(&Draft::new(vec![
+            read("a.md", "doc"),
+            answer("doc"),
+            answer("doc"),
+        ]))
+        .unwrap_err();
+        assert_eq!(err.to_string(), "step 3: the plan already answers the user");
+    }
+
+    /// Every refusal names its step once and from 1, wherever in the plan the step is, and says
+    /// the rest in its own words.
+    #[test]
+    fn every_refusal_names_its_step_from_1() {
+        use ManifestError::*;
+        let refusals = |step: usize| {
+            [
+                (
+                    UnknownTool {
+                        step,
+                        tool: "FILE_DELETE".to_string(),
+                    },
+                    ": 'FILE_DELETE' is not a capability in this plan",
+                ),
+                (
+                    Missing {
+                        step,
+                        tool: "read_file",
+                        field: "path",
+                    },
+                    " (read_file): 'path' is required and empty",
+                ),
+                (
+                    WrongType {
+                        step,
+                        tool: "read_file",
+                        field: "path",
+                        wanted: "text",
+                    },
+                    " (read_file): 'path' must be text",
+                ),
+                (
+                    Unknown {
+                        step,
+                        tool: "write_file",
+                        field: "mode".to_string(),
+                    },
+                    " (write_file): 'mode' is not an argument it takes",
+                ),
+                (
+                    Alternatives {
+                        step,
+                        tool: "write_file",
+                        fields: &["contents", "from_slot"],
+                    },
+                    " (write_file): give exactly one of contents or from_slot",
+                ),
+                (
+                    SlotWrittenTwice {
+                        step,
+                        slot: "doc".to_string(),
+                    },
+                    ": 'doc' is already written by an earlier step; every slot is written once",
+                ),
+                (
+                    SlotNotYetWritten {
+                        step,
+                        slot: "doc".to_string(),
+                    },
+                    ": 'doc' is read before anything writes it",
+                ),
+                (
+                    EscapingPath {
+                        step,
+                        field: "path",
+                        path: "../a.md".to_string(),
+                    },
+                    ": 'path' is '../a.md', which is not inside the workspace",
+                ),
+                (
+                    ActionFillsSlot {
+                        step,
+                        tool: "write_file",
+                    },
+                    " (write_file): an action writes no slot, so nothing can depend on what it did",
+                ),
+                (
+                    ReadAfterAction {
+                        step,
+                        tool: "read_file",
+                    },
+                    " (read_file): every read and every processor comes before the first action",
+                ),
+                (
+                    AnswerRepeated { step },
+                    ": the plan already answers the user",
+                ),
+                (
+                    DuplicateRead {
+                        step,
+                        slot: "doc".to_string(),
+                    },
+                    ": 'doc' is read more than once",
+                ),
+            ]
+        };
+        // The step's position in the plan, and the number the plan is shown with there.
+        for (position, shown) in [(0, "1"), (1, "2"), (2, "3"), (41, "42")] {
+            for (refusal, rest) in refusals(position) {
+                assert_eq!(refusal.to_string(), format!("step {shown}{rest}"));
+            }
+        }
+        assert_eq!(Empty.to_string(), "the plan has no steps");
     }
 
     /// The release plan is built from the manifest before the policy exists. If a slot could

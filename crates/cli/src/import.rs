@@ -13,7 +13,7 @@ use bravebot_agent::confirm::Decision;
 use bravebot_config::bedrock::{Bedrock, Tier};
 use bravebot_config::import::{self, Destination, Found, Gateway, Key, Left, Reason, Source};
 use bravebot_config::provider::{Credential, Provider};
-use bravebot_config::{Config, Managed};
+use bravebot_config::{Config, Managed, Secret, env_var};
 use bravebot_i18n::t;
 use bravebot_tui::inline_select::{SelectOption, SelectOutcome, SelectPrompt, select_inline};
 use std::io::{BufRead, IsTerminal, Write};
@@ -865,6 +865,7 @@ fn offer<R: BufRead, W: Write>(
             env,
             model,
             gateways,
+            bedrock_key,
             ..
         } = plan;
         for (name, value) in env {
@@ -877,6 +878,9 @@ fn offer<R: BufRead, W: Write>(
             credential(asking, &mut gateway, destination.path());
             offered.gateways.push(gateway.id.clone());
             destination.add_gateway(gateway);
+        }
+        if let Some(key) = bedrock_key {
+            bedrock_credential(asking, &key, destination);
         }
     }
     offered
@@ -928,6 +932,29 @@ fn credential<R: BufRead, W: Write>(
     });
 }
 
+/// Settle a Bedrock API key the source holds.
+///
+/// Written to `env` only on a question of its own, which names the file and never shows the key. Any
+/// other answer writes nothing and says to export the variable.
+fn bedrock_credential<R: BufRead, W: Write>(
+    asking: &mut Prompting<R, W>,
+    key: &Secret,
+    destination: &mut Destination,
+) {
+    let question = t!(
+        import_bedrock_key_question,
+        file = printable(&destination.path().display().to_string())
+    );
+    if asking.ask(&[], &question) == Decision::Approve {
+        destination.add_env(env_var::BEDROCK_BEARER_TOKEN, key.expose());
+    } else {
+        asking.say(&t!(
+            import_bedrock_key_export,
+            variable = env_var::BEDROCK_BEARER_TOKEN
+        ));
+    }
+}
+
 /// What one source would add, against what the file and the managed layer already say.
 struct Plan {
     source: Source,
@@ -942,6 +969,8 @@ struct Plan {
     kept: Vec<String>,
     /// Models left out of an AWS entry because a tier names them, by entry id.
     named: Vec<(String, String, Tier)>,
+    /// A Bedrock API key the source holds, which is written to `env` only on a question of its own.
+    bedrock_key: Option<Secret>,
     /// Names the managed layer pins, which it would override.
     pinned: Vec<String>,
     left: Vec<Left>,
@@ -949,7 +978,10 @@ struct Plan {
 
 impl Plan {
     fn adds_anything(&self) -> bool {
-        !self.env.is_empty() || self.model.is_some() || !self.gateways.is_empty()
+        !self.env.is_empty()
+            || self.model.is_some()
+            || !self.gateways.is_empty()
+            || self.bedrock_key.is_some()
     }
 }
 
@@ -971,6 +1003,7 @@ fn plan(
         gateways: Vec::new(),
         kept: Vec::new(),
         named: Vec::new(),
+        bedrock_key: None,
         pinned: Vec::new(),
         left: found.left,
     };
@@ -1033,6 +1066,18 @@ fn plan(
             if !emptied {
                 plan.gateways.push(gateway);
             }
+        }
+    }
+    // A key exported already is the one a start reads, and one the file already sets keeps its
+    // value.
+    if let Some(key) = found.bedrock_key
+        && environment(env_var::BEDROCK_BEARER_TOKEN).is_none()
+    {
+        let name = env_var::BEDROCK_BEARER_TOKEN;
+        if holds(&|file| file.holds_env(name)) {
+            plan.kept.push(format!("env.{name}"));
+        } else {
+            plan.bedrock_key = Some(key);
         }
     }
     // An opencode model answers through the entry written beside it, and through no entry this
@@ -1120,6 +1165,15 @@ fn shown(plan: &Plan, destination: &Path, managed: &Managed) -> Vec<String> {
                 )
             )),
         }
+    }
+    if plan.bedrock_key.is_some() {
+        lines.push(format!(
+            "  {}",
+            t!(
+                import_bedrock_key_held,
+                variable = env_var::BEDROCK_BEARER_TOKEN
+            )
+        ));
     }
     lines.extend(kept_lines(plan, destination));
     lines.extend(named_lines(plan));
@@ -1687,6 +1741,48 @@ mod tests {
         assert!(file.contains(r#""apiKey":"sk-or-a-held-key""#), "{file}");
     }
 
+    /// IMPORT-6: a Bedrock API key the source holds is its own question, which names the file and
+    /// says it is kept in plain text, and the key is never on the screen. Approved it is written
+    /// under `env`; declined, nothing is written and the line says which variable to export.
+    ///
+    /// The faults this rejects: writing the key with the source's answer alone, writing it after a
+    /// refusal, and drawing it.
+    #[test]
+    fn a_held_bedrock_key_is_asked_about_separately_and_written_only_when_approved() {
+        let key_source = r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "us-west-2",
+            "AWS_BEARER_TOKEN_BEDROCK": "bedrock-a-held-key"}}"#;
+
+        let scratch = Scratch::new("cli-import-bedrock-key-yes");
+        scratch.write(".claude/settings.json", key_source);
+        let (said, _) = asked(&scratch, "y\ny\n", &Managed::default());
+        assert!(said.contains("in plain text"), "{said}");
+        assert!(said.contains("in place of a signature"), "{said}");
+        assert!(
+            !said.contains("bedrock-a-held-key"),
+            "the key was drawn: {said}"
+        );
+        assert!(
+            written(&scratch).contains(r#""AWS_BEARER_TOKEN_BEDROCK":"bedrock-a-held-key""#),
+            "{}",
+            written(&scratch)
+        );
+
+        let scratch = Scratch::new("cli-import-bedrock-key-no");
+        scratch.write(".claude/settings.json", key_source);
+        let (said, _) = asked(&scratch, "y\nn\n", &Managed::default());
+        let file = written(&scratch);
+        assert!(!file.contains("bedrock-a-held-key"), "{file}");
+        assert!(
+            file.contains("AWS_REGION"),
+            "the rest was still written: {file}"
+        );
+        assert!(!said.contains("bedrock-a-held-key"), "{said}");
+        assert!(
+            said.contains("export it as AWS_BEARER_TOKEN_BEDROCK"),
+            "{said}"
+        );
+    }
+
     /// IMPORT-6: declined, the key is not written, and the entry names the variable opencode reads
     /// for that id instead, with a line saying to export it.
     #[test]
@@ -1889,7 +1985,7 @@ mod tests {
                 asks: false,
                 left: &[(
                     "AWS_BEARER_TOKEN_BEDROCK",
-                    "a Bedrock API key; bravebot signs Bedrock requests through the AWS credential chain instead",
+                    "a Bedrock API key with no Bedrock setup to send it through: switch Bedrock on with a region, or export it as AWS_BEARER_TOKEN_BEDROCK",
                 )],
                 secrets: &["nobody-may-see"],
             },
