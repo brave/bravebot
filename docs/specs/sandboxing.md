@@ -5836,7 +5836,7 @@ file. A new spawn that looks a name up through
   | File | Variables | State | Issue or reason |
   |---|---|---|---|
   | `crates/bedrock/src/credentials.rs` | `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_DIRS`, `XDG_DATA_DIRS` | removed | [#3807](https://github.com/brave/bravebot/issues/3807) |
-  | `crates/bedrock/src/credentials.rs` | `AWS_DATA_PATH` | fails | [#5224](https://github.com/brave/bravebot/issues/5224): a service model in a directory it names chooses the host that receives the SSO token |
+  | `crates/bedrock/src/credentials.rs` | `AWS_DATA_PATH` | removed | [#5224](https://github.com/brave/bravebot/issues/5224): a service model in a directory it names chooses the host that receives the SSO token |
   | `crates/bedrock/src/credentials.rs` | `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_<SERVICE>` | kept | a URL in the person's environment, which names no path a stage writes |
   | `crates/bedrock/src/credentials.rs` | `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | not checked | [#5225](https://github.com/brave/bravebot/issues/5225): a certificate a stage wrote only matters with a second route that redirects the request, which has not been looked for |
   | `crates/agent/src/gcloud.rs` | `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, `APPDATA` | removed | listed for the code they name ([BACKEND-65](backends.md#BACKEND-65)). Whether the files in them also move a request was not reviewed |
