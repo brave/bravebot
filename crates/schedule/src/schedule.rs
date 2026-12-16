@@ -1926,6 +1926,17 @@ fn settle_allowance(kept: &firing::Store, id: &str, granted: Option<&Granted>, u
     ignored(allowance::settle(&kept.sidecar(id, firing::SPENT), count));
 }
 
+/// Settle the reservation of a firing whose run could not be started. Nothing ran, so nothing was
+/// spent and the reservation settles as zero (SCHEDULE-13), which leaves the period's allowance
+/// as it was before the firing.
+fn settle_unstarted(kept: &firing::Store, id: &str, granted: Option<&Granted>) {
+    let Some(granted) = granted else {
+        return;
+    };
+    ignored(allowance::settle(&kept.sidecar(id, firing::SPENT), Some(0)));
+    ignored(std::fs::remove_file(&granted.usage));
+}
+
 /// `bravebot schedule run-now <id>`: the entry's one-shot run, started now, and recorded. Blocks
 /// until the run ends, and holds the entry's lock for that long.
 fn run_now(id: &str) -> Reply {
@@ -1990,7 +2001,7 @@ fn run_now_in(store: &Path, id: &str) -> Reply {
     };
     let began = sessions::now();
     let Ok(me) = bravebot_sandbox::programs::Resolved::own_executable() else {
-        settle_allowance(&kept, id, granted.as_ref(), false);
+        settle_unstarted(&kept, id, granted.as_ref());
         record_start_failure(store, id, began, 0);
         return Reply::said(Outcome::Failed, t!(schedule_failed));
     };
@@ -2003,11 +2014,7 @@ fn run_now_in(store: &Path, id: &str) -> Reply {
     command.stdout(std::process::Stdio::piped());
     // Only the start is under the gate: the wait is as long as the run is.
     let Ok(child) = bravebot_sandbox::process::starting_a_program(|| command.spawn()) else {
-        // Nothing started, so nothing was spent.
-        if let Some(granted) = &granted {
-            ignored(allowance::settle(&kept.sidecar(id, firing::SPENT), Some(0)));
-            ignored(std::fs::remove_file(&granted.usage));
-        }
+        settle_unstarted(&kept, id, granted.as_ref());
         record_start_failure(store, id, began, 0);
         return Reply::said(Outcome::Failed, t!(schedule_failed));
     };
@@ -2733,6 +2740,42 @@ mod tests {
             of(&capped, firing::USAGE_VARIABLE),
             Some(Some("/state/7.usage".to_string()))
         );
+    }
+
+    /// SCHEDULE-13: a firing whose run could not be started spent nothing. Rejects settling it as
+    /// the whole reservation, which uses up the rest of the period, and a count file left behind
+    /// for the next firing to read.
+    #[test]
+    fn a_run_that_could_not_be_started_settles_as_zero_and_leaves_the_allowance() {
+        let directory = tempfile::tempdir().unwrap();
+        let kept = firing::Store::at(directory.path());
+        let cap = allowance::Cap {
+            limit: bravebot_config::limit::Limit::tokens(1_000),
+            period: allowance::Period::Day,
+            zone: "UTC".to_string(),
+        };
+        let now = sessions::now();
+        let spent = kept.sidecar("7", firing::SPENT);
+        assert_eq!(
+            allowance::reserve(&spent, &cap, now),
+            Ok(allowance::Reserved::Granted(1_000))
+        );
+        let granted = Granted {
+            unit: bravebot_config::limit::Unit::Tokens,
+            figure: 1_000,
+            usage: kept.sidecar("7", firing::USAGE),
+        };
+        std::fs::write(&granted.usage, allowance::usage_text(400, 0)).unwrap();
+        settle_unstarted(&kept, "7", Some(&granted));
+        assert!(!granted.usage.exists(), "the count file is left behind");
+        assert_eq!(allowance::left(&spent, &cap, now), Some(1_000));
+        assert_eq!(
+            allowance::reserve(&spent, &cap, now),
+            Ok(allowance::Reserved::Granted(1_000))
+        );
+        // An entry with no cap has no ledger to settle.
+        settle_unstarted(&kept, "8", None);
+        assert!(!kept.sidecar("8", firing::SPENT).exists());
     }
 
     #[test]
