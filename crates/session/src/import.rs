@@ -187,6 +187,7 @@ fn record_of(project: &Path, found: &Found) -> Record {
             // Words the other program's model wrote, from a context this program never saw.
             context: "untrusted".to_string(),
             references: 0,
+            had_quarantine: Some(false),
             archive: found
                 .spoken
                 .iter()
