@@ -81544,12 +81544,16 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     let scratch = Scratch::new("moved-to-background");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
-    // Prints before the move, then writes a file well after it, which is how this observes whether
-    // the job outlived the turn.
+    // Prints before the move, then writes `late` only once the test has written `go`, which it does
+    // after the turn has ended. The pid file says whether the job outlived the turn, so nothing here
+    // waits for a time to pass. The loops stop after a minute so a failed test leaves nothing running.
     let script = scratch.path.join("build");
     std::fs::write(
         &script,
-        "#!/bin/sh\necho BUILD_SENTINEL\nsleep 10\ntouch late\nsleep 30\n",
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\necho BUILD_SENTINEL\n\
+         n=0\n\
+         while [ ! -e go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n\
+         touch late\nsleep 30\n",
     )
     .unwrap();
     #[cfg(unix)]
@@ -81586,8 +81590,10 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     .outcome
     .expect("the turn runs");
     assert!(outcome.clean, "no gate should have refused");
+    // The program cannot end before the test writes `go`, so a turn that waited for it would take
+    // the whole minute the script allows.
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(8),
+        started.elapsed() < std::time::Duration::from_secs(40),
         "the turn waited for the line it was told to stop waiting for: {:?}",
         started.elapsed()
     );
@@ -81616,11 +81622,16 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     });
     assert!(recorded, "the trail does not say the user moved the line");
 
-    // Past the moment the line would have written the file, had it been left running.
-    thread::sleep(std::time::Duration::from_secs(12).saturating_sub(started.elapsed()));
+    // The process is gone once the turn has ended, and a process that is gone cannot write `late`
+    // whenever `go` appears.
+    assert!(
+        wait_until(|| !process_is_alive(&scratch.path.join("pid"))),
+        "the moved line went on running after the turn ended"
+    );
+    std::fs::write(scratch.path.join("go"), "").unwrap();
     assert!(
         !scratch.path.join("late").exists(),
-        "the moved line went on running after the turn ended"
+        "the moved line wrote a file after the turn ended"
     );
 }
 
@@ -88674,6 +88685,8 @@ struct LooksAtJobs {
     jobs: Vec<bravebot_agent::report::JobEvent>,
     /// One entry per look at a job, in the order the looks were made.
     alive_at_each_look: Vec<Vec<bool>>,
+    /// A file written as each look begins, for a job that waits for it before it prints.
+    release: Option<std::path::PathBuf>,
 }
 
 #[cfg(unix)]
@@ -88683,6 +88696,15 @@ impl LooksAtJobs {
             pids,
             jobs: Vec::new(),
             alive_at_each_look: Vec::new(),
+            release: None,
+        }
+    }
+
+    /// As [`LooksAtJobs::of`], writing `release` as each look begins.
+    fn releasing(pids: Vec<std::path::PathBuf>, release: std::path::PathBuf) -> Self {
+        Self {
+            release: Some(release),
+            ..Self::of(pids)
         }
     }
 
@@ -88703,6 +88725,9 @@ impl bravebot_agent::report::Reporter for LooksAtJobs {
         if activity.tool == "job_output" {
             let alive = self.alive();
             self.alive_at_each_look.push(alive);
+            if let Some(release) = &self.release {
+                std::fs::write(release, "").ok();
+            }
         }
     }
 }
@@ -88711,9 +88736,9 @@ impl bravebot_agent::report::Reporter for LooksAtJobs {
 /// handed to the background at that deadline rather than stopped by it, and what it prints after
 /// the deadline is read by a look at the job.
 ///
-/// The line prints nothing to standard output until three seconds in and the ceiling in force is
-/// one second, so the marker can only reach the planner if the same process went on after the
-/// deadline and a look waited for output that had not arrived yet. A driver that stopped an
+/// The line prints nothing to standard output until the look begins, which releases it by writing
+/// `go`, and the ceiling in force is one second, so the marker can only reach the planner if the
+/// same process went on after the deadline and a look waited for output that had not arrived yet. A driver that stopped an
 /// eligible line at its deadline leaves nothing to read, and one that ended it and started the line
 /// again leaves a second process number in the `starts` record the script appends to before it does
 /// anything else. A restart does not print the marker twice: the first process is stopped while it
@@ -88731,6 +88756,8 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     // The loop keeps the job alive until the turn kills it, so a look that comes after the turn
     // has spent time under load still reads a job that is running, whatever the turn cost. A fixed
     // sleep that ended on its own would read as a job the look had outlived.
+    // The script waits for `go`, which the reporter writes as the look begins, and gives up after a
+    // minute so a failed test leaves nothing running.
     // The script writes the `late` pid file before it prints the marker. The look ends on the
     // marker and the turn then stops the job, so a pid written after the marker would race that
     // stop and be missing whenever the stop came first.
@@ -88740,7 +88767,8 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
          echo $$ >> starts\n\
          echo $$ > pid.part\n\
          mv pid.part pid\n\
-         sleep 3\n\
+         n=0\n\
+         while [ ! -e go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n\
          echo $$ > late.part\n\
          mv late.part late\n\
          echo AFTER-THE-DEADLINE-HOVEL\n\
@@ -88763,7 +88791,7 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     let config = config_for(&endpoint);
     let egress = bravebot_net::Egress::new();
     let mut sink = RecordingSink::new();
-    let mut reporter = LooksAtJobs::of(vec![pid.clone()]);
+    let mut reporter = LooksAtJobs::releasing(vec![pid.clone()], scratch.path.join("go"));
     let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve_always());
     let began = std::time::Instant::now();
     turn::resume(
@@ -88812,7 +88840,7 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     assert!(line.ends_with("/serve"), "{line}");
     let after = moved_after.expect("the line was never moved, so nothing here was tested");
     assert!(
-        after >= std::time::Duration::from_secs(1) && after < std::time::Duration::from_secs(5),
+        after >= std::time::Duration::from_secs(1) && after < std::time::Duration::from_secs(60),
         "the deadline in force never reached the wait loop: {after:?}"
     );
     assert_eq!(

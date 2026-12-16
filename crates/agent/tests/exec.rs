@@ -2534,6 +2534,10 @@ fn a_line_moved_part_way_keeps_running_and_keeps_all_it_printed() {
 /// The regression it rejects is a deadline that kills a build which was half done. It is the same
 /// process either way, so a driver that let the deadline end the line and then started it again
 /// would print "before" twice, and the count is what catches that.
+///
+/// The program goes on only once the test has written `go`, which it does after the handoff, so
+/// the line cannot end by itself before the deadline however slow the machine is. The loop stops
+/// after a minute so a failed test does not leave the program running.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
@@ -2542,7 +2546,10 @@ fn a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed() {
     script(
         &scratch.path,
         "build",
-        "#!/bin/sh\necho before\nsleep 3\necho after\nexit 3\n",
+        "#!/bin/sh\necho before\n\
+         n=0\n\
+         while [ ! -e go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n\
+         echo after\nexit 3\n",
     );
 
     let waited = movable_within(
@@ -2563,14 +2570,15 @@ fn a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed() {
         "the deadline handoff was not told apart from a person moving the line"
     );
     assert!(
-        moved.after >= Duration::from_secs(1) && moved.after < Duration::from_secs(3),
-        "the handoff waited {:?} rather than the deadline the line was given",
+        moved.after >= Duration::from_secs(1),
+        "the handoff came before the deadline the line was given: {:?}",
         moved.after
     );
     assert!(
         !moved.running.ended(),
-        "a program three seconds from its end was reported ended at the deadline"
+        "a program that waits for the test was reported ended at the deadline"
     );
+    std::fs::write(scratch.path.join("go"), "").expect("release the program");
     until_ended(&mut moved.running);
     let printed = moved.running.printed();
     assert_eq!(
