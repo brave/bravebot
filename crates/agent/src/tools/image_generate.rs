@@ -1986,6 +1986,11 @@ mod tests {
         assert_eq!(out.usage.prompt_tokens, 12);
         assert_eq!(out.usage.completion_tokens, 34);
         assert_eq!(out.usage.total(), 46);
+        assert_eq!(
+            out.purpose,
+            crate::outcome::Purpose::Image,
+            "a written image's cost was charged to another purpose"
+        );
 
         // Verify HTTP request details.
         assert_eq!(server.hits.load(Ordering::SeqCst), 1);
@@ -2170,6 +2175,11 @@ mod tests {
             }
             assert_eq!(out.usage.total(), expected_tokens, "{text}");
             if expected_tokens > 0 {
+                assert_eq!(
+                    out.purpose,
+                    crate::outcome::Purpose::Image,
+                    "the cost a failed call reported was charged to another purpose: {text}"
+                );
                 let trail = format!("{:?}", sink.events());
                 assert!(
                     trail.contains(&format!("{expected_tokens} tokens")),
@@ -2467,6 +2477,7 @@ mod tests {
         let text1 = text_of(&mut policy1, &out1);
         assert!(text1.contains("cancelled"), "{text1}");
         assert_eq!(out1.usage.total(), 30);
+        assert_eq!(out1.purpose, crate::outcome::Purpose::Image);
         assert_eq!(std::fs::read(&dest).unwrap(), b"original-keep");
         let trail1 = format!("{:?}", sink1.events());
         assert!(trail1.contains("30 tokens"), "{trail1}");
@@ -2507,6 +2518,7 @@ mod tests {
         let text2 = text_of(&mut policy2, &out2);
         assert!(text2.contains("cancelled"), "{text2}");
         assert_eq!(out2.usage.total(), 20);
+        assert_eq!(out2.purpose, crate::outcome::Purpose::Image);
         assert_eq!(std::fs::read(&dest).unwrap(), b"original-keep");
         let trail2 = format!("{:?}", sink2.events());
         assert!(trail2.contains("20 tokens"), "{trail2}");
@@ -2902,6 +2914,7 @@ mod tests {
         assert_eq!(out.usage.prompt_tokens, 15);
         assert_eq!(out.usage.completion_tokens, 31);
         assert_eq!(out.usage.total(), 46);
+        assert_eq!(out.purpose, crate::outcome::Purpose::Image);
         let trail = format!("{:?}", sink.events());
         assert!(trail.contains("openai/gpt-image-1"), "{trail}");
         assert!(trail.contains("127.0.0.1"), "{trail}");

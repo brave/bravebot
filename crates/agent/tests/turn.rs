@@ -219,6 +219,15 @@ fn reply_with_usage(content: &str, prompt: u64, completion: u64) -> String {
     )
 }
 
+/// As [`reply_with_usage`], for content that holds quotes or newlines, such as a check's verdict.
+fn reply_saying_with_usage(content: &str, prompt: u64, completion: u64) -> String {
+    let escaped = content
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
+    reply_with_usage(&escaped, prompt, completion)
+}
+
 /// A tool request carrying a usage report.
 fn tool_request_with_usage(tool: &str, arguments: &str, prompt: u64, completion: u64) -> String {
     let escaped = arguments.replace('\\', "\\\\").replace('"', "\\\"");
@@ -54306,6 +54315,293 @@ fn with_auto_vetting_a_safe_verdict_releases_command_output_unasked() {
     );
 }
 
+/// SESSION-43: what a check cost is charged to the check and what the rounds cost to the planner.
+///
+/// Rejects: a check's request charged to the planner, which hides the check's share of the turn.
+#[test]
+fn a_check_is_charged_to_the_check_purpose() {
+    let scratch = Scratch::new("read-output-check-purpose");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    std::fs::write(scratch.path.join("where.txt"), "SENTINEL-XYZZY\n").unwrap();
+
+    let (endpoint, _received) = serve_sequence_answering_checks_with(
+        vec![reply_saying_with_usage(
+            r#"{"verdict": "safe", "reason": "a single path and nothing else"}"#,
+            90,
+            10,
+        )],
+        vec![
+            tool_request_with_usage("run", r#"{"command":"sed -n p where.txt"}"#, 20, 2),
+            tool_request_with_usage("read_output", r#"{"ref":"ref:1"}"#, 30, 3),
+            reply_with_usage("done", 40, 4),
+        ],
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ReadsWhatItRan::new(false);
+
+    let outcome = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("find out").with_auto_vetting(true),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    use bravebot_agent::outcome::Purpose;
+    assert_eq!(
+        outcome.purposes.of(Purpose::Check),
+        100,
+        "the check was charged to another purpose"
+    );
+    assert_eq!(
+        outcome.purposes.of(Purpose::Planner),
+        99,
+        "the planner's rounds were charged to another purpose, or the check to the planner"
+    );
+    assert_eq!(outcome.purposes.of(Purpose::Processor), 0);
+}
+
+/// SESSION-43: a check made inside the result of a `run` that asked to read is the check's cost.
+///
+/// Rejects: that check charged to the planner or to another purpose.
+#[test]
+fn a_check_inside_a_runs_result_is_charged_to_the_check_purpose() {
+    let scratch = Scratch::new("run-read-check-purpose");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    std::fs::write(scratch.path.join("where.txt"), "one\ntwo\nthree\n").unwrap();
+
+    let (endpoint, _received) = serve_sequence_answering_checks_with(
+        vec![reply_saying_with_usage(
+            r#"{"verdict": "safe", "reason": "three words and nothing else"}"#,
+            90,
+            10,
+        )],
+        vec![
+            tool_request_with_usage(
+                "run",
+                r#"{"command":"sed -n p where.txt","read":true}"#,
+                20,
+                2,
+            ),
+            reply_with_usage("done", 40, 4),
+        ],
+    );
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let outcome = turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("find out").with_auto_vetting(true),
+        &mut bravebot_agent::Conversation::new(),
+        &mut ReadsWhatItRan::new(false),
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    use bravebot_agent::outcome::Purpose;
+    assert_eq!(reporter.checks_finished, 1, "no check was made");
+    assert_eq!(
+        outcome.purposes.of(Purpose::Check),
+        100,
+        "the check was charged to another purpose"
+    );
+    assert_eq!(
+        outcome.purposes.of(Purpose::Planner),
+        22 + 44,
+        "the check was charged to the planner"
+    );
+}
+
+/// SESSION-43: the check made at the end of a round for a background job that ended after a look
+/// that asked to read is the check's cost.
+///
+/// Rejects: that check charged to the planner or to another purpose.
+#[test]
+fn a_check_on_an_ended_jobs_account_is_charged_to_the_check_purpose() {
+    let scratch = Scratch::new("job-finish-check-purpose");
+    let script = scratch.path.join("noisy");
+    std::fs::write(&script, "#!/bin/sh\nsleep 1\necho three words here\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_until_job_1_finishes_answering_checks_slowly_after(
+        std::time::Duration::ZERO,
+        vec![reply_saying_with_usage(
+            r#"{"verdict": "safe", "reason": "three words and nothing else"}"#,
+            90,
+            10,
+        )],
+        vec![
+            tool_request("run", r#"{"command":"./noisy","background":true}"#),
+            tool_request("job_output", r#"{"job":"job:1","read":true}"#),
+        ],
+    );
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let outcome = turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("start it").with_auto_vetting(true),
+        &mut bravebot_agent::Conversation::new(),
+        &mut ReadsWhatItRan::new(false),
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    assert_eq!(reporter.checks_finished, 1, "no check was made");
+    assert_eq!(
+        outcome.purposes.of(bravebot_agent::outcome::Purpose::Check),
+        100,
+        "the check was charged to another purpose"
+    );
+}
+
+/// SESSION-43: what a processor cost is charged to the processor and what the rounds cost to the
+/// planner.
+///
+/// Rejects: a processor's request charged to the planner, the advisor or a check.
+#[test]
+fn a_processor_is_charged_to_the_processor_purpose() {
+    let scratch = Scratch::new("processor-purpose");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    std::fs::write(scratch.path.join("where.txt"), "one\ntwo\nthree\n").unwrap();
+
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_with_usage("run", r#"{"command":"sed -n p where.txt"}"#, 20, 2),
+        tool_request_with_usage(
+            "spawn_processor",
+            r#"{"reads":["ref:1"],"instruction":"x"}"#,
+            30,
+            3,
+        ),
+        reply_with_usage("nothing to change", 200, 30),
+        reply_with_usage("done", 40, 4),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ReadsWhatItRan::new(false);
+
+    let outcome = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("find out"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    use bravebot_agent::outcome::Purpose;
+    assert_eq!(
+        outcome.purposes.of(Purpose::Processor),
+        230,
+        "the processor was charged to another purpose"
+    );
+    assert_eq!(
+        outcome.purposes.of(Purpose::Planner),
+        22 + 33 + 44,
+        "the planner's rounds were charged to another purpose, or the processor to the planner"
+    );
+    assert_eq!(outcome.purposes.of(Purpose::Advisor), 0);
+    assert_eq!(outcome.purposes.of(Purpose::Check), 0);
+}
+
+/// SESSION-43: what a processor cost when it answered nothing usable is still the processor's.
+///
+/// Rejects: the failure branch of `spawn_processor` charging that cost to the planner, the advisor
+/// or a check.
+#[test]
+fn a_processor_that_failed_is_charged_to_the_processor_purpose() {
+    let scratch = Scratch::new("processor-failed-purpose");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    std::fs::write(scratch.path.join("where.txt"), "one\ntwo\nthree\n").unwrap();
+
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_with_usage("run", r#"{"command":"sed -n p where.txt"}"#, 20, 2),
+        tool_request_with_usage(
+            "spawn_processor",
+            r#"{"reads":["ref:1"],"instruction":"x"}"#,
+            30,
+            3,
+        ),
+        reply_with_usage("", 200, 30),
+        reply_with_usage("done", 40, 4),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let outcome = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("find out"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut ReadsWhatItRan::new(false),
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    use bravebot_agent::outcome::Purpose;
+    assert!(
+        reporter
+            .finished
+            .iter()
+            .any(|row| row.tool == "spawn_processor" && row.failed),
+        "the processor call did not fail, so the failure branch was not taken"
+    );
+    assert_eq!(
+        outcome.purposes.of(Purpose::Processor),
+        230,
+        "the failed processor was charged to another purpose"
+    );
+    assert_eq!(
+        outcome.purposes.of(Purpose::Planner),
+        22 + 33 + 44,
+        "the failed processor was charged to the planner"
+    );
+}
+
 /// The wait a person is left with. Reading one slot runs a whole model call over the whole of it,
 /// and with auto-vetting on and a safe verdict no prompt is ever drawn, so the verb on the row
 /// naming the thing that has not happened yet used to be all there was to look at. The count comes
@@ -58430,8 +58726,12 @@ fn a_summary_made_during_a_turn_is_counted_as_a_compaction_and_a_request() {
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
     let (endpoint, _received) = serve_sequence(vec![
-        reply_with("they are porting the parser and widened the error type"),
-        reply_with("done"),
+        reply_with_usage(
+            "they are porting the parser and widened the error type",
+            400,
+            60,
+        ),
+        reply_with_usage("done", 70, 3),
     ]);
     let config = config_with_budget(&endpoint, 1_000);
     let mut conversation = a_long_conversation();
@@ -58448,6 +58748,21 @@ fn a_summary_made_during_a_turn_is_counted_as_a_compaction_and_a_request() {
     assert_eq!(
         outcome.timing.activity.requests, 2,
         "the summary and the planner's reply"
+    );
+    // SESSION-43: the summary's tokens are charged to compaction and the reply's to the planner.
+    assert_eq!(
+        outcome
+            .purposes
+            .of(bravebot_agent::outcome::Purpose::Compaction),
+        460,
+        "the summary was charged to another purpose"
+    );
+    assert_eq!(
+        outcome
+            .purposes
+            .of(bravebot_agent::outcome::Purpose::Planner),
+        73,
+        "the planner's reply was charged to another purpose"
     );
 
     let (endpoint, _received) = serve_sequence(vec![reply_with("done")]);
@@ -109236,6 +109551,21 @@ fn an_advisor_call_is_counted_and_recorded() {
         outcome.tokens,
         11 + 230 + 55,
         "the advisor's tokens were left out"
+    );
+    // SESSION-43: the advisor's call is the advisor's, and the two planner rounds are the planner's.
+    assert_eq!(
+        outcome
+            .purposes
+            .of(bravebot_agent::outcome::Purpose::Advisor),
+        230,
+        "the advisor's call was charged to another purpose"
+    );
+    assert_eq!(
+        outcome
+            .purposes
+            .of(bravebot_agent::outcome::Purpose::Planner),
+        11 + 55,
+        "the planner's rounds were charged to another purpose"
     );
     assert!(
         sink.events().iter().any(|event| matches!(
