@@ -796,7 +796,8 @@ fn jobs_that_ignore_the_request_to_end_share_one_grace_at_the_turns_end() {
             let asked = scratch.path().join(format!("asked-{index}"));
             jobs.start_for_a_test(
                 &format!(
-                    "sh -c 'trap \"date +%s > {asked}.part; mv {asked}.part {asked}\" TERM; \
+                    "sh -c 'trap \"date +%s > \\\"{asked}.part\\\"; \
+                     mv \\\"{asked}.part\\\" \\\"{asked}\\\"\" TERM; \
                      echo ready; while :; do sleep 0.05; done'",
                     asked = asked.display()
                 ),

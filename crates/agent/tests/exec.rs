@@ -2595,9 +2595,10 @@ fn a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed() {
         "the deadline handoff was not told apart from a person moving the line"
     );
     // The program cannot end before `go`, so the handoff time is the deadline plus what the machine
-    // spent; a deadline of the wrong size is far outside this range.
+    // spent. The upper limit leaves room for a loaded machine and still rejects a deadline several
+    // times the one given; a deadline of two or three seconds would not be told from slowness.
     assert!(
-        moved.after >= Duration::from_secs(1) && moved.after < Duration::from_secs(30),
+        moved.after >= Duration::from_secs(1) && moved.after < Duration::from_secs(10),
         "the handoff did not come at the deadline the line was given: {:?}",
         moved.after
     );

@@ -81563,7 +81563,8 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     let script = scratch.path.join("build");
     std::fs::write(
         &script,
-        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\necho BUILD_SENTINEL\nsleep 60\n",
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\necho BUILD_SENTINEL\n\
+         sleep 60 &\necho $! > child.part\nmv child.part child\nwait\n",
     )
     .unwrap();
     #[cfg(unix)]
@@ -81580,7 +81581,7 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     let egress = bravebot_net::Egress::new();
     let mut sink = RecordingSink::new();
     let mut reporter = MovesWhenOffered {
-        after: Some(scratch.path.join("pid")),
+        after: Some(scratch.path.join("child")),
         ..MovesWhenOffered::default()
     };
 
@@ -81637,10 +81638,16 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     // The line wrote its pid before it was moved, so the process the turn left behind, if any, is
     // the one this names.
     #[cfg(unix)]
-    assert!(
-        wait_until(|| !process_is_alive(&scratch.path.join("pid"))),
-        "the moved line went on running after the turn ended"
-    );
+    for (name, what) in [
+        ("pid", "the moved line"),
+        ("child", "the program it started"),
+    ] {
+        assert!(
+            wait_until(|| holds_a_process_number(&scratch.path.join(name))
+                && !process_is_alive(&scratch.path.join(name))),
+            "{what} went on running after the turn ended"
+        );
+    }
 }
 
 /// A line that asked to be read is moved like any other: the planner asks for the output of nearly
@@ -84111,6 +84118,9 @@ struct TypesWhenAJobIsLookedAt {
     buffer: bravebot_agent::interjections::Interjections,
     line: String,
     typed_at: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    /// Whether the buffer took the line, set by the thread that types it so the test can assert
+    /// it: a panic in that thread would not fail the test.
+    taken: Arc<std::sync::Mutex<Option<bool>>>,
 }
 
 impl bravebot_agent::report::Reporter for TypesWhenAJobIsLookedAt {
@@ -84120,15 +84130,16 @@ impl bravebot_agent::report::Reporter for TypesWhenAJobIsLookedAt {
         if activity.tool != "job_output" {
             return;
         }
-        let (buffer, line, typed_at) = (
+        let (buffer, line, typed_at, taken) = (
             self.buffer.clone(),
             self.line.clone(),
             Arc::clone(&self.typed_at),
+            Arc::clone(&self.taken),
         );
         thread::spawn(move || {
             thread::sleep(std::time::Duration::from_millis(300));
             *typed_at.lock().unwrap() = Some(std::time::Instant::now());
-            assert!(buffer.push(line));
+            *taken.lock().unwrap() = Some(buffer.push(line));
         });
     }
 }
@@ -84175,10 +84186,12 @@ fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_
     let line = "which step is done?";
 
     let typed_at = Arc::new(std::sync::Mutex::new(None));
+    let taken = Arc::new(std::sync::Mutex::new(None));
     let mut reporter = TypesWhenAJobIsLookedAt {
         buffer: buffer.clone(),
         line: line.to_string(),
         typed_at: Arc::clone(&typed_at),
+        taken: Arc::clone(&taken),
     };
 
     let (outcome, third, arrived_at, _received) = thread::scope(|scope| {
@@ -84218,6 +84231,11 @@ fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_
         .lock()
         .unwrap()
         .expect("the look never began, so no line was typed");
+    assert_eq!(
+        *taken.lock().unwrap(),
+        Some(true),
+        "the line was not taken by the queue"
+    );
     let waited = arrived_at.saturating_duration_since(typed_at);
     assert!(
         waited < std::time::Duration::from_secs(10),
@@ -88901,7 +88919,7 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     assert!(line.ends_with("/serve"), "{line}");
     let after = moved_after.expect("the line was never moved, so nothing here was tested");
     assert!(
-        after >= std::time::Duration::from_secs(1) && after < std::time::Duration::from_secs(20),
+        after >= std::time::Duration::from_secs(1) && after < std::time::Duration::from_secs(10),
         "the deadline in force never reached the wait loop: {after:?}"
     );
     assert_eq!(
