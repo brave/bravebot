@@ -811,7 +811,7 @@ fn a_pass_of_the_loop_takes_an_arrived_window_once_and_does_not_wait_for_one_tha
     let began = std::time::Instant::now();
     assert!(!adopt_the_awaited_budget(&mut session, &mut config, None));
     assert!(
-        began.elapsed() < std::time::Duration::from_secs(1),
+        began.elapsed() < BUDGET_WAIT / 2,
         "the pass waited for an answer that had not come"
     );
     assert_eq!(
@@ -898,7 +898,7 @@ fn a_turn_waits_for_a_lookup_once_and_the_loop_still_takes_its_late_answer() {
         Some(BUDGET_WAIT)
     ));
     assert!(
-        second.elapsed() < std::time::Duration::from_millis(250),
+        second.elapsed() < BUDGET_WAIT / 2,
         "the next turn waited for a lookup already waited out"
     );
 

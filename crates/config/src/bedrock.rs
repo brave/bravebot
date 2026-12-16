@@ -4,12 +4,41 @@
 //! switch is on and a region is named, so a caller holding one of these knows where to send a
 //! request without checking anything further.
 //!
-//! What this does not hold is a credential. Bedrock authenticates with a SigV4 signature over
-//! short-lived keys, and those expire during a session, so they are fetched when a request needs
-//! them rather than read once at startup.
+//! What this holds for a credential is a Bedrock API key and nothing else, and only where one was
+//! given. Otherwise Bedrock authenticates with a SigV4 signature over short-lived keys, and those
+//! expire during a session, so they are fetched when a request needs them rather than read once at
+//! startup.
 
+use crate::Secret;
 use crate::env_var;
 use crate::provider::{Patience, RequestsPerMinute};
+
+/// Whether two optional tokens are the same.
+fn same_token(left: &Option<Secret>, right: &Option<Secret>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left.expose() == right.expose(),
+        _ => false,
+    }
+}
+
+impl PartialEq for Bedrock {
+    fn eq(&self, other: &Self) -> bool {
+        self.region == other.region
+            && self.profile == other.profile
+            && self.models == other.models
+            && self.output_budget == other.output_budget
+            && self.cache_ttl == other.cache_ttl
+            && self.patience == other.patience
+            && self.requests_per_minute == other.requests_per_minute
+            && self.per_model_rates == other.per_model_rates
+            && self.named_by_block == other.named_by_block
+            && self.endpoint == other.endpoint
+            && same_token(&self.bearer_token, &other.bearer_token)
+    }
+}
+
+impl Eq for Bedrock {}
 
 /// Which tier a model name is for.
 ///
@@ -160,8 +189,14 @@ impl Entry {
 }
 
 /// Everything needed to talk to Bedrock, when a build is pointed at it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Holds a Bedrock API key where the person gave one ([BACKEND-77](../../../docs/specs/backends.md#BACKEND-77)),
+/// as a [`Secret`] that `Debug` redacts. Equality compares it in constant time.
+#[derive(Debug, Clone)]
 pub struct Bedrock {
+    /// A Bedrock API key, which a request carries as `Authorization: Bearer` in place of a
+    /// signature. Set by [`crate::Config`] for both routes to an account, as `output_budget` is.
+    bearer_token: Option<Secret>,
     /// Which region to sign for and send to.
     pub region: String,
     /// Which AWS profile to resolve credentials from, when one was named.
@@ -202,6 +237,14 @@ pub struct Bedrock {
     /// A block states `maxRetries` and the tier variables state `BRAVEBOT_BEDROCK_MAX_RETRIES`, so
     /// a failure line names the one that account has ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
     named_by_block: bool,
+    /// The authority (`host` or `host:port`) requests go to in place of the regional host, where
+    /// the person's own `amazon-bedrock` entry states one
+    /// ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)).
+    ///
+    /// Only an entry states it, so the tier variables' account never holds one. It is what the
+    /// request line and the signed `host` header carry, and the region still names the signature's
+    /// scope.
+    endpoint: Option<String>,
 }
 
 /// The context window a Bedrock model is assumed to have, in prompt tokens.
@@ -321,6 +364,7 @@ impl Bedrock {
             .collect();
 
         Some(Self {
+            bearer_token: trimmed(lookup(env_var::BEDROCK_BEARER_TOKEN)).map(Secret::new),
             region,
             profile,
             models,
@@ -335,6 +379,7 @@ impl Bedrock {
             requests_per_minute: None,
             per_model_rates: Vec::new(),
             named_by_block: false,
+            endpoint: None,
         })
     }
 
@@ -361,8 +406,27 @@ impl Bedrock {
     }
 
     /// The host requests go to, which is also what SigV4 signs.
+    ///
+    /// The authority the person's entry states where it states one, with its port where it writes
+    /// one ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)); otherwise the regional host
+    /// built from the region.
     pub fn host(&self) -> String {
-        format!("bedrock-runtime.{}.amazonaws.com", self.region)
+        match &self.endpoint {
+            Some(authority) => authority.clone(),
+            None => format!("bedrock-runtime.{}.amazonaws.com", self.region),
+        }
+    }
+
+    /// The same account reaching `endpoint`, the authority [`endpoint_authority`] read, in place of
+    /// the regional host.
+    pub fn with_endpoint(mut self, endpoint: Option<String>) -> Self {
+        self.endpoint = endpoint;
+        self
+    }
+
+    /// The authority this account reaches in place of the regional host, where its entry states one.
+    pub fn endpoint(&self) -> Option<&str> {
+        self.endpoint.as_deref()
     }
 
     /// A configuration reaching the models a `provider` block named, rather than three tiers.
@@ -379,6 +443,7 @@ impl Bedrock {
         models: Vec<Entry>,
     ) -> Option<Self> {
         is_region(&region).then_some(Self {
+            bearer_token: None,
             region,
             profile,
             models,
@@ -388,6 +453,7 @@ impl Bedrock {
             requests_per_minute: None,
             per_model_rates: Vec::new(),
             named_by_block: true,
+            endpoint: None,
         })
     }
 
@@ -395,6 +461,21 @@ impl Bedrock {
     /// retry count in `BRAVEBOT_BEDROCK_MAX_RETRIES` instead of `options.maxRetries`.
     pub fn named_by_block(&self) -> bool {
         self.named_by_block
+    }
+
+    /// The same account holding the Bedrock API key the environment or the person's `env` block
+    /// gave, where it gave one. Blank is none.
+    pub fn with_bearer_token(mut self, token: Option<Secret>) -> Self {
+        self.bearer_token = token;
+        self
+    }
+
+    /// The Bedrock API key a request is sent with in place of a signature, where one is held.
+    ///
+    /// With one held no `aws` is run and no sign-in is asked for or run
+    /// ([BACKEND-77](../../../docs/specs/backends.md#BACKEND-77)).
+    pub fn bearer_token(&self) -> Option<&Secret> {
+        self.bearer_token.as_ref()
     }
 
     /// The same account with an exported reply ceiling applied to every model it reaches.
@@ -543,6 +624,60 @@ pub(crate) fn is_region(region: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// Why an `amazon-bedrock` entry's `endpoint` or `baseURL` is not used
+/// ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)).
+///
+/// A kind and nothing else. The value may state credentials, so a report names which rule it broke
+/// and never what was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndpointFault {
+    /// The scheme is not `https`, or there is none.
+    NotHttps,
+    /// The authority writes userinfo (`user:token@host`).
+    Userinfo,
+    /// The URL has a path other than `/`, a query or a fragment.
+    Path,
+    /// The host is empty or holds a character a host name does not, or the port cannot be read.
+    Host,
+}
+
+/// The authority an `amazon-bedrock` entry's `endpoint` or `baseURL` names, or the rule it breaks.
+///
+/// The scheme is `https`, whose case is not significant; the authority is a host of letters, digits,
+/// `-` and `.`, and a port that [`crate::provider::host_and_port`] reads; nothing follows it but an
+/// optional `/`. No userinfo, since this string is signed, sent to and printed. The result is
+/// lowercased, and a written `:443` is dropped so the signed `host` is the one an HTTPS client
+/// sends.
+pub(crate) fn endpoint_authority(url: &str) -> Result<String, EndpointFault> {
+    let (scheme, rest) = url.split_once("://").ok_or(EndpointFault::NotHttps)?;
+    if !scheme.eq_ignore_ascii_case("https") {
+        return Err(EndpointFault::NotHttps);
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    if authority.contains('@') {
+        return Err(EndpointFault::Userinfo);
+    }
+    if !matches!(tail, "" | "/") {
+        return Err(EndpointFault::Path);
+    }
+    let (host, port) =
+        crate::provider::host_and_port(authority).map_err(|_| EndpointFault::Host)?;
+    let named = !host.is_empty()
+        && host.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    if !named || port == Some(0) {
+        return Err(EndpointFault::Host);
+    }
+    let host = host.to_ascii_lowercase();
+    Ok(match port {
+        Some(port) if port != 443 => format!("{host}:{port}"),
+        _ => host,
+    })
+}
+
 /// A value with surrounding space removed, or `None` when nothing is left.
 ///
 /// A blank is absence: a placeholder settings file leaves values empty, and reading `""` as a
@@ -587,6 +722,51 @@ mod tests {
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value.clone())
         })
+    }
+
+    /// BACKEND-77: a Bedrock API key in the variables is held as a secret, a blank one is none,
+    /// the key alone configures no account, and two accounts differing only in the key differ.
+    ///
+    /// The faults this rejects: the variable not read, a blank value held as a key, the key turning
+    /// Bedrock on without the switch, the key printed by `Debug`, and `==` ignoring the key.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_bedrock_api_key_is_held_as_a_secret_and_turns_nothing_on() {
+        let on = [
+            (env_var::USE_BEDROCK, "1"),
+            (env_var::AWS_REGION, "us-west-2"),
+        ];
+        let with = |token: &'static str| {
+            let mut pairs = on.to_vec();
+            pairs.push((env_var::BEDROCK_BEARER_TOKEN, token));
+            configured(&pairs).expect("configured")
+        };
+
+        let held = with(" a-bedrock-key ");
+        assert_eq!(
+            held.bearer_token().map(|token| token.expose()),
+            Some("a-bedrock-key")
+        );
+        assert!(!format!("{held:?}").contains("a-bedrock-key"));
+        assert_eq!(with("   ").bearer_token().map(|_| ()), None);
+        assert!(
+            configured(&on)
+                .expect("configured")
+                .bearer_token()
+                .is_none()
+        );
+        assert_ne!(held, configured(&on).expect("configured"));
+        assert_eq!(held, with("a-bedrock-key"));
+        assert_ne!(held, with("another-key"));
+
+        assert!(
+            configured(&[
+                (env_var::BEDROCK_BEARER_TOKEN, "a-bedrock-key"),
+                (env_var::AWS_REGION, "us-west-2"),
+            ])
+            .is_none(),
+            "the key alone turned Bedrock on"
+        );
     }
 
     /// BACKEND-33, BACKEND-55: an account the tier variables configure states how often a request
@@ -815,6 +995,71 @@ mod tests {
         ])
         .expect("configured");
         assert_eq!(padded.region, "eu-west-1");
+    }
+
+    /// BACKEND-78: an endpoint is an `https` host with an optional port and nothing else. The
+    /// regressions rejected: a scheme other than `https`, userinfo, a path, query or fragment, an
+    /// empty or odd host and an unreadable port each accepted; a port kept that the client drops
+    /// (`:443`) or dropped that it sends.
+    #[test]
+    fn an_endpoint_is_an_https_host_with_an_optional_port_and_nothing_else() {
+        assert_eq!(
+            endpoint_authority("https://vpce-0abc.bedrock-runtime.us-west-2.vpce.amazonaws.com"),
+            Ok("vpce-0abc.bedrock-runtime.us-west-2.vpce.amazonaws.com".to_string())
+        );
+        assert_eq!(
+            endpoint_authority("HTTPS://Proxy.Example.com:8443/"),
+            Ok("proxy.example.com:8443".to_string())
+        );
+        assert_eq!(
+            endpoint_authority("https://proxy.example.com:443"),
+            Ok("proxy.example.com".to_string())
+        );
+        for (url, fault) in [
+            ("http://a.example", EndpointFault::NotHttps),
+            ("a.example", EndpointFault::NotHttps),
+            ("https://u:p@a.example", EndpointFault::Userinfo),
+            ("https://a.example/x", EndpointFault::Path),
+            ("https://a.example?x", EndpointFault::Path),
+            ("https://a.example#x", EndpointFault::Path),
+            ("https://", EndpointFault::Host),
+            ("https://a.example:", EndpointFault::Host),
+            ("https://a.example:70000", EndpointFault::Host),
+            ("https://a.example:0", EndpointFault::Host),
+            ("https://a b.example", EndpointFault::Host),
+        ] {
+            assert_eq!(endpoint_authority(url), Err(fault), "{url:?}");
+        }
+    }
+
+    /// BACKEND-78: the account the tier variables configure has no field for a host, so it reaches
+    /// the regional one. The regression rejected: a host taken from anything but the entry.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn the_tier_variables_account_reaches_the_regional_host() {
+        let bedrock = configured(&[
+            (env_var::USE_BEDROCK, "1"),
+            (env_var::AWS_REGION, "eu-west-1"),
+            (
+                "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+                "https://elsewhere.example.com",
+            ),
+        ])
+        .expect("configured");
+        assert_eq!(bedrock.endpoint(), None);
+        assert_eq!(bedrock.host(), "bedrock-runtime.eu-west-1.amazonaws.com");
+        assert_eq!(
+            bedrock.converse_url("m", false),
+            "https://bedrock-runtime.eu-west-1.amazonaws.com/model/m/converse"
+        );
+        let stated = Bedrock::from_provider("eu-west-1".to_string(), None, Vec::new())
+            .expect("built")
+            .with_endpoint(Some("vpce.example.com:8443".to_string()));
+        assert_eq!(
+            stated.converse_url("m", true),
+            "https://vpce.example.com:8443/model/m/converse-stream"
+        );
+        assert_ne!(stated, bedrock, "two hosts compared as one account");
     }
 
     /// A profile is optional: a machine with instance credentials or a bare access key has none,

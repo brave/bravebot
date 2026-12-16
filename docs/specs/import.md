@@ -197,12 +197,13 @@ A proxy the environment names carries this request as it carries every other
 |---|---|---|
 | Claude Code | `env.CLAUDE_CODE_USE_BEDROCK` set on, in the settings file or the process environment | `env.BRAVEBOT_USE_BEDROCK: "1"` |
 | Claude Code | `env.AWS_REGION` or `env.AWS_PROFILE` in the settings file | the same names under `env` |
+| Claude Code | `env.AWS_BEARER_TOKEN_BEDROCK` in the settings file, where Bedrock is switched on with a region and the variable is not exported | `env.AWS_BEARER_TOKEN_BEDROCK`, only on its own question ([IMPORT-6](#IMPORT-6)) |
 | Claude Code | `env.ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` in the settings file | the same names under `env` |
 | Claude Code | `env.ANTHROPIC_MODEL` or `model` is `opus`, `sonnet` or `haiku`, and that tier names a model | `model` |
 | Claude Code | `env.ANTHROPIC_API_KEY` in the settings file, with no `ANTHROPIC_BASE_URL` stated beside it or exported | `provider.anthropic`, at the endpoint compiled in, with the credential as [IMPORT-6](#IMPORT-6) says |
 | Claude Code | `apiKeyHelper` in the settings file, where none of the cases of the next paragraph holds | `provider.anthropic`, at the endpoint compiled in: `{"env": ["ANTHROPIC_API_KEY"]}` |
 | Claude Code | `env.ANTHROPIC_MODEL` or `model` is a name of the form `claude-…`, beside the `anthropic` entry this import writes | `model: "anthropic/<name>"` |
-| opencode | a `provider` entry bravebot's own reading keeps, whose `npm` is absent, `@ai-sdk/openai-compatible`, `@openrouter/ai-sdk-provider` for `openrouter`, `@ai-sdk/amazon-bedrock` for `amazon-bedrock`, `@ai-sdk/google-vertex` for `google-vertex`, `@ai-sdk/anthropic` under any id but `amazon-bedrock` or `google-vertex` and with a `baseURL` of its own if the id already reaches somewhere without one, or `@ai-sdk/openai` for `openai` where it states no `baseURL` or OpenAI's | that entry under `provider`, holding only the fields bravebot reads: `name`, `npm` where the entry names `@ai-sdk/anthropic` under an id other than `anthropic`, `env`, `models`, `options.baseURL`, `options.region`, `options.profile`, `options.project`, `options.location`, and the credential as [IMPORT-6](#IMPORT-6) says |
+| opencode | a `provider` entry bravebot's own reading keeps, whose `npm` is absent, `@ai-sdk/openai-compatible`, `@openrouter/ai-sdk-provider` for `openrouter`, `@ai-sdk/amazon-bedrock` for `amazon-bedrock`, `@ai-sdk/google-vertex` for `google-vertex`, `@ai-sdk/anthropic` under any id but `amazon-bedrock` or `google-vertex` and with a `baseURL` of its own if the id already reaches somewhere without one, or `@ai-sdk/openai` for `openai` where it states no `baseURL` or OpenAI's | that entry under `provider`, holding only the fields bravebot reads: `name`, `npm` where the entry names `@ai-sdk/anthropic` under an id other than `anthropic`, `env`, `models`, `options.baseURL`, `options.region`, `options.profile`, `options.project`, `options.location`, for `amazon-bedrock` the `options.endpoint` that opencode's `endpoint`, or its `baseURL` where it has no `endpoint`, states where it is an `https` host that [BACKEND-78](backends.md#BACKEND-78) reads (otherwise nothing, and not the other key), and the credential as [IMPORT-6](#IMPORT-6) says |
 | opencode | an `auth.json` entry of `type: "api"` for an id whose endpoint is compiled in, with no config entry for that id | a `provider` entry for that id, with the credential as [IMPORT-6](#IMPORT-6) says |
 | opencode | a top-level `model` of the form `provider/model`, where the import writes that provider's entry | `model`, in the form that names the gateway; for `amazon-bedrock`, the model's own id, added to that entry's `models` |
 | Environment | the variable the compiled endpoint table names for an id (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `FIREWORKS_API_KEY`, `MOONSHOT_API_KEY`, `HF_TOKEN`, `ZHIPU_API_KEY`, `NEBIUS_API_KEY` or `BASETEN_API_KEY`) exported and not blank, with none of that service's host variables exported ([IMPORT-2](#IMPORT-2)) | `provider.<id>`, at the endpoint compiled in: `{"env": ["<variable>"]}` |
@@ -214,10 +215,13 @@ A proxy the environment names carries this request as it carries every other
 one of opencode's `{env:...}` substitutions, is not offered, because this program makes no
 substitution and would send its requests nowhere. It is listed as left ([IMPORT-4](#IMPORT-4)).
 
-**An entry with no `npm` is read as opencode reads it.** opencode serves `azure`, `cohere`, `google`,
+**An entry with no `npm` is read as opencode reads it.** opencode serves `cohere`, `google`,
 `google-vertex` and `google-vertex-anthropic` through their own SDKs when the entry names none, and
-`anthropic` through the Anthropic one. An entry for one of the first five is left as naming another
-SDK ([IMPORT-4](#IMPORT-4)). Any other id with no `npm` is OpenAI-compatible, except `anthropic`.
+`anthropic` through the Anthropic one. An entry for one of the first four is left as naming another
+SDK ([IMPORT-4](#IMPORT-4)), except `google-vertex`, which is read as [BACKEND-49](backends.md#BACKEND-49)
+says. An `azure` entry is offered where it names a resource, since it is reached as
+[BACKEND-79](backends.md#BACKEND-79) says, and its `@ai-sdk/azure` SDK is the one it is read as. Any
+other id with no `npm` is OpenAI-compatible, except `anthropic`.
 
 **An `anthropic` entry is reached through the Messages API** ([BACKEND-57](backends.md#BACKEND-57)),
 whether it names no `npm` or `@ai-sdk/anthropic`, and is offered at `https://api.anthropic.com/v1`
@@ -348,6 +352,7 @@ build reads it.
 
 `verified-by: bravebot_config::import::a_claude_code_bedrock_block_becomes_bravebots_own_names`
 `verified-by: bravebot_config::import::bedrock_without_a_region_is_left_and_said`
+`verified-by: bravebot_config::import::a_claude_code_bedrock_key_is_imported_with_bedrock_and_left_without_it`
 `verified-by: bravebot_config::import::an_opencode_block_is_offered_exactly_when_bravebot_would_keep_it`
 `verified-by: bravebot_config::import::an_entry_naming_another_sdk_is_not_offered`
 `verified-by: bravebot_config::import::disabled_providers_are_not_offered`
@@ -414,8 +419,11 @@ reason:
 - a key exported beside a host variable of its own service ([IMPORT-2](#IMPORT-2)): it was issued for
   that host, and an entry at the endpoint compiled in would send it elsewhere, so the line says to add
   a `provider` block that states the host and names the variable;
-- `AWS_BEARER_TOKEN_BEDROCK`, and an opencode `auth.json` key for `amazon-bedrock`, which is the
-  same bearer token, since bravebot signs Bedrock requests through the AWS credential chain;
+- a Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK` in Claude Code's `env`, or an opencode `auth.json` key
+  for `amazon-bedrock`) with no Bedrock setup to send it through: Claude Code's where Bedrock is not
+  switched on with a region, opencode's where no `amazon-bedrock` entry is imported. A key with a setup
+  is imported on a question of its own ([IMPORT-6](#IMPORT-6)), and one exported as
+  `AWS_BEARER_TOKEN_BEDROCK` is read from there and not copied ([BACKEND-77](backends.md#BACKEND-77));
 - Bedrock switched on with no region;
 - opencode `oauth` and `wellknown` sign-ins;
 - an entry naming another SDK;
@@ -563,6 +571,12 @@ left ([IMPORT-4](#IMPORT-4)), and its line never shows the value.
 A value that is read is held as a secret and cleared when it goes, and is never logged, traced or
 shown.
 
+**A Bedrock API key** (Claude Code's `env.AWS_BEARER_TOKEN_BEDROCK`, or an opencode `auth.json` key for
+`amazon-bedrock` beside an imported `amazon-bedrock` entry) is a held value too, and is asked about on a
+question of its own that names the file it would be kept in, says it is kept there in plain text and does not
+show it. An affirmative answer writes `env.AWS_BEARER_TOKEN_BEDROCK`. Any other answer writes nothing and says
+to export `AWS_BEARER_TOKEN_BEDROCK` before starting bravebot. The source's own question never writes it.
+
 **Why.** Keeping a turn from copying a credential somewhere weaker says nothing about the person
 ([credential-protection.md](credential-protection.md)), which is why this is a question rather than
 a refusal. The default is still the variable: a named variable is how a gateway credential is
@@ -576,6 +590,7 @@ spec's known costs, which an import should not make the easy path.
 `verified-by: bravebot_cli::import::a_held_key_is_asked_about_separately_and_never_drawn`
 `verified-by: bravebot_cli::import::a_declined_key_names_the_variable_to_export`
 `verified-by: bravebot_cli::import::a_file_key_is_shown_by_path_and_treated_as_declined`
+`verified-by: bravebot_cli::import::a_held_bedrock_key_is_asked_about_separately_and_written_only_when_approved`
 
 <a id="IMPORT-7"></a>
 ### IMPORT-7: the import writes the user layer only, and replaces no value bravebot reads

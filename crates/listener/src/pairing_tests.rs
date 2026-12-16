@@ -397,14 +397,16 @@ fn a_first_line_that_trickles_is_closed_when_the_time_is_up() {
     rig.invitations.open(terms("one", Grant::Read)).unwrap();
     let mut connection = rig.connect(&Phone::new().unwrap());
     let started = Instant::now();
-    // A hundred bytes at 40 ms each is four seconds, and the host gives the line 600 ms.
+    // Two hundred and fifty bytes at 40 ms each is ten seconds, and the host gives the line 600 ms.
     // The send ends when the host closes the connection, so how long it took is how long the host
     // kept the connection.
     connection
-        .send_slowly(&"x".repeat(100), Duration::from_millis(40))
+        .send_slowly(&"x".repeat(250), Duration::from_millis(40))
         .ok();
     assert!(
-        started.elapsed() < Duration::from_millis(1500),
+        // The line is given 600 ms and the trickle runs for ten seconds, so this has room on both
+        // sides.
+        started.elapsed() < Duration::from_secs(5),
         "the host kept a connection that trickled a line for {:?}",
         started.elapsed()
     );

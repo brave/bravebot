@@ -811,6 +811,11 @@ check-scripts: check-all-selftest check-reviewdog-selftest check-rebase-selftest
 	check-review-ready-selftest check-clean-branches-selftest check-verus-contracts-selftest \
 	check-verus-contracts-ledger check-verus-weakened-selftest check-drive-tui-selftest check-sign-mac-app-selftest
 
+.PHONY: check-token-bench-selftest
+check-scripts: check-token-bench-selftest
+check-token-bench-selftest:
+	python3 contrib/token-bench/bench.py --selftest
+
 check-all-selftest:
 	python3 contrib/check-all-selftest.py
 

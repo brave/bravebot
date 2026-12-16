@@ -38,53 +38,18 @@ use std::time::Duration;
 /// CLI that hangs delays the list by this and no more.
 const GOOGLE_LIST_WAIT: Duration = Duration::from_secs(5);
 
-/// How long `auth status` waits for the same answer before it says the CLI did not answer.
-const GOOGLE_STATUS_WAIT: Duration = Duration::from_secs(20);
+/// A way to sign in, in the order the list shows them. The list is
+/// [`bravebot_agent::sign_in::Way`], which an editor is offered over ACP as well (ACP-15).
+pub(crate) use bravebot_agent::sign_in::Way;
 
-/// A way to sign in, in the order the list shows them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Way {
-    Brave,
-    Bedrock,
-    Import,
-    Gateway,
-    ChatGpt,
-    Xai,
-    Google,
-}
-
-impl Way {
-    const ALL: [Way; 7] = [
-        Way::Brave,
-        Way::Bedrock,
-        Way::Import,
-        Way::Gateway,
-        Way::ChatGpt,
-        Way::Xai,
-        Way::Google,
-    ];
-
-    /// The word that names this way on the command line. Not translated, because a script types it.
-    fn name(self) -> &'static str {
-        match self {
-            Way::Brave => "brave",
-            Way::Bedrock => "bedrock",
-            Way::Import => "import",
-            Way::Gateway => "gateway",
-            Way::ChatGpt => "chatgpt",
-            Way::Xai => "xai",
-            Way::Google => "google",
-        }
-    }
-
-    fn named(word: &str) -> Option<Way> {
-        Way::ALL
-            .into_iter()
-            .find(|way| way.name().eq_ignore_ascii_case(word))
-    }
-
+/// What the list of ways says each is, in the catalog.
+trait Described {
     /// What the list says this way is. The gateway line names the services bravebot knows, read
     /// from the same table a session reaches them by, and Vertex AI, which has no row in it.
+    fn description(self) -> String;
+}
+
+impl Described for Way {
     fn description(self) -> String {
         match self {
             Way::Brave => t!(auth_way_brave).to_string(),
@@ -337,6 +302,12 @@ pub(crate) fn run_way(way: Way) {
     let _status = sign_in(way, &[]);
 }
 
+/// `bravebot auth login <way>` with the way already chosen, and its status: what `bravebot acp
+/// --login <way>` runs for an editor (ACP-15).
+pub(crate) fn login_by(way: Way) -> ExitCode {
+    sign_in(way, &[])
+}
+
 /// Run one way with the arguments that followed its name.
 fn sign_in(way: Way, rest: &[String]) -> ExitCode {
     match way {
@@ -378,7 +349,7 @@ fn unexpected(way: Way, argument: &str) -> ExitCode {
         Ending::Argument,
         t!(
             auth_unexpected_argument,
-            command = format!("bravebot auth login {}", way.name()),
+            command = way.login_command(),
             argument = printable(argument)
         ),
     )
@@ -1773,12 +1744,7 @@ fn status(args: &[String]) -> ExitCode {
 /// Print the standing of each of `ways`, then end as [`verdict`] says.
 fn report(ways: &[Way], gateway_id: Option<&str>, named: bool) -> ExitCode {
     let which = match ways {
-        [Way::Brave] => accounts::Which::Brave,
-        [Way::Bedrock] => accounts::Which::Bedrock,
-        [Way::Gateway] => accounts::Which::Gateways(gateway_id.map(str::to_string)),
-        [Way::ChatGpt] => accounts::Which::ChatGpt,
-        [Way::Xai] => accounts::Which::Xai,
-        [Way::Google] => accounts::Which::EveryGoogle,
+        [way] => accounts::Which::of(*way, gateway_id).unwrap_or(accounts::Which::All),
         _ => accounts::Which::All,
     };
     // No time limit for AWS, so a slow AWS CLI is waited for as a turn would wait for it. The Google
@@ -1789,7 +1755,7 @@ fn report(ways: &[Way], gateway_id: Option<&str>, named: bool) -> ExitCode {
             timeout: std::time::Duration::MAX,
         },
         GoogleCheck::Check {
-            timeout: GOOGLE_STATUS_WAIT,
+            timeout: accounts::GOOGLE_STATUS_WAIT,
         },
     );
     let lines: Vec<Line> = match accounts::list(inputs, which) {
@@ -1815,12 +1781,13 @@ fn report(ways: &[Way], gateway_id: Option<&str>, named: bool) -> ExitCode {
     }
 }
 
-/// How the run ends: done where the sign-ins asked about are usable, else the ending CLI-6 gives
-/// the failure. A configuration that could not be read is that ending, and anything else is a
+/// How the run ends: done where the sign-ins asked about are usable (every one of a named way, by
+/// [`accounts::all_usable`], the rule `signed_in` answers by, and any one otherwise), else the
+/// ending CLI-6 gives the failure. A configuration that could not be read is that ending, and anything else is a
 /// plain failure.
 fn verdict(lines: &[Line], named: bool) -> Ending {
     let usable = if named {
-        lines.iter().all(|(_, standing)| standing.usable())
+        accounts::all_usable(lines.iter().map(|(_, standing)| standing.usable()))
     } else {
         lines.iter().any(|(_, standing)| standing.usable())
     };
@@ -1880,6 +1847,7 @@ fn worded(row: accounts::Row) -> Line {
             }
             (Held::Account { expires }, _) => t!(auth_status_chatgpt_expires, expires = expires),
             (Held::AwsSession, _) => t!(auth_status_bedrock_good).into(),
+            (Held::BedrockApiKey, _) => t!(auth_status_bedrock_api_key).into(),
             (Held::GoogleCloudToken, _) => t!(auth_status_google_good).into(),
         }
     };
@@ -5771,6 +5739,8 @@ mod tests {
         assert_eq!(verdict(&[good(), absent()], false), Ending::Done);
         assert_eq!(verdict(&[good(), absent()], true), Ending::Failed);
         assert_eq!(verdict(&[good(), good()], true), Ending::Done);
+        assert_eq!(verdict(&[absent(), good()], true), Ending::Failed);
+        assert_eq!(verdict(&[], true), Ending::Done);
         assert_eq!(verdict(&[absent(), unusable()], false), Ending::Failed);
         assert_eq!(verdict(&[], false), Ending::Failed);
         assert_eq!(

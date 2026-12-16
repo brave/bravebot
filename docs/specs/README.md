@@ -69,7 +69,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [browser.md](browser.md) | `BROWSER` | 46 | reaching a Brave extension from a session: the relay between them, who starts each half, and how each trusts the other |
 | [hooks.md](hooks.md) | `HOOK` | 11 | a command a person asked to have run when something happens, and the question before a plugin's hook first fires |
 | [network-egress.md](network-egress.md) | `NET` | 12 | every request that leaves this process, and what comes back |
-| [backends.md](backends.md) | `BACKEND` | 76 | which service answers a request, and what a person may choose between |
+| [backends.md](backends.md) | `BACKEND` | 79 | which service answers a request, and what a person may choose between |
 | [import.md](import.md) | `IMPORT` | 12 | a first start with nothing configured: what Claude Code and opencode set up, or a running Ollama, LM Studio or llama-server serves, and what of it may be copied here |
 | [compaction.md](compaction.md) | `COMPACT` | 19 | shortening a long conversation into a summary of itself, in the request only |
 | [retrieval.md](retrieval.md) | `RETRIEVE` | 23 | retrieving earlier excerpts of a long bot conversation instead of summarising it: the setting, what is embedded, the file the vectors are kept in, the request a retrieving turn sends, and what an administrator may pin |
@@ -92,7 +92,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [diagnostic-log.md](diagnostic-log.md) | `DIAG` | 11 | a file of hosts, statuses, counts and fixed words, never content, for a person to attach to a bug report, and the bug report that names it, from the terminal or the desktop app, the level the desktop window sets, and a failure of the desktop window's page |
 | [trace.md](trace.md) | `TRACE` | 12 | what is recorded about every decision the system makes, what that record may contain, and the view of the request a turn built |
 | [localization.md](localization.md) | `LOCALE` | 9 | every word said to a person, which of them change with the reader's language, and the phone's words written once and said in Rust |
-| [acp.md](acp.md) | `ACP` | 15 | an editor hosting a session over the Agent Client Protocol: what a prompt, an attachment and an answer may carry, what a failed turn says, the settings keys a new session names, how a waiting task is shown, what a finished write and command send the editor, the two commands an editor may run where the person turned them on, and what a usage update and the session's title send |
+| [acp.md](acp.md) | `ACP` | 18 | an editor hosting a session over the Agent Client Protocol: what a prompt, an attachment and an answer may carry, what a failed turn says, the settings keys a new session names, how a waiting task is shown, what a finished write and command send the editor, the two commands an editor may run where the person turned them on, the model, mode and effort level an editor picks as the session's options, the ways to sign in it is offered as authentication methods, and what a usage update and the session's title send |
 | [layering.md](layering.md) | `LAYER` | 6 | which crate is allowed to do what |
 | [releases.md](releases.md) | `RELEASE` | 22 | what names a version, what starts a release, and what an installer trusts about what it fetched |
 | [updates.md](updates.md) | `UPDATE` | 12 | learning that a newer version is out, and the line or link that installs it |

@@ -249,7 +249,7 @@ cli-option-version = Show the version
 cli-unknown-option = unknown option: { $flag }
 cli-completion-needs-a-shell = completion takes one of bash, zsh or fish
 cli-shell-init-needs-a-shell = shell-init takes one of bash, zsh or fish
-cli-acp-takes-nothing-else = acp takes no arguments
+cli-acp-takes-nothing-else = acp takes no arguments but --login and the name of a way to sign in by
 cli-acp-refuses-bypass = acp does not take --dangerously-skip-permissions or --dangerously-bypass-approvals-and-sandbox: an editor cannot be made to stop asking
 cli-acp-unreadable-line = acp: unreadable line
 cli-acp-sessions-still-working = acp: some sessions were still working when the process stopped
@@ -583,8 +583,14 @@ doctor-ends-signing-key =
     the signing key: issued by the Brave backend, which derives its copy from a master seed and this key id; ended only by retiring that id there and shipping another build, since one build's key is every install's
 doctor-ends-aws-access-key =
     a long-lived access key: issued by AWS IAM to the user the profile names; ended with `aws iam delete-access-key`
+doctor-ends-bedrock-api-key =
+    a Bedrock API key: issued by AWS for the IAM user it belongs to, and sent as a bearer token in place of a signature; it carries no expiry here; ended by deleting it, or making it inactive, in the AWS console for that user, since unsetting the variable or removing it from the settings file ends this machine's custody and the key stays live at AWS
 doctor-ends-aws-session =
     a session credential: issued by AWS STS for the profile, and this program asks the AWS CLI for another as it builds each request, so the expiry ends that copy rather than this program's access; ended at its issuer, since `aws sso logout` clears this machine's copy rather than the session behind it, and the next one is minted from whatever the profile chains to, for as long as that lasts
+# $provider is the id of the `amazon-bedrock` entry and $host the authority its `endpoint` or
+# `baseURL` states, with no userinfo, which the entry cannot hold.
+doctor-ends-aws-endpoint =
+    the AWS credentials of provider { $provider }: presented to { $host }, the endpoint that entry names in place of the regional Bedrock host; the signature or the Bedrock API key goes to that host, so whoever runs it sees them, and they are ended at AWS as above
 doctor-ends-premium-key =
     the premium key: issued by Brave's premium service, which is also the only surface that revokes it; `bravebot auth logout brave` ends this machine's custody and leaves the key live there
 doctor-ends-search-key =
@@ -676,6 +682,12 @@ doctor-dropped-premium-key-no-bound-fixed-before-issue =
     gate { $gate }, { $answer }: no bound on what the key may do is fixed before it is issued, since the premium service issues one key and nothing here asks it for a narrower one
 doctor-dropped-premium-key-not-minted-for-one-step =
     gate { $gate }, { $answer }: it is not minted for one step, since the key is whatever `bravebot auth login brave` stored, and it is held for the whole run
+doctor-dropped-bedrock-api-key-nothing-decides-each-use =
+    gate { $gate }, { $answer }: nothing the agent cannot impersonate decides each use, since this process presents the Bedrock API key itself as a bearer token and nothing is asked to authorise the request
+doctor-dropped-bedrock-api-key-no-bound-fixed-before-issue =
+    gate { $gate }, { $answer }: no bound on what the key may do is fixed before it is issued, since it carries whatever the IAM user it belongs to is allowed and nothing here asks AWS for a narrower one
+doctor-dropped-bedrock-api-key-not-minted-for-one-step =
+    gate { $gate }, { $answer }: it is not minted for one step, since the key is whatever the variable `AWS_BEARER_TOKEN_BEDROCK` holds, and it is held for the whole run
 doctor-dropped-search-key-nothing-decides-each-use =
     gate { $gate }, { $answer }: nothing the agent cannot impersonate decides each use, since this process presents the key itself in a request header and nothing is asked to authorise the request
 doctor-dropped-search-key-no-bound-fixed-before-issue =
@@ -745,6 +757,9 @@ gateway-key-file-not-a-key = holds whitespace, a control character or a characte
 # stored key before it. `options.apiKey` is not sent in the file's place.
 backend-no-gateway-key-file =
     no credential for the { $provider } gateway: the file its `options.keyFile` names { $reason }, so nothing was sent; fix the path, or put the key alone in that file
+# A Bedrock request sent with the API key in `AWS_BEARER_TOKEN_BEDROCK` that AWS answered with 401 or
+# 403. There is no session behind the key, so this does not say to sign in.
+backend-bedrock-key-refused = AWS refused the Bedrock API key in AWS_BEARER_TOKEN_BEDROCK: check that it is the right key, that it has not expired or been revoked, and that it may use the model
 # A header a gateway block named and this build does not send, with the name the file wrote and the
 # reason. The name only: a header a gateway routes on is often a second credential.
 doctor-header-reserved = { $name } in the provider block is not sent: this program sets that header itself
@@ -758,6 +773,7 @@ doctor-gateway-keys-unreadable =
 # so the identifier is somewhere a log of the failure holds it (CLI-6).
 doctor-ended = the report above holds a problem that ends this run in failure
 doctor-gateway-models-absent = none configured (the gateway is asked what it serves)
+doctor-gateway-models-deployments = none configured (this service has no listing; name each deployment under models)
 doctor-gateway-models-compiled = { $models } (built in, since this service has no listing; name any other the same way)
 doctor-gateway-lists-label = model lists
 doctor-gateway-whitelist = whitelist names { $count } of the models the gateway lists, and the rest are hidden
@@ -780,6 +796,7 @@ doctor-openshell-gateway-up = connected
 doctor-openshell-gateway-down = not connected: { $reason }
 doctor-aws-session = session
 doctor-aws-signed-in = signed in
+doctor-aws-bedrock-api-key = a Bedrock API key is set, and requests are sent with it in place of a signature
 doctor-aws-signed-out = not signed in (run `bravebot auth login bedrock`)
 # $available is the AWS CLI's own profile names, comma-separated.
 doctor-aws-no-profile = no such profile in the AWS CLI (it has { $available })
@@ -841,6 +858,14 @@ doctor-settings-provider-ignored =
 # empty where nothing follows the ':'.
 doctor-settings-provider-port-refused =
     provider { $id } is not used: its baseURL writes a port that is not a number up to 65535 (found "{ $port }")
+doctor-bedrock-endpoint-not-https =
+    the amazon-bedrock provider is not used: its endpoint or baseURL is not an https URL
+doctor-bedrock-endpoint-userinfo =
+    the amazon-bedrock provider is not used: its endpoint or baseURL writes a user name or password before the host
+doctor-bedrock-endpoint-path =
+    the amazon-bedrock provider is not used: its endpoint or baseURL writes a path, a query or a fragment, and only a host and an optional port are read
+doctor-bedrock-endpoint-host =
+    the amazon-bedrock provider is not used: its endpoint or baseURL has no host, a host with a character a host name does not have, or a port that is not a number from 1 to 65535
 # A Bedrock region that was written and refused for what it holds, so no AWS account is offered.
 # The region is the text written there and the source says which layer wrote it.
 doctor-region-refused =
@@ -1325,7 +1350,12 @@ import-left-heading = Found in { $source } and not imported:
 import-left-anthropic-api = a setting for Anthropic's own API, which is not carried over: add a provider.anthropic block that names where the key lives
 import-left-vertex = Google Vertex AI without a Google Cloud project, or through Google Cloud credentials, neither of which a service here reaches
 import-left-bearer-token =
-    a Bedrock API key; bravebot signs Bedrock requests through the AWS credential chain instead
+    a Bedrock API key with no Bedrock setup to send it through: switch Bedrock on with a region, or export it as AWS_BEARER_TOKEN_BEDROCK
+import-bedrock-key-held = env.{ $variable }: a Bedrock API key is held, which is asked about on its own
+import-bedrock-key-question =
+    Write the Bedrock API key into { $file }, where it is kept in plain text, to be sent to Bedrock in place of a signature?
+import-bedrock-key-export =
+    The Bedrock API key is not written: export it as { $variable } before starting bravebot.
 import-left-no-region = Bedrock with no region to sign for
 import-left-sign-in = a sign-in that belongs to opencode
 import-left-another-sdk = an entry reached through an SDK other than an OpenAI-compatible one
@@ -1670,6 +1700,7 @@ auth-status-xai-expires = the access token expires { $expires } and is sent to a
 auth-status-xai-none = no xAI sign-in is stored; run bravebot auth login xai
 auth-status-xai-nowhere = this machine has nowhere to keep a sign-in, so none is stored
 auth-status-bedrock-good = the AWS session gives credentials to sign a request with
+auth-status-bedrock-api-key = a Bedrock API key is set and is sent in place of a signature, so no AWS session is needed
 # The next four are fixed sentences because a line of `auth status` carries no text the AWS CLI
 # chose: its error text names accounts and roles, and its profile list can embed an account id.
 auth-status-bedrock-lapsed = the AWS session has lapsed: run `bravebot auth login bedrock`
@@ -5034,6 +5065,42 @@ crash-reports-notice =
 acp-command-compact = shortens the conversation
 acp-command-compact-hint = what to keep in focus (optional)
 acp-command-status = shows the session status
+# The names and sentences an editor shows for the options an ACP session offers (ACP-14). The
+# sentences beside the levels are the ones the terminal's effort picker says.
+acp-config-mode = Mode
+acp-config-model = Model
+acp-config-effort = Effort
+acp-effort-default = Default
+acp-effort-default-hint = left to the settings and whichever service answers
+acp-effort-low = Low
+acp-effort-medium = Medium
+acp-effort-high = High
+acp-effort-xhigh = Extra high
+acp-effort-max = Max
+# The authentication methods an editor is offered (ACP-15), one for each way `bravebot auth login`
+# takes. The name is the editor's button, the description the sentence under it. The command a
+# person types is not a translator's to reword.
+acp-auth-name-brave = Brave premium service
+acp-auth-name-bedrock = Amazon Bedrock
+acp-auth-name-import = Import from other programs
+acp-auth-name-gateway = A key for a model service
+acp-auth-name-chatgpt = ChatGPT account
+acp-auth-name-xai = xAI account
+acp-auth-name-google = Google Vertex AI
+acp-auth-description-brave = Sign in to Brave's premium service with a key kept by bravebot.
+acp-auth-description-bedrock = Sign in with an AWS account, for Amazon Bedrock.
+acp-auth-description-import = Import the model services Claude Code, opencode, Ollama, LM Studio or llama-server have.
+acp-auth-description-gateway = Type a key for a model service, which bravebot keeps.
+acp-auth-description-chatgpt = Sign in with a ChatGPT Plus or Pro account in a browser.
+acp-auth-description-xai = Sign in with an xAI SuperGrok subscription, with a code entered on any device.
+acp-auth-description-google = Sign in to Google for Gemini on Vertex AI.
+acp-auth-run-in-a-terminal = Run this in a terminal: { $command }
+# The error `authenticate` answers with where the way is not signed in. The command is the one a
+# person types and is not a translator's to reword.
+acp-auth-not-signed-in = Not signed in by { $way }. Run { $command } in a terminal, then authenticate again.
+# The message above a form that puts a series of the planner's questions to an editor (ACP-16). A
+# lone question's own sentence is the message instead.
+acp-form-message = Questions from the agent
 # Said once, before the first usage ping is sent: on the startup screen, or on standard error for a
 # run without one. The command, the key and the variable are the ways of turning it off, and are not a
 # translator's to reword.

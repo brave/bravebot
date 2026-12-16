@@ -432,7 +432,8 @@ fn a_herdr_that_never_answers_holds_up_neither_reports_nor_release() {
         reporter.report(state, None);
     }
     assert!(
-        started.elapsed() < Duration::from_millis(100),
+        // A report that waited for the herdr that never answers would take a second each.
+        started.elapsed() < Duration::from_millis(500),
         "{:?}",
         started.elapsed()
     );

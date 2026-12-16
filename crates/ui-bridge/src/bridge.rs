@@ -2605,6 +2605,11 @@ impl Bridge {
             sandbox,
             mcp_requested,
         } = RunSettings::read(Some(&open.project), &settings, open.sandbox);
+        // A level the request names is the one this turn asks for, above every recorded level and
+        // settings file, as a level chosen for the running session ranks (CMD-35, BACKEND-43). The
+        // editor holds its pick and sends it with each turn, since the bridge has no session-only
+        // level of its own.
+        let effort = crate::effort::requested(request.params.get("effort"))?.or(effort);
         // The variant the window picked for this session, read when the turn starts so a pick
         // made while a turn runs applies to the next one (BACKEND-66).
         let variant = open.variant.clone();
@@ -7480,7 +7485,7 @@ pub(crate) fn save(
 /// `before` is the title this session reported last, read before the call to `save` that may have
 /// changed it, so a session whose title was already said is not said again unless it changed. The
 /// title is the record's own field, never read from a reply, and the event carries only that one
-/// string, for a listener to picture and send on as ACP's `session_info_update` (ACP-14).
+/// string, for a listener to picture and send on as ACP's `session_info_update` (ACP-18).
 fn announce_title_if_changed(
     emitter: &Emitter,
     session: &str,
@@ -7969,7 +7974,7 @@ mod coverage_tests {
         assert_eq!(state.tokens, u64::MAX);
     }
 
-    /// SESSION-4, ACP-14: the title `save` derives from the first prompt is announced the first
+    /// SESSION-4, ACP-18: the title `save` derives from the first prompt is announced the first
     /// time it is set, a later save under the same title announces nothing again, and a rename is
     /// announced too.
     #[test]

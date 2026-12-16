@@ -338,9 +338,9 @@ pub struct BridgeReporter {
     /// The session's mode handle and the mode the window was last told, or `None` for a reporter
     /// that does not watch one. See [`BridgeReporter::watching_mode`].
     mode: Option<(bravebot_agent::LiveMode, bravebot_agent::PermissionMode)>,
-    /// The context window BACKEND-7 holds for the model this turn is sent to, for a usage update
-    /// after each round (ACP's `usage_update`), or `None` for a reporter that does not report one.
-    /// See [`BridgeReporter::measuring_usage`].
+    /// The conversation budget BACKEND-7 holds for the model this turn is sent to, for a usage
+    /// update after each round (ACP's `usage_update`), or `None` for a reporter that does not
+    /// report one. See [`BridgeReporter::measuring_usage`].
     window: Option<u64>,
     /// The session's credits spent, read for a usage update's cost where the session spends them
     /// (TURN-8). Set together with `window`.
@@ -411,8 +411,8 @@ impl BridgeReporter {
     }
 
     /// Send a usage update after each round (ACP's `usage_update`): the tokens now in context
-    /// against `window`, the context window BACKEND-7 holds for the model this turn is sent to,
-    /// and the credits `spend_limit` counts where the session spends them. A reporter nobody
+    /// against `window`, the conversation budget BACKEND-7 holds for the model this turn is sent
+    /// to, and the credits `spend_limit` counts where the session spends them. A reporter nobody
     /// calls this on sends none.
     pub fn measuring_usage(mut self, window: u64, spend_limit: bravebot_agent::SpendLimit) -> Self {
         self.window = Some(window);

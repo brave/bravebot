@@ -3058,9 +3058,9 @@ pub(super) fn state_withheld(tools: &mut [Tool], names: &[&str]) {
 fn withheld_variables_sentence(names: &[&str]) -> String {
     let listed: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
     format!(
-        "The agent's own credentials ({}), and unlisted variables the person's settings name as \
-         a gateway token, search key or to be withheld, are removed from every program this tool \
-         starts, so a program reporting one unset says nothing about whether the person set it.",
+        "Agent credentials ({}), and unlisted variables the person's settings name as \
+         a gateway token, search key or to be withheld, are removed from programs it \
+         starts, so one reported unset says nothing about whether the person set it.",
         listed.join(", ")
     )
 }

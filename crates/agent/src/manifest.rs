@@ -489,7 +489,9 @@ fn parse(source: &str) -> Result<Draft, PlanError> {
         let capability = step
             .get("capability")
             .and_then(Value::as_str)
-            .ok_or_else(|| PlanError::Malformed(format!("step {index} names no capability")))?;
+            .ok_or_else(|| {
+                PlanError::Malformed(format!("step {} names no capability", index + 1))
+            })?;
 
         let mut parsed = DraftStep::new(capability);
         if let Some(args) = step.get("args").and_then(Value::as_object) {
@@ -507,7 +509,8 @@ fn parse(source: &str) -> Result<Draft, PlanError> {
                 .then(|| Arg::Text(value.to_string()));
                 let arg = object_as_text.or_else(|| read_arg(value)).ok_or_else(|| {
                     PlanError::Malformed(format!(
-                        "step {index}: '{key}' is not text, a whole number, or a list of names"
+                        "step {}: '{key}' is not text, a whole number, or a list of names",
+                        index + 1
                     ))
                 })?;
                 parsed = parsed.with(key.clone(), arg);
@@ -2998,6 +3001,29 @@ mod tests {
     fn argument_shapes_outside_the_grammar_are_refused() {
         let plan = r#"{"steps":[{"capability":"FILE_READ","args":{"path":{"nested":true}}}]}"#;
         assert!(matches!(parse(plan), Err(PlanError::Malformed(_))));
+    }
+
+    /// A malformed step is named from 1, as the plan is numbered where it is shown.
+    #[test]
+    fn a_malformed_step_is_named_as_the_plan_is_numbered() {
+        let read = r#"{"capability":"FILE_READ","args":{"path":"a.md","out_slot":"doc"}}"#;
+        let unnamed = format!(r#"{{"steps":[{read},{read},{{"args":{{}}}}]}}"#);
+        assert_eq!(
+            parse(&unnamed).err().map(|failure| failure.to_string()),
+            Some("the plan was not usable: step 3 names no capability".to_string())
+        );
+
+        let nested = format!(
+            r#"{{"steps":[{read},{{"capability":"FILE_READ","args":{{"path":{{"a":1}}}}}}]}}"#
+        );
+        assert_eq!(
+            parse(&nested).err().map(|failure| failure.to_string()),
+            Some(
+                "the plan was not usable: step 2: 'path' is not text, a whole number, or a list \
+                 of names"
+                    .to_string()
+            )
+        );
     }
 
     #[test]

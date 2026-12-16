@@ -8,6 +8,9 @@ governs:
   - crates/ui-bridge/src/turn.rs
   - crates/ui-bridge/src/bin/bravebot-acp.rs
   - crates/ui-bridge/src/acp_loop.rs
+  - crates/ui-bridge/src/acp_auth.rs
+  - crates/ui-bridge/src/acp_form.rs
+  - crates/agent/src/sign_in.rs
   - crates/cli/src/acp.rs
 documented-by: docs/website/docs/using/editors.md
 ---
@@ -40,9 +43,13 @@ It ships with the desktop app and an editor starts it, so nobody reads its stand
 took the notice, the shared marker would record it as shown and the desktop window would never say
 it, so the notice stays due for the window.
 
-The agent advertises `loadSession: false`, no authentication methods, and prompt capabilities for
-text, links and images. It does not call the editor's file or terminal methods, so bytes an editor
-holds reach the agent only as a prompt or an attachment.
+The agent advertises `loadSession: false`, the authentication methods of [ACP-15](#ACP-15), and
+prompt capabilities for text, links and images. It does not call the editor's file or terminal
+methods, so bytes an editor holds reach the agent only as a prompt or an attachment. The options of
+[ACP-14](#ACP-14) are not
+a capability: the agent advertises nothing for them, and an editor reads them from the reply to
+`session/new`. The agent reads one capability of the editor, `elicitation.form`, from `initialize`,
+and with it puts the planner's own questions to the editor as forms ([ACP-16](#ACP-16)).
 
 The first prompt of a launch that is reporting crashes is preceded by one message of the session
 saying so, as [CRASH-12](crash-reports.md#CRASH-12) has it. It is a notification like any other
@@ -137,7 +144,9 @@ A yes is kept as it is at the other front ends' question ([TRUST-23](trust-map.m
 the question says so before the editor is asked: the option reads "Trust and remember" and the
 question names the file the yes is written to, or the option reads "Trust for this session" and the
 question says the answer cannot be kept here. A refusal is never kept. Stopping the prompt at that question answers it no, so the session still takes a prompt afterwards. A question of the planner's own is not a permission, so it is
-not put to the editor; the turn continues as it does where nobody could be asked.
+never put to the editor as one. Where the client advertised `elicitation.form` it is put as a form
+([ACP-16](#ACP-16)), and where it did not it is not put to the editor at all: the turn continues
+as it does where nobody could be asked.
 
 The trust question is sent as a permission request of kind `other`. An editor that approves such
 requests without showing them, or that has been set to approve every request, answers it and every
@@ -152,6 +161,7 @@ put for them. The editor is still sent the diff of such a write once it has land
 `verified-by: bravebot_ui_bridge::acp::a_session_asks_about_trust_once`
 `verified-by: bravebot_ui_bridge::acp::a_yes_is_kept_where_the_question_says_so_and_a_later_session_is_not_asked`
 `verified-by: bravebot_ui_bridge::acp::a_refusal_at_the_trust_question_is_not_kept`
+`verified-by: bravebot_ui_bridge::acp::a_client_that_did_not_advertise_forms_is_put_none`
 `verified-by: bravebot_ui_bridge::acp::the_trust_question_says_when_a_yes_cannot_be_kept`
 `verified-by: bravebot_ui_bridge::acp::a_session_stopped_at_the_trust_question_can_still_take_a_prompt`
 `verified-by: bravebot_ui_bridge::acp::a_question_of_the_planners_is_not_put_to_the_editor_as_a_permission`
@@ -196,7 +206,23 @@ sessions in auto ([AUTO-1](auto-mode.md#AUTO-1)). The editor is offered no way t
 is the one that answers the questions, so the bridge an ACP server runs opens every session asking,
 and no session opens in auto and is moved.
 
+The `mode` option `session/new` lists in `configOptions` offers the same three modes and never
+`bypass` or `auto`, and `session/set_config_option` for it refuses the same words as
+`session/set_mode`. The reply to `session/new` keeps `modes` with the session's own mode in
+`currentModeId`, and `session/set_mode` keeps answering, for an editor that reads those.
+
+Every change of the session's mode is told to the editor as a `current_mode_update` naming the new
+mode: one made with `session/set_mode`, one made with `session/set_config_option`, and one the
+bridge makes without being asked, such as the mode a plan's approval chooses
+([MODE-14](permission-modes.md#MODE-14)). A change that did not come in a
+`session/set_config_option`, whose reply carries the options, is also told as a
+`config_option_update` holding all of them, so a selector drawn from either shows it. A request
+that is refused, and one naming the mode the session is already in, tell the editor nothing.
+
 `verified-by: bravebot_ui_bridge::acp::an_editor_selects_three_modes_and_bypass_is_refused`
+`verified-by: bravebot_ui_bridge::acp::an_editor_changes_the_mode_through_the_options_the_session_lists`
+`verified-by: bravebot_ui_bridge::acp::a_change_of_mode_is_told_to_the_editor_whichever_request_made_it`
+`verified-by: bravebot_ui_bridge::acp::a_mode_the_bridge_moved_is_told_as_a_mode_and_as_the_options`
 `verified-by: bravebot_ui_bridge::acp::a_session_an_editor_opens_asks_where_the_setting_opens_a_windows_in_auto`
 `verified-by: bravebot_ui_bridge::dispatch::a_bridge_opening_in_ask_opens_every_session_asking_where_the_setting_says_auto`
 `verified-by: bravebot_cli::acp::acp_refuses_the_flags_that_would_stop_the_editor_being_asked`
@@ -248,7 +274,8 @@ is asked of the host.
 A prompt whose turn failed ends with an error that says `the turn failed: ` and then why. Where it was the
 ChatGPT account or the xAI account that failed, why is the sentence the window is given for that failure
 ([CHATGPT-8](chatgpt-sign-in.md#CHATGPT-8), [XAI-15](xai-sign-in.md#XAI-15)): one sentence in sentence case,
-which names the command that signs in again where that is the remedy. A refusal that names the account has no status or count after that
+which names the command that signs in again where that is the remedy. That command is the one an editor is offered
+as an authentication method for the same way ([ACP-15](#ACP-15)). A refusal that names the account has no status or count after that
 sentence, which the terminal's line for a failed turn has, and the wait it asked for is in the sentence as
 [CHATGPT-8](chatgpt-sign-in.md#CHATGPT-8) has it. For a failure of any other service it is the name of the
 failure's category. A summary of the conversation the account could not make, which the turn goes on
@@ -263,6 +290,7 @@ service wrote, as the category's name does not.
 `verified-by: bravebot_ui_bridge::acp::a_turn_that_failed_on_the_xai_account_tells_the_editor_which_command_signs_in`
 `verified-by: bravebot_ui_bridge::acp::a_summary_that_failed_on_the_chatgpt_account_is_told_to_the_editor_in_the_windows_words`
 `verified-by: bravebot_ui_bridge::acp::an_editor_is_told_the_wait_a_refusal_asked_for_and_no_status`
+`verified-by: bravebot_agent::sign_in::the_login_command_is_the_auth_login_command_and_the_way`
 
 <a id="ACP-10"></a>
 ### ACP-10: a session an editor opens is told the settings keys that were not read
@@ -413,18 +441,222 @@ field is empty, as the emptiness check of `say()` is.
 `verified-by: bravebot_config::settings::a_managed_file_cannot_turn_the_slash_commands_on`
 
 <a id="ACP-14"></a>
-### ACP-14: a usage update follows each round, with no cost invented for a session that spent none
+### ACP-14: an editor picks the model, the mode and the effort level of a session, and the picks are the session's alone
+
+**The options.** The reply to `session/new` carries `configOptions` beside `modes`. Each option is
+a `select` with an `id`, a `name`, a `category`, a `currentValue` and the `options` it takes, each
+of those a `value` and a `name`. The ids are fixed words and the names are sentences of the
+catalog; a model's name is the roster's, cut as any name is ([ACP-6](#ACP-6)). There are three:
+
+- `mode`, category `mode`, takes the three modes of [ACP-7](#ACP-7) and never `bypass` or `auto`.
+- `model`, category `model`, takes the id of each model in the roster `models.list` gives for the
+  session's directory, the list the model picker of the window shows
+  ([BACKEND-64](backends.md#BACKEND-64)). It is asked once, as `session/new` is answered, and not
+  again for the session. Its value is the model the session's turns would use until the editor
+  picks another. A roster that could not be read leaves the option out, and the session still
+  opens.
+- `thought_level`, category `thought_level`, takes `default` and the five levels `low`, `medium`,
+  `high`, `xhigh` and `max`, and is listed only while the model the session is on reads an effort
+  level ([BACKEND-22](backends.md#BACKEND-22)). For a model that reads none the option is left out,
+  and a request to set it is refused. Its value is `default` until the editor picks a level.
+
+**The request.** `session/set_config_option` takes `sessionId`, `configId` and `value`, changes the
+one option and answers `{"configOptions": [...]}` with all of them as they stand. A value the
+option did not offer is refused with invalid parameters (-32602), for each of the three: a mode
+other than the three, a model whose id is not in the roster (the value is never a name typed
+freely and is compared whole), a level that is not one of the six words as they are listed
+(`HIGH`, `high ` and `none` are refused), and any level while the model reads none. So is a
+`configId` that is none of the three, and a session the program did not open. A refused request
+changes nothing.
+
+**What a pick applies to.** A model pick and a level pick belong to the session that made them and
+are recorded nowhere: they write nothing under `~/.bravebot`, as `/model session`
+([commands.md](commands.md)) and `/effort session` ([CMD-35](commands.md#CMD-35)) write nothing,
+and they do not change what the terminal or the window records
+([SESSION-15](sessions.md#SESSION-15)). The adapter holds them and sends each with every turn it
+starts; the model is the turn's model, and a level is sent only while the model reads one and
+`default` sends none. A level sent with a turn outranks the recorded level and the settings files,
+as a level chosen for the running session does ([BACKEND-43](backends.md#BACKEND-43)). The reply
+to `session/new` and the `model` option name the model the settings would have chosen, so an
+editor that never picks sees the model a turn runs on. The turn's `effort` is a parameter of the
+in-process `turn.send` only; the host's allowlist does not list it, so a window or a device cannot
+send it ([layering.md](layering.md)).
+
+**What the editor is told.** Every change of the session's mode is sent as a `current_mode_update`
+([ACP-7](#ACP-7)). A mode the bridge moved without a request, and one made with `session/set_mode`,
+is also sent as a `config_option_update` holding every option. A mode changed with
+`session/set_config_option` is not sent as one, since its reply carries the options. The model and
+the effort level change only through `session/set_config_option`: the bridge has no event that
+changes either, so there is nothing else to send. Where one is added, it sends a
+`config_option_update` the same way.
+
+**Not in the options.** Nothing a model wrote, a tool returned or a file held reaches an option:
+the ids are fixed words, the model ids and names are the roster of the person's own configuration,
+and a value is accepted or refused by comparing it with what the option offers. The editor is the
+person's own client, as `session/set_mode` already treats it.
+
+`verified-by: bravebot_ui_bridge::acp::an_editor_changes_the_mode_through_the_options_the_session_lists`
+`verified-by: bravebot_ui_bridge::acp::an_editor_picks_a_model_from_the_roster_and_the_next_turn_runs_on_it`
+`verified-by: bravebot_ui_bridge::acp::an_editor_picks_an_effort_level_that_rides_on_the_turns_and_is_recorded_nowhere`
+`verified-by: bravebot_ui_bridge::acp::a_model_that_reads_no_effort_is_offered_no_thought_level`
+`verified-by: bravebot_ui_bridge::acp::a_change_of_mode_is_told_to_the_editor_whichever_request_made_it`
+`verified-by: bravebot_ui_bridge::acp::a_mode_the_bridge_moved_is_told_as_a_mode_and_as_the_options`
+`verified-by: bravebot_ui_bridge::effort::a_turn_names_a_level_of_its_own_or_none_and_a_bad_word_is_refused`
+`verified-by: bravebot_ui_bridge::allowlist::a_parameter_the_method_does_not_name_is_refused`
+
+<a id="ACP-15"></a>
+### ACP-15: an editor is offered the ways to sign in as authentication methods, and `authenticate` takes only those
+
+**The methods.** `initialize` answers `authMethods` with one method for each sign-in way the
+launcher passed to `acp_loop::serve`. `bravebot acp` passes every way of the closed list of
+[CLI-18](cli.md#CLI-18) (`brave`, `bedrock`, `import`, `gateway`, `chatgpt`, `xai`, `google`), in
+that order, and `bravebot-acp` passes none, so it advertises `authMethods: []`: it has no command
+that runs `auth login`, and a method it could not run would send the editor to a terminal that
+cannot start it. The list is `bravebot_agent::sign_in::Way`, which `bravebot auth` reads too, since
+`bravebot-ui-bridge` may not depend on `bravebot-cli` ([layering.md](layering.md)).
+
+Each method has an `id`, which is the word `bravebot auth login` takes for the way; a `name`; and a
+`description`. The names and descriptions are messages of the catalog. None holds a value read
+from a setting, the environment, a stored sign-in or a service, and `env` is never sent: nothing a
+person's configuration holds reaches the editor through a method.
+
+**With a terminal.** A client that sent `clientCapabilities.auth.terminal: true` is offered each
+method with `type: "terminal"` and `args: ["--login", "<id>"]`. The client appends `args` to the
+command it started the agent with, so for an agent started as `bravebot acp` it runs
+`bravebot acp --login brave` in a terminal, which is [CLI-39](cli.md#CLI-39). The agent does not
+start the terminal and does not read what is typed in it.
+
+**Without one.** Any other client (the capability absent, false or not a boolean) is offered the
+same methods without `type`, `args` or `env`, and the description ends with the sentence "Run
+this in a terminal: bravebot auth login <id>", so a person can read what to type. Offering none
+would leave the person with no hint that the agent needs a sign-in.
+
+**`authenticate`.** A `methodId` that is none of the ids the agent advertised in this process is
+refused with invalid parameters (-32602), whatever it is: another case (`BRAVE`), a way
+`bravebot auth login` takes that this launcher did not offer, an empty string, a value that is not
+a string, or none. The comparison is exact, against ids built from constants, and no id is built
+from a setting, a provider block's id or a service's reply: `leo` and the ids of the blocks a
+settings file names are refused like any other word. A refused request has no effect.
+
+For an advertised id the agent answers whether `bravebot auth status` finds that way signed in
+now, which is the standing [CLI-23](cli.md#CLI-23) reports: `bravebot_agent::accounts::signed_in`
+lists the rows `Which::of` names for the way, and the answer is `{}` where there is at least one
+row and every row is usable. Where not, including where there is no row, the error is -32000
+(authentication required), and its message is the catalog's sentence naming the way and
+`bravebot auth login <id>`, to be run in a terminal before authenticating again. The settings read are the file
+`--settings` named or the person's own, and no project's. A listing that cannot be made, a
+configuration that cannot be read and a check that times out are each "not signed in". For
+`gateway` the rows are those of `auth status gateway` with no id, so every configured gateway has
+to be usable, and for `bedrock` every AWS account. `import` keeps no sign-in of its own and
+`auth status import` is refused ([CLI-23](cli.md#CLI-23)), so it is advertised and answers
+success where at least one gateway row or Bedrock account is usable, since those are what an
+import writes: a Brave key or a ChatGPT, xAI or Google account made some other way does not
+count. Only the answer leaves the agent: no key, token, account or path crosses the protocol, and
+the sign-in itself runs in the person's terminal.
+
+`verified-by: bravebot_ui_bridge::acp::a_client_that_runs_terminals_is_offered_a_terminal_method_for_each_way`
+`verified-by: bravebot_ui_bridge::acp::every_method_has_a_name_and_a_description_from_the_catalog`
+`verified-by: bravebot_ui_bridge::acp::a_client_that_runs_no_terminal_is_offered_methods_that_name_the_command_to_type`
+`verified-by: bravebot_ui_bridge::acp::a_launcher_that_runs_no_sign_in_offers_no_method`
+`verified-by: bravebot_ui_bridge::acp::only_the_ways_the_launcher_passed_are_offered`
+`verified-by: bravebot_ui_bridge::acp::authenticate_refuses_an_id_the_agent_did_not_advertise`
+`verified-by: bravebot_ui_bridge::acp::authenticate_succeeds_only_for_a_way_that_is_signed_in`
+`verified-by: bravebot_ui_bridge::acp::the_method_ids_are_the_closed_list_whatever_the_settings_name`
+`verified-by: bravebot_cli::acp::acp_authenticate_reports_the_stored_sign_in_and_never_the_key`
+`verified-by: bravebot_cli::acp::acp_methods_carry_nothing_the_environment_or_the_settings_hold`
+`verified-by: bravebot_agent::accounts::signed_in_is_the_ending_auth_status_gives_for_a_way`
+`verified-by: bravebot_agent::accounts::import_is_signed_in_by_a_usable_gateway_or_bedrock_account_and_nothing_else`
+`verified-by: bravebot_ui_bridge::acp::the_binary_writes_only_protocol_messages_to_stdout`
+`verified-by: bravebot_agent::sign_in::every_way_reads_back_from_its_own_word`
+`verified-by: bravebot_agent::sign_in::the_login_arguments_are_the_flag_and_the_way`
+
+<a id="ACP-16"></a>
+### ACP-16: a client that advertised forms is put the planner's own question as one form
+
+**When one is put.** `initialize` keeps whether `clientCapabilities.elicitation.form` is an object
+(`{}` counts, `null`, `false` and a missing key do not). When a turn's `ask_user` reaches the
+bridge as an `ask.request` and the client advertised forms, one `elicitation/create` with
+`mode: "form"`, the `sessionId`, a `message` and a flat `requestedSchema` is sent for the call's
+whole series. Only the planner's own `ask_user` is put this way: the driver sets `closesWhenIdle`
+in the `ask.request` for it ([ASK-9](tools/ask-user.md#ASK-9)) and for no other question, and the
+bridge puts a form only where it is `true`. A plan to approve, a spend limit and a rule to keep are
+never a form, and keep the refusal [ACP-5](#ACP-5) gives. Where the client advertised no forms, the
+question is declined with `answers: []` and the editor is sent nothing, as [ACP-5](#ACP-5) says.
+
+**What the form says.** The prompts are those of the `ask.request`, so the form says what the
+gate checked ([ASK-1](tools/ask-user.md#ASK-1)), and every string sent is cut as a reply is
+([ACP-6](#ACP-6)). The `message` is the sentence of a lone question and the catalog's
+`acp-form-message` for a series. The schema has one property for each question, named `q1`, `q2`
+and so on by position. A question with options is a string with `oneOf`, a question that allows
+several is an array whose `items` are `anyOf` the options, and a question with no options is a
+plain string. Each option's `const` is the index of its row, written as a decimal string, and its
+`title` is the label, with the detail in parentheses where there is one. The tag of a question is
+its `title`, and its sentence is the `description` unless it is the message. No property is
+required, since a question may be skipped ([ASK-6](tools/ask-user.md#ASK-6)).
+
+**What is put.** A series is put whole: the form holds the questions the call leaves outstanding
+after what the session answered earlier ([ASK-8](tools/ask-user.md#ASK-8)), never a part of them,
+and a series answered wholly from memory is put to nobody. An answer from a form is remembered as
+a window's is and a form that gave no answer is not, so the same question is put again.
+
+**The answer.** Only a reply whose `result.action` is exactly `accept` and that holds no `error`
+carries answers. A `decline`, a `cancel`, a JSON-RPC `error` from a client that cannot answer (also
+one that holds a `result` beside it), an `action` that is missing or any other word, and a reply of
+any other shape give no answer, which is what a session where nobody can be asked gives
+([ASK-7](tools/ask-user.md#ASK-7)). An accepted form is read for each question in order. A choice
+is read only when its value is one of the indexes this side listed, so a label, another way of
+writing a number (`01`, `+1`, ` 1`) and an index that was not offered answer nothing, and the
+bridge never compares a person's words with a planner's. Every pick of a multiple choice is kept,
+in the order the editor gave, and a list given for a single choice (or a string for a multiple one)
+answers nothing. Words typed for a question with no options are carried as typed, and an empty or
+absent value is no answer. The answers travel to the bridge as the `chosen` and `typed` shapes a
+window sends in `ask.reply`, where the driver checks and records them as it does a window's
+([ASK-5](tools/ask-user.md#ASK-5)); nothing here branches on a word a person typed.
+
+**Open question.** The field names and nesting of the `elicitation/create` request (`mode`,
+`sessionId`, `message`, `requestedSchema`) and of its reply (`result.action`, `result.content`) are
+not confirmed against the published Agent Client Protocol schema. A mismatch shows as an editor
+that declines or fails every form.
+
+`verified-by: bravebot_ui_bridge::acp::a_client_that_advertised_forms_is_put_the_planners_question_as_one`
+`verified-by: bravebot_ui_bridge::acp::a_client_that_did_not_advertise_forms_is_put_none`
+`verified-by: bravebot_ui_bridge::acp::a_planners_question_is_declined_where_the_editor_took_no_forms`
+`verified-by: bravebot_ui_bridge::acp::only_the_question_the_driver_marked_as_the_planners_is_a_form`
+`verified-by: bravebot_ui_bridge::acp::the_wire_marks_only_the_planners_question`
+`verified-by: bravebot_ui_bridge::acp::a_form_that_is_dismissed_or_fails_is_no_answer`
+`verified-by: bravebot_ui_bridge::acp::a_series_is_one_form_and_each_answer_goes_to_its_own_question`
+`verified-by: bravebot_ui_bridge::acp::a_form_holds_only_the_questions_still_open`
+`verified-by: bravebot_ui_bridge::acp::an_answer_from_a_form_is_remembered_and_the_question_is_not_put_again`
+`verified-by: bravebot_ui_bridge::acp::a_form_that_gave_no_answer_is_put_again`
+`verified-by: bravebot_ui_bridge::acp_form::what_the_editor_is_sent_is_cut_as_a_reply_is`
+`verified-by: bravebot_ui_bridge::acp_form::a_lone_question_is_the_message_and_a_series_has_the_catalogs_words`
+`verified-by: bravebot_ui_bridge::acp_form::a_question_that_allows_several_keeps_every_pick`
+`verified-by: bravebot_ui_bridge::acp_form::a_row_is_picked_only_by_the_value_this_side_listed`
+`verified-by: bravebot_ui_bridge::acp_form::words_are_carried_as_typed_and_nothing_is_a_decline`
+`verified-by: bravebot_ui_bridge::acp_form::a_request_with_no_question_is_no_form`
+`verified-by: bravebot_ui_bridge::acp_form::a_row_with_no_index_makes_the_series_no_form`
+`verified-by: bravebot_ui_bridge::acp::a_turn_that_ends_forgets_its_pending_form_and_only_its_own`
+`verified-by: bravebot_ui_bridge::acp::stopping_a_prompt_drops_the_form_it_waits_on`
+`verified-by: bravebot_ui_bridge::acp::the_end_of_the_input_gives_a_waiting_form_no_answer`
+
+<a id="ACP-17"></a>
+### ACP-17: a usage update follows each round against the conversation budget, with no cost invented for a session that spent none, and none sent where no window is known or chosen
 
 After the planner's own request of each round answers, the session is sent a `usage_update`: the
-tokens its conversation now holds in context and the context window
-[BACKEND-7](backends.md#BACKEND-7) holds for the model that answered. Where the session has spent
-a credential of its own ([TURN-8](turns.md#TURN-8)), the cumulative count is sent too, as a cost
-whose amount is that count and whose currency is `credits`; a session that has spent none carries
-no `cost` field at all. Every figure is a count the driver already keeps for the model in force and
-the session's own spend, and none of them is read from a reply.
+tokens its conversation now holds in context and, as `size`, the conversation budget
+[BACKEND-7](backends.md#BACKEND-7) holds for the model that answered. Where that budget is a guess
+nobody set by hand and no model advertised (`Config::budget_is_guessed`), no update is sent at
+all, because a guess is not a window to measure usage against and a `size` sent against one would
+read as if it were. Where the session has spent a credential of its own
+([TURN-8](turns.md#TURN-8)), the cumulative count is sent too, as a cost whose amount is that
+count and whose currency is `credits`; a session that has spent none carries no `cost` field at
+all. Every figure is a count the driver already keeps for the model in force and the session's own
+spend, and none of them is read from a reply.
 
 **Why.** A figure invented for a session that spent nothing would read as money or credentials
-spent that never were, and the protocol's own cost field is optional for exactly that reason.
+spent that never were, and the protocol's own cost field is optional for exactly that reason. A
+guessed budget is not a window either, and sending one as `size` would read as a figure nobody
+chose for the model in force.
 
 `verified-by: bravebot_ui_bridge::usage_tests::a_round_sends_a_usage_update_with_the_tokens_in_context_and_the_window`
 `verified-by: bravebot_ui_bridge::usage_tests::a_reporter_given_no_window_sends_no_usage_update`
@@ -433,9 +665,10 @@ spent that never were, and the protocol's own cost field is optional for exactly
 `verified-by: bravebot_ui_bridge::acp::a_usage_event_is_sent_as_a_usage_update_with_no_invented_cost`
 `verified-by: bravebot_ui_bridge::acp::a_usage_events_cost_crosses_as_the_bridge_sent_it`
 `verified-by: bravebot_ui_bridge::acp::a_turn_sends_a_usage_update_and_the_sessions_title`
+`verified-by: bravebot_ui_bridge::acp::a_turn_whose_model_states_no_window_sends_no_usage_update`
 
-<a id="ACP-15"></a>
-### ACP-15: a session info update follows the title the first time it is set, and again on a rename
+<a id="ACP-18"></a>
+### ACP-18: a session info update follows the title the first time it is set, and again on a rename
 
 The session is sent a `session_info_update` naming its title the first time it is derived from
 the person's own first prompt, as [SESSION-4](sessions.md#SESSION-4) describes, and again whenever
