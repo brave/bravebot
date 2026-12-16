@@ -325,9 +325,8 @@ fn an_encryption_dictionary_in_an_indirect_object_is_found() {
 #[test]
 fn an_object_whose_number_ends_in_the_one_looked_for_is_not_taken_for_it() {
     let object = standard(2, 3, "/Length 128", OWNER_R4, R3_LOCKED, -44);
-    // "12 0 obj" holds the dictionary and "2 0 obj" is a different object that comes later in the
-    // file. Reading the later "2 0 obj" that is a suffix of nothing here is fine, and the trailer
-    // asks for object 2, which is the one that comes first.
+    // The last occurrence of `2 0 obj` is part of `12 0 obj`. The parser must skip that
+    // match to find the encryption dictionary in object 2 earlier in the file.
     let file = format!(
         "%PDF-1.5\n2 0 obj\n{object}\nendobj\n12 0 obj\n<< /Other true >>\nendobj\ntrailer\n<< /Encrypt 2 0 R /ID [<{ID}>] >>\n"
     );
