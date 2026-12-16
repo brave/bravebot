@@ -14,6 +14,7 @@
 
 use crate::settings::{object, positive};
 use crate::{Secret, key_file};
+use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
 
@@ -392,6 +393,7 @@ pub fn service_ids() -> impl Iterator<Item = &'static str> {
         GOOGLE_VERTEX_ID,
         CLOUDFLARE_WORKERS_AI_ID,
         CLOUDFLARE_AI_GATEWAY_ID,
+        AZURE_ID,
         AWS_PROVIDER_ID,
     ])
 }
@@ -409,11 +411,22 @@ pub(crate) fn known_variable(id: &str) -> Option<&'static str> {
     if id == GOOGLE_VERTEX_ID {
         return Some(crate::env_var::GOOGLE_API_KEY);
     }
+    if id == AZURE_ID {
+        return Some(crate::env_var::AZURE_API_KEY);
+    }
     KNOWN_ENDPOINTS
         .iter()
         .find(|(known, _, _)| *known == id)
         .map(|(_, _, variable)| *variable)
 }
+
+/// The id naming Azure OpenAI, reached at a host built from `options.resourceName` or
+/// `AZURE_RESOURCE_NAME`. The route and the header name below follow Azure's v1 API as understood
+/// and are not checked against a live resource.
+pub(crate) const AZURE_ID: &str = "azure";
+
+/// The header Azure OpenAI reads a key from.
+const AZURE_KEY_HEADER: &str = "api-key";
 
 /// The id naming Cloudflare Workers AI, reached at a host built from `options.accountId`.
 pub(crate) const CLOUDFLARE_WORKERS_AI_ID: &str = "cloudflare-workers-ai";
@@ -466,6 +479,19 @@ pub(crate) const OLLAMA_SDKS: [&str; 2] = ["ollama-ai-provider-v2", "ollama-ai-p
 
 /// The publisher a model named without one is taken to belong to.
 const VERTEX_PUBLISHER: &str = "google";
+
+/// The publisher and model of a generateContent path, if both are valid path segments.
+fn generate_content_model_parts(model: &str) -> Option<(&str, &str)> {
+    let (publisher, name) = model.split_once('/').unwrap_or((VERTEX_PUBLISHER, model));
+    // Dots alone are a step up or in place, which a client resolves before it sends.
+    let part_ok = |part: &str| {
+        !part.chars().all(|c| c == '.')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    (part_ok(publisher) && part_ok(name)).then_some((publisher, name))
+}
 
 /// The header a Vertex AI key travels in.
 ///
@@ -532,6 +558,13 @@ pub struct Model {
     /// Read for the service that states a ceiling in every request, which is Anthropic's. Nothing
     /// else sends one, so for every other gateway it is carried and unused.
     pub output_limit: Option<u64>,
+    /// How often a request to this model may be sent, where its own `options` states a figure.
+    ///
+    /// Read from the same `options` a request carries ([`Model::request_options`]), and read for
+    /// nothing else. [`RequestsPerMinute::Unlimited`] is a model that stated `0`, which cancels the
+    /// figure its entry stated. Resolved against the entry by
+    /// [`Provider::requests_per_minute_for`].
+    pub requests_per_minute: Option<RequestsPerMinute>,
     /// Whatever `options` held, merged into the request body. Except for the key names a client
     /// holds back (BACKEND-15) and, for `plugins` at a chat-completions or Responses gateway, the
     /// `id` of each entry, the program reads none of it.
@@ -569,10 +602,12 @@ impl Model {
     /// nothing, so a pick made for one model does not reach another. `None` where there is nothing
     /// to add.
     ///
-    /// Nothing is reserved here: the keys come back as the person wrote them. The chat-completions
-    /// client skips the ones that name a request's tools, the Responses client skips the fields it
-    /// owns, and both skip the ones that switch on the service's own web retrieval (BACKEND-15),
-    /// since only a client knows the names its wire uses.
+    /// Two kinds of key are held back rather than passed on. The ones that are this program's own
+    /// business: `requestsPerMinute` states how often a request may be sent, which is read here and
+    /// must not be sent to a gateway that never asked for it. The ones that name a request's tools,
+    /// which the chat-completions client skips, the fields the Responses client owns, and the ones
+    /// that switch on the service's own web retrieval (BACKEND-15), since only a client knows the
+    /// names its wire uses.
     pub fn request_options(
         &self,
         variant: Option<&str>,
@@ -582,7 +617,61 @@ impl Model {
         for (key, value) in self.options.iter().flatten() {
             merged.entry(key.clone()).or_insert_with(|| value.clone());
         }
+        merged.remove(REQUESTS_PER_MINUTE);
         (!merged.is_empty()).then_some(merged)
+    }
+}
+
+/// The key that states how often a request may be sent, in a `provider` entry's `options` or in
+/// one model's own.
+///
+/// Named here because the read of the figure and the removal of it from a request body both spell
+/// it here, and a gateway must not be sent a field this program invented.
+pub const REQUESTS_PER_MINUTE: &str = "requestsPerMinute";
+
+/// How often a request may be sent, where a `provider` entry or one of its models states it.
+///
+/// Zero is a statement here rather than an absence, which is how the other figures in `options` are
+/// read: on a model it means the entry's own figure does not apply to that model. A value that is
+/// not a whole number states nothing at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestsPerMinute {
+    /// No ceiling: a model that stated `0`, cancelling the figure its entry stated.
+    Unlimited,
+    /// At most this many requests in a minute, above zero.
+    AtMost(u64),
+}
+
+impl RequestsPerMinute {
+    /// How many requests a minute this statement holds a request to, where it holds it to one.
+    ///
+    /// Zero stated no ceiling, which is a model saying the figure above it does not apply to it, so
+    /// this answers `None` for it. [`Provider::requests_per_minute_for`] and
+    /// [`crate::bedrock::Bedrock::requests_per_minute_for`] both resolve their figure through it, so
+    /// zero means the same thing to a gateway entry and to an AWS account.
+    pub fn at_most(self) -> Option<u64> {
+        match self {
+            Self::AtMost(per_minute) => Some(per_minute),
+            Self::Unlimited => None,
+        }
+    }
+}
+
+/// What `options.requestsPerMinute` states, where it states anything.
+///
+/// A whole number above zero is that many requests a minute. Zero is [`RequestsPerMinute::Unlimited`],
+/// a statement rather than an absence. Anything else (a negative number, a fractional one, a string,
+/// `true`, `null`, an array or an object) states nothing, so whatever the layer above said stays in
+/// force, as `contextWindow` and the figures of [`Patience`] are read.
+///
+/// Public, and read for a gateway entry's `options`, for each of its models, for an AWS entry's
+/// `options` and for each model an AWS entry lists, so a value that states nothing is handled the
+/// same way at all four.
+pub fn per_minute(value: Option<&serde_json::Value>) -> Option<RequestsPerMinute> {
+    match value.and_then(serde_json::Value::as_u64) {
+        Some(0) => Some(RequestsPerMinute::Unlimited),
+        Some(per_minute) => Some(RequestsPerMinute::AtMost(per_minute)),
+        None => None,
     }
 }
 
@@ -898,6 +987,11 @@ pub struct Provider {
     /// Nothing for an AWS entry: its account is what a client reaches and carries its own
     /// ([`crate::bedrock::Bedrock::patience`]), so the figures have one home.
     pub patience: Patience,
+    /// How often a request to this gateway may be sent, where its `options` states a figure.
+    ///
+    /// The gateway's own figure, which a model's own outranks and a model stating `0` cancels
+    /// ([`Provider::requests_per_minute_for`]). Nothing stated holds no request back.
+    pub requests_per_minute: Option<RequestsPerMinute>,
     /// Whether a `provider` entry wrote this provider, as against the environment naming it.
     ///
     /// `options.maxRetries` is stated in an entry, so a failure line names that setting only where
@@ -968,6 +1062,20 @@ pub enum Protocol {
     /// Ollama's own `/api/chat`, which an entry naming one of [`OLLAMA_SDKS`] speaks
     /// ([BACKEND-72](../../../docs/specs/backends.md#BACKEND-72)).
     Ollama,
+}
+
+impl Protocol {
+    /// The model ID for quota accounting. A Google path may spell its default publisher implicitly;
+    /// use the explicit spelling so both forms share a quota. Other protocols keep the sent ID.
+    pub(crate) fn quota_id(self, sent: &str) -> Cow<'_, str> {
+        if self == Self::GenerateContent
+            && let Some((publisher, name)) = generate_content_model_parts(sent)
+            && name == sent
+        {
+            return Cow::Owned(format!("{publisher}/{name}"));
+        }
+        Cow::Borrowed(sent)
+    }
 }
 
 impl Provider {
@@ -1138,6 +1246,26 @@ impl Provider {
         (!crate::bedrock::is_region(&region)).then_some(crate::bedrock::RegionFault { region })
     }
 
+    /// Why the `amazon-bedrock` entry under `provider` states an `endpoint` or `baseURL` that
+    /// [`Self::all`] does not use, which is why it drops the entry
+    /// ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)).
+    ///
+    /// Only for an entry with a region it keeps otherwise: a region that is not spelled as one is
+    /// [`Self::refused_region`]'s to report, and an entry with no region is not a Bedrock entry.
+    /// The rule broken and never the value, which may state credentials.
+    pub fn refused_bedrock_endpoint(
+        root: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<crate::bedrock::EndpointFault> {
+        let entry = object(root, "provider")?
+            .get(AWS_PROVIDER_ID)?
+            .as_object()?;
+        let options = object(entry, "options")?;
+        if !crate::bedrock::is_region(&string(options.get("region"))?) {
+            return None;
+        }
+        crate::bedrock::endpoint_authority(stated_bedrock_endpoint(Some(options))?).err()
+    }
+
     /// One entry under `provider`, or `None` where it does not describe a reachable service.
     fn one(id: &str, entry: &serde_json::Map<String, serde_json::Value>) -> Option<Self> {
         let options = object(entry, "options");
@@ -1208,9 +1336,11 @@ impl Provider {
             id: id.to_string(),
             name: string(entry.get("name")),
             base_url: base_url.trim_end_matches('/').to_string(),
-            env: match (names(entry.get("env")), cloudflare_key_variable(id)) {
+            env: match (names(entry.get("env")), default_key_variable(id)) {
                 (named, Some(default))
-                    if named.is_empty() && !names_a_credential && stated.is_none() =>
+                    if named.is_empty()
+                        && !names_a_credential
+                        && (stated.is_none() || id == AZURE_ID) =>
                 {
                     vec![default.to_string()]
                 }
@@ -1225,6 +1355,8 @@ impl Provider {
             models,
             context_window: options.and_then(|options| positive(options.get("contextWindow"))),
             patience: Patience::from_options(options),
+            requests_per_minute: options
+                .and_then(|options| per_minute(options.get("requestsPerMinute"))),
             written_in_entry: true,
             set_cache_key: options
                 .and_then(|options| options.get("setCacheKey"))
@@ -1238,6 +1370,68 @@ impl Provider {
             whitelist: id_list(entry.get("whitelist")),
             blacklist: names(entry.get("blacklist")),
         })
+    }
+
+    /// The `azure` entry under `provider`, kept so that `AZURE_RESOURCE_NAME` can complete it
+    /// ([`Self::azure_from_environment`]).
+    pub(crate) fn azure_entry(
+        root: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<serde_json::Map<String, serde_json::Value>> {
+        object(root, "provider")?
+            .get(AZURE_ID)?
+            .as_object()
+            .cloned()
+    }
+
+    /// The Azure OpenAI service the environment names, where it names one.
+    ///
+    /// `pending` is the entry [`Self::azure_entry`] kept. An entry that states a `baseURL` or a
+    /// `resourceName` is read as written and never completed, so a stated name that is not a host
+    /// label configures nothing. Otherwise it is completed with the resource
+    /// `AZURE_RESOURCE_NAME` names, and a value that is not a host label completes nothing. With no
+    /// entry the service is named by the resource and a key together, and has no models of its own.
+    /// The key variable is the entry's own, so an exported key is read again when a request needs
+    /// it.
+    pub(crate) fn azure_from_environment(
+        pending: Option<&serde_json::Map<String, serde_json::Value>>,
+        lookup: &impl Fn(&str) -> Option<String>,
+    ) -> Option<Self> {
+        if let Some(entry) = pending {
+            let options = object(entry, "options");
+            if ["baseURL", "resourceName"]
+                .iter()
+                .any(|name| options.is_some_and(|o| o.contains_key(*name)))
+            {
+                return None;
+            }
+        }
+        let filled = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
+        let resource = filled(crate::env_var::AZURE_RESOURCE_NAME)?;
+        let resource = resource.trim();
+        azure_endpoint(Some(resource))?;
+        let mut entry = pending.cloned().unwrap_or_default();
+        if pending.is_none() {
+            filled(crate::env_var::AZURE_API_KEY)?;
+        }
+        let mut options = match entry.remove("options") {
+            Some(serde_json::Value::Object(options)) => options,
+            _ => serde_json::Map::new(),
+        };
+        options.insert("resourceName".to_string(), resource.into());
+        entry.insert("options".to_string(), serde_json::Value::Object(options));
+        let mut provider = Self::one(AZURE_ID, &entry)?;
+        if provider.api_key.is_none()
+            && provider.key_file.is_none()
+            && provider.env == [crate::env_var::AZURE_API_KEY]
+        {
+            provider.api_key = filled(crate::env_var::AZURE_API_KEY).map(|mut key| {
+                let token = Secret::new(key.trim());
+                crate::scrub(&mut key);
+                token
+            });
+        }
+        provider.written_in_entry = pending.is_some();
+        Some(provider)
     }
 
     /// The Vertex AI service the environment names, where it names one.
@@ -1281,6 +1475,7 @@ impl Provider {
             models: Vec::new(),
             context_window: None,
             patience: Patience::default(),
+            requests_per_minute: None,
             written_in_entry: false,
             set_cache_key: false,
             output_budget: None,
@@ -1296,9 +1491,10 @@ impl Provider {
     /// One entry naming AWS Bedrock.
     ///
     /// A region is what this requires and all it requires, being what the host is built from and
-    /// what a signature is bound to. Credentials come from the AWS chain, so there is no token to
-    /// name and nothing here reads one: a `profile` selects which set of them, exactly as the tier
-    /// variables' own does.
+    /// what a signature is bound to. The entry names no credential and nothing here reads one: a
+    /// `profile` selects which set of AWS credentials signs, exactly as the tier variables' own does,
+    /// and a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK` is sent in place of a signature for the
+    /// entry as it is for the tier variables' account (BACKEND-77).
     fn aws(
         id: &str,
         entry: &serde_json::Map<String, serde_json::Value>,
@@ -1306,6 +1502,13 @@ impl Provider {
     ) -> Option<Self> {
         let region = string(options?.get("region"))?;
         let profile = string(options.and_then(|options| options.get("profile")));
+        // An endpoint that is stated and cannot be used configures nothing, as an unusable region
+        // does: the entry is not held, rather than held and sending to the regional host a person
+        // meant to avoid ([`Self::refused_bedrock_endpoint`] names it).
+        let endpoint = match stated_bedrock_endpoint(options) {
+            Some(url) => Some(crate::bedrock::endpoint_authority(url).ok()?),
+            None => None,
+        };
         // Bedrock is reached on its own signed protocol, never through `Protocol`, so a model's own
         // `npm` has nothing to outrank here.
         let models = models(
@@ -1316,8 +1519,17 @@ impl Provider {
             false,
         );
         let entries = bedrock_entries(entry.get("models"));
+        let rates = bedrock_rates(entry.get("models"));
         let bedrock = crate::bedrock::Bedrock::from_provider(region, profile, entries)?
-            .with_patience(Patience::from_options(options));
+            .with_endpoint(endpoint)
+            .with_patience(Patience::from_options(options))
+            // The same key the gateway path reads, stated once for the account and once for each
+            // model the block lists, which is what an AWS entry has in place of a gateway's entry
+            // figure.
+            .with_requests_per_minute(
+                options.and_then(|options| per_minute(options.get("requestsPerMinute"))),
+                rates,
+            );
         // Bedrock takes a signature over the request and the headers it is computed across, so a
         // header added from a file would either be left out of the signature or change what was
         // signed. Every name an AWS entry writes is refused for that reason rather than some of
@@ -1338,6 +1550,8 @@ impl Provider {
             models,
             context_window: None,
             patience: Patience::default(),
+            requests_per_minute: options
+                .and_then(|options| per_minute(options.get("requestsPerMinute"))),
             written_in_entry: true,
             set_cache_key: false,
             output_budget: None,
@@ -1458,20 +1672,7 @@ impl Provider {
     /// `@` or `:` would send the key to another route than the one named; such a name has no URL.
     /// `streaming` picks the route that answers as server-sent events.
     pub fn generate_content_url(&self, model: &str, streaming: bool) -> Option<String> {
-        let (publisher, name) = match model.split_once('/') {
-            Some((publisher, name)) => (publisher, name),
-            None => (VERTEX_PUBLISHER, model),
-        };
-        // Dots alone are a step up or in place, which a client resolves before it sends.
-        let part_ok = |part: &str| {
-            !part.chars().all(|c| c == '.')
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        };
-        if !part_ok(publisher) || !part_ok(name) {
-            return None;
-        }
+        let (publisher, name) = generate_content_model_parts(model)?;
         let route = if streaming {
             "streamGenerateContent?alt=sse"
         } else {
@@ -1525,6 +1726,15 @@ impl Provider {
     /// recorded qualified.
     pub fn compiled_roster(&self) -> Option<&'static [&'static str]> {
         (self.id == GOOGLE_VERTEX_ID).then_some(VERTEX_MODELS)
+    }
+
+    /// Whether this service has no listing that names what it serves, so it is never asked for
+    /// one and offers the models its entry lists.
+    ///
+    /// Azure OpenAI only: a model there is a deployment the person created, which no listing a
+    /// key can call names.
+    pub fn has_no_roster(&self) -> bool {
+        self.id == AZURE_ID
     }
 
     /// The header this service takes its credential in, and the value to put there.
@@ -1699,6 +1909,12 @@ impl Provider {
         is_openrouters_endpoint(&self.base_url)
     }
 
+    /// Whether this is the `azure` entry, whose key is sent in `api-key` to the host the entry
+    /// names ([BACKEND-79](../../../docs/specs/backends.md#BACKEND-79)).
+    pub fn at_azure(&self) -> bool {
+        self.id == AZURE_ID
+    }
+
     /// Whether a listing of this service states a `shutdown_date` for a model that its requests
     /// are refused after ([BACKEND-19]).
     ///
@@ -1861,6 +2077,17 @@ impl Provider {
             .context_window
             .or(self.context_window)
             .unwrap_or(self.assumed_window())
+    }
+
+    /// How often a request to `model` may be sent, where anything states a figure.
+    ///
+    /// The model's own statement, else this entry's, else nothing. A model that stated `0` said it
+    /// is not held to the entry's figure, so it answers `None` rather than the entry's number.
+    pub fn requests_per_minute_for(&self, model: &Model) -> Option<u64> {
+        model
+            .requests_per_minute
+            .or(self.requests_per_minute)
+            .and_then(RequestsPerMinute::at_most)
     }
 
     /// The budget a conversation with `model` gets: [`Provider::window_of`], less the reply's share
@@ -2057,7 +2284,10 @@ impl fmt::Debug for Credential {
 /// [`protocol_of`] excludes them outright rather than through this, since neither gives up its own
 /// protocol even for a *stated* endpoint.
 fn has_an_endpoint_of_its_own(id: &str) -> bool {
-    known_endpoint(id).is_some() || id == CLOUDFLARE_WORKERS_AI_ID || id == CLOUDFLARE_AI_GATEWAY_ID
+    known_endpoint(id).is_some()
+        || id == CLOUDFLARE_WORKERS_AI_ID
+        || id == CLOUDFLARE_AI_GATEWAY_ID
+        || id == AZURE_ID
 }
 
 /// The protocol an entry's requests are written in, from its id, the SDK it names and the endpoint
@@ -2250,13 +2480,32 @@ pub fn vertex_entry(
     Some(entry)
 }
 
-/// The variable the key of a Cloudflare entry is read from where the entry names no credential.
-fn cloudflare_key_variable(id: &str) -> Option<&'static str> {
+/// The variable the key of an Azure or Cloudflare entry is read from where the entry names no
+/// credential.
+fn default_key_variable(id: &str) -> Option<&'static str> {
     match id {
+        AZURE_ID => Some(crate::env_var::AZURE_API_KEY),
         CLOUDFLARE_WORKERS_AI_ID => Some("CLOUDFLARE_API_KEY"),
         CLOUDFLARE_AI_GATEWAY_ID => Some("CLOUDFLARE_API_TOKEN"),
         _ => None,
     }
+}
+
+/// The endpoint of an Azure OpenAI resource, without a trailing slash.
+///
+/// `None` where the resource name is missing or is not a host label (ASCII letters, digits and `-`,
+/// 1 to 63 characters, neither starting nor ending with `-`), so a value that would move the
+/// request to another host builds nothing. The route is Azure's `/openai/v1` one, which is taken
+/// to accept the model as the deployment name and to need no `api-version`; that is not checked
+/// against a live resource.
+pub(crate) fn azure_endpoint(resource: Option<&str>) -> Option<String> {
+    let resource = resource.filter(|r| {
+        (1..=63).contains(&r.len())
+            && r.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            && !r.starts_with('-')
+            && !r.ends_with('-')
+    })?;
+    Some(format!("https://{resource}.openai.azure.com/openai/v1"))
 }
 
 /// The endpoint of a Cloudflare Workers AI or AI Gateway entry, without a trailing slash.
@@ -2304,6 +2553,10 @@ fn base_url_for(
             let account = string(options.and_then(|options| options.get("accountId")));
             let gateway = string(options.and_then(|options| options.get("gatewayId")));
             cloudflare_endpoint(id, account.as_deref(), gateway.as_deref())
+        }
+        None if id == AZURE_ID => {
+            let resource = string(options.and_then(|options| options.get("resourceName")));
+            azure_endpoint(resource.as_deref())
         }
         None if id == GOOGLE_VERTEX_ID && project.is_none() => {
             Some(VERTEX_EXPRESS_ENDPOINT.to_string())
@@ -2377,6 +2630,31 @@ fn bedrock_entries(value: Option<&serde_json::Value>) -> Vec<crate::bedrock::Ent
         .collect()
 }
 
+/// The rate one of a `provider` block's models states for itself, keyed by the id a request names.
+///
+/// Read from the same `options` a request carries, and only where the value states something, so a
+/// model that states nothing is not held to a figure of its own. An AWS entry's model id is the key
+/// it was listed under, which is the id a request names
+/// ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
+fn bedrock_rates(value: Option<&serde_json::Value>) -> Vec<(String, RequestsPerMinute)> {
+    let Some(serde_json::Value::Object(block)) = value else {
+        return Vec::new();
+    };
+    block
+        .iter()
+        .filter_map(|(id, entry)| {
+            // A value met while iterating the block, with no key to look it up by.
+            let entry = entry.as_object();
+            per_minute(
+                entry
+                    .and_then(|entry| object(entry, "options"))
+                    .and_then(|options| options.get("requestsPerMinute")),
+            )
+            .map(|stated| (id.clone(), stated))
+        })
+        .collect()
+}
+
 /// The names one `headers` block is keyed by.
 fn header_names(value: Option<&serde_json::Value>) -> impl Iterator<Item = String> + '_ {
     let block = match value {
@@ -2387,13 +2665,15 @@ fn header_names(value: Option<&serde_json::Value>) -> impl Iterator<Item = Strin
 }
 
 /// The header an entry of `id` speaking `protocol` takes its credential in, Vertex AI's own
-/// `x-goog-api-key`, `x-api-key` for Messages, `authorization` otherwise.
+/// `x-goog-api-key`, Azure OpenAI's `api-key`, `x-api-key` for Messages, `authorization` otherwise.
 ///
 /// Shared by [`Provider::credential_header_in`], which builds the credential from it with a
 /// token already at hand, and [`names_refused`], which only needs the name.
 fn credential_header_name(id: &str, protocol: Protocol) -> &'static str {
     if id == GOOGLE_VERTEX_ID {
         VERTEX_KEY_HEADER
+    } else if id == AZURE_ID {
+        AZURE_KEY_HEADER
     } else if protocol == Protocol::Messages {
         ANTHROPIC_KEY_HEADER
     } else {
@@ -2504,6 +2784,25 @@ fn header_entries(
         refused.extend(entry);
     }
     (kept, refused)
+}
+
+/// The URL an `amazon-bedrock` entry's `options` state for where requests go: `endpoint`, which
+/// wins where both are written, else `baseURL`
+/// ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)).
+///
+/// A blank is not stated, as for a gateway, so a placeholder settings file leaves the regional
+/// host in use. A value that is stated and cannot be used is not replaced by the other key.
+fn stated_bedrock_endpoint(
+    options: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Option<&str> {
+    let stated = |key: &str| {
+        options
+            .and_then(|options| options.get(key))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+    };
+    stated("endpoint").or_else(|| stated("baseURL"))
 }
 
 /// The endpoint an entry's `options` state, where they state one.
@@ -2619,6 +2918,9 @@ fn models(
                 protocol,
                 context_window: entry.and_then(|entry| window(entry.get("limit"))),
                 output_limit: entry.and_then(|entry| ceiling(entry.get("limit"))),
+                requests_per_minute: entry
+                    .and_then(|entry| object(entry, "options"))
+                    .and_then(|options| per_minute(options.get("requestsPerMinute"))),
                 options: entry.and_then(|entry| {
                     object(entry, "options")
                         .filter(|options| !options.is_empty())
@@ -3440,6 +3742,263 @@ mod tests {
         assert_eq!(gateway[0].env, ["CLOUDFLARE_API_TOKEN"]);
     }
 
+    /// An Azure entry names a resource instead of a host, so the request goes to the host the
+    /// resource name builds, at the `/openai/v1` route, and the model key is the deployment name.
+    #[test]
+    fn an_azure_entry_is_reached_at_the_host_its_resource_name_builds() {
+        let all = cloudflare(
+            "azure",
+            r#"{"options": {"resourceName": "my-resource"}, "models": {"gpt-4o": {}}}"#,
+        );
+        assert_eq!(
+            all[0].base_url,
+            "https://my-resource.openai.azure.com/openai/v1"
+        );
+        assert_eq!(
+            all[0].chat_completions_url(),
+            "https://my-resource.openai.azure.com/openai/v1/chat/completions"
+        );
+        assert_eq!(all[0].env, ["AZURE_API_KEY"]);
+        assert!(all[0].offers("gpt-4o"));
+        assert!(!all[0].endpoint_compiled_in);
+    }
+
+    /// A resource name is written into a host, so one that is not a host label would send the key to
+    /// another host; such an entry configures nothing.
+    #[test]
+    fn an_azure_resource_name_that_is_not_a_host_label_configures_nothing() {
+        let long = "a".repeat(64);
+        for resource in [
+            "evil.example/x",
+            "a@b",
+            "a?b",
+            "a#b",
+            "",
+            "-a",
+            "a-",
+            "a.b",
+            "a b",
+            long.as_str(),
+        ] {
+            let options = format!(r#"{{"options": {{"resourceName": "{resource}"}}}}"#);
+            assert!(cloudflare("azure", &options).is_empty(), "{resource:?}");
+        }
+        assert!(cloudflare("azure", r#"{"models": {"gpt-4o": {}}}"#).is_empty());
+        let longest = "a".repeat(63);
+        let options = format!(r#"{{"options": {{"resourceName": "{longest}"}}}}"#);
+        assert_eq!(cloudflare("azure", &options).len(), 1);
+    }
+
+    /// A stated endpoint wins over the host a resource name builds.
+    #[test]
+    fn a_stated_endpoint_beats_the_azure_host() {
+        let all = cloudflare(
+            "azure",
+            r#"{"options": {"resourceName": "my-resource", "baseURL": "https://proxy.example.invalid/v1"}}"#,
+        );
+        assert_eq!(all[0].base_url, "https://proxy.example.invalid/v1");
+        let no_resource = cloudflare(
+            "azure",
+            r#"{"options": {"baseURL": "https://proxy.example.invalid/v1"}}"#,
+        );
+        assert_eq!(no_resource[0].base_url, "https://proxy.example.invalid/v1");
+        assert_eq!(no_resource[0].env, ["AZURE_API_KEY"]);
+    }
+
+    /// COMPAT-001: an `azure` entry written before BACKEND-79 that states a `baseURL` on a
+    /// non-Azure proxy and an `apiKey`, with no `resourceName`, is still held and reached at that
+    /// `baseURL`. Its key goes in the `api-key` header and no `authorization` header, redirects
+    /// are refused, and it offers no roster beyond its own `models`.
+    #[test]
+    fn an_old_azure_entry_stating_a_proxy_base_url_is_sent_its_key_in_api_key() {
+        let all = cloudflare(
+            "azure",
+            r#"{"options": {"baseURL": "https://proxy.example.com/v1", "apiKey": "old-key"},
+                "models": {"gpt-4o": {}}}"#,
+        );
+        assert_eq!(all.len(), 1);
+        let provider = &all[0];
+        assert_eq!(provider.base_url, "https://proxy.example.com/v1");
+        assert_eq!(
+            provider.credential_header("old-key"),
+            ("api-key", "old-key".to_string())
+        );
+        assert_ne!(provider.credential_header("old-key").0, "authorization");
+        assert!(
+            provider.at_azure(),
+            "the client refuses redirects for an entry where this holds"
+        );
+        assert!(
+            provider.has_no_roster(),
+            "a listing is not asked of the proxy"
+        );
+        assert_eq!(provider.compiled_roster(), None);
+        assert!(provider.offers("gpt-4o"));
+        assert!(!provider.offers("gpt-4o-mini"));
+        assert!(!provider.endpoint_compiled_in);
+    }
+
+    /// BACKEND-13: a block copied from opencode is read as it is written. Fields this program does
+    /// not read, at the entry, in `options` and in a model, are read past, and nothing beyond what
+    /// opencode requires is required: no `baseURL`, no `env` and no `apiKey`.
+    #[test]
+    fn an_opencode_azure_block_with_fields_this_program_does_not_read_is_read_unedited() {
+        let all = cloudflare(
+            "azure",
+            r#"{
+                "npm": "@ai-sdk/azure",
+                "name": "Azure",
+                "somethingNew": {"nested": [1, 2]},
+                "options": {
+                    "resourceName": "my-resource",
+                    "apiVersion": "2025-01-01-preview",
+                    "useDeploymentBasedUrls": true,
+                    "somethingNew": 7
+                },
+                "models": {
+                    "gpt-4o": {
+                        "name": "GPT-4o",
+                        "limit": {"context": 128000, "output": 16384},
+                        "somethingNew": "x"
+                    }
+                }
+            }"#,
+        );
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            all[0].base_url,
+            "https://my-resource.openai.azure.com/openai/v1"
+        );
+        assert_eq!(all[0].env, ["AZURE_API_KEY"]);
+        assert!(all[0].offers("gpt-4o"));
+    }
+
+    /// BACKEND-17: only the id `azure` is read as an Azure entry. An entry under another id that
+    /// names a resource and no endpoint has no endpoint and no known name, so it configures no
+    /// service.
+    #[test]
+    fn only_the_id_azure_is_built_a_host_from_a_resource_name() {
+        for id in ["azure-openai", "Azure", "azure ", "my-azure", "azure2"] {
+            let all = cloudflare(
+                id,
+                r#"{"options": {"resourceName": "my-resource"}, "models": {"gpt-4o": {}}}"#,
+            );
+            assert!(all.is_empty(), "{id:?} was built a host");
+        }
+    }
+
+    /// BACKEND-49: the host is built from a validated resource name and the suffix compiled in. A
+    /// name that holds anything but ASCII letters, digits and `-` builds nothing, whatever it would
+    /// do to the host, and a name the environment gives is trimmed and then held to the same rule.
+    #[test]
+    fn the_azure_host_is_the_compiled_in_suffix_after_a_validated_label() {
+        assert_eq!(
+            azure_endpoint(Some("My-Resource-01")).as_deref(),
+            Some("https://My-Resource-01.openai.azure.com/openai/v1")
+        );
+        for resource in [
+            "r1\n",
+            " r1",
+            "r1\r\nhost: evil",
+            "r\u{e9}",
+            "\u{ff41}bc",
+            "a\u{0}b",
+            "a_b",
+            "a/b",
+            "a\\b",
+            "a:80",
+            "a%2eb",
+            "a.b",
+            "1.2.3.4",
+        ] {
+            assert_eq!(azure_endpoint(Some(resource)), None, "{resource:?}");
+        }
+        assert_eq!(azure_endpoint(None), None);
+
+        let lookup = |name: &str| match name {
+            "AZURE_RESOURCE_NAME" => Some("  padded-resource \n".to_string()),
+            "AZURE_API_KEY" => Some("a-key".to_string()),
+            _ => None,
+        };
+        let completed = Provider::azure_from_environment(None, &lookup).unwrap();
+        assert_eq!(
+            completed.base_url,
+            "https://padded-resource.openai.azure.com/openai/v1"
+        );
+        let inner = |name: &str| match name {
+            "AZURE_RESOURCE_NAME" => Some("ok.evil.example".to_string()),
+            "AZURE_API_KEY" => Some("a-key".to_string()),
+            _ => None,
+        };
+        assert!(Provider::azure_from_environment(None, &inner).is_none());
+    }
+
+    /// The key goes in `api-key`, bare, and an entry that names its own variable keeps it.
+    #[test]
+    fn an_azure_key_is_sent_in_the_api_key_header_and_no_authorization() {
+        let all = cloudflare(
+            "azure",
+            r#"{"options": {"resourceName": "r1"}, "env": ["MY_KEY"]}"#,
+        );
+        assert_eq!(
+            all[0].credential_header("a-key"),
+            ("api-key", "a-key".to_string())
+        );
+        assert_eq!(all[0].env, ["MY_KEY"]);
+        // A block cannot add the credential header beside the key, and may send its own
+        // `authorization`, as one for Vertex AI may.
+        let refused = cloudflare(
+            "azure",
+            r#"{"options": {"resourceName": "r1", "headers": {"API-Key": "x", "x-tenant": "t"}}, "env": ["MY_KEY"]}"#,
+        );
+        let sent: Vec<String> = refused[0]
+            .request_headers(|_: &str| None)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(sent, ["x-tenant"]);
+    }
+
+    /// An Azure entry states what to be reached at; the environment completes only an entry that
+    /// states none, and never overrides a stated name.
+    #[test]
+    fn azure_resource_name_from_the_environment_completes_an_entry_that_states_none() {
+        let lookup = |name: &str| match name {
+            "AZURE_RESOURCE_NAME" => Some("env-resource".to_string()),
+            "AZURE_API_KEY" => Some("a-key".to_string()),
+            _ => None,
+        };
+        let entry: serde_json::Value =
+            serde_json::from_str(r#"{"models": {"gpt-4o": {}}}"#).unwrap();
+        let pending = entry.as_object().unwrap();
+        let completed = Provider::azure_from_environment(Some(pending), &lookup).unwrap();
+        assert_eq!(
+            completed.base_url,
+            "https://env-resource.openai.azure.com/openai/v1"
+        );
+        assert!(completed.offers("gpt-4o"));
+        let bare = Provider::azure_from_environment(None, &lookup).unwrap();
+        assert_eq!(bare.id, "azure");
+        assert!(!bare.written_in_entry());
+        // No key and no entry: the variable alone names no service.
+        assert!(
+            Provider::azure_from_environment(None, &|n: &str| (n == "AZURE_RESOURCE_NAME")
+                .then(|| "env-resource".to_string()))
+            .is_none()
+        );
+        // A resource that is not a host label completes nothing.
+        assert!(
+            Provider::azure_from_environment(Some(pending), &|n: &str| (n
+                == "AZURE_RESOURCE_NAME")
+                .then(|| "evil.example/x".to_string()))
+            .is_none()
+        );
+        // An entry that states a resource, valid or not, is read as written.
+        let stated: serde_json::Value =
+            serde_json::from_str(r#"{"options": {"resourceName": "a.b"}}"#).unwrap();
+        assert!(Provider::azure_from_environment(stated.as_object(), &lookup).is_none());
+    }
+
     /// An id is written into the path of a compiled-in host, so one holding `/`, `@`, `?` or `#` would
     /// send the key to another route; such an entry must configure nothing rather than a moved request.
     #[test]
@@ -3744,6 +4303,159 @@ mod tests {
         }
     }
 
+    /// The account an `amazon-bedrock` entry with these `options` configures, if it configures one.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "each caller builds the options in the call and has no use for them after"
+    )]
+    fn aws_with(options: serde_json::Value) -> Option<crate::bedrock::Bedrock> {
+        let root = serde_json::json!({"provider": {"amazon-bedrock": {
+            "options": options,
+            "models": {"openai.gpt-5.6-sol": {}}
+        }}});
+        let serde_json::Value::Object(root) = root else {
+            unreachable!("a json object literal")
+        };
+        Provider::all(&root)
+            .into_iter()
+            .next()
+            .and_then(|provider| provider.bedrock)
+    }
+
+    /// BACKEND-78: `endpoint` is the host requests go to, `baseURL` is read where there is no
+    /// `endpoint`, `endpoint` wins where both are written, and the region is kept beside it.
+    /// The regressions rejected: `endpoint` not read, `baseURL` not read, `baseURL` winning, and
+    /// the region dropped with the endpoint.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn an_aws_block_states_its_host_by_endpoint_before_base_url() {
+        let region = serde_json::json!("us-west-2");
+        let by_endpoint = aws_with(serde_json::json!({
+            "region": region, "endpoint": "https://vpce.example.com"
+        }))
+        .expect("configures an account");
+        assert_eq!(by_endpoint.host(), "vpce.example.com");
+        assert_eq!(by_endpoint.region, "us-west-2");
+
+        let by_base_url = aws_with(serde_json::json!({
+            "region": region, "baseURL": "https://Proxy.Example.com:8443/"
+        }))
+        .expect("configures an account");
+        assert_eq!(by_base_url.host(), "proxy.example.com:8443");
+
+        let both = aws_with(serde_json::json!({
+            "region": region,
+            "endpoint": "https://from-endpoint.example.com",
+            "baseURL": "https://from-base-url.example.com"
+        }))
+        .expect("configures an account");
+        assert_eq!(both.host(), "from-endpoint.example.com");
+
+        let blank = aws_with(serde_json::json!({
+            "region": region, "endpoint": "  ", "baseURL": "https://from-base-url.example.com"
+        }))
+        .expect("configures an account");
+        assert_eq!(blank.host(), "from-base-url.example.com");
+
+        let none = aws_with(serde_json::json!({"region": region})).expect("an account");
+        assert_eq!(none.host(), "bedrock-runtime.us-west-2.amazonaws.com");
+        assert_eq!(none.endpoint(), None);
+
+        let default_port = aws_with(serde_json::json!({
+            "region": region, "endpoint": "https://vpce.example.com:443"
+        }))
+        .expect("configures an account");
+        assert_eq!(default_port.host(), "vpce.example.com");
+    }
+
+    /// BACKEND-78: a stated value that is not an `https` host with an optional port configures
+    /// nothing, and a region is still required beside one. The regressions rejected: an `http` URL,
+    /// userinfo, a path, a query, a fragment, an unreadable port and an empty or odd host each
+    /// accepted, and the entry falling back to the regional host.
+    #[test]
+    fn an_aws_block_whose_endpoint_cannot_be_used_configures_nothing() {
+        for endpoint in [
+            "http://vpce.example.com",
+            "vpce.example.com",
+            "ftp://vpce.example.com",
+            "https://user:token@vpce.example.com",
+            "https://user@vpce.example.com",
+            "https://vpce.example.com/bedrock",
+            "https://vpce.example.com?x=1",
+            "https://vpce.example.com#frag",
+            "https://vpce.example.com:",
+            "https://vpce.example.com:99999",
+            "https://vpce.example.com:80a",
+            "https://",
+            "https://:443",
+            "https://exa mple.com",
+            "https://-example.com",
+        ] {
+            for key in ["endpoint", "baseURL"] {
+                let options = serde_json::json!({"region": "us-west-2", key: endpoint});
+                assert!(
+                    aws_with(options).is_none(),
+                    "{key} {endpoint:?} configured an account"
+                );
+            }
+        }
+        let no_region = aws_with(serde_json::json!({"endpoint": "https://vpce.example.com"}));
+        assert!(no_region.is_none(), "an endpoint stood in for the region");
+    }
+
+    /// BACKEND-78: a stated `endpoint` that cannot be used does not hand the entry to `baseURL`.
+    /// The regression rejected: the first key that reads as a URL winning.
+    #[test]
+    fn an_aws_block_whose_endpoint_is_refused_does_not_fall_back_to_base_url() {
+        let options = serde_json::json!({
+            "region": "us-west-2",
+            "endpoint": "http://not-https.example.com",
+            "baseURL": "https://fine.example.com"
+        });
+        assert!(aws_with(options).is_none());
+    }
+
+    /// COMPAT-001: an `amazon-bedrock` entry written before BACKEND-78 that states an `endpoint`
+    /// or `baseURL` that cannot be used, beside a region it can use, is not held after load, as an
+    /// entry with an unusable region is not. The same entry with a usable `https` endpoint is held
+    /// and reached at that endpoint's authority.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn an_old_bedrock_entry_with_an_unusable_endpoint_is_not_held_after_load() {
+        let load = |entry: &str| {
+            let text = format!(r#"{{"provider": {{"amazon-bedrock": {entry}}}}}"#);
+            Provider::all(
+                serde_json::from_str::<serde_json::Value>(&text)
+                    .expect("parses")
+                    .as_object()
+                    .expect("an object"),
+            )
+        };
+        for endpoint in ["http://example.com", "https://example.com/bedrock"] {
+            for key in ["endpoint", "baseURL"] {
+                let entry = format!(
+                    r#"{{"options": {{"region": "us-west-2", "{key}": "{endpoint}"}}, "models": {{"openai.gpt-5.6-sol": {{}}}}}}"#
+                );
+                assert!(load(&entry).is_empty(), "{key} {endpoint:?} was held");
+            }
+        }
+        let unusable_region =
+            load(r#"{"options": {"region": "us-west-2/x"}, "models": {"openai.gpt-5.6-sol": {}}}"#);
+        assert!(unusable_region.is_empty(), "an unusable region was held");
+
+        for key in ["endpoint", "baseURL"] {
+            let entry = format!(
+                r#"{{"options": {{"region": "us-west-2", "{key}": "https://vpce.example.com"}}, "models": {{"openai.gpt-5.6-sol": {{}}}}}}"#
+            );
+            let held = load(&entry);
+            assert_eq!(held.len(), 1, "{key} with a usable endpoint was not held");
+            let bedrock = held[0].bedrock.as_ref().expect("an AWS account");
+            assert_eq!(bedrock.host(), "vpce.example.com", "{key}");
+            assert_eq!(bedrock.region, "us-west-2", "{key}");
+            assert_eq!(held[0].base_url, "https://vpce.example.com", "{key}");
+        }
+    }
+
     /// opencode requires nothing of a model entry, so neither may this. An empty entry is a legal
     /// opencode model and has to stay a legal one here, or a copied block stops working.
     #[test]
@@ -3801,6 +4513,158 @@ mod tests {
             provider.window_of(provider.model("pinned").expect("offered")),
             8192
         );
+    }
+
+    /// A block states how often a request may be sent, on the entry and on one model, and a model's
+    /// own figure is the one that applies to it (BACKEND-55).
+    #[test]
+    fn a_block_states_how_often_a_request_may_be_sent() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"plain": {}, "pinned": {"options": {"requestsPerMinute": 20}}}
+            }}}"#);
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("plain").unwrap()),
+            Some(200)
+        );
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("pinned").unwrap()),
+            Some(20),
+            "a model's own figure is not the one that applied to it"
+        );
+    }
+
+    /// A model that states zero is not held to its entry's figure, and the entry's figure stays in
+    /// force for its other models.
+    #[test]
+    fn a_model_stating_zero_is_not_held_to_its_entrys_figure() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"free": {"options": {"requestsPerMinute": 0}}, "held": {}}
+            }}}"#);
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("free").unwrap()),
+            None
+        );
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("held").unwrap()),
+            Some(200),
+            "cancelling the figure for one model left no other model held to it"
+        );
+    }
+
+    /// Nothing stated holds no request back, on a gateway and on a model, which is how a block
+    /// written before this figure existed is read.
+    #[test]
+    fn a_gateway_stating_no_figure_holds_no_request_back() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1"},
+                "models": {"m": {}}
+            }}}"#);
+        assert_eq!(provider.requests_per_minute, None);
+        assert_eq!(
+            provider.requests_per_minute_for(provider.model("m").unwrap()),
+            None
+        );
+    }
+
+    /// A value that is not a whole number states nothing, on the footing `contextWindow` is read:
+    /// a mistyped figure costs the setting and leaves the entry reachable.
+    #[test]
+    fn a_figure_for_a_request_rate_that_is_not_a_whole_number_states_nothing() {
+        for spelling in [r#""200""#, "-1", "1.5", "true", "null", "[]", r#"{"n": 2}"#] {
+            let text = r#"{"provider": {"gw": {"options": {
+                "baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"m": {"options": {"requestsPerMinute": SPELLING}}}}}}"#;
+            let provider = one(&text.replace("SPELLING", spelling));
+            assert_eq!(
+                provider.requests_per_minute_for(provider.model("m").unwrap()),
+                Some(200),
+                "{spelling} was read as a statement"
+            );
+        }
+    }
+
+    /// The figure is this program's own, so neither model options nor the chosen variant may
+    /// supply it in a request. Other options are still carried (BACKEND-15).
+    #[test]
+    fn the_request_body_carries_no_figure_for_how_often_a_request_may_be_sent() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1", "requestsPerMinute": 200},
+                "models": {"m": {
+                    "options": {"temperature": 0.2, "requestsPerMinute": 20},
+                    "variants": {"cold": {"temperature": 0.1, "requestsPerMinute": 1}}
+                }}
+            }}}"#);
+        let model = provider.model("m").unwrap();
+        for (variant, temperature) in [(None, 0.2), (Some("cold"), 0.1)] {
+            let options = model.request_options(variant).unwrap();
+            assert_eq!(
+                options,
+                serde_json::Map::from_iter([(
+                    "temperature".to_string(),
+                    serde_json::json!(temperature)
+                ),])
+            );
+            assert_eq!(provider.requests_per_minute_for(model), Some(20));
+        }
+    }
+
+    /// BACKEND-55: an AWS entry states the same figure a gateway's block states, once for the
+    /// account and once for a model of it, and the two resolve the way they do for a gateway. A
+    /// model's own figure is the one that applies to it, and a model that stated zero is not held to
+    /// the account's. The regression rejected is the block carrying a figure no client reaching the
+    /// account can read, which leaves every request to it pacing on whatever a client assumed.
+    #[test]
+    fn an_aws_block_states_how_often_a_request_to_it_may_be_sent() {
+        let account = one(r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "requestsPerMinute": 60},
+                "models": {
+                    "pinned-arn": {"options": {"requestsPerMinute": 5}},
+                    "free-arn": {"options": {"requestsPerMinute": 0}},
+                    "plain-arn": {}
+                }
+            }}}"#)
+        .bedrock
+        .unwrap();
+        assert_eq!(account.requests_per_minute_for("pinned-arn"), Some(5));
+        assert_eq!(
+            account.requests_per_minute_for("plain-arn"),
+            Some(60),
+            "a model stating none was not held to the account's figure"
+        );
+        assert_eq!(account.requests_per_minute_for("free-arn"), None);
+        assert_eq!(
+            account.requests_per_minute_for("an-arn-the-block-never-listed"),
+            Some(60),
+            "a name the account does not offer lost the account's figure"
+        );
+
+        let silent = one(r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2"},
+                "models": {"plain-arn": {}}
+            }}}"#)
+        .bedrock
+        .unwrap();
+        assert_eq!(silent.requests_per_minute_for("plain-arn"), None);
+    }
+
+    /// A value that is not a whole number states nothing on an AWS model's own `options` too, so a
+    /// mistyped figure costs the setting and leaves the account's figure in force, as it does for a
+    /// gateway's model.
+    #[test]
+    fn an_aws_model_stating_a_figure_that_is_not_a_whole_number_is_held_to_the_accounts() {
+        for spelling in [r#""200""#, "-1", "1.5", "true", "null", "[]", r#"{"n": 2}"#] {
+            let text = r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "requestsPerMinute": 60},
+                "models": {"an-arn": {"options": {"requestsPerMinute": SPELLING}}}}}}"#;
+            let account = one(&text.replace("SPELLING", spelling)).bedrock.unwrap();
+            assert_eq!(
+                account.requests_per_minute_for("an-arn"),
+                Some(60),
+                "{spelling} was read as a statement"
+            );
+        }
     }
 
     /// A provider window that is not a whole number above zero says nothing, as an unusable model
@@ -4329,6 +5193,7 @@ mod tests {
             "anthropic",
             GOOGLE_VERTEX_ID,
             AWS_PROVIDER_ID,
+            AZURE_ID,
             CHATGPT_ID,
             "work",
             "",

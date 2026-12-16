@@ -2371,24 +2371,49 @@ fn a_background_pipeline_that_finishes_says_so_and_reports_its_code() {
 
 /// A background job outliving its turn would be an effect nobody is watching and nobody can stop.
 /// The turn owns it, so dropping the handle has to end the process rather than orphan it.
+///
+/// The program writes its number, then waits for a file the test writes after the drop. The test
+/// waits for the process to be gone, which is what the drop has to cause, and only then writes the
+/// file, so nothing here waits for a time to pass. The wait for the file stops after a minute so a
+/// failed test leaves nothing running.
+#[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn dropping_a_background_pipeline_kills_it() {
     let scratch = Scratch::new("background-dropped");
-    // Writes a file a second after starting, so the test can tell whether it was still alive.
     let resolved = script(
         &scratch.path,
         "later",
-        "#!/bin/sh\nsleep 1\ntouch survived\n",
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\n\
+         n=0\n\
+         while [ ! -e go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n\
+         touch survived\n",
     );
 
     let pipeline = Pipeline::new(vec![Stage::new("later", Vec::new())]);
     let job = start(&pipeline, &[resolved], &scratch.path).expect("it starts");
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    while !scratch.path.join("pid").exists() {
+        assert!(
+            std::time::Instant::now() < until,
+            "the program never wrote its number"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     drop(job);
 
-    std::thread::sleep(std::time::Duration::from_millis(2500));
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    while stage_exists(&scratch.path) {
+        assert!(
+            std::time::Instant::now() < until,
+            "a dropped background pipeline went on running"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::write(scratch.path.join("go"), "").expect("release the program");
     assert!(
         !scratch.path.join("survived").exists(),
-        "a dropped background pipeline went on running"
+        "a dropped background pipeline went on to finish"
     );
 }
 
@@ -2445,6 +2470,18 @@ fn movable(
     cancel: &Cancel,
     handoff: &Handoff,
 ) -> Result<exec::Waited, ExecError> {
+    movable_within(text, at, cancel, handoff, exec::LIMIT)
+}
+
+/// The same, under a deadline of `limit` rather than the built-in one, so a test does not wait out
+/// five minutes of wall clock to reach one.
+fn movable_within(
+    text: &str,
+    at: &std::path::Path,
+    cancel: &Cancel,
+    handoff: &Handoff,
+    limit: Duration,
+) -> Result<exec::Waited, ExecError> {
     let plan = bravebot_agent::cmdline::compile(text, at, None, &mut |_, _| Ok(()))
         .unwrap_or_else(|e| panic!("`{text}` should compile: {e}"));
     past_text_file_busy(|| {
@@ -2452,7 +2489,7 @@ fn movable(
             &plan,
             cancel,
             handoff,
-            exec::LIMIT,
+            limit,
             None,
             None,
             &bravebot_config::scrub::withheld(),
@@ -2513,6 +2550,125 @@ fn a_line_moved_part_way_keeps_running_and_keeps_all_it_printed() {
         "the job lost part of what it printed: {printed:?}"
     );
     assert_eq!(moved.running.codes(), [Some(3)]);
+}
+
+/// RUN-11: a line a job can hold is handed to the background when it reaches the deadline it was
+/// given, rather than stopped by it, and the same process goes on to print the rest and exit with
+/// its own code.
+///
+/// The regression it rejects is a deadline that kills a build which was half done. It is the same
+/// process either way, so a driver that let the deadline end the line and then started it again
+/// would print "before" twice, and the count is what catches that.
+///
+/// The program goes on only once the test has written `go`, which it does after the handoff, so
+/// the line cannot end by itself before the deadline however slow the machine is. The loop stops
+/// after a minute so a failed test does not leave the program running.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed() {
+    let scratch = Scratch::new("deadline-moved");
+    script(
+        &scratch.path,
+        "build",
+        "#!/bin/sh\necho before\n\
+         n=0\n\
+         while [ ! -e go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n\
+         echo after\nexit 3\n",
+    );
+
+    let waited = movable_within(
+        "./build",
+        &scratch.path,
+        &Cancel::new(),
+        &Handoff::new(),
+        Duration::from_secs(1),
+    )
+    .expect("it runs");
+
+    let exec::Waited::Moved(mut moved) = waited else {
+        panic!("a line of a shape a job can hold was stopped by its deadline: {waited:?}");
+    };
+    assert_eq!(
+        moved.cause,
+        exec::MoveCause::AtTheDeadline,
+        "the deadline handoff was not told apart from a person moving the line"
+    );
+    // The program cannot end before `go`, so the handoff time is the deadline plus what the machine
+    // spent. The upper limit leaves room for a loaded machine and still rejects a deadline several
+    // times the one given; a deadline of two or three seconds would not be told from slowness.
+    assert!(
+        moved.after >= Duration::from_secs(1) && moved.after < Duration::from_secs(10),
+        "the handoff did not come at the deadline the line was given: {:?}",
+        moved.after
+    );
+    assert!(
+        !moved.running.ended(),
+        "a program that waits for the test was reported ended at the deadline"
+    );
+    std::fs::write(scratch.path.join("go"), "").expect("release the program");
+    until_ended(&mut moved.running);
+    let printed = moved.running.printed();
+    assert_eq!(
+        printed.matches("before").count(),
+        1,
+        "the line was started again at the deadline: {printed:?}"
+    );
+    assert!(
+        printed.contains("after"),
+        "the job lost what it printed after the deadline: {printed:?}"
+    );
+    assert_eq!(moved.running.codes(), [Some(3)]);
+}
+
+/// RUN-11: a line no job can hold is stopped by its deadline as before. A redirection sends a
+/// stream where no background reader is, so the deadline stops this one rather than handing it on.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_line_with_a_route_is_stopped_by_its_deadline_rather_than_handed_on() {
+    let scratch = Scratch::new("deadline-route");
+    script(&scratch.path, "slow", "#!/bin/sh\nsleep 30\n");
+
+    let waited = movable_within(
+        "./slow 2>&1",
+        &scratch.path,
+        &Cancel::new(),
+        &Handoff::new(),
+        Duration::from_secs(1),
+    )
+    .expect("it runs");
+
+    let exec::Waited::Ran(ran) = waited else {
+        panic!("a line with a route was handed to the background: {waited:?}");
+    };
+    assert!(
+        ran.stopped.is_some(),
+        "the deadline did not stop a line that cannot be a job: {ran:?}"
+    );
+}
+
+/// RUN-11: a stop asked for in the same moment as the deadline ended the line rather than handing
+/// it on, since a person who asked the turn to stop asked for everything in it to stop.
+#[test]
+fn a_cancellation_wins_over_a_deadline_handoff() {
+    let scratch = Scratch::new("deadline-cancelled");
+    script(&scratch.path, "slow", "#!/bin/sh\nsleep 30\n");
+    let cancel = Cancel::new();
+    cancel.cancel();
+
+    let waited = movable_within(
+        "./slow",
+        &scratch.path,
+        &cancel,
+        &Handoff::new(),
+        Duration::ZERO,
+    );
+
+    assert!(
+        matches!(waited, Err(ExecError::Cancelled)),
+        "a cancelled line was handed to the background: {waited:?}"
+    );
 }
 
 /// A person who asked the turn to stop asked for everything in it to stop, including a command

@@ -7,6 +7,33 @@
 # No count is kept here. Two branches that each translate a message both edit the count, so it
 # conflicts where the lists themselves merge cleanly, and a count nothing reads is wrong quietly.
 
+fr:acp-auth-description-bedrock
+fr:acp-auth-description-brave
+fr:acp-auth-description-chatgpt
+fr:acp-auth-description-gateway
+fr:acp-auth-description-google
+fr:acp-auth-description-import
+fr:acp-auth-description-xai
+fr:acp-auth-name-bedrock
+fr:acp-auth-name-brave
+fr:acp-auth-name-chatgpt
+fr:acp-auth-name-gateway
+fr:acp-auth-name-google
+fr:acp-auth-name-import
+fr:acp-auth-name-xai
+fr:acp-auth-not-signed-in
+fr:acp-auth-run-in-a-terminal
+fr:acp-config-effort
+fr:acp-config-mode
+fr:acp-config-model
+fr:acp-effort-default
+fr:acp-effort-default-hint
+fr:acp-effort-high
+fr:acp-effort-low
+fr:acp-effort-max
+fr:acp-effort-medium
+fr:acp-effort-xhigh
+fr:acp-form-message
 fr:agent-rule-approval-file
 fr:agent-rule-approval-header
 fr:agent-rule-approval-keep
@@ -20,7 +47,9 @@ fr:agent-rule-other-spelling-unnamed
 fr:ask-key-scroll
 fr:ask-more-question
 fr:ask-question-end
+fr:auth-status-bedrock-api-key
 fr:auth-status-gateway-key-file-unusable
+fr:backend-bedrock-key-refused
 fr:backend-no-gateway-key-file
 fr:btw-no-files-beside-a-turn
 fr:btw-nothing-sent-yet
@@ -69,6 +98,14 @@ fr:desktop-loop-stop-or
 fr:desktop-loop-stop-which
 fr:desktop-loop-stopped-numbered
 fr:desktop-model-retrieves
+fr:doctor-aws-bedrock-api-key
+fr:doctor-bedrock-endpoint-host
+fr:doctor-bedrock-endpoint-not-https
+fr:doctor-bedrock-endpoint-path
+fr:doctor-bedrock-endpoint-userinfo
+fr:doctor-dropped-bedrock-api-key-no-bound-fixed-before-issue
+fr:doctor-dropped-bedrock-api-key-not-minted-for-one-step
+fr:doctor-dropped-bedrock-api-key-nothing-decides-each-use
 fr:doctor-dropped-search-key-no-bound-fixed-before-issue
 fr:doctor-dropped-search-key-not-minted-for-one-step
 fr:doctor-dropped-search-key-nothing-decides-each-use
@@ -83,6 +120,8 @@ fr:doctor-embeddings-openai
 fr:doctor-embeddings-openrouter
 fr:doctor-embeddings-skipped
 fr:doctor-embeddings-unconfigured
+fr:doctor-ends-aws-endpoint
+fr:doctor-ends-bedrock-api-key
 fr:doctor-ends-search-key
 fr:doctor-gateway-token-key-file
 fr:doctor-gateway-token-key-file-unusable
@@ -141,6 +180,9 @@ fr:gateway-key-file-too-large
 fr:gateway-key-file-unreadable
 fr:hover-panel-close-peek
 fr:hover-panel-sandbox
+fr:import-bedrock-key-export
+fr:import-bedrock-key-held
+fr:import-bedrock-key-question
 fr:inline-select-keys
 fr:keybindings-undeliverable
 fr:keybindings-undeliverable-more

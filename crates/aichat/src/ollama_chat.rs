@@ -16,6 +16,7 @@ pub mod protocol;
 use crate::anthropic::what_was_written;
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, ToolCall, Usage};
+use crate::request_rate::RateKey;
 use crate::{
     Arrived, BACKOFF, ChatError, Completion, CutOff, Progress, ReplyWithin, addressed, learned_key,
     pause_before_retry, read_in_background, reply_bound, worth_another_attempt_or_report,
@@ -30,6 +31,7 @@ use bravebot_core::value::Labelled;
 use bravebot_net::{Egress, Request};
 use protocol::{Decoded, LineDecoder, Response};
 use serde_json::Value;
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 /// How long a reply is allowed to run where nobody stated a ceiling. It bounds how long a reply
@@ -155,6 +157,12 @@ impl<'a> OllamaChatClient<'a> {
     /// Stop reading a streamed reply as soon as this says to.
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.call = self.call.with_cancel(cancel);
+        self
+    }
+
+    /// Set or clear the per-minute request cap for a trusted, resolved route.
+    pub fn with_request_rate(mut self, key: RateKey<'_>, limit: Option<NonZeroU64>) -> Self {
+        self.call.set_request_rate(key, limit);
         self
     }
 

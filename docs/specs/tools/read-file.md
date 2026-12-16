@@ -565,3 +565,25 @@ only that a respelling was read, never what the file is called.
 `verified-by: bravebot_agent::workspace::a_missing_typed_name_with_a_space_says_the_kind_of_space_may_differ`
 `verified-by: bravebot_agent::turn::a_respelled_read_records_the_spelling_opened_as_touched`
 `verified-by: bravebot_agent::tools::tests::editing::a_read_by_reference_to_a_removed_file_with_a_space_carries_no_space_hint`
+
+## Known costs
+
+[READ-9](#READ-9) omits saved outputs from the cells view, and [READ-10](#READ-10) returns them by
+reference. These safeguards are specific to notebook-aware reads. Other routes can include saved
+outputs under their ordinary trust and release rules:
+
+- [`search`](search.md) matches the notebook's JSON lines. Both matching lines and requested context
+  can contain saved outputs. The result still takes its label from the paths the search reaches.
+- A program started through [`run`](run.md#RUN-4) can print saved outputs. The ordinary output rules
+  apply; approval to execute a command does not by itself release its output to the planner.
+- [`read_git`](read-git.md) reads committed notebook content as ordinary Git content. Its results
+  can include saved outputs, subject to the same release rules as other committed files.
+- A [plan's `read_file` step](../manifest.md#MANIFEST-8) fills its slot with the file's contents,
+  including saved outputs, under the path's label. Later steps still have to honor that label.
+- A read under a name the tool does not recognize as a notebook can return its JSON as ordinary
+  text. Notebook recognition uses the supplied name's extension. This applies to alternate names
+  and copies, including where the filesystem accepts a spelling the notebook check does not
+  recognize. The ordinary path and trust checks still apply.
+
+Use the cells view to inspect source without displaying saved outputs. Keep notebooks with
+unreviewed saved outputs outside trusted directories unless those outputs have been removed.

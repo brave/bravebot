@@ -12,6 +12,7 @@
 //! for a sign-in the server ended: the renewal that found it removed the file, and a second renewer
 //! would find no file and say nothing was stored to the turn that asks after a picker's listing.
 
+use crate::SignInWay;
 use crate::report::Reporter;
 pub use bravebot_aichat::models::Model;
 use bravebot_aichat::protocol::Effort;
@@ -506,9 +507,9 @@ impl Remedy {
     /// ([CHATGPT-1](../../../docs/specs/chatgpt-sign-in.md#CHATGPT-1)).
     pub fn command(self) -> &'static str {
         match self {
-            Self::SignIn => "bravebot auth login chatgpt",
+            Self::SignIn => SignInWay::ChatGpt.login_command(),
             Self::Status => "bravebot auth status chatgpt",
-            Self::XaiSignIn => "bravebot auth login xai",
+            Self::XaiSignIn => SignInWay::Xai.login_command(),
             Self::XaiStatus => "bravebot auth status xai",
         }
     }

@@ -156,6 +156,121 @@ pub fn messages(catalogs: &[Catalog], reference: &Catalog) -> String {
     out
 }
 
+/// The prefix that puts a message in the phone.
+pub const PHONE_PREFIX: &str = "phone-";
+
+/// The phone's messages, as the table `crate::said` reads: each `phone-` message of the reference,
+/// said by each catalog in order, and no other message. A catalog that leaves a message out says
+/// the reference's words with the reference's language, so the rules that form a plural are those
+/// of the words (LOCALE-3, LOCALE-5).
+pub fn phone_table(catalogs: &[Catalog], reference: &Catalog) -> String {
+    let ids: Vec<&String> = reference
+        .messages
+        .keys()
+        .filter(|id| id.starts_with(PHONE_PREFIX))
+        .collect();
+    let name = |id: &str| camel_case(id.strip_prefix(PHONE_PREFIX).unwrap_or(id));
+    let mut out = String::from(
+        "\n/// A message of the phone, by the name the build gives it: the id without `phone-`, in camel\n\
+         /// case. A message is chosen by one of these and not by text, so a message that does not\n\
+         /// exist is a compile error.\n\
+         #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n\
+         pub enum Phone {\n",
+    );
+    for id in &ids {
+        out.push_str(&format!("    {},\n", name(id)));
+    }
+    out.push_str("}\n\nimpl Phone {\n    /// Every message of the phone, in the order of the table.\n    pub const ALL: &'static [Phone] = &[\n");
+    for id in &ids {
+        out.push_str(&format!("        Phone::{},\n", name(id)));
+    }
+    out.push_str("    ];\n\n    /// The id the catalogs hold the message under.\n    pub fn id(self) -> &'static str {\n        match self {\n");
+    for id in &ids {
+        out.push_str(&format!("            Phone::{} => {id:?},\n", name(id)));
+    }
+    out.push_str(
+        "        }\n    }\n}\n\n\
+         /// The phone's messages and no others, in the order of [`Phone::ALL`], which `crate::said` reads.\n\
+         pub static PHONE: &[crate::said::Message] = &[\n",
+    );
+    for (id, source) in &reference.messages {
+        if !id.starts_with(PHONE_PREFIX) {
+            continue;
+        }
+        let holes: Vec<String> = arguments(&source.value)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        out.push_str(&format!(
+            "    crate::said::Message {{\n        id: {id:?},\n        said: &[\n"
+        ));
+        for catalog in catalogs {
+            let from = catalog.words_for(id, reference);
+            out.push_str(&format!(
+                "            crate::said::Said {{ language: {:?}, words: {} }},\n",
+                from.language,
+                words(&from.message(id).value, &holes)
+            ));
+        }
+        out.push_str("        ] },\n");
+    }
+    out.push_str("];\n");
+    out
+}
+
+/// A value as the `crate::said::Words` it is.
+fn words(value: &Value, holes: &[String]) -> String {
+    match value {
+        Value::Pattern(parts) => format!("crate::said::Words::Plain({})", nodes(parts, holes)),
+        Value::Select {
+            arg,
+            variants,
+            default,
+        } => {
+            let forms = variants
+                .iter()
+                .enumerate()
+                .filter(|(position, _)| position != default)
+                .map(|(_, variant)| {
+                    let when = match &variant.key {
+                        Key::Exact(number) => format!("crate::said::Match::Exact({number})"),
+                        Key::Category(name) => format!("crate::said::Match::Category({name:?})"),
+                    };
+                    format!(
+                        "crate::said::Form {{ when: {when}, nodes: {} }}",
+                        nodes(&variant.parts, holes)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "crate::said::Words::Counts {{ hole: {}, forms: &[{forms}], otherwise: {} }}",
+                position(arg, holes),
+                nodes(&variants[*default].parts, holes)
+            )
+        }
+    }
+}
+
+fn position(name: &str, holes: &[String]) -> usize {
+    holes
+        .iter()
+        .position(|hole| hole == name)
+        .unwrap_or_else(|| unreachable!("`{name}` is an argument the reference reads"))
+}
+
+fn nodes(parts: &[Part], holes: &[String]) -> String {
+    let nodes = parts
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => format!("crate::said::Node::Text({text:?})"),
+            Part::Arg(name) => format!("crate::said::Node::Hole({})", position(name, holes)),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("&[{nodes}]")
+}
+
 /// A message with no arguments: one table, indexed by locale.
 fn constant(id: &str, catalogs: &[Catalog], from: &[&Catalog]) -> String {
     let table = from
@@ -353,6 +468,40 @@ mod tests {
                 .map(|message| (message.id.clone(), message))
                 .collect(),
         }
+    }
+
+    /// The phone's table holds the `phone-` messages and no other, so the library the phone links
+    /// does not carry the terminal's words.
+    #[test]
+    fn the_phone_table_names_the_phone_s_messages_and_no_others() {
+        let catalogs = vec![catalog(
+            "en-US",
+            "phone-hello = Hello\nconfirm-write-title = Write a file\n",
+        )];
+        let table = phone_table(&catalogs, &catalogs[0]);
+        assert!(table.contains(r#"id: "phone-hello""#), "{table}");
+        assert!(table.contains("pub enum Phone {\n    Hello,\n}"), "{table}");
+        assert!(
+            table.contains(r#"Phone::Hello => "phone-hello""#),
+            "{table}"
+        );
+        assert!(table.contains("Hello"), "{table}");
+        assert!(!table.contains("confirm-write-title"), "{table}");
+        assert!(!table.contains("Write a file"), "{table}");
+    }
+
+    /// A message a translation omits is the reference's words with the reference's language, so
+    /// the plural of an English sentence is never formed by French's rules.
+    #[test]
+    fn the_phone_table_says_an_omitted_message_in_the_language_of_its_words() {
+        let catalogs = vec![
+            catalog("en-US", &ROUNDS.replace("rounds =", "phone-rounds =")),
+            catalog("fr", ""),
+        ];
+        let table = phone_table(&catalogs, &catalogs[0]);
+        assert_eq!(table.matches(r#"language: "en""#).count(), 2, "{table}");
+        assert!(!table.contains(r#"language: "fr""#), "{table}");
+        assert!(table.contains("sent back "), "{table}");
     }
 
     /// A catalog names itself in its own words, a catalog that does not is named by its tag, and a

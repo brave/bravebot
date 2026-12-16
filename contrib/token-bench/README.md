@@ -49,6 +49,43 @@ The tools differ in ways that would skew the numbers if read raw. `bench.py` han
 The selftest runs the parsers on output captured from the real tools, with totals checked by hand.
 For bravebot the row also holds `requests_detail`, a list with one `{input, output, cache_read, cache_write, cache_write_1h, delegate_depth, since_previous_request_ms}` entry per model request, read from the `request` object of each `--json-stream` `usage` event. `since_previous_request_ms` is the time from the end of the latest earlier request of the turn, a delegate's included, to the start of this one. It is a diagnostic of the spacing between requests: it does not hold how long the earlier request ran or when the missed cache entry was last touched. It is `null` for the first request of a turn.
 
+## Cache diagnostics
+
+`python3 contrib/token-bench/bench.py report results.jsonl --cache` reads one run file offline
+and prints diagnostics instead of scores. Use a separate file for each invocation. The report
+groups rows by contestant, scenario and repeat number, so appending another run with the same
+repeat numbers combines their rows. The default report and plots retain their original scoring.
+
+- A task is one repeat of a scenario. Every expected turn must occur once and pass. Prompt units
+  use the run's weights below, excluding output. The report sums `prompt_cost` across all recorded
+  turns, including wrong answers and partial repeats, then divides by successful tasks. The ratio
+  is `n/a` with no successes. Missing costs (including old files without `prompt_cost` and errors
+  without usage) make totals and ratios unavailable. The units are not dollars.
+- Each attempt is grouped by the **first request of turn 1**. Cold means zero reported cache read
+  with a positive input count, warm means a positive read, and unknown means no usable detail.
+  Repeat order and the warm-up setting do not determine the group. Each group shows its sample
+  count and nearest-rank p95 across attempt totals, including failures. With fewer than 20 samples
+  this is the maximum. A missing value makes that group's corresponding p95 unavailable.
+- Requests count usage events (including delegates) or reference replies, not HTTP retries.
+  `~` marks a fallback to the turn's `requests` field, which may be an estimate and also enters
+  the p95. Request lines show cache read as a share of input and the reported write count. These
+  figures cannot identify which prefix matched. The reference loop keeps missing counters as
+  `null` in request detail. A tool that converts missing counters to zero before reporting them
+  makes those indistinguishable from a reported miss.
+- Repeated targets count non-refused `read_file` calls with the same target string earlier in the
+  repeat, including within the same turn. `multi_turn` also counts `notes.txt` separately. Missing
+  read history gives `n/a`. A repeated target need not have unchanged contents or the same page.
+- `configured_model` preserves the config spelling without expanding environment variables.
+  `reported_model` comes from the bravebot result or final reference response. Reference request
+  lines also show the response model and provider where present. None confirms an endpoint.
+  Review result files before sharing them: model names can contain account identifiers.
+
+This covers all recorded scenarios, including skill, MCP, delegate and compaction runs. The
+compaction check below allows reading the value again. The trace and usage events do not identify
+which request immediately followed compaction, so the report does not assign it a separate cost.
+`make check-token-bench-selftest` exercises the offline fixtures in `check-scripts`. Only `run`
+starts contestants and may incur charges.
+
 ## Score
 
 A turn's cost is one number in units of an uncached input token: fresh tokens count 1, cache
@@ -491,8 +528,10 @@ that the benchmark records.
 
 The benchmark controls these, and each can change a result:
 
-- **Working directory.** The same path is used on every run. Tools put the path in the system
-  prompt, and a path that changed would change the cached prefix.
+- **Working directory.** Each `bench.py run` creates a private temporary directory so overlapping
+  invocations cannot delete each other's fixtures. Within one invocation, each scenario uses the
+  same workspace and fixture home paths across warm-up, contestants and repeats. Tools include
+  paths in the system prompt, so separate invocations can have different cached prefixes.
 - **Configuration loaded.** `--safe` (bravebot) and `--bare` (Claude Code) skip user instructions,
   skills, hooks and MCP servers, so a result reflects the tool and not one machine's setup. The
   scenarios in [Configuration, MCP tools and skills](#configuration-mcp-tools-and-skills) run

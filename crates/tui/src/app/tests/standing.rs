@@ -438,8 +438,12 @@ fn the_sessions_screen_with(tab: bool) -> (Session, (u16, u16)) {
 }
 
 /// The cell of a match in the search over the prompts already sent, with the search open.
+///
+/// The tip of the day is off, since the opening screen draws today's tip behind the search and a
+/// tip whose text holds the prompt's words ("an earlier prompt") is found first.
 fn a_match_of_the_search() -> (Session, (u16, u16)) {
     let mut session = Session::new("none");
+    session.set_tip_of_the_day(false);
     session.history =
         crate::history::History::from_entries(vec![bravebot_session::store::Entry::sent(
             "an earlier prompt",
@@ -449,6 +453,22 @@ fn a_match_of_the_search() -> (Session, (u16, u16)) {
     let buffer = drawn(&mut session);
     let cell = find_cell(&buffer, "an earlier prompt");
     (session, cell)
+}
+
+/// MOUSE-50. The frame of the search fixture holds only what the fixture put there. The opening
+/// screen draws the day's tip, and a tip whose text holds the words a fixture looks for is found
+/// in place of the fixture's own cell on that day alone. Rejects: a fixture that leaves the tip on,
+/// which this fails on every day and not on the one day in 21 when the tip holds the words.
+#[test]
+fn the_frame_of_the_search_fixture_draws_no_tip_of_the_day() {
+    let (mut session, _) = a_match_of_the_search();
+    let buffer = drawn(&mut session);
+    let drawn: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+    let tip = bravebot_i18n::tips::text(bravebot_config::tip_of_the_day::today().id);
+    assert!(
+        tip.is_some_and(|(title, _)| !drawn.contains(title)),
+        "the search fixture's frame draws today's tip, {tip:?}, or the catalog has no text for it"
+    );
 }
 
 /// The cell inside a picker a turn in flight opened, over its rows, and the one on its border.

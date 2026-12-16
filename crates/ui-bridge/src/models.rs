@@ -683,11 +683,10 @@ mod tests {
         })
         .expect("configured");
         if let Some(text) = managed {
-            let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/test-scratch")
-                .join("ui-bridge-models");
-            std::fs::create_dir_all(&scratch).expect("a scratch directory");
-            let path = scratch.join("managed.json");
+            // A directory of this call's own: the tests of this module run at once, and a fixed
+            // file is one test reading the text another wrote.
+            let directory = tempfile::tempdir().expect("a scratch directory");
+            let path = directory.path().join("managed.json");
             std::fs::write(&path, text).expect("a managed file");
             config.models = bravebot_config::Managed::at(&path).models().clone();
         }

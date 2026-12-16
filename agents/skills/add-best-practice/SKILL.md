@@ -256,7 +256,10 @@ entry, the index row and nothing else, with no co-attribution trailer and no em 
    EOF
    )"
    ```
-4. Report the pull request URL.
+4. Run `gh pr view <number> --repo brave/bravebot` with the number `gh` printed, so the session takes
+   the pull request as its link
+   ([commits.md](../../../docs/development/commits.md#opening-the-pull-request)).
+5. Report the pull request URL.
 
 Do not push, open the pull request or merge without the user having asked for the pull request. If
 the user only asked for the entry, stop after the commit and ask.

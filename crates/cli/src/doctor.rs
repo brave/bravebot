@@ -603,6 +603,19 @@ fn refused_provider_port(id: &str, port: &str) -> String {
     )
 }
 
+/// The line for an `amazon-bedrock` entry dropped for the rule its `endpoint` or `baseURL` breaks.
+/// One fixed sentence for each rule: the value may state credentials, so none of it is printed.
+fn refused_bedrock_endpoint(fault: bravebot_config::bedrock::EndpointFault) -> String {
+    use bravebot_config::bedrock::EndpointFault;
+    match fault {
+        EndpointFault::NotHttps => t!(doctor_bedrock_endpoint_not_https),
+        EndpointFault::Userinfo => t!(doctor_bedrock_endpoint_userinfo),
+        EndpointFault::Path => t!(doctor_bedrock_endpoint_path),
+        EndpointFault::Host => t!(doctor_bedrock_endpoint_host),
+    }
+    .to_string()
+}
+
 /// The line for a Bedrock region refused for what it holds. The region is the person's own text,
 /// shown as pictures where it holds a control character; the source is one of five fixed phrases,
 /// and the one that names a settings file prints the path through the same call.
@@ -642,6 +655,16 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
         t!(doctor_settings_ignored),
         settings.providers_refused(),
         |(id, fault)| refused_provider_port(id, &fault.port),
+    );
+    // The `amazon-bedrock` entry whose `endpoint` or `baseURL` breaks a rule is dropped the same
+    // way. A machine-level block replaces the person's entries, and an entry it replaced is never
+    // read, so it is not named.
+    each(
+        t!(doctor_settings_ignored),
+        settings
+            .bedrock_endpoint_refused()
+            .filter(|_| managed.gateways().is_none()),
+        refused_bedrock_endpoint,
     );
     // Every key of the table of keys a checkout may not name, from the table itself, so a row
     // added to it is reported without an edit here.
@@ -987,6 +1010,22 @@ fn report_backends(config: &Config, ending: &mut Ending) {
     // rather than the expiry, which is all anything here kept before.
     for held in config.held() {
         report_held(held);
+    }
+    // An `amazon-bedrock` entry that states an endpoint sends what it signs, or its Bedrock API key,
+    // to that host and not to AWS's regional one, so where the credentials above are presented is
+    // named for it. The host only: no userinfo can be there
+    // ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)), and the path is none.
+    for (provider, bedrock) in config.bedrock_providers() {
+        if let Some(host) = bedrock.endpoint() {
+            fact(
+                t!(doctor_ends),
+                t!(
+                    doctor_ends_aws_endpoint,
+                    provider = progress::printable(&provider.id),
+                    host = progress::printable(host)
+                ),
+            );
+        }
     }
     report_web_search(config);
     report_chatgpt_sign_in(ending);
@@ -1574,7 +1613,7 @@ fn report_bedrock(bedrock: &bravebot_config::bedrock::Bedrock) {
         Some(profile) => fact(t!(doctor_profile), profile),
         None => fact(t!(doctor_profile), t!(doctor_profile_absent)),
     }
-    report_aws_session(bedrock.profile.as_deref());
+    report_aws_session(bedrock);
 
     // The tiers a person may choose, by name. An ARN is unreadable and looks identical between
     // tiers, so the names are what tells someone whether the block did what they meant.
@@ -1674,8 +1713,19 @@ fn report_openshell(servers: &[String], ending: &mut Ending) {
 /// Asked of the AWS CLI the way a turn asks before it signs, so the answer is the one a session
 /// would get. Only the answer is printed: what the CLI exports to give it is a live AWS credential.
 /// The sign-in command is named only where a sign-in is what is missing.
-fn report_aws_session(profile: Option<&str>) {
+fn report_aws_session(bedrock: &bravebot_config::bedrock::Bedrock) {
+    report_aws_session_of(bedrock.profile.as_deref(), bedrock.bearer_token().is_some());
+}
+
+/// [`report_aws_session`] for a profile and whether a Bedrock API key is held. A held key is said
+/// to be set and never what it is, and the AWS CLI is not asked, since no request uses it
+/// (BACKEND-77).
+fn report_aws_session_of(profile: Option<&str>, holds_api_key: bool) {
     use bravebot_agent::backend::Backend;
+    if holds_api_key {
+        fact(t!(doctor_aws_session), t!(doctor_aws_bedrock_api_key));
+        return;
+    }
     fact(
         t!(doctor_aws_session),
         aws_session_line(Backend::session_of(profile)),
@@ -1756,7 +1806,7 @@ fn report_gateway(provider: &bravebot_config::provider::Provider) {
             t!(doctor_profile),
             profile.as_deref().unwrap_or(t!(doctor_profile_absent)),
         );
-        report_aws_session(profile.as_deref());
+        report_aws_session_of(profile.as_deref(), bedrock.bearer_token().is_some());
     }
     fact(t!(doctor_tiers), gateway_models(provider));
     if let Some(lists) = gateway_lists(provider) {
@@ -1798,6 +1848,9 @@ pub(crate) fn gateway_models(provider: &bravebot_config::provider::Provider) -> 
             })
             .collect::<Vec<_>>()
             .join(", ");
+    }
+    if provider.has_no_roster() {
+        return t!(doctor_gateway_models_deployments).to_string();
     }
     match provider.compiled_roster() {
         Some(compiled) => {
@@ -1890,6 +1943,7 @@ pub(crate) fn what_would_end(held: bravebot_config::Held<'_>) -> String {
         bravebot_config::Held::SigningKey => t!(doctor_ends_signing_key).to_string(),
         bravebot_config::Held::AwsAccessKey => t!(doctor_ends_aws_access_key).to_string(),
         bravebot_config::Held::AwsSession => t!(doctor_ends_aws_session).to_string(),
+        bravebot_config::Held::BedrockApiKey => t!(doctor_ends_bedrock_api_key).to_string(),
         bravebot_config::Held::GatewayToken { host } => {
             t!(doctor_ends_gateway_token, gateway = host)
         }
@@ -1944,6 +1998,7 @@ pub(crate) fn how_soon_a_leak_is_noticed(held: bravebot_config::Held<'_>) -> Opt
         }
         bravebot_config::Held::SigningKey
         | bravebot_config::Held::AwsAccessKey
+        | bravebot_config::Held::BedrockApiKey
         | bravebot_config::Held::GatewayToken { .. }
         | bravebot_config::Held::PremiumKey
         | bravebot_config::Held::SearchKey
@@ -2045,6 +2100,21 @@ pub(crate) fn why_it_dropped(
             gate = gate,
             answer = answer
         ),
+        (Held::BedrockApiKey, Condition::NothingDecidesEachUse) => t!(
+            doctor_dropped_bedrock_api_key_nothing_decides_each_use,
+            gate = gate,
+            answer = answer
+        ),
+        (Held::BedrockApiKey, Condition::NoBoundFixedBeforeIssue) => t!(
+            doctor_dropped_bedrock_api_key_no_bound_fixed_before_issue,
+            gate = gate,
+            answer = answer
+        ),
+        (Held::BedrockApiKey, Condition::NotMintedForOneStep) => t!(
+            doctor_dropped_bedrock_api_key_not_minted_for_one_step,
+            gate = gate,
+            answer = answer
+        ),
         (Held::GatewayToken { .. }, Condition::NothingDecidesEachUse) => t!(
             doctor_dropped_gateway_token_nothing_decides_each_use,
             gate = gate,
@@ -2141,6 +2211,7 @@ pub(crate) fn why_it_dropped(
         (
             Held::SigningKey
             | Held::AwsAccessKey
+            | Held::BedrockApiKey
             | Held::GatewayToken { .. }
             | Held::PremiumKey
             | Held::SearchKey,
@@ -2202,6 +2273,7 @@ pub(crate) fn what_outlives_revoking(held: bravebot_config::Held<'_>) -> Option<
         bravebot_config::Held::GoogleAccount => Some(t!(doctor_outlives_google_account)),
         bravebot_config::Held::SigningKey
         | bravebot_config::Held::AwsSession
+        | bravebot_config::Held::BedrockApiKey
         | bravebot_config::Held::GatewayToken { .. }
         | bravebot_config::Held::PremiumKey
         | bravebot_config::Held::SearchKey => None,

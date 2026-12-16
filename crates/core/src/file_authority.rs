@@ -147,6 +147,8 @@ impl Stamp {
 struct Shared {
     access: RwLock<()>,
     state: Mutex<State>,
+    /// The tool each capture that is blocked entering the boundary right now was made inside.
+    blocked: Mutex<Vec<Option<&'static str>>>,
 }
 
 /// Live authority. Cloning shares decisions; `snapshot` makes an independent record.
@@ -187,6 +189,7 @@ impl FileAuthority {
                     programs: 0,
                     versions: BTreeMap::new(),
                 }),
+                blocked: Mutex::new(Vec::new()),
             }),
             root: None,
             waits: Arc::new(Mutex::new(Vec::new())),
@@ -252,6 +255,41 @@ impl FileAuthority {
 
     fn log(&self) -> std::sync::MutexGuard<'_, Vec<Wait>> {
         self.waits.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// The tool each capture that is blocked entering the boundary at this moment was made inside,
+    /// `None` for one made outside a tagged call, one entry per blocked capture.
+    ///
+    /// A span is recorded in [`FileAuthority::waits_after`] only once its capture has entered, so
+    /// this is the one way to see that a capture is blocked now. A caller that has to release the
+    /// boundary only after a particular call has reached it reads this, rather than guessing how
+    /// long the call takes. Tool names only: no path, label or bytes, and core reads nothing here
+    /// to decide anything.
+    pub fn blocked_now(&self) -> Vec<Option<&'static str>> {
+        self.blocked_log().clone()
+    }
+
+    fn blocked_log(&self) -> std::sync::MutexGuard<'_, Vec<Option<&'static str>>> {
+        self.shared
+            .blocked
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Run `enter`, which blocks until the boundary is free, naming this capture in
+    /// [`FileAuthority::blocked_now`] for as long as it blocks and recording the span it blocked.
+    fn blocked_while<T>(&self, enter: impl FnOnce() -> T) -> T {
+        let from = std::time::Instant::now();
+        self.blocked_log().push(self.tool);
+        let entered = enter();
+        {
+            let mut blocked = self.blocked_log();
+            if let Some(at) = blocked.iter().position(|tool| *tool == self.tool) {
+                blocked.remove(at);
+            }
+        }
+        self.waited(from);
+        entered
     }
 
     fn waited(&self, start: std::time::Instant) {
@@ -351,16 +389,12 @@ impl FileAuthority {
         let guard = match self.shared.access.try_write() {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                let from = std::time::Instant::now();
-                let guard = self
-                    .shared
+            Err(std::sync::TryLockError::WouldBlock) => self.blocked_while(|| {
+                self.shared
                     .access
                     .write()
-                    .unwrap_or_else(|error| error.into_inner());
-                self.waited(from);
-                guard
-            }
+                    .unwrap_or_else(|error| error.into_inner())
+            }),
         };
         FileCapture {
             authority: self,
@@ -379,16 +413,12 @@ impl FileAuthority {
         let guard = match self.shared.access.try_read() {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                let from = std::time::Instant::now();
-                let guard = self
-                    .shared
+            Err(std::sync::TryLockError::WouldBlock) => self.blocked_while(|| {
+                self.shared
                     .access
                     .read()
-                    .unwrap_or_else(|error| error.into_inner());
-                self.waited(from);
-                guard
-            }
+                    .unwrap_or_else(|error| error.into_inner())
+            }),
         };
         SharedCapture { _guard: guard }
     }
@@ -761,6 +791,55 @@ mod tests {
         }
         assert_eq!(authority.all_waits().len(), 2);
         assert_eq!(authority.wait_mark(), mark + 2);
+    }
+
+    /// A capture is named in `blocked_now` with the tool its handle is tagged for from the moment
+    /// it starts to block until it enters, and a capture that was not blocked is never named. Rejects
+    /// an implementation that names every capture, one that never removes a name once the capture
+    /// has entered, and one that drops the tag.
+    #[test]
+    fn a_blocked_capture_is_named_with_its_tool_until_it_enters() {
+        let authority = FileAuthority::new(TrustStore::new("/work"));
+        drop(authority.tagged("read_file").capture());
+        assert!(
+            authority.blocked_now().is_empty(),
+            "a free capture was named"
+        );
+
+        let held = authority.capture();
+        std::thread::scope(|scope| {
+            let reading = authority.tagged("read_file");
+            let writing = authority.tagged("write_file");
+            let reader = scope.spawn(move || drop(reading.capture_shared()));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while authority.blocked_now() != [Some("read_file")] {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{:?}",
+                    authority.blocked_now()
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let writer = scope.spawn(move || drop(writing.capture()));
+            while authority.blocked_now().len() != 2 {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{:?}",
+                    authority.blocked_now()
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let mut named = authority.blocked_now();
+            named.sort();
+            assert_eq!(named, [Some("read_file"), Some("write_file")]);
+            drop(held);
+            reader.join().unwrap();
+            writer.join().unwrap();
+        });
+        assert!(
+            authority.blocked_now().is_empty(),
+            "a capture that had entered was still named"
+        );
     }
 
     /// A handle with its own log shares the boundary and not the record, so a delegate's waits are

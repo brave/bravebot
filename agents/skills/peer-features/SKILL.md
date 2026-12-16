@@ -9,7 +9,7 @@ description:
   competitive gaps, feature parity, compare bravebot with other coding agents, what do Claude Code
   or Codex have that we do not.'
 argument-hint: '[max N] [dry-run] [spec-id | tool ...]'
-allowed-tools: Bash(git status*), Bash(git switch -c *), Bash(git add docs/peer-features-reviewed), Bash(git commit *)
+allowed-tools: Bash(git status*), Bash(git switch -c *), Bash(git add docs/peer-features-reviewed), Bash(git commit *), Bash(git push -u origin peer-features-*), Bash(gh pr create *), Bash(gh pr view *)
 ---
 
 # Find the competitive gaps
@@ -78,9 +78,10 @@ advisory lists that has no row. A tool added to the advisory lists needs a row h
 
 **A run never posts any other way than the poster.** No script here files an issue. Every issue
 goes through the [issue-poster](../../agents/issue-poster.md) definition (step 8), and
-`peer-features.py filed` is the only thing here that records the result. `gh` is absent from this
-skill's `allowed-tools` so that a `gh` call that files an issue typed here asks first, and so does every call
-the poster makes.
+`peer-features.py filed` is the only thing here that records the result. The only `gh` calls in this
+skill's `allowed-tools` are `gh pr create` and `gh pr view`, for the ledger's pull request (step 10).
+Every other `gh` call asks first, so a `gh` call that files an issue typed here asks, and so does
+every call the poster makes.
 
 **A run never fixes anything and never edits a spec.** It compares, drafts, files and records. Where
 closing a gap needs a clause, the issue says so. Specs change through their own review.
@@ -235,18 +236,28 @@ decided. A confirmed gap is decided only once it has an issue number, from the t
 and a merged gap only once the gap it was merged into has one. A unit this run took up and did not
 finish gets no `reviewed` line, so the next run offers it again.
 
-### Step 10: commit the ledger
+### Step 10: commit the ledger and open the pull request
 
 Skip this on a `dry-run` run or where step 9 changed nothing. Otherwise commit the ledger alone on a
-new branch, so it reaches main as a pull request like any other change:
+new branch, then push it and open the pull request, so it reaches main like any other change:
 
 ```bash
 git switch -c peer-features-$(date +%Y-%m-%d)
 git add docs/peer-features-reviewed
 git commit -m "Record <n> peer-feature reviews against <commit>"
+git push -u origin peer-features-<YYYY-MM-DD>
 ```
 
-Pushing it and opening the pull request are the user's steps.
+Open the pull request on `brave/bravebot` as
+[commits.md](../../../docs/development/commits.md#opening-the-pull-request) says:
+`gh pr create --repo brave/bravebot --base main` where `origin` is `brave/bravebot`, with
+`--head <fork-owner>:<branch>` added where `origin` is a fork. The title is the commit's title. The
+body says what the ledger records and names the issues the run filed. Then run
+`gh pr view <number> --repo brave/bravebot` with the number `gh` printed, so the session takes the
+pull request as its link. A run that stops at the local commit leaves the ledger on one machine, and
+the next run on another machine reviews the same units again. Use the identity and the remote that
+the project's instructions name for pushes and pull requests. Do not stop after the commit to ask
+whether to open it.
 
 ### Step 11: say what happened
 

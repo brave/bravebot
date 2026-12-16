@@ -1542,6 +1542,11 @@ export interface AskPrompt {
 export interface AskRequest {
   request: number
   prompts: AskPrompt[]
+  /**
+   * True for the planner's own `ask_user` and for no other question. Set by the driver. An editor
+   * session reads it to draw only those as forms; the window ignores it.
+   */
+  closesWhenIdle?: boolean
 }
 
 /**

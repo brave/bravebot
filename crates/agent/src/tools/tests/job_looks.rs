@@ -467,6 +467,7 @@ fn the_notes_that_start_a_job_say_each_look_is_a_slice() {
             blank().moved_to_the_background(
                 "job:3".to_string(),
                 std::time::Duration::from_secs(2),
+                crate::exec::MoveCause::ByThePerson,
                 false,
                 Beside::every(),
             ),
@@ -505,6 +506,7 @@ fn the_notes_that_start_a_job_name_job_output_only_where_it_is_offered() {
             .moved_to_the_background(
                 "job:3".to_string(),
                 std::time::Duration::from_secs(2),
+                crate::exec::MoveCause::ByThePerson,
                 false,
                 beside,
             )
@@ -774,18 +776,31 @@ fn end_the_turn_over(jobs: &mut Jobs) -> Vec<crate::report::JobEvent> {
 
 /// Ending a turn over jobs that ignore the request to end takes one grace period for all of
 /// them. Each job is stopped with the same deadline and not given a fresh one after the job
-/// before it, so two such jobs take about two seconds and not four. Every job is still
-/// reported as the turn's stop, since each was classified before any was asked.
+/// before it. Every job is still reported as the turn's stop, since each was classified before
+/// any was asked.
+///
+/// Each job writes the second at which it was asked to end. Asked together, the two seconds are
+/// the same or one apart; asked one after another, the second is asked only once the first has
+/// had its whole grace of two seconds, so they are at least two apart. The test reads those
+/// figures and does not time the call, so a slow machine moves both of them together.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn jobs_that_ignore_the_request_to_end_share_one_grace_at_the_turns_end() {
     use crate::report::JobEvent;
 
+    let scratch = tempfile::tempdir().expect("a scratch directory");
     let mut jobs = Jobs::new();
     let names: Vec<String> = (0..2)
-        .map(|_| {
+        .map(|index| {
+            let asked = scratch.path().join(format!("asked-{index}"));
             jobs.start_for_a_test(
-                "sh -c 'trap \"\" TERM; echo ready; while :; do sleep 1; done'",
+                &format!(
+                    "sh -c 'trap \"date +%s > \\\"{asked}.part\\\"; \
+                     mv \\\"{asked}.part\\\" \\\"{asked}\\\"\" TERM; \
+                     echo ready; while :; do sleep 0.05; done'",
+                    asked = asked.display()
+                ),
                 Label::trusted_public(),
             )
             .0
@@ -802,13 +817,21 @@ fn jobs_that_ignore_the_request_to_end_share_one_grace_at_the_turns_end() {
         }
     }
 
-    let started = std::time::Instant::now();
     let told = end_the_turn_over(&mut jobs);
-    let took = started.elapsed();
 
+    let asked_at: Vec<u64> = (0..2)
+        .map(|index| {
+            std::fs::read_to_string(scratch.path().join(format!("asked-{index}")))
+                .expect("the job was asked to end")
+                .trim()
+                .parse()
+                .expect("a second")
+        })
+        .collect();
     assert!(
-        took < std::time::Duration::from_millis(3500),
-        "ending the turn over two jobs that ignore the request took {took:?}, one grace each"
+        asked_at[0].abs_diff(asked_at[1]) <= 1,
+        "the second job was asked to end {} seconds after the first, a grace each: {asked_at:?}",
+        asked_at[0].abs_diff(asked_at[1])
     );
     assert!(
         matches!(

@@ -827,8 +827,23 @@ pub fn run_plan_observed_reading(
 pub enum Waited {
     /// It was waited for to the end, as [`run_plan_observed`] waits.
     Ran(Ran),
-    /// A person asked for it to go on running, and it is still running.
+    /// The wait ended with it still running, because a person asked it to go on or because the
+    /// deadline was reached. Which of the two it was is [`Moved::cause`].
     Moved(Moved),
+}
+
+/// Why a line stopped being waited for, which is whose choice the move was.
+///
+/// The driver writes the planner's note, the trail entry and the person's row from this, so a line
+/// the clock moved is not described as one a person moved. Both values are the driver's own: a key
+/// somebody pressed, or the clock reaching a figure a person set. Neither is read from anything a
+/// program printed (LABEL-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveCause {
+    /// A person pressed the key that stops the wait (RUN-25).
+    ByThePerson,
+    /// The wait reached the deadline the line was given (RUN-11).
+    AtTheDeadline,
 }
 
 /// A line that stopped being waited for part way through, with every step it started.
@@ -836,8 +851,10 @@ pub enum Waited {
 pub struct Moved {
     /// The same processes and the same pipes, so what it printed before the move is still there.
     pub running: Background,
-    /// How long it had been waited for when the person asked.
+    /// How long it had been waited for when the wait ended.
     pub after: Duration,
+    /// Whether a person asked for the move or the deadline reached it.
+    pub cause: MoveCause,
 }
 
 /// [`run_plan_observed`], for a line a person may ask to go on running in the background.
@@ -853,6 +870,11 @@ pub struct Moved {
 ///
 /// No stdin is taken, because a line fed a reference is not one this is offered for: its bytes
 /// would have to be written into a job nobody waits for.
+///
+/// The wait also ends this way when it runs out of time: `limit` bounds how long the turn waits on
+/// one command, and a line of this shape is handed on rather than killed for reaching it. The
+/// processes are the same ones either way, so what the deadline moves is what the key moves, and
+/// [`Moved::cause`] says which of the two it was.
 pub fn run_plan_movable(
     plan: &Plan,
     cancel: &Cancel,
@@ -948,9 +970,13 @@ struct Running<'a> {
 enum Ending {
     /// Every step is over, by exiting or by being stopped at the deadline.
     Over(Ends),
-    /// A person asked for the steps to go on without being waited for, and at least one is still
-    /// running.
-    Handed { ends: Ends, finished: Vec<bool> },
+    /// The steps go on without being waited for, because a person asked or the deadline was
+    /// reached, and at least one is still running.
+    Handed {
+        ends: Ends,
+        finished: Vec<bool>,
+        cause: MoveCause,
+    },
 }
 
 /// How each step of one pipeline ended: its exit code and the signal that ended it.
@@ -1318,7 +1344,14 @@ impl<'a> Running<'a> {
         // Offered only with a pipe for standard output, since that is the one a job reads from.
         let handoff = self.handoff.filter(|_| tail.is_some());
         let (ends, tail) = match (self.wait(&mut children, handoff)?, tail) {
-            (Ending::Handed { ends, finished }, Some(stdout)) => {
+            (
+                Ending::Handed {
+                    ends,
+                    finished,
+                    cause,
+                },
+                Some(stdout),
+            ) => {
                 // Taken out of the guard in the one expression that hands them on, so there is
                 // no point at which its drop could kill them and nothing else holds them.
                 self.moved = Some(Moved {
@@ -1333,6 +1366,7 @@ impl<'a> Running<'a> {
                         exited: None,
                     },
                     after: self.started.elapsed(),
+                    cause,
                 });
                 return Ok(false);
             }
@@ -1377,8 +1411,8 @@ impl<'a> Running<'a> {
         Ok(self.stopped.is_none() && well)
     }
 
-    /// Wait for every child, until they are done, the user says stop, the user says to stop
-    /// waiting, or the time runs out.
+    /// Wait for every child, until they are done, the user says stop, the line is handed on by the
+    /// person or by the deadline reaching it, or the time runs out.
     fn wait(
         &mut self,
         children: &mut [Process],
@@ -1422,8 +1456,10 @@ impl<'a> Running<'a> {
                 return Ok(Ending::Over(Ends { codes, signals }));
             }
 
-            // Both of these kill. Something still running is an effect in progress, and neither a
-            // cancellation nor the deadline is served by leaving it to finish unwatched.
+            // A cancellation kills. Something still running is an effect in progress, and leaving
+            // it to finish unwatched is not what a person who asked the turn to stop asked for.
+            // The deadline below is the other thing that ends the wait, and it kills only a line
+            // no job can hold: one a job can hold is handed on instead.
             if self.cancel.is_cancelled() {
                 stop(children);
                 return Err(ExecError::Cancelled);
@@ -1434,10 +1470,22 @@ impl<'a> Running<'a> {
                 return Ok(Ending::Handed {
                     ends: Ends { codes, signals },
                     finished,
+                    cause: MoveCause::ByThePerson,
                 });
             }
             let waited = self.started.elapsed();
             if waited >= self.limit {
+                // A line that may be moved is handed on rather than killed for reaching its
+                // deadline: the deadline bounds how long the turn waits, and a build half done is
+                // worth more going on as a job than stopped. The figure compared is the one the
+                // call was given, and no byte the line printed is read here.
+                if handoff.is_some() {
+                    return Ok(Ending::Handed {
+                        ends: Ends { codes, signals },
+                        finished,
+                        cause: MoveCause::AtTheDeadline,
+                    });
+                }
                 stop(children);
                 self.stopped = Some(waited);
                 return Ok(Ending::Over(Ends { codes, signals }));
