@@ -4264,6 +4264,59 @@ mod tests {
         );
     }
 
+    /// SCHEDULE-13: a stored cap is read back whole or the entry is unreadable. A cap without its
+    /// period or zone, a period or zone alone, a malformed or unknown value, and a good line after
+    /// a bad one are all refused, so no stored entry is read as one with no cap.
+    ///
+    /// The fault it rejects: a partial or malformed cap read as no cap, which fires the entry
+    /// with no ceiling.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_partial_or_malformed_stored_cap_makes_the_entry_unreadable() {
+        let legacy = "cron=0 9 * * *\ndir=/work\nmode=read\nscheduler=crontab\n";
+        let whole = "cap=5000 tokens\nper=month\nzone=America/New_York\n";
+        let entry = read_entry("1", &format!("{legacy}{whole}"), "hi".into()).expect("reads");
+        assert_eq!(
+            entry.cap,
+            Some(allowance::Cap {
+                limit: bravebot_config::limit::Limit {
+                    unit: bravebot_config::limit::Unit::Tokens,
+                    figure: 5000,
+                },
+                period: allowance::Period::Month,
+                zone: "America/New_York".to_string(),
+            })
+        );
+        assert!(
+            read_entry("1", legacy, "hi".into())
+                .expect("loads")
+                .cap
+                .is_none(),
+            "an entry with none of the three keys has no cap"
+        );
+
+        for bad in [
+            "cap=5000 tokens\n",
+            "cap=5000 tokens\nper=day\n",
+            "cap=5000 tokens\nzone=UTC\n",
+            "per=day\n",
+            "zone=UTC\n",
+            "per=day\nzone=UTC\n",
+            "cap=5000\nper=day\nzone=UTC\n",
+            "cap=0 tokens\nper=day\nzone=UTC\n",
+            "cap=lots tokens\nper=day\nzone=UTC\n",
+            "cap=5000 tokens\nper=fortnight\nzone=UTC\n",
+            "cap=5000 tokens\nper=day\nzone=Not a zone\n",
+            "cap=5000 tokens\nper=day\nzone=\n",
+            "cap=5000 tokens\nper=bad\nper=day\nzone=UTC\n",
+        ] {
+            assert!(
+                read_entry("1", &format!("{legacy}{bad}"), "hi".into()).is_none(),
+                "{bad:?}"
+            );
+        }
+    }
+
     /// SCHEDULE-9: only an opt-in `--quiet` entry that exited 0 with a single JSON line whose
     /// top-level driver-computed `"silent"` field is `true` is suppressed. Untrusted replies
     /// (`"silent":false`), spoofed or nested keys, duplicate keys, missing fields, multiline output,

@@ -552,6 +552,7 @@ and such a run is charged what it wrote, which is zero.
 `verified-by: bravebot_schedule::allowance::the_allowance_variable_is_a_unit_word_and_a_whole_figure_or_nothing`
 `verified-by: bravebot_schedule::allowance::a_count_is_read_only_as_whole_digits_in_the_unit_asked_for`
 `verified-by: bravebot_schedule::schedule::a_capped_child_is_given_its_allowance_and_an_uncapped_one_has_none_inherited`
+`verified-by: bravebot_schedule::schedule::a_partial_or_malformed_stored_cap_makes_the_entry_unreadable`
 `verified-by: bravebot_cli::schedule::the_allowance_a_firing_was_given_lowers_what_the_run_may_spend_and_never_raises_it`
 `verified-by: bravebot_cli::scheduled_runs::firings_share_one_allowance_and_the_one_that_finds_nothing_left_is_skipped`
 `verified-by: bravebot_cli::scheduled_runs::an_entry_with_no_cap_runs_without_a_ledger_whatever_the_environment_says`
