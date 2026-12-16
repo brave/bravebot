@@ -838,9 +838,6 @@ pub(super) fn run_turn_animated(
     stored.set_written(&session.written());
     // Kept whatever way the turn ended, since the worker reported each reference as it met it.
     stored.set_references(session.references());
-    // Kept whatever way the turn ended, since each request was attributed as it completed
-    // (SESSION-42).
-    stored.set_served(session.attributed().to_vec());
     keep_the_links_of(&finished, stored, session);
     Ok(finish_turn(
         session,

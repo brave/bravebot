@@ -1718,6 +1718,54 @@ fn a_request_served(model: &str, tokens: u64) -> bravebot_agent::outcome::Served
     )
 }
 
+fn with_a_session_to_save(root: &std::path::Path, test: impl FnOnce(&mut Held<'_>)) {
+    use bravebot_session::sessions;
+
+    std::fs::create_dir_all(root).expect("create");
+    let mut session = Session::new("none");
+    let rules = starting_rules(&mut session, &root.join("state"), root);
+    let settings = bravebot_config::Settings::default();
+    test(&mut Held {
+        session: &mut session,
+        conversation: &mut Conversation::new(),
+        stored: &mut sessions::Handle::begin(
+            root,
+            sessions::Front::Terminal,
+            bravebot_stamp::BUILD,
+        ),
+        answers: &mut Answers::opening(TrustStore::new(root), TrustedPrograms::new(), rules),
+        workspace: &mut Workspace::new(root).expect("a workspace"),
+        scratch: &mut None,
+        settings: &settings,
+        run_settings: &RunSettings::from_settings(&settings),
+    });
+}
+
+fn save_requests(held: &mut Held<'_>, prompt: &str, requests: &[(&str, u64)]) {
+    use bravebot_aichat::protocol::Message;
+
+    let start = held.conversation.recounted().len();
+    type_line(held.session, prompt);
+    held.session.submit().expect("the prompt is sent");
+    let point = rewind_point(
+        held.session,
+        held.conversation,
+        &held.answers.trust,
+        &held.answers.programs,
+        held.stored,
+    );
+    held.session.rewind.open(point, prompt.to_string());
+    held.session.prompt_recorded(start);
+    held.conversation.push(Message::user(prompt));
+    held.conversation.push(Message::assistant("done"));
+    for &(model, tokens) in requests {
+        held.session.request_served(a_request_served(model, tokens));
+    }
+    let total = requests.iter().map(|(_, tokens)| tokens).sum();
+    held.session.complete("done", vec![], total);
+    held.save_turn(prompt, start, &[]);
+}
+
 /// SESSION-42: undoing a turn drops its requests from the record the undo writes, so a resume
 /// does not report spend for a prompt that is no longer sent. The session's list and the handle's
 /// are separate, and the undo has to bring both back.
@@ -1727,92 +1775,70 @@ fn a_request_served(model: &str, tokens: u64) -> bravebot_agent::outcome::Served
 /// turn that was undone saved.
 #[test]
 fn undoing_a_turn_writes_a_record_without_the_requests_of_that_turn() {
-    use bravebot_aichat::protocol::Message;
     use bravebot_session::sessions;
 
     if !crate::test_profile::in_isolated_profile() {
         return;
     }
     let root = crate::test_profile::project("bravebot-app-rewind-served");
-    std::fs::create_dir_all(&root).expect("create");
-    let workspace = Workspace::new(&root).expect("a workspace");
-    let mut trust = TrustStore::new(&root);
-    let mut programs = TrustedPrograms::new();
-    let mut stored =
-        sessions::Handle::begin(&root, sessions::Front::Terminal, bravebot_stamp::BUILD);
-    let mut session = Session::new("none");
-    let mut conversation = Conversation::new();
+    with_a_session_to_save(&root, |held| {
+        save_requests(held, "first", &[("m1", 100)]);
+        save_requests(held, "second", &[("m2", 200)]);
+        let first = bravebot_agent::outcome::Served {
+            turn: 1,
+            ..a_request_served("m1", 100)
+        };
+        let second = bravebot_agent::outcome::Served {
+            turn: 2,
+            ..a_request_served("m2", 200)
+        };
+        let before = sessions::load(&root, held.stored.id()).expect("the record");
+        assert_eq!(before.served, [first.clone(), second]);
 
-    for (prompt, model, tokens) in [("first", "m1", 100), ("second", "m2", 200)] {
-        let start = conversation.recounted().len();
-        type_line(&mut session, prompt);
-        session.submit().expect("the prompt is sent");
-        let point = rewind_point(&session, &conversation, &trust, &programs, &stored);
-        session.rewind.open(point, prompt.to_string());
-        session.prompt_recorded(conversation.recounted().len());
-        conversation.push(Message::user(prompt));
-        conversation.push(Message::assistant("done"));
-        session.request_served(a_request_served(model, tokens));
-        session.complete("done", vec![], tokens);
-        session.record_turn(start, &conversation);
-        // What the turn's save does with the list, as `run_turn_animated` does it.
-        stored.set_served(session.attributed().to_vec());
-        with_standing(
-            &session,
-            &conversation,
-            &trust,
-            &programs,
-            &workspace,
-            |standing| stored.save(prompt, standing),
+        rewind(
+            held.session,
+            held.conversation,
+            &mut held.answers.trust,
+            &mut held.answers.programs,
+            held.stored,
+            held.workspace,
+            &mut None,
+            &mut bravebot_agent::confirm::Unattended,
+            1,
         );
-    }
-    let first = bravebot_agent::outcome::Served {
-        turn: 1,
-        ..a_request_served("m1", 100)
-    };
-    let second = bravebot_agent::outcome::Served {
-        turn: 2,
-        ..a_request_served("m2", 200)
-    };
-    let before = sessions::load(&root, stored.id()).expect("the record");
-    assert_eq!(before.served, [first.clone(), second]);
 
-    rewind(
-        &mut session,
-        &mut conversation,
-        &mut trust,
-        &mut programs,
-        &mut stored,
-        &workspace,
-        &mut None,
-        &mut bravebot_agent::confirm::Unattended,
-        1,
-    );
-
-    assert_eq!(session.turns, 1);
-    let after = sessions::load(&root, stored.id()).expect("the record");
-    assert_eq!(after.served, [first]);
-    assert_eq!(session.attributed(), after.served);
+        assert_eq!(held.session.turns, 1);
+        let after = sessions::load(&root, held.stored.id()).expect("the record");
+        assert_eq!(after.served, [first]);
+        assert_eq!(held.session.attributed(), after.served);
+    });
 }
 
-/// SESSION-42: the save a turn makes writes the requests it attributed. The save is inside
-/// `run_turn_animated`, which needs a terminal, so this reads the source for the call, as the
-/// check of the workspace clone in `trust_paths.rs` does.
-///
-/// The fault it rejects: a turn whose save leaves the record's list as it was, so a resume
-/// reports no requests for the turn.
+/// SESSION-42: a resume needs every round in order, even when the model changed mid-turn.
 #[test]
 fn the_save_a_turn_makes_keeps_the_requests_it_attributed() {
-    let turns = include_str!("../turns.rs");
-    let start = turns
-        .find("fn run_turn_animated(")
-        .expect("`fn run_turn_animated(` is not in the source");
-    let (_, run) = turns.split_at(start);
-    let (run, _) = run
-        .split_once("\n}\n")
-        .expect("`fn run_turn_animated` is not closed");
-    assert!(
-        run.contains("stored.set_served(session.attributed().to_vec());"),
-        "a turn's save no longer hands the record the requests the session attributed"
-    );
+    use bravebot_agent::outcome::Served;
+    use bravebot_session::sessions;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-save-served");
+    with_a_session_to_save(&root, |held| {
+        save_requests(held, "first", &[("m1", 100), ("m2", 200)]);
+        let record = sessions::load(&root, held.stored.id()).expect("the record");
+        assert_eq!(
+            record.served,
+            [
+                Served {
+                    turn: 1,
+                    ..a_request_served("m1", 100)
+                },
+                Served {
+                    turn: 1,
+                    ..a_request_served("m2", 200)
+                },
+            ]
+        );
+    });
 }
