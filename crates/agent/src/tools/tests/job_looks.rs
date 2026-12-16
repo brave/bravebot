@@ -785,6 +785,7 @@ fn end_the_turn_over(jobs: &mut Jobs) -> Vec<crate::report::JobEvent> {
 /// figures and does not time the call, so a slow machine moves both of them together.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn jobs_that_ignore_the_request_to_end_share_one_grace_at_the_turns_end() {
     use crate::report::JobEvent;
 

@@ -2378,6 +2378,7 @@ fn a_background_pipeline_that_finishes_says_so_and_reports_its_code() {
 /// failed test leaves nothing running.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn dropping_a_background_pipeline_kills_it() {
     let scratch = Scratch::new("background-dropped");
     let resolved = script(

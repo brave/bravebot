@@ -1761,6 +1761,7 @@ fn serve_by_marker_in(
 #[derive(Clone, Default)]
 struct Gate(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
 
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 impl Gate {
     fn open(&self) {
         let (opened, told) = &*self.0;
@@ -84143,6 +84144,7 @@ impl bravebot_agent::report::Reporter for TypesWhenAJobIsLookedAt {
 /// it is still running), and a turn that ends the wait but does not take the line at the boundary
 /// (the request would not hold it).
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_next_request() {
     let scratch = Scratch::new("background-wait-line");
 

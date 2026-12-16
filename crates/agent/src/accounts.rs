@@ -1728,6 +1728,7 @@ mod tests {
     /// give up and leave, and the second would find it gone. The wait is bounded so a listing
     /// that takes turns fails the assertion instead of hanging.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn every_aws_account_is_asked_at_once() {
         use std::sync::{Condvar, Mutex};
         /// How many checks are inside now, and whether two ever were at once.
