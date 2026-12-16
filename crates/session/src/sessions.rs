@@ -8685,16 +8685,10 @@ mod tests {
     ///
     /// The fault it rejects: a list with no bound, or one that drops the latest entries.
     #[test]
-    fn only_the_latest_attributed_requests_are_kept() {
+    fn only_the_latest_attributed_requests_are_kept() -> std::io::Result<()> {
         let kept = bravebot_agent::outcome::Served::KEPT;
-        let mut handle = Handle::begin(
-            &std::env::temp_dir().join(format!(
-                "bravebot-session-served-cap-{}",
-                std::process::id()
-            )),
-            Front::Terminal,
-            A_BUILD,
-        );
+        let scratch = tempfile::tempdir()?;
+        let mut handle = Handle::begin(scratch.path(), Front::Terminal, A_BUILD);
         handle.set_served(
             (0..kept as u64 + 5)
                 .map(|n| a_served(1, "aichat", "m", n))
@@ -8707,6 +8701,7 @@ mod tests {
             "the oldest were not the ones dropped"
         );
         assert_eq!(handle.served()[kept - 1].tokens, kept as u64 + 4);
+        Ok(())
     }
 
     fn a_served(
