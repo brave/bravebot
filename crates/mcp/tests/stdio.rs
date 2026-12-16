@@ -1129,7 +1129,8 @@ fn policy_for_fake(sink: &mut RecordingSink) -> Policy<'_, RecordingSink> {
 /// bound, and it is reported when the bound passes rather than when the server next writes.
 ///
 /// The same server answers whole in thirty seconds, so a bound that were ignored would return the
-/// reply instead of an error. The test does not time the call: the error is the evidence.
+/// reply instead of an error, and one that waited for the server's next write would return the
+/// error only at thirty seconds, which the wide bound on the call's time rejects.
 #[test]
 fn a_call_not_answered_within_its_bound_is_a_timeout_naming_the_tool_and_the_bound() {
     let _spawning = one_at_a_time();
@@ -1143,6 +1144,7 @@ fn a_call_not_answered_within_its_bound_is_a_timeout_naming_the_tool_and_the_bou
     let mut sink = RecordingSink::new();
     let mut policy = policy_for_fake(&mut sink);
 
+    let started = std::time::Instant::now();
     let error = server
         .call_tool(&mut policy, "echo", serde_json::json!({}))
         .expect_err("the reply came after the bound");
@@ -1150,6 +1152,13 @@ fn a_call_not_answered_within_its_bound_is_a_timeout_naming_the_tool_and_the_bou
     let McpError::TimedOut { what, after } = &error else {
         panic!("got: {error}");
     };
+    // The bound is one second and the server answers at thirty, so this separates an error when the
+    // bound passes from one reported after the server next wrote, however slow the machine is.
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "the call waited for the server: {:?}",
+        started.elapsed()
+    );
     assert_eq!(what, "tool 'echo'");
     assert_eq!(*after, std::time::Duration::from_secs(1));
     assert_eq!(error.to_string(), "tool 'echo' timed out after 1 seconds");
@@ -1231,6 +1240,7 @@ fn a_handshake_not_answered_within_its_bound_is_a_timeout_naming_the_request() {
     let mut server = launched(sandbox.as_ref(), &script);
     server.set_bound(std::time::Duration::from_secs(1));
 
+    let started = std::time::Instant::now();
     let error = server
         .initialize("bravebot", "0.1.0")
         .expect_err("the reply came after the bound");
@@ -1238,6 +1248,11 @@ fn a_handshake_not_answered_within_its_bound_is_a_timeout_naming_the_request() {
     let McpError::TimedOut { what, after } = &error else {
         panic!("got: {error}");
     };
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "the handshake waited for the server: {:?}",
+        started.elapsed()
+    );
     assert_eq!(what, "initialize");
     assert_eq!(*after, std::time::Duration::from_secs(1));
 
