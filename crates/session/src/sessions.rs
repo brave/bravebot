@@ -9391,6 +9391,7 @@ mod tests {
                 left_out: 0,
                 pinned: Vec::new(),
                 board: Vec::new(),
+                board_revision: 0,
             },
             manifest: None,
             rewind: Vec::new(),

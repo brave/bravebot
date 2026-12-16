@@ -641,6 +641,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             sandbox: bravebot_sandbox::SandboxMode::default(),
             asks_about_unconfined: false,
             board_running: false,
+            board: None,
             team: None,
         },
         confirmer,
@@ -4934,6 +4935,9 @@ where
                 false => Vec::new(),
             };
             let board_running = conversation.board().has_running();
+            // Only a `team_board` call reads the board, to add to it (TEAMBOARD-6).
+            let board_held =
+                (call.function.name == "team_board").then(|| conversation.board().clone());
             let (quarantine, reads) = conversation.for_a_tool();
             let delegate_may_delegate = task
                 .delegate
@@ -4963,6 +4967,7 @@ where
                         &arrival,
                         delegate_may_delegate,
                         board_running,
+                        board_held,
                     ),
                     &mut asking,
                     reporter,
@@ -5017,7 +5022,10 @@ where
             // The board a `team_board` call declared is kept by the conversation, and the tasks
             // the driver's record says may start do so now (DELEGATE-37, DELEGATE-38).
             if let Some(board) = output.board.take() {
-                conversation.declare_board(board);
+                match output.appended {
+                    true => conversation.append_to_board(board),
+                    false => conversation.declare_board(board),
+                }
                 round_steps::start_ready_tasks(
                     scope,
                     inputs,

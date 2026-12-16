@@ -2770,10 +2770,22 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
          each marked with what it read; it is given nothing else of them. Each reports on its own \
          and the driver, not a report, decides which task starts next. A board with a repeated or \
          unknown id, a task that depends on itself or a cycle is refused whole. The call starts \
-         nothing itself and answers with the number of tasks and the ids that start at once.",
+         nothing itself and answers with the number of tasks and the ids that start at once. To add \
+         newly found tasks to the board you already wrote, while its delegates keep working, pass \
+         expected_revision, the revision the last answer named: the tasks are added after the ones \
+         the board holds and may depend on them or on each other, nothing already on the board \
+         changes, and a stale revision, a repeated id, an unknown dependency, a cycle or more than \
+         64 tasks in all refuses the whole append.",
         json!({
             "type": "object",
             "properties": {
+                "expected_revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Leave out to write a board. Give the revision the last \
+                                    answer named to add the tasks to the board you wrote instead \
+                                    of replacing it."
+                },
                 "tasks": {
                     "type": "array",
                     "description": "The tasks of the team, at most 64.",

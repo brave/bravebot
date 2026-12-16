@@ -2020,7 +2020,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-48](#DELEGATE-48). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-49](#DELEGATE-49). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2118,7 +2118,9 @@ A board is refused whole, before any task starts, when two tasks have the same i
 depends on an id the board does not declare, when a task depends on itself, or when the dependencies
 form a cycle. The refusal names the kind of fault and the ids involved, which are values the
 planner wrote in a context that has met nothing untrusted. A board written again replaces the one
-before it only when the tasks the earlier board started have all ended.
+before it only when the tasks the earlier board started have all ended. Tasks are added to a board
+that is running by an append, which replaces nothing ([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6),
+[DELEGATE-49](#DELEGATE-49)).
 
 **Why.** A cycle would leave tasks that never start, and a dependency on an unknown id would start a
 task early or never. Both are found when the board is written, where nothing has run.
@@ -2152,7 +2154,9 @@ because its delegate does not survive the session, and the driver starts it agai
 [DELEGATE-38](#DELEGATE-38). The saved reports keep the words they had. A record is a file and
 cannot prove the label a report had, so a report read back from it is labelled untrusted and public,
 and a task that depends on it is given a reference and not the words ([DELEGATE-40](#DELEGATE-40)).
-Saving the board again writes the words back as they were read.
+Saving the board again writes the words back as they were read. The board's revision
+([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6)) is saved with it and read back, so an append written
+against a revision before a resume is judged against the same revision after it.
 
 `verified-by: bravebot_core::board::a_saved_board_restores_with_running_tasks_waiting`
 `verified-by: bravebot_core::board::an_edited_record_restores_no_board_or_a_waiting_task`
@@ -2276,7 +2280,27 @@ The departure is bounded by what the clauses above fix: the targets are the boar
 is labelled and never raises a label, a sender that met untrusted content cannot send, and the
 trail records each message.
 
-`verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
+`verified-by: bravebot_agent::team_board::an_appended_task_starts_once_when_ready_and_a_second_append_at_the_same_revision_is_refused`
+
+<a id="DELEGATE-49"></a>
+### DELEGATE-49: an append to a running board gives no delegate a route it was not started with, and a message creates no task
+
+A delegate may name, as the target of a message, the tasks the board held when the driver started
+it, and no others ([DELEGATE-42](#DELEGATE-42), [DELEGATE-48](#DELEGATE-48)). Tasks added by an append
+([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6)) come after the ones the board held, so they are
+targets only for the delegates the driver starts after the append. A message to one from an earlier
+delegate is refused as naming no task of the board, and nothing is kept. The count a delegate was
+started with is the driver's own record, and nothing a delegate or a report says changes it.
+
+No message creates a task. The text of a message is carried to an inbox and read by nothing on the
+way ([DELEGATE-45](#DELEGATE-45)), and the only call that adds a task is `team_board`, which only the
+planner of the turn can make ([TEAMBOARD-4](tools/team-board.md#TEAMBOARD-4)).
+
+**Why.** The person agreed to the routes the board declared when the delegate started
+([DELEGATE-48](#DELEGATE-48)). An append is a later decision by the planner, and widening a running
+delegate's reach by it would let one planner write change what an approved delegate may do.
+
+`verified-by: bravebot_agent::tools::tests::team_board::an_append_gives_a_started_delegate_no_new_route_and_a_message_adds_no_task`
 
 ## Known costs
 

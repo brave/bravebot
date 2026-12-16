@@ -716,6 +716,23 @@ impl Conversation {
         &mut self.board
     }
 
+    /// Keep the board a `team_board` append made: the board the conversation held with tasks added
+    /// after its own (TEAMBOARD-6). The inboxes, and what each delegate was started with, stay as
+    /// they were; only the ids of the new tasks are added to the team's mail, as targets for tasks
+    /// that start after them.
+    pub(crate) fn append_to_board(&mut self, board: bravebot_core::board::Board) {
+        let before = self.board.tasks().len();
+        self.mail.append(
+            board
+                .tasks()
+                .iter()
+                .skip(before)
+                .map(|task| task.id().to_string())
+                .collect(),
+        );
+        self.board = board;
+    }
+
     /// Keep the board a `team_board` call declared in place of the one before it (DELEGATE-39).
     pub(crate) fn declare_board(&mut self, board: bravebot_core::board::Board) {
         self.mail = std::sync::Arc::new(crate::messages::TeamMail::new(
@@ -2213,6 +2230,10 @@ pub struct Snapshot {
     /// is where a record written without it reads. A task written `running` is read back `waiting`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub board: Vec<StoredTask>,
+    /// The revision of the board above (TEAMBOARD-6): how many times its task list was written. Left
+    /// out where there is no board, and read as 1 where a record holds tasks and no revision.
+    #[serde(default, skip_serializing_if = "is_zero_revision")]
+    pub board_revision: u64,
 }
 
 /// One task of a board as the session record holds it: plain words, and a report only where it is
@@ -2267,6 +2288,14 @@ impl Snapshot {
     pub fn out_of_request(&self) -> usize {
         self.left_out.max(self.archive.len() + self.retrieval_cut)
     }
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero_revision(value: &u64) -> bool {
+    *value == 0
 }
 
 #[expect(
@@ -2367,6 +2396,7 @@ impl Conversation {
                 .into_iter()
                 .map(StoredTask::from_row)
                 .collect(),
+            board_revision: self.board.revision(),
         }
     }
 
@@ -2441,7 +2471,8 @@ impl Conversation {
                 .into_iter()
                 .map(StoredTask::into_row)
                 .collect(),
-        );
+        )
+        .at_revision(snapshot.board_revision);
         let mail = std::sync::Arc::new(crate::messages::TeamMail::new(
             board
                 .tasks()
@@ -3321,6 +3352,102 @@ mod tests {
         let stored: Stored = serde_json::from_str(&older).expect("the message as a record entry");
         assert!(stored.composed.is_none());
         assert_eq!(stored.message.content.text(), "what is 2 + 2?");
+    }
+
+    /// TEAMBOARD-6, DELEGATE-49. An append keeps the team's mail: the delegate recorded as started
+    /// is still recorded, a message held for a task is still held, and the ids of the new tasks are
+    /// added as targets. Writing a board again starts the mail afresh.
+    ///
+    /// Rejects: an append kept as a replacement, which forgets which delegates started and drops the
+    /// messages held for them, so a started task would be started a second time.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_append_keeps_the_teams_mail_and_a_new_board_starts_it_afresh() {
+        use bravebot_core::board::{Board, Declared};
+        use bravebot_core::delegate::DelegateId;
+        let declared = |id: &str, after: &[&str]| Declared {
+            id: id.to_string(),
+            title: id.to_string(),
+            instruction: id.to_string(),
+            dependencies: after.iter().map(|d| (*d).to_string()).collect(),
+            kind: "reader".to_string(),
+            isolation: None,
+        };
+        let mut conversation = Conversation::new();
+        conversation.declare_board(
+            Board::declare(vec![declared("a", &[]), declared("b", &[])]).expect("a board"),
+        );
+        let mail = std::sync::Arc::clone(conversation.mail());
+        mail.started("a", DelegateId::nth(1));
+        mail.started("b", DelegateId::nth(2));
+        let sent = mail.send_under(
+            "a",
+            "b",
+            DelegateId::nth(1),
+            bravebot_core::label::Label::trusted_public(),
+            "HELD",
+        );
+        assert!(matches!(
+            sent,
+            crate::messages::TeamDelivery::Queued(Some(_))
+        ));
+
+        let appended = conversation
+            .board()
+            .appended(1, vec![declared("c", &["a"])])
+            .expect("an append");
+        conversation.append_to_board(appended);
+        assert!(
+            std::sync::Arc::ptr_eq(&mail, conversation.mail()),
+            "an append replaced the team's mail"
+        );
+        assert_eq!(mail.declared(), ["a", "b", "c"]);
+        assert_eq!(
+            mail.take("b").len(),
+            1,
+            "a message held for a task was lost"
+        );
+        assert_eq!(mail.known(), 3);
+
+        conversation.declare_board(Board::declare(vec![declared("z", &[])]).expect("a board"));
+        assert!(!std::sync::Arc::ptr_eq(&mail, conversation.mail()));
+        assert_eq!(conversation.mail().declared(), ["z"]);
+    }
+
+    /// TEAMBOARD-6. A record that holds a board and no revision resumes at revision 1, and a record
+    /// with no board resumes at 0.
+    ///
+    /// Rejects: a `board_revision` field with no `#[serde(default)]`, which makes every older record
+    /// unreadable, and a resume that gives a board no revision, which no append could then name.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_record_with_a_board_and_no_revision_resumes_at_revision_one() {
+        let mut conversation = Conversation::new();
+        conversation.declare_board(
+            bravebot_core::board::Board::declare(vec![bravebot_core::board::Declared {
+                id: "one".to_string(),
+                title: "a title".to_string(),
+                instruction: "an instruction".to_string(),
+                dependencies: Vec::new(),
+                kind: "reader".to_string(),
+                isolation: None,
+            }])
+            .expect("a board of one task"),
+        );
+        let mut written = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        written
+            .as_object_mut()
+            .expect("an object")
+            .remove("board_revision")
+            .expect("a revision is written for a board");
+        let older: Snapshot = serde_json::from_value(written).expect("an older record reads");
+        assert_eq!(Conversation::restored(older).board().revision(), 1);
+        assert_eq!(
+            Conversation::restored(Conversation::new().snapshot())
+                .board()
+                .revision(),
+            0
+        );
     }
 
     /// A session record written before the board was kept has no `board` key. It reads, and the
@@ -5320,6 +5447,7 @@ mod tests {
                 left_out: 0,
                 pinned: Vec::new(),
                 board: Vec::new(),
+                board_revision: 0,
             });
             assert_eq!(
                 restored.context(),
@@ -5388,6 +5516,7 @@ mod tests {
                 left_out: 0,
                 pinned: Vec::new(),
                 board: Vec::new(),
+                board_revision: 0,
             });
             assert_eq!(
                 restored.holds(),
