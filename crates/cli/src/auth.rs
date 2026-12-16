@@ -38,9 +38,6 @@ use std::time::Duration;
 /// CLI that hangs delays the list by this and no more.
 const GOOGLE_LIST_WAIT: Duration = Duration::from_secs(5);
 
-/// How long `auth status` waits for the same answer before it says the CLI did not answer.
-const GOOGLE_STATUS_WAIT: Duration = Duration::from_secs(20);
-
 /// A way to sign in, in the order the list shows them. The list is
 /// [`bravebot_agent::sign_in::Way`], which an editor is offered over ACP as well (ACP-15).
 pub(crate) use bravebot_agent::sign_in::Way;
@@ -1758,7 +1755,7 @@ fn report(ways: &[Way], gateway_id: Option<&str>, named: bool) -> ExitCode {
             timeout: std::time::Duration::MAX,
         },
         GoogleCheck::Check {
-            timeout: GOOGLE_STATUS_WAIT,
+            timeout: accounts::GOOGLE_STATUS_WAIT,
         },
     );
     let lines: Vec<Line> = match accounts::list(inputs, which) {

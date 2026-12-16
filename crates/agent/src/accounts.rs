@@ -168,6 +168,10 @@ static IN_FLIGHT: LazyLock<InFlight> = LazyLock::new(InFlight::default);
 /// How the Google Cloud CLI is asked whether it gives an access token, which never opens a browser.
 pub type GoogleSession = Arc<dyn Fn() -> Result<(), GcloudError> + Send + Sync>;
 
+/// How long `bravebot auth status` and an editor's `authenticate` each wait for the Google Cloud
+/// CLI to give a token before the sign-in is said not to be found.
+pub const GOOGLE_STATUS_WAIT: Duration = Duration::from_secs(20);
+
 /// Whether to ask the Google Cloud CLI for a token, which can take a while.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GoogleCheck {
@@ -1238,6 +1242,13 @@ mod tests {
     use super::*;
     use bravebot_config::Secret;
     use bravebot_skus::oauth::Defect;
+
+    /// `auth status` and an editor's `authenticate` give the Google Cloud CLI twenty seconds, the
+    /// documented wait.
+    #[test]
+    fn the_google_status_wait_is_twenty_seconds() {
+        assert_eq!(GOOGLE_STATUS_WAIT, Duration::from_secs(20));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let path = crate::testutil::scratch_dir("accounts").join(name);

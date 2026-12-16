@@ -76,10 +76,6 @@ fn read_inputs(
     }
 }
 
-/// How long the Google Cloud CLI is asked for a token before the sign-in is said not to be found,
-/// the wait `bravebot auth status` allows it.
-const GOOGLE_TIMEOUT: Duration = Duration::from_secs(20);
-
 /// Whether `way` is signed in now by the standing `bravebot auth status` finds for it, which an
 /// editor's `authenticate` answers with (ACP-15).
 ///
@@ -96,7 +92,7 @@ pub(crate) fn signed_in(way: bravebot_agent::sign_in::Way, selected: Option<&Pat
                 timeout: BEDROCK_TIMEOUT,
             },
             GoogleCheck::Check {
-                timeout: GOOGLE_TIMEOUT,
+                timeout: accounts::GOOGLE_STATUS_WAIT,
             },
         )
     })
