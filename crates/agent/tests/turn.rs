@@ -81451,6 +81451,10 @@ struct MovesWhenOffered {
     /// When the move key was pressed for each line, by the clock files are stamped with, so a test
     /// can tell a write before the move from one after it.
     pressed: Arc<std::sync::Mutex<Vec<std::time::SystemTime>>>,
+    /// A file the key waits to see before it is pressed, for a test that needs the line to have
+    /// written it before it is moved. The wait is bounded, so a line that never writes it is still
+    /// moved and the test's own assertions report that.
+    after: Option<std::path::PathBuf>,
 }
 
 impl bravebot_agent::report::Reporter for MovesWhenOffered {
@@ -81459,8 +81463,15 @@ impl bravebot_agent::report::Reporter for MovesWhenOffered {
     fn movable(&mut self, handoff: bravebot_core::cancel::Handoff) {
         self.offered += 1;
         let pressed = Arc::clone(&self.pressed);
+        let after = self.after.clone();
         thread::spawn(move || {
             thread::sleep(std::time::Duration::from_millis(300));
+            if let Some(file) = after {
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                while !file.exists() && std::time::Instant::now() < until {
+                    thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
             pressed.lock().unwrap().push(std::time::SystemTime::now());
             handoff.request();
         });
@@ -81544,16 +81555,14 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     let scratch = Scratch::new("moved-to-background");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
-    // Prints before the move, then writes `late` only once the test has written `go`, which it does
-    // after the turn has ended. The pid file says whether the job outlived the turn, so nothing here
-    // waits for a time to pass. The loops stop after a minute so a failed test leaves nothing running.
+    // Writes its pid and prints before the move, then waits. The pid file says whether the job
+    // outlived the turn, so nothing here waits for a time to pass. The sleep is long enough that a
+    // turn which waited for the line would fail the bound below, and short enough that a failed
+    // test leaves nothing running for long.
     let script = scratch.path.join("build");
     std::fs::write(
         &script,
-        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\necho BUILD_SENTINEL\n\
-         n=0\n\
-         while [ ! -e go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n\
-         touch late\nsleep 30\n",
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\necho BUILD_SENTINEL\nsleep 60\n",
     )
     .unwrap();
     #[cfg(unix)]
@@ -81569,7 +81578,10 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     let config = config_for(&endpoint);
     let egress = bravebot_net::Egress::new();
     let mut sink = RecordingSink::new();
-    let mut reporter = MovesWhenOffered::default();
+    let mut reporter = MovesWhenOffered {
+        after: Some(scratch.path.join("pid")),
+        ..MovesWhenOffered::default()
+    };
 
     let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve_always());
     let started = std::time::Instant::now();
@@ -81590,8 +81602,7 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     .outcome
     .expect("the turn runs");
     assert!(outcome.clean, "no gate should have refused");
-    // The program cannot end before the test writes `go`, so a turn that waited for it would take
-    // the whole minute the script allows.
+    // The program cannot end for a minute, so a turn that waited for it would fail this.
     assert!(
         started.elapsed() < std::time::Duration::from_secs(40),
         "the turn waited for the line it was told to stop waiting for: {:?}",
@@ -81622,16 +81633,12 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     });
     assert!(recorded, "the trail does not say the user moved the line");
 
-    // The process is gone once the turn has ended, and a process that is gone cannot write `late`
-    // whenever `go` appears.
+    // The line wrote its pid before it was moved, so the process the turn left behind, if any, is
+    // the one this names.
+    #[cfg(unix)]
     assert!(
         wait_until(|| !process_is_alive(&scratch.path.join("pid"))),
         "the moved line went on running after the turn ended"
-    );
-    std::fs::write(scratch.path.join("go"), "").unwrap();
-    assert!(
-        !scratch.path.join("late").exists(),
-        "the moved line wrote a file after the turn ended"
     );
 }
 
@@ -88738,11 +88745,12 @@ impl bravebot_agent::report::Reporter for LooksAtJobs {
 ///
 /// The line prints nothing to standard output until the look begins, which releases it by writing
 /// `go`, and the ceiling in force is one second, so the marker can only reach the planner if the
-/// same process went on after the deadline and a look waited for output that had not arrived yet. A driver that stopped an
-/// eligible line at its deadline leaves nothing to read, and one that ended it and started the line
-/// again leaves a second process number in the `starts` record the script appends to before it does
-/// anything else. A restart does not print the marker twice: the first process is stopped while it
-/// sleeps, so it never prints it. The deadline named is well above the ceiling, so this is also the
+/// same process went on after the deadline and a look waited for output that had not arrived yet.
+/// A driver that stopped an eligible line at its deadline leaves nothing to read, and one that
+/// ended it and started the line again leaves a second process number in the `starts` record the
+/// script appends to before it does anything else. A restart does not print the marker twice: the
+/// first process is stopped while it sleeps, so it never prints it. The deadline named is well
+/// above the ceiling, so this is also the
 /// clamp reaching the wait loop rather than the figure the call asked for.
 #[cfg(unix)]
 #[test]
@@ -88757,7 +88765,7 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     // has spent time under load still reads a job that is running, whatever the turn cost. A fixed
     // sleep that ended on its own would read as a job the look had outlived.
     // The script waits for `go`, which the reporter writes as the look begins, and gives up after a
-    // minute so a failed test leaves nothing running.
+    // minute. The loop after the marker ends only when the turn stops the job.
     // The script writes the `late` pid file before it prints the marker. The look ends on the
     // marker and the turn then stops the job, so a pid written after the marker would race that
     // stop and be missing whenever the stop came first.
@@ -88840,7 +88848,7 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     assert!(line.ends_with("/serve"), "{line}");
     let after = moved_after.expect("the line was never moved, so nothing here was tested");
     assert!(
-        after >= std::time::Duration::from_secs(1) && after < std::time::Duration::from_secs(60),
+        after >= std::time::Duration::from_secs(1) && after < std::time::Duration::from_secs(20),
         "the deadline in force never reached the wait loop: {after:?}"
     );
     assert_eq!(
@@ -88872,7 +88880,7 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     );
     assert!(
         late.exists(),
-        "the process never got past its three second wait, so it did not run past the deadline"
+        "the process never got past its wait for the look, so it did not run past the deadline"
     );
     // A restarted script overwrites `pid` with its own number, so `pid` cannot say the line was
     // started once. The record every start appends to can.

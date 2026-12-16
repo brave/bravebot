@@ -2569,9 +2569,11 @@ fn a_line_at_its_deadline_goes_on_as_a_job_with_what_it_printed() {
         exec::MoveCause::AtTheDeadline,
         "the deadline handoff was not told apart from a person moving the line"
     );
+    // The program cannot end before `go`, so the handoff time is the deadline plus what the machine
+    // spent; a deadline of the wrong size is far outside this range.
     assert!(
-        moved.after >= Duration::from_secs(1),
-        "the handoff came before the deadline the line was given: {:?}",
+        moved.after >= Duration::from_secs(1) && moved.after < Duration::from_secs(30),
+        "the handoff did not come at the deadline the line was given: {:?}",
         moved.after
     );
     assert!(
