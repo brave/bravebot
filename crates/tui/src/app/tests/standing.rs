@@ -464,11 +464,10 @@ fn the_frame_of_the_search_fixture_draws_no_tip_of_the_day() {
     let (mut session, _) = a_match_of_the_search();
     let buffer = drawn(&mut session);
     let drawn: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
-    let (title, _) = bravebot_i18n::tips::text(bravebot_config::tip_of_the_day::today().id)
-        .expect("today's tip has text in the catalog");
+    let tip = bravebot_i18n::tips::text(bravebot_config::tip_of_the_day::today().id);
     assert!(
-        !drawn.contains(title),
-        "the search fixture's frame draws the tip {title:?}"
+        tip.is_some_and(|(title, _)| !drawn.contains(title)),
+        "the search fixture's frame draws today's tip, {tip:?}, or the catalog has no text for it"
     );
 }
 
