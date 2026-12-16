@@ -1243,8 +1243,9 @@ mod tests {
     use bravebot_config::Secret;
     use bravebot_skus::oauth::Defect;
 
-    /// `auth status` and an editor's `authenticate` give the Google Cloud CLI twenty seconds, the
-    /// documented wait.
+    /// CLI-23: `auth status` calls a Google Cloud CLI that has not answered within twenty seconds
+    /// unusable. An editor's `authenticate` (ACP-15) reads the same status and the editors guide
+    /// promises the same wait, so the command line and the editor agree about a slow `gcloud`.
     #[test]
     fn the_google_status_wait_is_twenty_seconds() {
         assert_eq!(GOOGLE_STATUS_WAIT, Duration::from_secs(20));
