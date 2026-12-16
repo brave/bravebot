@@ -352,6 +352,12 @@ through any allowed host, as it can today.
 | [credential-protection.md](../specs/credential-protection.md#where-the-design-lives), "Only one route runs upward" | Only discovery's enrol disposition moves a credential from a weaker answer to a stronger one | Adds a second route: a sandboxed MCP server's token moves from answer 5 to answer 3 when an OpenShell provider holds it |
 | [openshell-mcp.md](openshell-mcp.md) | A declaration for OpenShell cannot name variables or stored values; credential providers are a possible extension | Points to this design for credentials |
 
+The new rules are three clauses of their own:
+[SERVERS-31](../specs/mcp-servers.md#SERVERS-31) for the declaration and what the person sees,
+[SERVERS-32](../specs/mcp-servers.md#SERVERS-32) for the session's checks, narrowing, readiness
+wait and `doctor`, and [SANDBOX-36](../specs/sandboxing.md#SANDBOX-36) for attaching providers and
+the bound rule. SERVERS-23 and SERVERS-24 point to them.
+
 ## 10. Known costs
 
 - **The approval binds a name.** Whoever can write providers on the gateway can change the value

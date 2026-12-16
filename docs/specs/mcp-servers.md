@@ -2790,7 +2790,8 @@ declaration that names neither digests as it did before, and changing either ask
 `bravebot mcp add <alias> --openshell <image> -- <program> [args...]` writes the pair. The program is
 looked for in the image, so no `PATH` is asked for. A variable, a stored value, `--dir` or `--http`
 beside it, or an argument naming a file on this machine that the declaration would be granted, is
-refused by the check a session refuses it with, in its sentence, and nothing is written. An
+refused by the check a session refuses it with, in its sentence, and nothing is written; a
+credential is named as a provider instead ([SERVERS-31](#SERVERS-31)). An
 image named by a tag is pinned before anything is written: its registry is asked, through the egress
 gate and with no credential but the anonymous pull token Docker Hub and GHCR issue, for the manifest
 the tag names, as an index first, and the reference is written as `<image>@sha256:<digest>`, the
@@ -2827,7 +2828,9 @@ since an OpenShell policy can only allow, and none where the session's network i
 declaration names no host, or a denied entry cannot be read. Each host is passed in lower case
 with no trailing dot, and a name OpenShell does not take, such as one with `_` in it, is left out
 alone. A declaration that names a variable, a stored
-value, a file to read or a directory is not started, and the person is told what to remove. Nor is one whose image
+value, a file to read or a directory is not started, and the person is told what to remove; a
+credential reaches such a server only through a provider ([SERVERS-31](#SERVERS-31),
+[SERVERS-32](#SERVERS-32)). Nor is one whose image
 carries no digest, as a declaration written by hand may give a tag or a path: an approval of a
 reference that names no digest would cover whatever it names later, and the person is told to add
 the server again with `mcp add`, which pins it. Where
@@ -3604,3 +3607,82 @@ declaration, from two terminals, share a file and a claim, and the later one rep
 `verified-by: bravebot_sandbox::rules::only_a_read_of_the_session_records_is_granted_in_the_state_directory`
 `verified-by: bravebot_sandbox::rules::an_entry_that_adds_reach_inside_the_state_directory_is_refused`
 `verified-by: bravebot_agent::confine::tests::a_stage_reads_the_machine_and_is_refused_the_credential_locations`
+
+<a id="SERVERS-31"></a>
+### SERVERS-31: an OpenShell declaration may name providers, and the hosts each provider's token may be sent to
+
+A declaration with `"backend": "openshell"` ([SERVERS-23](#SERVERS-23)) may hold `providers`, a list
+of up to 4 entries, each an object with a `name` and a list of `hosts`:
+
+```json
+"providers": [{ "name": "my-github", "hosts": ["api.github.com"] }]
+```
+
+A provider is a credential the person created in NVIDIA OpenShell, under that name, with
+`openshell provider create`; the declaration names it and holds no value of it. `name` is 1 to 63
+lower-case letters, digits and `-`, starting with a letter, and two entries may not share one.
+`hosts` is one or more host names, each also in the declaration's `allowed_hosts`, compared in lower
+case with no trailing dot, and a host appears under one entry at most; these are the token hosts,
+the only hosts the provider's token may be sent to. A name breaking these rules, a fifth entry, a
+token host that is not an allowed host, a host beginning `*.`, a host under two entries, `providers`
+on a declaration without the OpenShell backend or on a remote server, is a problem of that entry.
+`providers` is part of the digest, so adding, removing or changing an entry or one of its hosts asks
+[SERVERS-4](#SERVERS-4)'s question again naming `providers`.
+
+`bravebot mcp add <alias> --openshell <image> --provider <name>=<host>[,<host>...] -- <program>`
+writes an entry, and `--provider` may be given up to 4 times. `--provider` without `--openshell`, or
+naming a host `--allowed-hosts` did not give, is refused before anything is written.
+
+The question, `get` and `list` name each provider and its token hosts beside the image and the
+allowed hosts, under the server's row and no other's. `/status` and `/mcp` say which of the server's
+hosts receive a provider's token and which it may only reach. No surface shows a credential value,
+since this process never reads one.
+
+**Why.** A token handed to a server as a variable is the token itself, which code we did not write
+can send to any host it reaches or keep. A provider gives the server a placeholder that OpenShell
+replaces only in a request to a host bound to it, so the person decides where the token may be
+used, and the approval covers that decision. Reach and use are separate grants because a server
+often needs a host for data that should never see the token.
+
+`verified-by: none`
+
+<a id="SERVERS-32"></a>
+### SERVERS-32: a session starts a server with providers only once each is endpointless, bound to its token hosts, and ready
+
+Before it creates the sandbox of a server whose declaration names providers ([SERVERS-31](#SERVERS-31)),
+within the declaration's startup bound, a session asks OpenShell, in the gateway's active workspace,
+for the providers with `openshell provider list -o json`, once, following its page token for up to 10
+pages, and reads each named provider's `type`; and for each distinct type, with `openshell profile
+describe <type> -o json`, the profile's `endpoints`. Only those three fields are read. The server is
+not started, and the person is told why and what to run, where a named provider does not exist,
+OpenShell lists more than 10 pages of providers, a type has no profile, a profile's `endpoints` is
+not empty, or an answer does not parse. A profile with endpoints adds network rules of its own the
+moment its provider is attached, which the person never approved.
+
+The token hosts are narrowed with the allowed hosts ([SERVERS-24](#SERVERS-24)): a token host the
+narrowing removes is not bound. A provider left with no token host refuses the start, since OpenShell
+would withhold its placeholder and the server would run without the credential the person approved;
+a closed network leaves no host, so such a server does not start in it.
+
+The sandbox is created with the providers attached and the token hosts bound, as
+[sandboxing.md](sandboxing.md) specifies for an OpenShell sandbox. After its rules load, the session
+runs `openshell sandbox provider status <sandbox> <provider> --wait --timeout 30 -o json` for each
+provider and starts the program only once each reports `ready`, the state in which OpenShell has
+applied the provider's credentials, policy and environment for new processes. Any other state, an
+answer that does not parse, or a timeout refuses the start and deletes the sandbox.
+
+The session never creates, changes or deletes a provider, and runs no `openshell` command that
+carries or returns a credential value. Deleting the sandbox detaches its providers from it alone. A
+server whose provider is deleted, detached or given a new value while it runs keeps the placeholder
+it started with; its calls to a token host fail until `/mcp` starts it again.
+
+Where a server declared for OpenShell names providers, `doctor` names each one under the server,
+with whether it exists and whether its profile declares endpoints, and fails where one is missing
+or declares endpoints.
+
+**Why.** Every check runs before the program does, because a program started early runs with no
+placeholder or under rules the person did not approve, and stopping it afterwards cannot undo what
+it sent. `policy set --wait` confirms the rules, not the environment a new process receives, which
+is what the readiness wait confirms.
+
+`verified-by: none`
