@@ -538,6 +538,77 @@ fn a_turn_shares_the_sessions_limit_and_carries_what_was_spent() {
     assert_eq!(session.spend_limit().limit(), None);
 }
 
+/// Runs one turn of `session` against a loopback model, held to the session's own limit with a
+/// person who stops at every question, and says whether the question before the limit was put.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_that_was_asked_before_the_limit(session: &Session, endpoint: &str) -> bool {
+    let directory = crate::testutil::scratch_dir("bravebot-app-limit-ahead");
+    std::fs::create_dir_all(&directory).expect("a directory");
+    let config = Config::from_lookup(|key| match key {
+        "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+        "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+        "BRAVE_AI_CHAT_ENDPOINT" => Some(endpoint.to_string()),
+        _ => None,
+    })
+    .expect("config");
+    let workspace = Workspace::new(&directory).expect("workspace");
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &with_session_limit(Task::new("say done"), session),
+        &mut Conversation::new(),
+        &mut bravebot_agent::confirm::ChoosesFirst,
+        &mut reporter,
+        &mut bravebot_core::event::RecordingSink::new(),
+        TrustStore::new(&directory),
+        TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    let _ = completed.outcome;
+    // Stopping at the question is the only thing that puts a notice in this turn.
+    !reporter.notices.is_empty()
+}
+
+/// TURN-8: the question before the limit is put once, and `/clear` makes it due again. The
+/// session's own handle is what `/clear` resets, so a person who clears and runs the session up
+/// to the share again is asked again.
+///
+/// The faults it rejects: a `/clear` that leaves the question recorded as asked, so the session
+/// is never asked again, and a question that is put on every turn near the limit.
+#[cfg(unix)]
+#[test]
+fn clearing_the_conversation_makes_the_question_before_the_limit_due_again() {
+    let endpoint = loops_and_goals::a_model_answering_every_request("done");
+    let mut session = Session::new("none");
+    session.spend_limit().set(Some(Limit::tokens(1_000)));
+    session.spend_limit().set_ask_percent_left(Some(20));
+
+    // 100 of 1000 left is under the 20 percent share.
+    session.tokens = 900;
+    assert!(
+        a_turn_that_was_asked_before_the_limit(&session, &endpoint),
+        "the first turn under the share was not asked"
+    );
+    assert!(session.spend_limit().asked_ahead());
+    assert!(
+        !a_turn_that_was_asked_before_the_limit(&session, &endpoint),
+        "the question was put a second time before /clear"
+    );
+
+    session.clear();
+    assert!(!session.spend_limit().asked_ahead());
+    assert_eq!(session.spend_limit().limit(), Some(Limit::tokens(1_000)));
+    session.tokens = 900;
+    assert!(
+        a_turn_that_was_asked_before_the_limit(&session, &endpoint),
+        "/clear did not make the question due again"
+    );
+}
+
 /// The `limit` setting is where a session starts, and a session without one starts unbounded.
 #[test]
 fn a_session_starts_under_the_limit_the_settings_name() {
