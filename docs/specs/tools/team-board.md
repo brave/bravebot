@@ -150,6 +150,7 @@ are driver values, and the refusal names the two revisions.
 `verified-by: bravebot_core::board::an_append_with_any_fault_is_refused_whole_and_changes_nothing`
 `verified-by: bravebot_core::board::the_revision_survives_a_restore_and_an_old_record_reads_as_one`
 `verified-by: bravebot_agent::tools::tests::team_board::an_append_is_taken_while_a_task_runs_and_a_replacement_is_not`
+`verified-by: bravebot_agent::tools::tests::team_board::a_replacement_continues_the_revision_and_an_append_for_the_old_board_is_stale`
 `verified-by: bravebot_agent::tools::tests::team_board::an_append_with_any_fault_is_refused_and_hands_the_turn_no_board`
 `verified-by: bravebot_agent::team_board::an_appended_task_starts_once_when_ready_and_a_second_append_at_the_same_revision_is_refused`
 `verified-by: bravebot_agent::conversation::an_append_keeps_the_teams_mail_and_a_new_board_starts_it_afresh`

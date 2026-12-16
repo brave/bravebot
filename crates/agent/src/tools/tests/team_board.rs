@@ -276,6 +276,44 @@ fn an_append_is_taken_while_a_task_runs_and_a_replacement_is_not() {
     assert!(board.is_none() && !appended);
 }
 
+/// TEAMBOARD-6. A board written again over a held board, with none of its tasks running, is taken as
+/// one revision after the board it replaces, and an append written against the replaced board's
+/// revision is refused as stale against the new one.
+///
+/// Rejects: a replacement that restarts the count at 1 (a revision that names two boards) and one
+/// that keeps the old revision, either of which would take an append written for the old board.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_replacement_continues_the_revision_and_an_append_for_the_old_board_is_stale() {
+    let held = a_running_board()
+        .appended(1, vec![declared("extra", &[])])
+        .expect("an append");
+    assert_eq!(held.revision(), 2);
+
+    let (said, board, appended) = append_call(
+        &tasks(&[("only", &[])]),
+        Integrity::Trusted,
+        Some(held),
+        false,
+    );
+    assert!(said.contains("at revision 3"), "{said}");
+    assert!(!appended, "a replacement was taken as an append");
+    let board = board.expect("the replacement reached the turn");
+    assert_eq!(board.revision(), 3);
+    let ids: Vec<_> = board.tasks().iter().map(|task| task.id()).collect();
+    assert_eq!(ids, ["only"]);
+
+    let (stale, refused, appended) = append_call(
+        &appending(json!(2), &[("lint", &[])]),
+        Integrity::Trusted,
+        Some(board),
+        false,
+    );
+    assert!(stale.starts_with("refused:"), "{stale}");
+    assert!(stale.contains("revision 3, not 2"), "{stale}");
+    assert!(refused.is_none() && !appended);
+}
+
 /// TEAMBOARD-6. A stale revision, a repeated id (of an old task as well), an unknown dependency, a
 /// cycle, a kind outside the list, a revision that is not a number, an append with no board held and
 /// one from a context that has met untrusted content are each refused, with no board handed to the

@@ -2162,6 +2162,7 @@ against a revision before a resume is judged against the same revision after it.
 `verified-by: bravebot_core::board::an_edited_record_restores_no_board_or_a_waiting_task`
 `verified-by: bravebot_core::board::a_restored_report_is_untrusted_and_is_written_back_as_it_was_read`
 `verified-by: bravebot_agent::team_board::a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again`
+`verified-by: bravebot_agent::team_board::an_appended_task_starts_once_when_ready_and_a_second_append_at_the_same_revision_is_refused`
 `verified-by: bravebot_agent::conversation::a_record_written_before_the_board_was_kept_resumes_with_an_empty_board`
 
 <a id="DELEGATE-42"></a>
@@ -2280,7 +2281,7 @@ The departure is bounded by what the clauses above fix: the targets are the boar
 is labelled and never raises a label, a sender that met untrusted content cannot send, and the
 trail records each message.
 
-`verified-by: bravebot_agent::team_board::an_appended_task_starts_once_when_ready_and_a_second_append_at_the_same_revision_is_refused`
+`verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
 
 <a id="DELEGATE-49"></a>
 ### DELEGATE-49: an append to a running board gives no delegate a route it was not started with, and a message creates no task
