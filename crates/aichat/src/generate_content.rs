@@ -236,8 +236,7 @@ impl<'a> GenerateContentClient<'a> {
     /// rewrite the conversation a turn built, and the keys in [`protocol::TOOL_KEYS`] are the
     /// request's whether or not the turn set them.
     fn build(&self, request: &ChatRequest, streaming: bool) -> Result<Request, ChatError> {
-        // A model whose name could move the request has no URL, and nothing is sent: the key goes
-        // only where the entry names.
+        // An unset or non-URL `{env:NAME}` host sends nothing.
         if self
             .provider
             .endpoint(|name| std::env::var(name).ok())
@@ -245,6 +244,8 @@ impl<'a> GenerateContentClient<'a> {
         {
             return Err(ChatError::UnresolvedHost);
         }
+        // A model whose name could move the request has no URL, and nothing is sent: the key goes
+        // only where the entry names.
         let url = self
             .provider
             .generate_content_url(&self.model, streaming)

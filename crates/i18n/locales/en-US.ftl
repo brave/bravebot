@@ -754,6 +754,7 @@ doctor-header-substitution = { $name } in the provider block is not sent: a vari
 # A provider field whose value held `{env:` or `{file:` inside a longer string. The field name is
 # one of options.apiKey, options.baseURL and model. The value is not said.
 doctor-provider-substitution = { $field } in the provider block is not used: a variable or file reference is read as the whole value, not inside a longer one
+doctor-provider-whole = { $field } in the provider block is not used: this field does not read a variable or a file reference
 # The top-level model key, refused for the same reason.
 doctor-model-substitution = model is not used: a variable or file reference is read as the whole value, not inside a longer one
 # A turn whose model is a whole-value `{env:NAME}` and the variable holds nothing. The name is the

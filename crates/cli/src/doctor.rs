@@ -649,13 +649,13 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
     );
     // A block that loaded reports its own fault beside the gateway. One that did not load has
     // nowhere else to be named, so the report here is the only one.
-    for (id, field, _) in settings.unloaded_value_faults() {
+    for (id, field, fault) in settings.unloaded_value_faults() {
         fact(
             t!(doctor_settings_ignored),
             format!(
                 "{}: {}",
                 progress::printable(id),
-                refused_provider_value(field)
+                refused_provider_value(field, fault)
             ),
         );
     }
@@ -1781,8 +1781,11 @@ fn report_gateway(provider: &bravebot_config::provider::Provider) {
     for (name, fault) in &provider.headers_refused {
         fact(t!(doctor_settings_ignored), refused_header(name, *fault));
     }
-    for field in &provider.value_faults {
-        fact(t!(doctor_settings_ignored), refused_provider_value(*field));
+    for (field, fault) in &provider.value_faults {
+        fact(
+            t!(doctor_settings_ignored),
+            refused_provider_value(*field, *fault),
+        );
     }
     if let Some(bedrock) = provider.bedrock.as_ref() {
         // A block naming no profile is on the one the `aws` it starts inherits, and asked about
@@ -1889,16 +1892,22 @@ pub(crate) fn gateway_credential(
     }
 }
 
-/// What `doctor` says about one provider field refused because the value held a substitution
-/// inside a longer string. The field only: the value is never said.
-pub(crate) fn refused_provider_value(field: bravebot_config::provider::ValueField) -> String {
-    use bravebot_config::provider::ValueField;
+/// What `doctor` says about one provider field that was refused. The field and the reason: the
+/// value is never said.
+pub(crate) fn refused_provider_value(
+    field: bravebot_config::provider::ValueField,
+    fault: bravebot_config::provider::ValueFault,
+) -> String {
+    use bravebot_config::provider::{ValueFault, ValueField};
     let field = match field {
         ValueField::ApiKey => "options.apiKey",
         ValueField::BaseUrl => "options.baseURL",
         ValueField::Model => "model",
     };
-    t!(doctor_provider_substitution, field = field)
+    match fault {
+        ValueFault::Substitution => t!(doctor_provider_substitution, field = field),
+        ValueFault::Whole => t!(doctor_provider_whole, field = field),
+    }
 }
 
 /// What `doctor` says about one header a gateway block named and this build does not send.
@@ -5209,7 +5218,8 @@ mod tests {
                 "apiKey": "Bearer {env:SECRET_TOKEN}"
             }}}}"#,
         );
-        let line = refused_provider_value(provider.value_faults[0]);
+        let (field, fault) = provider.value_faults[0];
+        let line = refused_provider_value(field, fault);
         assert!(line.contains("options.apiKey"), "{line}");
         assert!(
             !line.contains("SECRET_TOKEN") && !line.contains("Bearer"),
@@ -5232,10 +5242,24 @@ mod tests {
             }),
             "{faults:?}"
         );
-        let line = refused_provider_value(faults[0].1);
+        let line = refused_provider_value(faults[0].1, faults[0].2);
         assert!(
             line.contains("options.baseURL") && !line.contains("SECRET_HOST"),
             "{line}"
+        );
+        assert!(
+            line.contains("inside a longer one"),
+            "an embedded reference named the wrong reason: {line}"
+        );
+
+        let whole = bravebot_config::Settings::parse(
+            r#"{"provider": {"gone": {"options": {"baseURL": "{file:/x}"}}}}"#,
+        );
+        let faults = whole.provider_value_faults();
+        let line = refused_provider_value(faults[0].1, faults[0].2);
+        assert!(
+            line.contains("options.baseURL") && line.contains("does not read"),
+            "a whole-value file reference named the wrong reason: {line}"
         );
 
         // A block that loads names its fault beside the gateway. The settings report is the
@@ -5259,11 +5283,11 @@ mod tests {
         let marked = bravebot_config::Settings::parse(
             "{\"provider\": {\"go\\u001bne\": {\"options\": {\"baseURL\": \"https://{env:SECRET_HOST}/v1\"}}}}",
         );
-        let (id, field, _) = &marked.provider_value_faults()[0];
+        let (id, field, fault) = &marked.provider_value_faults()[0];
         let shown = format!(
             "{}: {}",
             progress::printable(id),
-            refused_provider_value(*field)
+            refused_provider_value(*field, *fault)
         );
         assert!(shown.contains('␛') && !shown.contains('\u{1b}'), "{shown}");
     }
