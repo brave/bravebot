@@ -58676,11 +58676,11 @@ fn a_413_with_nothing_to_leave_out_is_reported_as_it_was() {
     }
 }
 
-/// COMPACT-14 and COMPACT-20: with no more than one picture or PDF a 400 goes to the compaction as
-/// it did, and nothing about files is said.
+/// COMPACT-20: with at most one picture or PDF, the media drop changes nothing. A 400 goes
+/// straight to compaction (COMPACT-14), and the person is told nothing about files.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn a_400_with_nothing_to_leave_out_is_answered_with_the_compaction_as_before() {
+fn a_400_with_nothing_to_leave_out_is_answered_with_the_compaction() {
     let mut conversation = a_long_conversation();
 
     let (outcome, bodies, narration) = a_turn_refused_over_files(

@@ -679,10 +679,11 @@ asking about. A wrong guess costs one request, bounded by the turn's flag.
 `verified-by: bravebot_agent::turn::a_second_400_after_the_files_were_left_out_leaves_out_no_more`
 `verified-by: bravebot_agent::turn::a_refusal_after_the_files_were_left_out_still_compacts_once`
 `verified-by: bravebot_agent::turn::a_413_with_nothing_to_leave_out_is_reported_as_it_was`
-`verified-by: bravebot_agent::turn::a_400_with_nothing_to_leave_out_is_answered_with_the_compaction_as_before`
+`verified-by: bravebot_agent::turn::a_400_with_nothing_to_leave_out_is_answered_with_the_compaction`
 `verified-by: bravebot_agent::turn::what_the_refusal_wrote_reaches_neither_the_notice_nor_the_request_sent_again`
 `verified-by: bravebot_agent::backend::only_a_413_is_a_refusal_as_too_large`
 `verified-by: bravebot_agent::conversation::leaving_media_out_keeps_the_newest_in_the_request`
+`verified-by: bravebot_agent::conversation::leaving_media_out_counts_only_pictures_after_the_retrieval_cut`
 `verified-by: bravebot_agent::conversation::leaving_media_out_leaves_the_stored_conversation_whole`
 `verified-by: bravebot_agent::conversation::leaving_media_out_changes_nothing_with_at_most_one_picture`
 `verified-by: bravebot_agent::conversation::media_added_after_a_cut_is_sent`

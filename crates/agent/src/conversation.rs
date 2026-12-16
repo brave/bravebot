@@ -6706,6 +6706,21 @@ mod tests {
         assert_eq!(conversation.media_left_out(), 0);
     }
 
+    /// COMPACT-20: pictures before the retrieval cut count neither as sent nor as removed
+    /// from the request on a retry.
+    #[test]
+    fn leaving_media_out_counts_only_pictures_after_the_retrieval_cut() {
+        let mut conversation = a_conversation_with_four_pictures();
+        conversation.cut_for_retrieval(2);
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+
+        assert_eq!(conversation.leave_out_older_media(), Some(1));
+        assert_eq!(media_sent(&conversation), ["data:p4"]);
+        assert_eq!(sent_text(&conversation).matches(MEDIA_STUB).count(), 1);
+        assert_eq!(conversation.leave_out_older_media(), None);
+        assert_eq!(media_sent(&conversation), ["data:p4"]);
+    }
+
     /// COMPACT-20: media added after the request was cut down is sent, and the older still is not.
     #[test]
     fn media_added_after_a_cut_is_sent() {
