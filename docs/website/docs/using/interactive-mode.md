@@ -803,6 +803,22 @@ An aside is the one row written down, and it reaches no model either: the record
 and the answer, a resume puts them back into this view, and there is no path from the record into a
 conversation.
 
+## Trying a failed swarm task again
+
+With [`swarm`](../customize/configuration.md#swarm) on and a board present, the hint below the box names
+the key that opens the live board: F6, or the next free function key where you bound F6 to something
+else. Clicking the hint opens it too. The board lists the tasks by state with their delegate numbers,
+elapsed times and what each waiting task is waiting for. It shows no report, message, title or
+instruction. Up, Down, Page Up and Page Down scroll, and Esc or Ctrl-C closes it without stopping the
+turn.
+
+Between turns, `r` selects the first failed or stopped task that can be tried again, and each further
+`r` the next one. The view shows the task, its outcome and every task still waiting on it, and warns
+that earlier writes or external actions may already have taken effect and could be repeated. `y`, once
+the whole question and warning are on screen, starts one fresh attempt. Esc cancels. Typing or pasting
+the letter does not confirm it, and no permission mode answers it for you. The new attempt asks again
+for each write, run and server call, and a task you did not select does not run again.
+
 ## What the session takes from your terminal
 
 Starting a session puts the terminal in raw mode and moves it to a screen of its own, so whatever was

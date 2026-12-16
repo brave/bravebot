@@ -202,6 +202,8 @@ pub struct Inherited {
 /// What a turn is asked to do.
 #[derive(Debug, Clone)]
 pub struct Task {
+    /// An operator selection, never taken from a prompt or a tool argument.
+    pub(super) board_retry: Option<bravebot_core::board::Retry>,
     pub(crate) file_authority: Option<bravebot_core::file_authority::FileAuthority>,
     /// The session's background jobs, where the session keeps them between turns (RUN-15).
     ///
@@ -887,6 +889,7 @@ impl Task {
             mcp: None,
             check_quiet_marker: false,
             clocks_read_ahead: ClocksReadAhead::default(),
+            board_retry: None,
         }
     }
 
@@ -928,6 +931,12 @@ impl Task {
     pub fn composed_rather_than_typed(mut self, composed: Composed) -> Self {
         self.composed = Some(composed);
         self
+    }
+
+    /// Run the selected board attempt and its dependents before asking for a report without tools.
+    pub fn retry_board_task(mut self, retry: bravebot_core::board::Retry) -> Self {
+        self.board_retry = Some(retry);
+        self.written_by_the_driver()
     }
 
     /// Say that the driver wrote this prompt, for a line it sends when nobody typed one.

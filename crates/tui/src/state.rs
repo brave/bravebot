@@ -966,6 +966,8 @@ pub struct Session {
     pub(crate) board: Option<(bravebot_core::board::Snapshot, std::time::Instant)>,
     /// The first board row on screen, absent when the board is closed.
     pub(crate) board_top: Option<u16>,
+    pub(crate) board_choice: Option<bravebot_core::board::Retry>,
+    pub(crate) confirmed_retry: Option<bravebot_core::board::Retry>,
     /// The points this session can be put back to.
     pub rewind: bravebot_session::rewind::RewindStack,
     /// What the last `/hunks` listed, so a number typed after it names the hunk it was read beside.
@@ -1607,6 +1609,8 @@ impl Session {
             roster: bravebot_agent::roster::Roster::new(),
             board: None,
             board_top: None,
+            board_choice: None,
+            confirmed_retry: None,
             running: None,
             movable: None,
             queued: Vec::new(),
@@ -2005,6 +2009,8 @@ impl Session {
         self.roster.clear();
         self.board = None;
         self.board_top = None;
+        self.board_choice = None;
+        self.confirmed_retry = None;
         // The edits it listed were in the transcript that is gone (FILES-10).
         self.files = None;
         self.peek = None;
@@ -3777,6 +3783,13 @@ impl Session {
         names: NamesFrom,
     ) -> String {
         self.begin_turn(prompt, taken, Vec::new(), names)
+    }
+
+    pub(crate) fn confirm_retry(&mut self, choice: bravebot_core::board::Retry) -> String {
+        let prompt = t!(board_retry_report, id = choice.id());
+        self.confirmed_retry = Some(choice);
+        self.driver_prompt_pending = true;
+        self.begin_composed_turn(prompt, NamesFrom::nothing())
     }
 
     /// Begin the turn `/review` is (CMD-18).

@@ -960,7 +960,7 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
     }
 
     if let (Some(top), Some((snapshot, sampled))) = (session.board_top, &session.board) {
-        return board::draw(frame, snapshot, sampled.elapsed(), top);
+        return board::draw(frame, snapshot, sampled.elapsed(), top, session);
     }
 
     // A different screen rather than the same one with a different footer: nothing below the

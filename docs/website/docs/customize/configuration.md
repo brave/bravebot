@@ -965,6 +965,16 @@ send text to each other's tasks with `message_session`, nothing is asked for eac
 delegate that has read content nobody vouched for cannot send. With it off, `team_board` is not
 offered and delegates cannot message each other.
 
+In the terminal, with a board present, a key named in the hint below the box (F6 unless you moved
+it) opens a live view of the board. Between turns, `r` in that view selects a failed or stopped task
+that can be tried again, and pressing it again selects the next. The view names the task and every
+task still waiting on it, and warns that earlier writes or external actions may already have taken
+effect and could be repeated. `y` after the full question starts a fresh attempt, and Esc cancels.
+The attempt is a new delegate that is told the task's own instruction and the reports of the tasks it
+depends on, labelled as they were. It asks again for every write, run and server call, is held to
+what remains of the turn's limits and the current permissions, and keeps the earlier attempts in the
+board's history. Finished tasks do not rerun. Nothing starts a task again unless you press `y`.
+
 ### `deferMcpToolsAbove`
 
 ```json

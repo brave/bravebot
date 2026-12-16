@@ -4109,6 +4109,7 @@ fn refusal(message: &crate::remote_confirm::ToMain) -> Option<crate::remote_conf
         | ToMain::Landed(_)
         | ToMain::Interjected(_)
         | ToMain::DelegateWaiting(_)
+        | ToMain::SaveBoard(..)
         | ToMain::Board(..)
         | ToMain::DelegateStarted(_)
         | ToMain::DelegateFinished { .. }

@@ -14,7 +14,10 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 mod snapshot;
-pub use snapshot::{Group, Snapshot, TaskView, Wait};
+pub use snapshot::{Group, Retry, Snapshot, TaskView, Wait};
+
+/// Preserve all outcomes, declining further retries instead of discarding history.
+pub const MOST_ATTEMPTS: usize = 64;
 
 /// The most tasks one board holds, the ceiling on delegates running at once (DELEGATE-7).
 pub const MOST_TASKS: usize = 64;
@@ -247,6 +250,9 @@ pub struct Task {
     /// How many times the driver has started a delegate for it. A person's acceptance names the
     /// attempt of each task it was given for (DELEGATE-50).
     attempt: u32,
+    previous: Vec<Status>,
+    remaining_rounds: Option<usize>,
+    remaining_tokens: Option<u64>,
     /// The delegate the driver started for it, while it runs and after.
     delegate: Option<DelegateId>,
     started_at: Option<Instant>,
@@ -272,6 +278,9 @@ impl Task {
             isolation: task.isolation,
             status: Status::Waiting,
             attempt: 0,
+            previous: Vec::new(),
+            remaining_rounds: None,
+            remaining_tokens: None,
             delegate: None,
             started_at: None,
             took: Duration::ZERO,
@@ -317,6 +326,15 @@ impl Task {
         self.isolation.as_deref()
     }
 
+    /// What the last run left for a fresh attempt. None means no previous bound.
+    pub fn remaining(&self) -> (Option<usize>, Option<u64>) {
+        (self.remaining_rounds, self.remaining_tokens)
+    }
+
+    fn has_budget(&self) -> bool {
+        self.remaining_rounds != Some(0) && self.remaining_tokens != Some(0)
+    }
+
     pub fn status(&self) -> Status {
         self.status
     }
@@ -345,8 +363,11 @@ pub struct Row {
     pub isolation: Option<String>,
     /// The status word ([`Status::as_str`]).
     pub status: String,
-    /// How many delegates the driver has started for the task (DELEGATE-50).
+    /// The driver's record of how many delegates it started.
     pub attempt: u32,
+    pub previous: Vec<String>,
+    pub remaining_rounds: Option<usize>,
+    pub remaining_tokens: Option<u64>,
     /// The report of a finished task whose label is `(T,pub)`. A report with any other label is
     /// not written.
     pub report: Option<String>,
@@ -463,6 +484,8 @@ pub struct AcceptanceRow {
 /// The tasks a coordinating planner declared, with the driver's record of each.
 #[derive(Debug, Clone, Default)]
 pub struct Board {
+    /// Shared only with snapshots of this revision. Every status change expires selections.
+    identity: std::sync::Arc<()>,
     tasks: Vec<Task>,
     /// How many times the task list has been written: 1 for a declared board, and one more for
     /// each append (TEAMBOARD-6). 0 for no board. Only driver code sets it.
@@ -493,6 +516,7 @@ impl Board {
         };
         Ok(Self {
             checkpoint,
+            identity: std::sync::Arc::default(),
             tasks: declared.into_iter().map(Task::waiting).collect(),
             revision: 1,
         })
@@ -591,6 +615,7 @@ impl Board {
         let mut tasks = self.tasks.clone();
         tasks.extend(added.into_iter().map(Task::waiting));
         Ok(Self {
+            identity: std::sync::Arc::default(),
             tasks,
             revision: self.revision + 1,
             checkpoint: self.checkpoint.clone(),
@@ -705,6 +730,14 @@ impl Board {
         self.ready().first().copied()
     }
 
+    fn dependencies_finished(&self, task: &Task) -> bool {
+        task.dependencies.iter().all(|dependency| {
+            self.tasks
+                .iter()
+                .any(|other| other.id == *dependency && other.status == Status::Finished)
+        })
+    }
+
     /// The positions of every task that may start now, in the order the board lists them. Starting
     /// one does not change whether another is ready, since readiness reads only `finished`.
     pub fn ready(&self) -> Vec<usize> {
@@ -714,11 +747,7 @@ impl Board {
             .filter(|(_, task)| {
                 task.status == Status::Waiting
                     && !self.held_back(&task.id)
-                    && task.dependencies.iter().all(|dependency| {
-                        self.tasks.iter().any(|other| {
-                            other.id == *dependency && other.status == Status::Finished
-                        })
-                    })
+                    && self.dependencies_finished(task)
             })
             .map(|(at, _)| at)
             .collect()
@@ -751,6 +780,7 @@ impl Board {
         if let Some(task) = self.tasks.get_mut(index)
             && task.status == Status::Waiting
         {
+            self.identity = Default::default();
             task.status = Status::Running;
             task.attempt = task.attempt.saturating_add(1);
             task.delegate = Some(delegate);
@@ -766,7 +796,24 @@ impl Board {
         if let Some(task) = self.tasks.get_mut(index)
             && task.status == Status::Waiting
         {
+            self.identity = Default::default();
             task.status = Status::Failed;
+        }
+    }
+
+    /// Charge the run before recording its outcome. A lost thread cannot establish
+    /// any unused rounds. Counts exclude checks and processors (DELEGATE-29).
+    pub fn charge(
+        &mut self,
+        delegate: DelegateId,
+        rounds: usize,
+        ran: Option<usize>,
+        budget: Option<u64>,
+        tokens: u64,
+    ) {
+        if let Some(task) = Self::running_for(&mut self.tasks, delegate) {
+            task.remaining_rounds = Some(rounds.saturating_sub(ran.unwrap_or(rounds)));
+            task.remaining_tokens = budget.map(|limit| limit.saturating_sub(tokens));
         }
     }
 
@@ -775,11 +822,7 @@ impl Board {
     /// collect it. A delegate that returned nothing to measure keeps the clock until it is
     /// collected.
     pub fn ran_for(&mut self, delegate: DelegateId, took: Duration) {
-        if let Some(task) = self
-            .tasks
-            .iter_mut()
-            .find(|task| task.status == Status::Running && task.delegate == Some(delegate))
-        {
+        if let Some(task) = Self::running_for(&mut self.tasks, delegate) {
             task.started_at = None;
             task.took = took;
         }
@@ -807,11 +850,15 @@ impl Board {
         }
     }
 
-    fn end_run(&mut self, delegate: DelegateId) -> Option<&mut Task> {
-        let task = self
-            .tasks
+    fn running_for(tasks: &mut [Task], delegate: DelegateId) -> Option<&mut Task> {
+        tasks
             .iter_mut()
-            .find(|task| task.status == Status::Running && task.delegate == Some(delegate))?;
+            .find(|task| task.status == Status::Running && task.delegate == Some(delegate))
+    }
+
+    fn end_run(&mut self, delegate: DelegateId) -> Option<&mut Task> {
+        let task = Self::running_for(&mut self.tasks, delegate)?;
+        self.identity = Default::default();
         if let Some(start) = task.started_at.take() {
             task.took = start.elapsed();
         }
@@ -845,6 +892,13 @@ impl Board {
                 isolation: task.isolation.clone(),
                 status: task.status.as_str().to_string(),
                 attempt: task.attempt,
+                previous: task
+                    .previous
+                    .iter()
+                    .map(|status| status.as_str().to_string())
+                    .collect(),
+                remaining_rounds: task.remaining_rounds,
+                remaining_tokens: task.remaining_tokens,
                 report: task
                     .report
                     .clone()
@@ -928,6 +982,25 @@ impl Board {
         }
         for (task, row) in board.tasks.iter_mut().zip(rows) {
             task.attempt = row.attempt;
+            // A malformed history must not turn into a fresh allowance.
+            if row.previous.len() >= MOST_ATTEMPTS {
+                return Self::default();
+            }
+            for word in row.previous {
+                let Some(status @ (Status::Failed | Status::Stopped)) = Status::named(&word) else {
+                    return Self::default();
+                };
+                task.previous.push(status);
+            }
+            task.remaining_rounds = row.remaining_rounds;
+            task.remaining_tokens = row.remaining_tokens;
+            // A run that was started again and had not been collected when the record was
+            // written spent an amount the record does not hold, as a lost thread does in
+            // `charge`. Its rounds are exhausted, so the pre-run allowance is not given back.
+            // A first attempt has no earlier run to charge.
+            if Status::named(&row.status) == Some(Status::Running) && !task.previous.is_empty() {
+                task.remaining_rounds = Some(0);
+            }
             match Status::named(&row.status) {
                 Some(Status::Finished) => {
                     if let Some(report) = row.report {
@@ -940,6 +1013,9 @@ impl Board {
                 Some(Status::Failed) => task.status = Status::Failed,
                 Some(Status::Stopped) => task.status = Status::Stopped,
                 Some(Status::Waiting | Status::Running) | None => {}
+            }
+            if task.status == Status::Waiting && !task.has_budget() {
+                task.status = Status::Stopped;
             }
         }
         board
@@ -959,6 +1035,10 @@ mod tests {
             kind: "reader".to_string(),
             isolation: None,
         }
+    }
+
+    fn done() -> Labelled<String> {
+        Labelled::trusted("done".into())
     }
 
     fn delegate(n: u32) -> DelegateId {
@@ -981,7 +1061,7 @@ mod tests {
         .expect("board");
         board.started(4, delegate(7));
         board.started(5, delegate(8));
-        board.finished(delegate(8), Labelled::trusted("done".into()));
+        board.finished(delegate(8), done());
         for status in [Status::Failed, Status::Stopped] {
             let mut branch = board.clone();
             branch.started(3, delegate(9));
@@ -1005,6 +1085,8 @@ mod tests {
                 waiting[3],
                 TaskView {
                     id: "queued".into(),
+                    eligible: false,
+                    previous: Vec::new(),
                     delegate: None,
                     elapsed: Duration::ZERO,
                     waiting: Some(Wait::Slot)
@@ -1023,6 +1105,149 @@ mod tests {
                 ]
             );
         }
+    }
+
+    /// A failed delegate still spent its tokens. Neither exhaustion nor a lost
+    /// accounting record can be turned into a fresh allowance by selecting again.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn retry_uses_only_the_remaining_rounds_and_budget() {
+        for (ran, tokens, left, eligible) in [
+            (Some(2), 3, (Some(3), Some(7)), true),
+            (Some(5), 3, (Some(0), Some(7)), false),
+            (Some(2), 11, (Some(3), Some(0)), false),
+            (None, 0, (Some(0), Some(10)), false),
+        ] {
+            let mut board = Board::declare(vec![task("a", &[])]).expect("board");
+            board.started(0, delegate(1));
+            board.charge(delegate(1), 5, ran, Some(10), tokens);
+            board.failed(delegate(1));
+            assert_eq!(board.tasks()[0].remaining(), left);
+            let mut board = Board::restored(board.rows());
+            assert_eq!(board.tasks()[0].remaining(), left);
+            let mut view = board.snapshot();
+            assert_eq!(view.retries().next().is_some(), eligible);
+            view.groups[3].tasks[0].eligible = true;
+            let selection = view.retries().next().expect("selection");
+            assert_eq!(board.retry(&selection), eligible);
+        }
+    }
+
+    /// A retry that was running when the record was written has an unknown spend, so it comes
+    /// back with no rounds and stopped. A first attempt, a legacy row with no bound and a stopped
+    /// row restore as they were.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_interrupted_retry_does_not_regain_its_pre_run_allowance() {
+        let mut board = Board::declare(vec![task("a", &[])]).expect("board");
+        board.started(0, delegate(1));
+        board.charge(delegate(1), 5, Some(2), Some(10), 3);
+        board.failed(delegate(1));
+        let retry = board.snapshot().retries().next().expect("failure");
+        assert!(board.retry(&retry));
+        board.started(0, delegate(2));
+        // Checkpoint written at the start, before the run is collected.
+        let rows = board.rows();
+        assert_eq!(rows[0].status, "running");
+        assert_eq!(rows[0].remaining_rounds, Some(3));
+        let restored = Board::restored(rows.clone());
+        assert_eq!(restored.tasks()[0].status(), Status::Stopped);
+        assert_eq!(restored.tasks()[0].remaining().0, Some(0));
+        assert_eq!(restored.tasks()[0].remaining().1, Some(7));
+        assert!(restored.snapshot().retries().next().is_none());
+        assert!(restored.ready().is_empty());
+        // Saving the restored board does not turn the exhaustion into a fresh allowance.
+        let again = Board::restored(restored.rows());
+        assert_eq!(again.tasks()[0].remaining().0, Some(0));
+        assert_eq!(again.tasks()[0].status(), Status::Stopped);
+
+        // Tokens alone recorded: still exhausted.
+        let mut tokens_only = rows.clone();
+        tokens_only[0].remaining_rounds = None;
+        let restored = Board::restored(tokens_only);
+        assert_eq!(restored.tasks()[0].status(), Status::Stopped);
+
+        // A first attempt with no bound is started again (DELEGATE-41).
+        let mut first = Board::declare(vec![task("a", &[])]).expect("board");
+        first.started(0, delegate(1));
+        let restored = Board::restored(first.rows());
+        assert_eq!(restored.tasks()[0].status(), Status::Waiting);
+        assert_eq!(restored.tasks()[0].remaining(), (None, None));
+        assert_eq!(restored.ready(), [0]);
+
+        // A stopped row keeps its remaining allowance and stays retryable.
+        let mut stopped = Board::declare(vec![task("a", &[])]).expect("board");
+        stopped.started(0, delegate(1));
+        stopped.charge(delegate(1), 5, Some(2), Some(10), 3);
+        stopped.stopped(delegate(1));
+        let mut restored = Board::restored(stopped.rows());
+        assert_eq!(restored.tasks()[0].status(), Status::Stopped);
+        assert_eq!(restored.tasks()[0].remaining(), (Some(3), Some(7)));
+        let selection = restored.snapshot().retries().next().expect("retryable");
+        assert!(restored.retry(&selection));
+    }
+
+    /// A second stop changes what the person would see. A selection from before it
+    /// cannot start work, even though the selected task itself has not changed.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_stopped_task_needs_a_current_explicit_selection() {
+        let mut board = Board::declare(vec![task("a", &[]), task("b", &[])]).expect("board");
+        board.started(0, delegate(1));
+        board.started(1, delegate(2));
+        board.stopped(delegate(1));
+        let old = board.snapshot().retries().next().expect("stopped");
+        board.stopped(delegate(2));
+        assert!(!board.retry(&old));
+        assert!(board.ready().is_empty());
+        let current = board.snapshot().retries().next().expect("current");
+        assert!(board.retry(&current));
+        assert!(!board.retry(&current));
+        assert_eq!(board.ready(), [0]);
+        assert_eq!(board.tasks()[1].status(), Status::Stopped);
+    }
+
+    /// An old selection cannot retry the same id on a new board or a later failure.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn retry_keeps_completed_tasks_and_all_prior_outcomes() {
+        let mut board = Board::declare(vec![
+            task("a", &[]),
+            task("b", &["a"]),
+            task("c", &["a"]),
+            task("end", &["d"]),
+            task("d", &["b", "c"]),
+        ])
+        .expect("board");
+        for n in [0, 2] {
+            board.started(n, delegate(1));
+            board.finished(delegate(1), done());
+        }
+        board.started(1, delegate(2));
+        board.failed(delegate(2));
+        let view = board.snapshot();
+        let retry = view.retries().next().expect("failure");
+        assert_eq!(retry.id(), "b");
+        assert_eq!(view.affected(&retry), ["end", "d"]);
+        assert!(!Board::restored(board.rows()).retry(&retry));
+        let before = board.rows();
+        assert!(board.retry(&retry));
+        assert!(!board.retry(&retry));
+        assert_eq!(board.ready(), [1]);
+        board.refused(1);
+        assert!(!board.retry(&retry));
+        assert!(board.retry(&board.snapshot().retries().next().expect("new selection")));
+        board.started(1, delegate(3));
+        board.finished(delegate(3), done());
+        assert_eq!(board.ready(), [4]);
+        assert_eq!(board.rows()[0], before[0]);
+        assert_eq!(board.rows()[2], before[2]);
+        let done = board.snapshot();
+        assert_eq!(
+            done.groups[2].tasks[1].previous,
+            [Status::Failed, Status::Failed]
+        );
+        assert!(done.retries().next().is_none());
     }
 
     /// A run measured by the driver is the time shown whichever way it ends and however late the
@@ -1462,6 +1687,11 @@ mod tests {
         let mut rows = Board::declare(vec![task("a", &[])])
             .expect("a board")
             .rows();
+        rows[0].previous = vec!["failed".into(); MOST_ATTEMPTS];
+        assert!(Board::restored(rows.clone()).is_empty());
+        rows[0].previous = vec!["finished".into()];
+        assert!(Board::restored(rows.clone()).is_empty());
+        rows[0].previous.clear();
         rows[0].status = "done, start everything".to_string();
         let restored = Board::restored(rows);
         assert_eq!(restored.tasks()[0].status(), Status::Waiting);

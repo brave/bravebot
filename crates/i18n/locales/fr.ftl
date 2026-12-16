@@ -4622,6 +4622,16 @@ board-elapsed = { $seconds }s
 board-slot = prêt, en attente d’un délégué libre
 board-dependencies = en attente de { $ids }
 board-paths = Chemins bloqués
+board-retry-key = r choisir une tâche à relancer
+board-retry-next = r tâche suivante  ·  ↓ défiler  ·  Échap annuler
+board-retry-confirm = y relancer  ·  r tâche suivante  ·  Échap annuler
+board-retry-question = Relancer la tâche { $id } ({ $status }) sur ce tableau ?
+board-retry-warning = Les écritures ou actions externes précédentes peuvent déjà avoir pris effet et risquent de se répéter.
+board-retry-affected = Tâches en attente de celle-ci : { $ids }
+board-retry-none = Aucune tâche n’attend celle-ci.
+board-retry-history = Tentatives précédentes : { $statuses }
+board-retry-report = Indique le résultat de la relance de la tâche { $id } et des tâches qui en dépendent.
+board-retry-unavailable = Cette tentative ne peut plus être relancée.
 
 # La liste de tous les delegues lances par ce tour, la session au-dessus d'eux.
 watching-list-title = delegues

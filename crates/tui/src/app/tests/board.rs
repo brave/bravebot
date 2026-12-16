@@ -88,10 +88,7 @@ fn the_live_board_shows_only_the_graph_and_leaves_the_turn_alone() {
             .and_then(|(n, _)| n.parse::<u64>().ok())
             .expect("elapsed seconds");
         assert!(seconds >= 12, "{progressing}");
-        ended.finished(
-            DelegateId::nth(8),
-            bravebot_core::Labelled::trusted("hidden report".into()),
-        );
+        ended.finished(DelegateId::nth(8), hidden_report());
         publish(&mut session, &ended);
         let seen = screen(&mut session);
         let reason = if stopped { "Stopped" } else { "Failed" };
@@ -180,6 +177,179 @@ fn a_turn_end_discards_only_a_board_still_showing_live_work() {
     }
 }
 
+fn hidden_report() -> bravebot_core::Labelled<String> {
+    bravebot_core::Labelled::trusted("hidden report".into())
+}
+
+/// The successful sibling and prerequisite are not part of the retry. The person
+/// must see the blocked join and the risk before committing to another attempt.
+#[test]
+fn retry_preview_shows_the_waiting_join_before_confirming_the_failed_branch() {
+    let mut session = Session::new("none");
+    let mut board = Board::declare(vec![
+        task("a", &[]),
+        task("b", &["a"]),
+        task("c", &["a"]),
+        task("d", &["b", "c"]),
+    ])
+    .expect("board");
+    for (at, n) in [(0, 1), (2, 3)] {
+        let id = DelegateId::nth(n);
+        board.started(at, id);
+        board.finished(id, hidden_report());
+    }
+    board.started(1, DelegateId::nth(2));
+    board.failed(DelegateId::nth(2));
+    publish(&mut session, &board);
+    handle_key(&mut session, key(KeyCode::F(6)));
+    handle_key(&mut session, key(KeyCode::Char('r')));
+    let shown = buffer_text(&drawn_at(&mut session, 100, 24));
+    assert!(shown.contains("fresh attempt for b (Failed)"), "{shown}");
+    assert!(
+        shown
+            .lines()
+            .any(|line| line.trim_end().ends_with("Waiting on this task: d")),
+        "{shown}"
+    );
+    assert!(shown.contains("Earlier writes or external actions may already have taken effect and could be repeated."), "{shown}");
+    assert!(!shown.contains("hidden"));
+    assert!(session.confirmed_retry.is_none());
+    assert!(board.ready().is_empty());
+}
+
+/// Paging through waiting tasks must not move the task or the risk off screen at confirmation.
+#[test]
+fn retry_keeps_the_question_and_warning_visible_while_paging() {
+    let mut session = Session::new("none");
+    let mut tasks = vec![task("root", &[])];
+    tasks.extend((0..40).map(|i| task(&format!("dependent-{i:02}"), &["root"])));
+    let mut board = Board::declare(tasks).expect("fan out");
+    board.refused(0);
+    publish(&mut session, &board);
+    handle_key(&mut session, key(KeyCode::F(6)));
+    handle_key(&mut session, key(KeyCode::Char('r')));
+    let yes = |s: &mut Session| handle_key(s, key(KeyCode::Char('y')));
+    let mut pages = String::new();
+    for _ in 0..12 {
+        let view = buffer_text(&drawn_at(&mut session, 100, 7));
+        assert!(
+            view.contains("│ Start a fresh attempt for root (Failed) on this board?"),
+            "{view}"
+        );
+        assert!(view.contains("│ Earlier writes or external actions may already have taken effect and could be repeated."), "{view}");
+        assert!(
+            view.lines()
+                .skip(1)
+                .take(5)
+                .filter(|line| !line.trim().is_empty())
+                .all(|line| line.starts_with("│ ")),
+            "{view}"
+        );
+        pages.push_str(&view);
+        if view.contains("y retry") {
+            break;
+        }
+        assert_eq!(yes(&mut session), Action::None);
+        handle_key(&mut session, key(KeyCode::PageDown));
+    }
+    assert!(
+        pages.contains("dependent-00") && pages.contains("dependent-39"),
+        "{pages}"
+    );
+    drawn_at(&mut session, 100, 4);
+    assert_eq!(yes(&mut session), Action::None);
+    drawn_at(&mut session, 100, 7);
+    assert!(matches!(yes(&mut session), Action::Submit(_)));
+}
+
+/// Buffered keys, paste and a cancelled selection cannot authorize a fresh delegate.
+#[test]
+fn retry_names_only_waiting_descendants_and_warns_before_confirmation() {
+    let mut session = Session::new("none");
+    let mut board = Board::declare(vec![
+        task("other", &[]),
+        task("b", &[]),
+        task("d", &["b"]),
+        task("unrelated", &["other"]),
+    ])
+    .expect("board");
+    board.refused(0);
+    board.refused(1);
+    publish(&mut session, &board);
+    let press = |s: &mut Session, c| handle_key(s, key(KeyCode::Char(c)));
+    handle_key(&mut session, key(KeyCode::F(6)));
+    let screen = |s: &mut Session| buffer_text(&drawn_at(s, 100, 24));
+    assert!(screen(&mut session).contains("r select retry"));
+    press(&mut session, 'r');
+    assert!(screen(&mut session).contains("other (Failed)"));
+    press(&mut session, 'r');
+    assert_eq!(press(&mut session, 'y'), Action::None);
+    let shown = screen(&mut session);
+    assert!(
+        shown.contains("fresh attempt for b (Failed)")
+            && shown.contains("Waiting on this task: d")
+            && !shown.contains("unrelated"),
+        "{shown}"
+    );
+    assert!(shown.contains("Earlier writes or external actions may already have taken effect and could be repeated."), "{shown}");
+    assert_eq!(handle_paste(&mut session, "y"), Action::None);
+    handle_key(&mut session, key(KeyCode::Esc));
+    assert!(session.confirmed_retry.is_none());
+    handle_key(&mut session, key(KeyCode::F(6)));
+    press(&mut session, 'r');
+    press(&mut session, 'r');
+    screen(&mut session);
+    assert!(matches!(press(&mut session, 'y'), Action::Submit(_)));
+    let retry = session.confirmed_retry.take().expect("confirmed");
+    assert_eq!(retry.id(), "b");
+    assert!(board.retry(&retry));
+    assert_eq!(board.ready(), [1]);
+}
+
+/// MODE-7. The retry question is put to the person in every mode, including the ones that answer
+/// every permission prompt, and only the `y` that follows the full question confirms it.
+///
+/// Rejects: a mode that confirms the retry for the person, and a retry confirmed before the
+/// question and warning were drawn.
+#[test]
+fn no_mode_answers_a_board_retry_for_the_person() {
+    use bravebot_agent::{ModeCause, PermissionMode};
+    for mode in [
+        PermissionMode::Ask,
+        PermissionMode::AcceptEdits,
+        PermissionMode::Plan,
+        PermissionMode::Auto,
+        PermissionMode::Bypass,
+    ] {
+        let mut session = Session::new("none");
+        session
+            .live_permission_mode()
+            .set_by(mode, ModeCause::Command);
+        let mut board = Board::declare(vec![task("b", &[]), task("d", &["b"])]).expect("board");
+        board.refused(0);
+        publish(&mut session, &board);
+        handle_key(&mut session, key(KeyCode::F(6)));
+        handle_key(&mut session, key(KeyCode::Char('r')));
+        assert!(session.confirmed_retry.is_none(), "{mode:?}");
+        assert_eq!(
+            handle_key(&mut session, key(KeyCode::Char('y'))),
+            Action::None,
+            "{mode:?} confirmed before the question was drawn"
+        );
+        assert!(session.confirmed_retry.is_none(), "{mode:?}");
+        let shown = buffer_text(&drawn_at(&mut session, 100, 24));
+        assert!(shown.contains("fresh attempt for b (Failed)"), "{shown}");
+        assert_eq!(handle_paste(&mut session, "y"), Action::None, "{mode:?}");
+        assert!(session.confirmed_retry.is_none(), "{mode:?}");
+        assert!(matches!(
+            handle_key(&mut session, key(KeyCode::Char('y'))),
+            Action::Submit(_)
+        ));
+        assert!(session.confirmed_retry.is_some(), "{mode:?}");
+        assert_eq!(session.permission_mode(), mode);
+    }
+}
+
 /// The saved worker is gone. Its row must wait for a fresh assignment, and the same
 /// record must not make the board available when swarm is off.
 #[test]
@@ -195,6 +365,9 @@ fn a_resumed_board_waits_for_a_new_delegate_only_with_swarm_enabled() {
         kind: "reader".into(),
         isolation: None,
         status: "running".into(),
+        previous: vec![],
+        remaining_rounds: None,
+        remaining_tokens: None,
         report: None,
     }];
     let mut config = a_config_needing_no_sign_in();

@@ -2,9 +2,36 @@
 
 use super::{Board, DelegateId, Duration, Instant, Status, Task};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Snapshot {
+    identity: std::sync::Arc<()>,
     pub groups: [Group; 5],
+}
+
+// The handle is not part of what the view displays.
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.groups == other.groups
+    }
+}
+impl Eq for Snapshot {}
+
+/// A selection in one snapshot, never serialized or read from a tool call.
+#[derive(Debug, Clone)]
+pub struct Retry {
+    identity: std::sync::Arc<()>,
+    id: String,
+    status: Status,
+    previous: usize,
+}
+
+impl Retry {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn status(&self) -> Status {
+        self.status
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +49,9 @@ impl Group {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskView {
     pub id: String,
+    pub(super) eligible: bool,
+    /// Ended attempts in order. The group gives the current attempt's status.
+    pub previous: Vec<Status>,
     pub delegate: Option<DelegateId>,
     pub elapsed: Duration,
     pub waiting: Option<Wait>,
@@ -39,6 +69,48 @@ pub enum Wait {
 }
 
 impl Snapshot {
+    /// Only an explicit choice can resume stopped work.
+    pub fn retries(&self) -> impl Iterator<Item = Retry> + '_ {
+        self.groups
+            .iter()
+            .filter(|g| matches!(g.status, Status::Failed | Status::Stopped))
+            .flat_map(move |g| {
+                g.tasks
+                    .iter()
+                    .filter(|task| task.eligible)
+                    .map(move |task| Retry {
+                        identity: self.identity.clone(),
+                        id: task.id.clone(),
+                        status: g.status,
+                        previous: task.previous.len(),
+                    })
+            })
+    }
+
+    /// Each waiting descendant once in board order, even when several paths reach it.
+    pub fn affected(&self, retry: &Retry) -> Vec<&str> {
+        let waiting = &self.groups[0].tasks;
+        let mut seen = std::collections::BTreeSet::from([retry.id()]);
+        loop {
+            let before = seen.len();
+            for task in waiting {
+                if let Some(Wait::Dependencies { blocked_by, .. }) = &task.waiting
+                    && blocked_by.iter().any(|id| seen.contains(id.as_str()))
+                {
+                    seen.insert(&task.id);
+                }
+            }
+            if seen.len() == before {
+                break;
+            }
+        }
+        waiting
+            .iter()
+            .map(|task| task.id.as_str())
+            .filter(|id| seen.contains(id))
+            .collect()
+    }
+
     /// Visit paths from `id` to failed or stopped roots in dependency order. Return false
     /// from `visit` to stop, for example once the visible page is full.
     pub fn blocked_paths(&self, id: &str, mut visit: impl FnMut(&[&str], Status) -> bool) {
@@ -72,6 +144,41 @@ impl Snapshot {
 }
 
 impl Board {
+    fn eligible(&self, task: &Task) -> bool {
+        matches!(task.status, Status::Failed | Status::Stopped)
+            && task.previous.len() < super::MOST_ATTEMPTS - 1
+            && task.has_budget()
+            && self.dependencies_finished(task)
+    }
+
+    /// Validate against the live board, not the fields of the displayed snapshot.
+    pub fn retry_index(&self, retry: &Retry) -> Option<usize> {
+        if !std::sync::Arc::ptr_eq(&self.identity, &retry.identity) {
+            return None;
+        }
+        self.tasks.iter().position(|task| {
+            task.id == retry.id
+                && task.status == retry.status
+                && task.previous.len() == retry.previous
+                && self.eligible(task)
+        })
+    }
+
+    /// Reopen only the attempt the person saw. The ordinary scheduler checks all prerequisites
+    /// and runs the normal delegate gates before assigning a fresh delegate.
+    pub fn retry(&mut self, retry: &Retry) -> bool {
+        let Some(at) = self.retry_index(retry) else {
+            return false;
+        };
+        self.identity = Default::default();
+        let task = &mut self.tasks[at];
+        task.previous.push(task.status);
+        task.status = Status::Waiting;
+        task.delegate = None;
+        task.took = Duration::ZERO;
+        true
+    }
+
     /// Mark every waiting task reachable from a failure or stop, in any declaration order.
     fn blocked(&self) -> Vec<&str> {
         let mut blocked: Vec<_> = self
@@ -149,6 +256,8 @@ impl Board {
                     };
                     TaskView {
                         id: task.id.clone(),
+                        previous: task.previous.clone(),
+                        eligible: self.eligible(task),
                         delegate: task.delegate,
                         elapsed: task
                             .started_at
@@ -159,6 +268,9 @@ impl Board {
                 .collect();
             Group { status, tasks }
         });
-        Snapshot { groups }
+        Snapshot {
+            identity: self.identity.clone(),
+            groups,
+        }
     }
 }

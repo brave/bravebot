@@ -1433,14 +1433,27 @@ impl DelegateSpec {
         &self.without
     }
 
+    /// A fresh attempt keeps the smaller of its current definition and what the task
+    /// has left. A later definition cannot remove an earlier token cap.
+    pub fn restrict_attempt(&mut self, rounds: Option<usize>, tokens: Option<u64>) {
+        if let Some(left) = rounds {
+            self.rounds = self.rounds.min(left);
+        }
+        self.budget = Self::lower_budget(self.budget, tokens);
+    }
+
+    fn lower_budget(current: Option<u64>, tokens: Option<u64>) -> Option<u64> {
+        match (current, tokens) {
+            (Some(held), Some(asked)) => Some(held.min(asked)),
+            (held, asked) => held.or(asked),
+        }
+    }
+
     /// Lower the budget to this figure where it is below the one it carries. A figure from the
     /// call or the parent's remainder can only restrict what a vouched definition set
     /// (DELEGATE-29), so it never raises it.
     pub(crate) fn budgeted_to(mut self, tokens: Option<u64>) -> Self {
-        self.budget = match (self.budget, tokens) {
-            (Some(held), Some(asked)) => Some(held.min(asked)),
-            (held, asked) => held.or(asked),
-        };
+        self.budget = Self::lower_budget(self.budget, tokens);
         self
     }
 

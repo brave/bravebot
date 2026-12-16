@@ -63,10 +63,14 @@ fn run_recorded(
 }
 
 #[derive(Default)]
-struct Boards(Vec<Snapshot>);
+struct Boards(Vec<Snapshot>, Vec<Vec<StoredTask>>);
 
 impl bravebot_agent::report::Reporter for Boards {
     fn todos(&mut self, _: Vec<bravebot_core::todo::Row>) {}
+
+    fn save_board(&mut self, rows: Vec<StoredTask>) {
+        self.1.push(rows);
+    }
 
     fn board_changed(&mut self, board: Snapshot) {
         self.0.push(board);
@@ -320,6 +324,493 @@ fn a_task_whose_dependency_failed_is_never_started() {
     );
 }
 
+/// A failed write attempt spent one of two rounds. Even the same write needs a new
+/// approval and the last round leaves the retry stopped, with no third attempt.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn retry_asks_again_for_the_same_write_and_spends_only_the_remaining_round() {
+    let scratch = Scratch::new("retry-write");
+    let home = Scratch::new("retry-write-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("agents");
+    std::fs::write(home.path.join("agents/scribe.md"), "---\nname: scribe\ndescription: Writes a file.\nkind: worker\nrounds: 2\n---\nWrite the file.\n").expect("definition");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let board = serde_json::json!({"tasks":[{"id":"first", "title":"write", "instruction":FIRST, "kind":"scribe"}]}).to_string();
+    let write = || tool_request("write_file", r#"{"path":"note","contents":"ok"}"#);
+    let mut conversation = Conversation::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    let mut programs = TrustedPrograms::new();
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    // A trusted write records the path (TRUST-4). Ask even on a now trusted path.
+    let (permissions, rejected) = bravebot_core::permissions::Permissions::parse(
+        &[],
+        &["Edit(note)".into()],
+        &[],
+        &bravebot_core::permissions::Anchors::none(),
+    );
+    assert!(rejected.is_empty());
+    let mut choice = None;
+    for attempt in 0..3 {
+        let mut task = Task::new(PLANNER)
+            .with_permissions(permissions.clone())
+            .with_home(Some(home.path.clone()))
+            .offering_every_tool_in_full();
+        let rules = if attempt == 0 {
+            vec![
+                the_planner(tool_request("team_board", &board)),
+                (FIRST, vec![write()]),
+            ]
+        } else {
+            task = task.retry_board_task(choice.clone().expect("selection"));
+            vec![
+                (PLANNER, vec![reply_with("done")]),
+                (FIRST, vec![write(), reply_with("report")]),
+            ]
+        };
+        let (endpoint, received) = serve_by_marker(rules);
+        let mut config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
+            max_retries: Some(2),
+            ..Default::default()
+        });
+        config.swarm = true;
+        let mut sink = RecordingSink::new();
+        let result = turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &task,
+            &mut conversation,
+            &mut asked,
+            &mut Boards::default(),
+            &mut sink,
+            trust,
+            programs,
+            None,
+            &Cancel::new(),
+        );
+        trust = result.decisions.trust;
+        programs = result.decisions.programs;
+        if attempt == 2 {
+            assert!(matches!(result.outcome, Err(turn::TurnError::Precommit(_))));
+            assert!(sink.events().is_empty());
+            assert_eq!(received.try_iter().count(), 0);
+            break;
+        }
+        result.outcome.expect("turn");
+        assert_eq!(started_tasks(sink.events()), ["first"]);
+        assert_eq!(asked.writes.len(), attempt + 1);
+        assert!(scratch.path.join("note").exists());
+        let view = conversation.board().snapshot();
+        if attempt == 0 {
+            assert_eq!(view.groups[3].count(), 1);
+            // Restore the original state: an unchanged file would need no write.
+            std::fs::remove_file(scratch.path.join("note")).expect("first write landed");
+            choice = view.retries().next();
+        } else {
+            assert_eq!(view.groups[4].count(), 1);
+            assert!(view.retries().next().is_none());
+        }
+    }
+}
+
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn round_trip(conversation: &Conversation) -> Conversation {
+    let saved = serde_json::to_string(&conversation.snapshot()).expect("save");
+    Conversation::restored(serde_json::from_str(&saved).expect("resume"))
+}
+
+/// A retry may release the join but must not resume unrelated interrupted work.
+/// The restored prerequisites must reach their consumers only by reference.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+fn retry_releases_only_the_diamond_join_once_live_and_after_resume() {
+    const JOIN: &str = "TASK-JOIN-MARKER";
+    const OTHER_WORDS: &str = "THIRD-REPORT-WORDS";
+    let board = serde_json::json!({"tasks":[
+        {"id":"a","title":"root","instruction":FIRST},
+        {"id":"b","title":"left","instruction":SECOND,"dependencies":["a"]},
+        {"id":"c","title":"right","instruction":THIRD,"dependencies":["a"]},
+        {"id":"d","title":"join","instruction":JOIN,"dependencies":["b","c"]}
+    ]});
+    for resume in [false, true] {
+        let mut conversation = Conversation::new();
+        let (original, trail) = run_recorded(
+            "retry-diamond",
+            true,
+            None,
+            Integrity::Trusted,
+            PLANNER,
+            &mut conversation,
+            vec![
+                the_planner(tool_request("team_board", &board.to_string())),
+                (FIRST, vec![reply_with(FIRST_WORDS)]),
+                (THIRD, vec![reply_with(OTHER_WORDS)]),
+                (
+                    SECOND,
+                    vec![tool_request(
+                        "read_file",
+                        r#"{"path":"failed-attempt-only"}"#,
+                    )],
+                ),
+            ],
+        );
+        assert_eq!(started_tasks(&trail), ["a", "b", "c"]);
+        assert!(
+            delegates(&original)
+                .iter()
+                .any(|body| body.contains("failed-attempt-only"))
+        );
+        let before = conversation.snapshot().board;
+        assert_eq!(
+            before.iter().map(|t| t.status.as_str()).collect::<Vec<_>>(),
+            ["finished", "failed", "finished", "waiting"]
+        );
+        if resume {
+            let mut saved = conversation.snapshot();
+            let mut unrelated = before[0].clone();
+            unrelated.id = "unrelated".into();
+            unrelated.status = "running".into();
+            unrelated.report = None;
+            saved.board.push(unrelated.clone());
+            for status in ["failed", "stopped"] {
+                let mut blocked = before[3].clone();
+                blocked.id = format!("join-{status}");
+                blocked.dependencies = vec!["b".into(), status.into()];
+                unrelated.id = status.into();
+                unrelated.status = status.into();
+                saved.board.extend([unrelated.clone(), blocked]);
+            }
+            conversation = round_trip(&Conversation::restored(saved));
+        }
+        let view = conversation.board().snapshot();
+        let choice = view.retries().next().expect("b");
+        assert_eq!(choice.id(), "b");
+        if !resume {
+            assert_eq!(view.affected(&choice), ["d"]);
+        } else {
+            assert_eq!(view.affected(&choice), ["d", "join-failed", "join-stopped"]);
+        }
+        let scratch = Scratch::new("retry-join");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) = serve_by_marker(vec![
+            (PLANNER, vec![reply_with("done")]),
+            (SECOND, vec![reply_with("fresh-left-report")]),
+            (JOIN, vec![reply_with("joined")]),
+        ]);
+        let mut config = config_for(&endpoint);
+        config.swarm = true;
+        config.max_running_delegates = Some(1);
+        let mut sink = RecordingSink::new();
+        turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new(PLANNER)
+                .retry_board_task(choice)
+                .offering_every_tool_in_full(),
+            &mut conversation,
+            &mut answers::Answers::new(RunDecision::reject()),
+            &mut Boards::default(),
+            &mut sink,
+            bravebot_agent::workspace::trust_store(workspace.root()),
+            TrustedPrograms::new(),
+            None,
+            &Cancel::new(),
+        )
+        .outcome
+        .expect("retry");
+        assert_eq!(started_tasks(sink.events()), ["b", "d"]);
+        let requests: Vec<_> = received.try_iter().collect();
+        let workers = delegates(&requests);
+        assert_eq!(workers.len(), 2);
+        assert!(workers[0].contains(SECOND));
+        assert!(!workers[0].contains("failed-attempt-only"));
+        assert!(!workers[0].contains(OTHER_WORDS));
+        assert!(!workers[0].contains("The report of task c"));
+        // The planner's conversation replays the whole board it wrote, so a delegate that
+        // inherited it would hold the other tasks' instructions. (`delegates` drops any request
+        // holding the planner's marker, so `workers.len()` above also fails on an inheritor.)
+        assert!(!workers[0].contains(THIRD) && !workers[0].contains(JOIN));
+        assert_eq!(requests.iter().filter(|r| r.contains(PLANNER)).count(), 1);
+        assert!(workers[1].contains(JOIN) && workers[1].contains("fresh-left-report"));
+        for (body, source, words) in [
+            (workers[0], "a", FIRST_WORDS),
+            (workers[1], "c", OTHER_WORDS),
+        ] {
+            assert_eq!(body.contains(words), !resume);
+            if resume {
+                assert!(
+                    body.contains(&format!("The report of task {source} (label (U,pub))"))
+                        && body.contains("ref:")
+                );
+            }
+        }
+        let restored = round_trip(&conversation);
+        let after = restored.snapshot().board;
+        if resume {
+            let (_, ordinary) = run_recorded(
+                "resume-unrelated",
+                true,
+                Some(1),
+                Integrity::Trusted,
+                PLANNER,
+                &mut conversation,
+                vec![
+                    the_planner(reply_with("waiting")),
+                    (FIRST, vec![reply_with("independent")]),
+                ],
+            );
+            assert_eq!(started_tasks(&ordinary), ["unrelated"]);
+            for rows in [&after, &conversation.snapshot().board] {
+                assert_eq!(
+                    rows[5..]
+                        .iter()
+                        .map(|t| t.status.as_str())
+                        .collect::<Vec<_>>(),
+                    ["failed", "waiting", "stopped", "waiting"]
+                );
+            }
+        }
+        assert_eq!(after[0], before[0]);
+        assert_eq!(after[2], before[2]);
+        assert_eq!(after[1].status, "finished");
+        assert_eq!(after[3].status, "finished");
+        assert_eq!(
+            restored.board().snapshot().groups[2].tasks[1].previous,
+            [Status::Failed]
+        );
+    }
+}
+
+/// Records predating retry have no history or limits. A saved zero must not become
+/// the absence of a limit on the next load.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn retry_limits_survive_resume_and_old_records_have_no_prior_bound() {
+    let mut saved = Conversation::new().snapshot();
+    let old: StoredTask = serde_json::from_str(
+        r#"{"id":"one","title":"one","kind":"reader","instruction":"work","status":"failed"}"#,
+    )
+    .expect("old task");
+    assert!(old.previous.is_empty());
+    assert_eq!((old.remaining_rounds, old.remaining_tokens), (None, None));
+    saved.board.push(old);
+    for (rounds, tokens, eligible) in [
+        (None, None, true),
+        (Some(1), Some(2), true),
+        (Some(0), Some(2), false),
+        (Some(1), Some(0), false),
+    ] {
+        saved.board[0].remaining_rounds = rounds;
+        saved.board[0].remaining_tokens = tokens;
+        let restored = round_trip(&Conversation::restored(saved.clone()));
+        assert_eq!(restored.board().tasks()[0].remaining(), (rounds, tokens));
+        assert_eq!(
+            restored.board().snapshot().retries().next().is_some(),
+            eligible
+        );
+    }
+}
+
+/// A saved selection grants nothing after resume. Current limits and swarm permission
+/// must be checked even for a fresh selection, before any request or delegate starts.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn retry_rejects_stale_exhausted_and_revoked_starts() {
+    let mut original = Conversation::new();
+    run_turn(
+        "retry-denied",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut original,
+        vec![the_planner(tool_request("team_board", &two_tasks()))],
+    );
+    let scratch = Scratch::new("retry-refused");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    for (stale, swarm, rounds, tokens) in [
+        (true, true, None, None),
+        (false, false, None, None),
+        (false, true, Some(0), None),
+        (false, true, None, Some(0)),
+    ] {
+        let mut conversation = round_trip(&original);
+        let view = if stale {
+            original.board()
+        } else {
+            conversation.board()
+        }
+        .snapshot();
+        let choice = view.retries().next().expect("failed");
+        let (endpoint, received) = serve_by_marker(vec![
+            (PLANNER, vec![reply_with("done")]),
+            (FIRST, vec![reply_with("unexpected")]),
+        ]);
+        let mut config = config_for(&endpoint);
+        config.swarm = swarm;
+        let mut sink = RecordingSink::new();
+        let result = turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new(PLANNER)
+                .retry_board_task(choice)
+                .with_run_limits(turn::RunLimits { rounds, tokens })
+                .offering_every_tool_in_full(),
+            &mut conversation,
+            &mut answers::Answers::new(RunDecision::reject()),
+            &mut Boards::default(),
+            &mut sink,
+            bravebot_agent::workspace::trust_store(workspace.root()),
+            TrustedPrograms::new(),
+            None,
+            &Cancel::new(),
+        );
+        assert!(matches!(result.outcome, Err(turn::TurnError::Precommit(_))));
+        assert_eq!(received.try_iter().count(), 0);
+        assert!(sink.events().is_empty());
+        assert_eq!(conversation.snapshot().board, original.snapshot().board);
+    }
+}
+
+/// A previously permitted checkout cannot be replaced with a run in the person's
+/// directory when the new sandbox forbids it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn retry_under_read_only_sandbox_starts_no_checkout_delegate() {
+    let mut saved = Conversation::new().snapshot();
+    saved.board.push(serde_json::from_str(r#"{"id":"one","title":"one","kind":"worker","instruction":"TASK-FIRST-MARKER","isolation":"checkout","status":"failed","remaining_rounds":4}"#).expect("failed checkout task"));
+    let mut conversation = Conversation::restored(saved);
+    let choice = conversation
+        .board()
+        .snapshot()
+        .retries()
+        .next()
+        .expect("selection");
+    let scratch = Scratch::new("retry-checkout");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (PLANNER, vec![reply_with("done")]),
+        (FIRST, vec![reply_with("unexpected")]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    let mut sink = RecordingSink::new();
+    turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new(PLANNER)
+            .retry_board_task(choice)
+            .with_confined_runs(true)
+            .with_sandbox_mode(bravebot_sandbox::SandboxMode::ReadOnly)
+            .offering_every_tool_in_full(),
+        &mut conversation,
+        &mut answers::Answers::new(RunDecision::reject()),
+        &mut Boards::default(),
+        &mut sink,
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    )
+    .outcome
+    .expect("report refusal");
+    assert!(started_tasks(sink.events()).is_empty());
+    assert_eq!(
+        board_entries(sink.events()),
+        ["the person confirmed a retry of task 'one'"]
+    );
+    assert!(sink.events().iter().any(|event| matches!(event, bravebot_core::event::Event::GateBlocked { gate: "delegate", reason, .. } if reason.contains("refused for its checkout: read-only-sandbox;"))));
+    assert!(delegates(&received.try_iter().collect::<Vec<_>>()).is_empty());
+    let after = round_trip(&conversation).snapshot().board;
+    assert_eq!(after[0].status, "failed");
+    assert_eq!(after[0].previous, ["failed"]);
+    assert_eq!(after[0].remaining_rounds, Some(4));
+}
+
+/// Retry a real failed delegate and release its dependent without another planner action.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_confirmed_retry_starts_a_fresh_delegate_before_a_tool_free_report() {
+    let mut conversation = Conversation::new();
+    run_turn(
+        "team-board-original",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![the_planner(tool_request("team_board", &two_tasks()))],
+    );
+    let choice = conversation
+        .board()
+        .snapshot()
+        .retries()
+        .next()
+        .expect("failed task");
+    let scratch = Scratch::new("team-board-retry");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (PLANNER, vec![reply_with("reported")]),
+        (FIRST, vec![reply_with("fresh report")]),
+        (SECOND, vec![reply_with("dependent done")]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    let mut sink = RecordingSink::new();
+    let mut boards = Boards::default();
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new(PLANNER)
+            .retry_board_task(choice)
+            .offering_every_tool_in_full(),
+        &mut conversation,
+        &mut answers::Answers::new(RunDecision::reject()),
+        &mut boards,
+        &mut sink,
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("retry");
+    assert_eq!(started_tasks(sink.events()), ["first", "second"]);
+    assert_eq!(
+        board_entries(sink.events()),
+        [
+            "the person confirmed a retry of task 'first'",
+            "the driver started delegate d1 for the task 'first' of the board",
+            "the driver started delegate d2 for the task 'second' of the board",
+        ]
+    );
+    let requests: Vec<_> = received.try_iter().collect();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[0].contains(FIRST) && !requests[0].contains(PLANNER));
+    assert!(requests[1].contains(SECOND) && requests[1].contains("fresh report"));
+    assert!(requests[2].contains(PLANNER) && tool_names(&requests[2]).is_empty());
+    assert_eq!(
+        boards
+            .1
+            .iter()
+            .map(|rows| (rows[0].status.as_str(), rows[1].status.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("waiting", "waiting"),
+            ("running", "waiting"),
+            ("finished", "waiting"),
+            ("finished", "running"),
+            ("finished", "finished")
+        ]
+    );
+    assert!(boards.1.iter().all(|rows| rows[0].previous == ["failed"]));
+    assert_eq!(boards.1[2][0].report.as_deref(), Some("fresh report"));
+    let done = boards.0.last().expect("final snapshot");
+    assert_eq!(done.groups[2].count(), 2);
+    assert_eq!(done.groups[2].tasks[0].previous, [Status::Failed]);
+}
+
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn tool_names(body: &str) -> Vec<String> {
     let request: serde_json::Value = serde_json::from_str(body).expect("the request is JSON");
@@ -425,6 +916,9 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
         isolation: None,
         status: status.to_string(),
         attempt: 0,
+        previous: vec![],
+        remaining_rounds: None,
+        remaining_tokens: None,
         report: report.map(str::to_string),
     };
     let mut saved = Conversation::new().snapshot();
@@ -900,19 +1394,29 @@ fn a_failed_diamond_stays_visible_as_independent_tasks_share_one_slot() {
     }
 }
 
-/// The ids of the tasks the trail says the driver started, in order.
-fn started_tasks(trail: &[bravebot_core::event::Event]) -> Vec<String> {
+/// A confirmation and a delegate start are separate entries even if admission fails.
+fn board_entries(trail: &[bravebot_core::event::Event]) -> Vec<&str> {
     trail
         .iter()
         .filter_map(|event| match event {
             bravebot_core::event::Event::GatePassed {
                 gate: "team_board",
                 detail,
-            } => detail
+            } => Some(detail.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The ids of the tasks the trail says the driver started, in order.
+fn started_tasks(trail: &[bravebot_core::event::Event]) -> Vec<String> {
+    board_entries(trail)
+        .into_iter()
+        .filter_map(|detail| {
+            detail
                 .split_once("for the task '")
                 .and_then(|(_, rest)| rest.split_once('\''))
-                .map(|(id, _)| id.to_string()),
-            _ => None,
+                .map(|(id, _)| id.to_string())
         })
         .collect()
 }

@@ -9,7 +9,8 @@ governs:
   - crates/core/src/board.rs
   - crates/core/src/policy.rs
 documented-by:
-  - none (gap: a page on running a team of delegates from a board is owed)
+  - docs/website/docs/using/interactive-mode.md
+  - docs/website/docs/customize/configuration.md
 ---
 
 ## Scope

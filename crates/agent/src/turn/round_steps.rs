@@ -2598,6 +2598,12 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         .board()
         .ready()
         .into_iter()
+        .filter(|&at| {
+            state
+                .retry_scope
+                .as_ref()
+                .is_none_or(|ids| ids.contains(conversation.board().tasks()[at].id()))
+        })
         .map(|at| {
             let task = &conversation.board().tasks()[at];
             (
@@ -2664,12 +2670,16 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     }
     for (at, task_id, refusal) in refused_now {
         conversation.board_mut().refused(at);
+        reporter.save_board(conversation.stored_board());
         state.refused_tasks.push((task_id, refusal));
     }
     let mail = std::sync::Arc::clone(conversation.mail());
     for (at, task_id, mut seeded) in started {
         if let Some((id, first)) = seeded.first_mut() {
+            let (rounds, tokens) = conversation.board().tasks()[at].remaining();
+            first.spec.restrict_attempt(rounds, tokens);
             conversation.board_mut().started(at, *id);
+            reporter.save_board(conversation.stored_board());
             policy.record_team_start(&task_id, *id);
             mail.started(&task_id, *id);
             first.team = Some(crate::messages::Team::new(

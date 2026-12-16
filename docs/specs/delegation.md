@@ -2111,7 +2111,7 @@ A bound that lifts when a running delegate ends is the ceiling on running delega
 ([DELEGATE-7](#DELEGATE-7)). The gate says whether a refusal is that one, as a value it returns and
 not from the words of the refusal. For any other refusal, such as the checkout a task asks for under
 the sandbox mode `read-only` ([CHECKOUT-5](checkouts.md#CHECKOUT-5)), the driver sets the task
-`failed`, so it is not tried again and no task that depends on it starts. It then tries the tasks
+`failed`, so it is not tried again automatically and no task that depends on it starts. It then tries the tasks
 listed after it and tells the planner, in the sentence the refusal gave, which task was not started.
 A task that does not depend on the refused one starts as it would have.
 
@@ -2184,6 +2184,23 @@ and a task that depends on it is given a reference and not the words ([DELEGATE-
 Saving the board again writes the words back as they were read. The board's revision
 ([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6)) is saved with it and read back, so an append written
 against a revision before a resume is judged against the same revision after it.
+
+Each task keeps its prior outcomes in order and its remaining rounds and token budget.
+Zero means exhausted. Older records have no prior outcomes or recorded limits. A history
+with more than 63 prior outcomes or any outcome other than `failed` or `stopped` invalidates
+the board. A task restored without a report that would otherwise wait with no allowance
+left stays stopped. A retry that the record shows as `running` was started again before its
+run was charged, so what it spent is not in the record. It is restored `stopped` with no
+rounds left and is not given back the allowance it had before that run. A first attempt shown
+as `running` has no earlier run to charge, restores as `waiting` and starts again. A task
+recorded `stopped` keeps the allowance the record holds. A selection never survives a restore.
+
+`verified-by: bravebot_core::board::an_interrupted_retry_does_not_regain_its_pre_run_allowance`
+
+`verified-by: bravebot_agent::team_board::retry_limits_survive_resume_and_old_records_have_no_prior_bound`
+`verified-by: bravebot_session::sessions::a_board_checkpoint_survives_without_a_completed_turn`
+
+`verified-by: bravebot_agent::team_board::retry_releases_only_the_diamond_join_once_live_and_after_resume`
 
 `verified-by: bravebot_core::board::a_saved_board_restores_with_running_tasks_waiting`
 `verified-by: bravebot_core::board::an_edited_record_restores_no_board_or_a_waiting_task`
@@ -2288,8 +2305,12 @@ ninth is refused to its sender as full. A refused send asks nobody.
 The audit trail records, for each message, the sender's delegate number, the receiver's delegate
 number, the label and the length, and no text ([DELEGATE-13](#DELEGATE-13),
 [MSG-11](session-messages.md#MSG-11)). It records each board write with the number of tasks and a
-refusal with its kind. It records each start the driver makes from the board with the task id and
+refusal with its kind. It records each accepted retry confirmation with the task id, even if the
+delegate cannot start. It records each start the driver makes from the board with the task id and
 the delegate number.
+
+`verified-by: bravebot_agent::team_board::a_confirmed_retry_starts_a_fresh_delegate_before_a_tool_free_report`
+`verified-by: bravebot_agent::team_board::retry_under_read_only_sandbox_starts_no_checkout_delegate`
 
 `verified-by: bravebot_agent::tools::tests::team_board::a_task_of_a_team_sends_text_to_a_declared_task_and_the_trail_names_both_delegates`
 `verified-by: bravebot_agent::team_board::the_trail_records_the_board_write_and_each_start_by_task_id_and_delegate_number`
@@ -2408,6 +2429,32 @@ survive resume.
 
 `verified-by: bravebot_agent::turn::board_time_stops_at_the_delegates_end_and_not_at_its_collection`
 `verified-by: bravebot_core::board::a_measured_run_fixes_the_elapsed_time_of_a_finished_failed_or_stopped_task`
+
+The view lists previous outcomes in order. Only the person can select a failed or stopped
+attempt for retry. The driver checks the board identity, task id, status and attempt number
+before returning that task alone to `waiting`. The board keeps completed tasks. A task has at
+most 64 attempts including the current one, so the driver never drops an outcome to make room.
+The ordinary scheduler starts a fresh delegate under current permissions with the declared
+instruction, kind, isolation and dependency reports. The planner has no retry tool. The retry
+turn starts only the selected task and waiting descendants as their prerequisites finish.
+Unrelated work waits for an ordinary turn. The retry turn asks the planner for a report
+without tools after collecting the delegates.
+
+`verified-by: bravebot_agent::team_board::retry_rejects_stale_exhausted_and_revoked_starts`
+`verified-by: bravebot_agent::team_board::retry_under_read_only_sandbox_starts_no_checkout_delegate`
+
+A confirmation expires on any change to a task's status. Each
+attempt goes through the current permission rules. The retry confirmation approves no write or
+run. The driver subtracts the rounds and budgeted tokens spent on each attempt from its limits.
+A fresh attempt gets at most the remainder and at most its current definition's limits. A task
+with no rounds or budget left, or whose worker lost its accounting, cannot be retried.
+
+`verified-by: bravebot_core::board::a_stopped_task_needs_a_current_explicit_selection`
+`verified-by: bravebot_core::board::retry_uses_only_the_remaining_rounds_and_budget`
+`verified-by: bravebot_agent::team_board::retry_asks_again_for_the_same_write_and_spends_only_the_remaining_round`
+`verified-by: bravebot_tui::app::tests::board::retry_preview_shows_the_waiting_join_before_confirming_the_failed_branch`
+`verified-by: bravebot_core::board::retry_keeps_completed_tasks_and_all_prior_outcomes`
+`verified-by: bravebot_agent::team_board::a_confirmed_retry_starts_a_fresh_delegate_before_a_tool_free_report`
 
 A waiting task lists its unfinished prerequisites and every path through waiting tasks to a
 failed or stopped prerequisite. When all prerequisites are finished it waits for a delegate slot.

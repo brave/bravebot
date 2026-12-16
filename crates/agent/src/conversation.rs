@@ -726,6 +726,15 @@ impl Conversation {
         &self.board
     }
 
+    /// The same record for a live update and a completed turn (DELEGATE-41).
+    pub(crate) fn stored_board(&self) -> Vec<StoredTask> {
+        self.board
+            .rows()
+            .into_iter()
+            .map(StoredTask::from_row)
+            .collect()
+    }
+
     /// The board, for the driver to set a task's status from what it observed (DELEGATE-37).
     pub(crate) fn board_mut(&mut self) -> &mut bravebot_core::board::Board {
         &mut self.board
@@ -2389,6 +2398,12 @@ pub struct StoredTask {
     /// which is where a record written without it reads.
     #[serde(default, skip_serializing_if = "is_zero_attempts")]
     pub attempt: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_rounds: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
 }
@@ -2404,6 +2419,9 @@ impl StoredTask {
             isolation: row.isolation,
             status: row.status,
             attempt: row.attempt,
+            previous: row.previous,
+            remaining_rounds: row.remaining_rounds,
+            remaining_tokens: row.remaining_tokens,
             report: row.report,
         }
     }
@@ -2418,6 +2436,9 @@ impl StoredTask {
             isolation: self.isolation,
             status: self.status,
             attempt: self.attempt,
+            previous: self.previous,
+            remaining_rounds: self.remaining_rounds,
+            remaining_tokens: self.remaining_tokens,
             report: self.report,
         }
     }
@@ -2538,12 +2559,7 @@ impl Conversation {
                 .count(),
             left_out: self.out_of_request(),
             pinned: self.pinned.clone(),
-            board: self
-                .board
-                .rows()
-                .into_iter()
-                .map(StoredTask::from_row)
-                .collect(),
+            board: self.stored_board(),
             board_revision: self.board.revision(),
             acceptance: self.board.acceptance_row().map(StoredAcceptance::from_row),
         }

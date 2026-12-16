@@ -891,6 +891,17 @@ The last snapshot remains available after the turn unless it still shows a runni
 that case the terminal closes the view and discards the stale snapshot because
 [delegates cannot outlive the turn](delegation.md#DELEGATE-17).
 
+Between turns, `r` selects the first failed or stopped task eligible for another attempt.
+Pressing it again selects the next one. The terminal shows the task id, status and every waiting
+descendant once, and warns that earlier writes or external actions might be repeated. The
+question and warning stay visible while the list scrolls. Only `y` after the final line is shown
+with the full question, warning and confirmation keys confirms the selection. Closing the board
+cancels it. The driver checks the selection again under [DELEGATE-50](delegation.md#DELEGATE-50).
+
+`verified-by: bravebot_tui::app::tests::board::retry_keeps_the_question_and_warning_visible_while_paging`
+
+`verified-by: bravebot_tui::app::tests::board::retry_names_only_waiting_descendants_and_warns_before_confirmation`
+
 **Why.** A delegate report cannot tell the person which other tasks are waiting for that
 result. The driver knows both the dependencies and whether a delegate slot is available.
 

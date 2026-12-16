@@ -4193,6 +4193,16 @@ board-elapsed = { $seconds }s
 board-slot = ready, waiting for a delegate slot
 board-dependencies = waiting for { $ids }
 board-paths = Blocked paths
+board-retry-key = r select retry
+board-retry-next = r next task  ·  ↓ scroll  ·  Esc cancel
+board-retry-confirm = y retry  ·  r next task  ·  Esc cancel
+board-retry-question = Start a fresh attempt for { $id } ({ $status }) on this board?
+board-retry-warning = Earlier writes or external actions may already have taken effect and could be repeated.
+board-retry-affected = Waiting on this task: { $ids }
+board-retry-none = No tasks are waiting on this task.
+board-retry-history = Previous attempts: { $statuses }
+board-retry-report = Report the outcome of the board retry for { $id } and its dependents.
+board-retry-unavailable = This attempt is no longer available to retry.
 
 # The list of every delegate this turn has spawned, with the session above them.
 watching-list-title = delegates

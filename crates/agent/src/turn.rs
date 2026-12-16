@@ -1941,6 +1941,13 @@ fn collect_delegates<S: Sink, R: Reporter>(
         if let Some((took, _)) = ran {
             conversation.board_mut().ran_for(id, took);
         }
+        conversation.board_mut().charge(
+            id,
+            limit.rounds,
+            ran.map(|(_, rounds)| rounds),
+            limit.budget,
+            tokens,
+        );
         let (mut note, mut body, failed, reported, from) = match delegated {
             Ok(delegated) => {
                 // The whole of what the delegate cost is the turn's spend. Only what its own budget
@@ -1969,6 +1976,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                         .finished(id, delegated.report.clone()),
                 }
                 if policy.swarm() && !conversation.board().is_empty() {
+                    reporter.save_board(conversation.stored_board());
                     reporter.board_changed(conversation.board().snapshot());
                 }
                 let rounds = ran.map_or(0, |(_, rounds)| rounds);
@@ -2053,6 +2061,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     false => conversation.board_mut().failed(id),
                 }
                 if policy.swarm() && !conversation.board().is_empty() {
+                    reporter.save_board(conversation.stored_board());
                     reporter.board_changed(conversation.board().snapshot());
                 }
                 // All of what a delegate did before it failed is the delegate's, whatever its own
@@ -2552,6 +2561,19 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
     retained: Option<&mut Decisions>,
     handback: Handback<'_>,
 ) -> Result<Outcome, TurnError> {
+    // A stale confirmation must not fire turn hooks or even append a prompt.
+    if let Some(retry) = &task.board_retry
+        && (task.delegate.is_some()
+            || !config.swarm
+            || task.rounds == Some(0)
+            || task.limits.rounds == Some(0)
+            || task.limits.tokens == Some(0)
+            || conversation.board().retry_index(retry).is_none())
+    {
+        return Err(TurnError::Precommit(
+            t!(board_retry_unavailable).to_string(),
+        ));
+    }
     let Handback {
         said_about_hooks,
         rounds_taken,
@@ -2947,6 +2969,8 @@ struct State<'s> {
     /// question about this turn, so an unanswered question is not put again every round. Cleared
     /// when a board is declared, so a new board's pair is asked about (DELEGATE-50).
     acceptance_asked: Option<(String, String, u32, u32)>,
+    /// Only the selected task and its waiting descendants during a retry turn.
+    retry_scope: Option<std::collections::BTreeSet<String>>,
 }
 
 /// The delegates a turn has started and not yet collected, with what waiting on them has cost.
@@ -4299,6 +4323,7 @@ where
         held_rules: preamble.held,
         refused_tasks: Vec::new(),
         acceptance_asked: None,
+        retry_scope: None,
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
@@ -4564,6 +4589,15 @@ where
     // Asked for once, here, where nothing else is using the confirmer. A delegate's question being
     // answered holds it for as long as the person takes, and asking again then would find no handle.
     let arrival = confirmer.arrival();
+    let mut selection = task.board_retry.as_ref();
+    // Compute this on the live board before reopening the task removes the blocked paths.
+    state.retry_scope = selection.map(|retry| {
+        let view = conversation.board().snapshot();
+        std::iter::once(retry.id())
+            .chain(view.affected(retry))
+            .map(str::to_owned)
+            .collect()
+    });
     let completion = loop {
         round_steps::before_a_request(
             inputs,
@@ -4581,6 +4615,21 @@ where
         // producer and reviewer that have both finished, so the tasks that answer holds back start
         // before this request goes out or stay waiting (DELEGATE-38, DELEGATE-50).
         round_steps::ask_for_acceptance(inputs, state, policy, conversation, confirmer);
+        // Only the operator can supply this handle. Consume it after the ordinary limit checks
+        // and before the scheduler selects work, never saving a pending approval to the record.
+        if let Some(retry) = selection.take() {
+            if task.delegate.is_some()
+                || !policy.swarm()
+                || !state.may_call_tools
+                || !conversation.board_mut().retry(retry)
+            {
+                return Err(TurnError::Precommit(
+                    t!(board_retry_unavailable).to_string(),
+                ));
+            }
+            policy.record_team_retry(retry);
+            reporter.save_board(conversation.stored_board());
+        }
         // Whatever finished was recorded by the collection above, so a task whose dependencies
         // are now finished starts before this request goes out (DELEGATE-38).
         round_steps::start_ready_tasks(
@@ -4602,6 +4651,15 @@ where
         );
         // Said once, here, where the conversation holds no tool call that has not been answered.
         round_steps::tell_of_refused_tasks(state, conversation);
+        if task.board_retry.is_some() {
+            // Collect and schedule until the board settles. A planner reply cannot replace the
+            // board or initiate additional work during this operator action.
+            if !delegates.is_empty() {
+                wait_for_a_wake(delegates, task, cancel, confirmer, reporter, waits);
+                continue;
+            }
+            state.may_call_tools = false;
+        }
         let (system, system_text) = match &grown {
             Some((system, text)) => (system, text.as_str()),
             None => (&plan.system, plan.system_text.as_str()),
@@ -5140,6 +5198,7 @@ where
                         conversation.declare_board(board);
                     }
                 }
+                reporter.save_board(conversation.stored_board());
                 round_steps::start_ready_tasks(
                     scope,
                     inputs,

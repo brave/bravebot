@@ -1507,6 +1507,10 @@ pub trait Reporter {
     /// from model output, which is the thing this repository refuses everywhere else.
     fn reporting_for(&mut self, _delegate: Option<DelegateId>) {}
 
+    /// Save the parent board before the driver continues (DELEGATE-41). The record
+    /// can include reports and must never be forwarded as a display event.
+    fn save_board(&mut self, _rows: Vec<crate::conversation::StoredTask>) {}
+
     /// The driver's read-only task graph changed (DELEGATE-53).
     fn board_changed(&mut self, _snapshot: bravebot_core::board::Snapshot) {}
 

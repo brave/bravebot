@@ -3500,6 +3500,46 @@ impl Handle {
         self.write(&directory, &mut record);
     }
 
+    /// Checkpoint the board without committing an unfinished turn's messages or
+    /// approvals. Use the session's lock and revision for every update (DELEGATE-41).
+    pub fn save_board(&mut self, board: Vec<bravebot_agent::conversation::StoredTask>) {
+        if self.wrote {
+            if let Some(directory) = self.directory()
+                && let Some(mut record) = load(&self.project, &self.id)
+            {
+                record.conversation.board = board;
+                self.write(&directory, &mut record);
+            }
+            return;
+        }
+        // A first turn has no completed exchange to restore yet.
+        let mut snapshot = bravebot_agent::Conversation::new().snapshot();
+        snapshot.board = board;
+        self.save(
+            "",
+            Standing {
+                history: None,
+                conversation: &snapshot,
+                turns: 0,
+                tokens: 0,
+                split: Default::default(),
+                spend: &BTreeMap::new(),
+                timing: &BTreeMap::new(),
+                model: None,
+                todos: &BTreeMap::new(),
+                asides: &[],
+                trust: &TrustStore::new(&self.project),
+                programs: &TrustedPrograms::default(),
+                directories: &[],
+                manifest: None,
+                rewind: &[],
+                checkouts: &[],
+                touched: None,
+                answered_by_mode: false,
+            },
+        );
+    }
+
     /// Write `record` under `directory`, and remember that this session now has one on disk.
     ///
     /// Written only by the process that holds the record ([SESSION-38](sessions.md#SESSION-38)): a
@@ -9810,6 +9850,50 @@ mod tests {
 
     /// A stamp shaped like the one a front end passes in: a version and the commit behind it.
     const A_BUILD: &str = "0.0.0-test+0000000";
+
+    /// Killing a worker between transitions must leave the last status and attempt
+    /// history on disk, with no extra completed turn or loss of an earlier one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_board_checkpoint_survives_without_a_completed_turn() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("board-checkpoint");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        let mut row: bravebot_agent::conversation::StoredTask =
+            serde_json::from_value(serde_json::json!({
+                "id":"a", "kind":"reader", "title":"task", "instruction":"read", "status":"failed"
+            }))
+            .unwrap();
+        handle.save_board(vec![row.clone()]);
+        let first = load(&root, handle.id()).expect("board before the first turn ends");
+        assert_eq!(first.turns, 0);
+        assert_eq!(first.conversation.board, [row.clone()]);
+        save_a_turn_session(&mut handle);
+        let prior = load(&root, handle.id()).expect("full turn");
+        assert_eq!(prior.turns, 1);
+        assert!(prior.conversation.board.is_empty());
+        row.previous.push("failed".into());
+        row.remaining_rounds = Some(3);
+        // A retry running when the record was written is not given its pre-run allowance back.
+        for (status, restored, rounds) in [
+            ("running", "stopped", Some(0)),
+            ("stopped", "stopped", Some(3)),
+        ] {
+            row.status = status.into();
+            handle.save_board(vec![row.clone()]);
+            let saved = load(&root, handle.id()).expect("saved transition");
+            assert_eq!(saved.turns, prior.turns);
+            assert_eq!(saved.title, prior.title);
+            assert_eq!(saved.conversation.board, [row.clone()]);
+            let resumed = bravebot_agent::Conversation::restored(saved.conversation);
+            let after = resumed.snapshot().board;
+            assert_eq!(after[0].status, restored);
+            assert_eq!(after[0].previous, ["failed"]);
+            assert_eq!(after[0].remaining_rounds, rounds);
+        }
+    }
 
     /// Write a plain turn session down, so a run recorded beside it has something to be beside.
     ///

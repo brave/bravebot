@@ -341,6 +341,12 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
         }
     }
 
+    fn save_board(&mut self, rows: Vec<crate::conversation::StoredTask>) {
+        if self.from.is_none() {
+            self.lent.hold().save_board(rows);
+        }
+    }
+
     fn prompt_recorded(&mut self, at: usize) {
         // A delegate has its own conversation; its offsets do not describe the parent turn.
         if self.from.is_none() {

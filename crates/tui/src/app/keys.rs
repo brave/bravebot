@@ -1182,6 +1182,36 @@ pub(super) fn board_key(session: &mut Session, key: KeyEvent) -> Option<Action> 
     }
     let page = session.whole_screen();
     let last = session.laid.rows.saturating_sub(page);
+    if !session.a_turn_is_running() && key.kind == KeyEventKind::Press && key.modifiers.is_empty() {
+        if key.code == KeyCode::Char('r')
+            && let Some((view, _)) = &session.board
+        {
+            let current = session.board_choice.as_ref().map(|choice| choice.id());
+            let next = view
+                .retries()
+                .skip_while(|task| Some(task.id()) != current)
+                .nth(1)
+                .or_else(|| view.retries().next());
+            if next.is_some() {
+                session.board_choice = next;
+                session.laid.retry_shown = false;
+                session.board_top = Some(0);
+                return Some(Action::Redraw);
+            }
+        }
+        if key.code == KeyCode::Char('y')
+            && session.laid.retry_shown
+            && let Some(choice) = session.board_choice.take()
+        {
+            session.board_top = None;
+            session.laid.retry_shown = false;
+            return Some(Action::Submit(session.confirm_retry(choice)));
+        }
+    }
+    if toggle || is_ctrl_c(key) || is_escape(session, key) || key.code == KeyCode::Char('q') {
+        session.board_choice = None;
+        session.laid.retry_shown = false;
+    }
     session.board_top = match key.code {
         _ if toggle || is_ctrl_c(key) || is_escape(session, key) => None,
         KeyCode::Char('q') => None,
