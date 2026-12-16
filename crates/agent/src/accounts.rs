@@ -1756,18 +1756,48 @@ mod tests {
     }
 
     /// Asked one after another, a few slow profiles would push the listing past its deadline.
+    ///
+    /// Each check counts itself in while it runs and out when it returns, and the check that sees
+    /// two inside at once records that they met and wakes the other. The checks wait for that
+    /// record and not for the count, so checks that took turns could never meet: the first would
+    /// give up and leave, and the second would find it gone. The wait is bounded so a listing
+    /// that takes turns fails the assertion instead of hanging.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn every_aws_account_is_asked_at_once() {
-        let slow: Session = Arc::new(|_| {
-            std::thread::sleep(Duration::from_millis(600));
+        use std::sync::{Condvar, Mutex};
+        /// How many checks are inside now, and whether two ever were at once.
+        #[derive(Default)]
+        struct Overlap {
+            inside: usize,
+            met: bool,
+        }
+        let overlap = Arc::new((Mutex::new(Overlap::default()), Condvar::new()));
+        let together = Arc::clone(&overlap);
+        let slow: Session = Arc::new(move |_| {
+            let (state, told) = &*together;
+            let mut state = state.lock().expect("not poisoned");
+            state.inside += 1;
+            if state.inside >= 2 {
+                state.met = true;
+                told.notify_all();
+            }
+            let bound = Duration::from_secs(10);
+            let began = std::time::Instant::now();
+            while !state.met && began.elapsed() < bound {
+                state = told
+                    .wait_timeout(state, bound.saturating_sub(began.elapsed()))
+                    .expect("not poisoned")
+                    .0;
+            }
+            state.inside -= 1;
             Ok(())
         });
-        let started = std::time::Instant::now();
         let rows = list(
             inputs(
                 None,
                 BedrockCheck::Check {
-                    timeout: Duration::from_secs(5),
+                    timeout: Duration::from_secs(30),
                 },
                 slow,
             ),
@@ -1776,7 +1806,10 @@ mod tests {
         .expect("rows");
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|row| row.standing.usable()));
-        assert!(started.elapsed() < Duration::from_millis(1100));
+        assert!(
+            overlap.0.lock().expect("not poisoned").met,
+            "the two accounts' checks were never running at the same time"
+        );
     }
 
     /// A hung `aws` restarted on every listing would pile up processes until the app quits.

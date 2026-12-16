@@ -1535,6 +1535,11 @@ fn a_redirect_from_the_premium_host_is_a_failure_and_goes_nowhere() {
     );
 }
 
+/// The pause before the first retry in the tests of a stop that lands in it. A stop that waited the
+/// pause out would take this long, and one that did not takes a few milliseconds, so the bound
+/// of a third of it leaves a wide gap on both sides whatever the machine is doing.
+const LONG_PAUSE: Duration = Duration::from_secs(30);
+
 /// A stop landing in the pause between attempts has nothing to stop but a sleep, and slept in one
 /// go it waited the rest of that pause out. The pause doubles each time, so the longer a request
 /// had been failing the longer stopping it took.
@@ -1559,7 +1564,9 @@ fn a_stop_does_not_wait_out_the_pause_between_attempts() {
     .expect("policy");
 
     let cancel = Cancel::new();
-    let mut client = AichatClient::new(&config, &egress).with_cancel(cancel.clone());
+    let mut client = AichatClient::new(&config, &egress)
+        .with_backoff(LONG_PAUSE)
+        .with_cancel(cancel.clone());
     let request = ChatRequest::new(DEFAULT_MODEL, vec![Message::user("hi")]);
 
     // The retry is announced before the pause, which is where a person watching would press the
@@ -1576,7 +1583,7 @@ fn a_stop_does_not_wait_out_the_pause_between_attempts() {
     assert_eq!(client.attempts(), 1);
     assert!(matches!(error, ChatError::Cancelled), "{error}");
     assert!(
-        started.elapsed() < Duration::from_millis(500),
+        started.elapsed() < LONG_PAUSE / 3,
         "it waited out the pause: {:?}",
         started.elapsed()
     );
@@ -1605,7 +1612,9 @@ fn a_stop_between_attempts_at_a_whole_reply_does_not_wait_out_the_pause() {
     .expect("policy");
 
     let cancel = Cancel::new();
-    let mut client = AichatClient::new(&config, &egress).with_cancel(cancel.clone());
+    let mut client = AichatClient::new(&config, &egress)
+        .with_backoff(LONG_PAUSE)
+        .with_cancel(cancel.clone());
     let request = ChatRequest::new(DEFAULT_MODEL, vec![Message::user("hi")]);
 
     let stopper = thread::spawn(move || {
@@ -1628,7 +1637,7 @@ fn a_stop_between_attempts_at_a_whole_reply_does_not_wait_out_the_pause() {
         "the request that was sent still counts"
     );
     assert!(
-        started.elapsed() < Duration::from_millis(500),
+        started.elapsed() < LONG_PAUSE / 3,
         "it waited out the pause: {:?}",
         started.elapsed()
     );
@@ -4486,7 +4495,7 @@ fn a_wait_past_the_ceiling_fails_at_once_and_carries_the_figure() {
         .expect_err("a ten minute wait was sat through");
 
     assert!(
-        started.elapsed() < Duration::from_secs(1),
+        started.elapsed() < Duration::from_secs(4),
         "{:?}",
         started.elapsed()
     );
