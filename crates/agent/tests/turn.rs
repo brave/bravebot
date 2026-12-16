@@ -1753,6 +1753,56 @@ fn serve_by_marker_in(
     rules: Vec<(&'static str, Vec<String>)>,
     order: Order,
 ) -> (String, MockRequests, Arc<AtomicBool>) {
+    serve_by_marker_gating(rules, order, None)
+}
+
+/// A door a test opens once the state a run must find is in place. See
+/// [`serve_by_marker_gated`].
+#[derive(Clone, Default)]
+struct Gate(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+
+impl Gate {
+    fn open(&self) {
+        let (opened, told) = &*self.0;
+        *opened.lock().expect("not poisoned") = true;
+        told.notify_all();
+    }
+
+    /// Waits until the gate is open, for at most `bound`.
+    fn wait(&self, bound: std::time::Duration) {
+        let (opened, told) = &*self.0;
+        let began = std::time::Instant::now();
+        let mut opened = opened.lock().expect("not poisoned");
+        while !*opened && began.elapsed() < bound {
+            let (woken, _) = told
+                .wait_timeout(opened, bound.saturating_sub(began.elapsed()))
+                .expect("not poisoned");
+            opened = woken;
+        }
+    }
+}
+
+/// As [`serve_by_marker`], answering every request of the run `held` names only once the test has
+/// opened `gate`.
+///
+/// This is how a test says "not before I have set this up". A delegate runs alongside the turn
+/// that started it, so a reply that leads to a call the test means to catch can arrive before the
+/// test has prepared for it. A reply held on the gate cannot.
+fn serve_by_marker_gated(
+    rules: Vec<(&'static str, Vec<String>)>,
+    held: &'static str,
+    gate: &Gate,
+) -> (String, MockRequests) {
+    let (endpoint, received, _) =
+        serve_by_marker_gating(rules, Order::Any, Some((held, gate.clone())));
+    (endpoint, received)
+}
+
+fn serve_by_marker_gating(
+    rules: Vec<(&'static str, Vec<String>)>,
+    order: Order,
+    gate: Option<(&'static str, Gate)>,
+) -> (String, MockRequests, Arc<AtomicBool>) {
     use std::collections::{BTreeMap, BTreeSet, VecDeque};
     use std::sync::{Condvar, Mutex};
 
@@ -1793,6 +1843,7 @@ fn serve_by_marker_in(
             let arrived = Arc::clone(&arrived);
             let asked = Arc::clone(&asked);
             let met = Arc::clone(&reached);
+            let gate = gate.clone();
             // One thread per connection, because two runs really are asking at once and a server
             // that answered them one at a time would hide the thing under test.
             thread::spawn(move || {
@@ -1905,6 +1956,12 @@ fn serve_by_marker_in(
                     }
 
                     hold_for_order(marker);
+
+                    if let Some((held, gate)) = &gate
+                        && *held == marker
+                    {
+                        gate.wait(std::time::Duration::from_secs(10));
+                    }
 
                     // Held until every run the test named is waiting here at the same moment. A
                     // marker is taken out again on the way past, so what the flag records is runs
@@ -5382,9 +5439,11 @@ fn wait_until_blocked_in(authority: &bravebot_core::file_authority::FileAuthorit
 /// remains after that is the test's input, the time that has to pass for a span to be measured.
 /// The second hold is never acquired before [`SecondDelegateWaitedOn`] reports the turn waiting on
 /// the second delegate, which cannot happen before the first has fully ended, so the read
-/// delegate's shared capture is never queued behind it and the second hold is in place before the
-/// second delegate's `write_file` can reach it. The two delegates never run at once, so the two
-/// windows cannot overlap, and each tool's figure is read from its own.
+/// delegate's shared capture is never queued behind it. The write delegate is started earlier and
+/// runs alongside the turn, so the stub holds its first reply on a [`Gate`] that the test opens
+/// only after it holds the boundary: the second delegate's `write_file` cannot reach the boundary
+/// before the hold exists, whatever the machine's load. The two delegates' blocked windows cannot
+/// overlap, and each tool's figure is read from its own.
 #[test]
 #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -5393,38 +5452,43 @@ fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_bl
     std::fs::write(scratch.path.join("present.md"), "THERE").unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
-    let (endpoint, _received) = serve_by_marker(vec![
-        (
-            "ASK-ALL",
-            vec![
-                tool_request(
-                    "spawn_agent",
-                    r#"{"kind":"worker","task":"READ-THE-FILE-NOW"}"#,
-                ),
-                reply_with("waiting on the read"),
-                tool_request(
-                    "spawn_agent",
-                    r#"{"kind":"worker","task":"WRITE-THE-FILE-NOW"}"#,
-                ),
-                reply_with("waiting on the write"),
-                reply_with("both delegates are in"),
-            ],
-        ),
-        (
-            "READ-THE-FILE-NOW",
-            vec![
-                tool_request("read_file", r#"{"path":"present.md"}"#),
-                reply_with("read it"),
-            ],
-        ),
-        (
-            "WRITE-THE-FILE-NOW",
-            vec![
-                tool_request("write_file", r#"{"path":"written.md","contents":"hi"}"#),
-                reply_with("wrote it"),
-            ],
-        ),
-    ]);
+    let second_hold = Gate::default();
+    let (endpoint, _received) = serve_by_marker_gated(
+        vec![
+            (
+                "ASK-ALL",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"READ-THE-FILE-NOW"}"#,
+                    ),
+                    reply_with("waiting on the read"),
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"WRITE-THE-FILE-NOW"}"#,
+                    ),
+                    reply_with("waiting on the write"),
+                    reply_with("both delegates are in"),
+                ],
+            ),
+            (
+                "READ-THE-FILE-NOW",
+                vec![
+                    tool_request("read_file", r#"{"path":"present.md"}"#),
+                    reply_with("read it"),
+                ],
+            ),
+            (
+                "WRITE-THE-FILE-NOW",
+                vec![
+                    tool_request("write_file", r#"{"path":"written.md","contents":"hi"}"#),
+                    reply_with("wrote it"),
+                ],
+            ),
+        ],
+        "WRITE-THE-FILE-NOW",
+        &second_hold,
+    );
     let config = config_for(&endpoint);
     let egress = bravebot_net::Egress::new();
     let mut sink = RecordingSink::new();
@@ -5436,6 +5500,7 @@ fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_bl
     let (second_tx, second_rx) = std::sync::mpsc::channel();
     let staged = {
         let authority = authority.clone();
+        let second_hold = second_hold.clone();
         std::thread::spawn(move || {
             let first = authority.capture();
             held_tx.send(()).unwrap();
@@ -5451,6 +5516,9 @@ fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_bl
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .expect("the turn never waited on a second delegate");
             let second = authority.capture();
+            // The write delegate's first reply is held until now, so its `write_file` cannot
+            // reach the boundary before this hold exists.
+            second_hold.open();
             wait_until_blocked_in(&authority, "write_file");
             std::thread::sleep(std::time::Duration::from_millis(150));
             drop(second);
@@ -88647,7 +88715,9 @@ impl bravebot_agent::report::Reporter for LooksAtJobs {
 /// one second, so the marker can only reach the planner if the same process went on after the
 /// deadline and a look waited for output that had not arrived yet. A driver that stopped an
 /// eligible line at its deadline leaves nothing to read, and one that ended it and started the line
-/// again prints the marker twice. The deadline named is well above the ceiling, so this is also the
+/// again leaves a second process number in the `starts` record the script appends to before it does
+/// anything else. A restart does not print the marker twice: the first process is stopped while it
+/// sleeps, so it never prints it. The deadline named is well above the ceiling, so this is also the
 /// clamp reaching the wait loop rather than the figure the call asked for.
 #[cfg(unix)]
 #[test]
@@ -88667,6 +88737,7 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     std::fs::write(
         &script,
         "#!/bin/sh\n\
+         echo $$ >> starts\n\
          echo $$ > pid.part\n\
          mv pid.part pid\n\
          sleep 3\n\
@@ -88775,9 +88846,17 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
         late.exists(),
         "the process never got past its three second wait, so it did not run past the deadline"
     );
+    // A restarted script overwrites `pid` with its own number, so `pid` cannot say the line was
+    // started once. The record every start appends to can.
+    let starts = std::fs::read_to_string(scratch.path.join("starts")).expect("the starts");
     assert_eq!(
-        std::fs::read_to_string(&late).expect("the late pid"),
-        std::fs::read_to_string(&pid).expect("the pid"),
+        starts.lines().count(),
+        1,
+        "the line was stopped and started again: {starts:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&late).expect("the late pid").trim(),
+        starts.trim(),
         "the process that printed after the deadline is not the one that started before it"
     );
     assert!(
