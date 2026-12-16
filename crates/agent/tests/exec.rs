@@ -2371,24 +2371,48 @@ fn a_background_pipeline_that_finishes_says_so_and_reports_its_code() {
 
 /// A background job outliving its turn would be an effect nobody is watching and nobody can stop.
 /// The turn owns it, so dropping the handle has to end the process rather than orphan it.
+///
+/// The program writes its number, then waits for a file the test writes after the drop. The test
+/// waits for the process to be gone, which is what the drop has to cause, and only then writes the
+/// file, so nothing here waits for a time to pass. The wait for the file stops after a minute so a
+/// failed test leaves nothing running.
+#[cfg(unix)]
 #[test]
 fn dropping_a_background_pipeline_kills_it() {
     let scratch = Scratch::new("background-dropped");
-    // Writes a file a second after starting, so the test can tell whether it was still alive.
     let resolved = script(
         &scratch.path,
         "later",
-        "#!/bin/sh\nsleep 1\ntouch survived\n",
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\n\
+         n=0\n\
+         while [ ! -e go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n\
+         touch survived\n",
     );
 
     let pipeline = Pipeline::new(vec![Stage::new("later", Vec::new())]);
     let job = start(&pipeline, &[resolved], &scratch.path).expect("it starts");
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    while !scratch.path.join("pid").exists() {
+        assert!(
+            std::time::Instant::now() < until,
+            "the program never wrote its number"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     drop(job);
 
-    std::thread::sleep(std::time::Duration::from_millis(2500));
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    while stage_exists(&scratch.path) {
+        assert!(
+            std::time::Instant::now() < until,
+            "a dropped background pipeline went on running"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::write(scratch.path.join("go"), "").expect("release the program");
     assert!(
         !scratch.path.join("survived").exists(),
-        "a dropped background pipeline went on running"
+        "a dropped background pipeline went on to finish"
     );
 }
 
