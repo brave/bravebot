@@ -617,6 +617,10 @@ fn retry_limits_survive_resume_and_old_records_have_no_prior_bound() {
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn retry_rejects_stale_exhausted_and_revoked_starts() {
+    use bravebot_core::Labelled;
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::policy::{Policy, ReleasePlan, Routing};
+
     let mut original = Conversation::new();
     run_turn(
         "retry-denied",
@@ -628,11 +632,44 @@ fn retry_rejects_stale_exhausted_and_revoked_starts() {
     );
     let scratch = Scratch::new("retry-refused");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    for (stale, swarm, rounds, tokens) in [
-        (true, true, None, None),
-        (false, false, None, None),
-        (false, true, Some(0), None),
-        (false, true, None, Some(0)),
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", PLANNER);
+    let mut events = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead, Capability::WebFetch]),
+        &mut events,
+    )
+    .expect("policy");
+    let reader = policy
+        .before_delegate(
+            &Labelled::trusted("reader".into()),
+            &Labelled::trusted(PLANNER.into()),
+            None,
+        )
+        .expect("reader delegate");
+    for (stale, swarm, task) in [
+        (true, true, Task::new(PLANNER)),
+        (false, false, Task::new(PLANNER)),
+        (
+            false,
+            true,
+            Task::new(PLANNER).with_run_limits(turn::RunLimits {
+                rounds: Some(0),
+                tokens: None,
+            }),
+        ),
+        (
+            false,
+            true,
+            Task::new(PLANNER).with_run_limits(turn::RunLimits {
+                rounds: None,
+                tokens: Some(0),
+            }),
+        ),
+        (false, true, Task::new(PLANNER).with_rounds(Some(0))),
+        (false, true, Task::delegated(reader)),
     ] {
         let mut conversation = round_trip(&original);
         let view = if stale {
@@ -653,10 +690,7 @@ fn retry_rejects_stale_exhausted_and_revoked_starts() {
             &config,
             &bravebot_net::Egress::new(),
             &workspace,
-            &Task::new(PLANNER)
-                .retry_board_task(choice)
-                .with_run_limits(turn::RunLimits { rounds, tokens })
-                .offering_every_tool_in_full(),
+            &task.retry_board_task(choice).offering_every_tool_in_full(),
             &mut conversation,
             &mut answers::Answers::new(RunDecision::reject()),
             &mut Boards::default(),

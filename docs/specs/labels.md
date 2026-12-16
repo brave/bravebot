@@ -111,6 +111,7 @@ guards:
       - crates/tui/src/app/tests/board.rs: 1
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
+      - crates/agent/tests/team_board.rs: 2
       - crates/agent/tests/turn.rs: 2
       - crates/agent/tests/mcp.rs: 2
       - crates/agent/tests/trust_fold_volume.rs: 1

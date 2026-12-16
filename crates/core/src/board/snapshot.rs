@@ -1,6 +1,8 @@
 //! The shared read-only board view (DELEGATE-53).
 
-use super::{Board, DelegateId, Duration, Instant, Status, Task};
+use super::{Board, DelegateId, Duration, Instant, MOST_ATTEMPTS, Status, Task, has_budget};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 #[derive(Debug, Clone)]
 pub struct Snapshot {
@@ -152,12 +154,64 @@ impl Snapshot {
     }
 }
 
+/// Live facts for the task named by the selection (DELEGATE-50).
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+struct RetryCandidate {
+    status: Status,
+    previous: usize,
+    rounds: Option<usize>,
+    tokens: Option<u64>,
+    dependencies_finished: bool,
+}
+
+impl RetryCandidate {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures r == ((self.status == Status::Failed || self.status == Status::Stopped)
+            && self.previous + 2 <= MOST_ATTEMPTS
+            && self.rounds != Some(0) && self.tokens != Some(0)
+            && self.dependencies_finished),
+    ))]
+    fn eligible(&self) -> bool {
+        matches!(self.status, Status::Failed | Status::Stopped)
+            && self.previous < MOST_ATTEMPTS - 1
+            && has_budget(self.rounds, self.tokens)
+            && self.dependencies_finished
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures r == (target > 0 && same_epoch && same_board
+            && selected == self.status && previous == self.previous
+            && (selected == Status::Failed || selected == Status::Stopped)
+            && previous + 2 <= MOST_ATTEMPTS
+            && self.rounds != Some(0) && self.tokens != Some(0)
+            && self.dependencies_finished),
+    ))]
+    fn accepts(
+        &self,
+        target: usize,
+        same_epoch: bool,
+        same_board: bool,
+        selected: Status,
+        previous: usize,
+    ) -> bool {
+        target != 0
+            && same_epoch
+            && same_board
+            && self.status == selected
+            && self.previous == previous
+            && self.eligible()
+    }
+}
+
 impl Board {
-    fn eligible(&self, task: &Task) -> bool {
-        matches!(task.status, Status::Failed | Status::Stopped)
-            && task.previous.len() < super::MOST_ATTEMPTS - 1
-            && task.has_budget()
-            && self.dependencies_finished(task)
+    fn candidate(&self, task: &Task) -> RetryCandidate {
+        RetryCandidate {
+            status: task.status,
+            previous: task.previous.len(),
+            rounds: task.remaining_rounds,
+            tokens: task.remaining_tokens,
+            dependencies_finished: self.dependencies_finished(task),
+        }
     }
 
     /// Validate against the live board, not the fields of the displayed snapshot. A hold
@@ -167,18 +221,16 @@ impl Board {
     }
 
     fn current_retry(&self, retry: &Retry, state: &super::TargetState) -> Option<usize> {
-        if state.count == 0
-            || !std::sync::Arc::ptr_eq(&state.retry_epoch, &retry.retry_epoch)
-            || !std::sync::Arc::ptr_eq(&self.identity, &retry.identity)
-        {
-            return None;
-        }
-        self.tasks.iter().position(|task| {
-            task.id == retry.id
-                && task.status == retry.status
-                && task.previous.len() == retry.previous
-                && self.eligible(task)
-        })
+        let at = self.tasks.iter().position(|task| task.id == retry.id)?;
+        self.candidate(&self.tasks[at])
+            .accepts(
+                state.count,
+                std::sync::Arc::ptr_eq(&state.retry_epoch, &retry.retry_epoch),
+                std::sync::Arc::ptr_eq(&self.identity, &retry.identity),
+                retry.status,
+                retry.previous,
+            )
+            .then_some(at)
     }
 
     /// Reopen only the attempt the person saw. The ordinary scheduler checks all prerequisites
@@ -276,7 +328,7 @@ impl Board {
                     TaskView {
                         id: task.id.clone(),
                         previous: task.previous.clone(),
-                        eligible: self.eligible(task),
+                        eligible: self.candidate(task).eligible(),
                         delegate: task.delegate,
                         elapsed: task
                             .started_at

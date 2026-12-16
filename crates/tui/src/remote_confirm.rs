@@ -1353,8 +1353,8 @@ mod tests {
             panic!("expected a session write");
         };
         assert!(matches!(
-            finished.try_recv(),
-            Err(std::sync::mpsc::TryRecvError::Empty)
+            finished.recv_timeout(std::time::Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
         ));
         saved.send(()).expect("worker waits for the write");
         finished.recv_timeout(limit).expect("worker resumed");

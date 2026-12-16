@@ -776,8 +776,9 @@ number, a command by the line that ran, an aside as an aside.
 view back where you left it. Coming back to the list from a delegate puts the cursor on that delegate
 rather than on the session, because a press of Enter should not turn into an exit.
 
-The mode takes every key, so nothing you type reaches a box you cannot see. There is no way to talk
-to a delegate: it was given one task, has nobody to ask, and takes no line typed mid-turn.
+The mode takes every key, so nothing you type reaches a box you cannot see. `i` in a working
+delegate's view opens a draft addressed to that run alone; Enter sends a nonempty line, which the
+delegate reads at its next round boundary. The delegate cannot ask you questions.
 
 **What is on the screen only moves when you ask.** A delegate finishing leaves the view on it; a
 delegate starting takes the screen from neither an older one you are reading nor a command you have

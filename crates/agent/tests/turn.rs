@@ -32409,13 +32409,9 @@ mod run_limits {
         assert!(sent[0].contains(A_SUMMARY_ASKING), "{}", sent[0]);
     }
 
-    /// A correction a person typed for a delegate stays unread when the run ends before the request
-    /// it was to go in (DELEGATE-52). It is neither put in the conversation nor recorded as
-    /// delivered, and it is returned to the person when the inbox closes.
-    ///
-    /// A limit of zero tokens ends the run in the preparation for its first request, after the
-    /// point where the lines used to be taken. A run that took them first loses the line and records
-    /// it as delivered.
+    /// A zero token limit ends the run during preparation for the first request without consuming
+    /// the delegate's guidance or marking it delivered. Closing the inbox returns the unread
+    /// correction to the person (DELEGATE-52).
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn guidance_stays_unread_and_is_returned_when_the_run_ends_before_its_request() {

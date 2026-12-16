@@ -212,6 +212,39 @@ fn hidden_report() -> bravebot_core::Labelled<String> {
     bravebot_core::Labelled::trusted("hidden report".into())
 }
 
+/// A failed task can appear before the turn ends. Its retry keys work only between turns.
+#[test]
+fn an_active_turn_neither_selects_nor_confirms_a_retry() {
+    let mut session = Session::new("none");
+    session.type_char('a');
+    assert!(session.submit().is_some());
+    let mut board = Board::declare(vec![task("root", &[])]).expect("board");
+    board.refused(0);
+    assert_eq!(
+        board.snapshot().retries().next().expect("retry").id(),
+        "root"
+    );
+    publish(&mut session, &board);
+    assert_eq!(
+        handle_key_while_working(&mut session, key(KeyCode::F(6))),
+        Action::Redraw
+    );
+    for c in ['r', 'y'] {
+        let shown = buffer_text(&drawn_at(&mut session, 100, 24));
+        assert!(
+            shown.contains("Failed (1)") && shown.contains("root"),
+            "{shown}"
+        );
+        assert!(session.a_turn_is_running());
+        assert_eq!(
+            handle_key_while_working(&mut session, key(KeyCode::Char(c))),
+            Action::None
+        );
+        assert!(session.board_choice.is_none());
+        assert!(session.confirmed_retry.is_none());
+    }
+}
+
 /// The successful sibling and prerequisite are not part of the retry. The person
 /// must see the blocked join and the risk before committing to another attempt.
 #[test]

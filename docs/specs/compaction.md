@@ -574,8 +574,11 @@ stubs.
 A delegate's conversation is its task and the rounds it has worked, so a cut by round gives the
 task up. When a compaction takes the task out of the request, the summary message ends with it,
 byte for byte as the kernel gave it to the delegate: no trimming, no truncation, no paraphrase and
-no cap on its size. The task is the whole of what the delegate was told ([AGENT-2](tools/spawn-agent.md#AGENT-2)),
-and the delegate has no tool that brings it back. A task in the part that is kept is sent as it was
+no cap on its size. The task is the whole of what the spawning planner told the delegate
+([AGENT-2](tools/spawn-agent.md#AGENT-2)). A person may type guidance for that delegate later,
+which the delegate receives at its next round boundary as a separate message
+([DELEGATE-49](delegation.md#DELEGATE-49)). The copy of the task excludes that guidance.
+The delegate has no tool that brings the task back. A task in the part that is kept is sent as it was
 and is not repeated. The copy is carried through later compactions and is in the request once.
 
 The task message is the delegate's first user message. It holds the delegate's kind, its

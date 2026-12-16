@@ -14,11 +14,22 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 mod snapshot;
 pub use snapshot::{Group, Retry, Snapshot, TaskView, Wait};
 
 /// Preserve all outcomes, declining further retries instead of discarding history.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MOST_ATTEMPTS: usize = 64;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r == (rounds != Some(0) && tokens != Some(0)),
+))]
+fn has_budget(rounds: Option<usize>, tokens: Option<u64>) -> bool {
+    !matches!(rounds, Some(0)) && !matches!(tokens, Some(0))
+}
 
 /// The most tasks one board holds, the ceiling on delegates running at once (DELEGATE-7).
 pub const MOST_TASKS: usize = 64;
@@ -35,6 +46,7 @@ pub const ISOLATIONS: [&str; 2] = ["checkout", "checkout_with_changes"];
 ///
 /// A closed set. Only code in the driver sets one, and no argument of a tool names one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify, derive(Structural))]
 pub enum Status {
     /// Not started: a dependency is not finished, or a bound is reached.
     Waiting,
@@ -330,10 +342,6 @@ impl Task {
     /// What the last run left for a fresh attempt. None means no previous bound.
     pub fn remaining(&self) -> (Option<usize>, Option<u64>) {
         (self.remaining_rounds, self.remaining_tokens)
-    }
-
-    fn has_budget(&self) -> bool {
-        self.remaining_rounds != Some(0) && self.remaining_tokens != Some(0)
     }
 
     pub fn status(&self) -> Status {
@@ -1083,7 +1091,9 @@ impl Board {
                 Some(Status::Stopped) => task.status = Status::Stopped,
                 Some(Status::Waiting | Status::Running) | None => {}
             }
-            if task.status == Status::Waiting && !task.has_budget() {
+            if task.status == Status::Waiting
+                && !has_budget(task.remaining_rounds, task.remaining_tokens)
+            {
                 task.status = Status::Stopped;
             }
         }
