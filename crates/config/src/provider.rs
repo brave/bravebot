@@ -861,12 +861,32 @@ pub(crate) fn embedded_substitution(value: &str) -> bool {
         .any(|opening| value.contains(opening))
 }
 
-/// Whether a model id is a substitution this program does not make.
+/// Whether a model id is a substitution this program does not make, and why.
 ///
 /// A whole-value `{env:NAME}` is resolved for a host and for the top-level `model`. A model listed
 /// under a provider is sent as written, so the same form there would leave as the braces.
-pub(crate) fn refused_model_id(value: &str) -> bool {
-    embedded_substitution(value) || env_reference(value).is_some()
+/// Why a host or a model was refused, when it was.
+///
+/// A whole-value `{file:path}` is a key file and nothing else. A whole-value `{env:NAME}` is a host
+/// and the top-level model, so a host that is not one is a substitution inside a longer value.
+fn refused_value(value: &str) -> Option<ValueFault> {
+    if file_reference(value).is_some() {
+        Some(ValueFault::Whole)
+    } else if embedded_substitution(value) {
+        Some(ValueFault::Substitution)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn refused_model_id(value: &str) -> Option<ValueFault> {
+    if env_reference(value).is_some() || file_reference(value).is_some() {
+        Some(ValueFault::Whole)
+    } else if embedded_substitution(value) {
+        Some(ValueFault::Substitution)
+    } else {
+        None
+    }
 }
 
 /// A field whose value held a substitution inside a longer string.
@@ -887,6 +907,10 @@ pub enum ValueField {
 pub enum ValueFault {
     /// `{env:` or `{file:` inside a longer value, two references, or a reference that names nothing.
     Substitution,
+    /// A whole-value reference in a field that does not read one. A host and the top-level `model`
+    /// read `{env:NAME}`. Only `options.apiKey` reads `{file:path}`. A model listed under a
+    /// provider reads neither.
+    Whole,
 }
 
 /// The profile directory `~` in a `{file:path}` stands for.
@@ -1152,7 +1176,7 @@ pub struct Provider {
     pub headers_refused: Vec<(String, HeaderFault)>,
     /// `options.apiKey`, `options.baseURL` or a model id refused because the value held a
     /// substitution inside a longer string. The value is not kept.
-    pub value_faults: Vec<ValueField>,
+    pub value_faults: Vec<(ValueField, ValueFault)>,
     /// The ids of a fetched roster this block offers and no others, where the block has a
     /// `whitelist`. `None` where it has none; `Some` of an empty list offers nothing.
     ///
@@ -1359,8 +1383,10 @@ impl Provider {
             }) {
                 faults.push((id.clone(), ValueField::ApiKey, ValueFault::Substitution));
             }
-            if written("baseURL").is_some_and(embedded_substitution) {
-                faults.push((id.clone(), ValueField::BaseUrl, ValueFault::Substitution));
+            if let Some(written) = written("baseURL")
+                && let Some(fault) = refused_value(written)
+            {
+                faults.push((id.clone(), ValueField::BaseUrl, fault));
             }
             if let Some(serde_json::Value::Object(models)) = entry.get("models") {
                 for (key, stated) in models {
@@ -1370,8 +1396,10 @@ impl Provider {
                             string(model.get("modelID")).or_else(|| string(model.get("id")))
                         })
                         .or_else(|| stated.as_str().map(str::to_string));
-                    if refused_model_id(key) || id_of.as_deref().is_some_and(refused_model_id) {
-                        faults.push((id.clone(), ValueField::Model, ValueFault::Substitution));
+                    let fault =
+                        refused_model_id(key).or(id_of.as_deref().and_then(refused_model_id));
+                    if let Some(fault) = fault {
+                        faults.push((id.clone(), ValueField::Model, fault));
                     }
                 }
             }
@@ -1489,10 +1517,7 @@ impl Provider {
             .and_then(|options| string(options.get("keyFile")))
             .map(|written| KeyFile::new(&written));
         let api_key_written = options.and_then(|options| string(options.get("apiKey")));
-        let mut value_faults = Vec::new();
-        if refused_model {
-            value_faults.push(ValueField::Model);
-        }
+        let mut value_faults = refused_model.into_iter().collect::<Vec<_>>();
         // `options.keyFile` is the file when both are written. The braces are then not a second file.
         let (key_file, api_key) = match (key_file, api_key_written.as_deref()) {
             (Some(file), Some(written)) if file_reference(written).is_some() => (Some(file), None),
@@ -1501,7 +1526,7 @@ impl Provider {
             (Some(file), Some(written))
                 if embedded_substitution(written) && file_reference(written).is_none() =>
             {
-                value_faults.push(ValueField::ApiKey);
+                value_faults.push((ValueField::ApiKey, ValueFault::Substitution));
                 (Some(file), None)
             }
             (Some(file), Some(written)) => (Some(file), Some(Secret::new(written))),
@@ -1509,7 +1534,7 @@ impl Provider {
             (None, Some(written))
                 if embedded_substitution(written) && file_reference(written).is_none() =>
             {
-                value_faults.push(ValueField::ApiKey);
+                value_faults.push((ValueField::ApiKey, ValueFault::Substitution));
                 (None, None)
             }
             (None, Some(written)) => match file_reference(written) {
@@ -1538,7 +1563,9 @@ impl Provider {
         let names_a_credential = !env.is_empty()
             || key_file.is_some()
             || api_key.is_some()
-            || value_faults.contains(&ValueField::ApiKey);
+            || value_faults
+                .iter()
+                .any(|(field, _)| *field == ValueField::ApiKey);
         let (credential_names, fixed_names) = names_refused(id, protocol, &models);
         let (headers, headers_refused) = header_entries(
             options.and_then(|options| options.get("headers")),
@@ -1552,7 +1579,7 @@ impl Provider {
             && known_endpoint(id).is_some();
         let base_url = match stated {
             Some(url) if embedded_substitution(url) => {
-                value_faults.push(ValueField::BaseUrl);
+                value_faults.push((ValueField::BaseUrl, ValueFault::Substitution));
                 String::new()
             }
             _ => base_url_for(id, protocol, stated, project.as_deref(), options)?,
@@ -1741,7 +1768,7 @@ impl Provider {
         };
         // Bedrock is reached on its own signed protocol, never through `Protocol`, so a model's own
         // `npm` has nothing to outrank here.
-        let (models, refused_model) = models(
+        let (models, model_fault) = models(
             entry.get("models"),
             id,
             None,
@@ -1789,10 +1816,7 @@ impl Provider {
             bedrock: Some(bedrock),
             headers: Vec::new(),
             headers_refused,
-            value_faults: refused_model
-                .then_some(ValueField::Model)
-                .into_iter()
-                .collect(),
+            value_faults: model_fault.into_iter().collect(),
             whitelist: None,
             blacklist: Vec::new(),
         })
@@ -3277,18 +3301,18 @@ fn models(
     stated: Option<&str>,
     entry_protocol: Protocol,
     aliases: bool,
-) -> (Vec<Model>, bool) {
+) -> (Vec<Model>, Option<(ValueField, ValueFault)>) {
     let Some(serde_json::Value::Object(block)) = value else {
-        return (Vec::new(), false);
+        return (Vec::new(), None);
     };
-    let mut refused = false;
+    let mut refused = None;
     let kept = block
         .iter()
         .filter_map(|(key, body)| {
             // A value met while iterating the block, with no key to look it up by.
             let entry = body.as_object();
-            if refused_model_id(key) {
-                refused = true;
+            if let Some(fault) = refused_model_id(key) {
+                refused = Some((ValueField::Model, fault));
                 return None;
             }
             let npm = entry.and_then(|entry| string(entry.get("npm")));
@@ -3302,8 +3326,8 @@ fn models(
             } else {
                 key.clone()
             };
-            if refused_model_id(&sent) {
-                refused = true;
+            if let Some(fault) = refused_model_id(&sent) {
+                refused = Some((ValueField::Model, fault));
                 return None;
             }
             let name = if aliases {
@@ -4649,7 +4673,11 @@ mod tests {
                 "models": {"{env:MODEL}": {}}
             }}}"#);
         assert!(provider.models.is_empty());
-        assert!(provider.value_faults.contains(&ValueField::Model));
+        assert!(
+            provider
+                .value_faults
+                .contains(&(ValueField::Model, ValueFault::Whole))
+        );
         let settings = crate::Settings::parse(
             r#"{"provider": {"amazon-bedrock": {
                 "options": {"region": "us-west-2"},
@@ -4661,7 +4689,7 @@ mod tests {
         assert!(
             settings.providers()[0]
                 .value_faults
-                .contains(&ValueField::Model)
+                .contains(&(ValueField::Model, ValueFault::Whole))
         );
     }
 
@@ -7283,7 +7311,11 @@ mod tests {
         let provider = one(text);
         assert!(provider.api_key.is_none());
         assert!(provider.key_file.is_none());
-        assert!(provider.value_faults.contains(&ValueField::ApiKey));
+        assert!(
+            provider
+                .value_faults
+                .contains(&(ValueField::ApiKey, ValueFault::Substitution))
+        );
         assert_eq!(provider.base_url, "https://example.invalid/v1");
         assert!(provider.headers.iter().any(|held| held.name == "x-tenant"));
         let root: serde_json::Map<String, serde_json::Value> =
@@ -7310,7 +7342,11 @@ mod tests {
         let model = r#"{"provider": {"gw": {"options": {"baseURL": "https://example.invalid/v1"}, "models": {"gpt-{env:SECRET_MODEL}": {}}}}}"#;
         let parsed = one(model);
         assert!(parsed.models.is_empty());
-        assert!(parsed.value_faults.contains(&ValueField::Model));
+        assert!(
+            parsed
+                .value_faults
+                .contains(&(ValueField::Model, ValueFault::Substitution))
+        );
         assert!(!format!("{parsed:?}").contains("SECRET_MODEL"));
 
         let settings = crate::Settings::parse(r#"{"model": "gpt-{env:SECRET_MODEL}"}"#);
@@ -7325,7 +7361,9 @@ mod tests {
             );
             let provider = one(&text);
             assert!(
-                provider.value_faults.contains(&ValueField::ApiKey),
+                provider
+                    .value_faults
+                    .contains(&(ValueField::ApiKey, ValueFault::Substitution)),
                 "{written}"
             );
             assert!(provider.api_key.is_none(), "{written}");
@@ -7356,7 +7394,9 @@ mod tests {
             let parsed = one(&model);
             assert!(parsed.models.is_empty(), "{written}");
             assert!(
-                parsed.value_faults.contains(&ValueField::Model),
+                parsed
+                    .value_faults
+                    .contains(&(ValueField::Model, ValueFault::Substitution)),
                 "{written}"
             );
         }
@@ -7372,7 +7412,12 @@ mod tests {
         ));
         assert!(as_key.key_file.is_some());
         assert!(as_key.api_key.is_none());
-        assert!(!as_key.value_faults.contains(&ValueField::ApiKey));
+        assert!(
+            !as_key
+                .value_faults
+                .iter()
+                .any(|(field, _)| *field == ValueField::ApiKey)
+        );
         let as_key_text = format!(
             r#"{{"provider": {{"gone": {{"options": {{"baseURL": "https://{{env:H}}/v1", "apiKey": {file:?}}}}}}}}}"#
         );
@@ -7395,14 +7440,20 @@ mod tests {
         assert!(
             Provider::value_faults(&serde_json::from_str(&as_host).expect("json"))
                 .iter()
-                .any(|(_, field, _)| *field == ValueField::BaseUrl)
+                .any(|(_, field, fault)| {
+                    *field == ValueField::BaseUrl && *fault == ValueFault::Whole
+                })
         );
         let as_model = format!(
             r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1"}}, "models": {{{file:?}: {{}}}}}}}}}}"#
         );
         let parsed = one(&as_model);
         assert!(parsed.models.is_empty());
-        assert!(parsed.value_faults.contains(&ValueField::Model));
+        assert!(
+            parsed
+                .value_faults
+                .contains(&(ValueField::Model, ValueFault::Whole))
+        );
         let as_settings = crate::Settings::parse(&format!(r#"{{"model": {file:?}}}"#));
         assert!(as_settings.model().is_none());
         assert!(as_settings.model_fault());
@@ -7441,13 +7492,18 @@ mod tests {
         );
         let parsed = one(&as_model);
         assert!(parsed.models.is_empty(), "{named}");
-        assert!(parsed.value_faults.contains(&ValueField::Model), "{named}");
+        assert!(
+            parsed
+                .value_faults
+                .contains(&(ValueField::Model, ValueFault::Whole)),
+            "{named}"
+        );
         let faults = Provider::value_faults(&serde_json::from_str(&as_model).expect("json"));
         assert!(
             faults
                 .iter()
-                .any(|(_, field, _)| *field == ValueField::Model),
-            "{named}"
+                .any(|(_, field, fault)| *field == ValueField::Model && *fault == ValueFault::Whole),
+            "{named}: {faults:?}"
         );
         let sent = format!(
             r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1"}}, "models": {{"kept": {{"id": {named:?}}}}}}}}}}}"#
@@ -7457,7 +7513,7 @@ mod tests {
         assert!(
             Provider::value_faults(&serde_json::from_str(&sent).expect("json"))
                 .iter()
-                .any(|(_, field, _)| *field == ValueField::Model)
+                .any(|(_, field, fault)| *field == ValueField::Model && *fault == ValueFault::Whole)
         );
     }
 
