@@ -74,12 +74,16 @@ impl Drop for Scratch {
 /// The first answer asks for a tool so that the turn needs a second request, which is the one the
 /// limit holds.
 fn stub_service(record: mpsc::Sender<Value>) -> String {
-    stub_service_gated(record, None)
+    stub_service_gated(record, None, 140)
 }
 
 /// As [`stub_service`], except that where `gate` is given, the first answer waits for a message on
 /// it, so a test can act while the turn's first request is in flight.
-fn stub_service_gated(record: mpsc::Sender<Value>, gate: Option<mpsc::Receiver<()>>) -> String {
+fn stub_service_gated(
+    record: mpsc::Sender<Value>,
+    gate: Option<mpsc::Receiver<()>>,
+    prompt_tokens: u64,
+) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let endpoint = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let gate = std::sync::Arc::new(std::sync::Mutex::new(gate));
@@ -87,7 +91,7 @@ fn stub_service_gated(record: mpsc::Sender<Value>, gate: Option<mpsc::Receiver<(
         for stream in listener.incoming().flatten() {
             let record = record.clone();
             let gate = std::sync::Arc::clone(&gate);
-            std::thread::spawn(move || answer(stream, record, &gate));
+            std::thread::spawn(move || answer(stream, record, &gate, prompt_tokens));
         }
     });
     endpoint
@@ -97,6 +101,7 @@ fn answer(
     mut stream: std::net::TcpStream,
     record: mpsc::Sender<Value>,
     gate: &std::sync::Mutex<Option<mpsc::Receiver<()>>>,
+    prompt_tokens: u64,
 ) {
     let mut reader = BufReader::new(stream.try_clone().expect("the stream clones"));
     let mut start = String::new();
@@ -149,7 +154,7 @@ fn answer(
                     "function": {"name": "list_files",
                                  "arguments": json!({"directory": "."}).to_string()}}]}),
                 "tool_calls",
-                json!({"prompt_tokens": 140, "completion_tokens": 10}),
+                json!({"prompt_tokens": prompt_tokens, "completion_tokens": 10}),
             )
         };
         let chunk = json!({"id": "c1", "object": "chat.completion.chunk",
@@ -405,6 +410,7 @@ fn going_on_without_a_limit_sends_the_request() {
 fn opened(
     name: &str,
     settings: &Value,
+    prompt_tokens: u64,
     gate: Option<mpsc::Receiver<()>>,
 ) -> (
     Scratch,
@@ -416,7 +422,7 @@ fn opened(
     let scratch = Scratch::new(name);
     scratch.settings(settings);
     let (sender, requests) = mpsc::channel();
-    let endpoint = stub_service_gated(sender, gate);
+    let endpoint = stub_service_gated(sender, gate, prompt_tokens);
     let mut child = front_end(&scratch.home(), &endpoint);
     let said = lines(child.stdout.take().expect("the front end answers"));
     send(
@@ -440,6 +446,51 @@ fn opened(
     (scratch, child, said, requests, session)
 }
 
+/// TURN-8: with exactly 50k of 250k left, only the session configured to ask at 20%
+/// should hold the second request. Reading just the limit would let both turns finish.
+#[test]
+fn the_desktop_asks_at_the_share_in_settings_only_when_set() {
+    for (name, settings, expected) in [
+        (
+            "bridge-share-set",
+            json!({"limit": "250k", "limitAskPercentLeft": 20}),
+            "ask.request",
+        ),
+        ("bridge-share-absent", json!({"limit": "250k"}), "turn.done"),
+    ] {
+        // The tool call reports another ten tokens written.
+        let (_scratch, mut child, said, requests, session) = opened(name, &settings, 199_990, None);
+        send(
+            &mut child,
+            3,
+            "turn.send",
+            message_ids::with_fresh(json!({"session": session, "prompt": "look"})),
+        );
+        let event = until(&said, |message| {
+            message["event"] == "ask.request"
+                || message["event"] == "turn.done"
+                || message["event"] == "turn.error"
+        });
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(event["event"], expected, "{settings}: {event}");
+        requests.try_recv().expect("the first request");
+        if expected == "ask.request" {
+            let question = question_text(&event);
+            for count in ["200000", "250000", "50000"] {
+                assert!(
+                    question.split_whitespace().any(|word| word == count),
+                    "{question}"
+                );
+            }
+            assert!(requests.try_recv().is_err(), "sent the held request");
+        } else {
+            requests.try_recv().expect("the second request");
+            assert_eq!(event["data"]["reply"], "done");
+        }
+    }
+}
+
 /// Call `session.limit` with `params` and return its whole answer.
 fn limit_call(child: &mut Child, said: &mpsc::Receiver<Value>, id: u64, params: Value) -> Value {
     send(child, id, "session.limit", params);
@@ -455,8 +506,12 @@ fn limit_call(child: &mut Child, said: &mpsc::Receiver<Value>, id: u64, params: 
 /// an absent `limit` as clearing it.
 #[test]
 fn session_limit_sets_clears_and_reads() {
-    let (_scratch, mut child, said, _requests, session) =
-        opened("bridge-spend-limit-method", &json!({"limit": "100"}), None);
+    let (_scratch, mut child, said, _requests, session) = opened(
+        "bridge-spend-limit-method",
+        &json!({"limit": "100"}),
+        140,
+        None,
+    );
 
     let read = limit_call(&mut child, &said, 3, json!({"session": session}));
     assert_eq!(
@@ -521,7 +576,7 @@ fn session_limit_sets_clears_and_reads() {
 fn a_limit_set_while_a_turn_runs_holds_its_next_request() {
     let (gate_open, gate) = mpsc::channel();
     let (_scratch, mut child, said, requests, session) =
-        opened("bridge-spend-limit-mid-turn", &json!({}), Some(gate));
+        opened("bridge-spend-limit-mid-turn", &json!({}), 140, Some(gate));
 
     send(
         &mut child,
