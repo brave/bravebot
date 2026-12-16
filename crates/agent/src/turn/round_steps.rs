@@ -2589,6 +2589,23 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     if task.delegate.is_some() || !policy.swarm() {
         return;
     }
+    // A fresh attempt the person confirmed is put to the gate before the ready tasks are read, so
+    // the task it names is one of them where the gate took it (DELEGATE-52). Each confirmation is
+    // taken once: the list is emptied here, so a later round starts nothing from it.
+    for retry in std::mem::take(&mut state.pending_retries) {
+        match policy.before_team_retry(conversation.board_mut(), &retry) {
+            Ok(attempt) => state.retry_notes.push(format!(
+                "The person started the task '{}' of your board again, as attempt {attempt}. The \
+                 tasks that finished are not run again. Earlier writes or actions of the failed \
+                 attempt may already have taken effect.",
+                retry.task
+            )),
+            Err(denial) => state.retry_notes.push(format!(
+                "The person asked for a task of your board to be started again, and no new \
+                 attempt was started. {denial}"
+            )),
+        }
+    }
     let ready: Vec<ReadyTask> = conversation
         .board()
         .ready()
@@ -2844,6 +2861,9 @@ fn say_the_held_back_tasks_wait(conversation: &mut Conversation, why: &str) {
 /// `failed` with no word of it. The sentence names no task text: the id is one the board accepted
 /// ([`bravebot_core::board::valid_id`]) and the reason is the one `spawn_agent` gives.
 pub(super) fn tell_of_refused_tasks(state: &mut State<'_>, conversation: &mut Conversation) {
+    for note in state.retry_notes.drain(..) {
+        conversation.push_composed_from(Message::user(note), Composed::Notice, Provenance::Driver);
+    }
     for (task, refusal) in state.refused_tasks.drain(..) {
         conversation.push_composed_from(
             Message::user(format!(

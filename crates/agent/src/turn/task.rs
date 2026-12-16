@@ -658,6 +658,9 @@ pub struct Task {
     /// the prompt in front of it, and its round bound. Nothing widens it, because the kernel
     /// built it before this turn existed and there is no method here that could.
     pub delegate: Option<bravebot_core::delegate::DelegateSpec>,
+    /// The confirmations of a fresh attempt of a failed task that the person gave before this turn
+    /// began, until the driver has put each to the gate (DELEGATE-52).
+    pub retries: Vec<bravebot_core::board::Retry>,
     /// The reports of the tasks a board says this delegate's task depends on, each with its task's
     /// id and the label its delegate's context gave it (DELEGATE-40). Presented to the delegate by
     /// the kernel's gate after its task, so a report that read untrusted content reaches it as a
@@ -807,6 +810,7 @@ impl Task {
             images: Vec::new(),
             piped: None,
             dependency_reports: Vec::new(),
+            retries: Vec::new(),
             team: None,
             mcp_prompt: None,
             event_read: None,
@@ -906,6 +910,16 @@ impl Task {
 
     pub fn with_file(mut self, path: impl Into<String>) -> Self {
         self.files.push(path.into());
+        self
+    }
+
+    /// Carry in the person's confirmations of a fresh attempt of a failed task of the session's
+    /// board (DELEGATE-52). Each is the id and attempt number of an [`Offer`] the person was shown
+    /// and chose. Only a turn the person is watching acts on them: a delegate's task has none.
+    ///
+    /// [`Offer`]: bravebot_core::board::Offer
+    pub fn with_retries(mut self, retries: Vec<bravebot_core::board::Retry>) -> Self {
+        self.retries = retries;
         self
     }
 

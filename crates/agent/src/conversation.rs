@@ -748,6 +748,14 @@ impl Conversation {
         self.board = board;
     }
 
+    /// The failed tasks of the board a person may confirm a fresh attempt of, each with the tasks
+    /// waiting on it, from the driver's own record (DELEGATE-52). A front end shows one with
+    /// [`crate::messages::retry_confirmation`] and passes the one the person confirms to
+    /// [`crate::turn::Task::with_retries`] through [`bravebot_core::board::Offer::confirmation`].
+    pub fn retry_offers(&self) -> Vec<bravebot_core::board::Offer> {
+        self.board.retry_offers()
+    }
+
     /// Keep the board a `team_board` call declared in place of the one before it (DELEGATE-39).
     pub(crate) fn declare_board(&mut self, board: bravebot_core::board::Board) {
         self.mail = std::sync::Arc::new(crate::messages::TeamMail::new(
@@ -2389,6 +2397,10 @@ pub struct StoredTask {
     /// which is where a record written without it reads.
     #[serde(default, skip_serializing_if = "is_zero_attempts")]
     pub attempt: u32,
+    /// The status words of the attempts before the current one, oldest first. Left out where the
+    /// task has had one attempt, which is where a record written without it reads (DELEGATE-52).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
 }
@@ -2404,6 +2416,7 @@ impl StoredTask {
             isolation: row.isolation,
             status: row.status,
             attempt: row.attempt,
+            earlier: row.earlier,
             report: row.report,
         }
     }
@@ -2418,6 +2431,7 @@ impl StoredTask {
             isolation: self.isolation,
             status: self.status,
             attempt: self.attempt,
+            earlier: self.earlier,
             report: self.report,
         }
     }

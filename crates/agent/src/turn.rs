@@ -2922,6 +2922,11 @@ struct State<'s> {
     /// question about this turn, so an unanswered question is not put again every round. Cleared
     /// when a board is declared, so a new board's pair is asked about (DELEGATE-50).
     acceptance_asked: Option<(String, String, u32, u32)>,
+    /// The confirmations of a fresh attempt the person gave, until the driver puts them to the gate
+    /// at the start of the first round (DELEGATE-52).
+    pending_retries: Vec<bravebot_core::board::Retry>,
+    /// What the driver tells the planner of each confirmation it took or refused, until it is told.
+    retry_notes: Vec<String>,
 }
 
 /// The delegates a turn has started and not yet collected, with what waiting on them has cost.
@@ -4274,6 +4279,11 @@ where
         held_rules: preamble.held,
         refused_tasks: Vec::new(),
         acceptance_asked: None,
+        pending_retries: match task.delegate {
+            Some(_) => Vec::new(),
+            None => task.retries.clone(),
+        },
+        retry_notes: Vec::new(),
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is

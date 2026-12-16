@@ -2046,7 +2046,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-51](#DELEGATE-51). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-52](#DELEGATE-52). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2395,7 +2395,57 @@ the entry. A question that got no answer records no entry.
 `verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
 `verified-by: bravebot_agent::team_board::anything_but_a_choice_to_accept_leaves_the_held_back_task_waiting`
 
+<a id="DELEGATE-52"></a>
+### DELEGATE-52: a person may confirm a fresh attempt of a failed task, and nothing else starts one
+
+A task with the status `failed` is offered to the person with the tasks still `waiting` on it, directly or
+through others, and a warning that writes and external actions of the failed attempt may already have
+taken effect and a new attempt may repeat them. The offer holds the task's id, the number of the attempt
+that failed and the waiting ids, all from the driver's own record. A task a person stopped is not offered,
+and a task the driver set `failed` because a bound or a refusal stopped it is.
+
+The person's confirmation carries the id and the attempt number it was shown. The gate
+(`Policy::before_team_retry`) takes it only where `swarm` is on and the run's context has met nothing
+untrusted, and the board takes it only where the task is `failed` and still on that attempt. The task is
+then `waiting` again, the failed attempt stays in its history, and the tasks that finished keep their
+reports and are not started again. A second confirmation of one offer finds the task no longer `failed`
+and a confirmation for an earlier attempt finds the number changed, so each starts nothing and is told to
+the planner in the driver's words. The decision reads the status, the attempt number and the ids and no
+report, title or instruction.
+
+The new attempt starts as any task does ([DELEGATE-38](#DELEGATE-38)): through the same start, under the
+ceiling on running delegates, the depth, the budget, the held set and the permissions of the turn, with
+the approvals the delegate asks for asked again, and counted against the person's limits on the run. It
+starts a new delegate with none of the earlier attempt's conversation. A dependent starts exactly once,
+when every task it depends on is `finished`. The driver never starts a `failed` or `stopped` task
+without a confirmation.
+
+The history is saved in the session record ([DELEGATE-41](#DELEGATE-41)). A restored board offers its
+failed tasks again with the number of the attempt they were on, a restored report reaches the new delegate
+as a reference, and a task written `stopped` stays so. A history word other than `failed` is not read, and at
+most 64 attempts are restored for a task.
+
+**Why.** A failed prerequisite otherwise leaves a board waiting for good, and rebuilding it repeats the
+work that finished. Only a person's choice starts a task that failed, since a report or message that could
+start one would let text decide what runs ([LABEL-5](labels.md#LABEL-5)).
+
+`verified-by: bravebot_core::board::a_confirmed_retry_makes_only_the_failed_task_ready`
+`verified-by: bravebot_core::board::a_double_or_stale_confirmation_and_a_stopped_task_start_nothing`
+`verified-by: bravebot_core::board::the_history_of_attempts_survives_a_save_and_a_restore`
+`verified-by: bravebot_core::policy::a_retry_is_refused_where_swarm_is_off_or_the_context_is_untrusted`
+`verified-by: bravebot_core::policy::a_refused_retry_echoes_only_an_id_of_the_form_an_id_has`
+`verified-by: bravebot_agent::team_board::a_confirmed_retry_reruns_only_the_failed_task_and_its_dependent_starts_once`
+`verified-by: bravebot_agent::team_board::a_retry_after_save_and_restore_keeps_both_attempts_and_passes_restored_reports_by_reference`
+`verified-by: bravebot_agent::team_board::a_stale_or_double_confirmation_starts_no_extra_attempt`
+`verified-by: bravebot_agent::team_board::a_confirmation_starts_nothing_with_swarm_off_or_the_run_limit_reached`
+`verified-by: bravebot_agent::team_board::a_stopped_task_is_not_offered_and_stays_stopped_on_restore`
+
 ## Known costs
+
+- **No front end shows the offer yet.** The offer, the warning text and the confirmation are built
+  ([`Conversation::retry_offers`], [`Task::with_retries`]) and no screen of the terminal client or the
+  desktop application draws them or sends a confirmation. Until one does, a person cannot confirm a retry
+  from either.
 
 - **A definition is trusted exactly as far as a configuration file somebody pasted is.** That is
   the cost [SKILL-1](skills.md#SKILL-1) already records for skills, and it is larger here: a

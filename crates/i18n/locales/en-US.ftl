@@ -1262,6 +1262,13 @@ session-message-sent-heading = message to session { $to } ({ $name }) · { $labe
 # content for it.
 session-message-kept = its words were kept from the planner and are not in this record
 
+# Shown to the person before they confirm a fresh attempt of a failed task of a team's board. The
+# task and the ones waiting on it are ids the board accepted. Earlier attempts keep their record and
+# the tasks that finished are not run again.
+team-retry-warning = Start task { $task } again as attempt { $attempt }? Writes and external actions of the failed attempt may already have taken effect, and a new attempt may repeat them. Finished tasks are kept and not run again.
+team-retry-waiting = Waiting on it: { $tasks }.
+team-retry-none-waiting = No task is waiting on it.
+
 # Said when a reply reached the output limit and the model is asked again rather than the turn
 # ending. Which one follows from what the reply was doing when it stopped: a call it was writing
 # was never made, so the work is asked for in parts, and a reply that wrote nothing is asked again.

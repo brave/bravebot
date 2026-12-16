@@ -18,6 +18,10 @@ pub const MOST_TASKS: usize = 64;
 /// The most characters an id holds.
 pub const MOST_ID_CHARACTERS: usize = 64;
 
+/// The most earlier attempts a record restores for one task. A record is a file and can be edited,
+/// so what it holds is bounded.
+pub const MOST_EARLIER_ATTEMPTS: usize = 64;
+
 /// The values a task's `isolation` may take, the two `spawn_agent` takes for a delegate that works
 /// in a checkout of its own (TEAMBOARD-1, CHECKOUT-1). A task that names none works in the
 /// directory the planner works in.
@@ -64,6 +68,67 @@ impl Status {
         ]
         .into_iter()
         .find(|status| status.as_str() == word)
+    }
+}
+
+/// What a person confirms: a fresh attempt of one failed task (DELEGATE-52).
+///
+/// Both fields come from what the person was shown, an [`Offer`], and nothing a report or a
+/// message says. `attempt` is the number of the attempt that failed, so a confirmation given for an
+/// earlier failure of the task is not taken for a later one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retry {
+    pub task: String,
+    pub attempt: u32,
+}
+
+/// A failed task a person may confirm a fresh attempt of, and the tasks that wait on it (DELEGATE-52).
+///
+/// Every field is the driver's own record: the task's id, the number of the attempt that failed and
+/// the ids of the tasks still `waiting` that depend on it, directly or through other tasks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub task: String,
+    pub attempt: u32,
+    pub waiting: Vec<String>,
+}
+
+impl Offer {
+    /// The confirmation of this offer, which a person gives by choosing it.
+    pub fn confirmation(&self) -> Retry {
+        Retry {
+            task: self.task.clone(),
+            attempt: self.attempt,
+        }
+    }
+}
+
+/// Why a confirmation starts nothing (DELEGATE-52). The words name no task the board does not hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoRetry {
+    /// The board declares no task with that id.
+    Unknown,
+    /// The task is not `failed`: it is waiting, running, finished or stopped. A second confirmation
+    /// of an offer finds the task so, because the first started a fresh attempt.
+    NotFailed(Status),
+    /// The task failed again since the person was shown it, and is now on this attempt.
+    Stale { attempt: u32 },
+}
+
+impl fmt::Display for NoRetry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unknown => write!(f, "the board has no such task"),
+            Self::NotFailed(status) => write!(
+                f,
+                "the task is {}, and a new attempt starts only for a task that failed",
+                status.as_str()
+            ),
+            Self::Stale { attempt } => write!(
+                f,
+                "the confirmation was for an earlier attempt, and the task is now on attempt {attempt}"
+            ),
+        }
     }
 }
 
@@ -243,6 +308,9 @@ pub struct Task {
     /// How many times the driver has started a delegate for it. A person's acceptance names the
     /// attempt of each task it was given for (DELEGATE-50).
     attempt: u32,
+    /// How the tries before the current one ended, oldest first. Only a try that failed is started
+    /// again, so each is `failed` (DELEGATE-52).
+    earlier: Vec<Status>,
     /// The delegate the driver started for it, while it runs and after.
     delegate: Option<DelegateId>,
     /// What its delegate reported, with the label the delegate's own context gave it. Carried, and
@@ -266,6 +334,7 @@ impl Task {
             isolation: task.isolation,
             status: Status::Waiting,
             attempt: 0,
+            earlier: Vec::new(),
             delegate: None,
             report: None,
             recorded: None,
@@ -318,6 +387,20 @@ impl Task {
         self.attempt
     }
 
+    /// The number of the current try, counting from one, where a try is a run the person asked for:
+    /// the first, and each one confirmed after a failure (DELEGATE-52). A try the driver refused
+    /// to start counts, which [`Task::attempt`] does not.
+    pub fn retry_number(&self) -> u32 {
+        u32::try_from(self.earlier.len())
+            .unwrap_or(u32::MAX)
+            .saturating_add(1)
+    }
+
+    /// How the tries before the current one ended, oldest first (DELEGATE-52).
+    pub fn earlier_attempts(&self) -> &[Status] {
+        &self.earlier
+    }
+
     /// The label of the report, or `None` where the task has none. The words stay in the task.
     pub fn report_label(&self) -> Option<Label> {
         self.report.as_ref().map(Labelled::label)
@@ -337,8 +420,9 @@ pub struct Row {
     pub isolation: Option<String>,
     /// The status word ([`Status::as_str`]).
     pub status: String,
-    /// How many delegates the driver has started for the task (DELEGATE-50).
     pub attempt: u32,
+    /// The status words of the tries before the current one, oldest first.
+    pub earlier: Vec<String>,
     /// The report of a finished task whose label is `(T,pub)`. A report with any other label is
     /// not written.
     pub report: Option<String>,
@@ -783,6 +867,80 @@ impl Board {
         }
     }
 
+    /// The failed tasks a person may confirm a fresh attempt of, in the order the board lists them,
+    /// each with the tasks that wait on it (DELEGATE-52).
+    ///
+    /// Reads the dependency lists and the statuses the driver set, and nothing else. A task that is
+    /// `stopped` is not offered: a person stopped it, and it stays stopped.
+    pub fn retry_offers(&self) -> Vec<Offer> {
+        self.tasks
+            .iter()
+            .filter(|task| task.status == Status::Failed)
+            .map(|task| Offer {
+                task: task.id.clone(),
+                attempt: task.retry_number(),
+                waiting: self.waiting_on(&task.id),
+            })
+            .collect()
+    }
+
+    /// The ids of the tasks still `waiting` that depend on `id`, directly or through other tasks.
+    fn waiting_on(&self, id: &str) -> Vec<String> {
+        let mut behind: Vec<&str> = vec![id];
+        loop {
+            let before = behind.len();
+            for task in &self.tasks {
+                if !behind.contains(&task.id.as_str())
+                    && task
+                        .dependencies
+                        .iter()
+                        .any(|dependency| behind.contains(&dependency.as_str()))
+                {
+                    behind.push(&task.id);
+                }
+            }
+            if behind.len() == before {
+                break;
+            }
+        }
+        self.tasks
+            .iter()
+            .filter(|task| {
+                task.id != id
+                    && task.status == Status::Waiting
+                    && behind.contains(&task.id.as_str())
+            })
+            .map(|task| task.id.clone())
+            .collect()
+    }
+
+    /// Take the person's confirmation of a fresh attempt: the failed task it names is `waiting`
+    /// again, with the attempt that failed kept in its history, and the number of the new attempt is
+    /// returned (DELEGATE-52).
+    ///
+    /// Decided from the task's status and attempt number, which are the driver's, and the two
+    /// fields of the confirmation. Nothing else of any task is read, and no other task changes: the
+    /// tasks that finished keep their reports. A confirmation for a task that is not `failed`, or
+    /// for an attempt the task is no longer on, changes nothing. The first of two confirmations of
+    /// one offer therefore starts the attempt and the second is refused.
+    pub fn retry(&mut self, retry: &Retry) -> Result<u32, NoRetry> {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == retry.task) else {
+            return Err(NoRetry::Unknown);
+        };
+        if task.status != Status::Failed {
+            return Err(NoRetry::NotFailed(task.status));
+        }
+        if task.retry_number() != retry.attempt {
+            return Err(NoRetry::Stale {
+                attempt: task.retry_number(),
+            });
+        }
+        task.earlier.push(Status::Failed);
+        task.status = Status::Waiting;
+        task.delegate = None;
+        Ok(task.retry_number())
+    }
+
     fn running_for(&mut self, delegate: DelegateId) -> Option<&mut Task> {
         self.tasks
             .iter_mut()
@@ -816,6 +974,11 @@ impl Board {
                 isolation: task.isolation.clone(),
                 status: task.status.as_str().to_string(),
                 attempt: task.attempt,
+                earlier: task
+                    .earlier
+                    .iter()
+                    .map(|status| status.as_str().to_string())
+                    .collect(),
                 report: task
                     .report
                     .clone()
@@ -846,7 +1009,8 @@ impl Board {
     /// its delegate does not survive the session. A `finished` task restores with the report that
     /// was kept. One with no kept report is restored `waiting`, since a task that depends on it
     /// would have nothing to read. A status outside the closed set is restored `waiting`. A task
-    /// written `failed` or `stopped` stays so.
+    /// written `failed` or `stopped` stays so, and keeps the history of its attempts
+    /// (DELEGATE-52).
     ///
     /// **A restored report is labelled untrusted and public.** A record is a file, and the label a
     /// report had when it was written is not something the file can prove, so the words are not
@@ -899,6 +1063,14 @@ impl Board {
         }
         for (task, row) in board.tasks.iter_mut().zip(rows) {
             task.attempt = row.attempt;
+            // Only a try that failed is in a history, so any other word is not one.
+            task.earlier = row
+                .earlier
+                .iter()
+                .filter_map(|word| Status::named(word))
+                .filter(|status| *status == Status::Failed)
+                .take(MOST_EARLIER_ATTEMPTS)
+                .collect();
             match Status::named(&row.status) {
                 Some(Status::Finished) => {
                     if let Some(report) = row.report {
@@ -1572,5 +1744,177 @@ mod tests {
         );
         assert_eq!(declare(acceptance("a", "b", &[])), Fault::NothingProtected);
         assert!(Board::declare_with(tasks(), Some(acceptance("a", "b", &["c"]))).is_ok());
+    }
+
+    /// A board where a finishes, b and c depend on a, d depends on b and c, b failed and c finished.
+    ///
+    /// Built from the rows a record holds, so a and c carry the reports a restore gives.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_board_with_b_failed() -> Board {
+        let mut rows = Board::declare(vec![
+            task("a", &[]),
+            task("b", &["a"]),
+            task("c", &["a"]),
+            task("d", &["b", "c"]),
+        ])
+        .expect("a board")
+        .rows();
+        for (row, status, report) in [
+            (0, "finished", Some("a done")),
+            (1, "failed", None),
+            (2, "finished", Some("c done")),
+        ] {
+            rows[row].status = status.to_string();
+            rows[row].report = report.map(str::to_string);
+        }
+        Board::restored(rows)
+    }
+
+    /// DELEGATE-52. A failed task is offered with the tasks waiting on it, a confirmation makes only
+    /// that task ready, and the tasks that finished are not started again.
+    ///
+    /// Rejects: an offer that omits the waiting dependent, a retry that resets every task or only
+    /// the dependents, and a retry that leaves the failed task unable to start.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_confirmed_retry_makes_only_the_failed_task_ready() {
+        let mut board = a_board_with_b_failed();
+        assert_eq!(
+            board.retry_offers(),
+            [Offer {
+                task: "b".to_string(),
+                attempt: 1,
+                waiting: vec!["d".to_string()],
+            }]
+        );
+        assert_eq!(board.ready(), Vec::<usize>::new(), "b failed, so d waits");
+
+        let attempt = board
+            .retry(&board.retry_offers()[0].confirmation())
+            .expect("b failed");
+        assert_eq!(attempt, 2);
+        assert_eq!(board.ready(), [1], "only b is ready, a and c are not");
+        let status = |id: &str| {
+            board
+                .tasks()
+                .iter()
+                .find(|t| t.id() == id)
+                .map(Task::status)
+        };
+        assert_eq!(status("a"), Some(Status::Finished));
+        assert_eq!(status("c"), Some(Status::Finished));
+        assert_eq!(status("d"), Some(Status::Waiting));
+        assert_eq!(board.tasks()[1].earlier_attempts(), [Status::Failed]);
+        assert_eq!(
+            board.tasks()[0].retry_number(),
+            1,
+            "a was not started again"
+        );
+
+        board.started(1, delegate(4));
+        let report = board.reports_for(3).remove(0).1;
+        board.finished(delegate(4), report);
+        assert_eq!(board.ready(), [3], "d starts once b has succeeded");
+        board.started(3, delegate(5));
+        assert_eq!(board.ready(), Vec::<usize>::new(), "d starts exactly once");
+    }
+
+    /// DELEGATE-52. A second confirmation of the same offer, one for an attempt the task has left, one
+    /// for a task that is not failed, one for a stopped task and one for an unknown id are each
+    /// refused and change nothing.
+    ///
+    /// Rejects: a retry decided by the task id alone, which starts a second attempt on a double
+    /// confirmation and retries the new failure on an old confirmation, and one that retries a
+    /// task a person stopped.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_double_or_stale_confirmation_and_a_stopped_task_start_nothing() {
+        let mut board = a_board_with_b_failed();
+        let offer = board.retry_offers().remove(0);
+        board.retry(&offer.confirmation()).expect("the first");
+        assert_eq!(
+            board.retry(&offer.confirmation()),
+            Err(NoRetry::NotFailed(Status::Waiting)),
+            "the second confirmation of one offer"
+        );
+        assert_eq!(
+            board.tasks()[1].retry_number(),
+            2,
+            "a second attempt was counted"
+        );
+
+        board.started(1, delegate(4));
+        board.failed(delegate(4));
+        assert_eq!(
+            board.retry(&offer.confirmation()),
+            Err(NoRetry::Stale { attempt: 2 }),
+            "a confirmation given for attempt 1 retried attempt 2"
+        );
+        assert_eq!(board.tasks()[1].status(), Status::Failed);
+        let fresh = board.retry_offers().remove(0);
+        assert_eq!(fresh.attempt, 2);
+        assert_eq!(board.retry(&fresh.confirmation()), Ok(3));
+
+        board.started(1, delegate(5));
+        board.stopped(delegate(5));
+        assert!(board.retry_offers().is_empty(), "a stopped task is offered");
+        assert_eq!(
+            board.retry(&Retry {
+                task: "b".to_string(),
+                attempt: 3
+            }),
+            Err(NoRetry::NotFailed(Status::Stopped))
+        );
+        assert_eq!(
+            board.retry(&Retry {
+                task: "nope".to_string(),
+                attempt: 1
+            }),
+            Err(NoRetry::Unknown)
+        );
+        assert_eq!(board.tasks()[1].status(), Status::Stopped);
+    }
+
+    /// DELEGATE-52. The attempts before the current one survive a save and a restore, a restored
+    /// failed task is offered again at its number, and an edited history holding any word but
+    /// `failed` is read as none of its attempts.
+    ///
+    /// Rejects: a record that drops the history, which restarts the count at one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_history_of_attempts_survives_a_save_and_a_restore() {
+        let mut board = a_board_with_b_failed();
+        let offer = board.retry_offers().remove(0);
+        board.retry(&offer.confirmation()).expect("b failed");
+        board.started(1, delegate(4));
+        board.failed(delegate(4));
+
+        let mut restored = Board::restored(board.rows());
+        assert_eq!(restored.tasks()[1].earlier_attempts(), [Status::Failed]);
+        assert_eq!(restored.retry_offers()[0].attempt, 2);
+        assert_eq!(
+            restored.retry_offers()[0].waiting,
+            ["d".to_string()],
+            "d is offered as waiting after a restore"
+        );
+        assert_eq!(
+            restored.retry(&offer.confirmation()),
+            Err(NoRetry::Stale { attempt: 2 }),
+            "a confirmation of the earlier offer retried the restored task"
+        );
+
+        let mut rows = board.rows();
+        rows[1].earlier = vec!["finished".to_string(), "failed".to_string()];
+        assert_eq!(
+            Board::restored(rows).tasks()[1].earlier_attempts(),
+            [Status::Failed],
+            "a history word that is not failed was kept"
+        );
+        let mut rows = board.rows();
+        rows[1].earlier = vec!["failed".to_string(); MOST_EARLIER_ATTEMPTS + 10];
+        assert_eq!(
+            Board::restored(rows).tasks()[1].earlier_attempts().len(),
+            MOST_EARLIER_ATTEMPTS
+        );
     }
 }

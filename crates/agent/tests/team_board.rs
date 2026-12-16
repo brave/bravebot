@@ -408,6 +408,7 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
         isolation: None,
         status: status.to_string(),
         attempt: 0,
+        earlier: Vec::new(),
         report: report.map(str::to_string),
     };
     let mut saved = Conversation::new().snapshot();
@@ -1074,6 +1075,59 @@ fn run_checked(
     )
 }
 
+const TASK_A: &str = "TASK-A-MARKER";
+const TASK_B: &str = "TASK-B-MARKER";
+const TASK_C: &str = "TASK-C-MARKER";
+const TASK_D: &str = "TASK-D-MARKER";
+const A_WORDS: &str = "A-REPORT-WORDS";
+const B_WORDS: &str = "B-REPORT-WORDS";
+const C_WORDS: &str = "C-REPORT-WORDS";
+
+/// A finishes, B and C depend on A, and D depends on both.
+fn diamond() -> String {
+    serde_json::json!({"tasks": [
+        {"id": "a", "title": "a", "instruction": TASK_A, "kind": "reader"},
+        {"id": "b", "title": "b", "instruction": TASK_B, "kind": "reader",
+         "dependencies": ["a"]},
+        {"id": "c", "title": "c", "instruction": TASK_C, "kind": "reader",
+         "dependencies": ["a"]},
+        {"id": "d", "title": "d", "instruction": TASK_D, "kind": "reader",
+         "dependencies": ["b", "c"]},
+    ]})
+    .to_string()
+}
+
+fn the_planner_waiting(first: Option<String>) -> (&'static str, Vec<String>) {
+    (
+        PLANNER,
+        first
+            .into_iter()
+            .chain((0..9).map(|_| reply_with("waiting")))
+            .chain(std::iter::once(reply_with("the team is done")))
+            .collect(),
+    )
+}
+
+/// The first turn of the retry scenarios: B's delegate has no scripted reply, so B fails, while A
+/// and C finish and D waits.
+fn a_board_where_b_failed() -> Conversation {
+    let mut conversation = Conversation::new();
+    run_turn(
+        "team-board-retry-first",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![
+            the_planner_waiting(Some(tool_request("team_board", &diamond()))),
+            (TASK_A, vec![reply_with(A_WORDS)]),
+            (TASK_C, vec![reply_with(C_WORDS)]),
+            (TASK_D, vec![reply_with("the d task is done")]),
+        ],
+    );
+    conversation
+}
+
 fn statuses(conversation: &Conversation) -> Vec<(String, String)> {
     conversation
         .snapshot()
@@ -1473,4 +1527,329 @@ fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
         vec![Answer::Declined, Answer::Declined],
     );
     assert_eq!(asked.len(), 2, "each board's pair is put to the person");
+}
+
+fn words(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(id, status)| ((*id).to_string(), (*status).to_string()))
+        .collect()
+}
+
+/// A second turn on `conversation` that carries the person's `retries`, with B's delegate now able
+/// to answer. Returns the request bodies, the trail and whether the turn ended without an error.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_retrying(
+    name: &str,
+    swarm: bool,
+    limits: turn::RunLimits,
+    retries: Vec<bravebot_core::board::Retry>,
+    conversation: &mut Conversation,
+) -> (Vec<String>, Vec<bravebot_core::event::Event>, bool) {
+    let scratch = Scratch::new(name);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        the_planner_waiting(None),
+        (TASK_B, vec![reply_with(B_WORDS)]),
+        (TASK_D, vec![reply_with("the d task is done")]),
+    ]);
+    let mut config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
+        max_retries: Some(2),
+        ..bravebot_config::provider::Patience::default()
+    });
+    config.swarm = swarm;
+    let egress = bravebot_net::Egress::new();
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut sink = RecordingSink::new();
+    let completed = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new(PLANNER)
+            .with_retries(retries)
+            .with_run_limits(limits)
+            .with_delegates_that_have_met(Integrity::Trusted)
+            .offering_every_tool_in_full(),
+        conversation,
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    (
+        received.try_iter().collect(),
+        sink.events().to_vec(),
+        completed.outcome.is_ok(),
+    )
+}
+
+/// DELEGATE-52. A finishes, B and C depend on A, D depends on both, B fails and C finishes. The
+/// person is offered B with D waiting on it and the warning. Confirming reruns only B, and D starts
+/// exactly once after B succeeds, with B's new report. A and C are not run again, and the history
+/// keeps B's failed attempt.
+///
+/// Rejects: a retry that starts every task again, one that starts D before B has succeeded or
+/// twice, one that drops the failed attempt from the history, and an offer that omits D or the
+/// warning.
+#[test]
+fn a_confirmed_retry_reruns_only_the_failed_task_and_its_dependent_starts_once() {
+    let mut conversation = a_board_where_b_failed();
+    assert_eq!(
+        statuses(&conversation),
+        words(&[
+            ("a", "finished"),
+            ("b", "failed"),
+            ("c", "finished"),
+            ("d", "waiting")
+        ])
+    );
+    let offers = conversation.retry_offers();
+    assert_eq!(offers.len(), 1, "{offers:?}");
+    assert_eq!((offers[0].task.as_str(), offers[0].attempt), ("b", 1));
+    assert_eq!(offers[0].waiting, ["d".to_string()]);
+    let shown = bravebot_agent::messages::retry_confirmation(&offers[0]);
+    assert!(shown.contains("may already have taken effect"), "{shown}");
+    assert!(shown.contains("Waiting on it: d"), "{shown}");
+
+    let (bodies, trail, ended_cleanly) = run_retrying(
+        "team-board-retry-second",
+        true,
+        turn::RunLimits::default(),
+        vec![offers[0].confirmation()],
+        &mut conversation,
+    );
+    assert!(ended_cleanly);
+    assert_eq!(
+        started_tasks(&trail),
+        ["b", "d"],
+        "only b reruns and d starts once: {trail:?}"
+    );
+    let delegate_bodies = delegates(&bodies);
+    assert!(
+        delegate_bodies
+            .iter()
+            .all(|body| !body.contains(TASK_A) && !body.contains(TASK_C)),
+        "a finished task ran again"
+    );
+    let for_d: Vec<_> = delegate_bodies
+        .iter()
+        .filter(|body| body.contains(TASK_D))
+        .collect();
+    assert!(
+        !for_d.is_empty()
+            && for_d
+                .iter()
+                .all(|body| body.contains(B_WORDS) && body.contains(C_WORDS)),
+        "d did not start with the reports of both of its dependencies"
+    );
+    assert!(
+        bodies.iter().any(|body| body.contains(PLANNER)
+            && body.contains("started the task 'b' of your board again, as attempt 2")),
+        "the planner was not told of the new attempt"
+    );
+    assert_eq!(
+        statuses(&conversation),
+        words(&[
+            ("a", "finished"),
+            ("b", "finished"),
+            ("c", "finished"),
+            ("d", "finished")
+        ])
+    );
+    let board = conversation.snapshot().board;
+    assert_eq!(board[1].earlier, ["failed".to_string()]);
+    assert!(board[0].earlier.is_empty() && board[3].earlier.is_empty());
+}
+
+/// DELEGATE-52, DELEGATE-41. The same retry after the failed board is saved and restored. The
+/// offer is the same, B's history keeps both attempts, and C's report, which the record cannot prove
+/// the label of, reaches D as a reference while B's new report reaches it as words.
+///
+/// Rejects: a record that drops the attempt history or the failed status, and a restored report
+/// handed to the next delegate as words.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_retry_after_save_and_restore_keeps_both_attempts_and_passes_restored_reports_by_reference() {
+    let saved = a_board_where_b_failed().snapshot();
+    let record = serde_json::to_string(&saved).expect("written");
+    let mut conversation = Conversation::restored(serde_json::from_str(&record).expect("read"));
+    let offers = conversation.retry_offers();
+    assert_eq!(offers.len(), 1, "{offers:?}");
+    assert_eq!(offers[0].waiting, ["d".to_string()]);
+
+    let (bodies, trail, ended_cleanly) = run_retrying(
+        "team-board-retry-restored",
+        true,
+        turn::RunLimits::default(),
+        vec![offers[0].confirmation()],
+        &mut conversation,
+    );
+    assert!(ended_cleanly);
+    assert_eq!(started_tasks(&trail), ["b", "d"], "{trail:?}");
+    let for_d: Vec<_> = delegates(&bodies)
+        .into_iter()
+        .filter(|body| body.contains(TASK_D))
+        .collect();
+    assert!(!for_d.is_empty());
+    for body in for_d {
+        assert!(
+            !body.contains(C_WORDS) && body.contains("ref:"),
+            "a restored report was handed over as words"
+        );
+        assert!(body.contains("The report of task c (label (U,pub)) could not"));
+        assert!(body.contains("The report of task b (label (T,pub))") && body.contains(B_WORDS));
+    }
+    let board = conversation.snapshot().board;
+    assert_eq!(board[1].status, "finished");
+    assert_eq!(board[1].earlier, ["failed".to_string()]);
+
+    // Saved and restored again after the retry, both attempts of B are still in the record.
+    let again = serde_json::to_string(&conversation.snapshot()).expect("written");
+    let again = Conversation::restored(serde_json::from_str(&again).expect("read"));
+    let board = again.snapshot().board;
+    assert_eq!(board[1].status, "finished");
+    assert_eq!(
+        board[1].earlier,
+        ["failed".to_string()],
+        "the failed attempt was lost by a save and a restore"
+    );
+}
+
+/// DELEGATE-52. A confirmation for an attempt the task is not on and a second confirmation of the
+/// same offer each start nothing and are refused with the driver's own sentence, so B runs once.
+///
+/// Rejects: a retry decided by the task id alone, which runs B twice on a double confirmation.
+#[test]
+fn a_stale_or_double_confirmation_starts_no_extra_attempt() {
+    let mut conversation = a_board_where_b_failed();
+    let confirmed = conversation.retry_offers()[0].confirmation();
+    let stale = bravebot_core::board::Retry {
+        task: "b".to_string(),
+        attempt: 0,
+    };
+    let (bodies, trail, ended_cleanly) = run_retrying(
+        "team-board-retry-double",
+        true,
+        turn::RunLimits::default(),
+        vec![stale, confirmed.clone(), confirmed],
+        &mut conversation,
+    );
+    assert!(ended_cleanly);
+    assert_eq!(
+        started_tasks(&trail),
+        ["b", "d"],
+        "an extra attempt started: {trail:?}"
+    );
+    let refusals: Vec<&String> = trail
+        .iter()
+        .filter_map(|event| match event {
+            bravebot_core::event::Event::GateBlocked {
+                gate: "team_board",
+                reason,
+                ..
+            } => Some(reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refusals.len(), 2, "{refusals:?}");
+    assert!(
+        refusals[0].contains("an earlier attempt"),
+        "{}",
+        refusals[0]
+    );
+    assert!(
+        refusals[1].contains("starts only for a task that failed"),
+        "{}",
+        refusals[1]
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.contains(PLANNER) && body.contains("no new attempt was started")),
+        "the planner was not told a confirmation was refused"
+    );
+}
+
+/// DELEGATE-52. With swarm off, or with the person's run limit already reached, a confirmation
+/// starts no delegate and leaves the failed task as it was.
+///
+/// Rejects: a retry applied before the swarm setting is read, and one that starts work after the
+/// run limit ended the turn.
+#[test]
+fn a_confirmation_starts_nothing_with_swarm_off_or_the_run_limit_reached() {
+    for (name, swarm, limits, ends_cleanly) in [
+        (
+            "team-board-retry-off",
+            false,
+            turn::RunLimits::default(),
+            true,
+        ),
+        (
+            "team-board-retry-limit",
+            true,
+            turn::RunLimits {
+                rounds: None,
+                tokens: Some(0),
+                ..turn::RunLimits::default()
+            },
+            false,
+        ),
+    ] {
+        let mut conversation = a_board_where_b_failed();
+        let confirmed = conversation.retry_offers()[0].confirmation();
+        let (bodies, trail, ended_cleanly) =
+            run_retrying(name, swarm, limits, vec![confirmed], &mut conversation);
+        assert_eq!(ended_cleanly, ends_cleanly, "{name}");
+        assert!(started_tasks(&trail).is_empty(), "{name}: {trail:?}");
+        assert!(delegates(&bodies).is_empty(), "{name}: a delegate ran");
+        assert_eq!(
+            statuses(&conversation),
+            words(&[
+                ("a", "finished"),
+                ("b", "failed"),
+                ("c", "finished"),
+                ("d", "waiting")
+            ]),
+            "{name}"
+        );
+        assert!(
+            conversation.snapshot().board[1].earlier.is_empty(),
+            "{name}"
+        );
+    }
+}
+
+/// DELEGATE-52, DELEGATE-41. A task a person stopped is not offered, stays stopped through a save
+/// and a restore, and a confirmation naming it starts nothing.
+///
+/// Rejects: an offer or a retry of a stopped task, and a restore that reads `stopped` as `failed`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_stopped_task_is_not_offered_and_stays_stopped_on_restore() {
+    let mut saved = a_board_where_b_failed().snapshot();
+    saved.board[1].status = "stopped".to_string();
+    let record = serde_json::to_string(&saved).expect("written");
+    let mut conversation = Conversation::restored(serde_json::from_str(&record).expect("read"));
+    assert!(conversation.retry_offers().is_empty());
+
+    let (bodies, trail, ended_cleanly) = run_retrying(
+        "team-board-retry-stopped",
+        true,
+        turn::RunLimits::default(),
+        vec![bravebot_core::board::Retry {
+            task: "b".to_string(),
+            attempt: 1,
+        }],
+        &mut conversation,
+    );
+    assert!(ended_cleanly);
+    assert!(started_tasks(&trail).is_empty(), "{trail:?}");
+    assert!(delegates(&bodies).is_empty());
+    assert_eq!(
+        statuses(&conversation)[1],
+        ("b".to_string(), "stopped".to_string())
+    );
 }

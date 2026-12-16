@@ -971,6 +971,10 @@ session-message-sent-heading = message à la session { $to } ({ $name }) · { $l
 
 session-message-kept = ses mots ont été gardés à l'écart du planificateur et ne sont pas dans cet enregistrement
 
+team-retry-warning = Relancer la tâche { $task } comme tentative { $attempt } ? Les écritures et actions externes de la tentative échouée ont peut-être déjà eu lieu, et une nouvelle tentative peut les répéter. Les tâches terminées sont conservées et ne sont pas relancées.
+team-retry-waiting = Tâches en attente de celle-ci : { $tasks }.
+team-retry-none-waiting = Aucune tâche n'attend celle-ci.
+
 ceiling-stop-in-call = le modèle a atteint sa limite de sortie de { $tokens } jetons en écrivant un appel à { $tool }, qui n'a donc pas été fait ; il lui est demandé de faire le travail en plus petites parties
 ceiling-stop-in-a-call = le modèle a atteint sa limite de sortie de { $tokens } jetons en écrivant un appel d'outil, qui n'a donc pas été fait ; il lui est demandé de faire le travail en plus petites parties
 ceiling-stop-thinking = le modèle a atteint sa limite de sortie de { $tokens } jetons en réfléchissant, avant d'avoir rien écrit ; il lui est redemandé

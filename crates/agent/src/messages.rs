@@ -47,6 +47,23 @@ pub fn kept() -> String {
     t!(session_message_kept).to_string()
 }
 
+/// What a person is shown before they confirm a fresh attempt of a failed task: the warning that
+/// earlier writes and external actions may repeat, and the tasks still waiting on it (DELEGATE-52).
+/// Every value is the driver's own record of the board, whose ids have the form
+/// [`bravebot_core::board::valid_id`] describes.
+pub fn retry_confirmation(offer: &bravebot_core::board::Offer) -> String {
+    let warning = t!(
+        team_retry_warning,
+        task = offer.task.as_str(),
+        attempt = offer.attempt.saturating_add(1)
+    );
+    let waiting = match offer.waiting.is_empty() {
+        true => t!(team_retry_none_waiting).to_string(),
+        false => t!(team_retry_waiting, tasks = offer.waiting.join(", ")).to_string(),
+    };
+    format!("{warning} {waiting}")
+}
+
 /// The longest sender name the frame carries, the length the roster list cuts a name to.
 const NAME_SHOWN: usize = 60;
 
@@ -364,9 +381,14 @@ impl TeamMail {
         self.lock().declared.extend(ids);
     }
 
-    /// Record that the driver started `delegate` for the task `task`.
+    /// Record that the driver started `delegate` for the task `task`. A task started again after a
+    /// failure (DELEGATE-52) is a new run: it takes messages again, and what it sent in the attempt
+    /// before does not count against the bound of this one.
     pub fn started(&self, task: &str, delegate: bravebot_core::delegate::DelegateId) {
-        self.lock().started.insert(task.to_string(), delegate);
+        let mut mail = self.lock();
+        mail.ended.remove(task);
+        mail.sent.retain(|(from, _), _| from != task);
+        mail.started.insert(task.to_string(), delegate);
     }
 
     /// Record that `delegate` ended, so its task takes no more messages and what was held for it
