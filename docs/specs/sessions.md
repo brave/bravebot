@@ -110,6 +110,12 @@ so what lands on disk is what the planner was allowed to hold: no untrusted byte
 rather than by filtering. Quarantined content is not written at all, and the trail is labels and
 gate names with no content in it.
 
+The record keeps the next reference number and whether any text or choice slot was ever occupied.
+A resume or fork keeps both. Reserving a name for an answer the planner could see advances the
+number without occupying a slot. Only a session that occupied a slot gets a note on each resume
+that the old references no longer work. The note covers the whole reserved range and is not saved.
+For older records without the flag, a nonzero counter still triggers the note.
+
 A rewind point is the one part of a record built from bytes no message carried: it keeps what the
 files a turn wrote over held, read off the disk rather than out of the conversation, so a later
 session can put them back. Those bytes are written down only where the map that stood before the
@@ -130,6 +136,14 @@ design exists to close.
 `verified-by: bravebot_tui::sessions::an_answer_the_planner_could_not_have_held_is_not_written_down`
 `verified-by: bravebot_session::sessions::a_file_in_a_distrusted_directory_on_a_drive_letter_is_not_vouched_for`
 `verified-by: bravebot_agent::turn::the_trail_records_the_slot_and_the_path_rather_than_the_content`
+`verified-by: bravebot_agent::conversation::reservations_alone_add_no_note_on_repeated_resume`
+`verified-by: bravebot_agent::conversation::a_resumed_conversation_is_told_its_references_are_dead`
+`verified-by: bravebot_agent::conversation::a_single_dead_reference_is_named_on_its_own`
+`verified-by: bravebot_agent::conversation::resuming_a_resumed_session_does_not_repeat_the_note`
+`verified-by: bravebot_agent::conversation::mixed_reservations_keep_the_warning_across_resumes`
+`verified-by: bravebot_agent::conversation::older_records_warn_only_for_a_nonzero_counter`
+`verified-by: bravebot_core::slot::a_choice_is_kept_apart_from_text_and_no_text_accessor_returns_it`
+`verified-by: bravebot_ui_bridge::fork::a_cut_keeps_quarantine_history_apart_from_reservations`
 
 <a id="SESSION-3"></a>
 ### SESSION-3: the record carries what a resume needs and nothing more
