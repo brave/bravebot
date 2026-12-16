@@ -727,12 +727,17 @@ impl Conversation {
     }
 
     /// The same record for a live update and a completed turn (DELEGATE-41).
-    pub(crate) fn stored_board(&self) -> Vec<StoredTask> {
-        self.board
+    pub fn stored_board(&self) -> Vec<StoredTask> {
+        let mut rows: Vec<_> = self
+            .board
             .rows()
             .into_iter()
             .map(StoredTask::from_row)
-            .collect()
+            .collect();
+        if let Some(first) = rows.first_mut() {
+            first.board_target = Some(self.board.target());
+        }
+        rows
     }
 
     /// The board, for the driver to set a task's status from what it observed (DELEGATE-37).
@@ -2383,6 +2388,9 @@ impl StoredAcceptance {
 /// `(T,pub)` ([`bravebot_core::board::Row`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredTask {
+    /// Board metadata goes on the first row so checkpoints still replace one array.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_target: Option<usize>,
     pub id: String,
     pub title: String,
     pub instruction: String,
@@ -2411,6 +2419,7 @@ pub struct StoredTask {
 impl StoredTask {
     fn from_row(row: bravebot_core::board::Row) -> Self {
         Self {
+            board_target: None,
             id: row.id,
             title: row.title,
             instruction: row.instruction,
@@ -2630,6 +2639,7 @@ impl Conversation {
         let untagged_plan_mode_told = snapshot.plan_mode_told
             && !holds_a_mode_notice(snapshot.archive.iter().chain(&messages));
 
+        let target = snapshot.board.first().and_then(|row| row.board_target);
         let board = bravebot_core::board::Board::restored_with(
             snapshot
                 .board
@@ -2639,6 +2649,9 @@ impl Conversation {
             snapshot.acceptance.map(StoredAcceptance::into_row),
         )
         .at_revision(snapshot.board_revision);
+        if let Some(count) = target {
+            board.control().set(count);
+        }
         let mail = std::sync::Arc::new(crate::messages::TeamMail::new(
             board
                 .tasks()

@@ -5,6 +5,11 @@ status: normative
 governs:
   - crates/core/src/delegate.rs
   - crates/core/src/board.rs
+  - crates/core/src/board/snapshot.rs
+  - crates/agent/src/conversation.rs
+  - crates/agent/src/turn.rs
+  - crates/agent/src/turn/round_steps.rs
+  - crates/agent/src/turn/task.rs
   - crates/core/src/message.rs
   - crates/core/src/policy.rs
   - crates/agent/src/messages.rs
@@ -2096,18 +2101,29 @@ delegate could write would let text decide which task starts next ([LABEL-5](lab
 `verified-by: bravebot_core::board::a_task_starts_from_the_drivers_statuses_and_not_from_what_a_report_says`
 
 <a id="DELEGATE-38"></a>
-### DELEGATE-38: the driver starts a task when every dependency is finished by its own record, within the bounds delegation already has
+### DELEGATE-38: the driver starts ready tasks within the board target and the turn's limits
 
-The driver starts a task, as `spawn_agent` would start a delegate of the kind the task names, when
-every task it depends on has the status `finished`. A task with no dependency starts when the board
-is written. Starting is bounded by the ceiling on running delegates and the depth
-([DELEGATE-7](#DELEGATE-7)), by the budget a delegate may be given ([DELEGATE-29](#DELEGATE-29)) and
-by the held set the kind gets ([DELEGATE-4](#DELEGATE-4)). A task that is ready and cannot start
-because a bound is reached waits, in the order the board lists it, and starts when a running delegate
-ends. A task whose dependency has the status `failed` or `stopped` is not started, and its status
-stays `waiting`.
+A waiting task is ready when every task it depends on has the status `finished`. A task with no
+dependency is ready when the board is written. The driver starts ready tasks in board order as
+`spawn_agent` would start a delegate of the kind the task names. The same limits apply to the
+number of running delegates and the depth ([DELEGATE-7](#DELEGATE-7)), the budget a delegate may
+be given ([DELEGATE-29](#DELEGATE-29)) and the held set the kind gets ([DELEGATE-4](#DELEGATE-4)).
+A task whose dependency has the status
+`failed` or `stopped` stays `waiting`.
 
-A bound that lifts when a running delegate ends is the ceiling on running delegates
+Each board has its own target for running tasks, initially 64. Only the person may change it, to a
+whole number from 0 to 64. Before each start the driver checks that fewer tasks than the target
+are running on that board. Lowering it cancels nothing. Ready tasks keep their places until both
+the board and the turn have room. Raising it while the driver waits for delegates lets ready tasks
+start without waiting for a delegate to end. The same eligibility, approval and budget checks apply.
+
+At zero the driver holds all new starts. A retry is neither offered nor accepted while the hold
+lasts ([DELEGATE-50](#DELEGATE-50)). Running tasks finish normally. Once
+they end, waiting tasks alone neither keep the turn open nor cause polling. Only a positive target
+releases the hold. Between turns, setting a positive target with ready work starts a turn that runs
+eligible tasks and asks the planner for a report without tools.
+
+The only temporary refusal from the start gate is the turn's ceiling on running delegates
 ([DELEGATE-7](#DELEGATE-7)). The gate says whether a refusal is that one, as a value it returns and
 not from the words of the refusal. For any other refusal, such as the checkout a task asks for under
 the sandbox mode `read-only` ([CHECKOUT-5](checkouts.md#CHECKOUT-5)), the driver sets the task
@@ -2126,7 +2142,13 @@ does not depend on what a report or a message says: a report that claims the wor
 task, and a report that claims it failed stops none ([LABEL-5](labels.md#LABEL-5)).
 
 **What the start reads.** The board's dependency lists, the statuses the driver set, the count of
-running delegates and the bounds. It reads no report and no message.
+running tasks on the board, the board target, the count of running delegates in the turn and the
+turn's bounds. A change of target uses the same checks. The decision reads no report or message.
+
+`verified-by: bravebot_agent::team_board::targets::lowering_from_eight_to_two_waits_for_seven_finishes_before_the_next_start`
+`verified-by: bravebot_agent::team_board::targets::a_zero_target_drains_active_tasks_and_ends_with_ready_work`
+`verified-by: bravebot_agent::team_board::targets::raising_wakes_the_scheduler_within_the_turn_ceiling_and_only_on_this_board`
+`verified-by: bravebot_agent::team_board::targets::release_still_asks_for_a_write_and_honours_the_remaining_round`
 
 `verified-by: bravebot_core::board::a_task_starts_from_the_drivers_statuses_and_not_from_what_a_report_says`
 `verified-by: bravebot_core::board::a_task_waits_for_every_dependency_to_be_finished`
@@ -2145,9 +2167,11 @@ A board is refused whole, before any task starts, when two tasks have the same i
 depends on an id the board does not declare, when a task depends on itself, or when the dependencies
 form a cycle. The refusal names the kind of fault and the ids involved, which are values the
 planner wrote in a context that has met nothing untrusted. A board written again replaces the one
-before it only when the tasks the earlier board started have all ended. Tasks are added to a board
-that is running by an append, which replaces nothing ([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6),
-[DELEGATE-49](#DELEGATE-49)).
+before it only when the earlier board has no running tasks and no waiting tasks on hold. Tasks are
+added to a board that is running by an append, which replaces nothing
+([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6), [DELEGATE-49](#DELEGATE-49)).
+
+`verified-by: bravebot_agent::team_board::targets::a_resumed_hold_refuses_replacement_until_explicit_release`
 
 **Why.** A cycle would leave tasks that never start, and a dependency on an unknown id would start a
 task early or never. Both are found when the board is written, where nothing has run.
@@ -2185,6 +2209,12 @@ Saving the board again writes the words back as they were read. The board's revi
 ([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6)) is saved with it and read back, so an append written
 against a revision before a resume is judged against the same revision after it.
 
+The first task row of each saved board carries `board_target` for the whole board. A missing
+field means 64. A saved zero keeps the board on hold across resume, including any task restored
+from `running` to `waiting`.
+
+`verified-by: bravebot_agent::team_board::targets::a_resumed_hold_refuses_replacement_until_explicit_release`
+
 Each task keeps its prior outcomes in order and its remaining rounds and token budget.
 Zero means exhausted. Older records have no prior outcomes or recorded limits. A history
 with more than 63 prior outcomes or any outcome other than `failed` or `stopped` invalidates
@@ -2202,6 +2232,7 @@ recorded `stopped` keeps the allowance the record holds. A selection never survi
 
 `verified-by: bravebot_agent::team_board::retry_releases_only_the_diamond_join_once_live_and_after_resume`
 
+`verified-by: bravebot_agent::team_board::targets::an_interrupted_board_without_a_target_resumes_at_full_capacity`
 `verified-by: bravebot_core::board::a_saved_board_restores_with_running_tasks_waiting`
 `verified-by: bravebot_core::board::an_edited_record_restores_no_board_or_a_waiting_task`
 `verified-by: bravebot_core::board::a_restored_report_is_untrusted_and_is_written_back_as_it_was_read`
@@ -2418,7 +2449,7 @@ the entry. A question that got no answer records no entry.
 `verified-by: bravebot_agent::team_board::anything_but_a_choice_to_accept_leaves_the_held_back_task_waiting`
 
 <a id="DELEGATE-53"></a>
-### DELEGATE-53: the driver supplies one read-only board view
+### DELEGATE-53: the board view shows task state and lets the person set a target or request a retry
 
 The view groups tasks by status and counts each task once. Each entry holds its id, the delegate
 id if assigned, and elapsed run time. Time starts at assignment, stops when the delegate ends and
@@ -2430,6 +2461,12 @@ survive resume.
 `verified-by: bravebot_agent::turn::board_time_stops_at_the_delegates_end_and_not_at_its_collection`
 `verified-by: bravebot_core::board::a_measured_run_fixes_the_elapsed_time_of_a_finished_failed_or_stopped_task`
 
+The terminal shows the running count beside this board's target and identifies a zero target as a
+hold on new starts. Changing the target affects only this board and sets no task status.
+
+`verified-by: bravebot_tui::app::tests::board::the_live_board_pairs_running_with_target_and_marks_a_hold`
+`verified-by: bravebot_agent::team_board::targets::raising_wakes_the_scheduler_within_the_turn_ceiling_and_only_on_this_board`
+
 The view lists previous outcomes in order. Only the person can select a failed or stopped
 attempt for retry. The driver checks the board identity, task id, status and attempt number
 before returning that task alone to `waiting`. The board keeps completed tasks. A task has at
@@ -2437,13 +2474,16 @@ most 64 attempts including the current one, so the driver never drops an outcome
 The ordinary scheduler starts a fresh delegate under current permissions with the declared
 instruction, kind, isolation and dependency reports. The planner has no retry tool. The retry
 turn starts only the selected task and waiting descendants as their prerequisites finish.
-Unrelated work waits for an ordinary turn. The retry turn asks the planner for a report
+Unrelated work waits until a turn outside the retry. The retry turn asks the planner for a report
 without tools after collecting the delegates.
 
 `verified-by: bravebot_agent::team_board::retry_rejects_stale_exhausted_and_revoked_starts`
 `verified-by: bravebot_agent::team_board::retry_under_read_only_sandbox_starts_no_checkout_delegate`
 
-A confirmation expires on any change to a task's status. Each
+A confirmation expires on any change to a task's status, and on a zero target. While the target is
+zero nothing is offered for retry, the driver refuses a selection made before the hold, and the
+refusal changes no task status or history and starts nothing. After a positive target, only a new
+selection starts a retry. Each
 attempt goes through the current permission rules. The retry confirmation approves no write or
 run. The driver subtracts the rounds and budgeted tokens spent on each attempt from its limits.
 A fresh attempt gets at most the remainder and at most its current definition's limits. A task
@@ -2454,12 +2494,15 @@ with no rounds or budget left, or whose worker lost its accounting, cannot be re
 `verified-by: bravebot_agent::team_board::retry_asks_again_for_the_same_write_and_spends_only_the_remaining_round`
 `verified-by: bravebot_tui::app::tests::board::retry_preview_shows_the_waiting_join_before_confirming_the_failed_branch`
 `verified-by: bravebot_core::board::retry_keeps_completed_tasks_and_all_prior_outcomes`
+`verified-by: bravebot_core::board::a_hold_offers_and_accepts_no_retry_until_released_and_selected_again`
+`verified-by: bravebot_agent::team_board::a_confirmation_made_before_a_hold_starts_nothing_and_leaves_the_board_unchanged`
 `verified-by: bravebot_agent::team_board::a_confirmed_retry_starts_a_fresh_delegate_before_a_tool_free_report`
 
 A waiting task lists its unfinished prerequisites and every path through waiting tasks to a
 failed or stopped prerequisite. When all prerequisites are finished it waits for a delegate slot.
-The view reads only the graph, statuses, assignments and timing. It changes no task or scheduling
-decision and includes no report, message, instruction or title.
+The view reads only the graph, statuses, prior outcomes, eligibility, assignments, timing and
+board target. Viewing alone changes no task or scheduling decision. No report, message,
+instruction or title appears.
 
 The terminal and the bridge receive the same snapshot. The bridge sends a `board` event
 separate from `agents` ([VIEW-35](terminal-transcript.md#VIEW-35)). Each entry of `groups` has

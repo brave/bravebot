@@ -20,6 +20,9 @@ documented-by: docs/website/docs/using/sessions.md
 
 ## Scope
 
+The running count and target for a swarm appear together in the [live board](watching.md),
+independently of the sections selected for the info panel.
+
 What lets somebody running many sessions at once tell which terminal holds which: the terminal's
 title, the desktop app's window title ([PANEL-19](#PANEL-19)), and the info panel beside the transcript, which holds the session's name, the directory it works out of, its goal, the
 issues and pull requests it is for and has met, the model and effort it runs on, its context and

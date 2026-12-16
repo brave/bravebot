@@ -673,6 +673,62 @@ fn retry_rejects_stale_exhausted_and_revoked_starts() {
     }
 }
 
+/// A hold set after a selection was made refuses the confirmation before any request, delegate,
+/// trail entry or board change. After release only a new selection starts.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_confirmation_made_before_a_hold_starts_nothing_and_leaves_the_board_unchanged() {
+    let mut conversation = Conversation::new();
+    run_turn(
+        "retry-held",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![the_planner(tool_request("team_board", &two_tasks()))],
+    );
+    let choice = conversation
+        .board()
+        .snapshot()
+        .retries()
+        .next()
+        .expect("failed task");
+    conversation.board().control().set(0);
+    let before = conversation.snapshot().board;
+    assert!(conversation.board().snapshot().retries().next().is_none());
+    let scratch = Scratch::new("retry-held");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (PLANNER, vec![reply_with("done")]),
+        (FIRST, vec![reply_with("unexpected")]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    let mut sink = RecordingSink::new();
+    let result = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new(PLANNER)
+            .retry_board_task(choice)
+            .offering_every_tool_in_full(),
+        &mut conversation,
+        &mut answers::Answers::new(RunDecision::reject()),
+        &mut Boards::default(),
+        &mut sink,
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    assert!(matches!(result.outcome, Err(turn::TurnError::Precommit(_))));
+    assert_eq!(received.try_iter().count(), 0);
+    assert!(sink.events().is_empty());
+    assert_eq!(conversation.snapshot().board, before);
+    conversation.board().control().set(2);
+    assert!(conversation.board().snapshot().retries().next().is_some());
+}
+
 /// A previously permitted checkout cannot be replaced with a run in the person's
 /// directory when the new sandbox forbids it.
 #[test]
@@ -917,6 +973,7 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
         status: status.to_string(),
         attempt: 0,
         previous: vec![],
+        board_target: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: report.map(str::to_string),
@@ -1238,6 +1295,9 @@ fn a_cancelled_turn_leaves_no_board_task_running() {
 }
 
 const THIRD: &str = "TASK-THIRD-MARKER";
+
+#[path = "team_board/targets.rs"]
+mod targets;
 
 /// Three tasks with no dependency, so the board alone would start all of them at once.
 fn three_tasks() -> String {

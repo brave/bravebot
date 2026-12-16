@@ -3217,6 +3217,9 @@ fn event_loop(
             other => other,
         };
 
+        if std::mem::take(&mut session.board_edited) {
+            stored.save_board(conversation.stored_board());
+        }
         let private = matches!(action, Action::RunPrivately(_));
         let mut held = Held {
             session: &mut session,

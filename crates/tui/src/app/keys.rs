@@ -1180,9 +1180,49 @@ pub(super) fn board_key(session: &mut Session, key: KeyEvent) -> Option<Action> 
     if key.kind == KeyEventKind::Release {
         return Some(Action::None);
     }
+    if session.board_choice.is_none() && key.kind == KeyEventKind::Press && key.modifiers.is_empty()
+    {
+        match key.code {
+            KeyCode::Char(c) if c.is_ascii_digit() => {
+                if session.board_digits.len() < 3 {
+                    session.board_digits.push(c);
+                }
+                return Some(Action::Redraw);
+            }
+            KeyCode::Backspace => {
+                session.board_digits.pop();
+                return Some(Action::Redraw);
+            }
+            KeyCode::Enter if !session.board_digits.is_empty() => {
+                let Ok(count) = session.board_digits.parse::<usize>() else {
+                    return Some(Action::None);
+                };
+                if count > bravebot_core::board::MOST_TASKS {
+                    return Some(Action::None);
+                }
+                session.board_digits.clear();
+                return Some(
+                    session
+                        .set_board_target(count)
+                        .map_or(Action::Redraw, Action::Submit),
+                );
+            }
+            _ => {}
+        }
+    }
     let page = session.whole_screen();
     let last = session.laid.rows.saturating_sub(page);
     if !session.a_turn_is_running() && key.kind == KeyEventKind::Press && key.modifiers.is_empty() {
+        // A hold set after the question was drawn withdraws it: `y` must not confirm it.
+        if session.board_choice.is_some()
+            && session
+                .board
+                .as_ref()
+                .is_none_or(|(view, _)| view.target.get() == 0)
+        {
+            session.board_choice = None;
+            session.laid.retry_shown = false;
+        }
         if key.code == KeyCode::Char('r')
             && let Some((view, _)) = &session.board
         {
@@ -1193,6 +1233,7 @@ pub(super) fn board_key(session: &mut Session, key: KeyEvent) -> Option<Action> 
                 .nth(1)
                 .or_else(|| view.retries().next());
             if next.is_some() {
+                session.board_digits.clear();
                 session.board_choice = next;
                 session.laid.retry_shown = false;
                 session.board_top = Some(0);
@@ -1209,6 +1250,7 @@ pub(super) fn board_key(session: &mut Session, key: KeyEvent) -> Option<Action> 
         }
     }
     if toggle || is_ctrl_c(key) || is_escape(session, key) || key.code == KeyCode::Char('q') {
+        session.board_digits.clear();
         session.board_choice = None;
         session.laid.retry_shown = false;
     }

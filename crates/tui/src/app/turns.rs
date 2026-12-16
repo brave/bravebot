@@ -1600,6 +1600,9 @@ pub(super) fn the_turn_task(
     if session.take_driver_prompt() || wrote == Wrote::TheDriver {
         task = task.written_by_the_driver();
     }
+    if std::mem::take(&mut session.board_release) {
+        task = task.release_board();
+    }
     if let Some(retry) = session.confirmed_retry.take() {
         task = task.retry_board_task(retry);
     }

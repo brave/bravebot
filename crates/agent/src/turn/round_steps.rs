@@ -638,6 +638,8 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
 
 /// What `run_rounds` does next once a round's reply has been received and recovered.
 pub(super) enum AfterReply {
+    /// A target edit interrupted the wait without a new report or line.
+    Reschedule,
     /// Ask again: the reply was dealt with and the round starts over.
     Continue,
     /// The reply is the turn's answer.
@@ -795,7 +797,17 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             // Asked again when the first delegate ends or a line is typed, while the others
             // keep working (DELEGATE-17). A stop falls back to joining every delegate, so the
             // turn still does not end while one works.
-            wait_for_a_wake(delegates, task, cancel, confirmer, reporter, waits);
+            if wait_for_a_wake(
+                delegates,
+                task,
+                cancel,
+                confirmer,
+                reporter,
+                waits,
+                state.scheduled_target.map(|n| (conversation.board(), n)),
+            ) {
+                return Ok(AfterReply::Reschedule);
+            }
             collect_delegates(
                 delegates,
                 policy,
@@ -825,6 +837,16 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 take_interjections(task, confirmer, policy, conversation, reporter);
             }
             return Ok(AfterReply::Continue);
+        }
+        if state
+            .scheduled_target
+            .is_some_and(|n| conversation.board().target() != n)
+            && conversation.board().target() > 0
+            && conversation.board().next_ready().is_some()
+        {
+            narrate_between_calls(policy, reporter, &completion.content);
+            record_answer(policy, conversation, &completion.content)?;
+            return Ok(AfterReply::Reschedule);
         }
         // The planner has answered with tasks still open in the list the panel keeps. The
         // answer goes into the conversation as it does above, and the planner is asked once
@@ -2594,6 +2616,20 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     if task.delegate.is_some() || !policy.swarm() {
         return;
     }
+    let target = conversation.board().control();
+    let scheduled = target.get();
+    if state
+        .scheduled_target
+        .replace(scheduled)
+        .is_some_and(|old| old != scheduled)
+    {
+        reporter.save_board(conversation.stored_board());
+        reporter.board_changed(conversation.board().snapshot());
+    }
+    let running = conversation.board().running_count();
+    if running >= scheduled {
+        return;
+    }
     let ready: Vec<ReadyTask> = conversation
         .board()
         .ready()
@@ -2648,6 +2684,10 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         );
         let mut refused: Vec<(usize, String, String)> = Vec::new();
         for (at, id, kind, isolation, instruction, reports) in ready {
+            // Refusals leave the place free. A lower target never withdraws a start.
+            if running + started.len() >= target.get() {
+                break;
+            }
             match tools::start_task(
                 policy,
                 &mut tools,

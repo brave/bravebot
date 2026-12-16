@@ -40,8 +40,21 @@ pub(super) fn draw(
     ])
     .areas(frame.area());
     let heading = Style::default().fg(crate::theme::accent());
-    frame.render_widget(Line::styled(t!(board_title).to_string(), heading), title);
+    let target = snapshot.target.get();
+    let mut summary = t!(
+        board_target,
+        running = snapshot.groups[1].count().to_string(),
+        target = target.to_string()
+    );
+    if target == 0 {
+        summary.push_str(&format!(" · {}", t!(board_hold)));
+    }
+    frame.render_widget(
+        Line::styled(format!("{}  ·  {summary}", t!(board_title)), heading),
+        title,
+    );
     if !session.a_turn_is_running()
+        && target != 0
         && let Some(choice) = &session.board_choice
     {
         let affected = snapshot.affected(choice);
@@ -101,6 +114,11 @@ pub(super) fn draw(
         format!("{}  ·  {}", t!(board_retry_key), t!(board_keys))
     } else {
         t!(board_keys).to_string()
+    };
+    let keys = if session.board_digits.is_empty() {
+        format!("{}  ·  {keys}", t!(board_target_keys))
+    } else {
+        t!(board_target_entry, digits = session.board_digits.as_str())
     };
     frame.render_widget(Line::styled(keys, super::dim()), footer);
     let wrap = |text: &str| {

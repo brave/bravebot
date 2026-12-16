@@ -875,7 +875,7 @@ has to spend a turn asking whether the session is still working.
 `verified-by: bravebot_tui::app::tests::hints::a_click_on_the_still_active_row_asks_for_the_status_list`
 
 <a id="WATCH-26"></a>
-### WATCH-26: the terminal shows a live board while a turn runs
+### WATCH-26: the terminal shows and controls the live board during and between turns
 
 With `swarm` on and a board present, the hint below the box names F6 to open the board.
 A configured binding takes precedence. The hint then names the next free function key through
@@ -891,12 +891,23 @@ The last snapshot remains available after the turn unless it still shows a runni
 that case the terminal closes the view and discards the stale snapshot because
 [delegates cannot outlive the turn](delegation.md#DELEGATE-17).
 
+The heading shows the running count beside the target and says new starts are on hold at zero.
+With no retry selected, typing digits and pressing Enter sets this board's target from 0 to 64.
+Backspace removes a digit. Closing the view discards an unfinished entry. Zero lets active tasks
+finish. A positive target lets ready tasks start within the turn's limits, including after resume.
+
+`verified-by: bravebot_tui::app::tests::board::the_live_board_pairs_running_with_target_and_marks_a_hold`
+
 Between turns, `r` selects the first failed or stopped task eligible for another attempt.
 Pressing it again selects the next one. The terminal shows the task id, status and every waiting
 descendant once, and warns that earlier writes or external actions might be repeated. The
 question and warning stay visible while the list scrolls. Only `y` after the final line is shown
 with the full question, warning and confirmation keys confirms the selection. Closing the board
 cancels it. The driver checks the selection again under [DELEGATE-50](delegation.md#DELEGATE-50).
+While the target is zero, `r` offers nothing, and setting zero withdraws a question already shown,
+so a later `y` confirms nothing. Task statuses and history do not change.
+
+`verified-by: bravebot_tui::app::tests::board::a_hold_withdraws_the_retry_offer_and_a_later_y_confirms_nothing`
 
 `verified-by: bravebot_tui::app::tests::board::retry_keeps_the_question_and_warning_visible_while_paging`
 

@@ -5,13 +5,14 @@ use super::{Board, DelegateId, Duration, Instant, Status, Task};
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     identity: std::sync::Arc<()>,
+    pub target: super::Target,
     pub groups: [Group; 5],
 }
 
 // The handle is not part of what the view displays.
 impl PartialEq for Snapshot {
     fn eq(&self, other: &Self) -> bool {
-        self.groups == other.groups
+        self.groups == other.groups && self.target.get() == other.target.get()
     }
 }
 impl Eq for Snapshot {}
@@ -20,6 +21,7 @@ impl Eq for Snapshot {}
 #[derive(Debug, Clone)]
 pub struct Retry {
     identity: std::sync::Arc<()>,
+    retry_epoch: std::sync::Arc<()>,
     id: String,
     status: Status,
     previous: usize,
@@ -69,17 +71,24 @@ pub enum Wait {
 }
 
 impl Snapshot {
-    /// Only an explicit choice can resume stopped work.
+    /// Only an explicit choice can resume stopped work. While the board's target is zero
+    /// (new starts on hold) nothing is offered, so no selection is made that cannot start.
     pub fn retries(&self) -> impl Iterator<Item = Retry> + '_ {
+        let (held, retry_epoch) = {
+            let state = self.target.state();
+            (state.count == 0, state.retry_epoch.clone())
+        };
         self.groups
             .iter()
-            .filter(|g| matches!(g.status, Status::Failed | Status::Stopped))
+            .filter(move |g| !held && matches!(g.status, Status::Failed | Status::Stopped))
             .flat_map(move |g| {
+                let retry_epoch = retry_epoch.clone();
                 g.tasks
                     .iter()
                     .filter(|task| task.eligible)
                     .map(move |task| Retry {
                         identity: self.identity.clone(),
+                        retry_epoch: retry_epoch.clone(),
                         id: task.id.clone(),
                         status: g.status,
                         previous: task.previous.len(),
@@ -151,9 +160,17 @@ impl Board {
             && self.dependencies_finished(task)
     }
 
-    /// Validate against the live board, not the fields of the displayed snapshot.
+    /// Validate against the live board, not the fields of the displayed snapshot. A hold
+    /// (target zero) permanently expires earlier selections.
     pub fn retry_index(&self, retry: &Retry) -> Option<usize> {
-        if !std::sync::Arc::ptr_eq(&self.identity, &retry.identity) {
+        self.current_retry(retry, &self.target.state())
+    }
+
+    fn current_retry(&self, retry: &Retry, state: &super::TargetState) -> Option<usize> {
+        if state.count == 0
+            || !std::sync::Arc::ptr_eq(&state.retry_epoch, &retry.retry_epoch)
+            || !std::sync::Arc::ptr_eq(&self.identity, &retry.identity)
+        {
             return None;
         }
         self.tasks.iter().position(|task| {
@@ -167,7 +184,9 @@ impl Board {
     /// Reopen only the attempt the person saw. The ordinary scheduler checks all prerequisites
     /// and runs the normal delegate gates before assigning a fresh delegate.
     pub fn retry(&mut self, retry: &Retry) -> bool {
-        let Some(at) = self.retry_index(retry) else {
+        // A hold cannot intervene between validation and reopening the task.
+        let state = self.target.state();
+        let Some(at) = self.current_retry(retry, &state) else {
             return false;
         };
         self.identity = Default::default();
@@ -270,6 +289,7 @@ impl Board {
         });
         Snapshot {
             identity: self.identity.clone(),
+            target: self.target.clone(),
             groups,
         }
     }

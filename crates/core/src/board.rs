@@ -11,6 +11,7 @@ use crate::delegate::DelegateId;
 use crate::label::Label;
 use crate::value::Labelled;
 use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 mod snapshot;
@@ -481,11 +482,56 @@ pub struct AcceptanceRow {
     pub decision: Option<DecisionRow>,
 }
 
+/// The operator control lasts for one board, across changes of task status.
+#[derive(Debug, Clone)]
+pub struct Target(Arc<Mutex<TargetState>>);
+
+#[derive(Debug)]
+struct TargetState {
+    count: usize,
+    /// A hold expires every earlier selection, even if nobody observed the zero.
+    retry_epoch: Arc<()>,
+}
+
+impl Default for Target {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(TargetState {
+            count: MOST_TASKS,
+            retry_epoch: Arc::default(),
+        })))
+    }
+}
+
+impl Target {
+    fn state(&self) -> MutexGuard<'_, TargetState> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn get(&self) -> usize {
+        self.state().count
+    }
+
+    pub fn set(&self, count: usize) {
+        let mut state = self.state();
+        if count == 0 {
+            state.retry_epoch = Arc::default();
+        }
+        state.count = count.min(MOST_TASKS);
+    }
+
+    pub fn same_board(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// The tasks a coordinating planner declared, with the driver's record of each.
 #[derive(Debug, Clone, Default)]
 pub struct Board {
     /// Shared only with snapshots of this revision. Every status change expires selections.
     identity: std::sync::Arc<()>,
+    target: Target,
     tasks: Vec<Task>,
     /// How many times the task list has been written: 1 for a declared board, and one more for
     /// each append (TEAMBOARD-6). 0 for no board. Only driver code sets it.
@@ -517,6 +563,7 @@ impl Board {
         Ok(Self {
             checkpoint,
             identity: std::sync::Arc::default(),
+            target: Target::default(),
             tasks: declared.into_iter().map(Task::waiting).collect(),
             revision: 1,
         })
@@ -616,6 +663,8 @@ impl Board {
         tasks.extend(added.into_iter().map(Task::waiting));
         Ok(Self {
             identity: std::sync::Arc::default(),
+            // An append keeps the person's control of how many tasks run at once.
+            target: self.target.clone(),
             tasks,
             revision: self.revision + 1,
             checkpoint: self.checkpoint.clone(),
@@ -637,6 +686,26 @@ impl Board {
             revision.max(1)
         };
         self
+    }
+
+    pub fn target(&self) -> usize {
+        self.target.get()
+    }
+
+    pub fn control(&self) -> Target {
+        self.target.clone()
+    }
+
+    pub fn running_count(&self) -> usize {
+        self.tasks
+            .iter()
+            .filter(|task| task.status == Status::Running)
+            .count()
+    }
+
+    /// A replacement must not discard work held for an explicit release.
+    pub fn held_work(&self) -> bool {
+        self.target() == 0 && self.tasks.iter().any(|task| task.status == Status::Waiting)
     }
 
     pub fn tasks(&self) -> &[Task] {
@@ -1205,6 +1274,33 @@ mod tests {
         assert!(!board.retry(&current));
         assert_eq!(board.ready(), [0]);
         assert_eq!(board.tasks()[1].status(), Status::Stopped);
+    }
+
+    /// A hold (target zero) offers no retry and refuses a selection made before it. The task,
+    /// its history and the board stay as they were, and releasing does not revive the old selection
+    /// unless the person selects again.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_hold_offers_and_accepts_no_retry_until_released_and_selected_again() {
+        let mut board = Board::declare(vec![task("a", &[]), task("b", &["a"])]).expect("board");
+        board.started(0, delegate(1));
+        board.failed(delegate(1));
+        let before = board.rows();
+        let early = board.snapshot().retries().next().expect("offered");
+        board.control().set(0);
+        assert!(board.snapshot().retries().next().is_none());
+        assert!(board.retry_index(&early).is_none());
+        assert!(!board.retry(&early));
+        assert_eq!(board.rows(), before);
+        assert!(board.ready().is_empty());
+        board.control().set(2);
+        assert!(board.retry_index(&early).is_none());
+        assert!(!board.retry(&early));
+        assert_eq!(board.rows(), before);
+        let offered = board.snapshot().retries().next().expect("offered again");
+        assert_eq!(offered.id(), "a");
+        assert!(board.retry(&offered));
+        assert_eq!(board.tasks()[0].status(), Status::Waiting);
     }
 
     /// An old selection cannot retry the same id on a new board or a later failure.

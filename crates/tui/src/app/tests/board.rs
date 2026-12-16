@@ -177,6 +177,37 @@ fn a_turn_end_discards_only_a_board_still_showing_live_work() {
     }
 }
 
+/// A live edit must reach this board without stopping its delegate or sending a prompt.
+#[test]
+fn the_live_board_pairs_running_with_target_and_marks_a_hold() {
+    let mut session = Session::new("none");
+    session.type_char('a');
+    assert!(session.submit().is_some());
+    let mut board = Board::declare(vec![task("active", &[]), task("pending", &[])]).expect("board");
+    board.started(0, DelegateId::nth(1));
+    publish(&mut session, &board);
+    handle_key_while_working(&mut session, key(KeyCode::F(6)));
+    let screen = |s: &mut Session| buffer_text(&drawn_at(s, 100, 24));
+    let shown = screen(&mut session);
+    assert!(shown.contains("1 running · target 64"), "{shown}");
+    for digit in ['0', '2'] {
+        for code in [KeyCode::Char(digit), KeyCode::Enter] {
+            assert_eq!(
+                handle_key_while_working(&mut session, key(code)),
+                Action::Redraw
+            );
+        }
+        publish(&mut session, &board);
+        let shown = screen(&mut session);
+        assert!(
+            shown.contains(&format!("1 running · target {digit}")),
+            "{shown}"
+        );
+        assert_eq!(shown.contains("new starts on hold"), digit == '0');
+        assert!(session.a_turn_is_running());
+    }
+}
+
 fn hidden_report() -> bravebot_core::Labelled<String> {
     bravebot_core::Labelled::trusted("hidden report".into())
 }
@@ -350,6 +381,45 @@ fn no_mode_answers_a_board_retry_for_the_person() {
     }
 }
 
+/// A hold offers no retry, and a question already drawn is withdrawn when a hold is set, so
+/// a later `y` confirms nothing. Status and history stay until release and a new selection.
+///
+/// Rejects: `r` selecting a task under a hold, and `y` confirming a selection made before it.
+#[test]
+fn a_hold_withdraws_the_retry_offer_and_a_later_y_confirms_nothing() {
+    let mut session = Session::new("none");
+    let mut board = Board::declare(vec![task("b", &[]), task("d", &["b"])]).expect("board");
+    board.refused(0);
+    publish(&mut session, &board);
+    let before = board.rows();
+    let press = |s: &mut Session, c| handle_key(s, key(KeyCode::Char(c)));
+    handle_key(&mut session, key(KeyCode::F(6)));
+    press(&mut session, 'r');
+    let shown = buffer_text(&drawn_at(&mut session, 100, 24));
+    assert!(shown.contains("fresh attempt for b (Failed)"), "{shown}");
+    board.control().set(0);
+    let held = buffer_text(&drawn_at(&mut session, 100, 24));
+    assert!(
+        !held.contains("fresh attempt") && !held.contains("r select retry"),
+        "{held}"
+    );
+    assert_eq!(press(&mut session, 'y'), Action::None);
+    assert!(session.confirmed_retry.is_none());
+    press(&mut session, 'r');
+    assert!(session.board_choice.is_none());
+    assert_eq!(press(&mut session, 'y'), Action::None);
+    assert!(session.confirmed_retry.is_none());
+    assert_eq!(board.rows(), before);
+    board.control().set(1);
+    publish(&mut session, &board);
+    assert_eq!(press(&mut session, 'y'), Action::None);
+    assert!(session.confirmed_retry.is_none());
+    press(&mut session, 'r');
+    drawn_at(&mut session, 100, 24);
+    assert!(matches!(press(&mut session, 'y'), Action::Submit(_)));
+    assert!(session.confirmed_retry.is_some());
+}
+
 /// The saved worker is gone. Its row must wait for a fresh assignment, and the same
 /// record must not make the board available when swarm is off.
 #[test]
@@ -366,6 +436,7 @@ fn a_resumed_board_waits_for_a_new_delegate_only_with_swarm_enabled() {
         isolation: None,
         status: "running".into(),
         previous: vec![],
+        board_target: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,

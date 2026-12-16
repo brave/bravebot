@@ -204,6 +204,7 @@ pub struct Inherited {
 pub struct Task {
     /// An operator selection, never taken from a prompt or a tool argument.
     pub(super) board_retry: Option<bravebot_core::board::Retry>,
+    pub(super) board_release: bool,
     pub(crate) file_authority: Option<bravebot_core::file_authority::FileAuthority>,
     /// The session's background jobs, where the session keeps them between turns (RUN-15).
     ///
@@ -890,6 +891,7 @@ impl Task {
             check_quiet_marker: false,
             clocks_read_ahead: ClocksReadAhead::default(),
             board_retry: None,
+            board_release: false,
         }
     }
 
@@ -931,6 +933,12 @@ impl Task {
     pub fn composed_rather_than_typed(mut self, composed: Composed) -> Self {
         self.composed = Some(composed);
         self
+    }
+
+    /// Run released tasks before requesting a tool-free report.
+    pub fn release_board(mut self) -> Self {
+        self.board_release = true;
+        self.written_by_the_driver()
     }
 
     /// Run the selected board attempt and its dependents before asking for a report without tools.

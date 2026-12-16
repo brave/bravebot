@@ -803,7 +803,7 @@ An aside is the one row written down, and it reaches no model either: the record
 and the answer, a resume puts them back into this view, and there is no path from the record into a
 conversation.
 
-## Trying a failed swarm task again
+## Pausing new swarm tasks or changing how many run at once
 
 With [`swarm`](../customize/configuration.md#swarm) on and a board present, the hint below the box names
 the key that opens the live board: F6, or the next free function key where you bound F6 to something
@@ -812,10 +812,24 @@ elapsed times and what each waiting task is waiting for. It shows no report, mes
 instruction. Up, Down, Page Up and Page Down scroll, and Esc or Ctrl-C closes it without stopping the
 turn.
 
-Between turns, `r` selects the first failed or stopped task that can be tried again, and each further
+The heading shows how many tasks are running and the target for this board. Type a number from
+`0` to `64` and press Enter to set the target. Use Backspace to correct it before pressing Enter.
+
+- Type `0` and press Enter to put new starts on hold. Running tasks finish and the turn can end.
+  Waiting tasks stay on the board, even if you close the session and resume it later.
+- Set a positive target to release the hold. Ready tasks can start immediately, even between turns.
+  The [turn's delegate limit](../customize/configuration.md#maxrunningdelegates) still applies.
+- Lowering the target never stops a running task. For example, if eight tasks are running and you
+  set the target to `2`, the next task waits until only one is running.
+
+## Trying a failed swarm task again
+
+Between turns, `r` on the board selects the first failed or stopped task that can be tried again, and each further
 `r` the next one. The view shows the task, its outcome and every task still waiting on it, and warns
 that earlier writes or external actions may already have taken effect and could be repeated. `y`, once
-the whole question and warning are on screen, starts one fresh attempt. Esc cancels. Typing or pasting
+the whole question and warning are on screen, requests one fresh attempt. While new starts are on
+hold, `r` offers nothing and a selection you made earlier is withdrawn, so set a positive target and
+select the task again. Esc cancels the selection. Typing or pasting
 the letter does not confirm it, and no permission mode answers it for you. The new attempt asks again
 for each write, run and server call, and a task you did not select does not run again.
 

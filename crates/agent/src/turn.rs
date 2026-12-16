@@ -1816,9 +1816,10 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     confirmer: &C,
     reporter: &mut R,
     waits: &mut crate::timing::DelegateWait,
-) {
+    board: Option<(&bravebot_core::board::Board, usize)>,
+) -> bool {
     if delegates.is_empty() {
-        return;
+        return false;
     }
     let arrival = confirmer.arrival();
     // Remembered before anything else runs, so a line typed from here on is one this wait woke for.
@@ -1833,9 +1834,14 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
         && !a_call_has_enough_ended(delegates)
         && !a_typed_line_wakes(task, &arrival, seen)
     {
+        if board.is_some_and(|(board, scheduled)| board.target() != scheduled) {
+            waits.end_wait();
+            return true;
+        }
         std::thread::sleep(WAKE_POLL);
     }
     waits.note_typed(arrival.typed());
+    false
 }
 
 /// What the planner is told of a delegate's report, and what the person is shown of it.
@@ -2971,6 +2977,8 @@ struct State<'s> {
     acceptance_asked: Option<(String, String, u32, u32)>,
     /// Only the selected task and its waiting descendants during a retry turn.
     retry_scope: Option<std::collections::BTreeSet<String>>,
+    /// Last target considered by the scheduler, for the ordinary delegate wait.
+    scheduled_target: Option<usize>,
 }
 
 /// The delegates a turn has started and not yet collected, with what waiting on them has cost.
@@ -4324,6 +4332,7 @@ where
         refused_tasks: Vec::new(),
         acceptance_asked: None,
         retry_scope: None,
+        scheduled_target: None,
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
@@ -4598,7 +4607,9 @@ where
             .map(str::to_owned)
             .collect()
     });
+    let mut reschedule = false;
     let completion = loop {
+        let outstanding = delegates.len();
         round_steps::before_a_request(
             inputs,
             plan,
@@ -4611,6 +4622,7 @@ where
             waits,
             &mut grown,
         )?;
+        let collected = delegates.len() != outstanding;
         // Whatever finished was recorded by the collection above. A person is asked about a
         // producer and reviewer that have both finished, so the tasks that answer holds back start
         // before this request goes out or stay waiting (DELEGATE-38, DELEGATE-50).
@@ -4651,11 +4663,40 @@ where
         );
         // Said once, here, where the conversation holds no tool call that has not been answered.
         round_steps::tell_of_refused_tasks(state, conversation);
-        if task.board_retry.is_some() {
+        // A target edit alone gives the scheduler work, not the planner. Resume the
+        // interrupted wait unless a delegate also finished while we were scheduling.
+        if reschedule && !collected && !delegates.is_empty() {
+            reschedule = wait_for_a_wake(
+                delegates,
+                task,
+                cancel,
+                confirmer,
+                reporter,
+                waits,
+                state.scheduled_target.map(|n| (conversation.board(), n)),
+            );
+            if !reschedule {
+                waits.end_wait();
+                if !cancel.is_cancelled() {
+                    take_interjections(task, confirmer, policy, conversation, reporter);
+                }
+            }
+            continue;
+        }
+        reschedule = false;
+        if task.board_retry.is_some() || task.board_release {
             // Collect and schedule until the board settles. A planner reply cannot replace the
             // board or initiate additional work during this operator action.
             if !delegates.is_empty() {
-                wait_for_a_wake(delegates, task, cancel, confirmer, reporter, waits);
+                wait_for_a_wake(
+                    delegates,
+                    task,
+                    cancel,
+                    confirmer,
+                    reporter,
+                    waits,
+                    state.scheduled_target.map(|n| (conversation.board(), n)),
+                );
                 continue;
             }
             state.may_call_tools = false;
@@ -4874,6 +4915,10 @@ where
             },
             &mut completion,
         )? {
+            round_steps::AfterReply::Reschedule => {
+                reschedule = true;
+                continue;
+            }
             round_steps::AfterReply::Continue => continue,
             round_steps::AfterReply::Answer => break completion,
             round_steps::AfterReply::RunTheCalls => {}
@@ -5101,7 +5146,8 @@ where
                 true => conversation.typed_by_the_person(),
                 false => Vec::new(),
             };
-            let board_running = conversation.board().has_running();
+            let board_running =
+                conversation.board().has_running() || conversation.board().held_work();
             // Only a `team_board` call reads the board, to add to it (TEAMBOARD-6).
             let board_held =
                 (call.function.name == "team_board").then(|| conversation.board().clone());
@@ -5196,6 +5242,7 @@ where
                         // board's pair was (DELEGATE-50).
                         state.acceptance_asked = None;
                         conversation.declare_board(board);
+                        state.scheduled_target = None;
                     }
                 }
                 reporter.save_board(conversation.stored_board());
@@ -8178,6 +8225,7 @@ mod tests {
                     &crate::confirm::ApproveWrites,
                     &mut reporter,
                     &mut waits,
+                    None,
                 );
                 collected = collect_delegates(
                     &mut delegates,

@@ -966,6 +966,9 @@ pub struct Session {
     pub(crate) board: Option<(bravebot_core::board::Snapshot, std::time::Instant)>,
     /// The first board row on screen, absent when the board is closed.
     pub(crate) board_top: Option<u16>,
+    pub(crate) board_digits: String,
+    pub(crate) board_edited: bool,
+    pub(crate) board_release: bool,
     pub(crate) board_choice: Option<bravebot_core::board::Retry>,
     pub(crate) confirmed_retry: Option<bravebot_core::board::Retry>,
     /// The points this session can be put back to.
@@ -1609,6 +1612,9 @@ impl Session {
             roster: bravebot_agent::roster::Roster::new(),
             board: None,
             board_top: None,
+            board_digits: String::new(),
+            board_edited: false,
+            board_release: false,
             board_choice: None,
             confirmed_retry: None,
             running: None,
@@ -2011,6 +2017,9 @@ impl Session {
         self.board_top = None;
         self.board_choice = None;
         self.confirmed_retry = None;
+        self.board_digits.clear();
+        self.board_edited = false;
+        self.board_release = false;
         // The edits it listed were in the transcript that is gone (FILES-10).
         self.files = None;
         self.peek = None;
@@ -3783,6 +3792,27 @@ impl Session {
         names: NamesFrom,
     ) -> String {
         self.begin_turn(prompt, taken, Vec::new(), names)
+    }
+
+    pub(crate) fn set_board_target(&mut self, count: usize) -> Option<String> {
+        let (view, _) = self.board.as_ref()?;
+        view.target.set(count);
+        if self.a_turn_is_running() {
+            return None;
+        }
+        self.board_edited = true;
+        if count == 0
+            || !view.groups[0]
+                .tasks
+                .iter()
+                .any(|task| matches!(task.waiting, Some(bravebot_core::board::Wait::Slot)))
+        {
+            return None;
+        }
+        self.board_top = None;
+        self.board_release = true;
+        self.driver_prompt_pending = true;
+        Some(self.begin_composed_turn(t!(board_release_report).to_string(), NamesFrom::nothing()))
     }
 
     pub(crate) fn confirm_retry(&mut self, choice: bravebot_core::board::Retry) -> String {
