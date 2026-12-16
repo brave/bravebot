@@ -84099,6 +84099,26 @@ fn a_job_output_call_asking_for_the_exit_says_how_long_it_watched_a_job_still_pr
     );
 }
 
+/// Types `line` into `buffer` as the planner's `job_output` call begins and records when, so the
+/// line is typed during the wait the call makes without a pause that guesses how long the turn
+/// takes to reach it.
+struct TypesWhenAJobIsLookedAt {
+    buffer: bravebot_agent::interjections::Interjections,
+    line: String,
+    typed_at: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+}
+
+impl bravebot_agent::report::Reporter for TypesWhenAJobIsLookedAt {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn tool_started(&mut self, activity: bravebot_agent::report::Activity) {
+        if activity.tool == "job_output" {
+            *self.typed_at.lock().unwrap() = Some(std::time::Instant::now());
+            assert!(self.buffer.push(self.line.clone()));
+        }
+    }
+}
+
 /// RUN-17, INPUT-10, through the whole path: a line typed while the planner waits in `job_output`
 /// for a job that is still running ends the wait within a moment, the job keeps running, the
 /// answer says how long the wait lasted and that the job is still running, and the planner's next
@@ -84139,23 +84159,25 @@ fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_
         .typing_into(&buffer);
     let line = "which step is done?";
 
-    let (outcome, third, waited, _received) = thread::scope(|scope| {
-        let typed = buffer.clone();
-        let typist = scope.spawn(move || {
-            // The second request is the one the planner answers with the wait, so once it has gone
-            // out the wait begins within a moment, and a line typed after a short pause is typed
-            // during it.
+    let typed_at = Arc::new(std::sync::Mutex::new(None));
+    let mut reporter = TypesWhenAJobIsLookedAt {
+        buffer: buffer.clone(),
+        line: line.to_string(),
+        typed_at: Arc::clone(&typed_at),
+    };
+
+    let (outcome, third, arrived_at) = thread::scope(|scope| {
+        // The line is typed by the reporter as the look begins, so it is typed during the wait
+        // whatever the machine's speed. This thread only waits for the request that follows.
+        let watcher = scope.spawn(move || {
             let _ = received
                 .recv_timeout(std::time::Duration::from_secs(20))
                 .expect("the first request never arrived");
             let _ = received
                 .recv_timeout(std::time::Duration::from_secs(20))
                 .expect("the second request never arrived");
-            std::thread::sleep(std::time::Duration::from_millis(1500));
-            let typed_at = std::time::Instant::now();
-            assert!(typed.push(line.to_string()));
             let third = received.recv_timeout(std::time::Duration::from_secs(20));
-            (third, typed_at.elapsed(), received)
+            (third, std::time::Instant::now())
         });
         let outcome = turn::resume(
             &config,
@@ -84164,7 +84186,7 @@ fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_
             &Task::new("start it and wait for it"),
             &mut bravebot_agent::Conversation::new(),
             &mut confirmer,
-            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut reporter,
             &mut sink,
             trusting_the_workspace(),
             bravebot_core::programs::TrustedPrograms::new(),
@@ -84172,9 +84194,14 @@ fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_
             &bravebot_core::cancel::Cancel::new(),
         )
         .outcome;
-        let (third, waited, received) = typist.join().expect("the typist");
-        (outcome, third, waited, received)
+        let (third, arrived_at) = watcher.join().expect("the watcher");
+        (outcome, third, arrived_at)
     });
+    let typed_at = typed_at
+        .lock()
+        .unwrap()
+        .expect("the look never began, so no line was typed");
+    let waited = arrived_at.saturating_duration_since(typed_at);
 
     outcome.expect("the turn runs");
     let third = third.expect("the planner was not asked again while the job was still running");
