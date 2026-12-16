@@ -805,12 +805,15 @@ pub fn handle_key(picker: &mut Picker, code: KeyCode, modifiers: KeyModifiers) -
 /// What a mouse event did to the picker.
 ///
 /// A left press on a model puts the cursor on it, and a second press on the same model within
-/// [`select::MULTI_CLICK`] takes it, as Enter does (MOUSE-15). A press on a service's heading or on
-/// the space between two sections is on no model and does nothing. A turn of the wheel moves the
-/// cursor `wheel` models, stopping at the first and the last (MOUSE-46), over the headings. A left
-/// press outside the panel leaves the model alone, as Escape does (MOUSE-47). Nothing else the mouse
-/// does leaves the picker or takes a row. `placed` is where [`draw`] drew the panel, and `last` the
-/// press that was answered before this one.
+/// [`select::MULTI_CLICK`] takes it, as Enter does (MOUSE-15), including Enter's wait for every
+/// service to have answered before a press takes a row ([BACKEND-64]). A press on a service's
+/// heading or on the space between two sections is on no model and does nothing. A turn of the
+/// wheel moves the cursor `wheel` models, stopping at the first and the last (MOUSE-46), over the
+/// headings. A left press outside the panel leaves the model alone, as Escape does (MOUSE-47).
+/// Nothing else the mouse does leaves the picker or takes a row. `placed` is where [`draw`] drew the
+/// panel, and `last` the press that was answered before this one.
+///
+/// [BACKEND-64]: ../../../docs/specs/backends.md#BACKEND-64
 pub fn handle_mouse(
     picker: &mut Picker,
     placed: Placed,
@@ -851,7 +854,7 @@ pub fn handle_mouse(
     picker.note_moved();
     let (click, count) = select::count_press_on(*last, now, (mouse.row, mouse.column), &model);
     *last = Some(click);
-    if count == 2 {
+    if count == 2 && !picker.is_loading() {
         Outcome::Select
     } else {
         Outcome::Continue
@@ -3030,6 +3033,47 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// BACKEND-64, MOUSE-15. Rejects: Enter or a second press taking the row under the cursor while
+    /// a service a picker asked for has not answered yet. Rows stream in as each service answers
+    /// ([BACKEND-64]), so a row can be drawn, and a double click can land on it, before every service
+    /// has settled.
+    ///
+    /// [BACKEND-64]: ../../../docs/specs/backends.md#BACKEND-64
+    #[test]
+    fn enter_and_a_double_click_take_nothing_while_a_service_has_not_yet_answered() {
+        let (answer, listing) = mpsc::channel();
+        let mut picker = Picker::loading(None, listing);
+        answer
+            .send(Listed::Settled {
+                slot: 0,
+                rows: vec![served_by("Earlier", "earlier/one", "earlier-one")],
+                problem: None,
+            })
+            .unwrap();
+        assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
+        assert!(picker.is_loading());
+        assert_eq!(picker.chosen().expect("a model").key, "earlier/one");
+
+        assert_eq!(
+            handle_key(&mut picker, KeyCode::Enter, KeyModifiers::NONE),
+            Outcome::Continue,
+            "Enter took a row before every service answered"
+        );
+
+        let (shown, _) = shown_in(&picker, 60, 14);
+        let cell = (shown.list.y, shown.list.x + 2);
+        let (now, mut last) = (std::time::Instant::now(), None);
+        assert_eq!(
+            click(&mut picker, shown, &mut last, now, cell),
+            Outcome::Continue
+        );
+        assert_eq!(
+            click(&mut picker, shown, &mut last, now, cell),
+            Outcome::Continue,
+            "a double click took a row before every service answered"
+        );
     }
 
     /// MOUSE-15. Rejects: a second press counted with the first when the list moved between them,

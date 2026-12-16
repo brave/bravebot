@@ -5938,7 +5938,9 @@ the new rows are in, the way narrowing or widening a typed search already keeps 
 model rather than its index. The sentence that a service's rows could not be read is said the same
 way, as that service settles, in the place [BACKEND-19](#BACKEND-19) gives it. What has been typed
 still narrows the rows that have arrived, and Enter still waits for every service to have answered
-before it takes a row, as it already refuses one in a section folded away.
+before it takes a row, as it already refuses one in a section folded away. A second press on a model
+([MOUSE-15](mouse.md#MOUSE-15)) waits the same way: it moves the cursor to the model pressed, as a
+first press does, but does not take it until every service has.
 
 Until a key or the mouse puts the cursor on a row itself, each arrival opens the cursor on the model
 a prompt file named or the one in use, where either has now joined the rows: the service naming it
@@ -6029,6 +6031,7 @@ rather than the direction that removes compaction altogether.
 `verified-by: bravebot_tui::model_prompt::the_cursor_stays_on_the_model_it_was_on_when_a_later_services_rows_insert_above_it`
 `verified-by: bravebot_tui::model_prompt::the_cursor_finds_the_model_in_use_in_a_later_arrival_when_an_earlier_one_did_not_carry_it`
 `verified-by: bravebot_tui::model_prompt::the_cursor_stays_on_its_model_when_a_later_arrival_lands_above_it_and_carries_neither_name`
+`verified-by: bravebot_tui::model_prompt::enter_and_a_double_click_take_nothing_while_a_service_has_not_yet_answered`
 `verified-by: bravebot_tui::model_prompt::a_fast_services_rows_are_drawn_while_a_slower_one_is_still_awaited`
 `verified-by: bravebot_tui::model_prompt::a_services_rows_land_above_an_earlier_arrival_that_a_later_slot_answered`
 `verified-by: bravebot_tui::app::tests::backends_models::the_picker_shows_a_fast_gateways_rows_before_a_slower_one_answers`
