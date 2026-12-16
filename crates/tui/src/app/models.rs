@@ -1475,7 +1475,7 @@ mod reads_effort_tests {
     use bravebot_core::event::RecordingSink;
     use bravebot_core::policy::{Policy, ReleasePlan, Routing};
     use bravebot_net::Egress;
-    use std::io::{Read, Write};
+    use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
     use std::net::TcpListener;
     use std::thread;
 
@@ -1485,6 +1485,45 @@ mod reads_effort_tests {
         "content":[{"type":"text","text":"hi"}],
         "stop_reason":"end_turn","stop_sequence":null,
         "usage":{"input_tokens":3,"output_tokens":1}}"#;
+
+    fn consume_request(reader: impl BufRead) -> io::Result<()> {
+        // Both Messages requests are small. Bound the headers and body together.
+        let mut request = reader.take(64 * 1024);
+        let mut length = None;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if request.read_line(&mut line)? == 0 {
+                return Err(ErrorKind::UnexpectedEof.into());
+            }
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse::<u64>().ok();
+            }
+        }
+        let length = length.ok_or(ErrorKind::InvalidData)?;
+        if io::copy(&mut request.take(length), &mut io::sink())? != length {
+            return Err(ErrorKind::UnexpectedEof.into());
+        }
+        Ok(())
+    }
+
+    /// Closing a socket with unread request bytes can reset it before the client sees the reply.
+    #[test]
+    fn the_effort_fixture_consumes_exactly_one_request_across_short_reads() -> std::io::Result<()> {
+        let first = b"POST /v1/messages HTTP/1.1\r\ncOnTeNt-LeNgTh: 5\r\n\r\nhe".as_slice();
+        assert!(consume_request(first).is_err());
+        let mut reader = first.chain(b"lloNEXT".as_slice());
+        consume_request(&mut reader)?;
+        let mut rest = String::new();
+        reader.read_to_string(&mut rest)?;
+        assert_eq!(rest, "NEXT");
+        Ok(())
+    }
 
     /// Answer the first connection with a bare 400, the shape a refusal of the request's contents
     /// takes, and the second with [`MESSAGES_REPLY`], the way a probe that found the field is read
@@ -1497,8 +1536,13 @@ mod reads_effort_tests {
                 let Ok((mut stream, _)) = listener.accept() else {
                     return;
                 };
-                let mut buf = [0u8; 4096];
-                let _ = stream.read(&mut buf);
+                if stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .is_err()
+                    || consume_request(BufReader::new(&stream)).is_err()
+                {
+                    return;
+                }
                 if first {
                     let _ = stream.write_all(
                         b"HTTP/1.1 400 Nope\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",

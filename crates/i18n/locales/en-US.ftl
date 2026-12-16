@@ -249,7 +249,7 @@ cli-option-version = Show the version
 cli-unknown-option = unknown option: { $flag }
 cli-completion-needs-a-shell = completion takes one of bash, zsh or fish
 cli-shell-init-needs-a-shell = shell-init takes one of bash, zsh or fish
-cli-acp-takes-nothing-else = acp takes no arguments
+cli-acp-takes-nothing-else = acp takes no arguments but --login and the name of a way to sign in by
 cli-acp-refuses-bypass = acp does not take --dangerously-skip-permissions or --dangerously-bypass-approvals-and-sandbox: an editor cannot be made to stop asking
 cli-acp-unreadable-line = acp: unreadable line
 cli-acp-sessions-still-working = acp: some sessions were still working when the process stopped
@@ -5070,6 +5070,42 @@ crash-reports-notice =
 acp-command-compact = shortens the conversation
 acp-command-compact-hint = what to keep in focus (optional)
 acp-command-status = shows the session status
+# The names and sentences an editor shows for the options an ACP session offers (ACP-14). The
+# sentences beside the levels are the ones the terminal's effort picker says.
+acp-config-mode = Mode
+acp-config-model = Model
+acp-config-effort = Effort
+acp-effort-default = Default
+acp-effort-default-hint = left to the settings and whichever service answers
+acp-effort-low = Low
+acp-effort-medium = Medium
+acp-effort-high = High
+acp-effort-xhigh = Extra high
+acp-effort-max = Max
+# The authentication methods an editor is offered (ACP-15), one for each way `bravebot auth login`
+# takes. The name is the editor's button, the description the sentence under it. The command a
+# person types is not a translator's to reword.
+acp-auth-name-brave = Brave premium service
+acp-auth-name-bedrock = Amazon Bedrock
+acp-auth-name-import = Import from other programs
+acp-auth-name-gateway = A key for a model service
+acp-auth-name-chatgpt = ChatGPT account
+acp-auth-name-xai = xAI account
+acp-auth-name-google = Google Vertex AI
+acp-auth-description-brave = Sign in to Brave's premium service with a key kept by bravebot.
+acp-auth-description-bedrock = Sign in with an AWS account, for Amazon Bedrock.
+acp-auth-description-import = Import the model services Claude Code, opencode, Ollama, LM Studio or llama-server have.
+acp-auth-description-gateway = Type a key for a model service, which bravebot keeps.
+acp-auth-description-chatgpt = Sign in with a ChatGPT Plus or Pro account in a browser.
+acp-auth-description-xai = Sign in with an xAI SuperGrok subscription, with a code entered on any device.
+acp-auth-description-google = Sign in to Google for Gemini on Vertex AI.
+acp-auth-run-in-a-terminal = Run this in a terminal: { $command }
+# The error `authenticate` answers with where the way is not signed in. The command is the one a
+# person types and is not a translator's to reword.
+acp-auth-not-signed-in = Not signed in by { $way }. Run { $command } in a terminal, then authenticate again.
+# The message above a form that puts a series of the planner's questions to an editor (ACP-16). A
+# lone question's own sentence is the message instead.
+acp-form-message = Questions from the agent
 # Said once, before the first usage ping is sent: on the startup screen, or on standard error for a
 # run without one. The command, the key and the variable are the ways of turning it off, and are not a
 # translator's to reword.

@@ -484,6 +484,11 @@ impl SlotStore {
         Self::default()
     }
 
+    /// Whether no name is taken, including deferred entries and choices.
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty() && self.choices.is_empty()
+    }
+
     /// Whether this name is taken, by text or by a choice.
     ///
     /// A choice is counted here so that a name that holds one can neither be written nor deferred
@@ -1235,6 +1240,7 @@ mod tests {
         store
             .store_choice(sid("ref:7"), Labelled::new(3u8, Label::untrusted_private()))
             .expect("a first choice");
+        assert!(!store.is_empty());
 
         let id = sid("ref:7");
         assert_eq!(store.label_of(&id), None);
