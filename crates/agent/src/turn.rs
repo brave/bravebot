@@ -1977,9 +1977,12 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 conversation.mail().ended(id);
                 match stop.was_honoured() || delegate_end::used_its_bound(ran, limit, tokens) {
                     true => conversation.board_mut().stopped(id),
-                    false => conversation
-                        .board_mut()
-                        .finished(id, delegated.report.clone()),
+                    false => {
+                        conversation.mail().finished();
+                        conversation
+                            .board_mut()
+                            .finished(id, delegated.report.clone());
+                    }
                 }
                 if policy.swarm() && !conversation.board().is_empty() {
                     reporter.save_board(conversation.stored_board());
@@ -3070,6 +3073,16 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
     // Swarm mode is read here, as the bound is, from the person's own settings and nowhere a
     // delegate can write (DELEGATE-36).
     policy = policy.with_swarm(inputs.config.swarm);
+    // The board's allowance is read the same way, from the person's own settings, and set on the
+    // mail every turn so a change to the file applies to the board already declared (DELEGATE-54).
+    if task.delegate.is_none() {
+        conversation.mail().allow_at_most(
+            inputs
+                .config
+                .swarm_message_allowance
+                .map(|most| usize::try_from(most).unwrap_or(usize::MAX)),
+        );
+    }
 
     // The mode the session opened in and each change since the last turn, before the line that
     // names the mode this turn began in. A delegate shares its parent's handle and leaves the

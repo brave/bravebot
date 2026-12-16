@@ -2332,6 +2332,10 @@ pub struct Snapshot {
     /// it reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acceptance: Option<StoredAcceptance>,
+    /// How many messages the board had accepted in all (DELEGATE-54), so a resumed board has the
+    /// allowance it had left. Left out at none, which is where a record written without it reads.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub board_messages: usize,
 }
 
 /// A board's checkpoint as the session record holds it ([`bravebot_core::board::AcceptanceRow`]).
@@ -2577,6 +2581,7 @@ impl Conversation {
             board: self.stored_board(),
             board_revision: self.board.revision(),
             acceptance: self.board.acceptance_row().map(StoredAcceptance::from_row),
+            board_messages: self.mail.accepted(),
         }
     }
 
@@ -2664,13 +2669,16 @@ impl Conversation {
         if let Some(count) = target {
             board.control().set(count);
         }
-        let mail = std::sync::Arc::new(crate::messages::TeamMail::new(
-            board
-                .tasks()
-                .iter()
-                .map(|task| task.id().to_string())
-                .collect(),
-        ));
+        let mail = std::sync::Arc::new(
+            crate::messages::TeamMail::new(
+                board
+                    .tasks()
+                    .iter()
+                    .map(|task| task.id().to_string())
+                    .collect(),
+            )
+            .restoring(snapshot.board_messages),
+        );
 
         Self {
             messages,
@@ -3717,6 +3725,68 @@ mod tests {
             resumed.messages()[0].message.content.text(),
             "what is 2 + 2?"
         );
+    }
+
+    /// DELEGATE-54. The count of messages a board accepted is written with the board and read back,
+    /// so a resumed board has the allowance it had left, and a record written without the count
+    /// reads as none accepted.
+    ///
+    /// Rejects: a snapshot that leaves the count out, a restore that starts it at zero, and a
+    /// `board_messages` field with no `#[serde(default)]`, which makes older records unreadable.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_resumed_board_keeps_the_count_of_messages_it_accepted() {
+        use bravebot_core::delegate::DelegateId;
+        use bravebot_core::label::Label;
+
+        let task = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+        };
+        let mut conversation = Conversation::new();
+        conversation.declare_board(
+            bravebot_core::board::Board::declare(vec![task("a"), task("b")]).expect("a board"),
+        );
+        for _ in 0..3 {
+            conversation.mail().send_under(
+                "a",
+                "b",
+                DelegateId::nth(1),
+                Label::trusted_public(),
+                "x",
+            );
+            conversation.mail().take("b");
+        }
+        let written = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        assert_eq!(written["board_messages"], 3);
+
+        let resumed = Conversation::restored(
+            serde_json::from_value(written.clone()).expect("the record reads"),
+        );
+        assert_eq!(resumed.mail().accepted(), 3);
+        resumed.mail().allow_at_most(Some(4));
+        let from = DelegateId::nth(1);
+        let label = Label::trusted_public();
+        assert!(matches!(
+            resumed.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Queued(_)
+        ));
+        assert_eq!(
+            resumed.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Exhausted
+        );
+
+        let mut older = written;
+        older
+            .as_object_mut()
+            .expect("an object")
+            .remove("board_messages");
+        let older: Snapshot = serde_json::from_value(older).expect("an older record reads");
+        assert_eq!(Conversation::restored(older).mail().accepted(), 0);
     }
 
     /// A session that outlives the process has to come back as what it was, integrity included.
@@ -5681,6 +5751,7 @@ mod tests {
                 board: Vec::new(),
                 board_revision: 0,
                 acceptance: None,
+                board_messages: 0,
             });
             assert_eq!(
                 restored.context(),
@@ -5751,6 +5822,7 @@ mod tests {
                 board: Vec::new(),
                 board_revision: 0,
                 acceptance: None,
+                board_messages: 0,
             });
             assert_eq!(
                 restored.holds(),

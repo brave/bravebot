@@ -11,7 +11,7 @@ guards:
     sites:
       - crates/agent/src/tools.rs: 268
       - crates/agent/src/tools/image_generate.rs: 31
-      - crates/agent/src/tools/message.rs: 21
+      - crates/agent/src/tools/message.rs: 22
       - crates/agent/src/tools/team_board.rs: 8
       - crates/agent/src/tools/link.rs: 6
       - crates/agent/src/tools/recall.rs: 29

@@ -782,6 +782,20 @@ doctor-settings-prompt-cache-ttl-ignored =
 # personne et le fichier nommé par --settings peuvent faire.
 doctor-settings-swarm-ignored =
     swarm dans { $path } n'est pas appliqué : une équipe de délégués n'est démarrée que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir combien de messages le tableau d'une équipe accepte, ce que seuls les réglages de la
+# personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-swarm-message-allowance-ignored =
+    swarmMessageAllowance dans { $path } n'est pas appliqué : le nombre de messages qu'accepte le tableau d'une équipe n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Dit une fois, quand le tableau d'une équipe refuse un message pour la première fois parce que le
+# quota de la personne est épuisé.
+swarm-allowance-spent =
+    L'essaim a envoyé autant de messages que swarmMessageAllowance en permet ({ $allowance }) et refuse donc les nouveaux. Les messages déjà envoyés sont toujours remis et les tâches continuent.
+# Dit quand les messages entre les délégués d'une équipe sont nombreux et qu'aucune tâche n'est terminée.
+# { $pairs } est la liste des paires d'identifiants les plus actives, écrites par swarm-traffic-pair.
+swarm-traffic-high =
+    L'essaim a envoyé { $messages } messages en { $minutes } minutes, dont { $refused } refusés, et aucune tâche n'est terminée. Paires les plus actives : { $pairs }. Ses délégués peuvent tourner en boucle. Rien n'a été arrêté.
+swarm-traffic-pair = { $from } vers { $to } : { $sent } envoyés, { $refused } refusés
 # Une clé qu'une copie de travail ne peut que restreindre et qui n'a pas de message propre ci-dessus,
 # de sorte qu'une clé ajoutée à la table est signalée avant que ses mots soient écrits.
 doctor-settings-narrowed-ignored =

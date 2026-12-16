@@ -323,6 +323,9 @@ fn home_only_line(key: &str, path: String) -> String {
         "deferMcpToolsAbove" => t!(doctor_settings_defer_mcp_tools_ignored, path = path),
         "promptCacheTtl" => t!(doctor_settings_prompt_cache_ttl_ignored, path = path),
         "swarm" => t!(doctor_settings_swarm_ignored, path = path),
+        "swarmMessageAllowance" => {
+            t!(doctor_settings_swarm_message_allowance_ignored, path = path)
+        }
         other if bravebot_config::Settings::narrow_only_keys().any(|key| key == other) => {
             t!(doctor_settings_narrowed_ignored, key = other, path = path)
         }

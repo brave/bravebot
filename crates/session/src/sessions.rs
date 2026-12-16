@@ -9610,6 +9610,7 @@ mod tests {
                 board: Vec::new(),
                 board_revision: 0,
                 acceptance: None,
+                board_messages: 0,
             },
             manifest: None,
             rewind: Vec::new(),

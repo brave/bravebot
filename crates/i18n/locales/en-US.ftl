@@ -992,6 +992,18 @@ doctor-settings-prompt-cache-ttl-ignored =
 # that share a task board; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-ignored =
     swarm in { $path } is not obeyed: a team of delegates is started only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how many messages a
+# team's board accepts; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-message-allowance-ignored =
+    swarmMessageAllowance in { $path } is not obeyed: how many messages a team's board accepts is set only by ~/.bravebot/settings.json and the file --settings names
+# Said once, when a team's board first refuses a message because the person's allowance is spent.
+swarm-allowance-spent =
+    The swarm has sent as many messages as swarmMessageAllowance allows ({ $allowance }), so it refuses new ones. Messages already sent are still delivered and tasks keep running.
+# Said when the messages between a team's delegates are many and no task has finished. { $pairs } is
+# the busiest pairs of task ids, each written by swarm-traffic-pair.
+swarm-traffic-high =
+    The swarm has sent { $messages } messages in { $minutes } minutes, { $refused } of them refused, and no task has finished. Busiest pairs: { $pairs }. This can mean its delegates are in a loop. Nothing was stopped.
+swarm-traffic-pair = { $from } to { $to }: { $sent } sent, { $refused } refused
 # A key a checkout may only narrow that has no message of its own above, so a key added to the table
 # is reported before its words are written.
 doctor-settings-narrowed-ignored =
