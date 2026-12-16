@@ -5940,6 +5940,13 @@ way, as that service settles, in the place [BACKEND-19](#BACKEND-19) gives it. W
 still narrows the rows that have arrived, and Enter still waits for every service to have answered
 before it takes a row, as it already refuses one in a section folded away.
 
+Until a key or the mouse puts the cursor on a row itself, each arrival opens the cursor on the model
+a prompt file named or the one in use, where either has now joined the rows: the service naming it
+often answers after the configured rows a settings file names, Bedrock's tiers or a named gateway's
+block, which otherwise would have left the cursor on one of those instead. Where neither is among the
+rows yet, or once a key or the mouse has moved the cursor, it stays on the model it was already on,
+by key and not by the first row, the same guarantee a row inserting above it already has.
+
 The window announces a `models.list.update` event for each service's rows as they arrive, naming the
 `models.list` request they belong to, and a last one saying every service has answered. Its answer to
 `models.list` itself is unchanged: the event is additive, and a window that reads only the answer sees
@@ -6020,6 +6027,8 @@ rather than the direction that removes compaction altogether.
 `verified-by: bravebot_aichat::roster::a_slow_gateways_settling_does_not_hold_back_a_fast_ones`
 `verified-by: bravebot_aichat::roster::an_entry_needing_no_request_settles_before_any_asked_gateway_does`
 `verified-by: bravebot_tui::model_prompt::the_cursor_stays_on_the_model_it_was_on_when_a_later_services_rows_insert_above_it`
+`verified-by: bravebot_tui::model_prompt::the_cursor_finds_the_model_in_use_in_a_later_arrival_when_an_earlier_one_did_not_carry_it`
+`verified-by: bravebot_tui::model_prompt::the_cursor_stays_on_its_model_when_a_later_arrival_lands_above_it_and_carries_neither_name`
 `verified-by: bravebot_tui::model_prompt::a_fast_services_rows_are_drawn_while_a_slower_one_is_still_awaited`
 `verified-by: bravebot_tui::model_prompt::a_services_rows_land_above_an_earlier_arrival_that_a_later_slot_answered`
 `verified-by: bravebot_tui::app::tests::backends_models::the_picker_shows_a_fast_gateways_rows_before_a_slower_one_answers`

@@ -277,15 +277,19 @@ impl Picker {
         }
     }
 
-    /// Fold what [`Picker::chunks`] now holds into [`Picker::models`], putting the cursor on the
-    /// model a prompt file named or the one in use where the person has not yet put it anywhere
-    /// themselves ([`Picker::select_current`]), or keeping it on the model it was on once they have.
+    /// Fold what [`Picker::chunks`] now holds into [`Picker::models`]. Until a key or the mouse
+    /// moves the cursor, each arrival opens it on the model a prompt file named or the one in use
+    /// where either has now joined the rows ([`Picker::wanted_or_current_position`]); failing
+    /// that, and always once the person has moved the cursor themselves, it stays on the model it
+    /// was already on ([BACKEND-64]).
     ///
     /// The configured rows BACKEND-4 asks for are usually sent before any network reply, so the
     /// first arrival often does not carry the model being looked for, and holding the cursor by key
     /// from there would leave it on whichever of those configured rows happened to answer first.
     /// Re-running the search on every arrival until the person moves the cursor or types means a
-    /// later arrival that does carry that model still gets a chance to be found.
+    /// later arrival that does carry that model still gets a chance to be found; where it is not
+    /// found, [BACKEND-64] still has to hold, so the cursor falls back to the model it was on
+    /// rather than the first row [`Picker::select_current`] would open a fresh picker on.
     ///
     /// A model found by its key survives an index shift the way a typed search already has to
     /// ([`Picker::searching`]): a later service's rows can land above an already-drawn row, since
@@ -293,19 +297,22 @@ impl Picker {
     /// holding the cursor by index would walk it onto whatever now sits there instead.
     ///
     /// [BACKEND-4]: ../../../docs/specs/backends.md#BACKEND-4
+    /// [BACKEND-64]: ../../../docs/specs/backends.md#BACKEND-64
     fn grow(&mut self) {
         let was = self.under_cursor().map(|model| model.key.clone());
         self.models = self.chunks.values().flatten().cloned().collect();
+        let by_key = |picker: &Self| {
+            was.as_deref()
+                .and_then(|was| picker.matching().iter().position(|model| model.key == was))
+        };
         if self.moved {
-            if let Some(was) = was {
-                self.selected = self
-                    .matching()
-                    .iter()
-                    .position(|model| model.key == was)
-                    .unwrap_or(0);
+            if let Some(found) = by_key(self) {
+                self.selected = found;
             }
-        } else {
-            self.select_current();
+        } else if let Some(found) = self.wanted_or_current_position() {
+            self.selected = found;
+        } else if let Some(found) = by_key(self) {
+            self.selected = found;
         }
         self.held_from = None;
     }
@@ -313,15 +320,16 @@ impl Picker {
     /// Put the cursor on the model a prompt file named, or the model in use, or the first row where
     /// neither is among the matches.
     fn select_current(&mut self) {
-        let selected = self
-            .wanted_position()
-            .or_else(|| {
-                self.matching()
-                    .iter()
-                    .position(|model| self.is_current(model))
-            })
-            .unwrap_or(0);
-        self.selected = selected;
+        self.selected = self.wanted_or_current_position().unwrap_or(0);
+    }
+
+    /// Where the model a prompt file named is among the matches, or failing that the model in use.
+    fn wanted_or_current_position(&self) -> Option<usize> {
+        self.wanted_position().or_else(|| {
+            self.matching()
+                .iter()
+                .position(|model| self.is_current(model))
+        })
     }
 
     /// Whether any model on offer, matching what has been typed or not, has this key or name.
@@ -2115,6 +2123,48 @@ mod tests {
             picker.chosen().unwrap().key,
             "later/one",
             "a later arrival carrying the model in use left the cursor on an earlier row instead"
+        );
+    }
+
+    /// Where no arrival ever carries the model in use, the cursor still has to stay on the model it
+    /// was already on when a later arrival lands above it ([BACKEND-64]). The regression this
+    /// rejects is falling back to the first row the way a freshly opened picker would, which is
+    /// right only when there is no model to hold onto yet.
+    ///
+    /// [BACKEND-64]: ../../../docs/specs/backends.md#BACKEND-64
+    #[test]
+    fn the_cursor_stays_on_its_model_when_a_later_arrival_lands_above_it_and_carries_neither_name()
+    {
+        let (answer, listing) = mpsc::channel();
+        let mut picker = Picker::loading(Some("elsewhere"), listing);
+
+        answer
+            .send(Listed::Settled {
+                slot: 1,
+                rows: vec![
+                    served_by("Later", "later/one", "later-one"),
+                    served_by("Later", "later/two", "later-two"),
+                ],
+                problem: None,
+            })
+            .unwrap();
+        assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
+        assert_eq!(picker.chosen().unwrap().key, "later/one");
+
+        answer
+            .send(Listed::Settled {
+                slot: 0,
+                rows: vec![served_by("Earlier", "earlier/one", "earlier-one")],
+                problem: None,
+            })
+            .unwrap();
+        answer.send(Listed::Done).unwrap();
+        assert_eq!(picker.settle(), Arrival::Rows(Vec::new()));
+
+        assert_eq!(
+            picker.chosen().unwrap().key,
+            "later/one",
+            "a row inserted above the cursor, naming neither model, moved it to the new top row"
         );
     }
 
