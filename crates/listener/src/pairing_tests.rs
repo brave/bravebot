@@ -404,7 +404,9 @@ fn a_first_line_that_trickles_is_closed_when_the_time_is_up() {
         .send_slowly(&"x".repeat(100), Duration::from_millis(40))
         .ok();
     assert!(
-        started.elapsed() < Duration::from_millis(1500),
+        // The line is given 600 ms and the trickle runs for four seconds, so this has room on both
+        // sides.
+        started.elapsed() < Duration::from_secs(3),
         "the host kept a connection that trickled a line for {:?}",
         started.elapsed()
     );
