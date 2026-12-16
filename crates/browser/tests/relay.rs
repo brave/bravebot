@@ -459,21 +459,39 @@ fn a_connection_trickling_bytes_without_the_secret_is_closed_in_time() {
 /// Connections that have not presented the secret are held to a number. One past it is closed as
 /// soon as it is accepted, while the ones before it are still being waited for, so connections
 /// nobody authenticates cannot use up the host's threads.
+///
+/// The host closes a waiting connection by itself [`SECRET_TIMEOUT`] after it was accepted, and
+/// that figure is fixed. On a machine busy enough to spend a quarter of that opening the connections,
+/// the first ones may be gone before they are looked at and a place is free again, which says
+/// nothing about the limit. A run whose setup took that long is repeated from the start. One whose
+/// setup was quick and that failed is a failure, so a limit that is not kept fails at once.
 #[test]
 fn connections_waiting_for_the_secret_are_held_to_a_number() {
+    const ATTEMPTS: usize = 5;
     let directory = installed_for(OURS);
     let _extension = Extension::connect(directory.path(), OURS);
 
-    let mut waiting: Vec<UnixStream> = (0..WAITING_LIMIT).map(|_| idle(directory.path())).collect();
-    let mut one_too_many = idle(directory.path());
-    assert!(
-        closed_within(&mut one_too_many, SECRET_TIMEOUT / 2),
-        "a connection past the limit was kept open"
-    );
-    assert!(
-        !closed_within(&mut waiting[0], Duration::from_millis(50)),
-        "a connection within the limit was closed before its time"
-    );
+    for attempt in 1..=ATTEMPTS {
+        let began = Instant::now();
+        let mut waiting: Vec<UnixStream> =
+            (0..WAITING_LIMIT).map(|_| idle(directory.path())).collect();
+        let mut one_too_many = idle(directory.path());
+        let setting_up = began.elapsed();
+        let past_closed = closed_within(&mut one_too_many, SECRET_TIMEOUT / 2);
+        let within_kept = !closed_within(&mut waiting[0], Duration::from_millis(50));
+        if past_closed && within_kept {
+            return;
+        }
+        assert!(
+            setting_up >= SECRET_TIMEOUT / 4 && attempt < ATTEMPTS,
+            "{}",
+            if past_closed {
+                "a connection within the limit was closed before its time"
+            } else {
+                "a connection past the limit was kept open"
+            }
+        );
+    }
 }
 
 /// Any process with egress can connect to the socket, so a peer without the secret is closed and
