@@ -175,6 +175,35 @@ mod tests {
         assert_eq!(manifest.references(), found());
     }
 
+    /// A request the planner made reaches the session as it is reported, so that `/cost` in the
+    /// terminal has a row for the service and model it went to (SESSION-42). A worker whose report
+    /// never reached the session would leave the rows empty with every other test passing.
+    #[test]
+    fn a_request_a_turn_reports_is_kept_under_the_turn_in_the_session() {
+        let served = bravebot_agent::outcome::Served::of(
+            "gateway",
+            "m1",
+            bravebot_aichat::protocol::Usage {
+                prompt_tokens: 99,
+                completion_tokens: 1,
+                ..Default::default()
+            },
+        );
+        let mut session = Session::new("turn");
+        let taken = show_in_a_turn(&mut session, ToMain::Served(served), 100_000, false);
+        assert!(taken.is_none(), "{taken:?}");
+        let kept = session.attributed();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(
+            (
+                kept[0].provider.as_str(),
+                kept[0].model.as_str(),
+                kept[0].tokens
+            ),
+            ("gateway", "m1", 100)
+        );
+    }
+
     /// A question is handed back whole and nothing is taken of it, since the worker is blocked until
     /// the caller answers. A message that asks nothing is taken, and is handed back to nobody. A turn
     /// that took a question as progress would leave the worker waiting for a reply nobody gives.

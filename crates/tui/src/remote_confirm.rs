@@ -1375,6 +1375,15 @@ mod tests {
         reporter.phase(Phase::Planning);
         reporter.narration("about to write".into());
         reporter.notice("AGENTS.md was not loaded".into());
+        reporter.request_served(bravebot_agent::outcome::Served::of(
+            "gateway",
+            "m1",
+            bravebot_aichat::protocol::Usage {
+                prompt_tokens: 9,
+                completion_tokens: 1,
+                ..Default::default()
+            },
+        ));
         reporter.streaming("about".into());
         reporter.thinking("weighing it".into());
         reporter.composing(Some("Write"));
@@ -1393,6 +1402,7 @@ mod tests {
                 "phase",
                 "narration",
                 "notice",
+                "served",
                 "streaming",
                 "thinking",
                 "composing",
