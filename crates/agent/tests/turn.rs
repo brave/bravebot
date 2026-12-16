@@ -84099,9 +84099,13 @@ fn a_job_output_call_asking_for_the_exit_says_how_long_it_watched_a_job_still_pr
     );
 }
 
-/// Types `line` into `buffer` as the planner's `job_output` call begins and records when, so the
-/// line is typed during the wait the call makes without a pause that guesses how long the turn
-/// takes to reach it.
+/// Types `line` into `buffer` a moment after the planner's `job_output` call begins and records
+/// when.
+///
+/// The pause is not a wait for anything. Whenever the line lands it is typed after the model's
+/// reply, so it cannot cut a request in flight, and it ends the wait either on the wait's first
+/// pass or part way through it. A pause that is too short or too long on a slow machine changes
+/// which of those two the test exercises, and either is a correct outcome.
 struct TypesWhenAJobIsLookedAt {
     buffer: bravebot_agent::interjections::Interjections,
     line: String,
@@ -84112,10 +84116,19 @@ impl bravebot_agent::report::Reporter for TypesWhenAJobIsLookedAt {
     fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
 
     fn tool_started(&mut self, activity: bravebot_agent::report::Activity) {
-        if activity.tool == "job_output" {
-            *self.typed_at.lock().unwrap() = Some(std::time::Instant::now());
-            assert!(self.buffer.push(self.line.clone()));
+        if activity.tool != "job_output" {
+            return;
         }
+        let (buffer, line, typed_at) = (
+            self.buffer.clone(),
+            self.line.clone(),
+            Arc::clone(&self.typed_at),
+        );
+        thread::spawn(move || {
+            thread::sleep(std::time::Duration::from_millis(300));
+            *typed_at.lock().unwrap() = Some(std::time::Instant::now());
+            assert!(buffer.push(line));
+        });
     }
 }
 
@@ -84166,9 +84179,9 @@ fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_
         typed_at: Arc::clone(&typed_at),
     };
 
-    let (outcome, third, arrived_at) = thread::scope(|scope| {
-        // The line is typed by the reporter as the look begins, so it is typed during the wait
-        // whatever the machine's speed. This thread only waits for the request that follows.
+    let (outcome, third, arrived_at, _received) = thread::scope(|scope| {
+        // The reporter types the line once the look has begun. This thread only waits for the
+        // request that follows, and keeps the server up until the test ends.
         let watcher = scope.spawn(move || {
             let _ = received
                 .recv_timeout(std::time::Duration::from_secs(20))
@@ -84177,7 +84190,7 @@ fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_
                 .recv_timeout(std::time::Duration::from_secs(20))
                 .expect("the second request never arrived");
             let third = received.recv_timeout(std::time::Duration::from_secs(20));
-            (third, std::time::Instant::now())
+            (third, std::time::Instant::now(), received)
         });
         let outcome = turn::resume(
             &config,
@@ -84194,17 +84207,16 @@ fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_
             &bravebot_core::cancel::Cancel::new(),
         )
         .outcome;
-        let (third, arrived_at) = watcher.join().expect("the watcher");
-        (outcome, third, arrived_at)
+        let (third, arrived_at, received) = watcher.join().expect("the watcher");
+        (outcome, third, arrived_at, received)
     });
+    outcome.expect("the turn runs");
+    let third = third.expect("the planner was not asked again while the job was still running");
     let typed_at = typed_at
         .lock()
         .unwrap()
         .expect("the look never began, so no line was typed");
     let waited = arrived_at.saturating_duration_since(typed_at);
-
-    outcome.expect("the turn runs");
-    let third = third.expect("the planner was not asked again while the job was still running");
     assert!(
         waited < std::time::Duration::from_secs(10),
         "the line waited {waited:?} for the wait to end"
