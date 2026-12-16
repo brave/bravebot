@@ -943,8 +943,8 @@ mod tests {
 
     /// BACKEND-61: a picture is an `input_image` holding a data URI, and a document of a type this
     /// API takes is an `input_file` holding the same data URI under a filename made from its place
-    /// in the turn, since a data URI names no file. The regression this rejects is dropping the
-    /// document the way an earlier build dropped every one.
+    /// in the turn, since a data URI names no file. The regression this rejects is a document of a
+    /// type this API takes being dropped and never reaching the request.
     #[test]
     fn a_picture_crosses_as_a_data_uri_and_a_document_crosses_as_an_input_file() {
         let message = Message {
