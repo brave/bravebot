@@ -87,7 +87,14 @@ class Host {
         look()
       }),
       `the host to say ${text}`,
-    )
+    ).catch((error: unknown) => {
+      // A line that never came is not the same fault as a host that said something else or that
+      // exited, so the timeout carries what the host did say and whether it is still running.
+      const state = this.child.exitCode === null ? 'still running' : `exited with ${this.child.exitCode}`
+      const tail = this.text.split('\n').slice(-20).join('\n')
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`${reason}; the host is ${state} and its last lines were:\n${tail}`)
+    })
   }
 
   client(name: string): Typed {
