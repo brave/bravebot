@@ -1196,6 +1196,11 @@ that a session signs in with the CLI. The CLI is asked for a token and never for
 list waits for it at most five seconds, and it is not started where no such project is configured. The
 credential itself is never printed.
 
+An editor connected through `bravebot acp` is offered these same ways, each by the same word, as its
+authentication methods ([ACP-15](acp.md#ACP-15)). `import` is among them although `auth status`
+refuses it: the editor's `authenticate` for `import` succeeds where a gateway or a Bedrock account
+that an import writes is usable. `bravebot-acp` offers none.
+
 In the interactive list, arrows or `j`/`k` move the selection, a digit `1`-`9` moves the highlight
 to the way with that number and is ignored past the end of the list, Enter runs the highlighted
 way, and Esc, `q`, Ctrl-C or Ctrl-D exits successfully having run nothing. In the line-based
@@ -1458,6 +1463,8 @@ and a session sends no key until one is stored again. The Known costs of
 and was told of none.
 
 `verified-by: bravebot_cli::auth::every_way_is_listed_and_only_a_held_one_says_what_it_holds`
+`verified-by: bravebot_agent::sign_in::every_way_reads_back_from_its_own_word`
+`verified-by: bravebot_ui_bridge::acp::only_the_ways_the_launcher_passed_are_offered`
 `verified-by: bravebot_cli::auth::a_way_is_picked_by_its_number_or_its_name`
 `verified-by: bravebot_cli::auth::what_each_way_holds_is_asked_once`
 `verified-by: bravebot_cli::brave::a_stored_key_is_replaced_only_on_a_yes`
@@ -3071,7 +3078,7 @@ period, as the program does.
 `acp`, with the status for an argument (CLI-6), before anything is read from standard input, because
 an editor is always asked ([ACP-7](acp.md#ACP-7)). Any flag that shapes a session or a task is
 refused beside it, as CLI-19 has it for the other commands that start neither. A word after `acp`
-is refused the same way, and is never taken as a prompt.
+is refused the same way, and is never taken as a prompt, except the one flag and way of the next paragraph.
 
 **Why.** The program is built with `bravebot-ui-bridge` and no release ships it, so a person who
 installed `bravebot` could not point an editor at anything. A second implementation of the loop in
@@ -3079,6 +3086,13 @@ the command line would be a second path to the agent that the protocol's clauses
 the command calls the function the program calls. A bypass flag taken and ignored would let a line
 that reads as "never ask" start a program that asks, and one that looks safe in a wrapper script
 should fail where it is written.
+
+**Signing in.** `bravebot acp --login <way>` runs `bravebot auth login <way>` for one way of the
+list in [CLI-18](#CLI-18) and ends with its status, without starting the loop and without reading
+standard input as protocol. It is the command an editor starts from the `args` of an authentication
+method it was offered ([ACP-15](acp.md#ACP-15)), appended to `bravebot acp`. The way is named as
+`auth login` reads it, and a missing name, a name no way has and any word after the name are
+refused as an unknown argument is, with nothing on standard output.
 
 **Known costs.** `bravebot-cli` depends on `bravebot-ui-bridge` for this alone
 ([layering.md](layering.md)). The command does not call `settle_for_process` of `bravebot-ui-bridge`,
@@ -3089,6 +3103,8 @@ The `bravebot-acp` program stays, because the tests of the loop start it.
 `verified-by: bravebot_cli::acp::acp_with_nothing_to_read_writes_nothing_to_standard_output`
 `verified-by: bravebot_cli::acp::acp_refuses_the_flags_that_would_stop_the_editor_being_asked`
 `verified-by: bravebot_cli::acp::acp_refuses_flags_and_words_that_shape_nothing_it_starts`
+`verified-by: bravebot_cli::acp::acp_login_runs_the_way_s_auth_login_and_ends_with_its_status`
+`verified-by: bravebot_cli::acp::acp_login_takes_one_way_and_nothing_else`
 `verified-by: bravebot_cli::acp::acp_reads_the_named_settings_and_sends_a_slash_word_to_the_model_as_text`
 `verified-by: bravebot_cli::acp::acp_treats_an_option_never_offered_as_a_refusal`
 `verified-by: bravebot_cli::acp::acp_ending_its_input_with_a_question_waiting_writes_nothing_and_exits`

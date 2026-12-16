@@ -1277,10 +1277,16 @@ pub fn plugin_hook_request(id: u64, request: &HookRequest) -> Value {
 /// `place` is the sentence the picker's title uses, null for a series of one, and `last` is the
 /// answer [`Asking::ends_at`] gives. The window puts the questions one at a time and keeps only
 /// which one it is on, so it says the position and ends the series from these and decides neither.
+///
+/// `closesWhenIdle` is [`Asking::closes_when_idle`], which the driver sets for the planner's own
+/// `ask_user` and for no other question (ASK-9). An editor that draws questions as forms reads it
+/// to tell those from a plan to approve, a spend limit and a rule to keep, which it does not draw
+/// as forms (ACP-16).
 pub fn ask_request(id: u64, asking: &Asking) -> Value {
     let total = asking.prompts.len();
     json!({
         "request": id,
+        "closesWhenIdle": asking.closes_when_idle,
         "prompts": asking
             .prompts
             .iter()

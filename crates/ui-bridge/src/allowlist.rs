@@ -536,6 +536,9 @@ mod tests {
         for (method, extra) in [
             ("turn.send", "files"),
             ("turn.send", "model"),
+            // An effort level on a turn is the editor adapter's, sent in process (ACP-14). A
+            // client of the host picks one with `effort.set`, which records it.
+            ("turn.send", "effort"),
             ("run.reply", "remember"),
             // FETCH-3: a device answers a fetch once; keeping a host is the computer's answer.
             ("fetch.reply", "remember"),

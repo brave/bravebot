@@ -58,6 +58,47 @@ pub(crate) fn list(project: Option<&Path>, selected: Option<&Path>) -> Result<Va
     )
 }
 
+/// What a listing reads for a session in `project` under the settings file `selected`: the settings
+/// layers the session reads, and the rest from the process and the state directory.
+fn read_inputs(
+    project: Option<&Path>,
+    selected: Option<&Path>,
+    bedrock: BedrockCheck,
+    google: GoogleCheck,
+) -> Inputs {
+    let layers = crate::settings::layers(project, selected);
+    let managed = Managed::load();
+    Inputs {
+        config: config(project, selected),
+        bedrock_config: accounts::bedrock_config(&layers, &managed),
+        managed,
+        ..Inputs::read(bedrock, google)
+    }
+}
+
+/// Whether `way` is signed in now by the standing `bravebot auth status` finds for it, which an
+/// editor's `authenticate` answers with (ACP-15).
+///
+/// The settings are the file the editor's launcher named, or the person's own, as a session reads
+/// them, and no project's: nothing a checkout holds decides whether a sign-in is found. A listing
+/// that cannot be made, a configuration that cannot be read and a check that timed out are each
+/// not signed in. Only the answer leaves here: no row, key or account's identity does.
+pub(crate) fn signed_in(way: bravebot_agent::sign_in::Way, selected: Option<&Path>) -> bool {
+    accounts::signed_in(way, || {
+        read_inputs(
+            None,
+            selected,
+            BedrockCheck::Check {
+                timeout: BEDROCK_TIMEOUT,
+            },
+            GoogleCheck::Check {
+                timeout: accounts::GOOGLE_STATUS_WAIT,
+            },
+        )
+    })
+    .unwrap_or(false)
+}
+
 fn list_with(
     project: Option<&Path>,
     selected: Option<&Path>,
@@ -66,14 +107,7 @@ fn list_with(
     if let Some(path) = selected {
         crate::settings::validate(path)?;
     }
-    let layers = crate::settings::layers(project, selected);
-    let managed = Managed::load();
-    let inputs = Inputs {
-        config: config(project, selected),
-        bedrock_config: accounts::bedrock_config(&layers, &managed),
-        managed,
-        ..Inputs::read(bedrock, GoogleCheck::Skip)
-    };
+    let inputs = read_inputs(project, selected, bedrock, GoogleCheck::Skip);
     // `Which::All` names no gateway, and only a named one can be refused.
     let mut rows = accounts::list(inputs, Which::All)
         .map_err(|_| Failure::new(ErrorCode::Internal, "the accounts could not be listed"))?;
