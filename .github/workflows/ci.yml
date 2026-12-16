@@ -176,6 +176,20 @@ jobs:
           path: ~/.cache/bravebot-apt-opener/*.deb
           key: apt-opener-${{ runner.os }}-${{ steps.apt-week.outputs.image }}-${{ steps.apt-week.outputs.week }}
 
+      # `gix_path_starts` reads every package in both lock files with `cargo metadata`, which needs
+      # the crates of other platforms and of the fuzz workspace that no test job builds. Fetched
+      # here, with a retry for the network, so the test does not fail on a crates.io outage.
+      - name: Fetch the crates the dependency scan reads
+        run: |
+          for attempt in 1 2 3; do
+            if cargo fetch --locked && cargo fetch --locked --manifest-path fuzz/Cargo.toml; then
+              exit 0
+            fi
+            echo "fetch attempt $attempt failed" >&2
+            sleep 10
+          done
+          exit 1
+
       # The usability suite is in this run. .config/nextest.toml prints its output at the end, where
       # the workflows skipped for want of a tool are named.
       - name: Test
@@ -371,6 +385,20 @@ jobs:
       # than a silent pass.
       - name: Alias a second loopback address
         run: sudo ifconfig lo0 alias 127.0.0.2 up
+
+      # `gix_path_starts` reads every package in both lock files with `cargo metadata`, which needs
+      # the crates of other platforms and of the fuzz workspace that no test job builds. Fetched
+      # here, with a retry for the network, so the test does not fail on a crates.io outage.
+      - name: Fetch the crates the dependency scan reads
+        run: |
+          for attempt in 1 2 3; do
+            if cargo fetch --locked && cargo fetch --locked --manifest-path fuzz/Cargo.toml; then
+              exit 0
+            fi
+            echo "fetch attempt $attempt failed" >&2
+            sleep 10
+          done
+          exit 1
 
       # As in the `check` job, the usability suite is in this run.
       - name: Test
