@@ -14,8 +14,7 @@ plugins {
 
 android {
     namespace = "com.brave.bravebot.ui"
-    // The API the code compiles against, which the Compose libraries' own requirement sets. The app
-    // still targets Android 15, so how Android treats it at runtime is unchanged.
+    // The API the code compiles against, which the Compose libraries' own requirement sets.
     compileSdk {
         version = release(37) {
             minorApiLevel = 1

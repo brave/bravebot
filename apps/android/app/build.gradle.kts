@@ -12,8 +12,7 @@ plugins {
 
 android {
     namespace = "com.brave.bravebot"
-    // The API the code compiles against, which the Compose libraries' own requirement sets. The app
-    // still targets Android 15, so how Android treats it at runtime is unchanged.
+    // The API the code compiles against, which the Compose libraries' own requirement sets.
     compileSdk {
         version = release(37) {
             minorApiLevel = 1
@@ -26,7 +25,7 @@ android {
     defaultConfig {
         applicationId = "com.brave.bravebot"
         minSdk = 31
-        targetSdk = 35
+        targetSdk = 37
         versionCode = 1
         versionName = "0.0.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
