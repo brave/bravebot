@@ -154,6 +154,24 @@ Where the entry names no `env`, states no `apiKey` or `keyFile` and states no `b
 requires authentication takes its `cf-aig-authorization` header in `options.headers`. A `baseURL` the
 entry states is where its requests go instead of the built address.
 
+### Azure OpenAI
+
+An entry keyed `azure` reaches an Azure OpenAI resource at
+`https://<resourceName>.openai.azure.com/openai/v1`. Name the resource in `options.resourceName`, or
+export `AZURE_RESOURCE_NAME` where the entry names neither it nor a `baseURL`. A name that is not a
+host label (letters, digits and `-`, 1 to 63 characters) configures nothing, so a key is never sent
+to another host. The key is read from `AZURE_API_KEY` unless the entry names its own `env`, and is
+sent in the `api-key` header and no `authorization` header, to the host built from the resource name, or
+to the host of the `baseURL` where the entry states one. A redirect from that host is answered with its
+status and is not followed, so the key goes only to the host the request names. `AZURE_API_KEY` and
+`AZURE_RESOURCE_NAME` are read from your own settings file, the file `--settings` names and the
+environment, and from no project or local file. A model's key is the name of your
+deployment, and Azure has no listing that names deployments, so list them under `models`. A `baseURL`
+the entry states is where its requests go instead. `bravebot auth login gateway` does not offer `azure` as a known name, because the host comes from the
+resource name and the key from `AZURE_API_KEY` or `options.apiKey`. Microsoft Entra ID sign-in is not built. The
+route (`/openai/v1`, no `api-version`) and the `api-key` header have not been checked against Azure's
+documentation or a live Azure resource.
+
 ### The credential
 
 Name a variable in `env` and keep the token wherever you already keep secrets. Or store it with
@@ -281,7 +299,7 @@ Ollama wants no API key, so its block names none:
 A model written `ollama/<name>` while no `provider` block is named `ollama` is refused before any
 request is sent, with a message naming the block to add. The same holds for the other ids bravebot
 recognises: `openrouter`, `openai`, `anthropic`, `deepseek`, `fireworks-ai`, `moonshotai`,
-`huggingface`, `zai`, `nebius`, `baseten`, `lmstudio`, `llama-server`, `google-vertex`,
+`huggingface`, `zai`, `nebius`, `baseten`, `lmstudio`, `llama-server`, `google-vertex`, `azure`,
 `cloudflare-workers-ai`, `cloudflare-ai-gateway` and `amazon-bedrock`.
 
 `baseURL` is written down because `ollama` is not one of the names an endpoint is

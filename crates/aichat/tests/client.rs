@@ -3332,6 +3332,198 @@ fn a_vertex_key_is_in_no_error_and_no_recorded_event_on_either_path_for_any_refu
     }
 }
 
+/// An Azure entry is pointed at the local server by a stated endpoint, which is the one way to
+/// reach anything but Azure from it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn azure_at(endpoint: &str) -> bravebot_config::provider::Provider {
+    let text = format!(
+        r#"{{"provider": {{"azure": {{"options": {{"resourceName": "my-resource", "baseURL": "{endpoint}/openai/v1"}}}}, "models": {{"my-deployment": {{}}}}}}}}"#
+    );
+    let serde_json::Value::Object(root) = serde_json::from_str(&text).expect("json") else {
+        panic!("not an object");
+    };
+    bravebot_config::provider::Provider::all(&root)
+        .pop()
+        .expect("one provider")
+}
+
+/// The key goes out in `api-key` and no `authorization`, the deployment name is the model sent, and
+/// a refused request reports nothing of the key: the error is what gets pasted into an issue.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn an_azure_request_carries_its_key_in_api_key_and_a_refusal_does_not_repeat_it() {
+    const KEY: &str = "placeholder-azure-key-3c8e1a";
+    for streaming in [false, true] {
+        let (endpoint, received) = serve_attempts(vec![Attempt::Status(401)]);
+        let config = config_for(&endpoint);
+        let provider = azure_at(&endpoint);
+        let egress = Egress::new();
+        let mut sink = RecordingSink::new();
+        let error = {
+            let mut policy = Policy::begin(
+                routing(),
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([Capability::WebFetch]),
+                &mut sink,
+            )
+            .expect("policy");
+            let mut client = AichatClient::new(&config, &egress).for_gateway(
+                &provider,
+                "my-deployment",
+                Some(bravebot_config::Secret::new(KEY)),
+            );
+            let request = ChatRequest::new("azure/my-deployment", vec![Message::user("hello")]);
+            if streaming {
+                client.complete_streaming(&mut policy, &request, |_| {})
+            } else {
+                client.complete(&mut policy, &request)
+            }
+            .expect_err("the service refused")
+        };
+
+        let sent = received.recv().expect("the request arrived");
+        assert_eq!(sent.header("api-key"), Some(KEY));
+        assert_eq!(sent.header("authorization"), None);
+        for text in [
+            error.to_string(),
+            format!("{error:?}"),
+            format!("{:?}", sink.events()),
+        ] {
+            assert!(
+                !text.contains(KEY),
+                "the key is in {text} (streaming {streaming})"
+            );
+        }
+    }
+}
+
+/// BACKEND-79: an Azure request answered with a redirect is given the redirect's status and sends
+/// nothing to the address it names, so the key goes to the host the request names and no other.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn an_azure_key_does_not_follow_a_redirect_to_another_host() {
+    const KEY: &str = "placeholder-azure-key-5d71b2";
+    let (elsewhere, landed) = serve(r#"{"model":"m","choices":[{"message":{"content":"hi"}}]}"#);
+    let (endpoint, received) = serve_redirect(format!("{elsewhere}/openai/v1/chat/completions"));
+    let config = config_for(&endpoint);
+    let provider = azure_at(&endpoint);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::WebFetch]),
+        &mut sink,
+    )
+    .expect("policy");
+    let mut client = AichatClient::new(&config, &egress).for_gateway(
+        &provider,
+        "my-deployment",
+        Some(bravebot_config::Secret::new(KEY)),
+    );
+    let request = ChatRequest::new(
+        "azure/my-deployment",
+        vec![Message::user("a private conversation")],
+    );
+
+    let outcome = client.complete(&mut policy, &request);
+
+    let first = received.recv().expect("the host was asked");
+    assert_eq!(first.header("api-key"), Some(KEY));
+    assert!(
+        matches!(
+            &outcome,
+            Err(ChatError::Egress(bravebot_net::EgressError::Status {
+                status: 307,
+                ..
+            }))
+        ),
+        "{outcome:?}"
+    );
+    assert!(
+        landed.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the redirect was followed"
+    );
+}
+
+/// BACKEND-76: an Azure model's `modelID` (else `id`) is the deployment name, and the request body
+/// names it where the key the person picks it by is a label. The route and the key are the entry's.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[test]
+fn an_azure_models_model_id_or_id_is_the_deployment_name_sent() {
+    for (spelling, deployment) in [("modelID", "prod-deployment"), ("id", "other-deployment")] {
+        let (endpoint, received) = serve_attempts(vec![Attempt::Status(401)]);
+        let config = config_for(&endpoint);
+        let text = format!(
+            r#"{{"provider": {{"azure": {{"options": {{"resourceName": "my-resource", "baseURL": "{endpoint}/openai/v1"}}, "models": {{"coding": {{"{spelling}": "{deployment}"}}}}}}}}}}"#
+        );
+        let serde_json::Value::Object(root) = serde_json::from_str(&text).expect("json") else {
+            panic!("not an object");
+        };
+        let provider = bravebot_config::provider::Provider::all(&root)
+            .pop()
+            .expect("one provider");
+        let sent = provider.model("coding").expect("the key").id.clone();
+        assert_eq!(sent, deployment, "{spelling}");
+
+        let egress = Egress::new();
+        let mut sink = RecordingSink::new();
+        {
+            let mut policy = Policy::begin(
+                routing(),
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([Capability::WebFetch]),
+                &mut sink,
+            )
+            .expect("policy");
+            let mut client = AichatClient::new(&config, &egress).for_gateway(
+                &provider,
+                sent,
+                Some(bravebot_config::Secret::new("placeholder-azure-key")),
+            );
+            let request = ChatRequest::new("azure/coding", vec![Message::user("hello")]);
+            client
+                .complete(&mut policy, &request)
+                .expect_err("the service refused");
+        }
+        let request = received.recv().expect("the request arrived");
+        let body = json_of(&request);
+        assert_eq!(body["model"], deployment, "{spelling}: {}", request.body);
+        assert!(!request.body.contains("coding"), "{}", request.body);
+    }
+}
+
+/// An Azure entry that lists no model is offered none and is never asked: a listing request would
+/// carry the key to a route that answers 404.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn an_azure_entry_is_offered_its_own_models_and_never_asked_for_a_roster() {
+    let (endpoint, received) = serve(GATEWAY_ROSTER);
+    let mut provider = azure_at(&endpoint);
+    provider.models.clear();
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::WebFetch]),
+        &mut sink,
+    )
+    .expect("policy");
+    for token in [Some("placeholder-key"), None] {
+        let models =
+            bravebot_aichat::models::list_from_gateway(&mut policy, &provider, token, &[], &egress)
+                .expect("nothing to fetch is not a failure");
+        assert!(models.is_empty(), "{models:?}");
+    }
+    assert!(
+        received.recv_timeout(Duration::from_millis(300)).is_err(),
+        "a roster was asked for"
+    );
+}
+
 /// Points the process-wide diagnostic log at a directory and away again when it is dropped, a
 /// panic among the assertions included. Held with [`DIAG_LOG`] locked.
 struct DiagnosticLogAt;
@@ -3412,6 +3604,73 @@ fn a_vertex_key_the_service_echoes_in_its_refusal_is_in_no_error_event_or_log_li
 
             let sent = received.recv().expect("the request arrived");
             assert_eq!(sent.header("x-goog-api-key"), Some(KEY));
+            assert_eq!(sent.header("authorization"), None);
+            let what = format!("status {status}, streaming {streaming}");
+            said.push((what.clone(), error.to_string()));
+            said.push((what.clone(), format!("{error:?}")));
+            said.push((what, format!("{:?}", sink.events())));
+        }
+    }
+
+    let log = diagnostic_log_under(dir.path());
+    drop(diagnostic_log);
+    assert!(
+        !log.is_empty(),
+        "nothing was logged, so the log was not read"
+    );
+    said.push(("the diagnostic log".into(), log));
+    for (what, text) in &said {
+        assert!(!text.contains(KEY), "the key is in {what}: {text}");
+    }
+}
+
+/// BACKEND-79: an Azure key is in no error, no recorded event and no line of the diagnostic log of a
+/// request the service refused, on either path and whatever the status, where the service repeats
+/// the key in the body of its refusal. The log is asserted not to be empty, so a log that was never
+/// written does not pass.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn an_azure_key_the_service_echoes_in_its_refusal_is_in_no_error_event_or_log_line() {
+    const KEY: &str = "placeholder-azure-key-a9d204";
+    let _held = DIAG_LOG.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let diagnostic_log = DiagnosticLogAt::begin(dir.path());
+
+    let mut said: Vec<(String, String)> = Vec::new();
+    for status in [401, 403, 404] {
+        for streaming in [false, true] {
+            let (endpoint, received) = serve_attempts(vec![Attempt::Refused(
+                status,
+                format!(r#"{{"error":{{"message":"Access denied due to invalid key {KEY}"}}}}"#),
+            )]);
+            let config = config_for(&endpoint);
+            let provider = azure_at(&endpoint);
+            let egress = Egress::new();
+            let mut sink = RecordingSink::new();
+            let error = {
+                let mut policy = Policy::begin(
+                    routing(),
+                    ReleasePlan::new(),
+                    CapabilitySet::from_iter([Capability::WebFetch]),
+                    &mut sink,
+                )
+                .expect("policy");
+                let mut client = AichatClient::new(&config, &egress).for_gateway(
+                    &provider,
+                    "my-deployment",
+                    Some(bravebot_config::Secret::new(KEY)),
+                );
+                let request = ChatRequest::new("azure/my-deployment", vec![Message::user("hello")]);
+                if streaming {
+                    client.complete_streaming(&mut policy, &request, |_| {})
+                } else {
+                    client.complete(&mut policy, &request)
+                }
+                .expect_err("the service refused")
+            };
+
+            let sent = received.recv().expect("the request arrived");
+            assert_eq!(sent.header("api-key"), Some(KEY));
             assert_eq!(sent.header("authorization"), None);
             let what = format!("status {status}, streaming {streaming}");
             said.push((what.clone(), error.to_string()));

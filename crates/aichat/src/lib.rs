@@ -619,7 +619,9 @@ impl<'a> AichatClient<'a> {
             model,
             token,
             access_token: false,
-            redirects_refused: false,
+            // An Azure key goes to the host the entry names and to no address a reply names
+            // ([BACKEND-79](../../../docs/specs/backends.md#BACKEND-79)).
+            redirects_refused: provider.at_azure(),
             headers: Vec::new(),
         });
         self
@@ -652,7 +654,8 @@ impl<'a> AichatClient<'a> {
     /// For a gateway whose host is a constant of this program and whose token is the person's own
     /// sign-in ([XAI-16](../../../docs/specs/xai-sign-in.md#XAI-16)): a redirect re-sends the request, and
     /// the conversation with it, to a place a reply named. A configured gateway keeps following
-    /// redirects, since its host is the person's own. Does nothing where no gateway is set.
+    /// redirects, since its host is the person's own, except an Azure OpenAI entry, which
+    /// [`Self::for_gateway`] makes refuse them ([BACKEND-79](../../../docs/specs/backends.md#BACKEND-79)). Does nothing where no gateway is set.
     pub fn refusing_redirects(mut self) -> Self {
         if let Some(gateway) = self.gateway.as_mut() {
             gateway.redirects_refused = true;
