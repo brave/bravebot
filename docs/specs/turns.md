@@ -589,6 +589,7 @@ outside the turn; it is not kept when a session is resumed, and `/clear` starts 
 `verified-by: bravebot_agent::turn::a_delegate_past_the_session_limit_still_loses_its_tools_at_its_own_budget_and_asks_nobody`
 `verified-by: bravebot_tui::app::tests::remainder::a_turn_shares_the_sessions_limit_and_carries_what_was_spent`
 `verified-by: bravebot_tui::app::tests::remainder::clearing_the_conversation_makes_the_question_before_the_limit_due_again`
+`verified-by: bravebot_tui::app::tests::remainder::the_share_the_settings_name_is_what_the_terminal_asks_at`
 `verified-by: bravebot_ui_bridge::spend_limit::a_desktop_session_held_to_its_limit_asks_before_the_next_request`
 `verified-by: bravebot_ui_bridge::spend_limit::stopping_at_the_limit_ends_the_turn_as_a_stop`
 `verified-by: bravebot_ui_bridge::spend_limit::going_on_without_a_limit_sends_the_request`

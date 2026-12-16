@@ -609,6 +609,44 @@ fn clearing_the_conversation_makes_the_question_before_the_limit_due_again() {
     );
 }
 
+/// TURN-8: the `limitAskPercentLeft` setting is the share the session asks at, read by the
+/// terminal when it adopts the settings. A turn near the limit is asked at that share, a session
+/// whose settings state none is never asked before the limit, and adopting settings without the
+/// key puts the question away again.
+///
+/// The faults it rejects: an `adopt_limit` that reads the limit and not the share, so a settings
+/// file naming one asks nothing. The desktop's own hand-off is pinned in the bridge's tests.
+#[cfg(unix)]
+#[test]
+fn the_share_the_settings_name_is_what_the_terminal_asks_at() {
+    let endpoint = loops_and_goals::a_model_answering_every_request("done");
+
+    let mut session = Session::new("none");
+    session.adopt_limit(&bravebot_config::Settings::parse(
+        r#"{"limit": "250k", "limitAskPercentLeft": 20}"#,
+    ));
+    assert_eq!(session.spend_limit().limit(), Some(Limit::tokens(250_000)));
+    assert_eq!(session.spend_limit().ask_percent_left(), Some(20));
+    // 50k of 250k left is exactly the 20 percent share.
+    session.tokens = 200_000;
+    assert!(
+        a_turn_that_was_asked_before_the_limit(&session, &endpoint),
+        "a session at the share the settings named was not asked"
+    );
+
+    let mut unasked = Session::new("none");
+    unasked.adopt_limit(&bravebot_config::Settings::parse(r#"{"limit": "250k"}"#));
+    assert_eq!(unasked.spend_limit().ask_percent_left(), None);
+    unasked.tokens = 200_000;
+    assert!(
+        !a_turn_that_was_asked_before_the_limit(&unasked, &endpoint),
+        "a session whose settings name no share was asked before its limit"
+    );
+
+    session.adopt_limit(&bravebot_config::Settings::parse(r#"{"limit": "250k"}"#));
+    assert_eq!(session.spend_limit().ask_percent_left(), None);
+}
+
 /// The `limit` setting is where a session starts, and a session without one starts unbounded.
 #[test]
 fn a_session_starts_under_the_limit_the_settings_name() {
