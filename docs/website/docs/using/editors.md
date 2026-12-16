@@ -30,7 +30,45 @@ input and writes it on its standard output, so it prints nothing else there. It 
 because an editor is always asked.
 
 A build of the workspace also makes `bravebot-acp`, which runs the same server and takes the same
-`--settings` option. Use `"command": "bravebot-acp"` with `"args": []` to start it instead.
+`--settings` option. Use `"command": "bravebot-acp"` with `"args": []` to start it instead. That program offers no way to sign in ([below](#signing-in-from-an-editor)).
+
+## Signing in from an editor
+
+An editor that shows authentication methods lists one for each way `bravebot auth login` takes, each
+by the word you would type after `auth login`:
+
+| Method | What it signs in to |
+|---|---|
+| `brave` | Brave's premium service, with a key bravebot keeps |
+| `bedrock` | Amazon Bedrock, with an AWS account |
+| `import` | the model services Claude Code, opencode, Ollama, LM Studio or llama-server have |
+| `gateway` | a model service, with a key bravebot keeps |
+| `chatgpt` | a ChatGPT Plus or Pro account, in a browser |
+| `xai` | an xAI SuperGrok subscription, with a code entered on any device |
+| `google` | Gemini on Vertex AI |
+
+An editor that can run a command in a terminal starts `bravebot acp --login <method>`
+there, adding the two arguments to the command your settings give. That runs `bravebot auth login
+<method>` and ends with its status, so the sign-in happens in a terminal you can see and the editor
+never reads the key or the browser code. `bravebot acp --login` takes one of the words above and
+nothing else. An editor that cannot run a command shows each method's description, which ends with
+the command to type yourself, such as `bravebot auth login brave`.
+
+When you choose a method, the editor asks the agent to authenticate with it. The agent does not sign
+you in. It answers whether `bravebot auth status` finds that way signed in now, and it says no
+with an error that names the command to run in a terminal. Run it, then choose the method again.
+A word that is not one of the methods is refused, `leo` among them, and a refusal changes nothing.
+The check reads your own settings, or the file `--settings` names, and never the project's. Nothing
+it answers holds a key, token, account name or path.
+
+Two ways are checked differently from `bravebot auth status`. `import` keeps no sign-in of its own,
+so it answers yes where at least one model service key or Amazon Bedrock account is usable, which is
+what an import writes. A key for Brave, or a ChatGPT, xAI or Google account made another way, does
+not make it answer yes. `gateway` and `bedrock` answer yes only where every key, or every AWS account,
+the configuration names is usable. The `bedrock` check asks the AWS CLI about every account at once
+and waits up to 5 seconds, and the `google` check waits up to 20 seconds for the Google Cloud CLI. The
+agent does not read the editor's other messages while it waits, so the editor sees no answer until the
+check ends.
 
 ## Crash reports
 
@@ -40,6 +78,27 @@ the session: what a report holds and how to turn reports off. The message is the
 terminal and the desktop app show, and the three share one record, so a person told in one is not
 told in another. Nothing is written to standard output outside the protocol, and a launch that is
 not reporting says nothing. See [`crashReports`](../customize/configuration.md#crashreports).
+
+## Model, mode and effort level
+
+An editor that draws session options shows three selectors, and each is changed from the editor.
+
+- **Mode** offers `ask`, `acceptEdits` and `plan`. It never offers `bypass` or `auto`, and a request
+  for either is refused. An editor that reads `modes` and uses `session/set_mode` goes on working.
+  Every change of the mode, including the one a plan's approval makes, is sent to the editor as a
+  `current_mode_update` message, so its selector shows the mode the session is in. A change that did
+  not come from the editor's own `session/set_config_option` request is also followed by a
+  `config_option_update` message that lists the options again.
+- **Model** offers the models of your roster for the session's directory, the list the desktop
+  model picker shows. It is read once, when the session opens, and the option is left out where the
+  roster could not be read. A model that is not in the list is refused.
+- **Effort level** offers `default`, `low`, `medium`, `high`, `xhigh` and `max`, and is left out while
+  the model the session is on reads no effort level. `default` leaves the level to your settings.
+
+A model or an effort level picked in the editor applies to that session's next turn and every one
+after it, and is recorded nowhere: it does not change the model or level the terminal and the desktop
+app start with, as `/model session` and `/effort session` do not. A level picked here outranks the
+level in your settings files for that session.
 
 ## Settings that were not read
 
@@ -90,7 +149,18 @@ The first prompt in a directory asks whether to trust it, as the terminal does, 
 before you answer. After that, each write, command or fetch that the terminal would ask about is a
 permission request in the editor with the same details. Only choosing an allow option approves.
 Closing the request, an error, or no answer refuses it, and stopping the prompt refuses what is
-waiting. A planner's own question is not shown as an approval and is declined.
+waiting. A planner's own question is never shown as an approval.
+
+Where the editor says it can show forms (it advertises `elicitation.form` when it starts), a question the
+planner asks you with `ask_user` is put as one form: a field for each question, a list to pick
+from for a question with choices, a list you may tick several of where the question allows more
+than one, and a text field for a question with none. The fields are optional, and one left empty
+is a question you skipped. Accepting the form returns your choices and words to the planner as
+they are. Declining or closing it, an error from the editor, stopping the prompt and closing the
+editor give no answer, which the planner is told as it is where nobody could be asked. A
+question you answered in the session is not put again, but one you did not answer is. A plan to
+approve and the other questions that are not the planner's own are never put this way. Where the
+editor does not show forms, the planner's question is declined.
 
 The editor offers a standing allow only for a question that has something to record. A yes to the
 trust question is kept: the option reads **Trust and remember** and the question names the file it is

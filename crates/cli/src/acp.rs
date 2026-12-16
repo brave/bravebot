@@ -10,17 +10,30 @@
 //! `bravebot-acp` skips the notice and the ping on purpose (PING-6, PING-7). Nobody reads its
 //! stderr, so taking the notice there would keep the desktop window from saying it.
 
+use bravebot_agent::sign_in::Way;
 use std::io::BufReader;
+use std::process::ExitCode;
 
-/// `bravebot acp`: serve the editor until its input ends.
+/// `bravebot acp`: serve the editor until its input ends, or with `--login <way>` run that way's
+/// `bravebot auth login <way>` and end with its status (ACP-15).
 ///
-/// `None` is a command line this does not take: the command takes no words, since the settings file
-/// was taken out of the arguments before dispatch, and a word left over is a flag this command does
-/// not read. It is refused before anything is read from the editor, because stdout is the protocol
-/// from the first byte.
-pub(crate) fn command(args: &[String]) -> Option<()> {
-    if !args.is_empty() {
-        return None;
+/// The second form is the one an editor starts from the `args` of an authentication method it was
+/// offered: it appends them to the command it started the agent with. It reads nothing from the
+/// editor and writes nothing a protocol message could be mistaken for, because `auth login` talks
+/// to the person's terminal and not to the editor.
+///
+/// `None` is a command line this does not take: the command takes no words besides that flag and
+/// the name of a way after it, since the settings file was taken out of the arguments before
+/// dispatch, and a word left over is a flag this command does not read. It is refused before
+/// anything is read from the editor, because stdout is the protocol from the first byte.
+pub(crate) fn command(args: &[String]) -> Option<ExitCode> {
+    match args {
+        [] => {}
+        [flag, way] if flag == bravebot_agent::sign_in::LOGIN_FLAG => {
+            let way = Way::named(way)?;
+            return Some(crate::auth::login_by(way));
+        }
+        _ => return None,
     }
     crate::say_usage_ping_notice();
     let settings = bravebot_config::named_settings_file().map(std::path::Path::to_path_buf);
@@ -46,10 +59,12 @@ pub(crate) fn command(args: &[String]) -> Option<()> {
         BufReader::new(std::io::stdin()),
         std::io::stdout(),
         settings,
+        // This command runs `auth login` for every way, through `--login` above.
+        &Way::ALL,
         || eprintln!("{}", bravebot_i18n::t!(cli_acp_unreadable_line)),
     );
     if !finished {
         eprintln!("{}", bravebot_i18n::t!(cli_acp_sessions_still_working));
     }
-    Some(())
+    Some(ExitCode::SUCCESS)
 }

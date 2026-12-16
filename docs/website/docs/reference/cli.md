@@ -1526,6 +1526,7 @@ one shell name and exits with status 2 for anything else.
 
 ```sh
 bravebot acp [--settings <file>]
+bravebot acp --login <way> [--settings <file>]
 ```
 
 Serves an editor that speaks the [Agent Client Protocol](https://agentclientprotocol.com) on
@@ -1533,8 +1534,13 @@ standard input and standard output, as `bravebot-acp` does. The editor starts it
 it yourself; [Using Brave Bot in an editor](../using/editors.md) shows how to declare it in Zed.
 Standard output holds protocol messages and nothing else, and a notice goes to standard error.
 
+`--login <way>` is what an editor starts in a terminal to sign in. It runs `bravebot auth login <way>`
+for one of the ways [`auth login`](#auth) lists and ends with that command's status, without serving
+the protocol. A missing way, a way that does not exist and any word after the way are refused with
+status 2. See [Signing in from an editor](../using/editors.md#signing-in-from-an-editor).
+
 The command refuses `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`,
-any flag that shapes a session or a task, and any word after `acp`, with status 2 before it reads
+any flag that shapes a session or a task, and any other word after `acp`, with status 2 before it reads
 anything. An editor is always asked.
 
 ## Interactive keys

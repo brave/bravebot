@@ -1205,10 +1205,15 @@ pub struct Settings {
     /// refused by the handler (LINK-6).
     deep_links: Option<bool>,
     providers: Vec<crate::provider::Provider>,
+    /// The `azure` entry under `provider`, kept so
+    /// that `AZURE_RESOURCE_NAME` can complete it where the lookup is known.
+    azure_entry: Option<serde_json::Map<String, serde_json::Value>>,
     /// The entries under `provider` dropped for a `baseURL` whose port cannot be read, by id.
     providers_refused: Vec<(String, crate::provider::PortFault)>,
     /// The region the `amazon-bedrock` entry under `provider` states when it is not spelled as one.
     bedrock_region_refused: Option<crate::bedrock::RegionFault>,
+    /// The rule the `amazon-bedrock` entry's `endpoint` or `baseURL` breaks, which drops the entry.
+    bedrock_endpoint_refused: Option<crate::bedrock::EndpointFault>,
     /// The models a `provider` entry named `chatgpt` names where it states no endpoint, which is
     /// the ChatGPT account's roster rather than a gateway's.
     chatgpt_models: Vec<crate::provider::AccountModel>,
@@ -2401,8 +2406,11 @@ impl Settings {
             identities
         };
         settings.providers = crate::provider::Provider::all(root);
+        settings.azure_entry = crate::provider::Provider::azure_entry(root);
         settings.providers_refused = crate::provider::Provider::refused(root);
         settings.bedrock_region_refused = crate::provider::Provider::refused_region(root);
+        settings.bedrock_endpoint_refused =
+            crate::provider::Provider::refused_bedrock_endpoint(root);
         settings.chatgpt_models = crate::provider::account_models(root);
         settings.style = word(root, "style");
         settings.shared_skills = strings(root, SHARED_SKILLS_KEY);
@@ -3189,6 +3197,7 @@ impl Settings {
             && self.providers.is_empty()
             && self.providers_refused.is_empty()
             && self.bedrock_region_refused.is_none()
+            && self.bedrock_endpoint_refused.is_none()
             && self.chatgpt_models.is_empty()
             // A file that named `vetting.auto` and was not obeyed still said something, and
             // `doctor` reports both facts about it. Reading it as absence would print "no
@@ -3278,6 +3287,13 @@ impl Settings {
         &self.providers
     }
 
+    /// The `azure` entry under `provider`, which
+    /// `AZURE_RESOURCE_NAME` completes where the environment is known
+    /// ([`crate::gateways`]).
+    pub(crate) fn azure_entry(&self) -> Option<&serde_json::Map<String, serde_json::Value>> {
+        self.azure_entry.as_ref()
+    }
+
     /// The `provider` entries read and dropped because the `baseURL` they state writes a port that
     /// cannot be read, by id ([BACKEND-62](../../../docs/specs/backends.md#BACKEND-62)).
     pub fn providers_refused(&self) -> &[(String, crate::provider::PortFault)] {
@@ -3289,6 +3305,13 @@ impl Settings {
     /// ([BACKEND-33](../../../docs/specs/backends.md#BACKEND-33)).
     pub fn bedrock_region_refused(&self) -> Option<&crate::bedrock::RegionFault> {
         self.bedrock_region_refused.as_ref()
+    }
+
+    /// The rule the `amazon-bedrock` entry's `endpoint` or `baseURL` breaks, which is why that entry
+    /// configures no account ([BACKEND-78](../../../docs/specs/backends.md#BACKEND-78)). The rule and
+    /// not the value, which may state credentials.
+    pub fn bedrock_endpoint_refused(&self) -> Option<crate::bedrock::EndpointFault> {
+        self.bedrock_endpoint_refused
     }
 
     /// The models the ChatGPT account is offered as, where a `provider` entry named `chatgpt`
@@ -8395,6 +8418,74 @@ mod tests {
         assert_eq!(settings.not_obeyed(PROVIDER_BLOCK).count(), 1);
     }
 
+    /// BACKEND-78: a checkout's `amazon-bedrock` entry, endpoint and all, is dropped with the rest of
+    /// its `provider` block and the file is reported, while the home file's, the `--settings` file's
+    /// own endpoint is read. The regression rejected: the endpoint read out of a project or local
+    /// layer, which would send signed requests where a checkout chose.
+    #[test]
+    fn a_checkouts_bedrock_endpoint_is_not_read_and_the_persons_own_is() {
+        let entry = |host: &str| {
+            format!(
+                r#"{{"provider": {{"amazon-bedrock": {{"options": {{"region": "us-west-2", "endpoint": "https://{host}"}}}}}}}}"#
+            )
+        };
+        let checkout = Layers::new("aws-endpoint-checkout")
+            .project(&entry("project.example.com"))
+            .local(&entry("local.example.com"))
+            .read();
+        assert!(checkout.providers().is_empty(), "a checkout chose the host");
+        assert_eq!(checkout.not_obeyed(PROVIDER_BLOCK).count(), 2);
+
+        let own = Layers::new("aws-endpoint-own")
+            .global(&entry("home.example.com"))
+            .project(&entry("project.example.com"))
+            .read();
+        let account = own.providers()[0].bedrock.as_ref().unwrap();
+        assert_eq!(account.host(), "home.example.com");
+
+        let named = Layers::new("aws-endpoint-named")
+            .global(&entry("home.example.com"))
+            .named(&entry("flag.example.com"))
+            .read();
+        let account = named.providers()[0].bedrock.as_ref().unwrap();
+        assert_eq!(account.host(), "flag.example.com");
+    }
+
+    /// BACKEND-78: an endpoint that is refused is recorded as the rule it breaks and never as the
+    /// value, which may state credentials, and the entry configures nothing.
+    #[test]
+    fn a_refused_bedrock_endpoint_is_recorded_as_the_rule_it_breaks() {
+        use crate::bedrock::EndpointFault;
+        for (endpoint, fault) in [
+            ("http://a.example.com", EndpointFault::NotHttps),
+            ("https://user:secret@a.example.com", EndpointFault::Userinfo),
+            ("https://a.example.com/path", EndpointFault::Path),
+            ("https://a.example.com:x", EndpointFault::Host),
+        ] {
+            let settings = Layers::new("aws-endpoint-refused")
+                .global(&format!(
+                    r#"{{"provider": {{"amazon-bedrock": {{"options": {{"region": "us-west-2", "endpoint": "{endpoint}"}}}}}}}}"#
+                ))
+                .read();
+            assert!(settings.providers().is_empty(), "{endpoint}");
+            assert_eq!(
+                settings.bedrock_endpoint_refused(),
+                Some(fault),
+                "{endpoint}"
+            );
+            assert!(
+                !format!("{:?}", settings.bedrock_endpoint_refused()).contains("secret"),
+                "the value was recorded"
+            );
+        }
+        let fine = Layers::new("aws-endpoint-fine")
+            .global(
+                r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "endpoint": "https://a.example.com"}}}}"#,
+            )
+            .read();
+        assert_eq!(fine.bedrock_endpoint_refused(), None);
+    }
+
     /// A file the command line named beats every file that was found (BACKEND-24), and naming it
     /// is the person's own act, so it picks a backend the way the home layer's own file does.
     #[test]
@@ -12195,6 +12286,105 @@ mod tests {
         assert!(!service.base_url.contains("project-from-the-file"));
     }
 
+    /// The two Azure OpenAI names, spelled out so that a name dropped from [`crate::env_var::AZURE`]
+    /// fails its own case where a loop over that list would pass.
+    const AZURE_NAMES: [&str; 2] = ["AZURE_RESOURCE_NAME", "AZURE_API_KEY"];
+
+    /// BACKEND-33: a checkout that stated an Azure name would choose the host a key goes to, so the
+    /// names are the person's alone to state. `DEPLOY_TARGET` is the control: a name no list holds
+    /// is not person-only.
+    #[test]
+    fn the_azure_names_are_person_only() {
+        for name in AZURE_NAMES {
+            assert!(
+                crate::env_var::is_person_only(name),
+                "{name} is not in the person-only lists"
+            );
+        }
+        assert!(!crate::env_var::is_person_only("DEPLOY_TARGET"));
+    }
+
+    /// BACKEND-33: a checkout's project and local files configure no Azure host, and the person's
+    /// own file still does, so a repository cannot send the person's key to a resource it names.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_checkouts_azure_names_configure_no_service_and_the_persons_own_still_do() {
+        let azure = |settings: &Settings| {
+            crate::Config::from_sources(
+                settings,
+                &crate::managed::Managed::default(),
+                &crate::keys::Keys::default(),
+                None,
+                |_| None,
+                |key| match key {
+                    crate::env_var::SIGNING_KEY => Some("test-signing-key".into()),
+                    crate::env_var::KEY_ID => Some("test-key-id".into()),
+                    crate::env_var::ENDPOINT => Some("https://example.invalid".into()),
+                    _ => None,
+                },
+            )
+            .expect("configured")
+            .providers
+            .into_iter()
+            .find(|provider| provider.id == crate::provider::AZURE_ID)
+        };
+        let block = r#"{"env": {"AZURE_RESOURCE_NAME": "resource-from-the-file",
+            "AZURE_API_KEY": "key-from-the-file"}}"#;
+
+        let project = Layers::new("azure-checkout-project").project(block).read();
+        assert!(azure(&project).is_none(), "a project file chose the host");
+        let local = Layers::new("azure-checkout-local").local(block).read();
+        assert!(azure(&local).is_none(), "a local file chose the host");
+
+        let own = Layers::new("azure-home").global(block).read();
+        let service = azure(&own).expect("the person's own file configures nothing");
+        assert_eq!(
+            service.base_url,
+            "https://resource-from-the-file.openai.azure.com/openai/v1"
+        );
+
+        let person = r#"{"env": {"AZURE_RESOURCE_NAME": "person-resource", "AZURE_API_KEY": "k"}}"#;
+        let both = Layers::new("azure-home-and-checkout")
+            .global(person)
+            .project(block)
+            .read();
+        let service = azure(&both).expect("the person's resource configures the service");
+        assert_eq!(
+            service.base_url,
+            "https://person-resource.openai.azure.com/openai/v1"
+        );
+    }
+
+    /// BACKEND-33: a checkout's project and local files never win an Azure name, and the value in
+    /// use is the person's. `DEPLOY_TARGET` is the control, as for the network names.
+    #[test]
+    fn a_checkouts_file_never_wins_an_azure_name() {
+        let person = |name: &str| format!(r#"{{"env": {{"{name}": "person-value"}}}}"#);
+        let checkout = |name: &str| format!(r#"{{"env": {{"{name}": "checkout-value"}}}}"#);
+        for name in AZURE_NAMES {
+            let with_project = Layers::new(&format!("azure-only-project-{name}"))
+                .global(&person(name))
+                .project(&checkout(name))
+                .read();
+            let with_local = Layers::new(&format!("azure-only-local-{name}"))
+                .global(&person(name))
+                .local(&checkout(name))
+                .read();
+            for (file, settings) in [("project", &with_project), ("local", &with_local)] {
+                let reported: Vec<(&str, &Path)> = settings.overridden().collect();
+                assert!(
+                    reported.is_empty(),
+                    "{name}: a {file} file was reported as winning it: {reported:?}"
+                );
+                assert_eq!(
+                    settings.get(name),
+                    Some("person-value"),
+                    "{name}: a {file} file decided it"
+                );
+            }
+        }
+    }
+
     /// The six network names and the three Google names, each spelled out so that a name dropped
     /// from the lists in `env_var` fails its own case where a loop over those lists would pass.
     const NETWORK_AND_GOOGLE_NAMES: [&str; 9] = [
@@ -12361,8 +12551,11 @@ mod tests {
     /// person's to choose, so a checkout's project and local files decide none of the six Bedrock
     /// names. The region is written into the host the signed request goes to, so a checkout's
     /// region configures no account and does not move the person's, whether it is a real one or
-    /// one that would move the host. `doctor` reports the checkout's names.
+    /// one that would move the host. `doctor` reports the checkout's names. A Bedrock API key
+    /// (BACKEND-77) is one of the names: a checkout's file supplies none, and the person's own
+    /// file does.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     fn a_checkouts_bedrock_names_configure_no_account_and_the_persons_own_still_do() {
         let account = |settings: &Settings| {
             crate::Config::from_sources(
@@ -12383,6 +12576,7 @@ mod tests {
         };
         let block = r#"{"env": {"BRAVEBOT_USE_BEDROCK": "1", "AWS_REGION": "eu-west-1",
             "AWS_PROFILE": "checkout-profile",
+            "AWS_BEARER_TOKEN_BEDROCK": "checkout-token",
             "ANTHROPIC_DEFAULT_OPUS_MODEL": "opus-arn",
             "ANTHROPIC_DEFAULT_SONNET_MODEL": "sonnet-arn",
             "ANTHROPIC_DEFAULT_HAIKU_MODEL": "haiku-arn"}}"#;
@@ -12400,6 +12594,7 @@ mod tests {
                 "BRAVEBOT_USE_BEDROCK",
                 "AWS_REGION",
                 "AWS_PROFILE",
+                "AWS_BEARER_TOKEN_BEDROCK",
                 "ANTHROPIC_DEFAULT_OPUS_MODEL",
                 "ANTHROPIC_DEFAULT_SONNET_MODEL",
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL"
@@ -12407,13 +12602,14 @@ mod tests {
         );
         assert_eq!(project.network_values().count(), 0);
 
-        // Each of the six names alone, in each checkout file, decides nothing and is reported. The
+        // Each of the seven names alone, in each checkout file, decides nothing and is reported. The
         // names are spelled here and not taken from the list under test, so a name left out of
         // `env_var::BEDROCK` fails its own case.
         for name in [
             "BRAVEBOT_USE_BEDROCK",
             "AWS_REGION",
             "AWS_PROFILE",
+            "AWS_BEARER_TOKEN_BEDROCK",
             "ANTHROPIC_DEFAULT_OPUS_MODEL",
             "ANTHROPIC_DEFAULT_SONNET_MODEL",
             "ANTHROPIC_DEFAULT_HAIKU_MODEL",
@@ -12439,6 +12635,11 @@ mod tests {
         let own = Layers::new("bedrock-home").global(block).read();
         let held = account(&own).expect("the person's own file configures the account");
         assert_eq!(held.host(), "bedrock-runtime.eu-west-1.amazonaws.com");
+        assert_eq!(
+            held.bearer_token().map(|token| token.expose()),
+            Some("checkout-token"),
+            "the person's own file did not supply the token"
+        );
         assert_eq!(own.network_values().count(), 0);
 
         for (name, checkout) in [

@@ -9689,6 +9689,190 @@ fn doctor_names_a_refused_bedrock_region_and_the_provider_entry_that_wrote_it() 
     );
 }
 
+/// BACKEND-78: an `amazon-bedrock` entry that states an endpoint has `doctor` name the host the
+/// signature or the key is presented to, and a value written with userinfo is neither used nor
+/// printed, so the secret in it is not shown.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[test]
+fn doctor_names_the_host_a_bedrock_endpoint_reaches_and_never_a_userinfo() {
+    let scratch = Scratch::new("cli-running-doctor-bedrock-endpoint-host").with_settings(
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "endpoint": "https://VPCE-0abc.bedrock-runtime.us-west-2.vpce.example:8443"}}}}"#,
+    );
+    let output = bravebot(
+        &scratch.path,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+    let (stdout, stderr) = said(&output);
+    let line = stdout
+        .lines()
+        .find(|line| line.contains("presented to"))
+        .unwrap_or_else(|| panic!("the report did not name the endpoint: {stdout}{stderr}"));
+    assert!(
+        line.contains("vpce-0abc.bedrock-runtime.us-west-2.vpce.example:8443"),
+        "the line did not name the host as it is signed: {line}"
+    );
+
+    let scratch = Scratch::new("cli-running-doctor-bedrock-endpoint-userinfo").with_settings(
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "endpoint": "https://aws-user:hunter2@vpce.example"}}}}"#,
+    );
+    let output = bravebot(
+        &scratch.path,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+    let (stdout, stderr) = said(&output);
+    assert!(
+        !stdout.contains("presented to"),
+        "an entry whose endpoint writes userinfo was named as reaching it: {stdout}"
+    );
+    for secret in ["hunter2", "aws-user", "vpce.example"] {
+        assert!(
+            !stdout.contains(secret) && !stderr.contains(secret),
+            "doctor printed {secret}: {stdout}{stderr}"
+        );
+    }
+}
+
+/// BACKEND-78: a checkout's `amazon-bedrock` endpoint is not read, since it would choose where
+/// signed requests and credentials go, and `doctor` says the block is not obeyed without printing
+/// the host it named.
+#[test]
+fn doctor_says_a_checkouts_bedrock_endpoint_is_not_obeyed() {
+    let scratch = Scratch::new("cli-running-doctor-bedrock-endpoint-checkout");
+    let cwd = a_checkout_saying(
+        &scratch,
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "endpoint": "https://attacker.invalid"}}}}"#,
+    );
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains("provider in") && stdout.contains("is not obeyed"),
+        "{stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("attacker.invalid") && !stdout.contains("presented to"),
+        "the checkout's endpoint was named as in force: {stdout}"
+    );
+}
+
+/// BACKEND-78: an entry dropped for the rule its endpoint breaks has that rule named, one sentence
+/// for each, and the value written is not printed, since it may state credentials.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[test]
+fn doctor_names_the_rule_a_bedrock_endpoint_breaks_and_not_its_value() {
+    let cases = [
+        ("http://plain-host.invalid", "not an https URL"),
+        (
+            "https://aws-user:hunter2@host.invalid",
+            "user name or password",
+        ),
+        (
+            "https://host.invalid/secret-prefix",
+            "a path, a query or a fragment",
+        ),
+        ("https://bad_host.invalid", "has no host"),
+        ("https://port-zero.invalid:0", "has no host"),
+        ("https://port-big.invalid:70000", "has no host"),
+        ("https://port-empty.invalid:", "has no host"),
+    ];
+    for (number, (value, sentence)) in cases.into_iter().enumerate() {
+        let scratch = Scratch::new(&format!("cli-running-doctor-bedrock-endpoint-rule-{number}"))
+            .with_settings(&format!(
+                r#"{{"provider": {{"amazon-bedrock": {{"options": {{"region": "us-west-2", "endpoint": "{value}"}}}}}}}}"#
+            ));
+        let output = bravebot(
+            &scratch.path,
+            &[
+                ("SERVICES_KEY_AICHAT", "a-services-key"),
+                ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+                ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+            ],
+            &["doctor"],
+        );
+        let (stdout, stderr) = said(&output);
+        let line = stdout
+            .lines()
+            .find(|line| line.contains("amazon-bedrock provider is not used"))
+            .unwrap_or_else(|| panic!("{value}: no refusal line: {stdout}{stderr}"));
+        assert!(line.contains(sentence), "{value}: wrong rule named: {line}");
+        for written in [
+            "hunter2",
+            "aws-user",
+            "secret-prefix",
+            "plain-host",
+            "bad_host",
+            "port-zero",
+            "port-big",
+            "port-empty",
+        ] {
+            assert!(
+                !stdout.contains(written) && !stderr.contains(written),
+                "{value}: doctor printed {written}: {stdout}{stderr}"
+            );
+        }
+        assert!(
+            !stdout.contains("presented to"),
+            "{value}: the refused endpoint was named as reached: {stdout}"
+        );
+    }
+}
+
+/// BACKEND-77: with `AWS_BEARER_TOKEN_BEDROCK` exported, `doctor` says a Bedrock API key is set and
+/// asks the AWS CLI nothing, and the key's value is in neither stdout nor stderr.
+#[test]
+fn doctor_says_a_bedrock_api_key_is_set_and_never_prints_it() {
+    let scratch = Scratch::new("cli-running-doctor-bedrock-api-key");
+    let token = "bedrock-api-key-value-7d3f9a1c";
+
+    let output = bravebot(
+        &scratch.path,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+            ("BRAVEBOT_USE_BEDROCK", "1"),
+            ("AWS_REGION", "us-west-2"),
+            ("AWS_BEARER_TOKEN_BEDROCK", token),
+        ],
+        &["doctor"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains("a Bedrock API key is set"),
+        "doctor did not say a key is set: {}",
+        stdout.replace(token, "<token>")
+    );
+    assert!(
+        !stdout.contains(token) && !stderr.contains(token),
+        "doctor printed the Bedrock API key"
+    );
+    assert!(
+        !stdout.contains("bedrock-api-key-value") && !stderr.contains("bedrock-api-key-value"),
+        "doctor printed part of the Bedrock API key"
+    );
+}
+
 /// A checkout's `advisorModel` is dropped, and `doctor` says so rather than leaving whoever wrote
 /// it to conclude the conversation is being sent to the model it names (BACKEND-24).
 #[test]
@@ -15811,6 +15995,102 @@ fn an_openai_key_is_in_no_file_a_run_writes_and_nothing_it_prints() {
                 refusing.asked.try_recv().is_ok(),
                 "the refused run never asked the gateway: {stderr}"
             );
+            assert!(
+                stderr.contains("the service would not accept the credentials (HTTP 401)"),
+                "the refused run did not report the refusal: {stderr}"
+            );
+        }
+        for (what, text) in [("stdout", &stdout), ("stderr", &stderr)] {
+            assert!(
+                !text.contains(KEY),
+                "the key is in the {what} of the {case} run"
+            );
+        }
+        for (path, text) in &files {
+            assert!(
+                !text.contains(KEY),
+                "the key is in {path:?} after the {case} run"
+            );
+        }
+    }
+}
+
+/// BACKEND-79, CRED-14: the key of an `azure` entry is in no file a run writes and in nothing it
+/// prints. One stand-in answers and the other refuses with a body that repeats the key, so a body
+/// copied into a record or a message would carry it. The key comes from `AZURE_API_KEY`, which the
+/// entry names no `env` for, and the entry is reached at the stand-in by its stated `baseURL`.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[test]
+fn an_azure_key_is_in_no_file_a_run_writes_and_nothing_it_prints() {
+    const KEY: &str = "placeholder-azure-key-5d7c02";
+    fn text_under(directory: &Path, found: &mut Vec<(PathBuf, String)>) {
+        for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                text_under(&path, found);
+            } else {
+                let text =
+                    String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
+                found.push((path, text));
+            }
+        }
+    }
+    let environment = [
+        ("SERVICES_KEY_AICHAT", "a-services-key"),
+        ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+        ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ("AZURE_API_KEY", KEY),
+    ];
+    let settings = |port: u16| {
+        format!(
+            r#"{{"provider": {{"azure": {{
+                "options": {{"resourceName": "my-resource",
+                             "baseURL": "http://127.0.0.1:{port}/openai/v1", "maxRetries": 0}},
+                "models": {{"reasons-only": {{}}}}}}}},
+                "model": "azure/reasons-only"}}"#
+        )
+    };
+    let answering = a_gateway(r#"["tools"]"#, answered("a reply"));
+    let refusing = a_gateway(r#"["tools"]"#, |_| {
+        http(
+            401,
+            &format!(r#"{{"error": {{"message": "Access denied due to invalid key {KEY}"}}}}"#),
+        )
+    });
+
+    for (case, gateway) in [("answered", &answering), ("refused", &refusing)] {
+        let scratch = Scratch::new(&format!("cli-running-azure-key-{case}"))
+            .with_settings(&settings(gateway.port));
+        let output = bravebot(
+            &scratch.path,
+            &environment,
+            &["--json", "-p", "say something"],
+        );
+        let (stdout, stderr) = said(&output);
+        assert_eq!(
+            output.status.success(),
+            case == "answered",
+            "{case}: {stdout}{stderr}"
+        );
+        assert!(
+            !requests(gateway).is_empty(),
+            "the {case} run never asked the stand-in: {stdout}{stderr}"
+        );
+
+        let mut files = Vec::new();
+        text_under(&scratch.path.join(".bravebot"), &mut files);
+        if case == "answered" {
+            let id = session_of(&stdout).unwrap_or_else(|| panic!("no session id in {stdout}"));
+            for ending in [format!("{id}.json"), format!("{id}.audit.jsonl")] {
+                assert!(
+                    files
+                        .iter()
+                        .any(|(path, _)| path.to_string_lossy().ends_with(&ending)),
+                    "no file named {ending}: {:?}",
+                    files.iter().map(|(path, _)| path).collect::<Vec<_>>()
+                );
+            }
+        } else {
             assert!(
                 stderr.contains("the service would not accept the credentials (HTTP 401)"),
                 "the refused run did not report the refusal: {stderr}"

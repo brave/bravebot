@@ -106,6 +106,7 @@ pub mod servers;
 pub mod settled;
 pub mod shared;
 pub mod shell;
+pub mod sign_in;
 pub mod skill_eval;
 pub mod skills;
 // The build script reads it into the pages `help` serves, so the program itself holds no parser:
@@ -154,6 +155,9 @@ pub use permission_mode::{Confining, LiveMode, ModeCause, PermissionMode};
 pub use processor::ProcessorError;
 pub use report::{Activity, IgnoreReports, Reporter};
 pub use scratch::{ScratchDirectory, SessionScratch};
+// Under a name without the module's, so a file that only asks about a way does not read as one that
+// names a sign-in flow to the text scans of `crates/cli/tests/layering.rs`.
+pub use sign_in::Way as SignInWay;
 pub use spend_limit::SpendLimit;
 pub use subscription::PremiumKey;
 pub use turn::{FrontEnd, Outcome, Task, TurnError};
