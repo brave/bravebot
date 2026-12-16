@@ -118,6 +118,9 @@ impl fmt::Display for BackendError {
                 f.write_str(&crate::chatgpt::told_of_failure(*failure))
             }
             Self::Aichat(e) => write!(f, "{e}"),
+            Self::Bedrock(BedrockError::KeyRefused(_)) => {
+                f.write_str(t!(backend_bedrock_key_refused))
+            }
             Self::Bedrock(e) => write!(f, "{e}"),
             Self::NoGatewayToken { provider } => write!(
                 f,
@@ -500,7 +503,9 @@ impl BackendError {
                     return Diagnosis::of(Category::TooLong).at_ceiling(cut_off.ceiling);
                 }
                 BedrockError::NoModel => Category::Unconfigured,
-                BedrockError::Egress(egress) => return of_egress(egress),
+                BedrockError::Egress(egress) | BedrockError::KeyRefused(egress) => {
+                    return of_egress(egress);
+                }
             },
         };
         match self {
@@ -1651,6 +1656,11 @@ impl<'a> Backend<'a> {
         bedrock: &bravebot_config::bedrock::Bedrock,
         say: impl FnMut(String),
     ) -> Result<(), BackendError> {
+        // A Bedrock API key is sent in place of a signature, so there is no session to sign in to and
+        // no `aws` to run (BACKEND-77).
+        if bedrock.bearer_token().is_some() {
+            return Ok(());
+        }
         bravebot_bedrock::credentials::sign_in_if_needed(bedrock.profile.as_deref(), say)
             .map_err(|failure| BedrockError::Credentials(failure).into())
     }
@@ -1662,6 +1672,9 @@ impl<'a> Backend<'a> {
         say: impl FnMut(String),
         stop: &AwsStop,
     ) -> Result<(), AwsStopped> {
+        if bedrock.bearer_token().is_some() {
+            return Ok(());
+        }
         bravebot_bedrock::credentials::sign_in_if_needed_until(
             bedrock.profile.as_deref(),
             say,
@@ -1669,9 +1682,11 @@ impl<'a> Backend<'a> {
         )
     }
 
-    /// Whether one AWS account has a usable session, without signing in to it.
+    /// Whether one AWS account has a usable session, without signing in to it. An account holding a
+    /// Bedrock API key has one always, since the key needs no session (BACKEND-77).
     pub fn signed_in_to(bedrock: &bravebot_config::bedrock::Bedrock) -> bool {
-        bravebot_bedrock::credentials::is_signed_in(bedrock.profile.as_deref())
+        bedrock.bearer_token().is_some()
+            || bravebot_bedrock::credentials::is_signed_in(bedrock.profile.as_deref())
     }
 
     /// [`Backend::signed_in_to`] with the reason a profile has no usable session, `None` being the
@@ -2547,7 +2562,12 @@ mod tests {
 
     /// Both rosters at once, so a configuration alone cannot say where a request goes.
     fn both_backends() -> Config {
-        Config::from_lookup(|key| match key {
+        Config::from_lookup(both_backends_lookup).expect("configured")
+    }
+
+    /// The variables [`both_backends`] reads, for a test that adds one.
+    fn both_backends_lookup(key: &str) -> Option<String> {
+        match key {
             env_var::USE_BEDROCK => Some("1".to_string()),
             env_var::AWS_REGION => Some("us-west-2".to_string()),
             env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".to_string()),
@@ -2557,8 +2577,7 @@ mod tests {
             // answer from one without.
             env_var::AWS_PROFILE => Some("a-profile-no-machine-has".to_string()),
             other => aichat_only(other),
-        })
-        .expect("configured")
+        }
     }
 
     /// Every roster at once, so a configuration alone cannot say where a request goes.
@@ -7493,6 +7512,44 @@ mod tests {
         assert!(!Backend::needs_sign_in(&config, "opus-arn"));
     }
 
+    /// BACKEND-77: with a Bedrock API key held the account needs no sign-in, and signing in does
+    /// nothing: no `aws` is run and nothing is said. The same account without the key still needs
+    /// one and attempts it, so the answer comes from the key and not from the profile.
+    ///
+    /// The faults this rejects: a key account asked to sign in, and a sign-in run for it, which
+    /// starts the AWS CLI on a machine that has none.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn an_account_holding_a_bedrock_api_key_needs_no_sign_in_and_runs_none() {
+        let configured = |key: Option<&'static str>| {
+            Config::from_lookup(move |name| match name {
+                env_var::BEDROCK_BEARER_TOKEN => key.map(str::to_string),
+                other => both_backends_lookup(other),
+            })
+            .expect("configured")
+        };
+
+        let held = configured(Some("a-bedrock-key"));
+        let bedrock = held.bedrock_for("opus-arn").expect("the account");
+        assert!(bedrock.bearer_token().is_some());
+        assert!(Backend::signed_in_to(bedrock));
+        assert!(!Backend::needs_sign_in(&held, "opus-arn"));
+        let mut said = Vec::new();
+        assert!(Backend::sign_in_if_needed(&held, "opus-arn", |line| said.push(line)).is_ok());
+        assert!(Backend::sign_in_to(bedrock, |line| said.push(line)).is_ok());
+        assert!(
+            Backend::sign_in_to_until(bedrock, |line| said.push(line), &AwsStop::new()).is_ok()
+        );
+        assert!(said.is_empty(), "{said:?}");
+
+        let none = configured(None);
+        assert!(!Backend::signed_in_to(
+            none.bedrock_for("opus-arn").expect("the account")
+        ));
+        assert!(Backend::needs_sign_in(&none, "opus-arn"));
+        assert!(Backend::sign_in_if_needed(&none, "opus-arn", |_| {}).is_err());
+    }
+
     /// Signing in is a no-op for anything this configuration does not serve, so a caller may ask
     /// before every turn without a thought for which backend is about to answer. Nothing is said
     /// either: the lines exist to walk somebody through a sign-in, and there is no sign-in.
@@ -7993,6 +8050,25 @@ mod tests {
             why.status, None,
             "a status was reported for a request that was never signed: {why:?}"
         );
+    }
+
+    #[test]
+    fn aws_refusing_a_held_api_key_is_unauthorized_and_does_not_say_to_sign_in() {
+        let refused = BackendError::from(BedrockError::KeyRefused(
+            bravebot_net::EgressError::Status {
+                url: "https://bedrock-runtime.example/model/converse".into(),
+                status: 403,
+                retry_after: None,
+                body: None,
+            },
+        ));
+        let why = refused.diagnosis();
+        assert_eq!(why.category, Category::Unauthorized, "{why:?}");
+        assert_eq!(why.status, Some(403), "{why:?}");
+        let said = refused.to_string();
+        assert!(said.contains("AWS_BEARER_TOKEN_BEDROCK"), "{said}");
+        assert!(!said.to_lowercase().contains("sign in"), "{said}");
+        assert!(!said.contains("https://"), "{said}");
     }
 
     /// BACKEND-37: every source of a refused credential is diagnosed as unauthorized, which is the

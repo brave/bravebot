@@ -352,6 +352,10 @@ sign-in is answered in a dialog its main process draws ([XAI-7](xai-sign-in.md#X
 on it that finds no usable sign-in ends before a request is sent, naming the command
 ([XAI-17](xai-sign-in.md#XAI-17)).
 
+**An account holding a Bedrock API key starts none either.** A key is sent in place of a signature
+([BACKEND-77](#BACKEND-77)), so there is no session to sign in to: the account stands as signed in, no `aws`
+is run to ask, and no sign-in is started for it.
+
 The Google Cloud sign-in is run by a person as well: `bravebot auth login google` runs the sign-in of
 [BACKEND-65](#BACKEND-65) when it is typed, and shows each line the CLI writes as it arrives, drawn so that
 no control character reaches the terminal ([BACKEND-74](#BACKEND-74)).
@@ -825,10 +829,12 @@ names no variable, so the variable that name's own service reads, such as `OPENA
 name where the machine-level layer names the gateways, since a block recorded in the person's file
 would not be read there.
 
-**An entry naming AWS is the exception**, and not a token kept somewhere else: Bedrock takes a
-signature over the request, so there is no credential for a block to name and none is read from one.
-Which set of AWS credentials to sign with comes from the profile the block names, resolved when a
-request needs it, which is the same moment and the same reason a token is read.
+**An entry naming AWS is the exception**, and not a token kept somewhere else: the entry names no
+credential and none is read from the block. Without a Bedrock API key, Bedrock takes a
+signature over the request. Which set of AWS credentials to sign with comes from the profile the block names,
+resolved when a request needs it, which is the same moment and the same reason a token is read. With
+`AWS_BEARER_TOKEN_BEDROCK` stated ([BACKEND-77](#BACKEND-77)) the entry sends that key in place of a
+signature, as the tier variables' account does.
 
 **A block naming no credential is the second exception.** An empty `env`, no `options.apiKey`, no
 `options.keyFile` and no key stored for its id is the person saying this gateway wants none, so its requests carry no
@@ -1060,6 +1066,144 @@ qualified name at all, which is what keeps the other rosters' spellings out of t
 `verified-by: bravebot_config::lib::an_entry_named_xai_that_states_no_endpoint_holds_nothing_and_its_models_are_not_read`
 `verified-by: bravebot_config::lib::a_gateway_listing_a_name_that_begins_with_xai_is_reached_by_its_qualified_name_alone`
 `verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
+
+<a id="BACKEND-78"></a>
+### BACKEND-78: an `amazon-bedrock` entry may state the host its requests go to, in the person's own files only
+
+An `amazon-bedrock` entry under `provider` may state `options.endpoint` or `options.baseURL`, the host a
+request is sent to in place of `bedrock-runtime.<region>.amazonaws.com`, for an interface VPC endpoint or
+an in-house proxy. Where both are written, `endpoint` is used and `baseURL` is not read. A value that is
+blank after surrounding space is removed is not stated. The value is not a fallback: a stated `endpoint`
+that cannot be used does not hand the entry to `baseURL`.
+
+The value is an `https` URL whose authority is a host and an optional port, with nothing after it but an
+optional `/`. It configures nothing, so the entry gives no account and a request is never sent to the
+regional host in its place, where it
+
+- is not `https` or has no scheme,
+- writes userinfo (`user:token@host`), since this string is signed, sent to and printed,
+- writes a path, a query or a fragment, since a prefix is not read until someone needs one,
+- has an empty host or a host with a character other than letters, digits, `-` and `.`, or
+- writes a port that cannot be read ([BACKEND-62](#BACKEND-62)).
+
+The host is lowercased and a written `:443` is dropped, so the authority that is signed is the one an HTTPS
+client sends as `Host`. A port other than 443 is kept, signed and sent.
+
+The region is still required and is still spelled as [BACKEND-29](#BACKEND-29) says. It names the scope
+of the signature (`Credential=<key>/<date>/<region>/bedrock/aws4_request`), and the signed `host`
+header and the request line carry the stated authority. A Bedrock API key ([BACKEND-77](#BACKEND-77)) is
+sent to the stated host as it is to the regional one. This clause applies to the entry only: the account
+the tier variables configure has no field for a host, and `BRAVEBOT_USE_BEDROCK` reads no endpoint.
+
+The value decides where signed requests and credentials go, so it is read from the layers a person owns
+and from no other: the home file and the file `--settings` names, and the managed file, which pins the
+whole `provider` block ([BACKEND-38](#BACKEND-38)). A project or local layer that names `provider` is
+removed before any key under it is read, whatever the entry says, and `doctor` reports the file
+([BACKEND-24](#BACKEND-24)). No `env` block of any layer carries it, since it is not an environment
+variable and none is read for it. Which layer may state it follows from which file it is and not from
+anything the file says, and nothing in a request or a reply changes the host after it is read
+([routing.md](routing.md)).
+
+`doctor` names an entry dropped for an endpoint it refuses by the rule broken, one sentence for each of
+the four above, and never prints what was written, since it may state credentials. An `amazon-bedrock`
+entry that states an `endpoint` or `baseURL` that cannot be used configures nothing, whatever else it
+states, so the entry is not held, and `doctor` names the rule the value breaks. Where an entry's
+endpoint is used, `doctor` names its host in the `ends` line for the entry's AWS credentials, so a person
+sees which host is presented the signature or the key, and the host is printed as the signed `host` is,
+with no userinfo, which the rule above leaves nothing to carry. A machine-level `provider` block replaces
+the person's entries ([BACKEND-38](#BACKEND-38)), and an entry it replaced is not named.
+
+An import of an opencode `amazon-bedrock` entry carries its `endpoint`, or its `baseURL` where it has no
+`endpoint`, only where the value passes the rule above, and carries nothing otherwise
+([IMPORT-4](import.md#IMPORT-4)).
+
+**Not verified.** Whether Bedrock accepts a request for a host other than a regional one, signed with a
+region-scoped signature over that host, is not settled by this tree. A VPC endpoint with private DNS
+serves the regional name, and AWS names its own endpoint hosts as valid for the service, so those are
+expected to verify. A proxy has to forward the request to the regional host with the signature intact or
+re-sign it, and one that does neither will see the service refuse the request. The signature is made for
+the configured region and the stated authority, and nothing here assumes more. Whether a proxy or VPC
+endpoint accepts a Bedrock API key ([BACKEND-77](#BACKEND-77)) sent to it is also not settled.
+
+**Why.** An account that reaches Bedrock only through an interface VPC endpoint or an in-house proxy
+cannot use the regional host, and opencode reads `endpoint` (and `baseURL`) for the same purpose. The host
+is where every signed request and every Bedrock API key goes, so it is decided only by files a person
+wrote ([BACKEND-1](#BACKEND-1)) and is held to `https`, so the signature and the conversation are not sent
+in clear, and to no userinfo, so a secret does not travel in a URL that is printed. A value that cannot be
+used configures nothing and is reported rather than falling back to the regional host, which is a request
+to a place the person did not write.
+
+`verified-by: bravebot_config::bedrock::an_endpoint_is_an_https_host_with_an_optional_port_and_nothing_else`
+`verified-by: bravebot_config::provider::an_aws_block_states_its_host_by_endpoint_before_base_url`
+`verified-by: bravebot_config::provider::an_old_bedrock_entry_with_an_unusable_endpoint_is_not_held_after_load`
+`verified-by: bravebot_config::provider::an_aws_block_whose_endpoint_cannot_be_used_configures_nothing`
+`verified-by: bravebot_config::provider::an_aws_block_whose_endpoint_is_refused_does_not_fall_back_to_base_url`
+`verified-by: bravebot_config::bedrock::the_tier_variables_account_reaches_the_regional_host`
+`verified-by: bravebot_config::settings::a_checkouts_bedrock_endpoint_is_not_read_and_the_persons_own_is`
+`verified-by: bravebot_config::managed::a_managed_amazon_bedrock_entry_states_its_endpoint`
+`verified-by: bravebot_config::settings::a_refused_bedrock_endpoint_is_recorded_as_the_rule_it_breaks`
+`verified-by: bravebot_bedrock::lib::a_stated_endpoint_is_the_host_a_signed_request_goes_to_and_the_signature_names_the_region`
+`verified-by: bravebot_bedrock::lib::a_bedrock_api_key_goes_to_the_stated_host`
+`verified-by: bravebot_cli::running::doctor_names_the_host_a_bedrock_endpoint_reaches_and_never_a_userinfo`
+`verified-by: bravebot_cli::running::doctor_says_a_checkouts_bedrock_endpoint_is_not_obeyed`
+`verified-by: bravebot_cli::running::doctor_names_the_rule_a_bedrock_endpoint_breaks_and_not_its_value`
+`verified-by: bravebot_config::import::an_opencode_bedrock_endpoint_is_carried_where_it_passes_the_rule`
+
+<a id="BACKEND-77"></a>
+### BACKEND-77: a Bedrock API key is sent in place of a signature, and is a credential of the person's own and no destination
+
+Where `AWS_BEARER_TOKEN_BEDROCK` is stated, a request to Bedrock carries it as `Authorization: Bearer <key>`
+and carries no signature: no `x-amz-*` header and no SigV4 `authorization`. It applies to the account the
+tier variables configure and to an `amazon-bedrock` entry under `provider`, each of which sends the same key.
+The request does not follow a redirect, so the key is sent only to the host the request names.
+With a key held, no `aws` is run to resolve credentials and no sign-in is asked for or run, so a machine with
+no AWS CLI reaches Bedrock, and an account holding a key stands as signed in. With none held a request is
+signed as before. A value that is blank after surrounding space is removed is no key. A 401 or 403 on a
+request that carried a key is reported as a refused key, naming `AWS_BEARER_TOKEN_BEDROCK` and saying to
+check it, and does not say to sign in, since a key has no session. The status is the only thing it is told
+from.
+
+The key chooses no destination. Bedrock is on only where `BRAVEBOT_USE_BEDROCK` is `1` and a region is
+held, so the key alone configures no account, and two accounts that differ only in the key are different
+accounts. The name is read from the environment, the home layer and the file `--settings` names, and from
+no project or local layer, which `doctor` reports and which decides nothing. The machine-level file's pinnable
+set ([BACKEND-38](#BACKEND-38)) does not include it: the file pins what decides where a request goes, and
+the key is a credential, so a machine-level `env` entry for it decides nothing.
+
+The value is held in a `Secret` and is in no `Debug` text, no `doctor` line, no trace, no error and no
+`auth status` line, each of which says that a key is set and nothing of it. The name is one of the credentials
+this agent holds for itself ([CRED-14](credential-protection.md#CRED-14)), so it is withheld from every
+program a stage runs and from the `aws` this crate starts, and the description of `run` the planner reads
+names it beside the other three, since that description is built from the same set. The credential record
+lists it as held, and does not list the AWS access key or the session for an account that holds one
+([CRED-25](credential-protection.md#CRED-25)).
+
+An import of a Claude Code `env.AWS_BEARER_TOKEN_BEDROCK` or an opencode `auth.json` key for
+`amazon-bedrock` offers to write the key on a question of its own, and writes nothing on any other answer
+([IMPORT-4](import.md#IMPORT-4), [IMPORT-6](import.md#IMPORT-6)).
+
+**Why.** A Bedrock API key is AWS's own form of a credential for this service, and a person who holds one
+has no AWS CLI or session to sign with. A checkout that supplied the key would decide which key a request
+to the person's account carries, and a managed file that pinned a name for it would hold a credential in a
+file many people read. AWS documents the key for Bedrock and Bedrock Runtime actions such as Converse and
+InvokeModel and not for InvokeModelWithBidirectionalStream or Bedrock Agents. bravebot sends Converse, so the
+limit does not reach it. This is taken from the issue and has not been checked.
+
+`verified-by: bravebot_config::bedrock::a_bedrock_api_key_is_held_as_a_secret_and_turns_nothing_on`
+`verified-by: bravebot_config::managed::a_name_outside_the_pinnable_set_pins_nothing`
+`verified-by: bravebot_bedrock::lib::a_held_bedrock_api_key_is_sent_as_a_bearer_token_and_resolves_no_credentials`
+`verified-by: bravebot_bedrock::lib::with_no_bedrock_api_key_a_request_is_still_signed`
+`verified-by: bravebot_bedrock::lib::a_refused_request_with_a_held_key_is_a_refused_key`
+`verified-by: bravebot_bedrock::lib::a_refused_credential_says_so_rather_than_reporting_a_status`
+`verified-by: bravebot_agent::backend::aws_refusing_a_held_api_key_is_unauthorized_and_does_not_say_to_sign_in`
+`verified-by: bravebot_agent::accounts::an_account_holding_a_bedrock_api_key_is_signed_in_and_asks_no_session`
+`verified-by: bravebot_agent::backend::an_account_holding_a_bedrock_api_key_needs_no_sign_in_and_runs_none`
+`verified-by: bravebot_config::settings::a_checkouts_bedrock_names_configure_no_account_and_the_persons_own_still_do`
+`verified-by: bravebot_config::scrub::a_bedrock_api_key_is_withheld_without_being_configured`
+`verified-by: bravebot_config::lib::an_aws_account_holding_a_bedrock_api_key_is_accounted_for_as_the_key_alone`
+`verified-by: bravebot_config::import::a_claude_code_bedrock_key_is_imported_with_bedrock_and_left_without_it`
+`verified-by: bravebot_cli::import::a_held_bedrock_key_is_asked_about_separately_and_written_only_when_approved`
+`verified-by: bravebot_cli::running::doctor_says_a_bedrock_api_key_is_set_and_never_prints_it`
 
 <a id="BACKEND-76"></a>
 ### BACKEND-76: a gateway model may name the id a request sends and the label a picker shows
@@ -1670,7 +1814,7 @@ read as the table says.
 | What | How layers combine |
 |---|---|
 | `env`, `keybindings`, `search`, `tui` | per name, one level down; the value under a name is replaced whole |
-| the twenty-three `env` names: those of the network, Google, Bedrock, Bedrock patience, endpoint and client certificate sets, and `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)) | home layer, and the file `--settings` names, wherever it sits ([PERM-14](permissions.md#PERM-14)); a project or local layer naming one is ignored and reported by `doctor` |
+| the twenty-six `env` names: those of the network, Google, Azure, Bedrock (the key included), Bedrock patience, endpoint and client certificate sets, and `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)) | home layer, and the file `--settings` names, wherever it sits ([PERM-14](permissions.md#PERM-14)); a project or local layer naming one is ignored and reported by `doctor` |
 | `run.scrubEnv` | home layer, and the file `--settings` names, whose entries are kept together; a project or local layer's list is ignored and reported by `doctor`, and the rest of that layer's `run` block is read as before |
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
@@ -2222,7 +2366,9 @@ profile ARNs a per-user role is commonly scoped to, so a gateway entry pointed a
 reaches nothing.
 
 **The region is required and the endpoint is not.** The host carries the region, so one value
-produces the other and there is nothing left to state. An entry naming no region configures no
+produces the other and there is nothing left to state, unless the entry states a host of its own
+([BACKEND-78](#BACKEND-78)), which the region still has to accompany, since it names the scope of the
+signature. An entry naming no region configures no
 service, for the reason a Bedrock block without one does not: a guessed region is a request that
 fails somewhere far from the mistake. An entry whose region is not lowercase letters, digits and `-`
 starting with a letter or a digit configures no service either, since the host is built from it and
@@ -2736,7 +2882,7 @@ sent.
 `verified-by: bravebot_agent::turn::a_turn_without_attachments_sends_the_prompt_and_nothing_beside_it`
 
 <a id="BACKEND-33"></a>
-### BACKEND-33: an `env` block names these twenty-seven variables
+### BACKEND-33: an `env` block names these thirty variables
 
 The `env` block of a settings file sets variables under their own names, and these are the names
 something reads:
@@ -2753,6 +2899,7 @@ something reads:
 | `BRAVEBOT_USE_BEDROCK` | `1` to reach models through somebody's own AWS account |
 | `AWS_REGION` | which region that account is reached in |
 | `AWS_PROFILE` | which profile in the AWS configuration names the credentials to sign with |
+| `AWS_BEARER_TOKEN_BEDROCK` | a Bedrock API key, sent as `Authorization: Bearer` in place of a signature ([BACKEND-77](#BACKEND-77)); once stated, its value is in no `Debug` text, no `doctor` line, no trace and no error |
 | `ANTHROPIC_DEFAULT_OPUS_MODEL` | the model the tier word `opus` names |
 | `ANTHROPIC_DEFAULT_SONNET_MODEL` | the model the tier word `sonnet` names |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | the model the tier word `haiku` names |
@@ -2761,6 +2908,8 @@ something reads:
 | `GOOGLE_API_KEY` | the key a request to Google Vertex AI is sent with |
 | `GOOGLE_CLOUD_PROJECT` | the Google Cloud project that request is made under, where there is one |
 | `VERTEX_LOCATION` | the location it is made in, where that is not `global`, and not read with no project |
+| `AZURE_RESOURCE_NAME` | the Azure OpenAI resource a request is made to, where the `azure` entry names none ([BACKEND-79](#BACKEND-79)) |
+| `AZURE_API_KEY` | the key a request to Azure OpenAI is sent with |
 | `BRAVEBOT_CLIENT_CERT` | the file holding the certificate this process presents to a server that asks for one in a TLS handshake ([NET-11](network-egress.md#NET-11)) |
 | `BRAVEBOT_CLIENT_KEY` | the file holding that certificate's private key |
 | `BRAVEBOT_CLIENT_KEY_PASSPHRASE` | the passphrase that opens an encrypted key; once stated, its value is in no `Debug` text, no `doctor` line, no trace and no error |
@@ -2771,11 +2920,14 @@ something reads:
 | `HTTP_PROXY` | the proxy, where neither is set |
 | `NO_PROXY` | the hosts the proxy is not used for |
 
-The last six rows are the network names. Three more rows are the Google names, and six are the
-Bedrock names: `BRAVEBOT_USE_BEDROCK`, `AWS_REGION`, `AWS_PROFILE` and the three
-`ANTHROPIC_DEFAULT_*_MODEL` tiers. The two `BRAVEBOT_BEDROCK_*` rows are a further set of two, the
+The last six rows are the network names. Three more rows are the Google names, two are the Azure names, and seven are the
+Bedrock names: `BRAVEBOT_USE_BEDROCK`, `AWS_REGION`, `AWS_PROFILE`, `AWS_BEARER_TOKEN_BEDROCK` and the three
+`ANTHROPIC_DEFAULT_*_MODEL` tiers. The key is a credential and no destination: it is read from the
+person's own layers alone because a checkout that supplied one would decide which key a request to the
+person's account carries, and it turns nothing on, since Bedrock is on only where `BRAVEBOT_USE_BEDROCK`
+is `1` and a region is held. The two `BRAVEBOT_BEDROCK_*` rows are a further set of two, the
 Bedrock patience names: they choose no account, and state how many times a request to the account
-the six names configure is sent again and how long a reply from it may go quiet. They are held to
+the other names configure is sent again and how long a reply from it may go quiet. They are held to
 the bounds a `provider` entry's `maxRetries` and `idleTimeoutMs` are ([BACKEND-55](#BACKEND-55)): a
 value that is not a whole number states nothing, a count above 7 is 7, a gap above 600000 is
 600000, and a gap of `0` states nothing, while a count of `0` is a statement. The endpoint rows,
@@ -2786,23 +2938,24 @@ in a TLS handshake, the key that answers for it and the passphrase that opens an
 the client certificate names ([NET-11](network-egress.md#NET-11)): a checkout that named them would
 choose which certificate identifies this machine to a host it talks to, and the passphrase is held
 to a further rule than a layer restriction: once stated, its value is in no `Debug` text, no
-`doctor` line, no trace and no error. All seven come from the person's own layers
+`doctor` line, no trace and no error. All eight come from the person's own layers
 alone, the user's settings file and the file the command line named, wherever it sits
 ([PERM-14](permissions.md#PERM-14)).
 The project and local files arrive with a clone, and a proxy or an authority they chose would decide
-where conversation content is sent and who may read it, a Google key or project, or an AWS account,
+where conversation content is sent and who may read it, a Google key or project, an Azure resource or key, or an AWS account,
 region, profile or tier model, they chose would decide which account receives it, a retry count or an
 idle gap they chose would raise the requests billed to the person's account or hold their turn on a
 dead connection, an endpoint
 they chose would decide which host receives the conversation and which host the premium key is
 presented to, a certificate they chose would decide which host this machine identifies itself to,
 and a default model they chose would decide which of the person's configured services
-receives it, a `provider` entry's gateway or Brave's. So one of these twenty-three names in either file is reported by `doctor` with the file
+receives it, a `provider` entry's gateway or Brave's. So one of these twenty-six names in either file is reported by `doctor` with the file
 that wrote it and decides nothing, and it does not displace what a layer entitled to state it said.
 That holds for the `model` key too ([BACKEND-11](#BACKEND-11)), so a checkout names a model by no
 spelling. `doctor` reports the default model's ignored file with the model, and the network names
 with the network.
-The set a machine-level file may pin ([BACKEND-38](#BACKEND-38)) is the six Bedrock names and the two
+The set a machine-level file may pin ([BACKEND-38](#BACKEND-38)) is the six Bedrock names that choose a
+destination (not `AWS_BEARER_TOKEN_BEDROCK`) and the two
 endpoints, so every pinnable name is read from the person's layers alone. A build that carries an
 endpoint outranks the file, as for every name ([BACKEND-35](#BACKEND-35)), and a source build
 carries none, so a source build reaches an endpoint only through the person's own file or an
@@ -2835,7 +2988,7 @@ choice rather than a variable, and BACKEND-11 is what ranks it.
 reading the source. Anything written *about* this system (the site somebody installs it from, a
 message telling a person what to set) is written from what is stated here, so a backend whose
 variables are named nowhere is a backend that reaches people undocumented however completely its
-behaviour is specified. Naming them is also what makes the set reviewable: a twenty-eighth variable is
+behaviour is specified. Naming them is also what makes the set reviewable: a thirty-first variable is
 a change to this table, which a person reads, rather than a constant added to a file nobody is
 asked to look at.
 
@@ -3437,7 +3590,7 @@ These names may be pinned, being the ones that decide where a request goes:
 `BRAVE_AI_CHAT_ENDPOINT`, `BRAVE_AI_CHAT_PREMIUM_ENDPOINT`, `BRAVEBOT_USE_BEDROCK`, `AWS_REGION`,
 `AWS_PROFILE`, the three tier models of BACKEND-33's table, and the `provider` block. None of the
 variables is read from a project or local file ([BACKEND-33](#BACKEND-33)). Every other
-name in the file decides nothing, the signing key and the key id included, save `crashReports` and
+name in the file decides nothing, the signing key, the key id and `AWS_BEARER_TOKEN_BEDROCK` included (a Bedrock API key is a credential, and no credential is read from this file), save `crashReports` and
 the server lists below. A pinned name is resolved from this file alone, and a name it does not pin resolves exactly
 as it would with no such file.
 
@@ -5618,6 +5771,10 @@ A `provider` entry whose `options.baseURL` writes such a port is not a gateway. 
 entries that stand, and `bravebot doctor` names it by its id and by the text written where the port
 belongs, empty where nothing follows the `:`. The rest of the url is never shown, since it may state
 credentials. Entries that state a readable port, or none, are unaffected by another entry's refusal.
+An `amazon-bedrock` entry whose `options.endpoint` (or `options.baseURL` where it has no `endpoint`)
+writes such a port, or the port `0`, is refused by the same reading and is not an account. `doctor`
+names it by the sentence for an endpoint with no readable host or port ([BACKEND-78](#BACKEND-78)),
+which does not print the text written.
 A `BRAVE_AI_CHAT_ENDPOINT` that writes such a port fails the configuration with an error that names
 the text written there, as a missing scheme fails it.
 
@@ -5628,7 +5785,8 @@ their own ports. A block imported from `opencode.json` is written into the setti
 stands, so the rule applies when that file is read.
 
 **Built:** `bravebot_config::provider::host_and_port`, which `remote` in `mcp.rs` and the two readers
-above call; `Provider::refused`, `Settings::providers_refused` and the `doctor` line;
+above call, and `endpoint_authority` in `bedrock.rs` for the `endpoint` of an `amazon-bedrock` entry
+([BACKEND-78](#BACKEND-78), which names that entry's refusal by its own `doctor` sentence); `Provider::refused`, `Settings::providers_refused` and the `doctor` line;
 `ConfigError::UnreadablePort`.
 
 **Not built:** a refusal shown anywhere but `bravebot doctor` and the error the configuration returns.
@@ -6569,8 +6727,8 @@ cancel kills it rather than asking it to stop.
   (`provider` and `model`, [BACKEND-24](#BACKEND-24)) are refused from the project layers outright,
   because the credential value comes from the person's own environment under names the layer would
   choose, and a file nobody read must not pick either. The `env` names that choose the account a
-  request goes to are refused from them too: the six network names, the three Google names, the
-  six Bedrock names, the two endpoints, the three client certificate names and
+  request goes to are refused from them too: the six network names, the three Google names, the two Azure names, the
+  seven Bedrock names, the two endpoints, the three client certificate names and
   `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)). A team that shares a
   development endpoint states it in each person's own file, the environment or the build, and not in
   `.bravebot/settings.json`. For the remaining fields, what limits the
@@ -7070,6 +7228,84 @@ cancel kills it rather than asking it to stop.
 - **A level the service refuses inside the stream is not given up.** Only a refusal by status is, so a
   service that answers 200 and then reports the level as an unsupported value fails the turn at that level,
   and the refusal is not remembered. No service has been seen to do this.
+
+<a id="BACKEND-79"></a>
+### BACKEND-79: an Azure OpenAI entry is reached at a host built from its resource name
+
+A `provider` entry keyed `azure` reaches an Azure OpenAI resource through its OpenAI-compatible
+route, `https://<resourceName>.openai.azure.com/openai/v1`. The resource name is the entry's
+`options.resourceName`, and where the entry states neither it nor an `options.baseURL`, the
+`AZURE_RESOURCE_NAME` variable completes it, so a block copied from opencode works unedited. A
+model's key is the name of a deployment, which is the `model` a request carries, and a model
+entry's `id` or `modelID` is sent in its place, as [BACKEND-76](#BACKEND-76) says. The route takes no
+`api-version` query. An `options.baseURL` the entry states is where its requests go regardless, as
+[BACKEND-17](#BACKEND-17) says of every known name, and an entry that states one and no resource
+name is kept.
+
+An entry that states a resource name that is not a host label, which is 1 to 63 ASCII letters,
+digits and `-`, neither starting nor ending with `-`, configures no service, and the variable never
+replaces a name the entry states. A value of `AZURE_RESOURCE_NAME` that is not a host label
+completes nothing. With no `azure` entry, the two variables `AZURE_RESOURCE_NAME` and
+`AZURE_API_KEY` together name a service with no models of its own.
+
+An entry that names no `env` and states no `apiKey` reads its key from `AZURE_API_KEY`, the variable
+opencode reads. The key is sent in `api-key` and not in `authorization`, to the host built from
+the resource name, or to the host of the `baseURL` the entry states where it states one, and a block's
+`options.headers` cannot add `api-key` beside a named key, as [BACKEND-51](#BACKEND-51) says of
+Vertex AI's own header. A block's own `authorization` header is sent as written. A redirect from that host is answered with its status and is not followed, as for an
+xAI account ([XAI-16](xai-sign-in.md#XAI-16)), and the key is attached as a socket header ([NET-2](network-egress.md#NET-2)), so it goes to the host the request names and to no
+address a reply names. Both variables are read from the person's own layers
+and never from a checkout, as the names in [BACKEND-33](#BACKEND-33) are. The variable the entry
+reads its key from, `AZURE_API_KEY` or the one its `env` names, is a gateway token while the service
+is configured, so a program a run starts is not handed it ([RUN-12](tools/run.md#RUN-12)).
+
+Azure has no listing a key can call that names deployments, so the entry is offered its own
+`models` and is never asked for a roster: a request would carry the key to be answered 404.
+`bravebot import` keeps an opencode `azure` entry that names its resource, with `options.resourceName`
+and its models, and leaves one that names none. An `azure` entry that states a `baseURL` is sent its key
+in the `api-key` header, does not follow redirects and is offered no model roster, whatever host the
+`baseURL` names.
+
+`bravebot auth login gateway` does not offer `azure` as a known name that needs no block, because the
+host comes from the resource name, which the sign-in does not ask for, and the key comes from
+`AZURE_API_KEY` or `options.apiKey`. Where an entry or the two variables configure the service, it is
+listed as any configured gateway is. Microsoft Entra ID sign-in is not built and is the subject of issue #3004. The Azure Cognitive
+Services provider opencode lists separately, which reads `AZURE_COGNITIVE_SERVICES_RESOURCE_NAME`, is
+not read. The route, the absence of an `api-version` and the `api-key` header have not been checked
+against Azure's documentation or a live resource.
+
+**Why.** The resource name is written into the host a key is sent to, so one holding `.`, `/`, `@`,
+`?` or `#` would send the key to another host than the one the person named, the argument
+[BACKEND-49](#BACKEND-49) makes about a project. Refusing the entry is the only answer that cannot
+send it anywhere. A variable that replaced a stated name would let the environment choose where a
+file's key goes.
+
+`verified-by: bravebot_config::provider::an_azure_entry_is_reached_at_the_host_its_resource_name_builds`
+`verified-by: bravebot_aichat::client::an_azure_key_does_not_follow_a_redirect_to_another_host`
+`verified-by: bravebot_config::provider::an_azure_resource_name_that_is_not_a_host_label_configures_nothing`
+`verified-by: bravebot_config::provider::a_stated_endpoint_beats_the_azure_host`
+`verified-by: bravebot_config::provider::an_old_azure_entry_stating_a_proxy_base_url_is_sent_its_key_in_api_key`
+`verified-by: bravebot_config::provider::an_azure_key_is_sent_in_the_api_key_header_and_no_authorization`
+`verified-by: bravebot_config::provider::azure_resource_name_from_the_environment_completes_an_entry_that_states_none`
+`verified-by: bravebot_config::lib::azure_variables_complete_a_block_that_names_neither_resource_nor_key`
+`verified-by: bravebot_config::lib::azure_resource_variable_never_replaces_a_block_that_states_a_host`
+`verified-by: bravebot_config::lib::the_environment_names_an_azure_service_only_with_a_valid_resource_and_a_key`
+`verified-by: bravebot_config::provider::an_opencode_azure_block_with_fields_this_program_does_not_read_is_read_unedited`
+`verified-by: bravebot_config::provider::only_the_id_azure_is_built_a_host_from_a_resource_name`
+`verified-by: bravebot_config::provider::the_azure_host_is_the_compiled_in_suffix_after_a_validated_label`
+`verified-by: bravebot_config::provider::the_known_ids_are_the_ids_an_endpoint_is_compiled_in_for_and_no_other`
+`verified-by: bravebot_cli::auth::the_configured_gateways_are_listed_first_and_a_known_id_is_listed_once_with_its_blocks_host`
+`verified-by: bravebot_config::settings::the_azure_names_are_person_only`
+`verified-by: bravebot_config::settings::a_checkouts_azure_names_configure_no_service_and_the_persons_own_still_do`
+`verified-by: bravebot_config::settings::a_checkouts_file_never_wins_an_azure_name`
+`verified-by: bravebot_config::lib::an_azure_model_is_sent_as_the_deployment_its_model_id_or_id_names`
+`verified-by: bravebot_aichat::client::an_azure_models_model_id_or_id_is_the_deployment_name_sent`
+`verified-by: bravebot_config::import::an_azure_entry_is_imported_with_its_resource_and_one_without_is_left`
+`verified-by: bravebot_aichat::client::an_azure_request_carries_its_key_in_api_key_and_a_refusal_does_not_repeat_it`
+`verified-by: bravebot_aichat::client::an_azure_entry_is_offered_its_own_models_and_never_asked_for_a_roster`
+`verified-by: bravebot_aichat::client::an_azure_key_the_service_echoes_in_its_refusal_is_in_no_error_event_or_log_line`
+`verified-by: bravebot_cli::running::an_azure_key_is_in_no_file_a_run_writes_and_nothing_it_prints`
+`verified-by: bravebot_config::lib::the_azure_key_variable_is_a_gateway_token_wherever_the_service_is_configured`
 
 <a id="BACKEND-67"></a>
 ### BACKEND-67: a Cloudflare entry is reached at a host built from its account id

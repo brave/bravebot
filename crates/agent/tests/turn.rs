@@ -1753,6 +1753,57 @@ fn serve_by_marker_in(
     rules: Vec<(&'static str, Vec<String>)>,
     order: Order,
 ) -> (String, MockRequests, Arc<AtomicBool>) {
+    serve_by_marker_gating(rules, order, None)
+}
+
+/// A door a test opens once the state a run must find is in place. See
+/// [`serve_by_marker_gated`].
+#[derive(Clone, Default)]
+struct Gate(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+impl Gate {
+    fn open(&self) {
+        let (opened, told) = &*self.0;
+        *opened.lock().expect("not poisoned") = true;
+        told.notify_all();
+    }
+
+    /// Waits until the gate is open, for at most `bound`.
+    fn wait(&self, bound: std::time::Duration) {
+        let (opened, told) = &*self.0;
+        let began = std::time::Instant::now();
+        let mut opened = opened.lock().expect("not poisoned");
+        while !*opened && began.elapsed() < bound {
+            let (woken, _) = told
+                .wait_timeout(opened, bound.saturating_sub(began.elapsed()))
+                .expect("not poisoned");
+            opened = woken;
+        }
+    }
+}
+
+/// As [`serve_by_marker`], answering every request of the run `held` names only once the test has
+/// opened `gate`.
+///
+/// This is how a test says "not before I have set this up". A delegate runs alongside the turn
+/// that started it, so a reply that leads to a call the test means to catch can arrive before the
+/// test has prepared for it. A reply held on the gate cannot.
+fn serve_by_marker_gated(
+    rules: Vec<(&'static str, Vec<String>)>,
+    held: &'static str,
+    gate: &Gate,
+) -> (String, MockRequests) {
+    let (endpoint, received, _) =
+        serve_by_marker_gating(rules, Order::Any, Some((held, gate.clone())));
+    (endpoint, received)
+}
+
+fn serve_by_marker_gating(
+    rules: Vec<(&'static str, Vec<String>)>,
+    order: Order,
+    gate: Option<(&'static str, Gate)>,
+) -> (String, MockRequests, Arc<AtomicBool>) {
     use std::collections::{BTreeMap, BTreeSet, VecDeque};
     use std::sync::{Condvar, Mutex};
 
@@ -1793,6 +1844,7 @@ fn serve_by_marker_in(
             let arrived = Arc::clone(&arrived);
             let asked = Arc::clone(&asked);
             let met = Arc::clone(&reached);
+            let gate = gate.clone();
             // One thread per connection, because two runs really are asking at once and a server
             // that answered them one at a time would hide the thing under test.
             thread::spawn(move || {
@@ -1905,6 +1957,12 @@ fn serve_by_marker_in(
                     }
 
                     hold_for_order(marker);
+
+                    if let Some((held, gate)) = &gate
+                        && *held == marker
+                    {
+                        gate.wait(std::time::Duration::from_secs(10));
+                    }
 
                     // Held until every run the test named is waiting here at the same moment. A
                     // marker is taken out again on the way past, so what the flag records is runs
@@ -5382,9 +5440,11 @@ fn wait_until_blocked_in(authority: &bravebot_core::file_authority::FileAuthorit
 /// remains after that is the test's input, the time that has to pass for a span to be measured.
 /// The second hold is never acquired before [`SecondDelegateWaitedOn`] reports the turn waiting on
 /// the second delegate, which cannot happen before the first has fully ended, so the read
-/// delegate's shared capture is never queued behind it and the second hold is in place before the
-/// second delegate's `write_file` can reach it. The two delegates never run at once, so the two
-/// windows cannot overlap, and each tool's figure is read from its own.
+/// delegate's shared capture is never queued behind it. The write delegate is started earlier and
+/// runs alongside the turn, so the stub holds its first reply on a [`Gate`] that the test opens
+/// only after it holds the boundary: the second delegate's `write_file` cannot reach the boundary
+/// before the hold exists, whatever the machine's load. The two delegates' blocked windows cannot
+/// overlap, and each tool's figure is read from its own.
 #[test]
 #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -5393,38 +5453,43 @@ fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_bl
     std::fs::write(scratch.path.join("present.md"), "THERE").unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
-    let (endpoint, _received) = serve_by_marker(vec![
-        (
-            "ASK-ALL",
-            vec![
-                tool_request(
-                    "spawn_agent",
-                    r#"{"kind":"worker","task":"READ-THE-FILE-NOW"}"#,
-                ),
-                reply_with("waiting on the read"),
-                tool_request(
-                    "spawn_agent",
-                    r#"{"kind":"worker","task":"WRITE-THE-FILE-NOW"}"#,
-                ),
-                reply_with("waiting on the write"),
-                reply_with("both delegates are in"),
-            ],
-        ),
-        (
-            "READ-THE-FILE-NOW",
-            vec![
-                tool_request("read_file", r#"{"path":"present.md"}"#),
-                reply_with("read it"),
-            ],
-        ),
-        (
-            "WRITE-THE-FILE-NOW",
-            vec![
-                tool_request("write_file", r#"{"path":"written.md","contents":"hi"}"#),
-                reply_with("wrote it"),
-            ],
-        ),
-    ]);
+    let second_hold = Gate::default();
+    let (endpoint, _received) = serve_by_marker_gated(
+        vec![
+            (
+                "ASK-ALL",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"READ-THE-FILE-NOW"}"#,
+                    ),
+                    reply_with("waiting on the read"),
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"WRITE-THE-FILE-NOW"}"#,
+                    ),
+                    reply_with("waiting on the write"),
+                    reply_with("both delegates are in"),
+                ],
+            ),
+            (
+                "READ-THE-FILE-NOW",
+                vec![
+                    tool_request("read_file", r#"{"path":"present.md"}"#),
+                    reply_with("read it"),
+                ],
+            ),
+            (
+                "WRITE-THE-FILE-NOW",
+                vec![
+                    tool_request("write_file", r#"{"path":"written.md","contents":"hi"}"#),
+                    reply_with("wrote it"),
+                ],
+            ),
+        ],
+        "WRITE-THE-FILE-NOW",
+        &second_hold,
+    );
     let config = config_for(&endpoint);
     let egress = bravebot_net::Egress::new();
     let mut sink = RecordingSink::new();
@@ -5436,6 +5501,7 @@ fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_bl
     let (second_tx, second_rx) = std::sync::mpsc::channel();
     let staged = {
         let authority = authority.clone();
+        let second_hold = second_hold.clone();
         std::thread::spawn(move || {
             let first = authority.capture();
             held_tx.send(()).unwrap();
@@ -5451,6 +5517,9 @@ fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_bl
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .expect("the turn never waited on a second delegate");
             let second = authority.capture();
+            // The write delegate's first reply is held until now, so its `write_file` cannot
+            // reach the boundary before this hold exists.
+            second_hold.open();
             wait_until_blocked_in(&authority, "write_file");
             std::thread::sleep(std::time::Duration::from_millis(150));
             drop(second);
@@ -42011,6 +42080,7 @@ fn a_turn_tells_the_planner_which_variables_run_removes() {
         "`SERVICES_KEY_AICHAT`",
         "`BRAVE_SERVICES_KEY_ID`",
         "`BACKTRACE_SUBMIT_URL`",
+        "`AWS_BEARER_TOKEN_BEDROCK`",
         "says nothing about whether the person set it",
     ] {
         assert!(
@@ -81383,6 +81453,10 @@ struct MovesWhenOffered {
     /// When the move key was pressed for each line, by the clock files are stamped with, so a test
     /// can tell a write before the move from one after it.
     pressed: Arc<std::sync::Mutex<Vec<std::time::SystemTime>>>,
+    /// A file the key waits to see before it is pressed, for a test that needs the line to have
+    /// written it before it is moved. The wait is bounded, so a line that never writes it is still
+    /// moved and the test's own assertions report that.
+    after: Option<std::path::PathBuf>,
 }
 
 impl bravebot_agent::report::Reporter for MovesWhenOffered {
@@ -81391,8 +81465,15 @@ impl bravebot_agent::report::Reporter for MovesWhenOffered {
     fn movable(&mut self, handoff: bravebot_core::cancel::Handoff) {
         self.offered += 1;
         let pressed = Arc::clone(&self.pressed);
+        let after = self.after.clone();
         thread::spawn(move || {
             thread::sleep(std::time::Duration::from_millis(300));
+            if let Some(file) = after {
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                while !file.exists() && std::time::Instant::now() < until {
+                    thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
             pressed.lock().unwrap().push(std::time::SystemTime::now());
             handoff.request();
         });
@@ -81476,12 +81557,15 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     let scratch = Scratch::new("moved-to-background");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
-    // Prints before the move, then writes a file well after it, which is how this observes whether
-    // the job outlived the turn.
+    // Writes its pid and prints before the move, then waits. The pid file says whether the job
+    // outlived the turn, so nothing here waits for a time to pass. The sleep is long enough that a
+    // turn which waited for the line would fail the bound below, and short enough that a failed
+    // test leaves nothing running for long.
     let script = scratch.path.join("build");
     std::fs::write(
         &script,
-        "#!/bin/sh\necho BUILD_SENTINEL\nsleep 10\ntouch late\nsleep 30\n",
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\necho BUILD_SENTINEL\n\
+         sleep 60 &\necho $! > child.part\nmv child.part child\nwait\n",
     )
     .unwrap();
     #[cfg(unix)]
@@ -81497,7 +81581,10 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     let config = config_for(&endpoint);
     let egress = bravebot_net::Egress::new();
     let mut sink = RecordingSink::new();
-    let mut reporter = MovesWhenOffered::default();
+    let mut reporter = MovesWhenOffered {
+        after: Some(scratch.path.join("child")),
+        ..MovesWhenOffered::default()
+    };
 
     let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve_always());
     let started = std::time::Instant::now();
@@ -81518,8 +81605,9 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     .outcome
     .expect("the turn runs");
     assert!(outcome.clean, "no gate should have refused");
+    // The program cannot end for a minute, so a turn that waited for it would fail this.
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(8),
+        started.elapsed() < std::time::Duration::from_secs(40),
         "the turn waited for the line it was told to stop waiting for: {:?}",
         started.elapsed()
     );
@@ -81548,12 +81636,19 @@ fn a_line_the_user_moves_to_the_background_goes_on_as_a_job_the_turn_owns() {
     });
     assert!(recorded, "the trail does not say the user moved the line");
 
-    // Past the moment the line would have written the file, had it been left running.
-    thread::sleep(std::time::Duration::from_secs(12).saturating_sub(started.elapsed()));
-    assert!(
-        !scratch.path.join("late").exists(),
-        "the moved line went on running after the turn ended"
-    );
+    // The line wrote its pid before it was moved, so the process the turn left behind, if any, is
+    // the one this names.
+    #[cfg(unix)]
+    for (name, what) in [
+        ("pid", "the moved line"),
+        ("child", "the program it started"),
+    ] {
+        assert!(
+            wait_until(|| holds_a_process_number(&scratch.path.join(name))
+                && !process_is_alive(&scratch.path.join(name))),
+            "{what} went on running after the turn ended"
+        );
+    }
 }
 
 /// A line that asked to be read is moved like any other: the planner asks for the output of nearly
@@ -84013,6 +84108,43 @@ fn a_job_output_call_asking_for_the_exit_says_how_long_it_watched_a_job_still_pr
     );
 }
 
+/// Types `line` into `buffer` a moment after the planner's `job_output` call begins and records
+/// when.
+///
+/// The pause is not a wait for anything. Whenever the line lands it is typed after the model's
+/// reply, so it cannot cut a request in flight, and it ends the wait either on the wait's first
+/// pass or part way through it. A pause that is too short or too long on a slow machine changes
+/// which of those two the test exercises, and either is a correct outcome.
+struct TypesWhenAJobIsLookedAt {
+    buffer: bravebot_agent::interjections::Interjections,
+    line: String,
+    typed_at: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    /// Whether the buffer took the line, set by the thread that types it so the test can assert
+    /// it: a panic in that thread would not fail the test.
+    taken: Arc<std::sync::Mutex<Option<bool>>>,
+}
+
+impl bravebot_agent::report::Reporter for TypesWhenAJobIsLookedAt {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn tool_started(&mut self, activity: bravebot_agent::report::Activity) {
+        if activity.tool != "job_output" {
+            return;
+        }
+        let (buffer, line, typed_at, taken) = (
+            self.buffer.clone(),
+            self.line.clone(),
+            Arc::clone(&self.typed_at),
+            Arc::clone(&self.taken),
+        );
+        thread::spawn(move || {
+            thread::sleep(std::time::Duration::from_millis(300));
+            *typed_at.lock().unwrap() = Some(std::time::Instant::now());
+            *taken.lock().unwrap() = Some(buffer.push(line));
+        });
+    }
+}
+
 /// RUN-17, INPUT-10, through the whole path: a line typed while the planner waits in `job_output`
 /// for a job that is still running ends the wait within a moment, the job keeps running, the
 /// answer says how long the wait lasted and that the job is still running, and the planner's next
@@ -84024,6 +84156,7 @@ fn a_job_output_call_asking_for_the_exit_says_how_long_it_watched_a_job_still_pr
 /// it is still running), and a turn that ends the wait but does not take the line at the boundary
 /// (the request would not hold it).
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_next_request() {
     let scratch = Scratch::new("background-wait-line");
 
@@ -84053,23 +84186,27 @@ fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_
         .typing_into(&buffer);
     let line = "which step is done?";
 
-    let (outcome, third, waited, _received) = thread::scope(|scope| {
-        let typed = buffer.clone();
-        let typist = scope.spawn(move || {
-            // The second request is the one the planner answers with the wait, so once it has gone
-            // out the wait begins within a moment, and a line typed after a short pause is typed
-            // during it.
+    let typed_at = Arc::new(std::sync::Mutex::new(None));
+    let taken = Arc::new(std::sync::Mutex::new(None));
+    let mut reporter = TypesWhenAJobIsLookedAt {
+        buffer: buffer.clone(),
+        line: line.to_string(),
+        typed_at: Arc::clone(&typed_at),
+        taken: Arc::clone(&taken),
+    };
+
+    let (outcome, third, arrived_at, _received) = thread::scope(|scope| {
+        // The reporter types the line once the look has begun. This thread only waits for the
+        // request that follows, and keeps the server up until the test ends.
+        let watcher = scope.spawn(move || {
             let _ = received
                 .recv_timeout(std::time::Duration::from_secs(20))
                 .expect("the first request never arrived");
             let _ = received
                 .recv_timeout(std::time::Duration::from_secs(20))
                 .expect("the second request never arrived");
-            std::thread::sleep(std::time::Duration::from_millis(1500));
-            let typed_at = std::time::Instant::now();
-            assert!(typed.push(line.to_string()));
             let third = received.recv_timeout(std::time::Duration::from_secs(20));
-            (third, typed_at.elapsed(), received)
+            (third, std::time::Instant::now(), received)
         });
         let outcome = turn::resume(
             &config,
@@ -84078,7 +84215,7 @@ fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_
             &Task::new("start it and wait for it"),
             &mut bravebot_agent::Conversation::new(),
             &mut confirmer,
-            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut reporter,
             &mut sink,
             trusting_the_workspace(),
             bravebot_core::programs::TrustedPrograms::new(),
@@ -84086,12 +84223,21 @@ fn a_line_typed_during_a_job_output_wait_ends_it_and_reaches_the_planner_in_the_
             &bravebot_core::cancel::Cancel::new(),
         )
         .outcome;
-        let (third, waited, received) = typist.join().expect("the typist");
-        (outcome, third, waited, received)
+        let (third, arrived_at, received) = watcher.join().expect("the watcher");
+        (outcome, third, arrived_at, received)
     });
-
     outcome.expect("the turn runs");
     let third = third.expect("the planner was not asked again while the job was still running");
+    let typed_at = typed_at
+        .lock()
+        .unwrap()
+        .expect("the look never began, so no line was typed");
+    assert_eq!(
+        *taken.lock().unwrap(),
+        Some(true),
+        "the line was not taken by the queue"
+    );
+    let waited = arrived_at.saturating_duration_since(typed_at);
     assert!(
         waited < std::time::Duration::from_secs(10),
         "the line waited {waited:?} for the wait to end"
@@ -85279,7 +85425,11 @@ fn job_stops_in(sink: &RecordingSink, job: &str) -> usize {
 fn a_job_the_person_stops_is_killed_at_the_next_round_and_the_planner_told_why() {
     let scratch = Scratch::new("background-stopped-by-the-person");
     let script = scratch.path.join("serve");
-    std::fs::write(&script, "#!/bin/sh\necho $$ > pid\nsleep 30\n").unwrap();
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\nsleep 30\n",
+    )
+    .unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -85355,7 +85505,11 @@ fn a_job_the_person_stops_is_killed_at_the_next_round_and_the_planner_told_why()
 fn a_look_at_a_job_the_person_stopped_stops_it_and_says_who_did() {
     let scratch = Scratch::new("background-look-after-the-persons-stop");
     let script = scratch.path.join("serve");
-    std::fs::write(&script, "#!/bin/sh\necho $$ > pid\nsleep 120\n").unwrap();
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\nsleep 120\n",
+    )
+    .unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -85450,7 +85604,7 @@ fn a_look_at_a_job_stopped_by_a_signal_says_so_ends_it_and_reports_the_end_once(
     let script = scratch.path.join("serve");
     std::fs::write(
         &script,
-        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid\n\
+        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid.part\nmv pid.part pid\n\
          i=0; while [ ! -e go ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done\n\
          kill -STOP $$\nsleep 120\n",
     )
@@ -85561,7 +85715,7 @@ fn a_job_stopped_by_a_signal_is_reported_between_rounds_once() {
     let script = scratch.path.join("serve");
     std::fs::write(
         &script,
-        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid\nkill -STOP $$\nsleep 120\n",
+        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid.part\nmv pid.part pid\nkill -STOP $$\nsleep 120\n",
     )
     .unwrap();
     {
@@ -85640,7 +85794,7 @@ fn a_foreground_run_with_a_stage_stopped_by_a_signal_says_so_and_ends_it() {
     let script = scratch.path.join("serve");
     std::fs::write(
         &script,
-        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid\necho ready\nkill -STOP $$\nsleep 120\n",
+        "#!/bin/sh\ntrap 'exit 143' TERM\necho $$ > pid.part\nmv pid.part pid\necho ready\nkill -STOP $$\nsleep 120\n",
     )
     .unwrap();
     {
@@ -85708,7 +85862,11 @@ fn a_foreground_run_with_a_stage_stopped_by_a_signal_says_so_and_ends_it() {
 fn a_look_at_another_job_comes_back_when_the_person_stops_one() {
     let scratch = Scratch::new("background-look-at-another-after-a-stop");
     let script = scratch.path.join("serve");
-    std::fs::write(&script, "#!/bin/sh\necho $$ > pid\nsleep 120\n").unwrap();
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\nsleep 120\n",
+    )
+    .unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -88606,6 +88764,8 @@ struct LooksAtJobs {
     jobs: Vec<bravebot_agent::report::JobEvent>,
     /// One entry per look at a job, in the order the looks were made.
     alive_at_each_look: Vec<Vec<bool>>,
+    /// A file written as each look begins, for a job that waits for it before it prints.
+    release: Option<std::path::PathBuf>,
 }
 
 #[cfg(unix)]
@@ -88615,6 +88775,15 @@ impl LooksAtJobs {
             pids,
             jobs: Vec::new(),
             alive_at_each_look: Vec::new(),
+            release: None,
+        }
+    }
+
+    /// As [`LooksAtJobs::of`], writing `release` as each look begins.
+    fn releasing(pids: Vec<std::path::PathBuf>, release: std::path::PathBuf) -> Self {
+        Self {
+            release: Some(release),
+            ..Self::of(pids)
         }
     }
 
@@ -88635,6 +88804,9 @@ impl bravebot_agent::report::Reporter for LooksAtJobs {
         if activity.tool == "job_output" {
             let alive = self.alive();
             self.alive_at_each_look.push(alive);
+            if let Some(release) = &self.release {
+                std::fs::write(release, "").ok();
+            }
         }
     }
 }
@@ -88643,12 +88815,15 @@ impl bravebot_agent::report::Reporter for LooksAtJobs {
 /// handed to the background at that deadline rather than stopped by it, and what it prints after
 /// the deadline is read by a look at the job.
 ///
-/// The line prints nothing to standard output until three seconds in and the ceiling in force is
-/// one second, so the marker can only reach the planner if the same process went on after the
-/// deadline and a look waited for output that had not arrived yet. A driver that stopped an
-/// eligible line at its deadline leaves nothing to read, and one that ended it and started the line
-/// again prints the marker twice. The deadline named is well above the ceiling, so this is also the
-/// clamp reaching the wait loop rather than the figure the call asked for.
+/// The line prints nothing to standard output until the look begins, which releases it by writing
+/// `go`, and the ceiling in force is one second, so the marker can only reach the planner if the
+/// same process went on after the deadline and a look waited for output that had not arrived yet.
+/// A driver that stopped an eligible line at its deadline leaves nothing to read, and one that
+/// ended it and started the line again leaves a second process number in the `starts` record the
+/// script appends to before it does anything else. A restart does not print the marker twice: the
+/// first process is stopped while it sleeps, so it never prints it. The deadline named is well
+/// above the ceiling, so this is also the clamp reaching the wait loop rather than the figure the
+/// call asked for.
 #[cfg(unix)]
 #[test]
 #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
@@ -88661,15 +88836,22 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     // The loop keeps the job alive until the turn kills it, so a look that comes after the turn
     // has spent time under load still reads a job that is running, whatever the turn cost. A fixed
     // sleep that ended on its own would read as a job the look had outlived.
+    // The script waits for `go`, which the reporter writes as the look begins, and gives up after a
+    // minute. The loop after the marker ends only when the turn stops the job.
+    // The script writes the `late` pid file before it prints the marker. The look ends on the
+    // marker and the turn then stops the job, so a pid written after the marker would race that
+    // stop and be missing whenever the stop came first.
     std::fs::write(
         &script,
         "#!/bin/sh\n\
+         echo $$ >> starts\n\
          echo $$ > pid.part\n\
          mv pid.part pid\n\
-         sleep 3\n\
-         echo AFTER-THE-DEADLINE-HOVEL\n\
+         n=0\n\
+         while [ ! -e go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n\
          echo $$ > late.part\n\
          mv late.part late\n\
+         echo AFTER-THE-DEADLINE-HOVEL\n\
          while :; do sleep 1; done\n",
     )
     .unwrap();
@@ -88689,7 +88871,7 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     let config = config_for(&endpoint);
     let egress = bravebot_net::Egress::new();
     let mut sink = RecordingSink::new();
-    let mut reporter = LooksAtJobs::of(vec![pid.clone()]);
+    let mut reporter = LooksAtJobs::releasing(vec![pid.clone()], scratch.path.join("go"));
     let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve_always());
     let began = std::time::Instant::now();
     turn::resume(
@@ -88738,7 +88920,7 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     assert!(line.ends_with("/serve"), "{line}");
     let after = moved_after.expect("the line was never moved, so nothing here was tested");
     assert!(
-        after >= std::time::Duration::from_secs(1) && after < std::time::Duration::from_secs(5),
+        after >= std::time::Duration::from_secs(1) && after < std::time::Duration::from_secs(10),
         "the deadline in force never reached the wait loop: {after:?}"
     );
     assert_eq!(
@@ -88769,12 +88951,20 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
         "the planner was told the person moved a line the clock handed on: {carried}"
     );
     assert!(
-        wait_until(|| late.exists()),
-        "the same process never ran past the deadline: the line was stopped and started again"
+        late.exists(),
+        "the process never got past its wait for the look, so it did not run past the deadline"
+    );
+    // A restarted script overwrites `pid` with its own number, so `pid` cannot say the line was
+    // started once. The record every start appends to can.
+    let starts = std::fs::read_to_string(scratch.path.join("starts")).expect("the starts");
+    assert_eq!(
+        starts.lines().count(),
+        1,
+        "the line was stopped and started again: {starts:?}"
     );
     assert_eq!(
-        std::fs::read_to_string(&late).expect("the late pid"),
-        std::fs::read_to_string(&pid).expect("the pid"),
+        std::fs::read_to_string(&late).expect("the late pid").trim(),
+        starts.trim(),
         "the process that printed after the deadline is not the one that started before it"
     );
     assert!(

@@ -660,7 +660,10 @@ failed request.
 - **Within https, a hop on this program's own connection may go to any host.** Every hop re-sends the
   whole request, which on those connections means the `authorization` header the aichat and gateway
   backends carry (`x-goog-api-key` for a Google Vertex service), the `authorization` and `x-amz-security-token` pair a Bedrock request is signed
-  with, the `mcp-session-id` an HTTP MCP server issued, and a body holding the conversation. The
+  with, which goes to the host the person's own `amazon-bedrock` entry states in place of the regional
+  one where it states one ([BACKEND-78](backends.md#BACKEND-78)), the `mcp-session-id` an HTTP MCP server issued, and a body holding the conversation. A Bedrock request sent with `AWS_BEARER_TOKEN_BEDROCK` is not among them: it carries `Authorization: Bearer` and no signature headers, is not redirected, and sends the key to the `endpoint` the person's entry states, or to the regional host where it states none ([BACKEND-77](backends.md#BACKEND-77), [BACKEND-78](backends.md#BACKEND-78)). The
+  `api-key` an Azure OpenAI service takes is not among them: an Azure request does not follow a
+  redirect, so the key goes to the host the request names ([BACKEND-79](backends.md#BACKEND-79)). The
   `x-api-key` an Anthropic service takes is not among them: it is attached as a socket header, so a
   hop that leaves the endpoint's own scheme, host and port is sent the conversation and not the key. The
   per-hop check there is the capability and nothing more, for the reason NET-2 gives, so an endpoint

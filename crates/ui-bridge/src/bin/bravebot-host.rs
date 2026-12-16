@@ -474,10 +474,22 @@ fn run_client(
     // written is accepted.
     current.served(place);
     match ended {
-        Ok(ended) => eprintln!("bravebot-host: client {name} ended ({ended:?})"),
+        Ok(ended) => report_end(&mut std::io::stderr(), name, &ended),
         Err(error) => eprintln!("bravebot-host: serving client {name} failed: {error}"),
     }
     end_program(&mut linked.child);
+}
+
+/// Clients inherit stderr, so format the whole line before writing it. Otherwise another
+/// client can write between the name and the word `ended`.
+#[cfg(unix)]
+fn report_end(out: &mut impl std::io::Write, name: &str, ended: &bravebot_ui_bridge::host::Ended) {
+    let line = format!("bravebot-host: client {name} ended ({ended:?})\n");
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a closed diagnostic stream must not prevent reaping the client"
+    )]
+    let _ = out.write_all(line.as_bytes());
 }
 
 /// Stop the client program and collect it. It may already have exited, which is the state wanted.
@@ -742,6 +754,31 @@ mod tests {
     use bravebot_ui_bridge::allowlist::Answer;
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
+
+    /// Other clients inherit stderr. A write between parts of this line would hide the
+    /// disconnect from a reader waiting to see which client left.
+    #[test]
+    fn a_disconnect_is_reported_in_one_write() {
+        #[derive(Default)]
+        struct Writes(Vec<Vec<u8>>);
+        impl std::io::Write for Writes {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.push(bytes.to_vec());
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut out = Writes::default();
+        report_end(&mut out, "phone", &bravebot_ui_bridge::host::Ended::Closed);
+        assert_eq!(
+            out.0,
+            [b"bravebot-host: client phone ended (Closed)\n".as_slice()]
+        );
+    }
 
     fn parsed(arguments: Vec<OsString>) -> Option<Start> {
         Start::from_arguments(arguments.into_iter())

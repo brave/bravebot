@@ -20,7 +20,9 @@ fr:agent-rule-other-spelling-unnamed
 fr:ask-key-scroll
 fr:ask-more-question
 fr:ask-question-end
+fr:auth-status-bedrock-api-key
 fr:auth-status-gateway-key-file-unusable
+fr:backend-bedrock-key-refused
 fr:backend-no-gateway-key-file
 fr:btw-no-files-beside-a-turn
 fr:btw-nothing-sent-yet
@@ -69,6 +71,14 @@ fr:desktop-loop-stop-or
 fr:desktop-loop-stop-which
 fr:desktop-loop-stopped-numbered
 fr:desktop-model-retrieves
+fr:doctor-aws-bedrock-api-key
+fr:doctor-bedrock-endpoint-host
+fr:doctor-bedrock-endpoint-not-https
+fr:doctor-bedrock-endpoint-path
+fr:doctor-bedrock-endpoint-userinfo
+fr:doctor-dropped-bedrock-api-key-no-bound-fixed-before-issue
+fr:doctor-dropped-bedrock-api-key-not-minted-for-one-step
+fr:doctor-dropped-bedrock-api-key-nothing-decides-each-use
 fr:doctor-dropped-search-key-no-bound-fixed-before-issue
 fr:doctor-dropped-search-key-not-minted-for-one-step
 fr:doctor-dropped-search-key-nothing-decides-each-use
@@ -83,6 +93,8 @@ fr:doctor-embeddings-openai
 fr:doctor-embeddings-openrouter
 fr:doctor-embeddings-skipped
 fr:doctor-embeddings-unconfigured
+fr:doctor-ends-aws-endpoint
+fr:doctor-ends-bedrock-api-key
 fr:doctor-ends-search-key
 fr:doctor-gateway-token-key-file
 fr:doctor-gateway-token-key-file-unusable
@@ -141,6 +153,9 @@ fr:gateway-key-file-too-large
 fr:gateway-key-file-unreadable
 fr:hover-panel-close-peek
 fr:hover-panel-sandbox
+fr:import-bedrock-key-export
+fr:import-bedrock-key-held
+fr:import-bedrock-key-question
 fr:inline-select-keys
 fr:keybindings-undeliverable
 fr:keybindings-undeliverable-more
