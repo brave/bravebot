@@ -88750,8 +88750,8 @@ impl bravebot_agent::report::Reporter for LooksAtJobs {
 /// ended it and started the line again leaves a second process number in the `starts` record the
 /// script appends to before it does anything else. A restart does not print the marker twice: the
 /// first process is stopped while it sleeps, so it never prints it. The deadline named is well
-/// above the ceiling, so this is also the
-/// clamp reaching the wait loop rather than the figure the call asked for.
+/// above the ceiling, so this is also the clamp reaching the wait loop rather than the figure the
+/// call asked for.
 #[cfg(unix)]
 #[test]
 #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
