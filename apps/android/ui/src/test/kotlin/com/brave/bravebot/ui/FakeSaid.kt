@@ -12,11 +12,13 @@ import uniffi.bravebot_session_bindings.ComposerControl
 import uniffi.bravebot_session_bindings.ComposerNote
 import uniffi.bravebot_session_bindings.Label
 import uniffi.bravebot_session_bindings.LinkState
+import uniffi.bravebot_session_bindings.NotHereReason
 import uniffi.bravebot_session_bindings.Piece
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RowKind
 import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.Text
+import uniffi.bravebot_session_bindings.WayOut
 
 /** Words for tests: each state says the name of the function that said it and the state's own name. */
 class FakeSaid : Said {
@@ -40,6 +42,10 @@ class FakeSaid : Said {
 
     override fun askedKind(kind: AskedKind) = said("asked:$kind")
 
+    override fun notHere(reason: NotHereReason) = said("nothere:$reason")
+
+    override fun wayOut(way: WayOut) = said("wayout:$way")
+
     override fun approvalState(state: ApprovalState) = said("approval:$state")
 
     override fun callState(state: CallState) = said("call:$state")
@@ -57,6 +63,24 @@ class FakeSaid : Said {
     override fun watch(number: ULong, path: List<Segment>) = said("watch:$number:", path)
 
     override fun vetted(reference: List<Segment>) = said("vetted:", reference)
+
+    override fun intent(intent: uniffi.bravebot_session_bindings.Intent) = said("intent:$intent")
+
+    override fun effect(existing: Boolean) = said("effect:$existing")
+
+    override fun counts(added: ULong, removed: ULong, exact: Boolean) = said("counts:$added/$removed/$exact")
+
+    override fun remark(lines: ULong) = said("remark:$lines")
+
+    override fun hidden(count: ULong) = said("hidden:$count")
+
+    override fun addedLine(text: List<Segment>) = said("added:", text)
+
+    override fun removedLine(text: List<Segment>) = said("removed:", text)
+
+    override fun keptLine(text: List<Segment>) = said("kept:", text)
+
+    override fun elided(count: ULong) = said("elided:$count")
 }
 
 /** Content that came from outside, unmarked. */

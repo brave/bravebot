@@ -31,7 +31,7 @@ import uniffi.bravebot_session_bindings.Label
 import uniffi.bravebot_session_bindings.LinkState
 import uniffi.bravebot_session_bindings.chatFixtures
 
-private class Recorder : ChatActions {
+internal class Recorder : ChatActions {
     val sent = mutableListOf<String>()
     var cancelled = 0
     var accepts = true
@@ -47,6 +47,17 @@ private class Recorder : ChatActions {
 
     override fun cancel() {
         cancelled++
+    }
+
+    val read = mutableListOf<ULong>()
+    val decided = mutableListOf<Pair<ULong, Boolean>>()
+
+    override fun readToEnd(request: ULong) {
+        read += request
+    }
+
+    override suspend fun decide(request: ULong, approve: Boolean) {
+        decided += request to approve
     }
 }
 

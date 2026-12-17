@@ -28,6 +28,7 @@ private fun screen(
     omitted: ULong = 0uL,
     workspace: String? = null,
     composer: ComposerScreen = ComposerScreen(ComposerControl.SEND, true, true, null),
+    card: uniffi.bravebot_session_bindings.ScreenCard? = null,
 ) = ChatScreen(
     title = null,
     workspace = workspace?.let { outside(it) },
@@ -35,7 +36,7 @@ private fun screen(
     empty = empty,
     suggestions = suggestions,
     working = working,
-    card = null,
+    card = card,
     composer = composer,
     close = false,
     actor = null,
@@ -161,5 +162,21 @@ class ChatModelTest {
         // The second change says the withheld row's words no more: its lines are kept.
         assertEquals(1, said.count { it == uniffi.bravebot_session_bindings.Label.WITHHELD })
         assertEquals(listOf(5L, 6L), model.state.value.rows.map { it.id })
+    }
+
+    /**
+     * A question the presenter has pending is drawn pinned above the composer, and a screen with
+     * none draws no card, or an answered question would stay on screen.
+     */
+    @Test
+    fun aPendingQuestionIsACardAndNoQuestionIsNone() {
+        val card = uniffi.bravebot_session_bindings.ScreenCard(
+            3uL,
+            1uL,
+            uniffi.bravebot_session_bindings.CardBody.Ask(emptyList(), false),
+            uniffi.bravebot_session_bindings.CardAnswers(false, true, false, false),
+        )
+        assertEquals("asked:ASK", chatState(ChatUi(screen(card = card), emptyList()), said).card?.title?.plain())
+        assertNull(chatState(ChatUi(screen(), emptyList()), said).card)
     }
 }

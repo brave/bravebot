@@ -15,6 +15,12 @@ interface ChatActions {
 
     /** Asks the running turn to stop. */
     fun cancel()
+
+    /** Says the person has read the card of `request` to its end, which opens its yes. */
+    fun readToEnd(request: ULong)
+
+    /** Answers the question of `request`: yes to approve it, no to reject it. */
+    suspend fun decide(request: ULong, approve: Boolean)
 }
 
 /** The session the application holds open, and the life of its connection. */
@@ -28,4 +34,8 @@ object NoActions : ChatActions {
     override suspend fun send(text: String) = false
 
     override fun cancel() = Unit
+
+    override fun readToEnd(request: ULong) = Unit
+
+    override suspend fun decide(request: ULong, approve: Boolean) = Unit
 }

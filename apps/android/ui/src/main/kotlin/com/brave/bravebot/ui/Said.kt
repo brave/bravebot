@@ -11,29 +11,43 @@ import uniffi.bravebot_session_bindings.AskedKind
 import uniffi.bravebot_session_bindings.CallState
 import uniffi.bravebot_session_bindings.ComposerControl
 import uniffi.bravebot_session_bindings.ComposerNote
+import uniffi.bravebot_session_bindings.Intent
 import uniffi.bravebot_session_bindings.Label
 import uniffi.bravebot_session_bindings.LinkState
+import uniffi.bravebot_session_bindings.NotHereReason
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RowKind
 import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.Text
+import uniffi.bravebot_session_bindings.WayOut
+import uniffi.bravebot_session_bindings.addedLineMessage
 import uniffi.bravebot_session_bindings.approvalStateMessage
 import uniffi.bravebot_session_bindings.askedKindMessage
 import uniffi.bravebot_session_bindings.attachedMessage
 import uniffi.bravebot_session_bindings.callStateMessage
 import uniffi.bravebot_session_bindings.composerControlMessage
 import uniffi.bravebot_session_bindings.composerNoteMessage
+import uniffi.bravebot_session_bindings.countsMessage
+import uniffi.bravebot_session_bindings.effectMessage
+import uniffi.bravebot_session_bindings.elidedMessage
 import uniffi.bravebot_session_bindings.failureMessage
+import uniffi.bravebot_session_bindings.hiddenMessage
+import uniffi.bravebot_session_bindings.intentMessage
+import uniffi.bravebot_session_bindings.keptLineMessage
 import uniffi.bravebot_session_bindings.labelMessage
 import uniffi.bravebot_session_bindings.linkMessage
+import uniffi.bravebot_session_bindings.notHereMessage
 import uniffi.bravebot_session_bindings.omittedMessage
 import uniffi.bravebot_session_bindings.previewMessage
 import uniffi.bravebot_session_bindings.reachMessage
 import uniffi.bravebot_session_bindings.readyInMessage
+import uniffi.bravebot_session_bindings.remarkMessage
+import uniffi.bravebot_session_bindings.removedLineMessage
 import uniffi.bravebot_session_bindings.suggestedPromptMessages
 import uniffi.bravebot_session_bindings.unreadableMessage
 import uniffi.bravebot_session_bindings.vettedMessage
 import uniffi.bravebot_session_bindings.watchMessage
+import uniffi.bravebot_session_bindings.wayOutMessage
 
 /**
  * The words of each state the chat screen draws, said by the bindings in the person's language. The
@@ -57,6 +71,10 @@ interface Said {
 
     fun askedKind(kind: AskedKind): Text
 
+    fun notHere(reason: NotHereReason): Text
+
+    fun wayOut(way: WayOut): Text
+
     fun approvalState(state: ApprovalState): Text
 
     fun callState(state: CallState): Text
@@ -74,6 +92,24 @@ interface Said {
     fun watch(number: ULong, path: List<Segment>): Text
 
     fun vetted(reference: List<Segment>): Text
+
+    fun intent(intent: Intent): Text
+
+    fun effect(existing: Boolean): Text
+
+    fun counts(added: ULong, removed: ULong, exact: Boolean): Text
+
+    fun remark(lines: ULong): Text
+
+    fun hidden(count: ULong): Text
+
+    fun addedLine(text: List<Segment>): Text
+
+    fun removedLine(text: List<Segment>): Text
+
+    fun keptLine(text: List<Segment>): Text
+
+    fun elided(count: ULong): Text
 }
 
 /** [Said] from the bindings, in the language [language] names each time it is asked. */
@@ -96,6 +132,10 @@ class BindingsSaid(private val language: Language) : Said {
 
     override fun askedKind(kind: AskedKind) = askedKindMessage(tag, kind)
 
+    override fun notHere(reason: NotHereReason) = notHereMessage(tag, reason)
+
+    override fun wayOut(way: WayOut) = wayOutMessage(tag, way)
+
     override fun approvalState(state: ApprovalState) = approvalStateMessage(tag, state)
 
     override fun callState(state: CallState) = callStateMessage(tag, state)
@@ -113,4 +153,22 @@ class BindingsSaid(private val language: Language) : Said {
     override fun watch(number: ULong, path: List<Segment>) = watchMessage(tag, number, path)
 
     override fun vetted(reference: List<Segment>) = vettedMessage(tag, reference)
+
+    override fun intent(intent: Intent) = intentMessage(tag, intent)
+
+    override fun effect(existing: Boolean) = effectMessage(tag, existing)
+
+    override fun counts(added: ULong, removed: ULong, exact: Boolean) = countsMessage(tag, added, removed, exact)
+
+    override fun remark(lines: ULong) = remarkMessage(tag, lines)
+
+    override fun hidden(count: ULong) = hiddenMessage(tag, count)
+
+    override fun addedLine(text: List<Segment>) = addedLineMessage(tag, text)
+
+    override fun removedLine(text: List<Segment>) = removedLineMessage(tag, text)
+
+    override fun keptLine(text: List<Segment>) = keptLineMessage(tag, text)
+
+    override fun elided(count: ULong) = elidedMessage(tag, count)
 }

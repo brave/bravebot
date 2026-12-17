@@ -45,11 +45,12 @@ ACTIVITIES = {
     "debug": "com.brave.bravebot.debug/com.brave.bravebot.MainActivity",
     "release": "com.brave.bravebot/com.brave.bravebot.MainActivity",
 }
-# What each build's screen shows, as messages of the catalogs. The release build has no session to
-# show, so it says it is not paired. The debug build plays the recorded session, whose prompt the
-# phone cannot read yet, so its transcript says a message could not be shown.
+# What each build's screen shows. The release build has no session to show, so it says it is not
+# paired, a message of the catalogs. The debug build plays the recorded session, whose first prompt
+# is drawn as a row of the transcript.
 MESSAGE = "phone-link-not-paired"
-SESSION_MESSAGE = "phone-unreadable-prompt"
+RECORDING = ROOT / "crates/session-client/recordings/one-turn.json"
+RECORDING_PROMPT = "Summarise the release notes page into notes.md"
 
 
 def attached(adb_output):
@@ -70,8 +71,9 @@ def words(catalog_texts, message=MESSAGE):
 
 def screen_words(build):
     """The words the screen of `build` shows, in each language it may be shown in."""
-    catalogs = [path.read_text(encoding="utf-8") for path in sorted(CATALOGS.glob("*.ftl"))]
-    return words(catalogs, SESSION_MESSAGE if build == "debug" else MESSAGE)
+    if build == "debug":
+        return [RECORDING_PROMPT]
+    return words([path.read_text(encoding="utf-8") for path in sorted(CATALOGS.glob("*.ftl"))])
 
 
 def shows(hierarchy, accepted):
@@ -234,7 +236,7 @@ def selftest():
         ("words between direction isolates", shows('<node text="\u2068Summarise it\u2069" />', ["Summarise it"]), True),
         ("where words between direction isolates are",
          bounds_of('<node text="\u2068Summarise it\u2069" bounds="[1,2][3,4]" />', ["Summarise it"]), (1, 2, 3, 4)),
-        ("the debug screen shows the transcript of the session", "A message could not be shown." in screen_words("debug"), True),
+        ("the debug screen shows the recording's prompt", screen_words("debug"), [RECORDING_PROMPT]),
         ("the release screen says the phone is not paired", "Not paired with a host." in screen_words("release"), True),
         ("where the words are", bounds_of(tree, ["Aucune", "No sessions yet."]), (0, 1, 4, 3)),
         ("no words, no place", bounds_of(tree, ["Aucune"]), None),
@@ -269,6 +271,8 @@ def selftest():
     for claim, got, expected in cases:
         if got != expected:
             failures.append(f"{claim}: expected {expected!r}, got {got!r}")
+    if RECORDING_PROMPT not in RECORDING.read_text(encoding="utf-8"):
+        failures.append("the recording no longer holds the prompt this check looks for on the debug screen")
     for failure in failures:
         print(f"selftest: {failure}", file=sys.stderr)
     if failures:

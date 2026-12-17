@@ -17,8 +17,20 @@ enum class Style { Body, Strong, Meta, Code }
 /** What kind of row it is, which decides how its card looks. */
 enum class Tone { Prompt, Reply, Narration, Quarantine, Approval, Error, Activity, Notice }
 
-/** One line of a row, as the runs to draw and how to set them. */
-data class Line(val style: Style, val runs: List<Run>)
+/** What a line of a changed file says was done to it. */
+enum class Change { None, Added, Removed }
+
+/**
+ * One line of a row, as the runs to draw and how to set them. A line of a change says what was
+ * done to it, and its `description` is that said in words for a screen reader, since the colour is
+ * not read out.
+ */
+data class Line(
+    val style: Style,
+    val runs: List<Run>,
+    val change: Change = Change.None,
+    val description: String? = null,
+)
 
 /** A row of the transcript, ready to draw: its stable id, its kind, and its lines. */
 data class UiRow(val id: Long, val tone: Tone, val lines: List<Line>)

@@ -59,6 +59,7 @@ data class ChatState(
     val empty: EmptyState?,
     val rows: List<UiRow>,
     val working: List<Run>?,
+    val card: CardState?,
     val composer: ComposerState?,
 )
 
@@ -69,7 +70,7 @@ data class ChatState(
 fun chatState(ui: ChatUi, said: Said, row: (ScreenRow) -> UiRow = { rowOf(it, said) }): ChatState {
     val screen = ui.screen
     val notConnected = said.link(LinkState.NotPaired).runs()
-    if (screen == null) return ChatState(notConnected, null, null, emptyList(), null, null)
+    if (screen == null) return ChatState(notConnected, null, null, emptyList(), null, null, null)
     val composer = screen.composer
     return ChatState(
         notConnected = notConnected,
@@ -86,6 +87,7 @@ fun chatState(ui: ChatUi, said: Said, row: (ScreenRow) -> UiRow = { rowOf(it, sa
         },
         rows = ui.rows.map(row),
         working = if (screen.working) said.label(Label.WORKING).runs() else null,
+        card = screen.card?.let { cardOf(it, said) },
         composer = ComposerState(
             control = composer.control,
             controlName = said.composerControl(composer.control)?.runs(),

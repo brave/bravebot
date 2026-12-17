@@ -76,6 +76,17 @@ fun startSession(listener: ChatListener): Running? {
     return object : Running {
         override suspend fun send(text: String): Boolean = presenter.get()?.send(text) ?: false
 
+        override fun readToEnd(request: ULong) {
+            presenter.get()?.readToEnd(request)
+        }
+
+        override suspend fun decide(request: ULong, approve: Boolean) {
+            presenter.get()?.decide(request, approve)
+            // The recording has one answer, so it plays the same lines whichever the person gives:
+            // a rejected write reads as written here, which a real host would not say.
+            host.advance()
+        }
+
         override fun cancel() {
             scope.launch { presenter.get()?.cancel() }
         }

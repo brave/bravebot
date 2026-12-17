@@ -14,8 +14,9 @@ find it, and nothing in the release APK does, whether in a library, the code or 
 fails where either APK lacks the library of an ABI the app is built for, since an APK with no
 library has nothing to search. It fails where a release library is not stripped, since the release
 build packages the library the Rust build wrote and the module that strips it must be the one that
-packages it. It reads for the recording's first prompt and not for the
-transport, whose absence is the client's compile guard.
+packages it. It fails where either APK asks for the INTERNET permission, since the app makes no
+connection of its own yet and the content it draws must not be able to cause one. It reads for the
+recording's first prompt and not for the transport, whose absence is the client's compile guard.
 
     check-android-apk.py --debug DEBUG.apk --release RELEASE.apk
 
@@ -23,6 +24,8 @@ Standard library only.
 """
 
 import argparse
+import os
+import subprocess  # nosemgrep: gitlab.bandit.B404
 from pathlib import Path
 import sys
 import zipfile
@@ -174,6 +177,14 @@ def selftest():
     for claim, got, expected in cases:
         if got != expected:
             failures.append(f"{claim}: expected {expected!r}, got {got!r}")
+    permissions = (
+        ("an app with no permission of its own", "package: x\nuses-permission: name='x.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'\n", False),
+        ("an app that asks for the internet", "package: x\nuses-permission: name='android.permission.INTERNET'\n", True),
+        ("a permission it only declares in a name", "package: x\npermission: android.permission.INTERNET.x\n", False),
+    )
+    for claim, dumped, expected in permissions:
+        if asks_for_internet(dumped) != expected:
+            failures.append(f"{claim}: expected {expected!r}")
     if MARKER.decode() not in RECORDING.read_text(encoding="utf-8"):
         failures.append("the recording no longer holds the marker this check searches for")
     for failure in failures:
@@ -182,6 +193,26 @@ def selftest():
         return 1
     print(f"selftest: {len(cases) + 1} checks passed")
     return 0
+
+
+def asks_for_internet(permissions):
+    """Whether the output of `aapt2 dump permissions` holds the INTERNET permission, which lets an
+    app make a connection of its own. The app makes none yet, and content it draws must not be able
+    to cause one (LAYER-5)."""
+    return any(
+        line.strip().startswith("uses-permission") and "android.permission.INTERNET" in line
+        for line in permissions.splitlines()
+    )
+
+
+def aapt2():
+    """The newest aapt2 of the Android SDK's build tools, or None."""
+    home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or ""
+    found = sorted(
+        Path(home).glob("build-tools/*/aapt2") if home else [],
+        key=lambda tool: [int(part) if part.isdigit() else 0 for part in tool.parent.name.split(".")],
+    )
+    return found[-1] if found else None
 
 
 def main():
@@ -195,6 +226,17 @@ def main():
     if not (args.debug and args.release):
         parser.error("--debug and --release are both required")
     found = problems(contents(args.debug), contents(args.release))
+    tool = aapt2()
+    for build, apk in (("debug", args.debug), ("release", args.release)):
+        if tool is None:
+            found.append("aapt2 is not in the Android SDK's build tools, so the permissions of the APKs were not read")
+            break
+        read = subprocess.run([str(tool), "dump", "permissions", str(apk)], capture_output=True,  # nosemgrep: gitlab.bandit.B603
+                              text=True, check=False)
+        if read.returncode != 0 or not read.stdout.strip():
+            found.append(f"aapt2 could not read the permissions of the {build} APK: {read.stderr.strip()[:120]}")
+        elif asks_for_internet(read.stdout):
+            found.append(f"the {build} APK asks for the INTERNET permission, and the app makes no connection of its own yet")
     for line in found:
         print(f"check-android-apk: {line}", file=sys.stderr)
     if found:
