@@ -214,6 +214,13 @@ where
     }
 }
 
+/// Windows opens these names as a device, whatever extension follows them, and so it does the names
+/// `COM` and `LPT` with one of `PORT_NUMBERS` after them.
+const DEVICES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+const PORT_NUMBERS: [&str; 12] = [
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "\u{b9}", "\u{b2}", "\u{b3}",
+];
+
 /// A name in the payload names a file inside the directory it is installed into, on any Windows
 /// volume, so it is held to what NTFS and the Win32 path rules accept, minus anything that would
 /// mean something other than a plain file: no drive, stream, device or parent.
@@ -225,11 +232,11 @@ pub fn check_name(name: &str) -> Result<(), Error> {
     };
     for part in name.split('/') {
         let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
-        let is_device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-            || (stem.len() == 4
-                && (stem.starts_with("COM") || stem.starts_with("LPT"))
-                && stem.as_bytes()[3].is_ascii_digit()
-                && stem.as_bytes()[3] != b'0');
+        let port = stem
+            .strip_prefix("COM")
+            .or_else(|| stem.strip_prefix("LPT"));
+        let is_device = DEVICES.contains(&stem.as_str())
+            || port.is_some_and(|number| PORT_NUMBERS.contains(&number));
         let has_forbidden = part
             .chars()
             .any(|character| character.is_control() || "\\:*?\"<>|".contains(character));
@@ -377,6 +384,10 @@ mod tests {
             "app/NUL.txt",
             "app/com1",
             "app/Lpt9.dll",
+            "app/conin$",
+            "app/CONOUT$.log",
+            "app/com\u{b9}",
+            "app/LPT\u{b3}.dll",
             "app/x.",
             "app/x ",
             "app/\u{1b}x",
@@ -389,6 +400,8 @@ mod tests {
             "app/locales/en-US.pak",
             "app/com0",
             "app/COM10",
+            "app/com\u{b4}",
+            "app/conin",
             "app/console.log",
             "app/.x",
         ] {
