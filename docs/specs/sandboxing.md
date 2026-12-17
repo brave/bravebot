@@ -4365,8 +4365,10 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   with the path and the access in a row the yes waits on, the reason, and a row saying a yes lasts
   until the conversation ends, saves nothing and marks the folder neither trusted nor believed.
   Only an answer on `path.reply` settles it. Nobody able to answer, a closed window, a cancelled
-  turn and an answer to another question are each a no. An editor over ACP is shown no question
-  for it yet and refuses.
+  turn and an answer to another question are each a no. An editor over ACP is asked a permission
+  titled with the shown path, holding the terminal's lines for it, with "Allow for this session"
+  and "Reject". Its allow is a yes on `path.reply`. A request without the access is not shown and
+  is refused.
 - **Under bypass, nothing needs asking for.** Where the permission mode answers every question
   ([MODE-4](permission-modes.md#MODE-4)), the mode is `workspace-write`, the workspace is trusted
   ([TRUST-7](trust-map.md#TRUST-7), [TRUST-26](trust-map.md#TRUST-26)) and the platform is macOS or
@@ -4482,6 +4484,8 @@ back.
 `verified-by: bravebot_ui_bridge::refusal::a_path_answer_answers_no_other_question`
 `verified-by: bravebot_ui_bridge::wire::a_path_prompt_carries_the_shown_path_the_access_and_the_reason`
 `verified-by: bravebot_ui_bridge::wire::a_path_prompt_spells_a_path_that_is_not_text_and_writes_out_a_hidden_character`
+`verified-by: bravebot_ui_bridge::acp::a_path_request_is_shown_with_its_spelled_path_and_the_terminals_lines`
+`verified-by: bravebot_ui_bridge::acp::a_path_request_offers_the_session_and_is_answered_on_path_reply`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so the card is pinned instead by ui/scripts/path-card.test.mjs, which asserts that it draws the shown path and the access, the reason as text, how long a yes lasts and that the folder is not trusted, takes only a path answer, and that the main process lets path.reply through; ui/scripts/shown.test.mjs asserts that an approval waits on the whole path being on screen; make check-ui runs both)`
 
 <a id="SANDBOX-29"></a>

@@ -1818,7 +1818,7 @@ fn question(shared: &mut Shared, session: &str, name: &str, data: &Value) {
         }),
         options(
             remember,
-            if stem == "host" {
+            if matches!(stem, "host" | "path") {
                 "Allow for this session"
             } else {
                 "Allow once"
@@ -2126,6 +2126,14 @@ fn describe(stem: &str, data: &Value) -> Option<(String, &'static str, String)> 
             "let programs reach more hosts".to_string(),
             "other",
             bravebot_approval::host_lines(&strings(&data["hosts"])).join("\n"),
+        ),
+        // SANDBOX-28: the bridge sends the path only as `shown_path` spelled it, which is the
+        // spelling every front end draws.
+        "path" => (
+            format!("let programs reach {}", text("shownPath")),
+            "other",
+            bravebot_approval::path_lines(text("shownPath"), data["write"].as_bool()?, text("why"))
+                .join("\n"),
         ),
         "server" => (
             format!("start the {} language server", text("language")),
@@ -3101,6 +3109,10 @@ mod tests {
                 json!({"task": "tidy", "steps": ["1. read", "2. write"]}),
             ),
             ("host", json!({"hosts": ["example.com", "10.0.0.1"]})),
+            (
+                "path",
+                json!({"shownPath": "/opt/data", "write": false, "why": "read the data"}),
+            ),
         ]
     }
 
@@ -4138,6 +4150,80 @@ mod tests {
             .map(|option| option["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["Allow for this session", "Reject"]);
+    }
+
+    /// SANDBOX-28: a path question is shown with the path as the bridge spelled it, the access, the
+    /// planner's reason and the terminal's own lines for it.
+    #[test]
+    fn a_path_request_is_shown_with_its_spelled_path_and_the_terminals_lines() {
+        for write in [false, true] {
+            let (title, kind, text) = shown(
+                "path",
+                json!({"shownPath": "/opt/da\\xffta", "write": write, "why": "read the data"}),
+            );
+            assert_eq!(title, "let programs reach /opt/da\\xffta");
+            assert_eq!(kind, "other");
+            assert_eq!(
+                text,
+                bravebot_approval::path_lines("/opt/da\\xffta", write, "read the data").join("\n")
+            );
+        }
+        // Without the access it cannot say what a yes allows, so it is not shown.
+        assert!(describe("path", &json!({"shownPath": "/opt", "why": "x"})).is_none());
+    }
+
+    /// SANDBOX-28: the editor is offered the session for a path, and its answer goes back on
+    /// `path.reply`, where an allow is `approve`.
+    #[test]
+    fn a_path_request_offers_the_session_and_is_answered_on_path_reply() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let mut shared = Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::new(),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
+            forms: false,
+        };
+        let request = bravebot_agent::confirm::PathRequest {
+            path: "/opt/data".into(),
+            write: true,
+            why: "build the data".into(),
+        };
+        question(
+            &mut shared,
+            "s",
+            "path.request",
+            &crate::wire::path_request(4, &request),
+        );
+        assert!(shared.queued.is_empty(), "the path was refused unasked");
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 1);
+        let call = &written[0]["params"]["toolCall"];
+        assert_eq!(call["title"], "let programs reach /opt/data");
+        let text = call["content"][0]["content"]["text"].as_str().unwrap();
+        assert!(text.contains("/opt/data"), "{text}");
+        assert!(text.contains("build the data"), "{text}");
+        let names: Vec<&str> = written[0]["params"]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Allow for this session", "Reject"]);
+        assert!(
+            matches!(
+                shared.asked.get(&1),
+                Some(Asked::Bridge { reply, request: 4, remember: false, .. })
+                    if reply == "path.reply"
+            ),
+            "the answer does not go back on path.reply"
+        );
     }
 
     /// PERM-9, MODE-2: a run into a protected path reaches the editor with the single choices
