@@ -14,6 +14,8 @@ import uniffi.bravebot_session_bindings.Text
 private const val FSI = "\u2068"
 private const val PDI = "\u2069"
 
+// A mark is the mark the presenter writes for a character that could reorder or hide text, never
+// the character itself: U+202E is drawn as the visible text ‹U+202E›.
 private fun words(text: String) = Piece.Words(text)
 
 private fun content(vararg segments: Pair<String, Boolean>) =
@@ -33,14 +35,15 @@ class RunsTest {
 
     @Test
     fun aMarkStaysAMarkAndPlainContentAroundItStaysPlain() {
-        val runs = Text(listOf(content("a" to false, "\u202e" to true, "b" to false))).runs()
-        assertEquals(listOf(Run.Plain("${FSI}a"), Run.Marked("\u202e"), Run.Plain("b$PDI")), runs)
+        val runs = Text(listOf(content("a" to false, "\u2039U+202E\u203A" to true, "b" to false))).runs()
+        assertEquals(listOf(Run.Plain("${FSI}a"), Run.Marked("\u2039U+202E\u203A"), Run.Plain("b$PDI")), runs)
     }
 
     @Test
     fun contentThatSpellsAMarkIsNotMadeOne() {
-        val runs = Text(listOf(content("\\u{202e}" to false))).runs()
-        assertEquals(listOf(Run.Plain("$FSI\\u{202e}$PDI")), runs)
+        // Text that spells a mark itself is text: only the presenter's mark is a mark.
+        val runs = Text(listOf(content("\u2039U+202E\u203A" to false))).runs()
+        assertEquals(listOf(Run.Plain("$FSI\u2039U+202E\u203A$PDI")), runs)
     }
 
     @Test
@@ -51,14 +54,14 @@ class RunsTest {
 
     @Test
     fun contentAloneIsSetBetweenOneIsolate() {
-        val runs = listOf(Segment("a", false), Segment("\u202e", true)).runs()
-        assertEquals(listOf(Run.Plain("${FSI}a"), Run.Marked("\u202e"), Run.Plain(PDI)), runs)
+        val runs = listOf(Segment("a", false), Segment("\u2039U+202E\u203A", true)).runs()
+        assertEquals(listOf(Run.Plain("${FSI}a"), Run.Marked("\u2039U+202E\u203A"), Run.Plain(PDI)), runs)
     }
 
     @Test
     fun theWordsOfRunsAreOneStringWithTheMarksInPlace() {
-        val runs = Text(listOf(words("x "), content("a" to false, "\u202e" to true))).runs()
-        assertEquals("x ${FSI}a\u202e$PDI", runs.plain())
+        val runs = Text(listOf(words("x "), content("a" to false, "\u2039U+202E\u203A" to true))).runs()
+        assertEquals("x ${FSI}a\u2039U+202E\u203A$PDI", runs.plain())
     }
 
     @Test

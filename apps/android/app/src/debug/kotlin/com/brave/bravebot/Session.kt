@@ -58,10 +58,17 @@ fun startSession(listener: ChatListener): Running? {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val presenter = AtomicReference<ChatPresenter?>(null)
     val inForeground = AtomicBoolean(true)
+    val closed = AtomicBoolean(false)
     scope.launch {
         val connection = link.connection() ?: return@launch
         val session = connection.attach("s1")
+        if (closed.get()) return@launch
         presenter.set(ChatPresenter(link, session, listOf("confirm"), "recording", null, inForeground.get(), listener))
+        // A session closed while the presenter was being made stops it here: close() found none.
+        if (closed.get()) {
+            presenter.get()?.stop()
+            return@launch
+        }
         // A change of foreground while the presenter was being made is told to it now.
         presenter.get()?.setForeground(inForeground.get())
         host.advance()
@@ -80,6 +87,7 @@ fun startSession(listener: ChatListener): Running? {
         }
 
         override fun close() {
+            closed.set(true)
             presenter.get()?.stop()
             link.background()
             scope.cancel()

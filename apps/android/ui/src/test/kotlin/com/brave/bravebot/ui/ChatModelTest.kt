@@ -122,21 +122,20 @@ class ChatModelTest {
 
     @Test
     fun theModelOnlyWorksOutTheRowsThatChanged() {
+        val said = mutableListOf<uniffi.bravebot_session_bindings.Label>()
         val counting = object : Said by FakeSaid() {
-            var labelled = 0
-
             override fun label(label: uniffi.bravebot_session_bindings.Label): uniffi.bravebot_session_bindings.Text {
-                labelled++
+                said += label
                 return FakeSaid().label(label)
             }
         }
         val model = ChatModel(counting)
-        val withdrawn = ScreenRow(5uL, 1uL, ScreenRowBody.Withheld)
-        model.onChat(screen(), listOf(RowChange.Inserted(0uL, withdrawn)))
-        val first = counting.labelled
+        val withheld = ScreenRow(5uL, 1uL, ScreenRowBody.Withheld)
+        model.onChat(screen(), listOf(RowChange.Inserted(0uL, withheld)))
+        assertEquals(1, said.count { it == uniffi.bravebot_session_bindings.Label.WITHHELD })
         model.onChat(screen(), listOf(RowChange.Inserted(1uL, row(6uL))))
-        // The second change says the screen's own labels again, and the withheld row's not at all.
-        assertEquals(first + (first - 1), counting.labelled)
+        // The second change says the withheld row's words no more: its lines are kept.
+        assertEquals(1, said.count { it == uniffi.bravebot_session_bindings.Label.WITHHELD })
         assertEquals(listOf(5L, 6L), model.state.value.rows.map { it.id })
     }
 }
