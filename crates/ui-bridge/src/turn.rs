@@ -493,11 +493,15 @@ impl BridgeReporter {
     }
 
     /// A narration the bridge words itself: the sentence, and the words of it that are a command,
-    /// or `null`, so the window draws them as code without reading the sentence for them.
-    fn narrate_said(&self, said: &crate::account_words::Said) {
+    /// or `null`, so the window draws them as code without reading the sentence for them. Tagged
+    /// with `kind`, which of the catalog's notices this is, chosen by which caller this is and
+    /// never by the sentence, so a consumer that tells a notice from an ordinary narration (the
+    /// ACP bridge, [ACP-17](../../../docs/specs/acp.md#ACP-17)) reads the tag rather than the
+    /// text.
+    fn narrate_said(&self, kind: &'static str, said: &crate::account_words::Said) {
         self.say(
             "narration",
-            json!({ "text": said.sentence, "command": said.command }),
+            json!({ "text": said.sentence, "command": said.command, "kind": kind }),
         );
     }
 }
@@ -604,26 +608,31 @@ impl Reporter for BridgeReporter {
     }
 
     /// A summary could not be made and the turn goes on without it. Where it was the ChatGPT
-    /// account that failed the window is told in its own sentences, with the command the second
-    /// names beside it to draw as code. Any other failure is said in the terminal's words, as it
-    /// was.
+    /// account that failed the window is told in its own sentences, tagged `summary-failed`
+    /// ([ACP-17](../../../docs/specs/acp.md#ACP-17)), with the command the second names beside it
+    /// to draw as code. Any other failure is said in the terminal's words, untagged: ACP-17 reads
+    /// the tag to find the account's own two sentences, and nothing else.
     fn summary_failed(&mut self, why: Why) {
         match why {
             Why::Account(failure) => {
                 for said in crate::account_words::of_summary_failure(failure) {
-                    self.narrate_said(&said);
+                    self.narrate_said("summary-failed", &said);
                 }
             }
             Why::Category(_) => self.narration(report::summary_failed_in_the_terminals_words(why)),
         }
     }
 
-    /// The turn moved to the person's fallback model. Said in the window's own words where the
-    /// ChatGPT account was what failed, and in the terminal's otherwise.
+    /// The turn moved to the person's fallback model. Said in the window's own words and tagged
+    /// `fallback` ([ACP-17](../../../docs/specs/acp.md#ACP-17)) where the ChatGPT account was what
+    /// failed, and in the terminal's words, untagged, otherwise.
     fn fell_back(&mut self, from: &str, to: &str, why: Why) {
         match why {
             Why::Account(failure) => {
-                self.narrate_said(&crate::account_words::of_fall_back(failure, from, to));
+                self.narrate_said(
+                    "fallback",
+                    &crate::account_words::of_fall_back(failure, from, to),
+                );
             }
             Why::Category(_) => {
                 self.narration(report::fell_back_in_the_terminals_words(from, to, why));
