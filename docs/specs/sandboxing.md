@@ -4365,7 +4365,9 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   with the path and the access in a row the yes waits on, the reason, and a row saying a yes lasts
   until the conversation ends, saves nothing and marks the folder neither trusted nor believed.
   Only an answer on `path.reply` settles it. Nobody able to answer, a closed window, a cancelled
-  turn and an answer to another question are each a no. An editor over ACP is asked a permission
+  turn and an answer to another question are each a no. The bridge builds a workspace for each
+  turn and gives it the grants the session holds, so a yes reaches the path in every later turn of
+  the conversation. A resumed or forked conversation starts with none. An editor over ACP is asked a permission
   titled with the shown path, holding the terminal's lines for it, with "Allow for this session"
   and "Reject". Its allow is a yes on `path.reply`. A request without the access is not shown and
   is refused.
@@ -4479,6 +4481,7 @@ back.
 `verified-by: bravebot_tui::confirm::grants::a_path_longer_than_the_box_takes_no_yes_until_the_end_of_it_has_been_drawn`
 `verified-by: bravebot_tui::status::the_report_lists_the_paths_programs_were_let_reach`
 `verified-by: bravebot_cli::plain::a_path_is_asked_in_lines_and_only_a_yes_lets_programs_reach_it`
+`verified-by: bravebot_agent::workspace::a_workspace_given_what_the_session_kept_has_the_paths_it_was_let_reach`
 `verified-by: bravebot_ui_bridge::refusal::an_unanswerable_path_request_refuses`
 `verified-by: bravebot_ui_bridge::refusal::a_path_request_is_put_to_the_window_and_takes_no_answer_but_its_own`
 `verified-by: bravebot_ui_bridge::refusal::a_path_answer_answers_no_other_question`
