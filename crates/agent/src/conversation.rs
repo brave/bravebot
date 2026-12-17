@@ -24,7 +24,7 @@
 
 use crate::outcome::Diagnosis;
 use crate::request_view::Provenance;
-use bravebot_aichat::protocol::{Content, Message, Role};
+use bravebot_aichat::protocol::{Content, Message, Part, Role};
 #[cfg(test)]
 use bravebot_aichat::protocol::{ToolCallRequest, ToolCallRequestFunction};
 use bravebot_core::label::{Confidentiality, Integrity, Label};
@@ -397,6 +397,11 @@ const RETRIEVED_PROVENANCE: &str = "earlier excerpts";
 /// What an older message of excerpts is sent as once a later one has been added (RETRIEVE-8).
 pub const RETRIEVED_STUB: &str = "[earlier excerpts, no longer sent]";
 
+/// What the request carries in place of a picture or PDF it has left out after the service refused
+/// it (COMPACT-20). Fixed words: no file name, size, count or word of the service's reply.
+pub const MEDIA_STUB: &str = "[an earlier picture or PDF is no longer in this request; to look \
+at it again, read it and vet it again]";
+
 /// The record a session carries from one turn to the next.
 ///
 /// Not `Clone`: the quarantine holds the only copy of content nobody may read, and a second
@@ -524,6 +529,15 @@ pub struct Conversation {
     /// stub is made as a request is assembled, which is what leaves the record whole (COMPACT-6).
     /// Not part of a [`Snapshot`], for the reason `reads` is not.
     masked_before: usize,
+    /// How many of the oldest pictures and PDFs, counted over the messages in order, the request
+    /// carries as [`MEDIA_STUB`] (COMPACT-20).
+    ///
+    /// A count of parts the driver holds, so nothing here records what a file was or what a
+    /// service said. The messages keep their media: the stub is made as a request is assembled,
+    /// which leaves the record whole (COMPACT-6). Media added later is newer than every one the
+    /// count covers, so it is sent. Moved where a compaction replaces the messages holding the
+    /// media it counted. Not part of a [`Snapshot`], for the reason `masked_before` is not.
+    media_dropped: usize,
     /// Whether the planner has already been given the count and names of the skills the default
     /// listing leaves out (SKILL-18).
     ///
@@ -685,6 +699,7 @@ impl Conversation {
             carried_brief: None,
             opening_end: None,
             masked_before: 0,
+            media_dropped: 0,
             skills_overview_said: false,
             long_descriptions_said: false,
             scratch_said: false,
@@ -822,6 +837,13 @@ impl Conversation {
                 messages.push((Arc::clone(&stored.message), stored.provenance()));
             }
         }
+        // The pictures and PDFs in front of this message, which is what says whether one of its
+        // own is among the oldest the request leaves out (COMPACT-20). Counted only where the
+        // request leaves some out.
+        let mut media_before = match self.media_dropped {
+            0 => 0,
+            _ => exchange.iter().take(from).map(media_in).sum(),
+        };
         for (index, stored) in exchange.iter().enumerate().skip(from) {
             let message = &stored.message;
             let stub = if self.excerpts_stubbed(index) {
@@ -829,14 +851,22 @@ impl Conversation {
             } else {
                 self.stub_at(index)
             };
+            let held = media_in(stored);
             match stub {
                 Some(stub) => {
                     let mut stubbed = Message::clone(message);
                     stubbed.content = Content::Text(stub);
                     messages.push((Arc::new(stubbed), Provenance::Driver));
                 }
+                None if held > 0 && media_before < self.media_dropped => {
+                    let mut stubbed = Message::clone(message);
+                    stubbed.content =
+                        with_media_left_out(&message.content, media_before, self.media_dropped);
+                    messages.push((Arc::new(stubbed), stored.provenance()));
+                }
                 None => messages.push((Arc::clone(message), stored.provenance())),
             }
+            media_before += held;
 
             let Some(calls) = &message.tool_calls else {
                 continue;
@@ -1134,6 +1164,14 @@ impl Conversation {
         {
             return false;
         }
+        // The media the drain removes were in the opening, so the count of the oldest ones the
+        // request leaves out loses the ones it covered that are gone.
+        let before_the_mark: usize = self.messages[..mark.0].iter().map(media_in).sum();
+        let removed: usize = self.messages[mark.0..end].iter().map(media_in).sum();
+        self.media_dropped -= self
+            .media_dropped
+            .saturating_sub(before_the_mark)
+            .min(removed);
         self.messages.drain(mark.0..end);
         // The note is said after the opening, so what the drain removed was in front of it.
         if let Some(at) = &mut self.scratch_at
@@ -1455,6 +1493,42 @@ impl Conversation {
         let tokens = (freed / BYTES_PER_TOKEN) as u64;
         self.measured = self.measured.saturating_sub(tokens);
         Some(tokens)
+    }
+
+    /// Leave out of the request all but the newest half, rounded up, of the pictures and PDFs it
+    /// carries, and say how many that newly leaves out (COMPACT-20).
+    ///
+    /// The answer to a request the service refused as written, tried before a summary is asked for.
+    /// Decided from a count of the parts the conversation holds and nothing else: no part is
+    /// opened, and nothing the service said is read. `None` where the request carries at most one,
+    /// which changes nothing, so a conversation with no media goes on to COMPACT-14. The
+    /// messages keep their media (COMPACT-6): the request carries [`MEDIA_STUB`] in the place of
+    /// each part left out, which the next request assembled from this conversation does as well.
+    pub fn leave_out_older_media(&mut self) -> Option<usize> {
+        let before_the_request: usize = self.messages
+            [..self.retrieval_cut.min(self.messages.len())]
+            .iter()
+            .map(media_in)
+            .sum();
+        let in_the_request: usize = self.messages[self.retrieval_cut.min(self.messages.len())..]
+            .iter()
+            .map(media_in)
+            .sum();
+        // What the request holds of what is left out already, which is none of what sits in front
+        // of its start.
+        let sent =
+            in_the_request.saturating_sub(self.media_dropped.saturating_sub(before_the_request));
+        if sent < 2 {
+            return None;
+        }
+        let kept = sent.div_ceil(2);
+        self.media_dropped = (before_the_request + in_the_request).saturating_sub(kept);
+        Some(sent - kept)
+    }
+
+    /// How many of the oldest pictures and PDFs the request leaves out.
+    pub fn media_left_out(&self) -> usize {
+        self.media_dropped
     }
 
     /// The first of the last `kept` of these boundaries, which is where the recent part starts.
@@ -1985,6 +2059,10 @@ impl Conversation {
             Some(past) if past > 0 => past + 1 + carried.len(),
             _ => 0,
         };
+        // The oldest pictures and PDFs the request leaves out are the first in the messages, so
+        // the ones the summary replaces are the first of them to go (COMPACT-20).
+        let replaced_media: usize = self.messages[..boundary].iter().map(media_in).sum();
+        self.media_dropped = self.media_dropped.saturating_sub(replaced_media);
         self.opening_end = None;
         self.prompt_at = self
             .prompt_at
@@ -2481,6 +2559,7 @@ impl Conversation {
             carried_brief: None,
             opening_end: None,
             masked_before: 0,
+            media_dropped: 0,
             skills_overview_said: false,
             long_descriptions_said: false,
             scratch_said: false,
@@ -2685,6 +2764,46 @@ const SKILL_KEPT_BYTES: usize = 5_000 * BYTES_PER_TOKEN;
 
 /// The most of all skills sent again after one summary, about 25,000 tokens.
 const SKILLS_KEPT_BYTES: usize = 25_000 * BYTES_PER_TOKEN;
+
+/// How many pictures and PDFs a stored message carries, which is how many `ImageUrl` parts it has.
+///
+/// A count of parts: nothing here opens a part or tells a picture from a PDF.
+fn media_in(stored: &Stored) -> usize {
+    match &stored.message.content {
+        Content::Text(_) => 0,
+        Content::Parts(parts) => parts
+            .iter()
+            .filter(|part| matches!(part, Part::ImageUrl { .. }))
+            .count(),
+    }
+}
+
+/// `content` with each picture or PDF whose place among all of them is before `dropped` replaced by
+/// [`MEDIA_STUB`], where the first one it holds is the `before`th (COMPACT-20).
+fn with_media_left_out(content: &Content, before: usize, dropped: usize) -> Content {
+    let Content::Parts(parts) = content else {
+        return content.clone();
+    };
+    let mut place = before;
+    Content::Parts(
+        parts
+            .iter()
+            .map(|part| match part {
+                Part::ImageUrl { .. } => {
+                    let left_out = place < dropped;
+                    place += 1;
+                    match left_out {
+                        true => Part::Text {
+                            text: MEDIA_STUB.to_string(),
+                        },
+                        false => part.clone(),
+                    }
+                }
+                other => other.clone(),
+            })
+            .collect(),
+    )
+}
 
 /// What a message adds to a request, in bytes: its text and the calls it carries.
 ///
@@ -6562,6 +6681,216 @@ mod tests {
             .map(|m| m.content.text())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// A user message carrying a picture or PDF as one part and `words` as another.
+    fn a_message_with_media(words: &str, media: &[&str]) -> Message {
+        let mut parts = vec![Part::Text {
+            text: words.to_string(),
+        }];
+        parts.extend(media.iter().map(|url| Part::ImageUrl {
+            image_url: bravebot_aichat::protocol::ImageUrl {
+                url: (*url).to_string(),
+            },
+        }));
+        Message::user_parts(parts)
+    }
+
+    /// The pictures and PDFs, in order, that a request assembled from `conversation` carries.
+    fn media_sent(conversation: &Conversation) -> Vec<String> {
+        conversation
+            .with_system("sys")
+            .iter()
+            .filter_map(|message| match &message.content {
+                Content::Parts(parts) => Some(parts.clone()),
+                Content::Text(_) => None,
+            })
+            .flatten()
+            .filter_map(|part| match part {
+                Part::ImageUrl { image_url } => Some(image_url.url),
+                Part::Text { .. } => None,
+            })
+            .collect()
+    }
+
+    /// Four pictures or PDFs over three messages, the oldest first.
+    fn a_conversation_with_four_pictures() -> Conversation {
+        let mut conversation = Conversation::new();
+        conversation.push(a_message_with_media("first", &["data:p1", "data:p2"]));
+        conversation.push(Message::assistant("seen"));
+        conversation.push(a_message_with_media("second", &["data:p3"]));
+        conversation.push(Message::assistant("seen"));
+        conversation.push(a_message_with_media("third", &["data:p4"]));
+        conversation
+    }
+
+    /// COMPACT-20: the request keeps the newer half of the pictures and PDFs, the older ones are
+    /// the fixed sentence, and the part that stood in a message with words keeps its words.
+    #[test]
+    fn leaving_media_out_keeps_the_newest_in_the_request() {
+        let mut conversation = a_conversation_with_four_pictures();
+        assert_eq!(media_sent(&conversation).len(), 4);
+
+        assert_eq!(conversation.leave_out_older_media(), Some(2));
+
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+        let text = sent_text(&conversation);
+        assert_eq!(text.matches(MEDIA_STUB).count(), 2, "{text}");
+        assert!(text.contains("first") && text.contains("second"), "{text}");
+
+        // Left out once, the rest of the older half goes on the next ask: three of two is one.
+        assert_eq!(conversation.leave_out_older_media(), Some(1));
+        assert_eq!(media_sent(&conversation), ["data:p4"]);
+        assert_eq!(conversation.leave_out_older_media(), None);
+        assert_eq!(media_sent(&conversation), ["data:p4"]);
+    }
+
+    /// COMPACT-6 and COMPACT-20: the record is whole, in the snapshot and in what a restored
+    /// session sends.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn leaving_media_out_leaves_the_stored_conversation_whole() {
+        let mut conversation = a_conversation_with_four_pictures();
+        let before = serde_json::to_string(&conversation.snapshot()).expect("a record");
+
+        assert!(conversation.leave_out_older_media().is_some());
+
+        let after = serde_json::to_string(&conversation.snapshot()).expect("a record");
+        assert_eq!(before, after, "the stored conversation changed");
+        assert!(after.contains("data:p1") && after.contains("data:p2"));
+        assert!(!after.contains(MEDIA_STUB), "{after}");
+        let restored = Conversation::restored(serde_json::from_str(&after).expect("reads back"));
+        assert_eq!(
+            media_sent(&restored).len(),
+            4,
+            "a restored session sends all of it again"
+        );
+    }
+
+    /// COMPACT-20: with no picture or PDF, or one, nothing changes, so the turn goes on to the
+    /// compaction.
+    #[test]
+    fn leaving_media_out_changes_nothing_with_at_most_one_picture() {
+        let mut conversation = Conversation::new();
+        conversation.push(Message::user("words only"));
+        conversation.push(Message::assistant("ok"));
+        let sent = sent_text(&conversation);
+        assert_eq!(conversation.leave_out_older_media(), None);
+        assert_eq!(sent_text(&conversation), sent);
+
+        conversation.push(a_message_with_media("one", &["data:only"]));
+        assert_eq!(conversation.leave_out_older_media(), None);
+        assert_eq!(media_sent(&conversation), ["data:only"]);
+        assert_eq!(conversation.media_left_out(), 0);
+    }
+
+    /// COMPACT-20: pictures before the retrieval cut count neither as sent nor as removed
+    /// from the request on a retry.
+    #[test]
+    fn leaving_media_out_counts_only_pictures_after_the_retrieval_cut() {
+        let mut conversation = a_conversation_with_four_pictures();
+        conversation.cut_for_retrieval(2);
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+
+        assert_eq!(conversation.leave_out_older_media(), Some(1));
+        assert_eq!(media_sent(&conversation), ["data:p4"]);
+        assert_eq!(sent_text(&conversation).matches(MEDIA_STUB).count(), 1);
+        assert_eq!(conversation.leave_out_older_media(), None);
+        assert_eq!(media_sent(&conversation), ["data:p4"]);
+    }
+
+    /// COMPACT-20: media added after the request was cut down is sent, and the older still is not.
+    #[test]
+    fn media_added_after_a_cut_is_sent() {
+        let mut conversation = a_conversation_with_four_pictures();
+        assert!(conversation.leave_out_older_media().is_some());
+        conversation.push(Message::assistant("seen"));
+        conversation.push(a_message_with_media("fourth", &["data:p5"]));
+
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4", "data:p5"]);
+    }
+
+    /// COMPACT-20: where a summary replaces the messages holding the left-out media, the count
+    /// goes with them, so the newer media are sent rather than counted as left out.
+    #[test]
+    fn a_compaction_clears_the_media_it_replaced() {
+        let mut conversation = a_conversation_with_four_pictures();
+        assert!(conversation.leave_out_older_media().is_some());
+        assert_eq!(conversation.media_left_out(), 2);
+
+        // The first two messages hold p1 and p2, the two left out.
+        conversation.compacted(2, "they sent two pictures");
+
+        assert_eq!(conversation.media_left_out(), 0);
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+    }
+
+    /// COMPACT-20: a summary that replaces only some of the left-out media leaves the count of the
+    /// rest, in the same place among the messages.
+    #[test]
+    fn a_compaction_of_part_of_the_left_out_media_keeps_the_rest_of_the_count() {
+        let mut conversation = Conversation::new();
+        conversation.push(a_message_with_media("first", &["data:p1"]));
+        conversation.push(Message::assistant("seen"));
+        conversation.push(a_message_with_media("second", &["data:p2"]));
+        conversation.push(Message::assistant("seen"));
+        conversation.push(a_message_with_media("third", &["data:p3", "data:p4"]));
+        assert_eq!(conversation.leave_out_older_media(), Some(2));
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+
+        conversation.compacted(2, "they sent a picture");
+
+        assert_eq!(conversation.media_left_out(), 1);
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+    }
+
+    /// COMPACT-20: a prompt handed back to the box takes its media with it, and the count of what
+    /// was left out loses what that removed, so it does not reach a picture added afterwards.
+    #[test]
+    fn handing_a_prompt_back_moves_the_media_count() {
+        let mut conversation = Conversation::new();
+        conversation.push(a_message_with_media("old", &["data:p1"]));
+        conversation.push(Message::assistant("seen"));
+        let mark = conversation.mark();
+        conversation.push(a_message_with_media(
+            "typed",
+            &["data:p2", "data:p3", "data:p4"],
+        ));
+        conversation.opening_done();
+        assert_eq!(conversation.leave_out_older_media(), Some(2));
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+
+        assert!(conversation.forget_since(mark));
+
+        // p1 is still left out, and the count did not keep the two it had reached in the prompt.
+        assert_eq!(conversation.media_left_out(), 1);
+        conversation.push(Message::assistant("seen"));
+        conversation.push(a_message_with_media("again", &["data:p5"]));
+        assert_eq!(media_sent(&conversation), ["data:p5"]);
+    }
+
+    /// COMPACT-18 and COMPACT-20 together: a stubbed result that held a picture does not shift the
+    /// count of the pictures after it.
+    #[test]
+    fn a_stub_in_front_of_media_does_not_change_which_are_left_out() {
+        let mut conversation = Conversation::new();
+        conversation.push(Message::user("look at the build log"));
+        a_round_that_read(
+            &mut conversation,
+            "call-1",
+            "read_file",
+            "FIRST ".repeat(20_000),
+        );
+        conversation.push(a_message_with_media("pictures", &["data:p1", "data:p2"]));
+        conversation.push(Message::assistant("seen"));
+        for (prompt, answer) in [("second", "b"), ("third", "c"), ("fourth", "d")] {
+            conversation.push(Message::user(prompt));
+            conversation.push(Message::assistant(answer));
+        }
+        assert!(conversation.mask_old_results().is_some());
+
+        assert_eq!(conversation.leave_out_older_media(), Some(1));
+        assert_eq!(media_sent(&conversation), ["data:p2"]);
     }
 
     /// COMPACT-18: the result of an old call is a stub in the request and whole in the record, and

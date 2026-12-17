@@ -49379,6 +49379,66 @@ fn a_pdf_a_person_lets_through_is_attached_as_a_file() {
     );
 }
 
+/// A PDF that needs a password, as the integration tests of the workspace build it: a standard
+/// security handler, revision 3, with a stored user value for some password and not the empty one.
+fn a_pdf_that_needs_a_password() -> Vec<u8> {
+    "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R /Encrypt << /Filter /Standard /V 2 /R 3 /Length 128 /O <0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20> /U <756fab58ab21490181e010c0b6976f0200000000000000000000000000000000> /P -44 >> /ID [<404142434445464748494a4b4c4d4e4f> <404142434445464748494a4b4c4d4e4f>] >>\nstartxref\n0\n%%EOF\n"
+        .as_bytes()
+        .to_vec()
+}
+
+/// A reference to a file nothing has read yet, in a directory nobody vouched for, is opened by the
+/// deferred read (`attachment_text`), which never asks a PDF for its password: the label of that
+/// read is the planner's to learn nothing from, and the check and the person are given the file as
+/// it is.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_held_pdf_that_needs_a_password_is_carried_uninspected() {
+    use base64::Engine;
+    let locked = a_pdf_that_needs_a_password();
+    let uri = format!(
+        "data:application/pdf;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&locked)
+    );
+    let cache = Scratch::new("vet-unread-locked-pdf-cache");
+    let mut confirmer = ShownAfterAVet::new(true);
+    let shown = confirmer.shown.clone();
+    let (sent, _sink, _conversation) = vet_a_picture_after(
+        "vet-unread-locked-pdf",
+        ("locked.pdf", locked.clone()),
+        tool_request("list_files", r#"{"directory":"."}"#),
+        bravebot_core::trust::TrustStore::new("/work"),
+        A_SAFE_VERDICT,
+        Task::new("read the locked file"),
+        Some(cache.path.clone()),
+        &mut confirmer,
+        |config| {
+            let model = config.default_model.clone();
+            config.adopt_inputs(&model, &["text".to_string(), "file".to_string()]);
+        },
+    );
+
+    assert!(
+        !sent.iter().any(|body| body.contains("needs a password")),
+        "a held PDF was refused for its password: {sent:?}"
+    );
+    let asked = shown.lock().unwrap();
+    let picture = asked
+        .first()
+        .and_then(|request| request.picture.as_ref())
+        .expect("the person was not handed a copy, so the file was not opened");
+    assert_eq!(picture.media, "application/pdf");
+    assert_eq!(picture.bytes, locked.len());
+    let check = sent
+        .iter()
+        .find(|body| body.contains(A_CHECK_ASKING))
+        .expect("no check was made");
+    assert!(
+        check.contains(&uri),
+        "the check was not shown the file as it is: {check}"
+    );
+}
+
 /// The line the trail keeps about one release, which is the entry a reader checks a promotion
 /// against. Picked out by the sentence the promotion writes rather than by the gate alone, since
 /// accepting the reference and releasing the bytes for a screen pass the same gate.
@@ -58298,6 +58358,429 @@ fn a_refusal_with_nothing_to_cut_is_reported_without_a_summary() {
         "a summariser was asked with nothing to cut: {bodies:#?}"
     );
     assert_eq!(bodies.len(), 2, "{bodies:#?}");
+}
+
+/// The sentence the person is told when a refused request is sent again with the older pictures and
+/// PDFs left out (COMPACT-20), as a part of the catalog's entry that no figure or name changes.
+const MEDIA_LEFT_OUT_TOLD: &str = "the older pictures and PDFs were left out of it";
+
+/// The words the request carries in place of a picture or PDF it leaves out (COMPACT-20).
+const MEDIA_LEFT_OUT_STUB: &str = "is no longer in this request";
+
+/// A session of four messages of pictures and PDFs, two to a message, oldest first: six pictures and
+/// two PDFs, each a part of its own that a request carries as an `image_url` part.
+fn a_conversation_holding_eight_files() -> bravebot_agent::Conversation {
+    use bravebot_aichat::protocol::{ImageUrl, Message, Part};
+    let part = |url: &str| Part::ImageUrl {
+        image_url: ImageUrl {
+            url: url.to_string(),
+        },
+    };
+    let mut conversation = bravebot_agent::Conversation::new();
+    for (words, files) in [
+        ("first pair", ["FILE-1-PNG", "FILE-2-PNG"]),
+        ("second pair", ["FILE-3-PNG", "FILE-4-PDF"]),
+        ("third pair", ["FILE-5-PNG", "FILE-6-PNG"]),
+        ("fourth pair", ["FILE-7-PDF", "FILE-8-PNG"]),
+    ] {
+        let mut parts = vec![Part::Text {
+            text: words.to_string(),
+        }];
+        parts.extend(files.iter().map(|file| {
+            let kind = match file.ends_with("PDF") {
+                true => "application/pdf",
+                false => "image/png",
+            };
+            part(&format!("data:{kind};base64,{file}"))
+        }));
+        conversation.push(Message::user_parts(parts));
+        conversation.push(Message::assistant("seen"));
+    }
+    conversation
+}
+
+/// The pictures and PDFs, in order, that a request body carries, by the marker each was given.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn files_in_the_request(body: &str) -> Vec<String> {
+    let sent: serde_json::Value = serde_json::from_str(body).expect("json");
+    sent["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter_map(|message| message["content"].as_array())
+        .flatten()
+        .filter(|part| part["type"] == "image_url")
+        .map(|part| {
+            let url = part["image_url"]["url"].as_str().expect("a url");
+            url.rsplit_once("base64,")
+                .map_or(url, |(_, marker)| marker)
+                .to_string()
+        })
+        .collect()
+}
+
+/// One turn over `conversation` against `script`, with what the person was told and every request.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_refused_over_files(
+    name: &str,
+    conversation: &mut bravebot_agent::Conversation,
+    script: Vec<Served>,
+) -> (
+    Result<turn::Outcome, turn::TurnError>,
+    Vec<String>,
+    Vec<String>,
+) {
+    let scratch = Scratch::new(name);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_script(script);
+    let config = config_with_budget(&endpoint, 1_000_000);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let outcome = take_a_turn_reporting(
+        &config,
+        &workspace,
+        conversation,
+        Task::new("what is in them"),
+        &mut reporter,
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    (outcome, received.try_iter().collect(), reporter.narration)
+}
+
+/// COMPACT-20: a request refused as written that carries pictures and PDFs is sent again with the
+/// older half replaced by a fixed sentence, before any summary is asked for, and the person is told.
+/// The record keeps every file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_request_refused_as_written_is_sent_again_with_the_older_files_left_out() {
+    let mut conversation = a_conversation_holding_eight_files();
+
+    // The refusal and the client's own resend without breakpoints, refused the same way, then the
+    // answer.
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-after-a-400",
+        &mut conversation,
+        vec![
+            Served::Status(400),
+            Served::Status(400),
+            Served::Reply(reply_with("two pictures and two PDFs")),
+        ],
+    );
+
+    outcome.expect("the request sent again is answered");
+    assert_eq!(bodies.len(), 3, "{bodies:#?}");
+    assert_eq!(files_in_the_request(&bodies[0]).len(), 8, "{}", bodies[0]);
+    assert_eq!(
+        files_in_the_request(&bodies[2]),
+        ["FILE-5-PNG", "FILE-6-PNG", "FILE-7-PDF", "FILE-8-PNG"],
+        "the newest half was not the part kept: {}",
+        bodies[2]
+    );
+    assert_eq!(
+        bodies[2].matches(MEDIA_LEFT_OUT_STUB).count(),
+        4,
+        "the four older files were not each replaced by the sentence: {}",
+        bodies[2]
+    );
+    assert!(
+        !bodies.iter().any(|body| body.contains(A_SUMMARY_ASKING)),
+        "a summary was asked for before the files were left out: {bodies:#?}"
+    );
+    let told = narration
+        .iter()
+        .filter(|line| line.contains(MEDIA_LEFT_OUT_TOLD))
+        .count();
+    assert_eq!(told, 1, "the person was not told once: {narration:?}");
+    // COMPACT-6: the record still holds all eight.
+    let record = serde_json::to_string(&conversation.snapshot()).expect("a record");
+    for n in 1..=8 {
+        assert!(
+            record.contains(&format!("FILE-{n}-")),
+            "file {n} left the record: {record}"
+        );
+    }
+    assert!(!record.contains(MEDIA_LEFT_OUT_STUB), "{record}");
+}
+
+/// COMPACT-20: the same for a 413, the status a service uses to say the body is larger than it
+/// takes. The client does not resend a 413, so the request sent again is the second.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_request_refused_as_too_large_is_sent_again_with_the_older_files_left_out() {
+    let mut conversation = a_conversation_holding_eight_files();
+
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-after-a-413",
+        &mut conversation,
+        vec![
+            Served::Status(413),
+            Served::Reply(reply_with("two pictures and two PDFs")),
+        ],
+    );
+
+    outcome.expect("the request sent again is answered");
+    assert_eq!(bodies.len(), 2, "{bodies:#?}");
+    assert_eq!(files_in_the_request(&bodies[0]).len(), 8, "{}", bodies[0]);
+    assert_eq!(
+        files_in_the_request(&bodies[1]),
+        ["FILE-5-PNG", "FILE-6-PNG", "FILE-7-PDF", "FILE-8-PNG"],
+        "{}",
+        bodies[1]
+    );
+    assert_eq!(bodies[1].matches(MEDIA_LEFT_OUT_STUB).count(), 4);
+    assert_eq!(
+        narration
+            .iter()
+            .filter(|line| line.contains(MEDIA_LEFT_OUT_TOLD))
+            .count(),
+        1,
+        "{narration:?}"
+    );
+}
+
+/// COMPACT-20: the media drop is tried once a turn. A second 413 is the turn's failure and no
+/// third request is made, and the person is told once.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_second_413_is_reported_and_leaves_no_more_files_out() {
+    let mut conversation = a_conversation_holding_eight_files();
+
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-after-a-413-twice",
+        &mut conversation,
+        vec![
+            Served::Status(413),
+            Served::Status(413),
+            Served::Reply(reply_with("never asked for")),
+        ],
+    );
+
+    outcome.expect_err("a second refusal is reported");
+    assert_eq!(
+        bodies.len(),
+        2,
+        "a request was sent a third time: {bodies:#?}"
+    );
+    assert_eq!(files_in_the_request(&bodies[1]).len(), 4, "{}", bodies[1]);
+    assert_eq!(
+        narration
+            .iter()
+            .filter(|line| line.contains(MEDIA_LEFT_OUT_TOLD))
+            .count(),
+        1,
+        "{narration:?}"
+    );
+}
+
+/// COMPACT-20 and COMPACT-14: after the media drop a second refusal as written is not answered by
+/// leaving out more, and with nothing to cut it is not answered with a summary either: the turn
+/// fails with the request that left the files out sent twice.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_second_400_after_the_files_were_left_out_leaves_out_no_more() {
+    use bravebot_aichat::protocol::{ImageUrl, Message, Part};
+    // One exchange holding all eight, so that with the prompt of this turn there are two exchanges
+    // and COMPACT-4 has no cut.
+    let mut parts = vec![Part::Text {
+        text: "all of them".to_string(),
+    }];
+    parts.extend((1..=8).map(|n| Part::ImageUrl {
+        image_url: ImageUrl {
+            url: format!("data:image/png;base64,FILE-{n}-PNG"),
+        },
+    }));
+    let mut conversation = bravebot_agent::Conversation::new();
+    conversation.push(Message::user_parts(parts));
+    conversation.push(Message::assistant("seen"));
+
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-after-a-400-twice",
+        &mut conversation,
+        vec![
+            Served::Status(400),
+            Served::Status(400),
+            Served::Status(400),
+            Served::Status(400),
+            Served::Reply(reply_with("never asked for")),
+        ],
+    );
+
+    outcome.expect_err("a second refusal is reported");
+    assert_eq!(bodies.len(), 4, "{bodies:#?}");
+    assert_eq!(files_in_the_request(&bodies[2]).len(), 4, "{}", bodies[2]);
+    assert_eq!(
+        files_in_the_request(&bodies[3]),
+        files_in_the_request(&bodies[2]),
+        "the second refusal was answered by leaving out more"
+    );
+    assert!(
+        !bodies.iter().any(|body| body.contains(A_SUMMARY_ASKING)),
+        "{bodies:#?}"
+    );
+    assert_eq!(
+        narration
+            .iter()
+            .filter(|line| line.contains(MEDIA_LEFT_OUT_TOLD))
+            .count(),
+        1,
+        "{narration:?}"
+    );
+}
+
+/// COMPACT-20 and COMPACT-14: the files are left out before the summary, and the compaction is then
+/// still made once for the refusal that follows, so the second arm is not shadowed by the first.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_refusal_after_the_files_were_left_out_still_compacts_once() {
+    let mut conversation = a_conversation_holding_eight_files();
+    for (prompt, answer) in [
+        ("port the parser to the new lexer", "started on it"),
+        ("what about the error type", "widened it"),
+        ("now the tests", "updated them"),
+        ("carry on", "carrying on"),
+    ] {
+        conversation.push(bravebot_aichat::protocol::Message::user(prompt));
+        conversation.push(bravebot_aichat::protocol::Message::assistant(answer));
+    }
+    conversation.measured(50_000);
+
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-then-compaction",
+        &mut conversation,
+        vec![
+            Served::Status(400),
+            Served::Status(400),
+            Served::Status(400),
+            Served::Status(400),
+            Served::Reply(reply_with("they sent pictures and PDFs")),
+            Served::Reply(reply_with("done")),
+        ],
+    );
+
+    outcome.expect("the request sent after the summary is answered");
+    assert_eq!(bodies.len(), 6, "{bodies:#?}");
+    assert_eq!(files_in_the_request(&bodies[2]).len(), 4, "{}", bodies[2]);
+    assert!(bodies[4].contains(A_SUMMARY_ASKING), "{}", bodies[4]);
+    assert_eq!(
+        narration
+            .iter()
+            .filter(|line| line.contains(MEDIA_LEFT_OUT_TOLD))
+            .count(),
+        1,
+        "{narration:?}"
+    );
+}
+
+/// COMPACT-20: a 413 over a conversation with no picture or PDF, or one, changes nothing: the
+/// request is not sent again, no summary is asked for, and the person is told nothing about files.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_413_with_nothing_to_leave_out_is_reported_as_it_was() {
+    let mut with_none = a_long_conversation();
+    let mut with_one = bravebot_agent::Conversation::new();
+    with_one.push(bravebot_aichat::protocol::Message::user_parts(vec![
+        bravebot_aichat::protocol::Part::Text {
+            text: "one file".to_string(),
+        },
+        bravebot_aichat::protocol::Part::ImageUrl {
+            image_url: bravebot_aichat::protocol::ImageUrl {
+                url: "data:image/png;base64,FILE-ONLY".to_string(),
+            },
+        },
+    ]));
+    with_one.push(bravebot_aichat::protocol::Message::assistant("seen"));
+
+    for (name, conversation) in [("none", &mut with_none), ("one", &mut with_one)] {
+        let (outcome, bodies, narration) = a_turn_refused_over_files(
+            &format!("media-413-with-{name}"),
+            conversation,
+            vec![
+                Served::Status(413),
+                Served::Reply(reply_with("never asked for")),
+            ],
+        );
+
+        outcome.expect_err("the refusal is reported");
+        assert_eq!(bodies.len(), 1, "{name}: {bodies:#?}");
+        assert!(
+            !narration
+                .iter()
+                .any(|line| line.contains(MEDIA_LEFT_OUT_TOLD)),
+            "{name}: {narration:?}"
+        );
+    }
+}
+
+/// COMPACT-20: with at most one picture or PDF, the media drop changes nothing. A 400 goes
+/// straight to compaction (COMPACT-14), and the person is told nothing about files.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_400_with_nothing_to_leave_out_is_answered_with_the_compaction() {
+    let mut conversation = a_long_conversation();
+
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-400-with-none",
+        &mut conversation,
+        vec![
+            Served::Status(400),
+            Served::Status(400),
+            Served::Reply(reply_with("they are porting the parser")),
+            Served::Reply(reply_with("done")),
+        ],
+    );
+
+    outcome.expect("the request after the summary is answered");
+    assert_eq!(bodies.len(), 4, "{bodies:#?}");
+    assert!(bodies[2].contains(A_SUMMARY_ASKING), "{}", bodies[2]);
+    assert!(
+        !narration
+            .iter()
+            .any(|line| line.contains(MEDIA_LEFT_OUT_TOLD)),
+        "{narration:?}"
+    );
+}
+
+/// COMPACT-14, BACKEND-37 and COMPACT-20: what the service wrote in its refusal reaches neither the
+/// person's line nor the request sent again. The stand-in's body and header carry marker words.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn what_the_refusal_wrote_reaches_neither_the_notice_nor_the_request_sent_again() {
+    for status in [400, 413] {
+        let mut conversation = a_conversation_holding_eight_files();
+        let script = match status {
+            400 => vec![
+                Served::DiagnosticStatus(400),
+                Served::DiagnosticStatus(400),
+                Served::Reply(reply_with("answered")),
+            ],
+            _ => vec![
+                Served::DiagnosticStatus(413),
+                Served::Reply(reply_with("answered")),
+            ],
+        };
+
+        let (outcome, bodies, narration) =
+            a_turn_refused_over_files("media-refusal-body", &mut conversation, script);
+
+        outcome.expect("the request sent again is answered");
+        let sent_again = bodies.last().expect("a request sent again");
+        assert_eq!(files_in_the_request(sent_again).len(), 4, "{status}");
+        assert!(
+            narration
+                .iter()
+                .any(|line| line.contains(MEDIA_LEFT_OUT_TOLD)),
+            "{status}: the person was not told: {narration:?}"
+        );
+        for marker in ["PRIVATE_RESPONSE_SENTINEL", "PRIVATE_HEADER_SENTINEL"] {
+            assert!(
+                !sent_again.contains(marker),
+                "{status}: {marker} reached the request sent again"
+            );
+            assert!(
+                !narration.iter().any(|line| line.contains(marker)),
+                "{status}: {marker} reached the notice: {narration:?}"
+            );
+        }
+    }
 }
 
 /// The exchange in a summariser's request is the part compaction gives up, so a breakpoint on the

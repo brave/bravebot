@@ -235,6 +235,17 @@ it from content would be deciding a destination from content. A file cannot beco
 holding something that looks like one, and a picture cannot become text by being called `.txt`:
 either way the extension is what was decided from, and it is part of a path a person can read.
 
+**A PDF that needs a password to open is refused where the kernel labelled the read trusted.** The
+read of a PDF under a trusted label, a dropped file or a path a person vouched for, asks the bytes
+it already holds whether the file has a Standard security handler whose stored user value does not
+validate against the empty password. If it does, the read fails with an error that names the file
+and holds no byte of it. A PDF with no encryption, one that restricts permissions only, and one the
+check cannot parse or does not support is carried. A read under an untrusted label, a `path_ref`, a
+deferred slot and a processor input are not inspected and carry the file as it is. The check runs
+after the length check, so a file over the cap is refused for its length. The branch is on the bytes
+of a file the kernel labelled trusted, as the scaling of a dropped picture is ([DROP-4](../dropping.md#DROP-4)),
+and it yields one bit. The cost of the uninspected reads is under [Known costs](#known-costs).
+
 `verified-by: bravebot_agent::turn::a_picture_is_never_shown_to_the_planner`
 `verified-by: bravebot_agent::turn::a_picture_is_not_offered_for_vouching`
 `verified-by: bravebot_agent::turn::a_reference_is_offered_for_vouching_whatever_the_name_behind_it_is`
@@ -244,6 +255,9 @@ either way the extension is what was decided from, and it is part of a path a pe
 `verified-by: bravebot_agent::turn::the_line_under_a_read_of_a_picture_gives_the_count_of_bytes_it_was_read_as_at_any_size`
 `verified-by: bravebot_agent::workspace::the_media_type_comes_from_the_extension`
 `verified-by: bravebot_agent::workspace::a_file_that_names_no_picture_is_not_one`
+`verified-by: bravebot_agent::workspace::a_read_file_of_a_pdf_that_needs_a_password_is_refused_and_the_same_file_under_an_untrusted_label_is_carried`
+`verified-by: bravebot_agent::workspace::a_dropped_pdf_that_needs_a_password_under_an_untrusted_label_is_carried`
+`verified-by: bravebot_agent::turn::a_held_pdf_that_needs_a_password_is_carried_uninspected`
 
 <a id="READ-6"></a>
 ### READ-6: the tool's own description sends a question about change to the token, and says what the token does not settle
@@ -587,3 +601,11 @@ outputs under their ordinary trust and release rules:
 
 Use the cells view to inspect source without displaying saved outputs. Keep notebooks with
 unreviewed saved outputs outside trusted directories unless those outputs have been removed.
+
+- **A PDF that needs a password reaches the provider where the read was not inspected.** Only a read
+  under a trusted label asks a PDF whether it needs a password ([READ-5](#READ-5)). The same file
+  read under an untrusted label, through a `path_ref`, into a deferred slot or as a processor input
+  is carried, and the provider's refusal answers it. The retry of
+  [COMPACT-20](../compaction.md#COMPACT-20) runs for a refusal of this kind (a 400, 422 or 413, or the
+  context-full failure) when the request carries more than one picture or PDF. It does not cure a
+  password refusal, because the file is still sent.
