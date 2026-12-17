@@ -1601,7 +1601,7 @@ strip:
 checksums:
 	@cd dist && rm -f ./*.sha256 SHA256SUMS && \
 	for f in $(BINARY)-*; do \
-		case "$$f" in bravebot-rpc-*|bravebot-ui-files-*|bravebot-desktop-*) continue;; esac; \
+		case "$$f" in bravebot-rpc-*|bravebot-acp-*|bravebot-ui-files-*|bravebot-desktop-*) continue;; esac; \
 		shasum -a 256 "$$f" | awk '{print $$1}' > "$$f.sha256"; \
 		shasum -a 256 "$$f" >> SHA256SUMS; \
 	done
@@ -1781,8 +1781,9 @@ endef
 
 # `docker create` on a scratch image needs a command argument even though it never
 # runs; the container exists only so the binary can be copied out. Every target's image also
-# holds the desktop application's two executables, which land beside the CLI under the names
-# `app-bundles`, `app-bundles-linux` and `app-bundles-windows` read, and are stripped with it.
+# holds the desktop application's two executables and its editor server `bravebot-acp`, which
+# land beside the CLI under the names `app-bundles`, `app-bundles-linux` and `app-bundles-windows`
+# read, and are stripped with it.
 # Windows adds the installer's setup program and launcher, which `app-tars-windows` reads. The
 # Windows executables get the `.exe` the CLI asset beside them has, since that is the name the
 # bundle carries.
@@ -1791,9 +1792,9 @@ define extract
 	docker rm -f tmp-$(BINARY)-$(2) 2>/dev/null || true
 	docker create --name tmp-$(BINARY)-$(2) $(1) /dev/null
 	docker cp tmp-$(BINARY)-$(2):/$(BINARY) dist/$(call artifact,$(2))
-	$(if $(or $(findstring darwin,$(2)),$(findstring linux,$(2))),for helper in bravebot-rpc bravebot-ui-files; do \
+	$(if $(or $(findstring darwin,$(2)),$(findstring linux,$(2))),for helper in bravebot-rpc bravebot-acp bravebot-ui-files; do \
 		docker cp tmp-$(BINARY)-$(2):/$$helper dist/$$helper-$(2) || exit 1; done)
-	$(if $(findstring windows,$(2)),for helper in bravebot-rpc bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do \
+	$(if $(findstring windows,$(2)),for helper in bravebot-rpc bravebot-acp bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do \
 		docker cp tmp-$(BINARY)-$(2):/$$helper dist/$$helper-$(2).exe || exit 1; done)
 	docker rm tmp-$(BINARY)-$(2)
 endef

@@ -30,8 +30,9 @@ RUN --mount=type=secret,id=bravebot_env,target=/run/secrets/bravebot_env \
 
 # Normalise the artifact name so extraction does not need to know about .exe.
 #
-# Every target also keeps the desktop application's two executables, which the build above has
-# already compiled with the rest of the workspace: `make app-release` packages the Mac pair into
+# Every target also keeps the desktop application's two executables and its editor server
+# `bravebot-acp`, which the build above has already compiled with the rest of the workspace.
+# Nothing packages `bravebot-acp` yet. `make app-release` packages the Mac pair into
 # disk images, `make app-release-linux` packages the Linux pair into .deb and .rpm, and
 # `make app-bundles-windows` packages the Windows pair. Windows also keeps the setup program and
 # the launcher of its installer, which `make app-tars-windows` puts beside the bundle. The Windows
@@ -46,9 +47,10 @@ RUN mkdir -p /out \
     && case "$TARGET" in \
          *-apple-darwin|*-unknown-linux-gnu) \
            cp "/src/target/${TARGET}/release/bravebot-rpc" \
+              "/src/target/${TARGET}/release/bravebot-acp" \
               "/src/target/${TARGET}/release/bravebot-ui-files" /out/ ;; \
          *-pc-windows-*) \
-           for helper in bravebot-rpc bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do \
+           for helper in bravebot-rpc bravebot-acp bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do \
              cp "/src/target/${TARGET}/release/${helper}.exe" "/out/${helper}" || exit 1; \
            done ;; \
        esac
