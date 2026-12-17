@@ -79,6 +79,8 @@ export interface Interjection {
 /** What the app is doing, which decides most of what the interface offers. */
 export interface Live {
   model: string | null
+  /** Whether the person picked `model` while the conversation is open (`ShownModel`). */
+  modelPicked?: boolean
   handle: string
   /**
    * The record's own id, or `null` for a session made in this window and not yet listed.
