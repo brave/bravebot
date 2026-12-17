@@ -464,17 +464,20 @@ mod tests {
         assert_eq!(reserve(&path, &cap, after), Ok(Reserved::Granted(100)));
     }
 
-    /// Rejects a figure the arithmetic could wrap: settling more than the cap, or a ledger full of
-    /// the top of the range, leaves nothing and does not wrap round to a large allowance.
+    /// Rejects a settled sum that wraps: a run that writes down the top of the range after part of
+    /// the cap is already settled leaves nothing, and does not wrap round to a window with room
+    /// left (300 settled plus `u64::MAX` wraps to 299, which would grant 701 more).
     #[test]
     fn the_sums_saturate_instead_of_wrapping() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("1.spent");
-        let cap = cap(u64::MAX, Period::Year, "UTC");
+        let cap = cap(1_000, Period::Year, "UTC");
         let now = secs("2026-06-15T10:00:00Z");
-        assert_eq!(reserve(&path, &cap, now), Ok(Reserved::Granted(u64::MAX)));
+        assert_eq!(reserve(&path, &cap, now), Ok(Reserved::Granted(1_000)));
+        assert_eq!(settle(&path, Some(300)), Ok(()));
+        assert_eq!(reserve(&path, &cap, now), Ok(Reserved::Granted(700)));
         assert_eq!(settle(&path, Some(u64::MAX)), Ok(()));
-        assert_eq!(settle(&path, Some(5)), Ok(()));
+        assert_eq!(left(&path, &cap, now), Some(0));
         assert_eq!(reserve(&path, &cap, now), Ok(Reserved::Exhausted));
     }
 
