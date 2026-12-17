@@ -25,6 +25,7 @@ governs:
   - ui/scripts/shown.test.mjs
   - ui/scripts/unconfined-run.test.mjs
   - ui/scripts/answer-note.test.mjs
+  - ui/scripts/path-card.test.mjs
 documented-by:
   - docs/website/docs/security/permissions.md
   - docs/website/docs/security/permission-modes.md
@@ -174,7 +175,9 @@ backslash and `printable` text has no quotes to mark. Neither form draws as one 
 alphanumerics U+2480 to U+249F.
 The terminal and the desktop window also
 spell a byte of a path that is not part of a UTF-8 character as `\xNN`, so two paths that differ
-only in such bytes are not drawn alike. Any other name is drawn as it is. The one-line description a
+only in such bytes are not drawn alike. The desktop window's card about a path programs may reach
+draws the `shownPath` the bridge sends, spelled by `shown_path` as the terminal's prompt is, and the
+bridge sends no other spelling of that path. Any other name is drawn as it is. The one-line description a
 front end draws in place of the prompt, such as the question in lines and an editor's title, names
 the path the same way. Under the vouch prompt's name the prompt draws the rule a yes writes, the
 full path the trust map will hold it under ([TRUST-8](trust-map.md#TRUST-8)), so a rule wider than
@@ -260,7 +263,7 @@ scrolling hint, since no amount of reading takes a yes.
 `verified-by: bravebot_cli::plain::a_question_in_lines_spells_a_name_that_would_draw_as_another`
 `verified-by: bravebot_ui_bridge::acp::the_title_of_a_question_about_a_file_spells_a_name_that_would_draw_as_another`
 `verified-by: bravebot_ui_bridge::wire::a_write_and_a_credential_read_carry_the_name_spelled_for_a_person`
-`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/shown-name.test.mjs renders the write, credential-read, vouch and run cards, the startup question, the notice and the list of what is kept, the list of proposed rules, a tool line and the Context lists of files read and written through react-dom and asserts each draws the name the agent spelled and not the name as written; ui/scripts/drive-remembered-trust.mjs asks the startup question in the real window about a directory whose name ends in a space and about a long directory in a 900x560 window, run by hand and not by make check-ui)`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/shown-name.test.mjs renders the write, credential-read, vouch, path and run cards, the startup question, the notice and the list of what is kept, the list of proposed rules, a tool line and the Context lists of files read and written through react-dom and asserts each draws the name the agent spelled and not the name as written; ui/scripts/drive-remembered-trust.mjs asks the startup question in the real window about a directory whose name ends in a space and about a long directory in a 900x560 window, run by hand and not by make check-ui)`
 `verified-by: bravebot_agent::confirm::a_name_that_draws_as_nothing_is_shown_as_what_it_is`
 `verified-by: bravebot_agent::confirm::a_name_that_spells_the_marking_is_not_drawn_the_same_as_what_the_marking_draws`
 `verified-by: bravebot_agent::confirm::a_space_after_a_backslash_is_part_of_the_name_where_a_backslash_is_not_a_separator`

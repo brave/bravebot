@@ -441,6 +441,7 @@ pub const DENIED: &[&str] = &[
     "server.reply",
     "exposure.reply",
     "host.reply",
+    "path.reply",
     "plugin-hook.reply",
     "mcp-server.reply",
     "mcp-tools.reply",
