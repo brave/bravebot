@@ -183,15 +183,25 @@ test('a connector in an OpenShell sandbox shows its image, and one with apply ar
   const base = { alias: 'notes', transport: 'stdio', command: ['notes-server'], requested: true, connected: true, problem: null }
   const image = 'ghcr.io/x/y@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
   const boxed = draw({ ...base, openshell_image: image })
-  assert.match(boxed, /<dt>Runs in<\/dt>/)
-  assert.ok(boxed.includes(`<code>${image}</code>`), boxed)
-  assert.match(boxed, /offered to plan runs only/)
+  // Three lines: what it runs in, the image alone with no full stop, and to whom its tools go.
+  assert.ok(boxed.includes(`<dt>Runs in</dt><dd class="connector-sandbox"><span>An OpenShell sandbox made from this image:</span><code>${image}</code><span class="connector-sandbox-note">Its tools are offered to plan runs only.</span></dd>`), boxed)
   const applying = draw({ ...base, apply_arguments: { write: { path: 'entry', body: 'new,row' } }, covered_tools: ['write'] })
-  assert.match(applying, /<dt>Rows may fill<\/dt><dd><div><code>write<\/code>: <span><code>path<\/code> \(entry\)<\/span><span>, <code>body<\/code> \(new,row\)<\/span><\/div><\/dd>/)
-  assert.match(applying, /<dt>Runs on the plan(&#x27;|')s approval<\/dt><dd><div><code>write<\/code><\/div><\/dd>/)
+  assert.match(applying, /<dt>A plan’s rows may fill<\/dt><dd><div><code>write<\/code>: <span><code>path<\/code> \(entry\)<\/span><span>, <code>body<\/code> \(new,row\)<\/span><\/div><\/dd>/)
+  assert.match(applying, /<dt>Runs on the plan’s approval<\/dt><dd><div><code>write<\/code><\/div><\/dd>/)
   const empty = { ...base, openshell_image: null, apply_arguments: {}, covered_tools: [] }
   for (const connector of [base, empty]) {
     const drawn = draw(connector)
-    for (const row of ['Runs in<', 'OpenShell', 'Rows may fill', 'approval']) assert.ok(!drawn.includes(row), `${row}: ${drawn}`)
+    for (const row of ['Runs in<', 'OpenShell', 'rows may fill', 'approval']) assert.ok(!drawn.includes(row), `${row}: ${drawn}`)
   }
+})
+
+test('the declaration rows are spaced apart, a long label wraps in its own column, and the review note lines up with the labels', () => {
+  const css = readFileSync('src/renderer/styles/settings.css', 'utf8')
+  const declaration = css.match(/^\.connector-declaration \{([^}]*)\}/m)
+  assert.ok(declaration, 'a .connector-declaration rule')
+  assert.match(declaration[1], /grid-template-columns:\s*fit-content\(150px\) minmax\(0, 1fr\)/)
+  assert.match(declaration[1], /gap:\s*var\(--leo-spacing-m\) var\(--leo-spacing-xl\)/)
+  assert.match(css, /^\.connector-page \.connectors-foot \{ padding: 0; \}/m)
+  // The list page's note keeps its padding.
+  assert.match(css, /^\.connectors-foot \{ padding: var\(--leo-spacing-xl\) var\(--leo-spacing-2xl\) 0; \}/m)
 })

@@ -969,6 +969,13 @@ fn editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_c
             .expect("a declaration")
     };
 
+    // The form the listing sends back unchanged resolves to the declaration as it is.
+    let unchanged = json!({"alias": "notes", "transport": "stdio", "command": ["notes-server"],
+        "variables": [{"name": "PATH"}]});
+    let shown = front.call("connectors.preview", unchanged);
+    assert_eq!(shown["exists"], true, "{shown}");
+    assert_eq!(shown["same"], true, "{shown}");
+
     let edits = [
         (
             "notes",
@@ -992,7 +999,7 @@ fn editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_c
         assert_eq!(shown["covered_tools"], covered, "{alias}: {shown}");
         assert_eq!(shown["openshell_image"], Value::Null, "{alias}: {shown}");
         let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
-        front.call(
+        let listed = front.call(
             "connectors.connect",
             with(
                 with(form, "fingerprint", json!(fingerprint)),
@@ -1000,6 +1007,11 @@ fn editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_c
                 json!(true),
             ),
         );
+        // The listing after the connect shows what the preview showed.
+        let after = named(&listed, alias).expect("declared");
+        assert_eq!(after["apply_arguments"], apply, "{alias}: {listed}");
+        assert_eq!(after["covered_tools"], covered, "{alias}: {listed}");
+        assert_eq!(after["openshell_image"], Value::Null, "{alias}: {listed}");
         // What was approved is the declaration as written.
         assert_eq!(written(alias).digest().to_string(), fingerprint, "{alias}");
         assert!(
@@ -1066,7 +1078,7 @@ fn editing_an_openshell_connector_keeps_its_sandbox_and_asks_for_no_path() {
     assert_eq!(shown["same"], false, "{shown}");
     assert_eq!(shown["openshell_image"], PINNED, "{shown}");
     let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
-    front.call(
+    let listed = front.call(
         "connectors.connect",
         with(
             with(form, "fingerprint", json!(fingerprint)),
@@ -1074,6 +1086,11 @@ fn editing_an_openshell_connector_keeps_its_sandbox_and_asks_for_no_path() {
             json!(true),
         ),
     );
+    // The listing after the connect still shows the sandbox and its image.
+    let after = named(&listed, "boxed").expect("declared");
+    assert_eq!(after["openshell_image"], PINNED, "{listed}");
+    assert_eq!(after["apply_arguments"], json!({}), "{listed}");
+    assert_eq!(after["covered_tools"], json!([]), "{listed}");
 
     let written = Declarations::parse(&scratch.file("mcp.json"))
         .expect("declarations")

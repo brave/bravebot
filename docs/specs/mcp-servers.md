@@ -37,6 +37,9 @@ governs:
   - crates/ui-bridge/src/connectors.rs
   - crates/ui-bridge/src/bridge.rs
   - crates/ui-bridge/src/turn.rs
+  - ui/src/renderer/components/Connectors.tsx
+  - ui/src/shared/connectors.ts
+  - ui/scripts/connectors.test.mjs
 documented-by:
   - docs/website/docs/customize/mcp-servers.md
   - docs/website/docs/customize/mcp/gmail.md
@@ -475,6 +478,7 @@ these is refused.
 `verified-by: bravebot_ui_bridge::connectors::editing_an_openshell_connector_keeps_its_sandbox_and_asks_for_no_path`
 `verified-by: bravebot_ui_bridge::connectors::an_openshell_connector_edited_to_share_a_variable_or_directory_is_refused`
 `verified-by: bravebot_ui_bridge::connectors::an_openshell_connector_edited_to_be_reached_by_url_drops_its_sandbox`
+`verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_covers`
 `verified-by: bravebot_ui_bridge::connectors::a_form_the_declarations_cannot_hold_is_refused`
 `verified-by: bravebot_ui_bridge::connectors::a_connector_turned_on_again_from_its_listing_is_the_same_declaration`
 `verified-by: bravebot_ui_bridge::connectors::removing_a_connector_leaves_an_approvals_file_it_cannot_read`

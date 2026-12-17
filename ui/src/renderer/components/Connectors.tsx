@@ -82,17 +82,21 @@ export function Declared({ connector }: { connector: Connector | ConnectorPrevie
         ))}</dd></>
       )}
       {connector.openshell_image && (
-        <><dt>Runs in</dt><dd>An OpenShell sandbox made from <code>{connector.openshell_image}</code>. Its tools are offered to plan runs only.</dd></>
+        <><dt>Runs in</dt><dd className="connector-sandbox">
+          <span>An OpenShell sandbox made from this image:</span>
+          <code>{connector.openshell_image}</code>
+          <span className="connector-sandbox-note">Its tools are offered to plan runs only.</span>
+        </dd></>
       )}
       {!!connector.apply_arguments && Object.keys(connector.apply_arguments).length > 0 && (
-        <><dt>Rows may fill</dt><dd>{Object.entries(connector.apply_arguments).map(([tool, argumentsOf]) => (
+        <><dt>A plan’s rows may fill</dt><dd>{Object.entries(connector.apply_arguments).map(([tool, argumentsOf]) => (
           <div key={tool}><code>{tool}</code>: {Object.entries(argumentsOf).map(([name, kinds], index) => (
             <span key={name}>{index > 0 && ', '}<code>{name}</code> ({kinds})</span>
           ))}</div>
         ))}</dd></>
       )}
       {!!connector.covered_tools?.length && (
-        <><dt>Runs on the plan's approval</dt><dd>{connector.covered_tools.map((tool) => (
+        <><dt>Runs on the plan’s approval</dt><dd>{connector.covered_tools.map((tool) => (
           <div key={tool}><code>{tool}</code></div>
         ))}</dd></>
       )}
@@ -146,7 +150,7 @@ export function Connectors({ onBack }: { onBack: (step: (() => void) | null) => 
   const connect = (form: ConnectorForm, preview: ConnectorPreview, replace: boolean) => run(async () => {
     setList(await call<ConnectorList>('connectors.connect', { ...form, fingerprint: preview.fingerprint, replace }))
     go(inCatalog(form.alias) ? { page: 'catalog', alias: form.alias } : { page: 'custom', alias: form.alias })
-    setStatus(`${form.alias} is connected. New conversations start it.`)
+    setStatus(`${form.alias} is connected. ${preview.openshell_image ? 'Plan runs' : 'New conversations'} start it.`)
   })
   const disconnect = (alias: string) => run(async () => {
     setList(await call<ConnectorList>('connectors.disconnect', { alias }))
@@ -280,7 +284,10 @@ export function Connectors({ onBack }: { onBack: (step: (() => void) | null) => 
             <Icon name={(CATALOG.find((entry) => entry.alias === page.form.alias)?.icon ?? 'plug') as IconName} className="connector-icon" />
             <h3>Connect {page.form.alias}?</h3>
           </div>
-          <p>Check that this is what you mean to run or reach. Connecting declares and approves exactly this, and every new conversation starts it.</p>
+          <p>
+            Check that this is what you mean to run or reach. Connecting declares and approves exactly this,
+            {page.preview.openshell_image ? ' and only plan runs start it.' : ' and every new conversation starts it.'}
+          </p>
           <Declared connector={page.preview} />
           {page.preview.fetching.length > 0 && (
             <Alert type="warning" role="alert">
@@ -294,8 +301,13 @@ export function Connectors({ onBack }: { onBack: (step: (() => void) | null) => 
           <p className="connectors-foot">
             {page.preview.transport === 'http'
               ? 'Every request to it goes through the same network checks as any other. '
-              : 'It runs confined: it reads and writes its own directory, receives only the variables above, and starts with none of this app’s environment. '}
-            Each conversation still asks before offering its tools to the model, and before every call.
+              : page.preview.openshell_image
+                ? 'It runs in its own OpenShell sandbox and is given no files, directories or variables from this computer. '
+                : 'It runs confined: it reads and writes its own directory, receives only the variables above, and starts with none of this app’s environment. '}
+            Each conversation still asks before offering its tools to the model, and before every call
+            {page.preview.covered_tools?.length
+              ? ', except that calls to the tools listed under Runs on the plan’s approval can run once you approve a plan.'
+              : '.'}
           </p>
           <div className="connector-page-actions">
             <Button size="small" kind="filled" isDisabled={busy || !!page.preview.refused || (page.preview.exists && !page.preview.same && !page.replace)}
