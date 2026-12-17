@@ -133,12 +133,27 @@ fn no_hook_and_no_file_system_monitor_runs_and_the_clone_holds_no_hook() {
         &format!("http://127.0.0.1:{}/sub.git", listener.port),
     );
     let (_home, parent) = hostile_person(&markers);
-    let (answered, dir) = clone_as_if_held(
+    // The person's home is made under the temporary directory, which the production judgment
+    // counts as writable by a stage and so withholds `HOME` from. The judgment here accepts it, so
+    // git reads the hostile `.gitconfig` and only the pinned settings keep its hook and monitor from
+    // running. The control asks git, started the same way but without the pinned settings, which
+    // hooks path it reads: a start that withholds `HOME` answers nothing and fails the test.
+    let accept_home = |_: &Path| true;
+    let control = as_if_held_judged(&real_git(), &parent, &accept_home)
+        .args(["config", "--global", "--get", "core.hooksPath"])
+        .output()
+        .expect("git must be on PATH for this test");
+    assert!(
+        String::from_utf8_lossy(&control.stdout).contains("hooks"),
+        "the person's configuration was not read, so the pins are not what keeps its hooks from running"
+    );
+    let (answered, dir) = clone_as_if_held_judged(
         &real_git(),
         &parent,
         &hostile.path.to_string_lossy(),
         Some("HEAD"),
         &["file"],
+        &accept_home,
     );
     assert_eq!(
         answered.map(|commit| commit.as_str().to_string()),
