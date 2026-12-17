@@ -231,13 +231,30 @@ pub fn is_version(name: &str) -> bool {
 
 /// Give the unpacked `staging` the version's own directory. A directory the version already has is
 /// replaced when nothing runs from it. When something does, it is the same version, so it stays.
+/// The directory it has is moved aside first, and deleted only once `staging` has taken its place,
+/// so that a failure leaves the version installed as it was.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the error of the move is the one to report, and an old directory left aside is \
+              removed by the next install"
+)]
 fn commit(layout: &Layout, version: &str, staging: &Path) -> Result<(), Error> {
     let target = layout.version(version);
-    if target.exists() && retire(layout, &target).is_err() {
+    let aside = unused(&layout.root, RETIRED);
+    let replacing = target.exists();
+    if replacing && fs::rename(&target, &aside).is_err() {
         fs::remove_dir_all(staging).map_err(Error::at("remove", staging))?;
         return Ok(());
     }
-    rename_patiently(staging, &target).map_err(Error::at("rename", staging))?;
+    if let Err(error) = rename_patiently(staging, &target) {
+        if replacing {
+            let _ = rename_patiently(&aside, &target);
+        }
+        return Err(Error::at("rename", staging)(error));
+    }
+    if replacing {
+        let _ = fs::remove_dir_all(&aside);
+    }
     Ok(())
 }
 
@@ -460,6 +477,25 @@ mod tests {
         })
         .unwrap();
         remove_inactive(&layout, "1.2.3");
+        assert_eq!(
+            "app",
+            fs::read_to_string(layout.executable("1.2.3")).unwrap()
+        );
+        assert_eq!(
+            vec!["1.2.3", EXECUTABLE, ACTIVE_VERSION, ICON],
+            names(&layout.root)
+        );
+    }
+
+    #[test]
+    fn a_reinstall_whose_files_cannot_move_in_keeps_the_installed_ones() {
+        let (_home, layout) = layout();
+        install(&layout, "1.2.3", |staging| {
+            unpack(staging, "app", "launcher")
+        })
+        .unwrap();
+        let missing = layout.root.join("a staging directory that is not there");
+        assert!(commit(&layout, "1.2.3", &missing).is_err());
         assert_eq!(
             "app",
             fs::read_to_string(layout.executable("1.2.3")).unwrap()
