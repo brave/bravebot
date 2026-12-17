@@ -103,6 +103,7 @@ pub mod update_status;
 pub mod usage_ping;
 pub mod variant;
 pub mod view;
+mod watch_command;
 pub mod widening;
 pub mod window_fault;
 pub mod window_title;
