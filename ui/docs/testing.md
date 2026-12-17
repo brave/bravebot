@@ -169,7 +169,7 @@ matter:
 - `node scripts/drive-secure-files.mjs`: real preview and memory IPC, symlink rejection,
   edit conflicts, history deletion and bot recreation, without model calls. To verify packaging,
   build with `node scripts/package.mjs`, then set `SECURE_FILES_APP` to the packaged executable
-  when running the same driver. Both `bravebot-rpc` and `bravebot-ui-files` must ship in Resources.
+  when running the same driver. `bravebot-rpc`, `bravebot-ui-files` and `bravebot-acp` must all ship in Resources.
 - After building, `node scripts/drive-at-mentions.mjs` (`npm run drive:at-mentions`): the `@`
   list, its keys and Enter's two meanings in the real app against the real bridge and a model
   service the script serves, the file the model was sent, the **Read** row, `@../outside.txt`

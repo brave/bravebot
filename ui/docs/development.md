@@ -14,7 +14,7 @@ once with `corepack enable` (ships with Node 18+); `pnpm install --frozen-lockfi
 | --- | --- |
 | `pnpm install --frozen-lockfile` | Install locked dependencies and set up Electron |
 | `pnpm run dev` | Set up Electron, build both Rust executables, start hot reload |
-| `pnpm run bridge` | Build `bravebot-rpc` and `bravebot-ui-files`, loading credentials where configured |
+| `pnpm run bridge` | Build `bravebot-rpc`, `bravebot-acp` and `bravebot-ui-files`, loading credentials where configured |
 | `pnpm run setup:electron` | Install the Electron runtime if needed and name the development app |
 | `pnpm run name-dev-app` | Restore “Brave Bot” as the development app's menu-bar name |
 | `pnpm run typecheck` | Run `tsc --noEmit` |
@@ -315,7 +315,8 @@ of the front end's own: the app ships an agent build, so the two are one release
 `make bump-version` at the root rewrites this manifest and its lockfile along with the workspace's,
 and `make check-versions` fails a tree where they disagree. Neither is edited by hand.
 
-Both `bravebot-rpc` and `bravebot-ui-files` are copied into the app's Resources.
+All three executables, `bravebot-rpc`, `bravebot-ui-files` and `bravebot-acp`, are copied into
+the app's Resources.
 Packaged builds use those copies; development builds use the workspace `../target/debug/`.
 
 A bundle for anybody else is `make app-bundle`, from the repository root: it builds both
