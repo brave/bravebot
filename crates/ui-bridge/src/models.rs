@@ -1539,12 +1539,9 @@ mod tests {
             .expect("the sentence did not name the pick");
         // Why it was set aside: the managed file that denies it, named after the prefix, so a
         // shared formatter that dropped the reason leaves both consumers' sentences failing here.
-        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/test-scratch")
-            .join("ui-bridge-models")
-            .join("managed.json");
+        // `configured` writes the file in a scratch directory of its own, so only its name is known.
         assert!(
-            why.contains(&file.display().to_string()),
+            why.contains("managed.json") && why.contains("denies it"),
             "the sentence did not say the managed file refused the pick: {said}"
         );
 
