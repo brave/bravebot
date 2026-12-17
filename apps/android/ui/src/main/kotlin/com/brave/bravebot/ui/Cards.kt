@@ -120,6 +120,8 @@ fun cardOf(card: ScreenCard, said: Said): CardState {
     val why = when (val body = card.body) {
         is CardBody.NotHere -> body.why to body.wayOut
         is CardBody.Write -> null
+        // No turn has started while trust is asked, so there is none to cancel.
+        is CardBody.Trust -> NotHereReason.NOT_THIS_DEVICE to WayOut.NEW_SESSION
         else -> NotHereReason.NOT_THIS_DEVICE to WayOut.CANCEL_THE_TURN
     }
     return CardState(

@@ -230,4 +230,11 @@ class CardsTest {
         val ask = cardOf(card(CardBody.Ask(emptyList(), false)), said)
         assertEquals(listOf("nothere:NOT_THIS_DEVICE", "wayout:CANCEL_THE_TURN"), ask.words())
     }
+
+    /** No turn has started while trust is asked, so its way out is a new session, not a cancel. */
+    @Test
+    fun aTrustCardThisScreenDoesNotDrawSaysToStartANewSession() {
+        val trust = cardOf(card(CardBody.Trust(TrustCard(emptyList())), offered = false), said)
+        assertEquals(listOf("nothere:NOT_THIS_DEVICE", "wayout:NEW_SESSION"), trust.words())
+    }
 }
