@@ -217,7 +217,7 @@ test('a pick is the conversation’s own: it is picked, stored nowhere, and not 
   assert.equal(held.size, 0)
   assert.equal(shouldAsk(picked, new Set()), false)
   // Reopened, it opens on the model in force with nothing picked (BACKEND-11).
-  assert.equal(reopenedModel(null, 'brave/default').modelPicked, false)
+  assert.equal(reopenedModel(null, null, 'brave/default').modelPicked, false)
 })
 
 test('declining picks nothing and stores nothing', () => {
