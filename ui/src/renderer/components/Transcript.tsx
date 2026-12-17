@@ -3453,6 +3453,37 @@ function Card({
       )
     }
 
+    case 'path': {
+      const { request, decision } = entry
+      return (
+        <DecisionCard
+          className="confirm path-reach"
+          answerable={answerable}
+          subject={request.shownPath}
+          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You allowed this path for this session' : 'You kept this path out of reach' }}
+          head={<CardHead icon="folder-open" intent="Allow a path" />}
+          actions={<YesOrNo kind="path" request={request.request} onDecide={onDecide} reject="Keep it out of reach" approve="Allow for this session" />}
+        >
+
+          {/* The agent's spelling of the path, drawn as sent: a byte that is not text arrives as
+              \xNN and an edge space is marked, so nothing here is worked out again. */}
+          <p className="permission-scope" data-deciding="all">
+            Programs this conversation starts may {request.write ? 'read and write' : 'read'}{' '}
+            <code>{request.shownPath}</code>
+          </p>
+
+          <p className="permission-scope">
+            <strong>The model’s reason:</strong> {request.why}
+          </p>
+
+          <p className="permission-scope" data-deciding="all">
+            A yes lasts until this conversation ends. Nothing is saved, so the next conversation asks
+            again. The folder is not marked trusted, and a file in it is no more believed than before.
+          </p>
+        </DecisionCard>
+      )
+    }
+
     case 'plugin-hook': {
       const { request, decision } = entry
       return (
@@ -3743,6 +3774,8 @@ function waitingOn(kind: t.Asking['kind']): string {
       return 'Answer the moved MCP server'
     case 'host':
       return 'Answer the hosts'
+    case 'path':
+      return 'Answer the path'
     case 'plugin-hook':
       return 'Answer the plugin’s hook'
     case 'vouch':

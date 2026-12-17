@@ -104,6 +104,8 @@
 .confirm.server.builds { border-color: var(--warn); border-width: 2px; }
 .confirm.server .confirm-head .server-language { font-family: inherit; }
 .confirm.server .permission-scope code { overflow-wrap: anywhere; }
+/* A path outside the workspace has no spaces to break at, so it wraps anywhere. */
+.confirm.path-reach .permission-scope code { overflow-wrap: anywhere; }
 /* MCP servers. A server whose program fetches what it runs, or whose declaration changed since it
    was approved, gets the warning border: what a yes approves is not fixed by what it shows. */
 .confirm.mcp-server.fetches,
