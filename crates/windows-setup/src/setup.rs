@@ -12,6 +12,7 @@ use std::path::Path;
 use std::process::{self, Command};
 
 pub fn run(options: &Options) -> Result<(), Error> {
+    windows::load_libraries_from_system32()?;
     if options.system_level && !windows::is_administrator() {
         return run_as_administrator(options);
     }

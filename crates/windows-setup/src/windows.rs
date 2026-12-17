@@ -1,6 +1,6 @@
 //! This module holds the setup program's calls to Windows. They find where the app goes, write its
 //! Start menu entry and Apps list entry, keep to one setup program at a time, run it as an
-//! administrator and tell a person what went wrong.
+//! administrator, keep DLLs from loading from where it runs and tell a person what went wrong.
 //!
 //! These are the crate's only `unsafe` blocks. Each makes a call with the arguments the call
 //! documents, and decides nothing inside the block.
@@ -17,6 +17,9 @@ use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileE
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoTaskMemFree, IPersistFile,
+};
+use windows::Win32::System::LibraryLoader::{
+    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE,
@@ -37,6 +40,16 @@ use windows::core::{GUID, HSTRING, Interface, PCWSTR, PROPVARIANT};
 /// This key holds the Apps list entry. Brave's browser names its own `BraveSoftware Brave-Browser`.
 const UNINSTALL_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BraveSoftware Brave Bot Desktop";
+
+/// Makes Windows load the DLLs this program loads from now on only from System32. Otherwise it
+/// would first look in the program's directory, such as Downloads, where others may have put a DLL
+/// of the same name. COM and the shell load DLLs this way.
+#[allow(unsafe_code, reason = "calls `SetDefaultDllDirectories`")]
+pub fn load_libraries_from_system32() -> Result<(), Error> {
+    // SAFETY: the call takes only flags.
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }
+        .map_err(|error| Error::new(format!("cannot restrict where DLLs load from: {error}")))
+}
 
 #[derive(Clone, Copy)]
 pub enum Scope {
