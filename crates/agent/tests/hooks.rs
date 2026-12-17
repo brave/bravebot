@@ -156,6 +156,14 @@ fn is_running(number: &str) -> Option<bool> {
     process_of(number).map(|pid| rustix::process::test_kill_process(pid).is_ok())
 }
 
+/// Longest [`is_gone_within`] waits for a grandchild the test itself is not the parent of. Once a
+/// stop has killed its process group, the kernel still has to reparent it and reap it, which is an
+/// orphan's own parent's (`init`, `launchd`) doing and not this process's; there is no event here
+/// to wait on instead. This is far above what that takes on a machine running one test at a time
+/// (the fault this guards against was seen at about 10 seconds on one running tens of thousands in
+/// parallel), so it only ends a test whose program was not stopped at all.
+const GRANDCHILD_REAP_LIMIT: Duration = Duration::from_secs(120);
+
 /// Wait for the program to be gone, answering whether it is. One that is left is ended. A number
 /// that names no process is not gone.
 fn is_gone_within(number: &str, wait: Duration) -> bool {
@@ -560,12 +568,16 @@ fn a_stopped_hook_ends_the_programs_it_started() {
     assert!(!alive, "the program the hook started outlived the hook");
 }
 
-/// HOOK-7: a hook the person's cancel stops is ended with every program it started, and well before
-/// its bound. The hook starts a background `sleep` and records its number, and the cancel comes
-/// once that is written; the bound is a minute.
+/// HOOK-7: a hook the person's cancel stops is ended with every program it started, and because of
+/// the cancel and not because its bound ran out. The hook starts a background `sleep` and records
+/// its number, and the cancel comes once that is written; the bound is a minute, well past the
+/// `sleep`'s own 61 seconds, so a hook that never saw the cancel would be stopped by the bound
+/// before the `sleep` could exit on its own.
 ///
-/// Rejects: a wait that reads only the bound, which returns after a minute and not after the
-/// cancel, and a stop that ends the hook's own process alone, which leaves the `sleep` running.
+/// Rejects: a wait that reads only the bound, told apart from one the cancel stopped by the
+/// `Trouble` each leaves (`Stopped(60s)` against `None`) rather than by timing the call, which a
+/// loaded machine times unevenly (TS-005); and a stop that ends the hook's own process alone,
+/// which leaves the `sleep` running.
 #[test]
 fn a_cancel_stops_a_running_hook_and_the_programs_it_started() {
     let scratch = Scratch::new("cancel-stops-children");
@@ -581,7 +593,6 @@ fn a_cancel_stops_a_running_hook_and_the_programs_it_started() {
     let hooks = declaring_program("turn-started", &program);
     let (cancel, pressing) = cancelled_once_there_is(&record);
 
-    let began = Instant::now();
     let fired = fire_until_cancelled(
         &hooks,
         Moment::TurnStarted,
@@ -589,21 +600,19 @@ fn a_cancel_stops_a_running_hook_and_the_programs_it_started() {
         &cancel,
         &mut |_| {},
     );
-    let waited = began.elapsed();
     assert!(pressing.join().is_ok(), "the thread that cancels panicked");
 
     assert_eq!(fired.len(), 1);
+    // A hook that read only the bound returns `Stopped(60s)`, not `None`: this is what tells the
+    // cancel apart from the minute running out, so the test needs no wall-clock measurement of
+    // its own to reject that fault (TS-005).
     assert_eq!(
         fired[0].trouble, None,
         "a stop the person asked for is not the hook failing"
     );
-    assert!(
-        waited < Duration::from_secs(10),
-        "the cancelled hook held its caller for {waited:?}"
-    );
     let number = std::fs::read_to_string(&record).unwrap();
     assert!(
-        is_gone_within(&number, Duration::from_secs(10)),
+        is_gone_within(&number, GRANDCHILD_REAP_LIMIT),
         "the program the hook started outlived the cancel"
     );
 }
