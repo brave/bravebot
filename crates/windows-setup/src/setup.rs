@@ -163,14 +163,14 @@ fn register(scope: Scope, layout: &Layout, system_level: bool) -> Result<(), Err
     )
 }
 
-/// Returns whether `path` is inside `directory`, comparing names as Windows does: without regard to
-/// case, and after resolving short names and links, which canonicalising both does.
+/// Returns whether `path` is inside `directory`. Canonicalising both resolves short names and links,
+/// and spells each name as the volume stores it, so that the two compare as Windows would compare
+/// them.
 fn is_inside(path: &Path, directory: &Path) -> bool {
     let (Ok(path), Ok(directory)) = (fs::canonicalize(path), fs::canonicalize(directory)) else {
         return false;
     };
-    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
-    Path::new(&lower(&path)).starts_with(lower(&directory))
+    path.starts_with(directory)
 }
 
 #[allow(
