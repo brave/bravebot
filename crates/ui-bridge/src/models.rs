@@ -1,12 +1,23 @@
 //! Model discovery uses the agent's clients and egress policy, never renderer-supplied URLs.
 
 use crate::account_words::{self, Said};
+use crate::emit::Emitter;
+use crate::protocol::Event;
 use bravebot_aichat::models::{Advertised, Model};
 use bravebot_config::{Config, ModelRefusal, RosterScope};
 use serde_json::{Value, json};
 
-pub fn list(config: &Config) -> Value {
-    let (rows, warnings, origins) = roster(config, RosterScope::for_a_picker());
+/// The rows every reachable service offers, for a window
+/// ([BACKEND-64](../../../docs/specs/backends.md#BACKEND-64)).
+///
+/// `emitter` announces `models.list.update` once for each service as it answers, carrying `request`
+/// (the id of the `models.list` call this is part of) so a window that listens can draw a service's
+/// rows the moment they arrive, well before this call returns them all at once for a window that
+/// does not. The event is additive and changes nothing this already returns: a window reading only
+/// the response sees the same catalogue it always has.
+pub fn list(config: &Config, emitter: &Emitter, request: u64) -> Value {
+    let (rows, warnings, origins) =
+        roster_streaming(config, RosterScope::for_a_picker(), emitter, request);
     catalogue(config, rows, warnings, &origins)
 }
 
@@ -130,6 +141,143 @@ fn roster(config: &Config, scope: RosterScope<'_>) -> (Vec<Model>, Vec<Said>, Or
         Some(Err(_)) => warnings.push(Said::plain("Could not load Brave models. Try again.")),
         None => {}
     }
+    (rows, warnings, origins)
+}
+
+/// What one place of the roster contributes as [`roster_streaming`] settles it: its rows, the
+/// origin to file them under ([`Origins`]), and the warning to say instead where it could not be
+/// read, in the same words [`roster`] already says them in.
+fn settled_rows(settled: bravebot_aichat::roster::Settled<'_>) -> (Vec<Model>, String, Vec<Said>) {
+    use bravebot_aichat::roster::{Entry, Settled};
+
+    match settled {
+        Settled::Entry(Entry::Bedrock(bedrock)) => {
+            (bedrock_rows(bedrock), "bedrock".to_string(), Vec::new())
+        }
+        Settled::Entry(Entry::Named(provider)) => (
+            named_rows(provider),
+            format!("gateway:{}", provider.id),
+            Vec::new(),
+        ),
+        Settled::Entry(Entry::NoCredential(provider)) => (
+            Vec::new(),
+            String::new(),
+            vec![Said::plain(format!(
+                "No credential configured for {}.",
+                provider.display_name()
+            ))],
+        ),
+        Settled::Entry(Entry::Asked(provider, Ok(listed))) => {
+            (listed, format!("gateway:{}", provider.id), Vec::new())
+        }
+        Settled::Entry(Entry::Asked(provider, Err(_))) => (
+            Vec::new(),
+            String::new(),
+            vec![Said::plain(format!(
+                "Could not load models from {}. Try again.",
+                provider.display_name()
+            ))],
+        ),
+        Settled::Brave(Ok(listed)) => (listed, "brave".to_string(), Vec::new()),
+        Settled::Brave(Err(_)) => (
+            Vec::new(),
+            String::new(),
+            vec![Said::plain("Could not load Brave models. Try again.")],
+        ),
+    }
+}
+
+/// As [`roster`], announcing `models.list.update` through `emitter` for each service as it answers
+/// rather than once every one of them has ([BACKEND-64](../../../docs/specs/backends.md#BACKEND-64)).
+///
+/// Builds the same rows, warnings and origins `roster` does, kept by the slot
+/// [`bravebot_aichat::roster::ask_streaming`] gives each service, so the final tuple is
+/// [BACKEND-4]'s order regardless of which service answered first: the row order this hands to
+/// [`catalogue`] does not change because of it, since `catalogue` sorts every row anyway, but the
+/// warnings `catalogue` leaves in the order they arrived here would otherwise read in whatever order
+/// the network answered.
+///
+/// [BACKEND-4]: ../../../docs/specs/backends.md#BACKEND-4
+fn roster_streaming(
+    config: &Config,
+    scope: RosterScope<'_>,
+    emitter: &Emitter,
+    request: u64,
+) -> (Vec<Model>, Vec<Said>, Origins) {
+    use bravebot_aichat::roster::{BRAVE_SLOT, CHATGPT_SLOT, XAI_SLOT, ask_streaming};
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    type Gathered = (
+        BTreeMap<usize, Vec<Model>>,
+        BTreeMap<usize, Vec<Said>>,
+        Origins,
+    );
+    let state: Mutex<Gathered> = Mutex::new((BTreeMap::new(), BTreeMap::new(), Origins::new()));
+
+    let settle = |slot: usize, rows: Vec<Model>, origin: &str, warnings: Vec<Said>| {
+        if !rows.is_empty() {
+            emitter.send(Event::global(
+                "models.list.update",
+                json!({
+                    "request": request,
+                    "done": false,
+                    "rows": rows.iter().cloned().map(|row| row_json(row, origin)).collect::<Vec<_>>(),
+                }),
+            ));
+        }
+        let mut state = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for row in &rows {
+            state
+                .2
+                .entry(row.key.clone())
+                .or_insert_with(|| origin.to_string());
+        }
+        if !rows.is_empty() {
+            state.0.insert(slot, rows);
+        }
+        if !warnings.is_empty() {
+            state.1.insert(slot, warnings);
+        }
+    };
+
+    ask_streaming(
+        config,
+        scope,
+        &bravebot_session::audit::Trail::new,
+        BRAVE_SLOT,
+        &|slot, settled| {
+            let (rows, origin, warnings) = settled_rows(settled);
+            settle(slot, rows, &origin, warnings);
+        },
+        || {
+            if scope.accounts.chatgpt {
+                let mut rows = Vec::new();
+                let mut warnings = Vec::new();
+                with_account(&mut rows, &mut warnings, ask_the_account(config));
+                settle(CHATGPT_SLOT, rows, "chatgpt", warnings);
+            }
+            if scope.accounts.xai {
+                let mut rows = Vec::new();
+                let mut warnings = Vec::new();
+                with_xai_account(&mut rows, &mut warnings, ask_the_xai_account(config));
+                settle(XAI_SLOT, rows, "xai", warnings);
+            }
+        },
+    );
+
+    emitter.send(Event::global(
+        "models.list.update",
+        json!({ "request": request, "done": true }),
+    ));
+
+    let (chunks, warned, origins) = state
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rows = chunks.into_values().flatten().collect();
+    let warnings = warned.into_values().flatten().collect();
     (rows, warnings, origins)
 }
 
@@ -619,6 +767,18 @@ pub(crate) mod scripted_account {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An emitter that reaches nobody, for a test that reads `list`'s return value rather than its
+    /// `models.list.update` events.
+    fn silent_emitter() -> Emitter {
+        Emitter::new(Box::new(|_| {}))
+    }
+
+    /// [`list`] with a silent emitter and a request id of `0`, for a test that reads the return
+    /// value and not the events.
+    fn list(config: &Config) -> Value {
+        super::list(config, &silent_emitter(), 0)
+    }
 
     #[test]
     fn capabilities_distinguish_input_from_output() {
@@ -1910,6 +2070,91 @@ mod tests {
             .collect();
         assert_eq!(ids, ["opus-arn", "one/one-model", "two/two-model"]);
         assert_eq!(listed["warnings"], json!([]));
+    }
+
+    /// BACKEND-64 in the window: `list` announces a `models.list.update` event for each gateway's
+    /// rows as it answers, well before the slowest gateway does, rather than once every gateway has,
+    /// and a final one saying so once every gateway has.
+    ///
+    /// The regression this rejects is an announcement held back until `list` is about to return,
+    /// which is what a prior revision of this test caught: moving the `emitter.send` calls out of
+    /// `settle` and into a loop run after `ask_streaming` joined every gateway made the fast
+    /// gateway's event land at the same time as the slow one's, not hundreds of milliseconds before
+    /// it.
+    #[test]
+    fn the_models_list_announces_each_gateways_rows_as_it_answers() {
+        use std::io::{BufRead, BufReader, Write};
+
+        fn a_gateway_that_answers_after(delay: std::time::Duration, id: &'static str) -> String {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = format!("http://{}", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut header = String::new();
+                    while matches!(reader.read_line(&mut header), Ok(read) if read > 2) {
+                        header.clear();
+                    }
+                    std::thread::sleep(delay);
+                    let body = format!(r#"{{"data": [{{"id": "{id}"}}]}}"#);
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(response.as_bytes()).ok();
+                    stream.flush().ok();
+                }
+            });
+            address
+        }
+
+        let slow =
+            a_gateway_that_answers_after(std::time::Duration::from_millis(250), "slow-model");
+        let fast = a_gateway_that_answers_after(std::time::Duration::ZERO, "fast-model");
+        let config = a_config_with_two_gateways_naming_no_models(&slow, &fast);
+
+        let (seen, events) = std::sync::mpsc::channel();
+        let began = std::time::Instant::now();
+        let emitter = Emitter::new(Box::new(move |event: Event| {
+            seen.send((event, began.elapsed())).ok();
+        }));
+
+        super::list(&config, &emitter, 7);
+
+        let arrivals: Vec<(Value, std::time::Duration)> = events
+            .try_iter()
+            .map(|(event, at)| (event.data, at))
+            .collect();
+        let updates: Vec<&(Value, std::time::Duration)> = arrivals
+            .iter()
+            .filter(|(data, _)| data["request"] == 7)
+            .collect();
+        assert!(
+            updates
+                .iter()
+                .all(|(data, _)| data["done"] != true || data.get("rows").is_none()),
+            "a completion event carried rows: {updates:?}"
+        );
+
+        let fast_at = updates
+            .iter()
+            .find(|(data, _)| {
+                data["rows"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|row| row["id"] == "two/fast-model"))
+            })
+            .map(|(_, at)| *at)
+            .unwrap();
+        let done_at = updates
+            .iter()
+            .find(|(data, _)| data["done"] == true)
+            .map(|(_, at)| *at)
+            .unwrap();
+
+        assert!(
+            done_at - fast_at > std::time::Duration::from_millis(100),
+            "the fast gateway's announcement waited on the slow one: fast {fast_at:?}, done {done_at:?}"
+        );
     }
 
     /// BACKEND-64 in the window: the window of the model a turn runs on is read from the gateway

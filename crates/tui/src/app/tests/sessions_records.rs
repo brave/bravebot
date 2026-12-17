@@ -142,12 +142,11 @@ fn the_step_a_turn_takes_each_frame_settles_a_loading_picker_and_records_what_it
     );
     assert!(session.picking_is_loading());
 
-    answer
-        .send(Ok((
-            vec![listed("opus-arn", None)],
-            vec!["a gateway could not be listed".to_string()],
-        )))
-        .expect("the picker dropped its listing");
+    super::settle_with_problems(
+        &answer,
+        vec![listed("opus-arn", None)],
+        vec!["a gateway could not be listed".to_string()],
+    );
 
     assert!(settle_picking_during_a_turn(&mut session));
     assert!(!session.picking_is_loading());
@@ -178,9 +177,7 @@ fn a_listing_that_fails_under_a_turn_closes_the_picker_and_is_recorded_as_said_w
         listing,
         crate::model_prompt::Scope::EverySession,
     );
-    answer
-        .send(Err("no route to host".to_string()))
-        .expect("the picker dropped its listing");
+    super::fail_listing(&answer, "no route to host");
 
     assert!(settle_picking_during_a_turn(&mut session));
 

@@ -531,7 +531,7 @@ impl Bridge {
                 let directory = request.optional_string("directory").map(PathBuf::from);
                 let config =
                     crate::settings::config(directory.as_deref(), self.settings.as_deref())?;
-                Ok(crate::models::list(&config))
+                Ok(crate::models::list(&config, &self.emitter, request.id))
             }
             "models.startOn" => self.models_to_start_on(request),
             "session.list" => self.list(request),
