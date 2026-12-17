@@ -16,11 +16,13 @@ const require = createRequire(import.meta.url)
 const load = (contents) => {
   const source = buildSync({ stdin: { contents, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'cjs', external: ['electron'] }).outputFiles[0].text
   const module = { exports: {} }
-  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  const electron = { app: { getPath: () => '/nonexistent', getAppPath: () => process.cwd(), isPackaged: false } }
+  new Function('require', 'module', 'exports', source)((id) => (id === 'electron' ? electron : require(id)), module, module.exports)
   return module.exports
 }
 
 const shared = load("export * from './src/shared/watch'")
+const main = load("export { sanitised } from './src/main/sanitise'")
 const staging = load("export { exitOf } from './src/renderer/staging'")
 const transcript = load("export * from './src/renderer/transcript'")
 const composer = load("export { queuedRow, queueNote } from './src/renderer/components/Composer'")
@@ -47,19 +49,49 @@ test('the composer routes /watch lines to the watch exit, and the other commands
 
 test('the answer is drawn as one narration row holding each line, and a refusal is marked', () => {
   const before = [{ kind: 'user', id: 'u0', text: 'opening prompt' }]
-  const armed = transcript.watchAnswered(before, { lines: ['Watch 1 is on README.md.'], refused: false, number: 1 })
+  const armed = transcript.watchAnswered(before, { lines: ['Watch 1 is on README.md. /watch lists the watches, and /watch stop 1 ends this one.'], codes: ['/watch', '/watch stop 1'], refused: false, number: 1 })
   assert.equal(armed.length, 2)
   assert.equal(armed[0], before[0])
   assert.equal(armed.at(-1).kind, 'narration')
-  assert.equal(armed.at(-1).text, 'Watch 1 is on README.md.')
+  assert.equal(armed.at(-1).text, 'Watch 1 is on README.md. /watch lists the watches, and /watch stop 1 ends this one.')
   assert.equal(armed.at(-1).refused, undefined)
-  const listed = transcript.watchAnswered(before, { lines: ['Watch 1: a.md, added by you, 23h 59m left', 'Watch 2: b.md, armed by turn 3, 1h left'], refused: false, number: null })
-  assert.equal(listed.at(-1).text, 'Watch 1: a.md, added by you, 23h 59m left\nWatch 2: b.md, armed by turn 3, 1h left')
-  const refused = transcript.watchAnswered(before, { lines: ['No watch is numbered 9.'], refused: true, number: null })
+  // The bridge's commands go to the row as they came, and the row is marked as a /watch answer.
+  assert.deepEqual(armed.at(-1).codes, ['/watch', '/watch stop 1'])
+  assert.equal(armed.at(-1).watch, true)
+  const listed = transcript.watchAnswered(before, { lines: ['Watch 1: a.md · added by you · 23h 59m left', 'Watch 2: b.md · armed by turn 3 · 1h left'], codes: [], refused: false, number: null })
+  assert.equal(listed.at(-1).text, 'Watch 1: a.md · added by you · 23h 59m left\nWatch 2: b.md · armed by turn 3 · 1h left')
+  const refused = transcript.watchAnswered(before, { lines: ['No watch is numbered 9. Type /watch to list the active ones.'], codes: ['/watch'], refused: true, number: null })
   assert.equal(refused.at(-1).refused, true)
+  assert.equal(refused.at(-1).watch, true)
   // Markup in a line is kept as its characters: a narration is drawn as text.
   const markup = '<img src=x onerror=alert(1)>'
-  assert.equal(transcript.watchAnswered(before, { lines: [markup], refused: false, number: null }).at(-1).text, markup)
+  assert.equal(transcript.watchAnswered(before, { lines: [markup], codes: [], refused: false, number: null }).at(-1).text, markup)
+})
+
+test('a /watch answer row draws its commands as code, the File watches icon, and the warning where refused', () => {
+  const drawn = readFileSync('src/renderer/components/Transcript.tsx', 'utf8')
+  const row = drawn.slice(drawn.indexOf("case 'narration':"), drawn.indexOf("case 'ask-settled':"))
+  assert.match(row, /entry\.refused \? 'warning-triangle-outline' : entry\.watch \? 'eye-on' : 'file-text'/)
+  assert.match(row, /<FailureSentence text=\{entry\.text\} command=\{entry\.command\} codes=\{entry\.codes\} \/>/)
+  assert.match(row, /entry\.watch \? ' watch-answer' : ''/)
+  const styles = readFileSync('src/renderer/styles/activity.css', 'utf8')
+  assert.match(styles, /\.narration\.watch-answer \{ font-variant-numeric: tabular-nums; \}/)
+  // Its commands are the narration's code: upright, in the code type role.
+  assert.match(styles, /\.narration code \{ font: var\(--type-code\);/)
+})
+
+test('the main process passes watch.command the session, the line, the markers and the names only', () => {
+  const held = main.sanitised('watch.command', {
+    session: 's1',
+    argument: '[File #1]',
+    files: [{ marker: '[File #1]', name: 'notes.md', path: '/secret/notes.md' }],
+    pictures: ['[Image #2]'],
+    drops: ['d1'],
+    pastes: ['p1'],
+    attachments: ['/secret'],
+    images: [],
+  })
+  assert.deepEqual(held, { session: 's1', argument: '[File #1]', files: [{ marker: '[File #1]', name: 'notes.md' }], pictures: ['[Image #2]'] })
 })
 
 test('each of the three places the box sends a line from hands a /watch exit to watchCommand, never to send', () => {

@@ -8,6 +8,8 @@
 export interface WatchAnswer {
   /** Each line already has its control characters pictured by the bridge. */
   lines: string[]
+  /** The commands the lines name, in the order they stand, drawn as code. */
+  codes: string[]
   /** True when the command ended in a refusal, as the bridge reported its outcome; it is not worked out from the text of a line. */
   refused: boolean
   /** The number of the watch the line armed, or null for an answer that armed none. */

@@ -109,8 +109,198 @@ fn the_bare_word_lists_the_watches_or_says_there_are_none() {
     typed(&mut bridge, &handle, "notes.md").unwrap();
     let listed = typed(&mut bridge, &handle, "").unwrap();
     let lines = text(&listed);
-    assert!(lines.contains("Watch 1: notes.md, added by you"), "{lines}");
+    assert!(
+        lines.contains("Watch 1: notes.md · added by you · "),
+        "{lines}"
+    );
     assert!(lines.contains("left"), "{lines}");
+    assert_eq!(live(&bridge, &handle), [1]);
+}
+
+/// FSWATCH-10. Rejects a watch a turn armed listed as the person's, or without the turn's number.
+#[test]
+fn the_bare_word_lists_a_watch_a_turn_armed_with_its_turn() {
+    let (mut bridge, handle, project) = a_chat();
+    bridge.open[&handle]
+        .watches
+        .lock()
+        .unwrap()
+        .arm(
+            "notes.md".to_string(),
+            project.path().to_path_buf(),
+            3,
+            bravebot_agent::watch::Looked::Absent,
+            std::time::Instant::now(),
+        )
+        .unwrap();
+    let lines = text(&typed(&mut bridge, &handle, "").unwrap());
+    assert!(
+        lines.contains("Watch 1: notes.md · armed by turn 3 · "),
+        "{lines}"
+    );
+    assert!(!lines.contains("added by you"), "{lines}");
+}
+
+/// Rejects an answer whose commands do not come beside it, in the order its sentence holds them,
+/// for the window to draw as code.
+#[test]
+fn the_commands_an_answer_names_come_beside_its_lines() {
+    let (mut bridge, handle, _project) = a_chat();
+    let codes = |answer: &Value| answer["codes"].clone();
+    assert_eq!(
+        codes(&typed(&mut bridge, &handle, "").unwrap()),
+        json!(["/watch <path>", "/watch stop <number>"])
+    );
+    let armed = typed(&mut bridge, &handle, "notes.md").unwrap();
+    assert_eq!(codes(&armed), json!(["/watch", "/watch stop 1"]));
+    let said = text(&armed);
+    assert!(
+        said.find("/watch lists").unwrap() < said.find("/watch stop 1").unwrap(),
+        "{said}"
+    );
+    assert_eq!(codes(&typed(&mut bridge, &handle, "").unwrap()), json!([]));
+    assert_eq!(
+        codes(&typed(&mut bridge, &handle, "stop 9").unwrap()),
+        json!(["/watch"])
+    );
+    assert_eq!(
+        codes(&typed(&mut bridge, &handle, "3").unwrap()),
+        json!(["/watch", "/watch <path>", "/watch stop <number>"])
+    );
+}
+
+/// DROP-4. Rejects a dropped file's marker left in the armed path instead of the file's name, and
+/// a malformed `files` param taken rather than refused.
+#[test]
+fn a_dropped_files_marker_is_armed_as_its_name_and_a_malformed_list_is_refused() {
+    let (mut bridge, handle, _project) = a_chat();
+    let request = |files: Value| {
+        Request::parse(
+            &json!({"id": 1, "method": "watch.command", "params": {
+                "session": handle, "argument": "[File #1]", "files": files
+            }})
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let answer = bridge
+        .dispatch(&request(
+            json!([{"marker": "[File #1]", "name": "notes.md"}]),
+        ))
+        .unwrap();
+    assert_eq!(answer["number"], 1, "{answer}");
+    assert_eq!(
+        bridge.open[&handle].watches.lock().unwrap().live()[0].path(),
+        "notes.md"
+    );
+
+    let failure = bridge
+        .dispatch(&request(json!([{"marker": "[File #1]"}])))
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::BadRequest);
+    let failure = bridge.dispatch(&request(json!("notes.md"))).unwrap_err();
+    assert_eq!(failure.code, ErrorCode::BadRequest);
+    assert_eq!(live(&bridge, &handle), [1]);
+}
+
+/// Rejects a watch armed while the question about the project's settings waits.
+#[test]
+fn arming_waits_for_the_settings_question() {
+    let (mut bridge, handle, _project) = a_chat();
+    bridge.open.get_mut(&handle).unwrap().questions = Questions::Folder {
+        request: 1,
+        folder: crate::project_questions::Named {
+            directory: "/elsewhere".to_string(),
+            names: vec!["elsewhere".to_string()],
+        },
+        rest: Default::default(),
+        settings: Box::default(),
+    };
+    let failure = typed(&mut bridge, &handle, "notes.md").unwrap_err();
+    assert_eq!(failure.code, ErrorCode::BadRequest);
+    assert!(live(&bridge, &handle).is_empty());
+    assert_eq!(typed(&mut bridge, &handle, "").unwrap()["refused"], false);
+}
+
+/// FSWATCH-7, CMD-8. Rejects an arm that waits on a state a worker holds, or takes its look
+/// without the trust map, instead of leaving the line to wait.
+#[test]
+fn arming_waits_while_a_worker_holds_the_state() {
+    let (mut bridge, handle, _project) = a_chat();
+    let state = Arc::clone(&bridge.open[&handle].state);
+    let held = state.lock().unwrap();
+    let failure = typed(&mut bridge, &handle, "notes.md").unwrap_err();
+    assert_eq!(failure.code, ErrorCode::TurnInFlight);
+    drop(held);
+    assert!(live(&bridge, &handle).is_empty());
+    assert_eq!(
+        typed(&mut bridge, &handle, "notes.md").unwrap()["number"],
+        1
+    );
+}
+
+/// CMD-34, CMD-8. Rejects a watch armed while the conversation is being shortened.
+#[test]
+fn arming_waits_for_compaction() {
+    let (mut bridge, handle, _project) = a_chat();
+    let (compacting, _finished) = crate::compaction::Compacting::start();
+    bridge.open.get_mut(&handle).unwrap().compacting = Some(compacting);
+    let failure = typed(&mut bridge, &handle, "notes.md").unwrap_err();
+    assert_eq!(failure.code, ErrorCode::TurnInFlight);
+    assert!(live(&bridge, &handle).is_empty());
+    assert_eq!(typed(&mut bridge, &handle, "").unwrap()["refused"], false);
+    bridge.open.get_mut(&handle).unwrap().compacting = None;
+    assert_eq!(
+        typed(&mut bridge, &handle, "notes.md").unwrap()["number"],
+        1
+    );
+}
+
+/// CMD-8. Rejects a watch armed while a goal's check is out, ahead of the turn its verdict
+/// decides.
+#[test]
+fn arming_waits_for_the_goals_check() {
+    let (mut bridge, handle, _project) = a_chat();
+    let request = Request::parse(
+        &json!({"id": 1, "method": "session.goal", "params": {
+            "session": handle, "argument": "cargo test exits 0"
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    bridge.dispatch(&request).unwrap();
+    {
+        let mut slot = bridge.open[&handle].goal.lock().unwrap();
+        let goal_started = slot.running.as_ref().unwrap().started();
+        slot.judging = Some(crate::goal::Judging {
+            cancel: Cancel::new(),
+            goal_started,
+        });
+    }
+    let failure = typed(&mut bridge, &handle, "notes.md").unwrap_err();
+    assert_eq!(failure.code, ErrorCode::TurnInFlight);
+    assert!(live(&bridge, &handle).is_empty());
+    assert_eq!(typed(&mut bridge, &handle, "").unwrap()["refused"], false);
+}
+
+/// FSWATCH-7, FSWATCH-13. Rejects a file in a directory added to the session refused as out of
+/// reach: the first look is taken on the workspace a turn has.
+#[test]
+fn a_file_in_an_added_directory_is_armed() {
+    let (mut bridge, handle, _project) = a_chat();
+    let beside = tempfile::tempdir().unwrap();
+    let directory = beside.path().canonicalize().unwrap();
+    std::fs::write(directory.join("beside.md"), "beside").unwrap();
+    bridge.open[&handle]
+        .state
+        .lock()
+        .unwrap()
+        .directories
+        .push(bravebot_agent::ScratchDirectory::observed(directory.clone()).unwrap());
+    let path = directory.join("beside.md").display().to_string();
+    let answer = typed(&mut bridge, &handle, &path).unwrap();
+    assert_eq!(answer["refused"], false, "{answer}");
+    assert_eq!(answer["number"], 1);
     assert_eq!(live(&bridge, &handle), [1]);
 }
 
