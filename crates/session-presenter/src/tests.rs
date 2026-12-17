@@ -943,7 +943,8 @@ fn every_text_direction_control_is_a_mark_and_none_stays_in_text() {
     for control in controls {
         let runs = text::segments(&format!("a{control}b"), Layout::OneLine);
         assert!(
-            runs.iter().all(|run| run.escaped || !run.text.contains(control)),
+            runs.iter()
+                .all(|run| run.escaped || !run.text.contains(control)),
             "U+{:04X} stays in text: {runs:?}",
             u32::from(control)
         );
