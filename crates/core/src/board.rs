@@ -744,7 +744,7 @@ impl Board {
             && task.status == Status::Waiting
         {
             task.status = Status::Running;
-            task.attempt += 1;
+            task.attempt = task.attempt.saturating_add(1);
             task.delegate = Some(delegate);
         }
     }
@@ -1494,7 +1494,10 @@ mod tests {
             same.accepted(),
             "the acceptance for these attempts was lost"
         );
-        assert!(!ready_ids(&same).contains(&"c") || same.accepted());
+        assert!(
+            ready_ids(&same).contains(&"c"),
+            "the restored acceptance did not release c"
+        );
 
         assert!(
             !restore(&|row| row.decision.as_mut().expect("an answer").producer_attempt = 2)
