@@ -48,18 +48,26 @@ const buttons = (markup) => [...markup.matchAll(/<(?:leo-)?button[^>]*>(.*?)<\/(
 test('the card draws the path in code, with read access, in a deciding row', () => {
   const markup = draw(asked())
 
-  assert.ok(markup.includes('Allow a path'), markup)
-  const row = markup.match(/<p class="permission-scope" data-deciding="all">(.*?)<\/p>/)
+  assert.ok(markup.includes('Let programs reach a path'), markup)
+  const row = markup.match(/<div class="permission-scope" data-deciding="all">(.*?)<\/div>/)
   assert.ok(row, markup)
-  assert.ok(row[1].includes('may read '), row[1])
-  assert.ok(!row[1].includes('read and write'), row[1])
-  assert.ok(row[1].includes(`<code>${PATH}</code>`), row[1])
+  assert.ok(row[1].includes('A yes lets every program this conversation starts <strong>read</strong> this path, which is outside'), row[1])
+  assert.ok(row[1].includes(`<code class="reach-path">${PATH}</code>`), row[1])
 })
 
 test('a request to write says read and write', () => {
   const markup = draw(asked({ write: true }))
 
-  assert.ok(markup.includes('may read and write '), markup)
+  assert.ok(markup.includes('<strong>read and write</strong> this path'), markup)
+})
+
+test('the head names the access, in the slot the host card counts in, and the answer waits on it', () => {
+  const head = (markup) => markup.match(/<div class="confirm-head"([^>]*)>(.*?)<\/div>/)
+  const read = head(draw(asked()))
+  assert.ok(read, 'no head')
+  assert.ok(read[1].includes('data-deciding="all"'), read[1])
+  assert.ok(read[2].includes('<span class="counts">Read only</span>'), read[2])
+  assert.ok(head(draw(asked({ write: true })))[2].includes('<span class="counts">Read and write</span>'))
 })
 
 test('the card draws the model’s reason', () => {
@@ -69,22 +77,27 @@ test('the card draws the model’s reason', () => {
 test('the card says how long a yes lasts, that nothing is saved, and that the folder is not trusted', () => {
   const markup = draw(asked())
 
-  assert.ok(markup.includes('until this conversation ends'), markup)
-  assert.ok(markup.includes('Nothing is saved'), markup)
-  assert.ok(markup.includes('not marked trusted'), markup)
+  const rows = [...markup.matchAll(/<p class="permission-scope" data-deciding="all">(.*?)<\/p>/g)].map((found) => found[1])
+  assert.deepEqual(rows, [
+    'This lasts until this conversation ends. Nothing is saved, so the next conversation asks again.',
+    'The folder is not marked trusted. Files in it are treated as they were before.',
+  ])
 })
 
 test('a waiting question offers to keep the path out of reach or allow it, and nothing standing', () => {
   const markup = draw(asked())
 
-  assert.deepEqual(buttons(markup), ['Keep it out of reach', 'Allow for this session'])
+  assert.deepEqual(buttons(markup), ['Keep it out of reach', 'Allow for this conversation'])
   assert.ok(!markup.includes('always'), markup)
+  assert.ok(!markup.includes('session'), 'the card says conversation throughout')
 })
 
 test('a question that was answered says which way, and offers nothing further', () => {
   const allowed = draw({ ...asked(), decision: 'approve' })
-  assert.ok(allowed.includes('You allowed this path for this session'), allowed)
+  assert.ok(allowed.includes('You allowed reading this path for this conversation'), allowed)
   assert.deepEqual(buttons(allowed), [])
+  const written = draw({ ...asked({ write: true }), decision: 'approve' })
+  assert.ok(written.includes('You allowed reading and writing this path for this conversation'), written)
 
   const refused = draw({ ...asked(), decision: 'reject' })
   assert.ok(refused.includes('You kept this path out of reach'), refused)

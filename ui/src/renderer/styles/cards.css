@@ -106,6 +106,7 @@
 .confirm.server .permission-scope code { overflow-wrap: anywhere; }
 /* A path outside the workspace has no spaces to break at, so it wraps anywhere. */
 .confirm.path-reach .permission-scope code { overflow-wrap: anywhere; }
+.confirm.path-reach .reach-path { display: block; margin-top: var(--leo-spacing-xs); }
 /* MCP servers. A server whose program fetches what it runs, or whose declaration changed since it
    was approved, gets the warning border: what a yes approves is not fixed by what it shows. */
 .confirm.mcp-server.fetches,

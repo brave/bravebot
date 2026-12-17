@@ -3455,30 +3455,38 @@ function Card({
 
     case 'path': {
       const { request, decision } = entry
+      const allowed = request.write ? 'reading and writing' : 'reading'
       return (
         <DecisionCard
           className="confirm path-reach"
           answerable={answerable}
           subject={request.shownPath}
-          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You allowed this path for this session' : 'You kept this path out of reach' }}
-          head={<CardHead icon="folder-open" intent="Allow a path" />}
-          actions={<YesOrNo kind="path" request={request.request} onDecide={onDecide} reject="Keep it out of reach" approve="Allow for this session" />}
+          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? `You allowed ${allowed} this path for this conversation` : 'You kept this path out of reach' }}
+          head={<CardHead icon="folder-open" intent="Let programs reach a path" deciding
+            counts={<span className="counts">{request.write ? 'Read and write' : 'Read only'}</span>} />}
+          actions={<YesOrNo kind="path" request={request.request} onDecide={onDecide} reject="Keep it out of reach" approve="Allow for this conversation" />}
         >
 
           {/* The agent's spelling of the path, drawn as sent: a byte that is not text arrives as
-              \xNN and an edge space is marked, so nothing here is worked out again. */}
-          <p className="permission-scope" data-deciding="all">
-            Programs this conversation starts may {request.write ? 'read and write' : 'read'}{' '}
-            <code>{request.shownPath}</code>
-          </p>
+              \xNN and an edge space is marked, so nothing here is worked out again. It sits on a
+              line of its own so that no punctuation is drawn against it. */}
+          <div className="permission-scope" data-deciding="all">
+            A yes lets every program this conversation starts{' '}
+            <strong>{request.write ? 'read and write' : 'read'}</strong> this path, which is outside
+            the workspace:
+            <code className="reach-path">{request.shownPath}</code>
+          </div>
 
           <p className="permission-scope">
             <strong>The model’s reason:</strong> {request.why}
           </p>
 
           <p className="permission-scope" data-deciding="all">
-            A yes lasts until this conversation ends. Nothing is saved, so the next conversation asks
-            again. The folder is not marked trusted, and a file in it is no more believed than before.
+            This lasts until this conversation ends. Nothing is saved, so the next conversation asks
+            again.
+          </p>
+          <p className="permission-scope" data-deciding="all">
+            The folder is not marked trusted. Files in it are treated as they were before.
           </p>
         </DecisionCard>
       )

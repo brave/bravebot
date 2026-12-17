@@ -109,7 +109,7 @@ test('a path card draws the path as spelled, with its edge space and its byte th
   const shownPath = '"/data/caf\\xE9 cache␣"'
   const asked = t.askedPath({ request: 5, shownPath, write: false, why: 'the tests read it' })
   const markup = draw(asked)
-  assert.ok(markup.includes('<code>&quot;/data/caf\\xE9 cache␣&quot;</code>'), markup)
+  assert.ok(markup.includes('<code class="reach-path">&quot;/data/caf\\xE9 cache␣&quot;</code>'), markup)
 
   const folded = draw({ ...asked, decision: 'approve' })
   assert.ok(folded.includes('&quot;/data/caf\\xE9 cache␣&quot;'), folded)
