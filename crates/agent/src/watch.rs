@@ -159,6 +159,58 @@ pub fn armable(path: &str) -> bool {
     !path.is_empty() && !path.chars().any(char::is_control)
 }
 
+/// The word that ends a watch, rather than naming one.
+const STOP: &str = "stop";
+
+/// What the argument to a typed `/watch` asked for.
+///
+/// Every client that lets a person type `/watch` reads the argument with [`parse_typed`], so the
+/// terminal and the desktop take the same forms and each says its answers its own way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Typed {
+    /// The bare word: list the live watches, or say there are none.
+    List,
+    /// End the watch with this number.
+    Stop(usize),
+    /// Arm a watch on the path the person typed, with one leading `@` taken off.
+    Arm(String),
+    /// Anything else, answered by saying what the command takes.
+    Unreadable,
+}
+
+/// Read the argument to a typed `/watch`.
+///
+/// Three forms. No argument lists the live watches, `stop <n>` ends one, and any other argument
+/// is a path to arm a watch on. The path is the whole of the rest of the line, so a name with
+/// spaces in it works, and one leading `@` is taken off so the file completer's form is accepted.
+///
+/// A bare number is not read as a path: it is almost always `stop <n>` with the word left out,
+/// and a watch on a file named `3` would be a guess. A path [`armable`] refuses is refused here
+/// too.
+pub fn parse_typed(argument: &str) -> Typed {
+    let argument = argument.trim();
+    if argument.is_empty() {
+        return Typed::List;
+    }
+    let (first, rest) = argument
+        .split_once(char::is_whitespace)
+        .unwrap_or((argument, ""));
+    if first == STOP {
+        return match rest.trim().parse::<usize>() {
+            Ok(number) => Typed::Stop(number),
+            Err(_) => Typed::Unreadable,
+        };
+    }
+    if argument.parse::<usize>().is_ok() {
+        return Typed::Unreadable;
+    }
+    let path = argument.strip_prefix('@').unwrap_or(argument);
+    if !armable(path) {
+        return Typed::Unreadable;
+    }
+    Typed::Arm(path.to_string())
+}
+
 /// How long a watch lives before it ends itself.
 ///
 /// The number a loop already uses. A session left open for a week is one nobody is sitting at, and
@@ -528,6 +580,47 @@ impl Watches {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bare_typed_word_lists_what_is_live() {
+        assert_eq!(parse_typed(""), Typed::List);
+        assert_eq!(parse_typed("   "), Typed::List);
+    }
+
+    #[test]
+    fn typed_stop_and_a_number_ends_that_watch() {
+        assert_eq!(parse_typed("stop 3"), Typed::Stop(3));
+        assert_eq!(parse_typed("stop   12  "), Typed::Stop(12));
+    }
+
+    #[test]
+    fn a_typed_path_arms_a_watch_on_it() {
+        assert_eq!(
+            parse_typed("src/main.rs"),
+            Typed::Arm("src/main.rs".to_string())
+        );
+        assert_eq!(
+            parse_typed("  @notes.md "),
+            Typed::Arm("notes.md".to_string())
+        );
+        assert_eq!(
+            parse_typed("my notes.md"),
+            Typed::Arm("my notes.md".to_string())
+        );
+        assert_eq!(
+            parse_typed("stopwatch.md"),
+            Typed::Arm("stopwatch.md".to_string())
+        );
+    }
+
+    /// Answered by saying what the command takes rather than by guessing which watch was meant:
+    /// ending the wrong one is the mistake a guess makes here.
+    #[test]
+    fn any_other_typed_argument_is_answered_by_saying_what_the_command_takes() {
+        for argument in ["stop", "stop all", "3", "stop three", "@", "a\u{7}b.md"] {
+            assert_eq!(parse_typed(argument), Typed::Unreadable, "{argument}");
+        }
+    }
 
     fn saw(token: &str) -> Looked {
         Looked::Saw(token.to_string())
