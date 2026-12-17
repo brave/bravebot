@@ -2255,16 +2255,11 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
     /// The path as the person will see it granted, the planner's reason under it, and what a yes
     /// does not do.
     fn confirm_path(&mut self, request: &bravebot_agent::confirm::PathRequest) -> Decision {
-        let shown_path = bravebot_agent::confirm::shown_path(&request.path);
-        let lines = [
-            match request.write {
-                true => t!(path_writes, path = shown_path.as_str()),
-                false => t!(path_reads, path = shown_path.as_str()),
-            },
-            t!(path_why, why = shown(&request.why).as_str()),
-            t!(path_explained).to_string(),
-            t!(path_not_trusted).to_string(),
-        ];
+        let lines = bravebot_approval::path_lines(
+            &bravebot_agent::confirm::shown_path(&request.path),
+            request.write,
+            &request.why,
+        );
         self.about(Held::Question);
         self.ask(&lines, t!(path_title))
     }
