@@ -73,7 +73,7 @@ guards:
       - crates/agent/src/vet.rs: 2
       - crates/agent/src/workspace.rs: 4
       - crates/agent/tests/audited_environment.rs: 1
-      - crates/agent/tests/workspace.rs: 75
+      - crates/agent/tests/workspace.rs: 76
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
@@ -91,7 +91,7 @@ guards:
       - crates/agent/src/commit_message.rs: 3
       - crates/agent/src/connectors.rs: 1
       - crates/agent/src/tools/message.rs: 2
-      - crates/agent/src/tools/team_board.rs: 1
+      - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/manifest.rs: 13
       - crates/agent/src/mcp.rs: 1
@@ -106,13 +106,13 @@ guards:
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
       - crates/agent/src/turn.rs: 12
       - crates/agent/src/workspace.rs: 19
-      - crates/core/src/board.rs: 3
+      - crates/core/src/board.rs: 4
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/turn.rs: 2
       - crates/agent/tests/mcp.rs: 2
       - crates/agent/tests/trust_fold_volume.rs: 1
-      - crates/agent/tests/workspace.rs: 333
+      - crates/agent/tests/workspace.rs: 334
       - crates/core/src/policy.rs: 33
       - crates/core/src/value.rs: 3
       - crates/ui-bridge/tests/workspace.rs: 2

@@ -2211,10 +2211,13 @@ differs from a statement, the item or an entry of [Known costs](#known-costs) sa
   message items are rejected. It lists fifteen fields to omit: `background`, `conversation`,
   `max_output_tokens`, `max_tool_calls`, `metadata`, `moderation`, `multi_agent`, `prompt`,
   `prompt_cache_retention`, `safety_identifier`, `temperature`, `top_logprobs`, `top_p`, `truncation` and
-  `user`. It says text, images and files are supported when the selected model accepts them, and this
-  program drops a document attachment from a Responses request, as [BACKEND-61](backends.md#BACKEND-61) says
-  ([#3121](https://github.com/brave/bravebot/issues/3121)). "Models and inference" says to treat inference
-  as successful only after `response.completed`, and to handle `response.incomplete`, explicit errors and
+  `user`. It says text, images and files are supported when the selected model accepts them. This program
+  sends a document of a type it takes, `application/pdf`, as an `input_file`, as
+  [BACKEND-61](backends.md#BACKEND-61) says ([#3121](https://github.com/brave/bravebot/issues/3121)); which
+  types the selected model itself accepts is not stated, and `application/pdf` is read from the Responses
+  API's published description and not from a call this program made against this account. "Models and
+  inference" says to treat inference as successful only after `response.completed`, and to handle
+  `response.incomplete`, explicit errors and
   interrupted streams apart from it. It does not say when the host sends `response.incomplete` or ends a
   stream early.
 - Model listing. "Models and inference" says to request the account's model catalog with the same access

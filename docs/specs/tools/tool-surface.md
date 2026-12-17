@@ -12,7 +12,7 @@ guards:
       - crates/agent/src/tools.rs: 268
       - crates/agent/src/tools/image_generate.rs: 31
       - crates/agent/src/tools/message.rs: 21
-      - crates/agent/src/tools/team_board.rs: 3
+      - crates/agent/src/tools/team_board.rs: 6
       - crates/agent/src/tools/link.rs: 6
       - crates/agent/src/tools/recall.rs: 29
       - crates/agent/src/tools/web_search.rs: 8

@@ -37,12 +37,11 @@ fn the_model_command_opens_its_picker_before_the_listing_has_arrived() {
     );
     assert!(session.picking_is_loading(), "Enter left the picker");
 
-    answer
-        .send(Ok((
-            vec![listed("chatgpt/gpt-5.5", None), listed("opus-arn", None)],
-            vec!["a gateway could not be listed".to_string()],
-        )))
-        .expect("the picker dropped its listing");
+    super::settle_with_problems(
+        &answer,
+        vec![listed("chatgpt/gpt-5.5", None), listed("opus-arn", None)],
+        vec!["a gateway could not be listed".to_string()],
+    );
 
     assert!(session.settle_picking(), "the arrival was not reported");
     assert!(!session.picking_is_loading());
@@ -69,9 +68,7 @@ fn a_listing_that_fails_after_the_picker_opened_closes_it_and_says_why() {
         listing,
         crate::model_prompt::Scope::EverySession,
     );
-    answer
-        .send(Err("no route to host".to_string()))
-        .expect("the picker dropped its listing");
+    super::fail_listing(&answer, "no route to host");
 
     assert!(session.settle_picking());
     assert!(session.picking().is_none(), "the picker stayed open");

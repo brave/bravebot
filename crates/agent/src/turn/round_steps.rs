@@ -1503,6 +1503,10 @@ pub(super) enum Recovery {
 /// What a turn has already done about a request that did not succeed. Each is done once, which is
 /// what stops a model with nothing to say from costing a request per round.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact about what the turn has already done about a refused request, set and read on its own"
+)]
 pub(super) struct Retries {
     /// Set once the turn has moved to the fallback model, so the move happens once, and so that
     /// the model that answered is not compared with the session's, which is the one that failed.
@@ -1510,6 +1514,10 @@ pub(super) struct Retries {
     /// Whether a request the service refused has already been answered with a compaction this turn
     /// (COMPACT-14). Once, and not reset: a second refusal is the turn's failure.
     pub(super) compacted_after_a_refusal: bool,
+    /// Whether a request the service refused has already been answered this turn by leaving the
+    /// older pictures and PDFs out of it (COMPACT-20). Once, and not reset, and apart from the
+    /// compaction's flag: the compaction that follows a second refusal is still the turn's one.
+    pub(super) left_media_out_after_a_refusal: bool,
     /// The refusal waiting on a compaction, which the next pass of the loop makes before it asks
     /// again, and which is the turn's failure if there turns out to be nothing to cut.
     pub(super) refused: Option<BackendError>,
@@ -1586,6 +1594,22 @@ pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
         reporter.fell_back(model, &to, crate::report::Why::of(error.diagnosis()));
         *turn_model = Some(to);
         retries.fell_back = true;
+        return Ok(Recovery::Retry);
+    }
+    // The service would not take the request as written, or said it was too large, and the turn
+    // holds more than one picture or PDF it has not yet left out: the newer half go again and the
+    // older half are sent as a fixed sentence (COMPACT-20). Decided from the status, the turn's own
+    // flag and a count of the conversation's parts, so nothing the refusal said reaches it. It is
+    // tried before the compaction below. With at most one picture or PDF, `leave_out_older_media`
+    // returns `None` and changes nothing, so the refusal goes on to the compaction and the flag is
+    // set only by a request that was changed.
+    if let Err(error) = &completion
+        && (error.refused_the_body() || error.refused_as_too_large())
+        && !retries.left_media_out_after_a_refusal
+        && conversation.leave_out_older_media().is_some()
+    {
+        retries.left_media_out_after_a_refusal = true;
+        reporter.narration(t!(media_left_out_narration).to_string());
         return Ok(Recovery::Retry);
     }
     // An empty reply is the planner's own output saying nothing, so deciding on it
@@ -2300,6 +2324,7 @@ pub(super) fn tools_for_a_call<'a>(
     arrival: &crate::interjections::Arrival,
     delegate_may_delegate: bool,
     board_running: bool,
+    board: Option<bravebot_core::board::Board>,
 ) -> tools::Tools<'a> {
     let Inputs {
         config,
@@ -2397,6 +2422,7 @@ pub(super) fn tools_for_a_call<'a>(
         sandbox: task.sandbox.get(),
         asks_about_unconfined: task.asks_about_unconfined,
         board_running,
+        board,
         team: task.team.clone(),
     }
 }
@@ -2522,6 +2548,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             &crate::interjections::Arrival::never(),
             may_delegate,
             board_running,
+            None,
         );
         let mut refused: Vec<(usize, String, String)> = Vec::new();
         for (at, id, kind, isolation, instruction, reports) in ready {

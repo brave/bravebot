@@ -2345,6 +2345,11 @@ delegate-stopped-narration = you stopped this delegate, so it has to finish with
 # set: it loses its tools and answers with what it has. The figure is a count of tokens.
 delegate-budget-narration = this delegate has spent its budget of { $budget } tokens, so it has to finish with what it has
 
+# Said among a turn's own lines when the service refused a request that held pictures or PDFs and the
+# turn sends it again with the older ones left out. A fixed sentence: it names no file and no count,
+# and says nothing the service wrote.
+media-left-out-narration = the service would not take the request as it was, so the older pictures and PDFs were left out of it and it is being sent again
+
 # Said among a turn's own lines when it has made the most rounds it may: it loses its tools and answers
 # with what it has. The figure is a count of rounds, each a reply with its tool calls.
 delegate-rounds-narration = { $rounds ->

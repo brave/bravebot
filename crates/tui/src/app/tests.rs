@@ -53,6 +53,51 @@ fn listed(key: &str, window: Option<u64>) -> bravebot_aichat::models::Model {
     }
 }
 
+/// Answer a loading picker's channel with every row at one slot, and say the roster is done: what
+/// a test wants where the arrival itself, in several messages, is not what it is testing.
+pub(super) fn settle_all(
+    answer: &std::sync::mpsc::Sender<crate::model_prompt::Listed>,
+    rows: Vec<bravebot_aichat::models::Model>,
+) {
+    settle_with_problems(answer, rows, Vec::new());
+}
+
+/// As [`settle_all`], also saying each of `problems` as the one chunk settles.
+pub(super) fn settle_with_problems(
+    answer: &std::sync::mpsc::Sender<crate::model_prompt::Listed>,
+    rows: Vec<bravebot_aichat::models::Model>,
+    problems: Vec<String>,
+) {
+    let mut problems = problems.into_iter();
+    answer
+        .send(crate::model_prompt::Listed::Settled {
+            slot: 0,
+            rows,
+            problem: problems.next(),
+        })
+        .unwrap();
+    for problem in problems {
+        answer
+            .send(crate::model_prompt::Listed::Settled {
+                slot: 1,
+                rows: Vec::new(),
+                problem: Some(problem),
+            })
+            .unwrap();
+    }
+    answer.send(crate::model_prompt::Listed::Done).unwrap();
+}
+
+/// Answer a loading picker's channel with a roster that could not be read at all.
+pub(super) fn fail_listing(
+    answer: &std::sync::mpsc::Sender<crate::model_prompt::Listed>,
+    problem: impl Into<String>,
+) {
+    answer
+        .send(crate::model_prompt::Listed::Failed(problem.into()))
+        .unwrap();
+}
+
 fn bedrock_configured(pairs: &[(&str, &str)]) -> bravebot_config::bedrock::Bedrock {
     let owned: Vec<(String, String)> = pairs
         .iter()
@@ -1034,12 +1079,10 @@ fn a_model_picker_open_in(
 ) {
     let (answer, listing) = std::sync::mpsc::channel();
     open_model_picker_awaiting(session, config, listing, scope);
-    answer
-        .send(Ok((
-            vec![listed("opus-arn", None), listed("some-model", None)],
-            Vec::new(),
-        )))
-        .unwrap();
+    settle_all(
+        &answer,
+        vec![listed("opus-arn", None), listed("some-model", None)],
+    );
     assert!(session.settle_picking());
     assert!(session.picking().is_some(), "the picker did not open");
 }

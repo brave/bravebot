@@ -111,6 +111,10 @@ pub enum Fault {
     Cycle(Vec<String>),
     /// A task's `isolation` is not one of [`ISOLATIONS`].
     BadIsolation { task: String, isolation: String },
+    /// An append named a revision other than the board's current one (TEAMBOARD-6).
+    Stale { expected: u64, current: u64 },
+    /// An append that adds no task, or is made to a board that holds none (TEAMBOARD-6).
+    NothingToAppend,
 }
 
 impl fmt::Display for Fault {
@@ -140,6 +144,15 @@ impl fmt::Display for Fault {
                 f,
                 "task '{task}' asks for the isolation '{isolation}'; the isolations are {}",
                 ISOLATIONS.join(", ")
+            ),
+            Self::Stale { expected, current } => write!(
+                f,
+                "the board is at revision {current}, not {expected}, so nothing was added; \
+                 append against revision {current}"
+            ),
+            Self::NothingToAppend => write!(
+                f,
+                "an append needs at least one new task and a board that already holds tasks"
             ),
         }
     }
@@ -178,6 +191,34 @@ pub struct Task {
 }
 
 impl Task {
+    /// A task as the planner declared it, not yet started.
+    fn waiting(task: Declared) -> Self {
+        Self {
+            id: task.id,
+            title: task.title,
+            instruction: task.instruction,
+            dependencies: task.dependencies,
+            kind: task.kind,
+            isolation: task.isolation,
+            status: Status::Waiting,
+            delegate: None,
+            report: None,
+            recorded: None,
+        }
+    }
+
+    /// The fields the planner wrote.
+    fn declared(&self) -> Declared {
+        Declared {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            instruction: self.instruction.clone(),
+            dependencies: self.dependencies.clone(),
+            kind: self.kind.clone(),
+            isolation: self.isolation.clone(),
+        }
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -235,6 +276,9 @@ pub struct Row {
 #[derive(Debug, Clone, Default)]
 pub struct Board {
     tasks: Vec<Task>,
+    /// How many times the task list has been written: 1 for a declared board, and one more for
+    /// each append (TEAMBOARD-6). 0 for no board. Only driver code sets it.
+    revision: u64,
 }
 
 impl Board {
@@ -243,6 +287,16 @@ impl Board {
     /// Checks the count, each id's form, repeated ids, a dependency on an unknown id or on the task
     /// itself, and a cycle. Nothing is kept of a board that fails any of them (DELEGATE-39).
     pub fn declare(declared: Vec<Declared>) -> Result<Self, Fault> {
+        Self::check(&declared)?;
+        Ok(Self {
+            tasks: declared.into_iter().map(Task::waiting).collect(),
+            revision: 1,
+        })
+    }
+
+    /// The faults a list of tasks can have as a board, shared by a declared board and by the
+    /// board an append would make.
+    fn check(declared: &[Declared]) -> Result<(), Fault> {
         if declared.len() > MOST_TASKS {
             return Err(Fault::TooMany(declared.len()));
         }
@@ -254,7 +308,7 @@ impl Board {
                 return Err(Fault::Repeated(task.id.clone()));
             }
         }
-        for task in &declared {
+        for task in declared {
             if let Some(isolation) = &task.isolation
                 && !ISOLATIONS.contains(&isolation.as_str())
             {
@@ -280,7 +334,7 @@ impl Board {
         let mut placed: Vec<&str> = Vec::new();
         loop {
             let before = placed.len();
-            for task in &declared {
+            for task in declared {
                 if !placed.contains(&task.id.as_str())
                     && task
                         .dependencies
@@ -302,23 +356,57 @@ impl Board {
                 .collect();
             return Err(Fault::Cycle(stuck));
         }
+        Ok(())
+    }
+
+    /// The board with the `added` tasks after the ones it holds, or the fault that refuses the
+    /// whole append and leaves the board as it was (TEAMBOARD-6).
+    ///
+    /// `expected` is the revision the planner wrote against. The new tasks may depend on tasks the
+    /// board holds and on each other; the board is checked as a whole, so a repeated id, an unknown
+    /// dependency, a cycle or more than [`MOST_TASKS`] tasks refuses the append. Existing tasks keep
+    /// their statuses, delegates and reports, and the revision rises by one. The new tasks are
+    /// `waiting`. Reads revisions, ids and dependency lists and nothing a report says.
+    pub fn appended(&self, expected: u64, added: Vec<Declared>) -> Result<Self, Fault> {
+        if self.tasks.is_empty() || added.is_empty() {
+            return Err(Fault::NothingToAppend);
+        }
+        if expected != self.revision {
+            return Err(Fault::Stale {
+                expected,
+                current: self.revision,
+            });
+        }
+        let combined: Vec<Declared> = self
+            .tasks
+            .iter()
+            .map(Task::declared)
+            .chain(added.iter().cloned())
+            .collect();
+        Self::check(&combined)?;
+        let mut tasks = self.tasks.clone();
+        tasks.extend(added.into_iter().map(Task::waiting));
         Ok(Self {
-            tasks: declared
-                .into_iter()
-                .map(|task| Task {
-                    id: task.id,
-                    title: task.title,
-                    instruction: task.instruction,
-                    dependencies: task.dependencies,
-                    kind: task.kind,
-                    isolation: task.isolation,
-                    status: Status::Waiting,
-                    delegate: None,
-                    report: None,
-                    recorded: None,
-                })
-                .collect(),
+            tasks,
+            revision: self.revision + 1,
         })
+    }
+
+    /// How many times the task list has been written, 0 where there is no board (TEAMBOARD-6).
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// This board carrying `revision`, as a session record held it. A record that holds tasks and
+    /// no revision reads as revision 1.
+    #[must_use]
+    pub fn at_revision(mut self, revision: u64) -> Self {
+        self.revision = if self.tasks.is_empty() {
+            0
+        } else {
+            revision.max(1)
+        };
+        self
     }
 
     pub fn tasks(&self) -> &[Task] {
@@ -766,6 +854,145 @@ mod tests {
             Board::restored(edited).is_empty(),
             "an edited isolation was restored"
         );
+    }
+
+    /// TEAMBOARD-6. An append adds tasks after the ones the board holds, which may depend on old
+    /// tasks and on each other, and keeps every existing task's status, delegate and report. The
+    /// revision rises by one, and an old task that finished makes a new dependent ready.
+    ///
+    /// Rejects: an append that rebuilds the board with every task `waiting`, one that drops a
+    /// report, and one that leaves the revision where it was.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_append_keeps_every_existing_task_and_adds_the_new_ones_after_them() {
+        let mut board = Board::declare(vec![task("a", &[]), task("b", &[])]).expect("a board");
+        assert_eq!(board.revision(), 1);
+        board.started(0, delegate(1));
+        board.started(1, delegate(2));
+        board.finished(delegate(1), Labelled::trusted("A REPORT".to_string()));
+
+        let appended = board
+            .appended(1, vec![task("c", &["a"]), task("d", &["b", "c"])])
+            .expect("an append");
+        assert_eq!(appended.revision(), 2);
+        let ids: Vec<_> = appended.tasks().iter().map(Task::id).collect();
+        assert_eq!(ids, ["a", "b", "c", "d"]);
+        let statuses: Vec<_> = appended.tasks().iter().map(Task::status).collect();
+        assert_eq!(
+            statuses,
+            [
+                Status::Finished,
+                Status::Running,
+                Status::Waiting,
+                Status::Waiting
+            ],
+            "an existing task's status changed, or a new task did not start waiting"
+        );
+        assert_eq!(appended.ready(), [2], "c depends on the finished a only");
+        assert_eq!(appended.reports_for(2).len(), 1, "a's report was dropped");
+        assert_eq!(board.revision(), 1, "the append changed the board it read");
+        assert_eq!(board.tasks().len(), 2);
+    }
+
+    /// TEAMBOARD-6. An append is refused whole, and the board is as it was, for a stale revision, a
+    /// repeated id, an unknown dependency, a cycle among the new tasks, a cycle through an old task's
+    /// id, a dependency on itself, a bad id, an isolation outside the two, more tasks than a board
+    /// holds, and an append of nothing.
+    ///
+    /// Rejects: a check that reads only the new tasks (a repeated id of an old task, or the
+    /// ceiling, gets through), a revision that is not compared, and a partial append.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_append_with_any_fault_is_refused_whole_and_changes_nothing() {
+        let board = Board::declare(vec![task("a", &[]), task("b", &["a"])]).expect("a board");
+        let refused = |revision: u64, added: Vec<Declared>| {
+            board
+                .appended(revision, added)
+                .expect_err("the append was taken")
+        };
+        assert_eq!(
+            refused(0, vec![task("c", &[])]),
+            Fault::Stale {
+                expected: 0,
+                current: 1
+            }
+        );
+        assert_eq!(
+            refused(2, vec![task("c", &[])]),
+            Fault::Stale {
+                expected: 2,
+                current: 1
+            }
+        );
+        assert_eq!(
+            refused(1, vec![task("c", &[]), task("a", &[])]),
+            Fault::Repeated("a".to_string())
+        );
+        assert_eq!(
+            refused(1, vec![task("c", &["ghost"])]),
+            Fault::Unknown {
+                task: "c".to_string(),
+                dependency: "ghost".to_string()
+            }
+        );
+        assert_eq!(
+            refused(1, vec![task("c", &["d"]), task("d", &["c"])]),
+            Fault::Cycle(vec!["c".to_string(), "d".to_string()])
+        );
+        assert_eq!(
+            refused(1, vec![task("c", &["c"])]),
+            Fault::OnItself("c".to_string())
+        );
+        assert_eq!(
+            refused(1, vec![task("-c", &[])]),
+            Fault::BadId("-c".to_string())
+        );
+        let mut isolated = task("c", &[]);
+        isolated.isolation = Some("elsewhere".to_string());
+        assert!(matches!(
+            refused(1, vec![isolated]),
+            Fault::BadIsolation { .. }
+        ));
+        let too_many: Vec<Declared> = (0..MOST_TASKS - 1)
+            .map(|n| task(&format!("n{n}"), &[]))
+            .collect();
+        assert_eq!(refused(1, too_many), Fault::TooMany(MOST_TASKS + 1));
+        assert_eq!(refused(1, Vec::new()), Fault::NothingToAppend);
+        assert_eq!(
+            Board::default()
+                .appended(0, vec![task("c", &[])])
+                .unwrap_err(),
+            Fault::NothingToAppend
+        );
+        // The same revision with one task less than the ceiling allows is taken, so the refusals
+        // above are the faults' and not an append that refuses everything.
+        let fits: Vec<Declared> = (0..MOST_TASKS - 2)
+            .map(|n| task(&format!("n{n}"), &["a"]))
+            .collect();
+        assert_eq!(
+            board.appended(1, fits).expect("a full board").tasks().len(),
+            MOST_TASKS
+        );
+        assert_eq!(board.tasks().len(), 2, "a refused append changed the board");
+        assert_eq!(board.revision(), 1);
+    }
+
+    /// TEAMBOARD-6. The revision is saved with the board and read back, a record that holds tasks and
+    /// no revision reads as 1, and a record with no tasks has revision 0.
+    ///
+    /// Rejects: a resume that resets the revision (an append written before the save would be taken
+    /// against a board that has moved on) and one that reads an empty board as revision 1.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_revision_survives_a_restore_and_an_old_record_reads_as_one() {
+        let board = Board::declare(vec![task("a", &[])])
+            .expect("a board")
+            .appended(1, vec![task("b", &["a"])])
+            .expect("an append");
+        let restored = Board::restored(board.rows()).at_revision(board.revision());
+        assert_eq!(restored.revision(), 2);
+        assert_eq!(Board::restored(board.rows()).at_revision(0).revision(), 1);
+        assert_eq!(Board::restored(Vec::new()).at_revision(5).revision(), 0);
     }
 
     /// Rejects a restore that trusts an edited record: a cycle, or a word that is not a status.

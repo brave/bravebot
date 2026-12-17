@@ -531,7 +531,7 @@ impl Bridge {
                 let directory = request.optional_string("directory").map(PathBuf::from);
                 let config =
                     crate::settings::config(directory.as_deref(), self.settings.as_deref())?;
-                Ok(crate::models::list(&config))
+                Ok(crate::models::list(&config, &self.emitter, request.id))
             }
             "models.startOn" => self.models_to_start_on(request),
             "session.list" => self.list(request),
@@ -7485,7 +7485,7 @@ pub(crate) fn save(
 /// `before` is the title this session reported last, read before the call to `save` that may have
 /// changed it, so a session whose title was already said is not said again unless it changed. The
 /// title is the record's own field, never read from a reply, and the event carries only that one
-/// string, for a listener to picture and send on as ACP's `session_info_update` (ACP-18).
+/// string, for a listener to picture and send on as ACP's `session_info_update` (ACP-19).
 fn announce_title_if_changed(
     emitter: &Emitter,
     session: &str,
@@ -7974,7 +7974,7 @@ mod coverage_tests {
         assert_eq!(state.tokens, u64::MAX);
     }
 
-    /// SESSION-4, ACP-18: the title `save` derives from the first prompt is announced the first
+    /// SESSION-4, ACP-19: the title `save` derives from the first prompt is announced the first
     /// time it is set, a later save under the same title announces nothing again, and a rename is
     /// announced too.
     #[test]

@@ -345,6 +345,25 @@ impl TeamMail {
         self.lock().declared.clone()
     }
 
+    /// How many tasks the board declares now. A delegate keeps this number from the moment it
+    /// starts, and it is the whole of the routes it was approved for (DELEGATE-49).
+    pub fn known(&self) -> usize {
+        self.lock().declared.len()
+    }
+
+    /// The ids of the first `known` tasks of the board, which are the targets a delegate that
+    /// started when the board held that many may name. An append adds ids after the ones before
+    /// it and moves none, so a delegate's targets are the same list for as long as it runs.
+    pub fn declared_through(&self, known: usize) -> Vec<String> {
+        self.lock().declared.iter().take(known).cloned().collect()
+    }
+
+    /// Add the ids of the tasks an append put on the board, after the ones it holds. Nothing
+    /// already started, ended or waiting in an inbox changes.
+    pub fn append(&self, ids: Vec<String>) {
+        self.lock().declared.extend(ids);
+    }
+
     /// Record that the driver started `delegate` for the task `task`.
     pub fn started(&self, task: &str, delegate: bravebot_core::delegate::DelegateId) {
         self.lock().started.insert(task.to_string(), delegate);
@@ -464,6 +483,9 @@ pub struct Team {
     pub(crate) own: String,
     /// This delegate's number.
     pub(crate) id: bravebot_core::delegate::DelegateId,
+    /// How many tasks the board held when this delegate started. Only those are the targets of its
+    /// messages, so an append gives it no new route (DELEGATE-49).
+    pub(crate) known: usize,
 }
 
 impl Team {
@@ -472,10 +494,12 @@ impl Team {
         own: impl Into<String>,
         id: bravebot_core::delegate::DelegateId,
     ) -> Self {
+        let known = mail.known();
         Self {
             mail,
             own: own.into(),
             id,
+            known,
         }
     }
 }

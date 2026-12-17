@@ -864,9 +864,9 @@ fn narrations_of_a_summary_the_account_could_not_make(machine: Machine) -> Vec<V
 fn the_windows_narrations_of_a_missing_sign_in() -> [Value; 2] {
     [
         json!({"text": "The conversation could not be summarised, so the turn goes on with the messages it has.",
-               "command": null}),
+               "command": null, "kind": "summary-failed"}),
         json!({"text": "You are not signed in to ChatGPT, so run bravebot auth login chatgpt in a terminal to sign in.",
-               "command": "bravebot auth login chatgpt"}),
+               "command": "bravebot auth login chatgpt", "kind": "summary-failed"}),
     ]
 }
 
@@ -902,8 +902,9 @@ fn the_narrations_for_a_summary_the_account_could_not_make_are_in_english_on_a_m
 
 /// BACKEND-53: a turn whose model the service keeps refusing as overloaded moves to the person's
 /// fallback model, and the window is told so in a narration that names both models and the
-/// category, in the terminal's words because no account failed, with no `command` field, and the
-/// turn is answered by the fallback. The fallback is named in the person's own settings.
+/// category, in the terminal's words because no account failed, with no `command` field and no
+/// `kind` tag (ACP-17 reads that tag for the account's own sentence alone), and the turn is
+/// answered by the fallback. The fallback is named in the person's own settings.
 ///
 /// What this establishes is that the turn's own move reaches the bridge's reporter and the window.
 /// What the window is told where it was the ChatGPT account that failed is held at the reporter by
@@ -937,7 +938,9 @@ fn a_move_to_the_fallback_model_reaches_the_window_as_a_narration() {
         .collect();
     assert_eq!(
         narrations,
-        [json!({"text": "stub-model failed as unavailable; this turn moves to fallback-model"})],
+        [json!({
+            "text": "stub-model failed as unavailable; this turn moves to fallback-model",
+        })],
         "{narrations:?}"
     );
 }

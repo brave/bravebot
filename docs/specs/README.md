@@ -20,7 +20,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [processors.md](processors.md) | `PROC` | 17 | the one component that reads untrusted content, and what it may do with it |
 | [vetting.md](vetting.md) | `CHECK` | 16 | checking quarantined content for an injection attempt before every prompt that would promote it, so a person deciding has a second opinion |
 | [grounding.md](grounding.md) | `GROUND` | 6 | counting what a delegate or a goal's turns actually ran and wrote, and telling the planner and the goal judge (proposed: not built) |
-| [delegation.md](delegation.md) | `DELEGATE` | 48 | a second planner, narrower than the first, and what crosses back from one |
+| [delegation.md](delegation.md) | `DELEGATE` | 49 | a second planner, narrower than the first, and what crosses back from one |
 | [addressing-a-definition.md](addressing-a-definition.md) | `ADDRESS` | 13 | running one of those definitions yourself, in place of describing the work and hoping the planner picks it |
 | [definition-memory.md](definition-memory.md) | `MEMORY` | 14 | what a definition keeps between conversations, which checkout it works in, and the desktop's bots as definitions (the desktop's bots proposed, not built) |
 | [bots.md](bots.md) | `BOT` | 18 | how the terminal gets the bots the GUI has: one set of rows both read and write, one module that holds the code, the writes a window cannot reach, where a turn runs, the memory view, and a second layout for bots (proposed, not built) |
@@ -71,7 +71,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [network-egress.md](network-egress.md) | `NET` | 12 | every request that leaves this process, and what comes back |
 | [backends.md](backends.md) | `BACKEND` | 79 | which service answers a request, and what a person may choose between |
 | [import.md](import.md) | `IMPORT` | 12 | a first start with nothing configured: what Claude Code and opencode set up, or a running Ollama, LM Studio or llama-server serves, and what of it may be copied here |
-| [compaction.md](compaction.md) | `COMPACT` | 19 | shortening a long conversation into a summary of itself, in the request only |
+| [compaction.md](compaction.md) | `COMPACT` | 20 | shortening a long conversation into a summary of itself, in the request only |
 | [retrieval.md](retrieval.md) | `RETRIEVE` | 23 | retrieving earlier excerpts of a long bot conversation instead of summarising it: the setting, what is embedded, the file the vectors are kept in, the request a retrieving turn sends, and what an administrator may pin |
 | [loop.md](loop.md) | `LOOP` | 18 | sending a prompt again and again until somebody stops it, or once after a delay |
 | [triggers.md](triggers.md) | `TRIGGER` | 11 | `bravebot trigger`: a prompt registered under a name and an event, the loopback listener that starts it for a signed delivery, and what it is given and allowed |
@@ -92,7 +92,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [diagnostic-log.md](diagnostic-log.md) | `DIAG` | 11 | a file of hosts, statuses, counts and fixed words, never content, for a person to attach to a bug report, and the bug report that names it, from the terminal or the desktop app, the level the desktop window sets, and a failure of the desktop window's page |
 | [trace.md](trace.md) | `TRACE` | 12 | what is recorded about every decision the system makes, what that record may contain, and the view of the request a turn built |
 | [localization.md](localization.md) | `LOCALE` | 9 | every word said to a person, which of them change with the reader's language, and the phone's words written once and said in Rust |
-| [acp.md](acp.md) | `ACP` | 18 | an editor hosting a session over the Agent Client Protocol: what a prompt, an attachment and an answer may carry, what a failed turn says, the settings keys a new session names, how a waiting task is shown, what a finished write and command send the editor, the two commands an editor may run where the person turned them on, the model, mode and effort level an editor picks as the session's options, the ways to sign in it is offered as authentication methods, and what a usage update and the session's title send |
+| [acp.md](acp.md) | `ACP` | 19 | an editor hosting a session over the Agent Client Protocol: what a prompt, an attachment and an answer may carry, what a failed turn says, the settings keys a new session names, how a waiting task is shown, what a finished write and command send the editor, the two commands an editor may run where the person turned them on, the model, mode and effort level an editor picks as the session's options, the ways to sign in it is offered as authentication methods, a compaction and the program's notices sent as such to a client that advertised them, and what a usage update and the session's title send |
 | [layering.md](layering.md) | `LAYER` | 6 | which crate is allowed to do what |
 | [releases.md](releases.md) | `RELEASE` | 22 | what names a version, what starts a release, and what an installer trusts about what it fetched |
 | [updates.md](updates.md) | `UPDATE` | 12 | learning that a newer version is out, and the line or link that installs it |
@@ -129,7 +129,7 @@ the routing-versus-content split they share.
 | [tools/load-skill.md](tools/load-skill.md) | `LOAD` | 5 | `load_skill` |
 | [tools/search-skills.md](tools/search-skills.md) | `FINDSKILL` | 4 | `search_skills` |
 | [tools/todo-write.md](tools/todo-write.md) | `TODO` | 4 | `todo_write` |
-| [tools/team-board.md](tools/team-board.md) | `TEAMBOARD` | 5 | `team_board`, offered only with `swarm` on: a board of tasks the driver starts in dependency order |
+| [tools/team-board.md](tools/team-board.md) | `TEAMBOARD` | 6 | `team_board`, offered only with `swarm` on: a board of tasks the driver starts in dependency order |
 | [tools/schedule-next.md](tools/schedule-next.md) | `SCHED` | 5 | `schedule_next` |
 | [tools/watch-file.md](tools/watch-file.md) | `ARM` | 6 | `watch_file` |
 | [tools/ask-user.md](tools/ask-user.md) | `ASK` | 13 | `ask_user` |

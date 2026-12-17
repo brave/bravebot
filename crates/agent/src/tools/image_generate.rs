@@ -1376,6 +1376,7 @@ mod tests {
             sandbox,
             asks_about_unconfined: false,
             board_running: false,
+            board: None,
             team: None,
             remembering: None,
             budget_left: None,

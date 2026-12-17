@@ -41,7 +41,7 @@ pub(super) fn team_message<S: Sink>(
     let Some(team) = tools.team.as_ref() else {
         return Produced::problem("error: no such tool 'message_session'");
     };
-    let declared = team.mail.declared();
+    let declared = team.mail.declared_through(team.known);
     let message = match policy.before_team_message(&target, &text, &team.own, &declared) {
         Ok(message) => message,
         Err(denial) => return Produced::problem(format!("refused: {denial}")),

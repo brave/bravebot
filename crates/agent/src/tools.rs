@@ -408,6 +408,10 @@ pub struct Output {
     /// The board the planner declared with `team_board`, for the turn to keep in the conversation
     /// and start tasks from (DELEGATE-37, DELEGATE-38). Built by the gate, never from a result.
     pub board: Option<bravebot_core::board::Board>,
+    /// Whether `board` is the board the turn already holds with tasks added after its own, which
+    /// keeps the team's inboxes and every delegate's routes, and not a new board that replaces it
+    /// (TEAMBOARD-6).
+    pub appended: bool,
 }
 
 /// The directory `run` lines land in when they name none, carried from the last line that ran.
@@ -695,6 +699,9 @@ pub struct Tools<'a> {
     /// Whether a task of this turn's board has a delegate running, which is when a new board may not
     /// replace it (DELEGATE-39). The driver's own record, read from the conversation's board.
     pub board_running: bool,
+    /// The board the turn holds, given to a `team_board` call and to no other, which is the board an
+    /// append adds to (TEAMBOARD-6). The driver's own record, read from the conversation.
+    pub board: Option<bravebot_core::board::Board>,
     /// What a delegate that is a task of a team sends messages with, or `None` for a turn and for
     /// every delegate the driver did not start from a board (DELEGATE-42).
     ///
@@ -2125,6 +2132,8 @@ struct Produced {
     tool_loaded: Option<String>,
     /// The board a `team_board` call declared, for the turn to keep.
     board: Option<bravebot_core::board::Board>,
+    /// Whether `board` is an append to the board the turn holds (TEAMBOARD-6).
+    appended: bool,
     /// Set by `spawn_agent` where the gate refused a delegate because the turn already has as many
     /// running as its ceiling allows, which a running delegate ending lifts. Taken from the gate's
     /// own answer, never from the words of the refusal.
@@ -2197,6 +2206,7 @@ impl Produced {
             message_sent: None,
             tool_loaded: None,
             board: None,
+            appended: false,
             tree_is_full: false,
         }
     }
@@ -4126,6 +4136,7 @@ fn output_of(
         message_sent: produced.message_sent,
         tool_loaded: produced.tool_loaded,
         board: produced.board,
+        appended: produced.appended,
     }
 }
 

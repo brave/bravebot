@@ -150,6 +150,18 @@ or read under an untrusted label, is carried as it is or refused. The branches a
 length, the canvas its header declares and the type its extension names, never on what the picture
 shows.
 
+A dropped PDF that needs a password to open is refused, naming the file, where the kernel labelled
+the read trusted, which the drop's own grant does ([DROP-2](#DROP-2)). A PDF needs one when it has a
+Standard security handler whose stored user value does not validate against the empty password. A
+PDF with no encryption, one that restricts permissions only, and one the check cannot parse or does
+not support are carried, and the endpoint decides. The check runs after the length check, on the
+bytes the read already holds, so a file over the cap is refused for its length. The branch is on the
+bytes of a file whose path a person fixed, it yields one bit, and the refusal holds no byte of the
+file. A read under an untrusted label, a `path_ref`, a deferred slot and a processor input are not
+inspected, so such a PDF is carried as it is ([Known costs in
+read-file.md](tools/read-file.md#known-costs)). The refusal happens at the turn that reads the file
+([DROP-10](#DROP-10)).
+
 `verified-by: bravebot_agent::workspace::a_dropped_picture_read_under_an_untrusted_label_is_not_scaled`
 `verified-by: bravebot_agent::attached::a_dropped_picture_over_the_cap_comes_back_shown_and_smaller`
 `verified-by: bravebot_agent::attached::a_dropped_picture_over_the_cap_that_will_not_decode_still_fails`
@@ -175,6 +187,23 @@ shows.
 `verified-by: bravebot_tui::state::tests::a_later_tick_of_a_loop_names_the_file_the_first_one_carried`
 `verified-by: bravebot_tui::loops::a_dropped_file_goes_to_one_tick_and_its_name_to_every_other`
 `verified-by: bravebot_agent::attached::a_dropped_picture_comes_back_as_the_bytes_a_request_can_hold`
+`verified-by: bravebot_agent::workspace::a_dropped_pdf_that_needs_a_password_is_refused_and_named`
+`verified-by: bravebot_agent::workspace::a_dropped_pdf_with_an_empty_user_password_is_carried`
+`verified-by: bravebot_agent::workspace::a_dropped_pdf_that_does_not_parse_is_carried`
+`verified-by: bravebot_agent::workspace::a_dropped_pdf_that_needs_a_password_under_an_untrusted_label_is_carried`
+`verified-by: bravebot_agent::workspace::a_password_pdf_named_as_a_picture_is_not_inspected`
+`verified-by: bravebot_agent::workspace::the_refusal_of_a_pdf_that_needs_a_password_holds_no_byte_of_the_file`
+`verified-by: bravebot_agent::workspace::a_pdf_over_the_cap_is_refused_for_its_length_before_the_password_check`
+`verified-by: bravebot_agent::attached::a_dropped_pdf_that_needs_a_password_is_refused_before_any_request_on_a_side_question`
+`verified-by: bravebot_agent::turn::a_held_pdf_that_needs_a_password_is_carried_uninspected`
+`verified-by: bravebot_agent::pdf_password::tests::revision_2_is_refused_for_a_password_and_carried_for_the_empty_one`
+`verified-by: bravebot_agent::pdf_password::tests::revision_3_with_a_128_bit_key_is_refused_for_a_password_and_carried_for_the_empty_one`
+`verified-by: bravebot_agent::pdf_password::tests::revision_4_is_refused_for_a_password_and_carried_for_the_empty_one`
+`verified-by: bravebot_agent::pdf_password::tests::revision_5_is_refused_for_a_password_and_carried_for_the_empty_one`
+`verified-by: bravebot_agent::pdf_password::tests::revision_6_is_refused_for_a_password_and_carried_for_the_empty_one`
+`verified-by: bravebot_agent::pdf_password::tests::restrictions_on_permissions_alone_are_carried`
+`verified-by: bravebot_agent::pdf_password::tests::a_locked_file_cut_short_is_carried_wherever_it_is_cut`
+`verified-by: bravebot_agent::pdf_password::tests::numbers_and_nesting_the_file_supplies_cannot_overrun_or_panic`
 `verified-by: bravebot_agent::workspace::a_dropped_picture_over_the_cap_is_scaled_down_and_carried`
 `verified-by: bravebot_agent::workspace::a_dropped_picture_with_a_long_side_is_scaled_though_it_is_small`
 `verified-by: bravebot_agent::workspace::a_dropped_picture_inside_both_limits_keeps_its_own_bytes`
@@ -356,7 +385,9 @@ reports a drop as an absolute path, so a front end loses nothing by it. An entry
 is also refused when its extension is not one the agent carries as bytes, and when the file is
 larger than the agent will carry, so the send fails rather than the turn. That refusal's message is
 the note a front end shows for the file, the one `drops.classify` gives ([DROP-12](#DROP-12)). `attachments` that is not
-a list of strings is refused too.
+a list of strings is refused too. A PDF that needs a password to open is not refused at the send,
+because no file is opened there. It is refused at the turn that reads the file, with the file named
+([DROP-4](#DROP-4)).
 
 A path that starts with two separators, each `\` or `/`, is a network path on Windows (`\\host\share`,
 `//host/share`, `\\?\UNC\host\share`, `\\.\pipe\x`, `\??\UNC\host\share`), and asking the file

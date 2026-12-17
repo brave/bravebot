@@ -5584,6 +5584,9 @@ The body is built from the conversation as these fields:
 - `instructions` is the system prompt, and is absent where there is none.
 - `input` is the turns in order. A turn's words are a `message` item with its role and `input_text` parts,
   or `output_text` parts for the model's own, and a picture is an `input_image` part holding a data URI. A
+  document whose media type is one this API takes, `application/pdf`, is an `input_file` part holding the
+  same data URI as `file_data`, under a `filename` made up from the attachment's place in the turn since a
+  data URI names no file, and a document of another type is dropped the way a picture of another type is. A
   call the model made is a `function_call` item with the `call_id`, the `name` and the arguments as a
   string, and its result is a `function_call_output` item with the same `call_id` and the result as text.
   Calls and results are paired, ordered and cleaned of what the service would refuse by the walk of the
@@ -5687,19 +5690,21 @@ that word and exit status 0 for `gpt-6-sol`, `gpt-6.1-sol` and `gpt-4.1` at an `
 and ended with HTTP 400 for `gpt-6-sol` where the entry named `@ai-sdk/openai-compatible`. Each was run once.
 Sending the request again without the level, as a refusal of a level is answered
 ([BACKEND-22](#BACKEND-22)), does not get past the refusal for the tool, since no level was sent. Nothing has
-been observed at `api.openai.com` in this protocol of cached tokens, a reasoning summary, a picture, a reply
-stopped at its ceiling or a turn of several rounds. No service has been seen to send
+been observed at `api.openai.com` in this protocol of cached tokens, a reasoning summary, a picture, a
+document, a reply stopped at its ceiling or a turn of several rounds. No service has been seen to send
 `response.refusal.delta`, `response.refusal.done`, a content part event with a part of type `refusal` or a message
-item with a part of type `refusal`; those names are read from the protocol's published description.
+item with a part of type `refusal`; those names are read from the protocol's published description. The
+media types a document crosses for, `application/pdf`, are read the same way and not from a call this
+program made against a reachable credential.
 
 **Built:** the protocol for an entry that names `@ai-sdk/openai`, or a model under one that names it
 where the entry names none or another SDK, in `bravebot-aichat` beside the Anthropic and Gemini
 clients: the request, the events, calls and their results, usage, the level, the three endings of a
-stream, and the refusals, including a refusal content part, reached at the entry's `/responses` route
+stream, the refusals, including a refusal content part, and a document attachment
+([#3121](https://github.com/brave/bravebot/issues/3121)), reached at the entry's `/responses` route
 with its key as a bearer token.
 
-**Not built:** a run's `--output-schema`, which the request does not carry; a document attachment,
-which is dropped ([#3121](https://github.com/brave/bravebot/issues/3121)); and
+**Not built:** a run's `--output-schema`, which the request does not carry, and
 [IMPORT-3](import.md#IMPORT-3) still leaves an `openai` entry that names `@ai-sdk/openai`, and does
 not read `npm` on a model.
 
@@ -5726,7 +5731,8 @@ clause was written for.
 `verified-by: bravebot_aichat::responses::protocol::a_call_and_its_result_are_items_beside_the_messages`
 `verified-by: bravebot_aichat::responses::protocol::a_request_offering_no_tools_sends_no_tool_fields_and_its_calls_as_text`
 `verified-by: bravebot_aichat::responses::protocol::reasoning_is_the_level_and_a_summary_only_where_a_level_was_given`
-`verified-by: bravebot_aichat::responses::protocol::a_picture_crosses_as_a_data_uri_and_a_document_is_dropped`
+`verified-by: bravebot_aichat::responses::protocol::a_picture_crosses_as_a_data_uri_and_a_document_crosses_as_an_input_file`
+`verified-by: bravebot_aichat::responses::protocol::a_document_of_a_type_this_api_does_not_take_is_dropped`
 `verified-by: bravebot_aichat::responses::protocol::a_note_after_the_line_a_person_typed_is_a_part_on_a_new_paragraph`
 `verified-by: bravebot_aichat::responses::protocol::the_events_that_carry_a_reply_decode`
 `verified-by: bravebot_aichat::responses::protocol::a_stream_ends_in_one_of_three_events_and_reports_usage`
@@ -5922,6 +5928,38 @@ a single quiet listing erasing a figure other requests still confirm. An incogni
 kept window exactly as it reads everything but the one answer [INCOG-5](incognito.md#INCOG-5)
 names, and writes none, the same as the kept refusal of BACKEND-63.
 
+**A picker's rows arrive as each service answers, not once every service has.** The terminal and the
+window still ask every service at once, as the paragraph above does, but no longer hold a service's
+rows back until the slowest one has answered too: each is handed to the picker, or announced to the
+window, the moment its own request returns. A service that needs no request, Bedrock's tiers, a
+gateway whose block names its models, or one whose credential nothing holds, is handed over before
+any request goes out, since there is nothing to wait for.
+
+The rows still arrive in the order [BACKEND-4](#BACKEND-4) gives them, since each service's rows are
+kept by the position that order gives it and only put together in that order: a service earlier in
+the configuration that answers later still lands above one answered sooner, moving rows already
+drawn down the list rather than being appended after them. The terminal's cursor and the row it
+highlights stay on the same model through that move: it is found again by the key it answers to once
+the new rows are in, the way narrowing or widening a typed search already keeps the cursor on its
+model rather than its index. The sentence that a service's rows could not be read is said the same
+way, as that service settles, in the place [BACKEND-19](#BACKEND-19) gives it. What has been typed
+still narrows the rows that have arrived, and Enter still waits for every service to have answered
+before it takes a row, as it already refuses one in a section folded away. A second press on a model
+([MOUSE-15](mouse.md#MOUSE-15)) waits the same way: it moves the cursor to the model pressed, as a
+first press does, but does not take it until every service has.
+
+Until a key or the mouse puts the cursor on a row itself, each arrival opens the cursor on the model
+a prompt file named or the one in use, where either has now joined the rows: the service naming it
+often answers after the configured rows a settings file names, Bedrock's tiers or a named gateway's
+block, which otherwise would have left the cursor on one of those instead. Where neither is among the
+rows yet, or once a key or the mouse has moved the cursor, it stays on the model it was already on,
+by key and not by the first row, the same guarantee a row inserting above it already has.
+
+The window announces a `models.list.update` event for each service's rows as they arrive, naming the
+`models.list` request they belong to, and a last one saying every service has answered. Its answer to
+`models.list` itself is unchanged: the event is additive, and a window that reads only the answer sees
+the same list it always has.
+
 **Built:** `bravebot_config::Config::{serves, roster_scope_for_a_turn}` and `RosterScope`;
 `bravebot_aichat::roster::ask`, which decides which gateways and whether Brave are asked, makes each
 request through `bravebot_aichat::models::{concurrently, listing_egress}` and gives the entries back in
@@ -5932,11 +5970,20 @@ ask through the same egress; `ask_for_the_budget_of_the_model_in_force` and `ado
 in the terminal; `bravebot_agent::model_windows::Store`, read by `kept_window_of` and written by
 `keep_window`, both in the terminal around those two functions.
 
-**Not built:** rows of a picker appearing as each service answers, and a roster kept from one opening of
-the picker to the next, so the picker still waits for its slowest service each time it opens. The
-window of the model a session opened on is still looked up on every start, and a first start on a
-model, or one whose kept window has expired, still opens on the default for as long as the lookup
-takes.
+A picker's rows arriving as each service answers is `bravebot_aichat::models::concurrently_streaming`,
+called by `bravebot_aichat::roster::ask_streaming`, which settles each entry at the position
+`Settled` gives it and Brave at the slot the caller names; `CHATGPT_SLOT`, `XAI_SLOT` and
+`BRAVE_SLOT` are the slots the terminal and the window give the accounts and Brave so they sort after
+every entry regardless of how many the configuration names. The terminal's picker takes what arrives through `bravebot_tui::model_prompt::Listed`, which the
+background asker `bravebot_tui::app::models::roster_streaming` sends as each service settles, and
+folds it in with `Picker::settle` and `Picker::grow`. The window announces it with
+`bravebot_ui_bridge::models::roster_streaming`, through the `Emitter` every other announced event in
+that crate goes through.
+
+**Not built:** a roster kept from one opening of the picker to the next, so the picker still waits for
+its slowest service each time it opens. The window of the model a session opened on is still looked
+up on every start, and a first start on a model, or one whose kept window has expired, still opens on
+the default for as long as the lookup takes.
 
 **Why.** Each service that says what is offered is a network request, and a person waits on all of
 them. Measured on 2026-10-28 against stand-in gateways on this machine, with six gateways that name no
@@ -5985,6 +6032,16 @@ rather than the direction that removes compaction altogether.
 `verified-by: bravebot_cli::window_lookup::a_budget_set_by_hand_outranks_a_fresher_kept_window`
 `verified-by: bravebot_cli::window_lookup::an_incognito_session_reads_a_window_an_earlier_session_kept`
 `verified-by: bravebot_cli::window_lookup::an_incognito_session_writes_no_kept_window`
+`verified-by: bravebot_aichat::roster::a_slow_gateways_settling_does_not_hold_back_a_fast_ones`
+`verified-by: bravebot_aichat::roster::an_entry_needing_no_request_settles_before_any_asked_gateway_does`
+`verified-by: bravebot_tui::model_prompt::the_cursor_stays_on_the_model_it_was_on_when_a_later_services_rows_insert_above_it`
+`verified-by: bravebot_tui::model_prompt::the_cursor_finds_the_model_in_use_in_a_later_arrival_when_an_earlier_one_did_not_carry_it`
+`verified-by: bravebot_tui::model_prompt::the_cursor_stays_on_its_model_when_a_later_arrival_lands_above_it_and_carries_neither_name`
+`verified-by: bravebot_tui::model_prompt::enter_and_a_double_click_take_nothing_while_a_service_has_not_yet_answered`
+`verified-by: bravebot_tui::model_prompt::a_fast_services_rows_are_drawn_while_a_slower_one_is_still_awaited`
+`verified-by: bravebot_tui::model_prompt::a_services_rows_land_above_an_earlier_arrival_that_a_later_slot_answered`
+`verified-by: bravebot_tui::app::tests::backends_models::the_picker_shows_a_fast_gateways_rows_before_a_slower_one_answers`
+`verified-by: bravebot_ui_bridge::models::the_models_list_announces_each_gateways_rows_as_it_answers`
 
 <a id="BACKEND-65"></a>
 ### BACKEND-65: a Vertex AI project with no key is signed in by a Google sign-in held by bravebot, or by the Google Cloud CLI
