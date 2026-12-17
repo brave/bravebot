@@ -422,6 +422,66 @@ fn the_status_of_a_chat_names_the_model_the_window_says_it_is_on() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A third model the gateway serves, so a project's pick, the global pick and the configured model
+/// can each be told apart.
+const ANOTHER: &str = "openrouter/z-ai/glm-4-32b";
+
+/// The record `/model` keeps for `project` under `home`, as `store::save_project_model` files it.
+fn the_project_record_path(home: &Path, project: &Path) -> PathBuf {
+    let resolved = project.canonicalize().expect("the project exists");
+    home.join(".bravebot/project-model")
+        .join(bravebot_agent::home::exact_key_for(&resolved))
+}
+
+/// Where the window's folder has a pick of its own, `session.new`, `models.list`, `model.set` and
+/// `/status` each answer for that folder's pick and not the global one, and `model.set` writes the
+/// folder's record and leaves the global one as it was (BACKEND-11). The regression it rejects is a
+/// bridge call site that drops the window's directory and so reads or writes only the global pick.
+#[test]
+fn a_folders_own_pick_decides_every_window_call_that_names_the_folder() {
+    let settings = A_GATEWAY_AND_ITS_MODEL.replace(
+        r#""z-ai/glm-4.5": {}"#,
+        r#""z-ai/glm-4.5": {}, "z-ai/glm-4-32b": {}"#,
+    );
+    let (home, project) = home("project-pick", &settings, ANOTHER);
+    let record = the_project_record_path(&home, &project);
+    std::fs::create_dir_all(record.parent().expect("a parent")).expect("the records' folder");
+    std::fs::write(&record, format!("{PICKED}\n")).expect("the folder's pick");
+
+    let mut rpc = Rpc::start(&home, &[]);
+    let opened = rpc.call("session.new", json!({"directory": project}));
+    assert_eq!(opened["ok"]["model"], PICKED, "{opened}");
+    let listed = rpc.call("models.list", json!({"directory": project}));
+    assert_eq!(listed["ok"]["recorded"], PICKED, "{listed}");
+    assert_eq!(listed["ok"]["inForce"], PICKED, "{listed}");
+    let status = rpc.call(
+        "session.report.status",
+        json!({"session": opened["ok"]["session"]}),
+    );
+    assert_eq!(status["ok"]["model"], PICKED, "{status}");
+
+    let set = rpc.call(
+        "model.set",
+        json!({"directory": project, "model": CONFIGURED}),
+    );
+    assert_eq!(set["ok"]["recorded"], CONFIGURED, "{set}");
+    assert_eq!(set["ok"]["inForce"], CONFIGURED, "{set}");
+    assert_eq!(
+        std::fs::read_to_string(&record).ok(),
+        Some(format!("{CONFIGURED}\n")),
+        "model.set did not write the folder's record"
+    );
+    assert_eq!(
+        the_record(&home),
+        Some(format!("{ANOTHER}\n")),
+        "model.set wrote the global record though the folder's decides"
+    );
+    let reopened = rpc.call("session.new", json!({"directory": project}));
+    assert_eq!(reopened["ok"]["model"], CONFIGURED, "{reopened}");
+    drop(rpc);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A pick `model.set` could not write under `~/.bravebot` is an error saying it could not be saved,
 /// and is not answered as recorded, so the picker does not claim the pick was kept for new chats.
 /// The regression it rejects is a `model.set` that trusts a best-effort write.
