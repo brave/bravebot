@@ -9,7 +9,8 @@
 //! path already watched, a directory, a loop or a goal, then the first look and the registry's
 //! own refusals. The lines an answer carries are drawn in the transcript and never sent to the
 //! model. The path is typed text, so each line is pictured with
-//! [`bravebot_agent::confirm::printable`] before it is answered.
+//! [`bravebot_agent::confirm::printable`] before it is answered. Beside the lines go the commands
+//! they name, in the order they stand, so the window draws each as code without reading a line.
 
 use crate::protocol::Failure;
 use bravebot_agent::watch::{self, Refused, Typed, Watches};
@@ -17,6 +18,13 @@ use bravebot_agent::workspace::Workspace;
 use bravebot_i18n::t;
 use serde_json::{Value, json};
 use std::time::Instant;
+
+/// The commands the answers name, as they stand in the sentences.
+const LIST: &str = "/watch";
+const ARM: &str = "/watch <path>";
+const STOP: &str = "/watch stop <number>";
+const LOOP_STOP: &str = "/loop stop";
+const GOAL_CLEAR: &str = "/goal clear";
 
 /// What arming a watch needs from the session, gathered only once the line asks to arm one.
 pub struct Arming {
@@ -37,9 +45,9 @@ pub struct Arming {
 ///
 /// The bare form and `stop` are answered at once, while a turn runs too (FSWATCH-13). Arming
 /// first asks `ready`, which is the session's refusal where it cannot take the line yet: an
-/// unanswered question, or `TurnInFlight` while a turn runs, so the window holds the line until
-/// the turn ends (CMD-8). Only then is `arming` asked for what the look needs, so a turn's hold on
-/// the trust map is never waited on.
+/// unanswered question, or `TurnInFlight` while a turn, a goal's check or compaction runs, so the
+/// window holds the line until it ends (CMD-8). Only then is `arming` asked for what the look
+/// needs, so a turn's hold on the trust map is never waited on.
 pub fn command(
     argument: &str,
     watches: &mut Watches,
@@ -50,10 +58,14 @@ pub fn command(
     match watch::parse_typed(argument) {
         Typed::List => Ok(list(watches, now)),
         Typed::Stop(number) => Ok(match watches.stop(number) {
-            true => said(&[t!(desktop_watch_stopped, number = number)], false),
-            false => said(&[t!(desktop_watch_no_such, number = number)], true),
+            true => said(&[t!(desktop_watch_stopped, number = number)], &[], false),
+            false => said(&[t!(desktop_watch_no_such, number = number)], &[LIST], true),
         }),
-        Typed::Unreadable => Ok(said(&[t!(desktop_watch_command_takes).to_string()], true)),
+        Typed::Unreadable => Ok(said(
+            &[t!(desktop_watch_command_takes).to_string()],
+            &[LIST, ARM, STOP],
+            true,
+        )),
         Typed::Arm(path) => {
             ready?;
             let arming = arming()?;
@@ -75,21 +87,31 @@ fn arm(watches: &mut Watches, path: &str, arming: &Arming, now: Instant) -> Valu
                 number = number,
                 path = path.as_str()
             )],
+            &[],
             false,
         );
     }
     if workspace.names_something_else(&path) {
         return said(
             &[t!(desktop_watch_refused_directory, path = path.as_str())],
+            &[],
             true,
         );
     }
     // The person's own loop or goal is left for them to end (FSWATCH-13).
     if arming.looping {
-        return said(&[t!(desktop_watch_refused_under_a_loop).to_string()], true);
+        return said(
+            &[t!(desktop_watch_refused_under_a_loop).to_string()],
+            &[LOOP_STOP],
+            true,
+        );
     }
     if arming.goal_set {
-        return said(&[t!(desktop_watch_refused_under_a_goal).to_string()], true);
+        return said(
+            &[t!(desktop_watch_refused_under_a_goal).to_string()],
+            &[GOAL_CLEAR],
+            true,
+        );
     }
     let looked = bravebot_agent::tools::look_at_a_watch(
         workspace,
@@ -106,20 +128,27 @@ fn arm(watches: &mut Watches, path: &str, arming: &Arming, now: Instant) -> Valu
         now,
     ) {
         Ok(number) => {
+            let stop = format!("/watch stop {number}");
             let mut answer = said(
                 &[t!(
                     desktop_watch_armed,
                     number = number,
                     path = path.as_str()
                 )],
+                &[LIST, stop.as_str()],
                 false,
             );
             answer["number"] = json!(number);
             answer
         }
-        Err(Refused::Full) => said(&[t!(desktop_watch_full, count = watch::MAX_LIVE)], true),
+        Err(Refused::Full) => said(
+            &[t!(desktop_watch_full, count = watch::MAX_LIVE)],
+            &[STOP],
+            true,
+        ),
         Err(Refused::NothingToLookAt) => said(
             &[t!(desktop_watch_refused_unreachable, path = path.as_str())],
+            &[],
             true,
         ),
     }
@@ -151,15 +180,16 @@ fn list(watches: &Watches, now: Instant) -> Value {
         })
         .collect();
     match lines.is_empty() {
-        true => said(&[t!(desktop_watch_none).to_string()], false),
-        false => said(&lines, false),
+        true => said(&[t!(desktop_watch_none).to_string()], &[ARM, STOP], false),
+        false => said(&lines, &[], false),
     }
 }
 
-fn said(lines: &[String], refused: bool) -> Value {
+/// An answer of `lines`, with `codes` the commands they name in the order they stand.
+fn said(lines: &[String], codes: &[&str], refused: bool) -> Value {
     let pictured: Vec<String> = lines
         .iter()
         .map(|line| bravebot_agent::confirm::printable(line))
         .collect();
-    json!({ "lines": pictured, "refused": refused, "number": null })
+    json!({ "lines": pictured, "codes": codes, "refused": refused, "number": null })
 }

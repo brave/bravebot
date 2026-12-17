@@ -241,6 +241,8 @@
 .narration.refused { color: var(--status-error-ink); --leo-icon-color: var(--status-error); }
 /* A command a notice names is code, in the code type role like the rest of the window's code. */
 .narration code { font: var(--type-code); overflow-wrap: anywhere; }
+/* A typed `/watch` answer lists watches one under another, so their numbers line up. */
+.narration.watch-answer { font-variant-numeric: tabular-nums; }
 .attached {
   overflow: hidden;
   white-space: nowrap;
