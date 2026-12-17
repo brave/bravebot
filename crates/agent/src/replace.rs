@@ -20,6 +20,7 @@
 //! guess about the passage, it never changes a terminator the file already has, and the approval
 //! says the ending was kept ([`crate::diff::Diff::line_endings`]).
 
+use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;
 
@@ -319,6 +320,167 @@ fn cut_in_the_middle(spans: Vec<Range<usize>>, keep: usize) -> (Vec<Range<usize>
     let cut_before = head.len();
     head.extend(tail);
     (head, Some(cut_before))
+}
+
+/// What a `NotFound` refusal adds about the file it compared `old_text` against: either that
+/// `new_text` is already there, the lines closest to `old_text`, or nothing where the file has
+/// no line to compare against. Nothing here selects or applies anything; it is information for
+/// the refusal, kept apart from it so the caller decides how it is scanned and shown
+/// ([EDIT-1](../../../docs/specs/tools/edit-file.md#EDIT-1)).
+#[derive(Debug, Clone)]
+pub enum NotFoundHint {
+    /// `new_text` already matches somewhere in the file, read as [`already_present`] reads it.
+    AlreadyPresent,
+    /// The lines of the file closest to the missing passage.
+    Closest(Excerpt),
+    /// The file has no line to compare `old_text` against.
+    Nothing,
+}
+
+/// What to add to a `NotFound` refusal about the text `old_text` was compared against.
+///
+/// Checks whether `new_text` already landed before it looks for the closest lines, since where it
+/// did, the closest lines would only repeat what the statement already says.
+pub fn not_found_hint(current: &str, old_text: &str, new_text: &str) -> NotFoundHint {
+    if already_present(current, new_text) {
+        return NotFoundHint::AlreadyPresent;
+    }
+    match closest_lines(current, old_text) {
+        Some(excerpt) => NotFoundHint::Closest(excerpt),
+        None => NotFoundHint::Nothing,
+    }
+}
+
+/// Whether `new_text` already matches somewhere in `current`, read in a way substantial enough to
+/// say so rather than mislead.
+///
+/// Requires more than one line. A short or empty `new_text` (typically a deletion) matches almost
+/// anywhere in an ordinary file, so a match says nothing about whether this edit already landed;
+/// a match of more than one line together is not a coincidence in the same way. Matched after the
+/// same line-terminator conversion [`replace`] applies, so a planner's `\n` is read as a CRLF
+/// file's `\r\n` here too.
+pub fn already_present(current: &str, new_text: &str) -> bool {
+    if new_text.lines().count() <= 1 {
+        return false;
+    }
+    let new_text = if LineEnding::of(current) == Some(LineEnding::Crlf) {
+        to_crlf(new_text)
+    } else {
+        new_text.to_string()
+    };
+    current.contains(&new_text)
+}
+
+/// The comparisons [`closest_window`] makes across every window it tries, bounded so a large file
+/// costs a bounded amount of work for a result that is informational only
+/// ([EDIT-1](../../../docs/specs/tools/edit-file.md#EDIT-1)). Unlike [`MAX_STEPS`] this bound does
+/// not need to be exact: trying fewer windows, spread evenly over the file, and returning the best
+/// of those is an acceptable answer, where giving none would not be.
+const MAX_SIMILARITY_COMPARISONS: usize = 2_000_000;
+
+/// A character-level similarity of two lines, from 0 (nothing shared) to 1 (identical).
+///
+/// Compares the two lines' pairs of adjacent characters rather than their words, so a line whose
+/// change is a single word (a changed identifier, a renumbered line) still scores high against its
+/// own former self, not only a line changed by replacing a whole word. This is a comparison for
+/// display only: nothing here selects or applies a passage.
+fn line_similarity(a: &str, b: &str) -> f64 {
+    if a == b {
+        return 1.0;
+    }
+    let left = char_bigrams(a);
+    let right = char_bigrams(b);
+    if left.is_empty() || right.is_empty() {
+        return 0.0;
+    }
+    let shared = left.intersection(&right).count();
+    let union = left.union(&right).count();
+    shared as f64 / union as f64
+}
+
+/// Every pair of adjacent characters in `line`, as a set: a line shorter than two characters has
+/// none.
+fn char_bigrams(line: &str) -> HashSet<(char, char)> {
+    let chars: Vec<char> = line.chars().collect();
+    chars.windows(2).map(|pair| (pair[0], pair[1])).collect()
+}
+
+/// The total similarity of `pattern` against `current_lines[start..start + pattern.len()]`.
+fn window_score(current_lines: &[&str], start: usize, pattern: &[&str]) -> f64 {
+    pattern
+        .iter()
+        .enumerate()
+        .map(|(at, line)| line_similarity(line, current_lines[start + at]))
+        .sum()
+}
+
+/// The first line (zero-based, into `current_lines`) of the window the length of `pattern` that
+/// scores highest against it, the earliest among ties, or `None` where `current_lines` holds
+/// nothing to compare against.
+///
+/// `pattern` is clamped to the length of `current_lines` where the file is shorter than it, so a
+/// pattern longer than the whole file is still compared against it rather than refusing to try.
+fn closest_window(current_lines: &[&str], pattern: &[&str]) -> Option<usize> {
+    if current_lines.is_empty() {
+        return None;
+    }
+    let window_len = pattern.len().clamp(1, current_lines.len());
+    let windows = current_lines.len() - window_len + 1;
+    let step = (windows.saturating_mul(window_len) / MAX_SIMILARITY_COMPARISONS).max(1);
+    let pattern = &pattern[..window_len];
+
+    let mut best: Option<(usize, f64)> = None;
+    for start in (0..windows).step_by(step) {
+        let score = window_score(current_lines, start, pattern);
+        if best.is_none_or(|(_, kept)| score > kept) {
+            best = Some((start, score));
+        }
+    }
+    best.map(|(start, _)| start)
+}
+
+/// The lines of `current` closest to `old_text`, with a little context either side, numbered as
+/// the file is and held to the same limit as [`changed_region`]. `None` only where `current` has
+/// no line to show, which is an empty file.
+///
+/// The window compared against `old_text` is ranked by [`closest_window`], a comparison made only
+/// on text already read as trusted ([EDIT-2](../../../docs/specs/tools/edit-file.md#EDIT-2),
+/// [LABEL-5](../../../docs/specs/labels.md#LABEL-5)), then widened and, where it still runs long,
+/// cut in the middle exactly as a changed region is. This is informational only: nothing here
+/// selects or applies a passage, and matching itself stays exact
+/// ([EDIT-1](../../../docs/specs/tools/edit-file.md#EDIT-1)).
+pub fn closest_lines(current: &str, old_text: &str) -> Option<Excerpt> {
+    let current_lines: Vec<&str> = current.lines().collect();
+    let pattern_lines: Vec<&str> = old_text.lines().collect();
+    let start = closest_window(&current_lines, &pattern_lines)?;
+    let window_len = pattern_lines.len().clamp(1, current_lines.len());
+    // One range, the window the comparison found, widened and cut exactly as `changed_region`
+    // widens and cuts its own (possibly several) changed regions.
+    let changed: Vec<Range<usize>> = std::iter::once(start..start + window_len).collect();
+
+    let mut spans = Vec::new();
+    for context in (NARROWEST_CONTEXT_LINES..=CONTEXT_LINES).rev() {
+        spans = widened(&changed, context, current_lines.len());
+        if shown_in(&spans) <= MAX_EXCERPT_LINES {
+            break;
+        }
+    }
+    let mut cut_before = None;
+    if shown_in(&spans) > MAX_EXCERPT_LINES {
+        (spans, cut_before) = cut_in_the_middle(spans, MAX_EXCERPT_LINES / 2);
+    }
+
+    let runs = spans
+        .into_iter()
+        .map(|span| Run {
+            first_line: span.start + 1,
+            lines: current_lines[span]
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+        })
+        .collect();
+    Some(Excerpt { runs, cut_before })
 }
 
 #[cfg(test)]
@@ -1006,5 +1168,97 @@ mod tests {
         );
         let result = replace(source, "b\nc", "x\ny", false).expect("exact");
         assert_eq!(result.contents, "a\r\nx\ny\r\n");
+    }
+
+    /// The lines closest to a missing passage are found by how many words each line shares with
+    /// the pattern at the same position, numbered as the file is.
+    #[test]
+    fn closest_lines_finds_the_nearest_lines_to_a_missing_passage() {
+        let current = "alpha\nbeta\ngamma delta\nepsilon\nzeta\n";
+        let shown = closest_lines(current, "gamma delto")
+            .expect("something to show")
+            .render();
+        let line = shown
+            .lines()
+            .find(|l| l.contains("gamma delta"))
+            .expect("the closest line is shown");
+        assert!(line.trim_start().starts_with("3 "), "wrong number: {line}");
+    }
+
+    /// An excerpt of the lines closest to a long missing passage is held to the same limit a
+    /// changed region is, and says how many lines it cut.
+    #[test]
+    fn closest_lines_excerpt_is_held_to_its_limit() {
+        let current: String = (0..200).map(|n| format!("line {n}\n")).collect();
+        // Close enough in words to line every line up with its own, but not an exact match
+        // anywhere, which is what would make this call find the passage rather than refuse it.
+        let pattern: String = (0..200).map(|n| format!("line {n} x\n")).collect();
+        let shown = closest_lines(&current, &pattern)
+            .expect("something to show")
+            .render();
+        assert!(
+            shown.contains("more lines"),
+            "the cut was not reported: {shown}"
+        );
+        assert!(
+            shown.lines().count() <= MAX_EXCERPT_LINES + 1,
+            "the excerpt was not cut: {} lines",
+            shown.lines().count()
+        );
+    }
+
+    /// A file with no lines has nothing to show, which is distinct from a passage that is simply
+    /// not close to anything: there is no window to compare it against at all.
+    #[test]
+    fn closest_lines_of_an_empty_file_has_nothing_to_show() {
+        assert!(closest_lines("", "anything").is_none());
+    }
+
+    /// A short or empty `new_text` matches almost anywhere, so it must not be read as the edit
+    /// having already landed.
+    #[test]
+    fn a_short_or_empty_new_text_is_never_already_present() {
+        assert!(!already_present("a\nb\nc\n", "b"));
+        assert!(!already_present("a\nb\nc\n", ""));
+    }
+
+    /// `new_text` of more than one line, found verbatim in the file, is read as the edit having
+    /// already landed.
+    #[test]
+    fn a_multi_line_new_text_already_in_the_file_is_already_present() {
+        assert!(already_present("a\nB\nC\nd\n", "B\nC"));
+    }
+
+    /// The same line-terminator conversion `replace` applies is applied here, so a planner's `\n`
+    /// is read as a CRLF file's `\r\n` when checking whether it already landed.
+    #[test]
+    fn already_present_is_read_through_the_files_own_terminator() {
+        assert!(already_present("a\r\nB\r\nC\r\nd\r\n", "B\nC"));
+    }
+
+    /// A passage that is missing because the edit already landed is told so rather than shown
+    /// the lines closest to the stale text, which would only repeat the same fact less plainly.
+    #[test]
+    fn not_found_hint_of_an_already_applied_edit_says_so() {
+        let hint = not_found_hint("a\nB\nC\nd\n", "b\nc", "B\nC");
+        assert!(matches!(hint, NotFoundHint::AlreadyPresent));
+    }
+
+    /// A one-word `new_text` does not make an ordinary missing passage read as already applied:
+    /// the closest lines are shown instead.
+    #[test]
+    fn not_found_hint_of_a_short_new_text_shows_the_closest_lines_instead() {
+        let hint = not_found_hint("a\nb\nc\n", "zzz", "b");
+        assert!(matches!(hint, NotFoundHint::Closest(_)));
+    }
+
+    /// An empty file has no lines to compare a missing passage against, and no line in which
+    /// `new_text` could already be, so there is nothing to add to the refusal.
+    #[test]
+    fn not_found_hint_of_an_empty_file_has_nothing_to_add() {
+        assert!(matches!(
+            not_found_hint("", "x", "y\nz"),
+            NotFoundHint::Nothing
+        ));
     }
 }
