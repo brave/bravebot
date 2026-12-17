@@ -6,7 +6,7 @@
 
 #![allow(clippy::disallowed_methods, reason = "the test names its program")]
 
-use bravebot_config::mcp::Declarations;
+use bravebot_config::mcp::{Backend, Declarations};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -1016,6 +1016,166 @@ fn editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_c
     assert_eq!(moved.transport(), "http");
     assert!(moved.apply_arguments().is_empty());
     assert!(moved.covered_tools().is_empty());
+}
+
+/// An image pinned to a digest, as `bravebot mcp add --openshell` writes one.
+const PINNED: &str =
+    "ghcr.io/x/y@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn openshell(alias: &str, argv: &[&str]) -> String {
+    json!({"servers": {alias: {"transport": "stdio", "argv": argv,
+        "backend": "openshell", "image": PINNED}}})
+    .to_string()
+}
+
+/// SERVERS-3, SERVERS-23: the form has no field for the OpenShell sandbox, so editing a connector
+/// that runs in one keeps the sandbox and its image, and the program is looked for in the image, so
+/// no `PATH` is added. The regression it rejects is an edit that writes the connector as a native
+/// server with `PATH` under a new digest, which would start it on this machine.
+#[test]
+fn editing_an_openshell_connector_keeps_its_sandbox_and_asks_for_no_path() {
+    let scratch = Scratch::new("bridge-connectors-openshell");
+    std::fs::write(
+        scratch.home().join(".bravebot/mcp.json"),
+        openshell("boxed", &["notes-server"]),
+    )
+    .expect("declarations");
+    let mut front = FrontEnd::start(&scratch.home());
+
+    // The form the listing sends back unchanged resolves to the declaration as it is.
+    let unchanged = json!({"alias": "boxed", "transport": "stdio", "command": ["notes-server"],
+        "variables": []});
+    let shown = front.call("connectors.preview", unchanged);
+    assert_eq!(shown["exists"], true, "{shown}");
+    assert_eq!(shown["same"], true, "{shown}");
+
+    let form = json!({"alias": "boxed", "transport": "stdio",
+        "command": ["notes-server", "--quiet"], "variables": []});
+    let shown = front.call("connectors.preview", form.clone());
+    assert_eq!(shown["same"], false, "{shown}");
+    let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
+    front.call(
+        "connectors.connect",
+        with(
+            with(form, "fingerprint", json!(fingerprint)),
+            "replace",
+            json!(true),
+        ),
+    );
+
+    let written = Declarations::parse(&scratch.file("mcp.json"))
+        .expect("declarations")
+        .get("boxed")
+        .expect("still declared")
+        .declaration
+        .expect("a declaration");
+    assert_eq!(
+        written.backend(),
+        &Backend::OpenShell {
+            image: PINNED.to_string()
+        },
+        "{}",
+        scratch.file("mcp.json")
+    );
+    assert!(
+        written.variables().is_empty(),
+        "{}",
+        scratch.file("mcp.json")
+    );
+    assert_eq!(written.digest().to_string(), fingerprint);
+    assert!(scratch.file("mcp-approved").contains(fingerprint));
+}
+
+/// SERVERS-23, SERVERS-24: a server in a sandbox is given no variable, directory or file of this
+/// machine, and a session refuses to start one that names any. So an edit of an OpenShell connector
+/// that adds one is refused with the session's own reason, by the preview and by the connect, and
+/// nothing is written.
+#[test]
+fn an_openshell_connector_edited_to_share_a_variable_or_directory_is_refused() {
+    let scratch = Scratch::new("bridge-connectors-openshell-shared");
+    let declared = openshell("boxed", &["notes-server"]);
+    std::fs::write(scratch.home().join(".bravebot/mcp.json"), &declared).expect("declarations");
+    let file = scratch.home().join("notes.txt");
+    std::fs::write(&file, "notes").expect("a file to name");
+    let mut front = FrontEnd::start(&scratch.home());
+
+    let variables = "a server that runs in OpenShell is passed no variables yet; remove variables \
+                     and env from its declaration";
+    let files = "a server that runs in OpenShell reads only its image; remove reads and directory \
+                 from its declaration";
+    let forms = [
+        (
+            json!({"alias": "boxed", "transport": "stdio", "command": ["notes-server"],
+                "variables": [{"name": "TOKEN"}]}),
+            variables,
+        ),
+        (
+            json!({"alias": "boxed", "transport": "stdio", "command": ["notes-server"],
+                "variables": [{"name": "TOKEN", "value": "secret"}]}),
+            variables,
+        ),
+        (
+            json!({"alias": "boxed", "transport": "stdio", "command": ["notes-server"],
+                "variables": [], "directory": "/"}),
+            files,
+        ),
+        (
+            json!({"alias": "boxed", "transport": "stdio",
+                "command": ["notes-server", file.display().to_string()], "variables": []}),
+            files,
+        ),
+    ];
+    for (form, reason) in forms {
+        let said = front.refused("connectors.preview", form.clone());
+        assert_eq!(said, reason, "{form}");
+        let said = front.refused(
+            "connectors.connect",
+            with(
+                with(form.clone(), "fingerprint", json!("anything")),
+                "replace",
+                json!(true),
+            ),
+        );
+        assert_eq!(said, reason, "{form}");
+        assert_eq!(scratch.file("mcp.json"), declared, "{form}");
+    }
+    assert!(scratch.file("mcp-approved").is_empty());
+}
+
+/// SERVERS-3, SERVERS-23: a connector reached by URL cannot run in a sandbox, so an OpenShell
+/// connector edited to be reached by URL drops the sandbox and is not refused for it.
+#[test]
+fn an_openshell_connector_edited_to_be_reached_by_url_drops_its_sandbox() {
+    let scratch = Scratch::new("bridge-connectors-openshell-remote");
+    std::fs::write(
+        scratch.home().join(".bravebot/mcp.json"),
+        openshell("boxed", &["notes-server"]),
+    )
+    .expect("declarations");
+    let mut front = FrontEnd::start(&scratch.home());
+
+    let form = remote("boxed", "http://localhost/mcp");
+    let shown = front.call("connectors.preview", form.clone());
+    let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
+    front.call(
+        "connectors.connect",
+        with(
+            with(form, "fingerprint", json!(fingerprint)),
+            "replace",
+            json!(true),
+        ),
+    );
+
+    let written = Declarations::parse(&scratch.file("mcp.json"))
+        .expect("declarations")
+        .get("boxed")
+        .expect("still declared")
+        .declaration
+        .expect("a declaration");
+    assert_eq!(written.transport(), "http");
+    assert_eq!(written.backend(), &Backend::Native);
+    assert_eq!(written.digest().to_string(), fingerprint);
+    assert!(scratch.file("mcp-approved").contains(fingerprint));
 }
 
 /// SERVERS-3: the settings page has no field for a connector's tool filters, the headers a remote

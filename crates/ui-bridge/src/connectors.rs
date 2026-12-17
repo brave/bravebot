@@ -15,7 +15,7 @@ use crate::protocol::{ErrorCode, Failure, Request};
 use bravebot_agent::servers;
 use bravebot_config::Managed;
 use bravebot_config::import::{Destination, Unwritable};
-use bravebot_config::mcp::{self, Approvals, Declaration, Declarations, Problem};
+use bravebot_config::mcp::{self, Approvals, Backend, Declaration, Declarations, Problem};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -271,7 +271,8 @@ fn drawn(alias: &str, declaration: &Declaration) -> Value {
 /// `variables` is a list of `{ name, value?, keep? }`. A value is stored; a name alone is read from
 /// the environment at launch; `keep` takes the value `existing` stores under that name, so a
 /// settings page can change other fields without the person typing a token again. A program given
-/// by a bare name is given `PATH` where nothing names it, as `bravebot mcp add` gives it.
+/// by a bare name is given `PATH` where nothing names it, as `bravebot mcp add` gives it, except in
+/// an OpenShell sandbox, where the program is looked for in the image (SERVERS-23).
 fn resolve(
     request: &Request,
     directory: &Path,
@@ -281,11 +282,11 @@ fn resolve(
     // The form has no field for the bounds, for asking about every call, for sending the run's
     // number, for vouching for the server's results or reading them by a shape, for the tool
     // filters, for the headers a remote server sends, for the hosts a local one may reach, for the
-    // arguments that take a choice, for the arguments a row may fill or for the tools the plan
-    // covers, so a declaration the page edits keeps what it had (SERVERS-3, SERVERS-15, SERVERS-21,
-    // SERVERS-22, SERVERS-26). A connector edited to be reached by URL keeps no hosts, choices,
-    // apply arguments or covered tools, and one edited to run a program keeps no headers, since the
-    // other transport declares none.
+    // arguments that take a choice, for the arguments a row may fill, for the tools the plan covers
+    // or for the OpenShell sandbox and its image, so a declaration the page edits keeps what it had
+    // (SERVERS-3, SERVERS-15, SERVERS-21, SERVERS-22, SERVERS-23, SERVERS-26). A connector edited
+    // to be reached by URL keeps no hosts, choices, apply arguments, covered tools or sandbox, and
+    // one edited to run a program keeps no headers, since the other transport declares none.
     let Some(existing) = existing else {
         return Ok(declaration);
     };
@@ -301,13 +302,23 @@ fn resolve(
         })
         .map_err(refused)?;
     match kept {
-        Declaration::Stdio { .. } => kept
-            .hosting(existing.allowed_hosts().map(<[String]>::to_vec))
-            .and_then(|kept| kept.choosing(existing.choice_arguments().clone()))
-            .and_then(|kept| kept.applying(existing.apply_arguments().clone()))
-            .and_then(|kept| kept.marking_covered(existing.covered_tools().clone()))
-            .and_then(|kept| kept.handing_over_events_from(existing.event_senders().to_vec()))
-            .map_err(refused),
+        Declaration::Stdio { .. } => {
+            let kept = kept
+                .hosting(existing.allowed_hosts().map(<[String]>::to_vec))
+                .and_then(|kept| kept.choosing(existing.choice_arguments().clone()))
+                .and_then(|kept| kept.applying(existing.apply_arguments().clone()))
+                .and_then(|kept| kept.marking_covered(existing.covered_tools().clone()))
+                .and_then(|kept| kept.handing_over_events_from(existing.event_senders().to_vec()))
+                .and_then(|kept| kept.running_in(existing.backend().clone()))
+                .map_err(refused)?;
+            // A server in a sandbox is given no variable, stored value, directory or file of this
+            // machine, so an edit that adds one is refused as `mcp add --openshell` refuses it,
+            // before anything is written (SERVERS-24).
+            if matches!(kept.backend(), Backend::OpenShell { .. }) {
+                servers::shared_with_openshell(&kept).map_err(Failure::bad_request)?;
+            }
+            Ok(kept)
+        }
         Declaration::Http { .. } => kept
             .heading(
                 existing
@@ -392,7 +403,12 @@ fn resolved(
                     None => variables.push(name),
                 }
             }
-            if servers::is_a_bare_name(&argv[0])
+            let in_openshell = matches!(
+                existing.map(Declaration::backend),
+                Some(Backend::OpenShell { .. })
+            );
+            if !in_openshell
+                && servers::is_a_bare_name(&argv[0])
                 && !env.contains_key("PATH")
                 && !variables.iter().any(|name| name == "PATH")
             {
