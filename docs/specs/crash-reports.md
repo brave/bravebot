@@ -48,9 +48,9 @@ values is left out and the report says there was none. There is no call stack, t
 environment variable, working directory, host name or account name.
 
 A path is reported as it is when it is relative to the workspace or is a standard library path. A
-path into a cargo registry is cut to the crate's own directory, any other absolute path to its last
-three components, and a path with anything but visible ASCII characters, or longer than 240 bytes,
-is written as `?`. A message is cut to 200 bytes.
+path into a cargo registry is cut to the crate's own directory, any other absolute path to its
+final component, and a path with anything but visible ASCII characters, longer than 240 bytes, or
+empty once cut, is written as `?`. A message is cut to 200 bytes.
 
 **Why.** The process that panics holds prompts, file contents and credentials, and
 [CRED-23](credential-protection.md#CRED-23) keeps a crash from leaving an image of them. A report
@@ -64,7 +64,9 @@ the ones that exist.
 `verified-by: bravebot_backtrace::report::a_literal_message_is_kept_and_a_long_one_is_cut`
 `verified-by: bravebot_backtrace::report::a_path_in_the_workspace_is_kept`
 `verified-by: bravebot_backtrace::report::a_path_in_the_cargo_registry_is_cut_to_the_crate`
-`verified-by: bravebot_backtrace::report::any_other_absolute_path_is_cut_to_its_last_three_components`
+`verified-by: bravebot_backtrace::report::any_other_absolute_path_is_cut_to_its_final_component`
+`verified-by: bravebot_backtrace::report::a_unix_absolute_path_keeps_no_account_or_home_directory_component`
+`verified-by: bravebot_backtrace::report::a_windows_absolute_path_keeps_no_account_or_home_directory_component`
 `verified-by: bravebot_backtrace::report::a_path_with_odd_bytes_or_too_long_is_written_as_a_question_mark`
 `verified-by: bravebot_backtrace::privacy::a_report_holds_nothing_a_panic_was_built_from`
 
@@ -463,6 +465,7 @@ the next start, the cost the desktop switch has too.
 - **A report is retried until it is five deep or two weeks old.** Two launches that find the same
   report may both send it, and the service drops the second by its `uuid`.
 
-- **A path may name the machine that built the binary.** A workspace path is relative and a
-  dependency's is cut, but a generated file under an absolute build directory keeps its last three
-  components.
+- **A path's filename may name the machine that built the binary.** A workspace path is relative
+  and a dependency's is cut to its crate's directory, but a generated file under an absolute build
+  directory keeps only its own filename, and a filename the build wrote from a hostname or a
+  target triple still reaches the report.
