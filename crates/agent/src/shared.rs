@@ -391,12 +391,13 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
     /// Report the turn's total as the turn's own figure plus what its delegates have spent so far.
     ///
     /// A delegate's report is kept beside the turn's and added to it, because forwarding it as it
-    /// stands would replace the turn's cumulative total with one delegate's smaller one. The sum
-    /// is made and forwarded under one lock so reports reach the interface in the order they
-    /// were summed.
+    /// stands would replace the turn's cumulative total with one delegate's smaller one. The
+    /// reporter is held before the sum is made and until the sum is forwarded. Releasing it in
+    /// between lets another handle forward a sum it made earlier, and the total a person watches
+    /// steps backward (TURN-5).
     fn spent(&mut self, spent: crate::outcome::Spent) {
-        let combined = self.fold_spent(spent);
         let mut held = self.lent.hold();
+        let combined = self.fold_spent(spent);
         held.reporting_for(None);
         held.spent(combined);
     }
@@ -404,13 +405,13 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
     /// As `spent`, with the request's own usage forwarded beside the combined total and named
     /// for the delegate whose handle it came through.
     fn request_spent(&mut self, request: crate::report::Request, spent: crate::outcome::Spent) {
+        let mut held = self.lent.hold();
         let (combined, since_previous_request_ms) = self.fold_request(spent, request.interval);
         let request = crate::report::Request {
             from: request.from.or(self.from),
             since_previous_request_ms,
             ..request
         };
-        let mut held = self.lent.hold();
         held.reporting_for(None);
         held.request_spent(request, combined);
     }
@@ -799,7 +800,8 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
     }
 
     /// Record this handle's cumulative figure and return the turn's total with every delegate's
-    /// added, summed under one lock so reports reach the interface in the order they were summed.
+    /// added. The caller already holds the reporter, so the sum cannot be overtaken by a report
+    /// that folded later and forwards first.
     fn fold_spent(&mut self, spent: crate::outcome::Spent) -> crate::outcome::Spent {
         self.spent = spent;
         let mut totals = self.lent.totals();
@@ -813,9 +815,9 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
         totals.reported()
     }
 
-    /// [`Borrowed::fold_spent`], and under the same lock the time from the end of the latest
-    /// earlier request to the start of this one, which is `None` for the first request or where
-    /// the request kept no clock.
+    /// [`Borrowed::fold_spent`], and the time from the end of the latest earlier request to the
+    /// start of this one, which is `None` for the first request or where the request kept no
+    /// clock. The caller already holds the reporter, as [`Borrowed::fold_spent`] requires.
     ///
     /// Read from `Instant`s the driver took and nothing else. A request that started before the
     /// latest one ended reads as zero, and the latest end only moves forward, so a delegate that
@@ -2053,6 +2055,82 @@ mod tests {
             recording.spent,
             vec![a_total(1_000), a_total(1_100), a_total(1_140)],
             "what a delegate's own delegate spent never reached the turn's total"
+        );
+    }
+
+    /// TURN-5: a report that has already summed waits out a later report instead of publishing
+    /// after it. The total a person watches otherwise steps back to the earlier sum.
+    ///
+    /// The regression is the one
+    /// `the_token_total_moves_while_a_delegate_works_and_counts_it_once` caught when the two
+    /// reports interleaved: 2340, then 2120. Releasing the reporter between the sum and the
+    /// publish is what lets that happen, and this holds the reporter across a publish that waits.
+    #[test]
+    fn a_sum_folded_before_another_is_not_published_after_it() {
+        use std::sync::{Arc, Barrier, Mutex};
+
+        struct Gate {
+            stage: Arc<Mutex<u8>>,
+            release: Arc<Barrier>,
+            entered: Arc<Barrier>,
+            totals: Mutex<Vec<u64>>,
+        }
+
+        impl Reporter for Gate {
+            fn todos(&mut self, _rows: Vec<Row>) {}
+
+            fn spent(&mut self, spent: Spent) {
+                self.totals
+                    .lock()
+                    .unwrap_or_else(|held| held.into_inner())
+                    .push(spent.tokens);
+                let mut stage = self.stage.lock().unwrap_or_else(|held| held.into_inner());
+                if *stage == 0 {
+                    assert_eq!(spent.tokens, 2_120, "the first sum");
+                    *stage = 1;
+                    drop(stage);
+                    self.entered.wait();
+                    self.release.wait();
+                }
+            }
+        }
+
+        let stage = Arc::new(Mutex::new(0u8));
+        let release = Arc::new(Barrier::new(2));
+        let entered = Arc::new(Barrier::new(2));
+        let mut gate = Gate {
+            stage: Arc::clone(&stage),
+            release: Arc::clone(&release),
+            entered: Arc::clone(&entered),
+            totals: Mutex::new(Vec::new()),
+        };
+        let lent = Lent::new(&mut gate);
+        let mut turn = lent.turn();
+        let mut delegate = lent.delegate(DelegateId::nth(1));
+        std::thread::scope(|scope| {
+            let publishing = scope.spawn(|| {
+                turn.spent(a_total(2_120));
+            });
+            entered.wait();
+            scope.spawn(|| {
+                delegate.spent(a_total(220));
+            });
+            // The delegate is inside `spent` and waiting on the reporter the parent still holds.
+            // Give it the lock only after that wait has had time to start, then join both.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            release.wait();
+            let published = publishing.join();
+            assert!(published.is_ok(), "the parent published: {published:?}");
+        });
+        let published = gate
+            .totals
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .clone();
+        assert_eq!(
+            published,
+            vec![2_120, 2_340],
+            "a later sum was published before the one that folded first: {published:?}"
         );
     }
 
