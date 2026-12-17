@@ -6551,6 +6551,10 @@ fn work(work: Work) {
     crate::running::built_in::record("turn", task.account_session().identifier());
     #[cfg(test)]
     crate::running::built_in::record_level("turn", task.effort);
+    if config.swarm {
+        state.handle_or_begin(&project);
+        reporter.board_record = state.handle.take();
+    }
     let began_at = std::time::Instant::now();
     let mut completed = agent_turn::resume(
         &config,
@@ -6566,6 +6570,9 @@ fn work(work: Work) {
         Some(&mut servers),
         &cancel,
     );
+    if let Some(handle) = reporter.board_record.take() {
+        state.handle = Some(handle);
+    }
     // Put the set back even if the turn failed or was cancelled. Otherwise its servers would
     // stop here, and the next turn would ask about the same language again.
     state.answers.servers = Some(servers);

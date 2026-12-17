@@ -608,6 +608,56 @@ fn a_delegate_number_used_again_is_a_second_agent() {
     assert_eq!(last["working"], 0);
 }
 
+/// A board update must not replace the agents list or disclose a task's instructions.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_board_crosses_separately_from_the_agents_list() {
+    use bravebot_core::board::{Board, Declared};
+    use bravebot_core::delegate::DelegateId;
+    use serde_json::json;
+
+    let task = |id: &str, dependencies| Declared {
+        id: id.into(),
+        title: "private title".into(),
+        instruction: "private instruction".into(),
+        dependencies,
+        kind: "reader".into(),
+        isolation: None,
+    };
+    let mut board = Board::declare(vec![
+        task("root", vec![]),
+        task("next", vec!["root".into()]),
+        task("free", vec![]),
+    ])
+    .expect("valid board");
+    let id = DelegateId::nth(7);
+    board.started(0, id);
+    board.failed(id);
+    let mut snapshot = board.snapshot();
+    snapshot.groups[3].tasks[0].elapsed = std::time::Duration::from_millis(1234);
+    let (mut reporter, events) = harness();
+    reporter.delegate_started(delegation(7, "reader", "assigned"));
+    reporter.board_changed(snapshot);
+    reporter.turn_ended();
+    assert_eq!(names(&events), ["agents", "board", "agents"]);
+    let events = events.lock().expect("not poisoned");
+    assert_eq!(events[0].data["working"], 1);
+    assert_eq!(events[2].data["working"], 0);
+    assert_eq!(
+        events[1].data,
+        json!({"groups": [
+            {"status":"waiting","count":2,"tasks":[
+                {"id":"next","delegate":null,"elapsedMillis":0,"waiting":{"unfinished":["root"],"blockedBy":["root"]}},
+                {"id":"free","delegate":null,"elapsedMillis":0,"waiting":"slot"}
+            ]},
+            {"status":"running","count":0,"tasks":[]},
+            {"status":"finished","count":0,"tasks":[]},
+            {"status":"failed","count":1,"tasks":[{"id":"root","delegate":"d7","elapsedMillis":1234,"waiting":null}]},
+            {"status":"stopped","count":0,"tasks":[]}
+        ]})
+    );
+}
+
 /// VIEW-35: the bridge calls `turn_ended` before `turn.done` and `turn.error`, and before
 /// `manifest.done` and `manifest.error`, so an agent still working when any of them ends did not
 /// finish (DELEGATE-17) and the list is sent for the window to have when it hears the end. One that

@@ -341,6 +341,12 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
         }
     }
 
+    fn save_board(&mut self, rows: Vec<crate::conversation::StoredTask>) {
+        if self.from.is_none() {
+            self.lent.hold().save_board(rows);
+        }
+    }
+
     fn prompt_recorded(&mut self, at: usize) {
         // A delegate has its own conversation; its offsets do not describe the parent turn.
         if self.from.is_none() {
@@ -384,6 +390,7 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
         fn interjected(&mut self, said: String);
         fn session_message(&mut self, heard: HeardMessage);
         fn message_sent(&mut self, sent: SentMessage);
+        fn board_changed(&mut self, snapshot: bravebot_core::board::Snapshot);
         fn delegate_started(&mut self, delegation: Delegation);
         fn delegate_waiting(&mut self, delegate: DelegateId);
     }

@@ -540,12 +540,18 @@ A request for input an MCP server makes while a call waits is a request for info
 bypassing does not answer it: the server is sent `cancel` with nobody asked, and the person is told
 ([SERVERS-28](mcp-servers.md#SERVERS-28)).
 
+The confirmation of a board retry ([WATCH-26](watching.md#WATCH-26)) is the person's own keystroke
+and no mode, rule or allow answers it. It is not a permission: the attempt it starts is gated by the
+mode in force when it starts, like any other start ([DELEGATE-10](delegation.md#DELEGATE-10)), so a
+mode that asks nothing grants nothing here and one that asks still asks.
+
 **Why.** An answer invented on somebody's behalf is reported to the planner as their own words, so a
 mode that answered these would be putting words in the mouth of a person sitting in front of the
 session. That a mode stops prompts is not a reason to think they wanted this one stopped.
 
 `verified-by: bravebot_agent::permission_mode::no_mode_answers_a_question_that_is_not_a_permission`
 `verified-by: bravebot_agent::permission_mode::no_mode_answers_for_a_line_the_person_typed`
+`verified-by: bravebot_tui::app::tests::board::no_mode_answers_a_board_retry_for_the_person`
 
 <a id="MODE-8"></a>
 ### MODE-8: a mode chosen while a turn runs applies to the rest of that turn

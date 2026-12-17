@@ -726,6 +726,21 @@ impl Conversation {
         &self.board
     }
 
+    /// The same record for a live update and a completed turn (DELEGATE-41).
+    pub fn stored_board(&self) -> Vec<StoredTask> {
+        let mut rows: Vec<_> = self
+            .board
+            .rows()
+            .into_iter()
+            .map(StoredTask::from_row)
+            .collect();
+        if let Some(first) = rows.first_mut() {
+            first.board_target = Some(self.board.target());
+            first.board_revision = Some(self.board.revision());
+        }
+        rows
+    }
+
     /// The board, for the driver to set a task's status from what it observed (DELEGATE-37).
     pub(crate) fn board_mut(&mut self) -> &mut bravebot_core::board::Board {
         &mut self.board
@@ -2374,6 +2389,13 @@ impl StoredAcceptance {
 /// `(T,pub)` ([`bravebot_core::board::Row`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredTask {
+    /// Board metadata goes on the first row so checkpoints still replace one array.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_target: Option<usize>,
+    /// The board's revision (TEAMBOARD-6), on the first row with `board_target`, so a checkpoint
+    /// holds the revision of the rows it writes (DELEGATE-41).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_revision: Option<u64>,
     pub id: String,
     pub title: String,
     pub instruction: String,
@@ -2389,6 +2411,12 @@ pub struct StoredTask {
     /// which is where a record written without it reads.
     #[serde(default, skip_serializing_if = "is_zero_attempts")]
     pub attempt: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_rounds: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
 }
@@ -2396,6 +2424,8 @@ pub struct StoredTask {
 impl StoredTask {
     fn from_row(row: bravebot_core::board::Row) -> Self {
         Self {
+            board_target: None,
+            board_revision: None,
             id: row.id,
             title: row.title,
             instruction: row.instruction,
@@ -2404,6 +2434,9 @@ impl StoredTask {
             isolation: row.isolation,
             status: row.status,
             attempt: row.attempt,
+            previous: row.previous,
+            remaining_rounds: row.remaining_rounds,
+            remaining_tokens: row.remaining_tokens,
             report: row.report,
         }
     }
@@ -2418,6 +2451,9 @@ impl StoredTask {
             isolation: self.isolation,
             status: self.status,
             attempt: self.attempt,
+            previous: self.previous,
+            remaining_rounds: self.remaining_rounds,
+            remaining_tokens: self.remaining_tokens,
             report: self.report,
         }
     }
@@ -2538,12 +2574,7 @@ impl Conversation {
                 .count(),
             left_out: self.out_of_request(),
             pinned: self.pinned.clone(),
-            board: self
-                .board
-                .rows()
-                .into_iter()
-                .map(StoredTask::from_row)
-                .collect(),
+            board: self.stored_board(),
             board_revision: self.board.revision(),
             acceptance: self.board.acceptance_row().map(StoredAcceptance::from_row),
         }
@@ -2614,6 +2645,13 @@ impl Conversation {
         let untagged_plan_mode_told = snapshot.plan_mode_told
             && !holds_a_mode_notice(snapshot.archive.iter().chain(&messages));
 
+        let target = snapshot.board.first().and_then(|row| row.board_target);
+        // A mid-turn checkpoint writes the revision beside the rows, so it is read from them first.
+        let revision = snapshot
+            .board
+            .first()
+            .and_then(|row| row.board_revision)
+            .unwrap_or(snapshot.board_revision);
         let board = bravebot_core::board::Board::restored_with(
             snapshot
                 .board
@@ -2622,7 +2660,10 @@ impl Conversation {
                 .collect(),
             snapshot.acceptance.map(StoredAcceptance::into_row),
         )
-        .at_revision(snapshot.board_revision);
+        .at_revision(revision);
+        if let Some(count) = target {
+            board.control().set(count);
+        }
         let mail = std::sync::Arc::new(crate::messages::TeamMail::new(
             board
                 .tasks()

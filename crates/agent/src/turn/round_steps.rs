@@ -628,11 +628,18 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // After both stops above, so a limit already reached ends the run as it always did, and after
     // the compaction, which spends tokens of its own (TURN-14).
     wrap_up_before_token_limit(task, state, policy, reporter, conversation);
+
+    // Last, after every step above that can end the turn: a line taken here is in the request that
+    // follows, and one taken before a stop or a failed summary would be recorded as delivered and
+    // be in no request, and not returned to the person either (DELEGATE-52).
+    super::take_guidance(task, conversation, policy.sink());
     Ok(())
 }
 
 /// What `run_rounds` does next once a round's reply has been received and recovered.
 pub(super) enum AfterReply {
+    /// A target edit interrupted the wait without a new report or line.
+    Reschedule,
     /// Ask again: the reply was dealt with and the round starts over.
     Continue,
     /// The reply is the turn's answer.
@@ -790,7 +797,17 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             // Asked again when the first delegate ends or a line is typed, while the others
             // keep working (DELEGATE-17). A stop falls back to joining every delegate, so the
             // turn still does not end while one works.
-            wait_for_a_wake(delegates, task, cancel, confirmer, reporter, waits);
+            if wait_for_a_wake(
+                delegates,
+                task,
+                cancel,
+                confirmer,
+                reporter,
+                waits,
+                state.scheduled_target.map(|n| (conversation.board(), n)),
+            ) {
+                return Ok(AfterReply::Reschedule);
+            }
             collect_delegates(
                 delegates,
                 policy,
@@ -820,6 +837,16 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 take_interjections(task, confirmer, policy, conversation, reporter);
             }
             return Ok(AfterReply::Continue);
+        }
+        if state
+            .scheduled_target
+            .is_some_and(|n| conversation.board().target() != n)
+            && conversation.board().target() > 0
+            && conversation.board().next_ready().is_some()
+        {
+            narrate_between_calls(policy, reporter, &completion.content);
+            record_answer(policy, conversation, &completion.content)?;
+            return Ok(AfterReply::Reschedule);
         }
         // The planner has answered with tasks still open in the list the panel keeps. The
         // answer goes into the conversation as it does above, and the planner is asked once
@@ -2589,10 +2616,30 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     if task.delegate.is_some() || !policy.swarm() {
         return;
     }
+    let target = conversation.board().control();
+    let scheduled = target.get();
+    if state
+        .scheduled_target
+        .replace(scheduled)
+        .is_some_and(|old| old != scheduled)
+    {
+        reporter.save_board(conversation.stored_board());
+        reporter.board_changed(conversation.board().snapshot());
+    }
+    let running = conversation.board().running_count();
+    if running >= scheduled {
+        return;
+    }
     let ready: Vec<ReadyTask> = conversation
         .board()
         .ready()
         .into_iter()
+        .filter(|&at| {
+            state
+                .retry_scope
+                .as_ref()
+                .is_none_or(|ids| ids.contains(conversation.board().tasks()[at].id()))
+        })
         .map(|at| {
             let task = &conversation.board().tasks()[at];
             (
@@ -2637,6 +2684,10 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         );
         let mut refused: Vec<(usize, String, String)> = Vec::new();
         for (at, id, kind, isolation, instruction, reports) in ready {
+            // Refusals leave the place free. A lower target never withdraws a start.
+            if running + started.len() >= target.get() {
+                break;
+            }
             match tools::start_task(
                 policy,
                 &mut tools,
@@ -2659,12 +2710,16 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     }
     for (at, task_id, refusal) in refused_now {
         conversation.board_mut().refused(at);
+        reporter.save_board(conversation.stored_board());
         state.refused_tasks.push((task_id, refusal));
     }
     let mail = std::sync::Arc::clone(conversation.mail());
     for (at, task_id, mut seeded) in started {
         if let Some((id, first)) = seeded.first_mut() {
+            let (rounds, tokens) = conversation.board().tasks()[at].remaining();
+            first.spec.restrict_attempt(rounds, tokens);
             conversation.board_mut().started(at, *id);
+            reporter.save_board(conversation.stored_board());
             policy.record_team_start(&task_id, *id);
             mail.started(&task_id, *id);
             first.team = Some(crate::messages::Team::new(
@@ -2693,6 +2748,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             &inherited,
         );
     }
+    reporter.board_changed(conversation.board().snapshot());
 }
 
 /// A task of a checkpoint as the question names it: its id, the attempt the driver is on and the

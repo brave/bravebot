@@ -312,6 +312,8 @@ fn locked<T>(slot: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Tells a front-end what a turn is doing.
 pub struct BridgeReporter {
+    /// Owned only while the session runs its turn. Never sent to the window.
+    pub(crate) board_record: Option<bravebot_session::sessions::Handle>,
     spent: Option<bravebot_agent::Spent>,
     emitter: Emitter,
     session: String,
@@ -350,6 +352,7 @@ impl BridgeReporter {
     pub fn new(emitter: Emitter, session: impl Into<String>) -> Self {
         Self {
             emitter,
+            board_record: None,
             spent: None,
             session: session.into(),
             last_tokens: None,
@@ -568,6 +571,40 @@ impl Reporter for BridgeReporter {
     /// so a line still waiting when the turn ends was not read.
     fn interjected(&mut self, said: String) {
         self.say("turn.interjected", json!({ "prompt": said }));
+    }
+
+    fn save_board(&mut self, rows: Vec<bravebot_agent::conversation::StoredTask>) {
+        if let Some(handle) = &mut self.board_record {
+            handle.save_board(rows);
+        }
+    }
+
+    fn board_changed(&mut self, board: bravebot_core::board::Snapshot) {
+        use bravebot_core::board::Wait;
+        let groups = board.groups.map(|group| {
+            let tasks: Vec<_> = group
+                .tasks
+                .iter()
+                .map(|task| {
+                    let waiting = match &task.waiting {
+                        None => Value::Null,
+                        Some(Wait::Slot) => json!("slot"),
+                        Some(Wait::Dependencies {
+                            unfinished,
+                            blocked_by,
+                        }) => {
+                            json!({"unfinished": unfinished, "blockedBy": blocked_by})
+                        }
+                    };
+                    json!({
+                        "id": task.id, "delegate": task.delegate.map(|id| id.to_string()),
+                        "elapsedMillis": task.elapsed.as_millis(), "waiting": waiting
+                    })
+                })
+                .collect();
+            json!({"status": group.status.as_str(), "count": group.count(), "tasks": tasks})
+        });
+        self.say("board", json!({"groups": groups}));
     }
 
     fn todos(&mut self, rows: Vec<Row>) {

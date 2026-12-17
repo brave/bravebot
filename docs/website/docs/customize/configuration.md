@@ -965,6 +965,17 @@ send text to each other's tasks with `message_session`, nothing is asked for eac
 delegate that has read content nobody vouched for cannot send. With it off, `team_board` is not
 offered and delegates cannot message each other.
 
+In the terminal, with a board present, a key named in the hint below the box (F6 unless you moved
+it) opens a live view of the board. Type a number from `0` to `64` and press Enter to set the
+[board's target](../using/interactive-mode.md#pausing-new-swarm-tasks-or-changing-how-many-run-at-once).
+Each board starts with a target of 64. Zero holds new starts without stopping running tasks.
+The session remembers the target. It never overrides `maxRunningDelegates`.
+
+Between turns, `r` in that view selects a failed or stopped task that can be tried again, and `y`
+after the full question requests a fresh attempt. Nothing starts a task again unless you press `y`.
+[Trying a failed swarm task again](../using/interactive-mode.md#trying-a-failed-swarm-task-again)
+says what the view shows and warns about.
+
 ### `deferMcpToolsAbove`
 
 ```json

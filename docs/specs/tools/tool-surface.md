@@ -76,6 +76,11 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`set_link`](set-link.md) | `kind`, `url` | none | confirmation that the address was recorded, or that it was not a word the person typed |
 | [`recall`](recall.md) | `query`, `key` | none | the kept facts that match, or the one fact read |
 
+A retry of a failed or stopped board task is not a tool and has no row: the person selects it in the
+terminal ([WATCH-26](../watching.md#WATCH-26)) and no planner or delegate can call it, so it has no
+routing field to approve. With `swarm` off nothing offers it, and a call that names one is answered
+as an unknown tool name ([TEAMBOARD-4](team-board.md#TEAMBOARD-4)).
+
 Every tool also takes `why`, which is content on every one of them and is left out of the table for
 that reason. [TOOL-5](#TOOL-5) is where that is settled.
 
