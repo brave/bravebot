@@ -2446,6 +2446,7 @@ start one would let text decide what runs ([LABEL-5](labels.md#LABEL-5)).
 `verified-by: bravebot_agent::team_board::a_stopped_task_is_not_offered_and_stays_stopped_on_restore`
 `verified-by: bravebot_agent::messages::a_task_started_again_takes_messages_and_sends_afresh`
 `verified-by: bravebot_agent::messages::a_number_held_by_an_ended_task_ends_the_task_started_with_it`
+`verified-by: bravebot_agent::team_board::a_message_to_a_retried_task_after_its_new_delegate_ended_is_refused_as_ended`
 
 ## Known costs
 
