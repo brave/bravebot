@@ -614,7 +614,7 @@ mod tests {
         }
     }
 
-    /// DELEGATE-49: a task started again takes messages again, and the messages it sent in the
+    /// DELEGATE-52: a task started again takes messages again, and the messages it sent in the
     /// attempt before do not count against the bound of the new one.
     #[test]
     fn a_task_started_again_takes_messages_and_sends_afresh() {
@@ -641,7 +641,7 @@ mod tests {
         assert!(matches!(from_it, TeamDelivery::Queued(_)), "{from_it:?}");
     }
 
-    /// DELEGATE-49: delegate numbers restart each turn, so a retried task can be given the number an
+    /// DELEGATE-52: delegate numbers restart each turn, so a retried task can be given the number an
     /// earlier, ended task holds. Ending that number ends the retried task and leaves the earlier
     /// one ended.
     #[test]
