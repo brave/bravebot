@@ -31,6 +31,7 @@ private const val FSI = "\u2068"
 private const val PDI = "\u2069"
 
 class RowsTest {
+    /** A person must see what they said and to whom, set apart from the app's own words. */
     @Test
     fun aPromptIsTheWordsTheyTypedAndWhoItWasAddressedTo() {
         val shown = rowOf(row(ScreenRowBody.Prompt(PromptShown.Said(outside("fix it"), outside("reviewer")))), said)
@@ -39,11 +40,19 @@ class RowsTest {
         assertEquals(listOf(Style.Body, Style.Meta), shown.lines.map { it.style })
     }
 
+    /**
+     * The transcript keeps a row by its id, so a change to one row does not redraw or reorder the
+     * rest.
+     */
     @Test
     fun aRowIsKeptByItsStableId() {
         assertEquals(7L, rowOf(row(ScreenRowBody.Withheld), said).id)
     }
 
+    /**
+     * A turn that began with a file, a watch or a vetted reference must say which, with the
+     * content kept apart as content.
+     */
     @Test
     fun anAttachedFileAWatchAndAVettedReferenceAreSaidWithTheirContent() {
         val attached = rowOf(row(ScreenRowBody.Prompt(PromptShown.Attached(outside("a.txt")))), said)
@@ -54,6 +63,10 @@ class RowsTest {
         assertEquals(listOf("vetted:${FSI}ref$PDI"), vetted.words())
     }
 
+    /**
+     * A turn the app started is not the person's own words, and the screen must say it was
+     * automatic.
+     */
     @Test
     fun aTurnTheAppStartedSaysItWasAutomatic() {
         val consolidation = rowOf(row(ScreenRowBody.Prompt(PromptShown.Consolidation)), said)
@@ -62,6 +75,10 @@ class RowsTest {
         assertEquals(listOf("${FSI}hi$PDI"), said.words())
     }
 
+    /**
+     * What the agent wrote is content from outside and is drawn as content, with no words of the
+     * app mixed in.
+     */
     @Test
     fun narrationAndReplyAreTheContentAlone() {
         assertEquals(listOf("${FSI}note$PDI"), rowOf(row(ScreenRowBody.Narration(outside("note"))), said).words())
@@ -70,6 +87,10 @@ class RowsTest {
         assertEquals(listOf("${FSI}done$PDI"), reply.words())
     }
 
+    /**
+     * Quarantined content must say what it is, where it came from and whether a model read it, so
+     * a person never takes it for the agent's own words.
+     */
     @Test
     fun quarantinedContentSaysWhatItIsWhereItCameFromAndWhoReadIt() {
         val quarantined = rowOf(
@@ -103,6 +124,10 @@ class RowsTest {
         assertEquals(Style.Code, quarantined.lines[5].style)
     }
 
+    /**
+     * An approval row must say what was asked and whether it was answered, so the transcript shows
+     * what the agent was allowed to do.
+     */
     @Test
     fun anApprovalNamesWhatWasAskedAndHowItStands() {
         val approval = rowOf(
@@ -113,6 +138,10 @@ class RowsTest {
         assertEquals(listOf("asked:WRITE", "${FSI}notes.md$PDI", "approval:APPROVED"), approval.words())
     }
 
+    /**
+     * A cancelled turn and a failed one are different outcomes, and the detail of a failure must
+     * reach the person.
+     */
     @Test
     fun aFailureSaysWhetherItWasCancelledAndKeepsItsDetail() {
         val failed = rowOf(
@@ -127,6 +156,10 @@ class RowsTest {
         assertEquals(Style.Code, failed.lines.last().style)
     }
 
+    /**
+     * A call that reads or acts on content from outside must say so, so the person can weigh its
+     * result.
+     */
     @Test
     fun aCallFromOutsideSaysSoAndHowItEnded() {
         val call = ScreenCall(outside("read"), outside("a.txt"), null, outside("why"), true, CallState.DONE)
@@ -138,12 +171,14 @@ class RowsTest {
         )
     }
 
+    /** Saying every call came from outside would hide the ones that did. */
     @Test
     fun aCallNotFromOutsideDoesNotSaySo() {
         val call = ScreenCall(outside("run"), outside("ls"), null, null, false, CallState.RUNNING)
         assertTrue(rowOf(row(ScreenRowBody.Activity(call)), said).words().none { it == "label:FROM_OUTSIDE" })
     }
 
+    /** A row the phone cannot show must say so and show nothing of it, and not draw a blank. */
     @Test
     fun aWithheldRowAndAnUnreadableRowAreNotices() {
         assertEquals(listOf("label:WITHHELD"), rowOf(row(ScreenRowBody.Withheld), said).words())

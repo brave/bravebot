@@ -44,6 +44,10 @@ private fun screen(
 )
 
 class ChatModelTest {
+    /**
+     * The presenter gives the transcript as changes by position, so applying them in order must
+     * give the rows it holds.
+     */
     @Test
     fun changesInsertReplaceAndRemoveRowsByPosition() {
         val inserted = applyChanges(emptyList(), listOf(RowChange.Inserted(0uL, row(1uL)), RowChange.Inserted(1uL, row(2uL))))
@@ -54,12 +58,14 @@ class ChatModelTest {
         assertEquals(listOf(2uL), removed.map { it.id })
     }
 
+    /** A change for a row the phone does not hold must not crash the screen. */
     @Test
     fun anInsertPastTheEndGoesLastAndAChangeToAMissingRowIsIgnored() {
         val rows = applyChanges(listOf(row(1uL)), listOf(RowChange.Inserted(9uL, row(2uL)), RowChange.Removed(9uL), RowChange.Replaced(9uL, row(3uL))))
         assertEquals(listOf(1uL, 2uL), rows.map { it.id })
     }
 
+    /** Until the presenter gives a screen the app must draw only that it is not connected. */
     @Test
     fun beforeTheSessionGivesAScreenOnlyTheNotConnectedLineIsDrawn() {
         val state = chatState(ChatUi(null, emptyList()), said)
@@ -69,6 +75,10 @@ class ChatModelTest {
         assertTrue(state.rows.isEmpty())
     }
 
+    /**
+     * The suggestions are offered only where the presenter says so, and not to a session that
+     * cannot use them.
+     */
     @Test
     fun anEmptySessionSaysWhereItWorksAndOffersTheSuggestionsOnlyWhenAsked() {
         val withPrompts = chatState(ChatUi(screen(empty = true, suggestions = true, workspace = "shop"), emptyList()), said)
@@ -83,6 +93,10 @@ class ChatModelTest {
         assertNull(without.readyIn)
     }
 
+    /**
+     * A session with rows is not empty, and the person must be told when earlier rows are no
+     * longer kept.
+     */
     @Test
     fun aSessionWithRowsIsNotEmptyAndSaysHowManyEarlierOnesAreGone() {
         val state = chatState(ChatUi(screen(omitted = 4uL), listOf(row(1uL))), said)
@@ -92,12 +106,17 @@ class ChatModelTest {
         assertNull(chatState(ChatUi(screen(), emptyList()), said).omitted)
     }
 
+    /** The working line says a turn runs, so it must disappear when the turn ends. */
     @Test
     fun theWorkingLineIsDrawnOnlyWhileATurnRuns() {
         assertEquals("label:WORKING", chatState(ChatUi(screen(working = true), emptyList()), said).working!!.plain())
         assertNull(chatState(ChatUi(screen(working = false), emptyList()), said).working)
     }
 
+    /**
+     * The composer's control and note come from the presenter's state alone, so the screen decides
+     * nothing about what can be sent.
+     */
     @Test
     fun theComposerNamesItsControlAndSaysWhySendingIsNotPossible() {
         val note = ComposerNote.WatchOnly
@@ -112,6 +131,7 @@ class ChatModelTest {
         assertNull(sending.note)
     }
 
+    /** Cancel needs its hint for a screen reader, since the control is only a word. */
     @Test
     fun aRunningTurnOffersCancelWithItsHint() {
         val state = chatState(ChatUi(screen(composer = ComposerScreen(ComposerControl.CANCEL, false, false, null)), emptyList()), said)
@@ -120,6 +140,10 @@ class ChatModelTest {
         assertEquals("label:CANCEL_HINT", composer.cancelHint.plain())
     }
 
+    /**
+     * Saying each row's words calls into Rust, so a long transcript must not say them all again on
+     * every change.
+     */
     @Test
     fun theModelOnlyWorksOutTheRowsThatChanged() {
         val said = mutableListOf<uniffi.bravebot_session_bindings.Label>()

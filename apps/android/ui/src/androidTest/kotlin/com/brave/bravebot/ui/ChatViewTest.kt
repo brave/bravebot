@@ -65,6 +65,10 @@ class ChatViewTest {
 
     private fun words(runs: List<Run>) = runs.plain()
 
+    /**
+     * A phone with no session must say so and offer nothing to type into, or a person could write
+     * a message that goes nowhere.
+     */
     @Test
     fun beforeASessionIsGivenTheNotPairedLineIsDrawnAndNoComposer() {
         show(chatState(ChatUi(null, emptyList()), english))
@@ -72,6 +76,10 @@ class ChatViewTest {
         compose.onNodeWithContentDescription(words(english.label(Label.COMPOSER_LABEL).runs())).assertDoesNotExist()
     }
 
+    /**
+     * Each state the presenter can put the chat screen in must draw, with its composer reachable
+     * by screen reader, so no state is a blank or a crash on a phone.
+     */
     @Test
     fun everyFixtureDrawsWithItsComposerLabel() {
         val fixtures = chatFixtures()
@@ -84,6 +92,10 @@ class ChatViewTest {
         }
     }
 
+    /**
+     * The starter prompts are only a way to fill the box: tapping one must not send anything, so
+     * the person reads it and decides.
+     */
     @Test
     fun anEmptySessionOffersItsPromptsAndTappingOneFillsTheComposer() {
         val empty = chatFixtures().firstOrNull { it.screen.suggestions && it.screen.empty }
@@ -97,6 +109,10 @@ class ChatViewTest {
         compose.onAllNodesWithText(prompt).assertCountEquals(2)
     }
 
+    /**
+     * What the person typed must reach the session exactly as typed, and the box must empty only
+     * once the host has it, so nothing is sent twice or lost.
+     */
     @Test
     fun sendingGivesTheTextToTheActionsAndClearsTheBox() {
         val state = stateOf("composer-idle")
@@ -110,6 +126,10 @@ class ChatViewTest {
         compose.onNodeWithText("fix the bug").assertDoesNotExist()
     }
 
+    /**
+     * The presenter alone knows that a send is in flight or the field takes no text, so Send must
+     * follow its answer even when the box holds text.
+     */
     @Test
     fun sendIsDisabledWhenThePresenterDoesNotAllowItEvenWithTextTyped() {
         // A send in flight, or a field that takes no text, gives a Send control that cannot send.
@@ -119,6 +139,10 @@ class ChatViewTest {
         compose.onNodeWithText(words(state.composer.controlName!!)).assertIsNotEnabled()
     }
 
+    /**
+     * A message the host refused must stay in the box, or the person loses a long prompt to a
+     * dropped link and has to type it again.
+     */
     @Test
     fun aMessageTheHostDidNotAcceptStaysInTheBox() {
         val state = stateOf("composer-idle")
@@ -131,6 +155,7 @@ class ChatViewTest {
         compose.onNodeWithText("fix the bug").assertExists()
     }
 
+    /** A blank message is not a message, so Send stays disabled until the box holds text. */
     @Test
     fun sendIsNotOfferedAsEnabledWithNothingTyped() {
         val state = stateOf("composer-idle")
@@ -138,6 +163,10 @@ class ChatViewTest {
         compose.onNodeWithText(words(state.composer!!.controlName!!)).assertIsNotEnabled()
     }
 
+    /**
+     * While a turn runs the person must be able to stop it from the composer, and stopping must
+     * not send anything.
+     */
     @Test
     fun aRunningTurnOffersCancelAndCancelStopsIt() {
         val running = chatFixtures().firstOrNull { it.screen.composer.control == ComposerControl.CANCEL }
@@ -150,6 +179,10 @@ class ChatViewTest {
         assertEquals(emptyList<String>(), actions.sent)
     }
 
+    /**
+     * A person who cannot send must be told why, and must not be offered a control that does
+     * nothing.
+     */
     @Test
     fun aComposerThatCannotSendSaysWhyAndHasNoSendControl() {
         val blocked = chatFixtures().firstOrNull { it.screen.composer.note != null && it.screen.composer.control == ComposerControl.NOT_OFFERED }
@@ -162,6 +195,10 @@ class ChatViewTest {
         compose.onNodeWithText("Forced send").assertDoesNotExist()
     }
 
+    /**
+     * The screen draws the words in the language the app names, so a French phone is not shown
+     * English.
+     */
     @Test
     fun theWordsAreInTheLanguageAskedFor() {
         val state = chatState(ChatUi(null, emptyList()), said("fr"))
@@ -170,6 +207,10 @@ class ChatViewTest {
         assertNotEquals(words(state.notConnected), words(english.link(LinkState.NotPaired).runs()))
     }
 
+    /**
+     * A composer the presenter has closed to typing must take no text, or a draft could build up
+     * that can never be sent.
+     */
     @Test
     fun aComposerThatCannotBeEditedTakesNoText() {
         val state = stateOf("composer-idle").let { it.copy(composer = it.composer!!.copy(editable = false)) }
