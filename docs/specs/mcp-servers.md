@@ -2850,7 +2850,8 @@ sent. A reference that already carries a digest is written as typed. Where the r
 reached, refuses, or the image is private, the add stops and says to give the image with its digest.
 
 The question, `get` and `list` say that the server runs in an OpenShell sandbox, from what image, and
-that its tools are offered to manifest runs only, under its row and no other's.
+that its tools are offered to manifest runs only, under its row and no other's. The Connectors page
+says the same on a connector's page and on the review before Connect.
 
 **Why.** The image is the server's filesystem and its program, so it is part of what the person
 approves. A tag names whatever its registry points it at, so an approval of a tag would cover an image
@@ -2864,6 +2865,7 @@ the person never saw once the tag moved.
 `verified-by: bravebot_cli::mcp::list_and_get_say_which_server_runs_in_openshell_and_from_what_image`
 `verified-by: bravebot_ui_bridge::connectors::editing_an_openshell_connector_keeps_its_sandbox_and_asks_for_no_path`
 `verified-by: bravebot_ui_bridge::connectors::an_openshell_connector_edited_to_share_a_variable_or_directory_is_refused`
+`verified-by: by-construction (ui/scripts/connectors.test.mjs asserts that the declaration a connector page draws names the OpenShell sandbox, its image and that its tools are offered to plan runs only when the agent reports an image, and says nothing of a sandbox when it does not; it runs with the rest of the node tests in ui/scripts)`
 `verified-by: bravebot_agent::images::a_reference_is_read_as_a_registry_reads_it`
 `verified-by: bravebot_agent::images::what_is_not_a_reference_is_refused`
 `verified-by: bravebot_agent::images::a_pinned_reference_is_kept_and_nothing_is_fetched`
@@ -2993,7 +2995,8 @@ one or more kinds it may take: `entry`, `entries`, `new` or `row`
 ([manifest.md](manifest.md#MANIFEST-16)). `--plan-covers tool` marks a tool with such an argument
 whose calls may run on a person's approval of the plan ([manifest.md](manifest.md#MANIFEST-17)).
 Only a local stdio server that does not ask every call may hold either, both are part of what the
-person approves for the server, and `mcp get`, `mcp list` and the approval question show them.
+person approves for the server, and `mcp get`, `mcp list`, the approval question and the Connectors
+page show them.
 
 **Why.** Every argument a row fills is one a processor chose, so which arguments it may fill, and
 whether a tool's calls may run without a list nobody reads, are the person's to say about each tool.
@@ -3009,6 +3012,7 @@ A server asking every call has said each of its calls is put on its own, which n
 `verified-by: bravebot_cli::mcp::add_writes_the_plan_covers_marks_and_the_question_and_get_say_them`
 `verified-by: bravebot_browser::install::the_declaration_of_bookmarks_write_names_the_arguments_a_row_may_fill`
 `verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_covers`
+`verified-by: by-construction (ui/scripts/connectors.test.mjs asserts that the declaration a connector page draws names the arguments a row may fill with their kinds and the tools that run on the plan's approval when the agent reports them, and says neither when it does not; it runs with the rest of the node tests in ui/scripts)`
 
 <a id="SERVERS-27"></a>
 ### SERVERS-27: a server an installed plugin carries is read beside `mcp.json`, asked about at first use, and stopped when the plugin's directory changed

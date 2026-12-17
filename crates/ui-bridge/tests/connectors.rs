@@ -981,6 +981,16 @@ fn editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_c
         let shown = front.call("connectors.preview", form.clone());
         assert_eq!(shown["exists"], true, "{alias}: {shown}");
         assert_eq!(shown["same"], false, "{alias}: {shown}");
+        // The preview shows what is approved: the arguments a row may fill and the covered tools,
+        // or none on a connector reached by URL.
+        let (apply, covered) = if alias == "notes" {
+            (json!({"write": {"path": "entry"}}), json!(["write"]))
+        } else {
+            (json!({}), json!([]))
+        };
+        assert_eq!(shown["apply_arguments"], apply, "{alias}: {shown}");
+        assert_eq!(shown["covered_tools"], covered, "{alias}: {shown}");
+        assert_eq!(shown["openshell_image"], Value::Null, "{alias}: {shown}");
         let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
         front.call(
             "connectors.connect",
@@ -1048,11 +1058,13 @@ fn editing_an_openshell_connector_keeps_its_sandbox_and_asks_for_no_path() {
     let shown = front.call("connectors.preview", unchanged);
     assert_eq!(shown["exists"], true, "{shown}");
     assert_eq!(shown["same"], true, "{shown}");
+    assert_eq!(shown["openshell_image"], PINNED, "{shown}");
 
     let form = json!({"alias": "boxed", "transport": "stdio",
         "command": ["notes-server", "--quiet"], "variables": []});
     let shown = front.call("connectors.preview", form.clone());
     assert_eq!(shown["same"], false, "{shown}");
+    assert_eq!(shown["openshell_image"], PINNED, "{shown}");
     let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
     front.call(
         "connectors.connect",
@@ -1156,6 +1168,7 @@ fn an_openshell_connector_edited_to_be_reached_by_url_drops_its_sandbox() {
 
     let form = remote("boxed", "http://localhost/mcp");
     let shown = front.call("connectors.preview", form.clone());
+    assert_eq!(shown["openshell_image"], Value::Null, "{shown}");
     let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
     front.call(
         "connectors.connect",

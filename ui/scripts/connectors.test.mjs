@@ -172,3 +172,26 @@ test('a connector that lists event senders names each in a row of its own with i
   assert.match(rule[1], /background:\s*var\(--surface-sunken\)/)
   for (const connector of [base, { ...base, event_senders: [] }]) assert.ok(!draw(connector).includes('leave events'), JSON.stringify(connector))
 })
+
+test('a connector in an OpenShell sandbox shows its image, and one with apply arguments shows what rows fill and what runs on the plan', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const source = buildSync({ entryPoints: ['src/renderer/components/Connectors.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react', 'react-dom', 'react/jsx-runtime'] }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  const draw = (connector) => renderToStaticMarkup(React.createElement(module.exports.Declared, { connector }))
+  const base = { alias: 'notes', transport: 'stdio', command: ['notes-server'], requested: true, connected: true, problem: null }
+  const image = 'ghcr.io/x/y@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+  const boxed = draw({ ...base, openshell_image: image })
+  assert.match(boxed, /<dt>Runs in<\/dt>/)
+  assert.ok(boxed.includes(`<code>${image}</code>`), boxed)
+  assert.match(boxed, /offered to plan runs only/)
+  const applying = draw({ ...base, apply_arguments: { write: { path: 'entry', body: 'new,row' } }, covered_tools: ['write'] })
+  assert.match(applying, /<dt>Rows may fill<\/dt><dd><div><code>write<\/code>: <span><code>path<\/code> \(entry\)<\/span><span>, <code>body<\/code> \(new,row\)<\/span><\/div><\/dd>/)
+  assert.match(applying, /<dt>Runs on the plan(&#x27;|')s approval<\/dt><dd><div><code>write<\/code><\/div><\/dd>/)
+  const empty = { ...base, openshell_image: null, apply_arguments: {}, covered_tools: [] }
+  for (const connector of [base, empty]) {
+    const drawn = draw(connector)
+    for (const row of ['Runs in<', 'OpenShell', 'Rows may fill', 'approval']) assert.ok(!drawn.includes(row), `${row}: ${drawn}`)
+  }
+})

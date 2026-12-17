@@ -230,7 +230,9 @@ fn approvals_to_change(directory: &Path) -> Result<Approvals, Failure> {
     })
 }
 
-/// A declaration as the window draws it. A stored value is named and never sent.
+/// A declaration as the window draws it. A stored value is named and never sent. The sandbox and
+/// its image, the arguments a row may fill and the plan-covered tools are drawn because the person
+/// approves them (SERVERS-23, SERVERS-26).
 fn drawn(alias: &str, declaration: &Declaration) -> Value {
     let (command, url, directory) = match declaration {
         Declaration::Stdio {
@@ -261,6 +263,12 @@ fn drawn(alias: &str, declaration: &Declaration) -> Value {
         "trusted": declaration.is_trusted(),
         "result_shapes": declaration.result_shapes().iter().map(|(tool, _)| tool).collect::<Vec<_>>(),
         "event_senders": declaration.event_senders(),
+        "openshell_image": match declaration.backend() {
+            Backend::OpenShell { image } => Some(image),
+            Backend::Native => None,
+        },
+        "apply_arguments": declaration.apply_arguments(),
+        "covered_tools": declaration.covered_tools(),
         "digest": declaration.digest().short(),
         "problem": null,
     })

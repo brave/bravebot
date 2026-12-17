@@ -81,6 +81,21 @@ export function Declared({ connector }: { connector: Connector | ConnectorPrevie
           <div key={sender}><code className="connector-sender">{sender}</code></div>
         ))}</dd></>
       )}
+      {connector.openshell_image && (
+        <><dt>Runs in</dt><dd>An OpenShell sandbox made from <code>{connector.openshell_image}</code>. Its tools are offered to plan runs only.</dd></>
+      )}
+      {!!connector.apply_arguments && Object.keys(connector.apply_arguments).length > 0 && (
+        <><dt>Rows may fill</dt><dd>{Object.entries(connector.apply_arguments).map(([tool, argumentsOf]) => (
+          <div key={tool}><code>{tool}</code>: {Object.entries(argumentsOf).map(([name, kinds], index) => (
+            <span key={name}>{index > 0 && ', '}<code>{name}</code> ({kinds})</span>
+          ))}</div>
+        ))}</dd></>
+      )}
+      {!!connector.covered_tools?.length && (
+        <><dt>Runs on the plan's approval</dt><dd>{connector.covered_tools.map((tool) => (
+          <div key={tool}><code>{tool}</code></div>
+        ))}</dd></>
+      )}
       {connector.digest && <><dt>Fingerprint</dt><dd><code>{connector.digest}</code></dd></>}
     </dl>
   )
