@@ -11,11 +11,13 @@ const saidOpen = (line: string | null | undefined, turn: number): t.Entry[] => t
 
 /** Fold the bridge's answer to a mode the person chose into the session. Its notice is a line in the transcript (MODE-5). */
 export function modeAnswered(old: Live, answer: SessionModeAnswer): Live {
+  const notice = answer.notice ? t.modeNoticed(answer.notice) : null
   return {
     ...old,
     permissionMode: answer.permissionMode,
     bypassReachable: answer.bypassReachable ?? false,
-    entries: answer.notice ? [...old.entries, t.modeNoticed(answer.notice)] : old.entries,
+    entries: notice ? [...old.entries, notice] : old.entries,
+    bypassNotice: answer.permissionMode === 'bypass' ? notice : null,
   }
 }
 

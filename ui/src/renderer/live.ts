@@ -217,6 +217,12 @@ export interface Live {
   permissionMode: PermissionMode
   /** Whether the session can reach bypass, as the bridge last reported it (MODE-11). */
   bypassReachable: boolean
+  /**
+   * The notice of the step into bypass that holds now, or null where none does or that step said
+   * nothing. Kept apart from the entries, so a rewind that redraws them from what was said can put
+   * it back over the composer however many turns came off before (MODE-5).
+   */
+  bypassNotice?: Entry | null
   /** What the session's next turn holds a program to, as the bridge last reported it. */
   sandboxMode: SandboxMode
   /** The permission rules this session opened under. Null where the bridge reported none. */

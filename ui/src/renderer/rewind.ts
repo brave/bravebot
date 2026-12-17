@@ -1,6 +1,6 @@
 import type { RewindGap, RewindPoint, RewoundSession } from '../shared/protocol'
 import type { Live } from './live'
-import { fromSaid, isModeNotice, nothingSaid, type Entry } from './transcript'
+import { fromSaid, nothingSaid, type Entry } from './transcript'
 
 /** What a rewind of `steps` turns would do, worked out before anybody is asked to confirm it. */
 export interface RewindPlan {
@@ -100,12 +100,13 @@ export function rewindFailure(error: unknown): string {
  * saved session is: what is on screen afterwards is what the next turn will be working from.
  *
  * The mode the session is in is not part of what was said, and stays. So does its notice, which is
- * the window's and not the conversation's: a rewind to before anything was said keeps the last one
- * while bypass holds, so the warning still stands over the composer (MODE-5).
+ * the window's and not the conversation's: a rewind to before anything was said puts back the one
+ * of the step into bypass that holds, so the warning still stands over the composer (MODE-5). It is
+ * read from `bypassNotice` rather than the entries, which an earlier rewind may have redrawn without it.
  */
 export function rewoundLive(old: Live, rewound: RewoundSession): Live {
   const said = fromSaid(rewound.said)
-  const notice = old.permissionMode === 'bypass' ? old.entries.filter(isModeNotice).at(-1) : undefined
+  const notice = old.permissionMode === 'bypass' ? old.bypassNotice : null
   return {
     ...old,
     entries: notice && nothingSaid(said) ? [...said, notice] : said,
