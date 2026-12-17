@@ -2312,6 +2312,62 @@ pub struct Snapshot {
     /// out where there is no board, and read as 1 where a record holds tasks and no revision.
     #[serde(default, skip_serializing_if = "is_zero_revision")]
     pub board_revision: u64,
+    /// The human acceptance checkpoint of the board and what a person answered about it
+    /// (DELEGATE-50). Left out where the board names none, which is where a record written without
+    /// it reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance: Option<StoredAcceptance>,
+}
+
+/// A board's checkpoint as the session record holds it ([`bravebot_core::board::AcceptanceRow`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAcceptance {
+    pub producer: String,
+    pub reviewer: String,
+    #[serde(default)]
+    pub protected: Vec<String>,
+    /// The person's answer, left out where none stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<StoredDecision>,
+}
+
+/// What a person answered about the producer and the reviewer, and the attempt of each task the
+/// answer was given for. `state` is `accepted` or `rejected`; any other word is no answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDecision {
+    pub state: String,
+    pub producer_attempt: u32,
+    pub reviewer_attempt: u32,
+}
+
+impl StoredAcceptance {
+    fn from_row(row: bravebot_core::board::AcceptanceRow) -> Self {
+        Self {
+            producer: row.producer,
+            reviewer: row.reviewer,
+            protected: row.protected,
+            decision: row.decision.map(|decision| StoredDecision {
+                state: decision.state,
+                producer_attempt: decision.producer_attempt,
+                reviewer_attempt: decision.reviewer_attempt,
+            }),
+        }
+    }
+
+    fn into_row(self) -> bravebot_core::board::AcceptanceRow {
+        bravebot_core::board::AcceptanceRow {
+            producer: self.producer,
+            reviewer: self.reviewer,
+            protected: self.protected,
+            decision: self
+                .decision
+                .map(|decision| bravebot_core::board::DecisionRow {
+                    state: decision.state,
+                    producer_attempt: decision.producer_attempt,
+                    reviewer_attempt: decision.reviewer_attempt,
+                }),
+        }
+    }
 }
 
 /// One task of a board as the session record holds it: plain words, and a report only where it is
@@ -2329,6 +2385,10 @@ pub struct StoredTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<String>,
     pub status: String,
+    /// How many delegates the driver has started for the task (DELEGATE-50). Left out at none,
+    /// which is where a record written without it reads.
+    #[serde(default, skip_serializing_if = "is_zero_attempts")]
+    pub attempt: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
 }
@@ -2343,6 +2403,7 @@ impl StoredTask {
             kind: row.kind,
             isolation: row.isolation,
             status: row.status,
+            attempt: row.attempt,
             report: row.report,
         }
     }
@@ -2356,6 +2417,7 @@ impl StoredTask {
             kind: self.kind,
             isolation: self.isolation,
             status: self.status,
+            attempt: self.attempt,
             report: self.report,
         }
     }
@@ -2381,6 +2443,14 @@ fn is_zero_revision(value: &u64) -> bool {
     reason = "serde passes a reference"
 )]
 fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero_attempts(value: &u32) -> bool {
     *value == 0
 }
 
@@ -2475,6 +2545,7 @@ impl Conversation {
                 .map(StoredTask::from_row)
                 .collect(),
             board_revision: self.board.revision(),
+            acceptance: self.board.acceptance_row().map(StoredAcceptance::from_row),
         }
     }
 
@@ -2543,12 +2614,13 @@ impl Conversation {
         let untagged_plan_mode_told = snapshot.plan_mode_told
             && !holds_a_mode_notice(snapshot.archive.iter().chain(&messages));
 
-        let board = bravebot_core::board::Board::restored(
+        let board = bravebot_core::board::Board::restored_with(
             snapshot
                 .board
                 .into_iter()
                 .map(StoredTask::into_row)
                 .collect(),
+            snapshot.acceptance.map(StoredAcceptance::into_row),
         )
         .at_revision(snapshot.board_revision);
         let mail = std::sync::Arc::new(crate::messages::TeamMail::new(
@@ -5567,6 +5639,7 @@ mod tests {
                 pinned: Vec::new(),
                 board: Vec::new(),
                 board_revision: 0,
+                acceptance: None,
             });
             assert_eq!(
                 restored.context(),
@@ -5636,6 +5709,7 @@ mod tests {
                 pinned: Vec::new(),
                 board: Vec::new(),
                 board_revision: 0,
+                acceptance: None,
             });
             assert_eq!(
                 restored.holds(),

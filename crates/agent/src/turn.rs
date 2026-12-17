@@ -2918,6 +2918,10 @@ struct State<'s> {
     /// not lift by itself, each with the sentence the driver wrote, until the planner is told
     /// (DELEGATE-38).
     refused_tasks: Vec<(String, String)>,
+    /// The ids and attempts of a board's producer and reviewer a person was last put the acceptance
+    /// question about this turn, so an unanswered question is not put again every round. Cleared
+    /// when a board is declared, so a new board's pair is asked about (DELEGATE-50).
+    acceptance_asked: Option<(String, String, u32, u32)>,
 }
 
 /// The delegates a turn has started and not yet collected, with what waiting on them has cost.
@@ -4269,6 +4273,7 @@ where
         hook_notices,
         held_rules: preamble.held,
         refused_tasks: Vec::new(),
+        acceptance_asked: None,
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
@@ -4547,6 +4552,10 @@ where
             waits,
             &mut grown,
         )?;
+        // Whatever finished was recorded by the collection above. A person is asked about a
+        // producer and reviewer that have both finished, so the tasks that answer holds back start
+        // before this request goes out or stay waiting (DELEGATE-38, DELEGATE-50).
+        round_steps::ask_for_acceptance(inputs, state, policy, conversation, confirmer);
         // Whatever finished was recorded by the collection above, so a task whose dependencies
         // are now finished starts before this request goes out (DELEGATE-38).
         round_steps::start_ready_tasks(
@@ -5099,7 +5108,12 @@ where
             if let Some(board) = output.board.take() {
                 match output.appended {
                     true => conversation.append_to_board(board),
-                    false => conversation.declare_board(board),
+                    false => {
+                        // A new board's pair has not been put to the person, whatever the old
+                        // board's pair was (DELEGATE-50).
+                        state.acceptance_asked = None;
+                        conversation.declare_board(board);
+                    }
                 }
                 round_steps::start_ready_tasks(
                     scope,

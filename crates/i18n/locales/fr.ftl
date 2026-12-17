@@ -5158,6 +5158,13 @@ agent-plan-approval-accept-edits-detail = Quitter le mode plan et exécuter le p
 agent-plan-approval-ask = Oui, demander avant chaque modification
 agent-plan-approval-ask-detail = Quitter le mode plan et exécuter le plan, en demandant avant chaque écriture et chaque commande.
 agent-plan-approval-keep-planning = Non, continuer à planifier
+## La question qui demande d'accepter un producteur et son relecteur avant le début de certaines tâches d'un tableau d'équipe
+agent-team-acceptance-header = Tableau d'équipe
+agent-team-acceptance-prompt = La tâche { $producer } (tentative { $producer_attempt }, rapport étiqueté { $producer_label }) a produit un travail, et la tâche { $reviewer } (tentative { $reviewer_attempt }, rapport étiqueté { $reviewer_label }) l'a relu. Si vous acceptez ce travail, ces tâches démarrent : { $protected }. Aucun rapport, ni aucune affirmation d'approbation qu'il contient, ne les démarre ; seule votre réponse le fait.
+agent-team-acceptance-accept = Accepter ce travail
+agent-team-acceptance-accept-detail = Démarrer les tâches retenues qui n'ont pas d'autre dépendance non terminée. Cela ne couvre que ces deux tentatives ; si l'une des tâches s'exécute de nouveau, la question est reposée.
+agent-team-acceptance-decline = Ne pas accepter
+agent-team-acceptance-decline-detail = Laisser les tâches retenues en attente.
 # Ce qu'est le gestionnaire d'un lien bravebot:// dans la table d'usage.
 cli-usage-handle-uri = Ouvrir une session depuis un lien bravebot://open, son invite placée dans la zone de saisie sans être envoyée
 # Dit quand --handle-uri reçoit autre chose que le lien seul, ou une option qui changerait le

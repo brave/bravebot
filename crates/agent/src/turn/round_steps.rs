@@ -2695,6 +2695,148 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     }
 }
 
+/// A task of a checkpoint as the question names it: its id, the attempt the driver is on and the
+/// label its report carries.
+fn named_in_question(task: &bravebot_core::board::Task) -> crate::team_acceptance::Named<'_> {
+    crate::team_acceptance::Named {
+        id: task.id(),
+        attempt: task.attempt(),
+        label: task
+            .report_label()
+            .map_or_else(|| "none".to_string(), |label| label.to_string()),
+    }
+}
+
+/// Put the producer and reviewer of a board's checkpoint to the person once both have finished
+/// (DELEGATE-50).
+///
+/// Asked from the driver's own record: both statuses are `finished` and nobody has answered about
+/// these attempts of the two tasks. The question is the driver's words around two task ids the
+/// board accepted, so it holds no word of either report. Only the first fixed choice accepts, and
+/// the answer is recorded against the attempts it was given for. A skip, a timeout, typed words
+/// and a confirmer that asks nobody record nothing and leave the held-back tasks waiting. That
+/// pair is not put again this turn, so an unattended run asks once rather than every round.
+///
+/// Only the turn the person is watching asks. A delegate has no board and no person to ask.
+pub(super) fn ask_for_acceptance<S: Sink, C: Confirmer>(
+    inputs: Inputs<'_>,
+    state: &mut State<'_>,
+    policy: &mut Policy<'_, S>,
+    conversation: &mut Conversation,
+    confirmer: &mut C,
+) {
+    use crate::team_acceptance::{Verdict, asked_afresh, question, verdict};
+    use bravebot_core::ask::{self, Series};
+
+    if inputs.task.delegate.is_some() || !policy.swarm() {
+        return;
+    }
+    let board = conversation.board();
+    let Some((producer, reviewer)) = board.awaiting_acceptance() else {
+        return;
+    };
+    let attempts = (producer.attempt(), reviewer.attempt());
+    let asked = (
+        producer.id().to_string(),
+        reviewer.id().to_string(),
+        attempts.0,
+        attempts.1,
+    );
+    if state.acceptance_asked.as_ref() == Some(&asked) {
+        return;
+    }
+    let protected: Vec<String> = board
+        .checkpoint()
+        .map(|checkpoint| checkpoint.protected().to_vec())
+        .unwrap_or_default();
+    let (producer_id, reviewer_id) = (producer.id().to_string(), reviewer.id().to_string());
+    let series = policy.label_model_output(
+        "team_board",
+        Series::new(vec![question(
+            &named_in_question(producer),
+            &named_in_question(reviewer),
+            &protected,
+        )]),
+    );
+    state.acceptance_asked = Some(asked);
+    let canonical = policy.render_in_place("team_board", &series, |s| ask::canonical_series(&s));
+    if let Err(denial) = policy.before_asking("team_board", &canonical) {
+        say_the_held_back_tasks_wait(
+            conversation,
+            &format!(
+                "A person could not be asked to accept the work of '{producer_id}' and '{reviewer_id}': {denial}."
+            ),
+        );
+        return;
+    }
+    let shaped = policy.render_in_place("team_board", &series, |s| ask::asking(&s));
+    let proof = policy.authorise_display_release("the acceptance of a team board");
+    let mut asking = shaped.declassify(&proof);
+    asked_afresh(&mut asking);
+    let answers = confirmer.ask_user(&asking);
+    if let Err(denial) = policy.record_answers("team_board", &series, &answers) {
+        say_the_held_back_tasks_wait(
+            conversation,
+            &format!(
+                "The answer about the work of '{producer_id}' and '{reviewer_id}' could not be recorded: {denial}."
+            ),
+        );
+        return;
+    }
+    let said = match verdict(answers.first()) {
+        Verdict::Accepted => Some(true),
+        Verdict::Declined => Some(false),
+        Verdict::Unanswered => None,
+    };
+    let Some(accepted) = said else {
+        conversation.push_composed_from(
+            Message::user(format!(
+                "No person accepted the work of '{producer_id}' and '{reviewer_id}', so the tasks \
+                 held back for that acceptance have not started and stay waiting."
+            )),
+            Composed::Notice,
+            Provenance::Driver,
+        );
+        return;
+    };
+    conversation.board_mut().decide(accepted);
+    policy.record_team_acceptance(
+        (&producer_id, attempts.0),
+        (&reviewer_id, attempts.1),
+        accepted,
+    );
+    let sentence = if accepted {
+        format!(
+            "A person accepted the work of '{producer_id}' and '{reviewer_id}'. The tasks held \
+             back for that acceptance start when their other dependencies have finished."
+        )
+    } else {
+        format!(
+            "A person did not accept the work of '{producer_id}' and '{reviewer_id}'. The tasks \
+             held back for that acceptance stay waiting until the work is run again and accepted."
+        )
+    };
+    conversation.push_composed_from(
+        Message::user(sentence),
+        Composed::Notice,
+        Provenance::Driver,
+    );
+}
+
+/// Tell the planner, in the driver's words, that the question about a board's checkpoint was not
+/// put or not recorded and that the tasks held back for it have not started. The board is as it
+/// was, so no task is marked failed. `why` holds task ids the board accepted and the policy's own
+/// sentence.
+fn say_the_held_back_tasks_wait(conversation: &mut Conversation, why: &str) {
+    conversation.push_composed_from(
+        Message::user(format!(
+            "{why} The tasks held back for that acceptance have not started and stay waiting."
+        )),
+        Composed::Notice,
+        Provenance::Driver,
+    );
+}
+
 /// Tell the planner which tasks of its board the driver could not start, and why, in the sentence
 /// the refusal gave, which the driver wrote (DELEGATE-38).
 ///

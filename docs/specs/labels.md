@@ -23,7 +23,7 @@ guards:
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/tools.rs: 35
       - crates/agent/src/tools/image_generate.rs: 1
-      - crates/agent/src/tools/team_board.rs: 1
+      - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/turn.rs: 1
       - crates/agent/src/workspace.rs: 21
@@ -38,7 +38,7 @@ guards:
       - crates/aichat/src/ollama_chat.rs: 5
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
-      - crates/core/src/board.rs: 3
+      - crates/core/src/board.rs: 4
       - crates/core/src/policy.rs: 164
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
@@ -70,6 +70,7 @@ guards:
       - crates/agent/src/tools/tests/todos.rs: 1
       - crates/agent/src/tools/tests/watching.rs: 1
       - crates/agent/src/turn.rs: 6
+      - crates/agent/src/turn/round_steps.rs: 1
       - crates/agent/src/vet.rs: 2
       - crates/agent/src/workspace.rs: 4
       - crates/agent/tests/audited_environment.rs: 1
@@ -192,6 +193,7 @@ guards:
       - crates/agent/src/tools/recall.rs: 4
       - crates/agent/src/tools/web_search.rs: 1
       - crates/agent/src/turn.rs: 1
+      - crates/agent/src/turn/round_steps.rs: 2
       - crates/agent/src/workspace.rs: 1
       - crates/core/src/policy.rs: 7
   - symbol: Policy::render_pair_in_place
@@ -206,6 +208,7 @@ guards:
       - crates/agent/src/mcp.rs: 1
       - crates/agent/src/tools.rs: 7
       - crates/agent/src/tools/recall.rs: 3
+      - crates/agent/src/turn/round_steps.rs: 1
       - crates/core/src/policy.rs: 27
   - symbol: Policy::adopt_model_output
     sites:
@@ -260,7 +263,7 @@ guards:
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/tools/web_search.rs: 1
       - crates/agent/src/workspace.rs: 1
-      - crates/core/src/policy.rs: 13
+      - crates/core/src/policy.rs: 16
   - symbol: Policy::promote_confined_read
     sites:
       - crates/agent/src/lsp.rs: 1

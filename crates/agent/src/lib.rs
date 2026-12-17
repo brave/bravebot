@@ -110,6 +110,7 @@ pub mod shell;
 pub mod sign_in;
 pub mod skill_eval;
 pub mod skills;
+pub mod team_acceptance;
 // The build script reads it into the pages `help` serves, so the program itself holds no parser:
 // compiling it here is for its tests.
 #[cfg(test)]

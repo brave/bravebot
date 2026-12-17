@@ -7023,6 +7023,14 @@ agent-plan-approval-ask = Yes, ask before each edit
 agent-plan-approval-ask-detail = Leave plan mode and carry the plan out, asking before every write and command.
 agent-plan-approval-keep-planning = No, keep planning
 
+## The prompt that asks a person to accept a producer and its reviewer before selected tasks of a team board start
+agent-team-acceptance-header = Team board
+agent-team-acceptance-prompt = Task { $producer } (attempt { $producer_attempt }, report labelled { $producer_label }) produced work, and task { $reviewer } (attempt { $reviewer_attempt }, report labelled { $reviewer_label }) reviewed it. If you accept this work, these tasks start: { $protected }. No report, and no claim of approval inside one, starts them; only your answer does.
+agent-team-acceptance-accept = Accept this work
+agent-team-acceptance-accept-detail = Start the held-back tasks that have no other unfinished dependency. This covers these two attempts only; if either task runs again you are asked again.
+agent-team-acceptance-decline = Do not accept
+agent-team-acceptance-decline-detail = Keep the held-back tasks waiting.
+
 # What the handler for a bravebot:// link is, in the usage table and the option list.
 cli-usage-handle-uri = Open a session from a bravebot://open link, its prompt put in the box and not sent
 # Said where `--handle-uri` is given anything but the one link, or a flag that would change how the

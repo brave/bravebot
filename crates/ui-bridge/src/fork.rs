@@ -163,6 +163,7 @@ pub fn cut(snapshot: &Snapshot, said: &[Said], ordinal: usize) -> Option<Cut> {
             pinned: Vec::new(),
             board: Vec::new(),
             board_revision: 0,
+            acceptance: None,
         },
         prompt: wanted,
     })
@@ -198,6 +199,7 @@ mod tests {
             pinned: Vec::new(),
             board: Vec::new(),
             board_revision: 0,
+            acceptance: None,
         }
     }
 
