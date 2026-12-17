@@ -969,6 +969,35 @@ mod tests {
         assert_eq!(command.get_current_dir(), Some(Path::new(r"C:\")));
     }
 
+    /// SANDBOX-30. The AWS CLI start runs in the root of the filesystem whatever program it starts,
+    /// so a version manager does not read a `.tool-versions` or `mise.toml` in a directory a stage
+    /// may write. The regression it rejects: the root taken only for a recognised asdf or pyenv
+    /// shim, which leaves an ordinary `aws` and a mise shim, which the recogniser does not know, in
+    /// the directory the process runs in. The paths are an ordinary install, the asdf shim and the
+    /// mise shim, so a start that takes the root for the shim the recogniser knows still fails on
+    /// the other two.
+    #[cfg(unix)]
+    #[test]
+    fn the_aws_cli_start_runs_in_the_filesystem_root_whether_or_not_it_is_a_shim() {
+        for program in [
+            "/usr/local/bin/aws",
+            "/home/person/.asdf/shims/aws",
+            "/home/person/.local/share/mise/shims/aws",
+        ] {
+            let command = command_for_with(
+                &aws_at(program),
+                [(OsString::from("HOME"), OsString::from("/home/person"))],
+                &|_: &Path| true,
+            );
+            assert_eq!(
+                command.get_current_dir(),
+                Some(Path::new("/")),
+                "{program} was started in {:?}",
+                command.get_current_dir()
+            );
+        }
+    }
+
     /// The program at an absolute path, as a lookup that found it would give it.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn aws_at(path: impl Into<PathBuf>) -> Resolved {
