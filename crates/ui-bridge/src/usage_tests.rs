@@ -87,7 +87,6 @@ fn a_round_sends_a_usage_update_with_the_tokens_in_context_and_the_window() {
 
     let usage = usage_of(&heard);
     assert_eq!(usage, Some(json!({ "used": 4_200, "size": 128_000 })));
-    // request_spent also reports the cumulative total through Reporter::spent.
     assert_eq!(reporter.spent(), Some(a_spend(4_200)));
 }
 
