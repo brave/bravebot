@@ -17,9 +17,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.brave.bravebot.core.ChatActions
 import com.brave.bravebot.core.Language
 import com.brave.bravebot.core.NoActions
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Rule
@@ -34,8 +36,12 @@ private class Recorder : ChatActions {
     var cancelled = 0
     var accepts = true
 
+    /** When set, a send waits for it before it answers, as a send over a slow link does. */
+    var hold: CompletableDeferred<Unit>? = null
+
     override suspend fun send(text: String): Boolean {
         sent += text
+        hold?.await()
         return accepts
     }
 
@@ -153,6 +159,48 @@ class ChatViewTest {
         compose.waitForIdle()
         assertEquals(listOf("fix the bug"), actions.sent)
         compose.onNodeWithText("fix the bug").assertExists()
+    }
+
+    /**
+     * A person keeps typing while a send waits on the host, and what they typed after the sent
+     * text must not be lost when the host accepts it.
+     */
+    @Test
+    fun textTypedWhileASendWaitsStaysInTheBoxWhenItIsAccepted() {
+        val state = stateOf("composer-idle")
+        val hold = CompletableDeferred<Unit>()
+        val actions = Recorder().apply { this.hold = hold }
+        show(state, actions)
+        val box = compose.onNodeWithContentDescription(words(state.composer!!.label))
+        box.performTextInput("fix the bug")
+        compose.onNodeWithText(words(state.composer.controlName!!)).performClick()
+        compose.waitForIdle()
+        box.performTextInput(" and add a test")
+        hold.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(listOf("fix the bug"), actions.sent)
+        compose.onNodeWithText(" and add a test").assertExists()
+    }
+
+    /**
+     * If the draft is no longer what was sent, such as after the person replaced it while the send
+     * waited, the box must be left alone, or an accepted send would delete words that were never
+     * sent.
+     */
+    @Test
+    fun aDraftReplacedWhileASendWaitsIsLeftAloneWhenItIsAccepted() {
+        val state = stateOf("composer-idle")
+        val hold = CompletableDeferred<Unit>()
+        val actions = Recorder().apply { this.hold = hold }
+        show(state, actions)
+        val box = compose.onNodeWithContentDescription(words(state.composer!!.label))
+        box.performTextInput("fix the bug")
+        compose.onNodeWithText(words(state.composer.controlName!!)).performClick()
+        compose.waitForIdle()
+        box.performTextReplacement("something else entirely")
+        hold.complete(Unit)
+        compose.waitForIdle()
+        compose.onNodeWithText("something else entirely").assertExists()
     }
 
     /** A blank message is not a message, so Send stays disabled until the box holds text. */
