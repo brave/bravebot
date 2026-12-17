@@ -1538,7 +1538,6 @@ fn words(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// A second turn on `conversation` that carries the person's `retries`, with B's delegate now able
 /// to answer. Returns the request bodies, the trail and whether the turn ended without an error.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn run_retrying(
     name: &str,
     swarm: bool,
@@ -1546,13 +1545,34 @@ fn run_retrying(
     retries: Vec<bravebot_core::board::Retry>,
     conversation: &mut Conversation,
 ) -> (Vec<String>, Vec<bravebot_core::event::Event>, bool) {
+    run_retrying_with(
+        name,
+        swarm,
+        limits,
+        retries,
+        conversation,
+        vec![
+            the_planner_waiting(None),
+            (TASK_B, vec![reply_with(B_WORDS)]),
+            (TASK_D, vec![reply_with("the d task is done")]),
+        ],
+    )
+}
+
+/// [`run_retrying`] with the replies of the model named, for a scenario whose tasks do more than
+/// answer.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_retrying_with(
+    name: &str,
+    swarm: bool,
+    limits: turn::RunLimits,
+    retries: Vec<bravebot_core::board::Retry>,
+    conversation: &mut Conversation,
+    rules: Vec<(&'static str, Vec<String>)>,
+) -> (Vec<String>, Vec<bravebot_core::event::Event>, bool) {
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let (endpoint, received) = serve_by_marker(vec![
-        the_planner_waiting(None),
-        (TASK_B, vec![reply_with(B_WORDS)]),
-        (TASK_D, vec![reply_with("the d task is done")]),
-    ]);
+    let (endpoint, received) = serve_by_marker(rules);
     let mut config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
         max_retries: Some(2),
         ..bravebot_config::provider::Patience::default()
@@ -1851,5 +1871,52 @@ fn a_stopped_task_is_not_offered_and_stays_stopped_on_restore() {
     assert_eq!(
         statuses(&conversation)[1],
         ("b".to_string(), "stopped".to_string())
+    );
+}
+
+/// DELEGATE-52, DELEGATE-44. B fails and is started again in a later turn, where its delegate is the
+/// first of the turn, as A's was in the turn before. D starts when B has finished and sends B a
+/// message through `message_session`. The driver ended B's new delegate under B's own task, so the
+/// send is refused as one to a task whose delegate has ended, and B is never handed the text.
+///
+/// Rejects: a driver that ends the earlier task that held the same delegate number and leaves the
+/// retried task taking messages after its delegate has gone.
+#[test]
+fn a_message_to_a_retried_task_after_its_new_delegate_ended_is_refused_as_ended() {
+    let mut conversation = a_board_where_b_failed();
+    let offers = conversation.retry_offers();
+    assert_eq!(offers.len(), 1, "{offers:?}");
+    let to_b = serde_json::json!({"target": "b", "text": "LATE-NOTE", "why": "it should know"})
+        .to_string();
+    let (bodies, trail, ended_cleanly) = run_retrying_with(
+        "team-board-retry-message",
+        true,
+        turn::RunLimits::default(),
+        vec![offers[0].confirmation()],
+        &mut conversation,
+        vec![
+            the_planner_waiting(None),
+            (TASK_B, vec![reply_with(B_WORDS)]),
+            (
+                TASK_D,
+                vec![
+                    tool_request("message_session", &to_b),
+                    reply_with("the d task is done"),
+                ],
+            ),
+        ],
+    );
+    assert!(ended_cleanly);
+    assert_eq!(started_tasks(&trail), ["b", "d"], "{trail:?}");
+    assert!(
+        requests_of(&bodies, TASK_D).iter().any(|body| body
+            .contains("the delegate of the task 'b' has ended, so it would not read the message.")),
+        "a send to the retried task after its delegate ended was not refused as ended"
+    );
+    assert!(
+        requests_of(&bodies, TASK_B)
+            .iter()
+            .all(|body| !body.contains("LATE-NOTE")),
+        "the retried task was handed a message after its delegate ended"
     );
 }
