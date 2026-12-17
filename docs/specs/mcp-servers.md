@@ -454,8 +454,9 @@ because a file or the form changed, connects nothing. Connecting cannot write ov
 declaration of the same name unless the page that sent it is that connector's own, and a stored
 value is never sent back to the window, so a settings page that leaves a secret blank keeps the
 stored one rather than resending it. The form has no field for a server's tool filters
-([SERVERS-17](#SERVERS-17)), the headers a remote one sends ([SERVERS-18](#SERVERS-18)) or the
-hosts a local one may reach, so editing a connector keeps them, on the transport that can hold
+([SERVERS-17](#SERVERS-17)), the headers a remote one sends ([SERVERS-18](#SERVERS-18)), the
+hosts a local one may reach, or the `apply_arguments` and `covered_tools` of a local one
+([SERVERS-26](#SERVERS-26)), so editing a connector keeps them, on the transport that can hold
 them. Disconnecting takes the request out of the home settings file
 and keeps the declaration and its approval, as `disable -s user` does; removing deletes both, as
 `remove` does. Removing refuses, and changes nothing, when the approvals file is there and cannot be
@@ -2998,6 +2999,7 @@ A server asking every call has said each of its calls is put on its own, which n
 `verified-by: bravebot_agent::servers::a_control_character_in_what_a_row_may_fill_is_drawn_escaped`
 `verified-by: bravebot_cli::mcp::add_writes_the_plan_covers_marks_and_the_question_and_get_say_them`
 `verified-by: bravebot_browser::install::the_declaration_of_bookmarks_write_names_the_arguments_a_row_may_fill`
+`verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_covers`
 
 <a id="SERVERS-27"></a>
 ### SERVERS-27: a server an installed plugin carries is read beside `mcp.json`, asked about at first use, and stopped when the plugin's directory changed

@@ -942,6 +942,82 @@ fn editing_a_connector_that_lists_event_senders_keeps_them_and_approves_them() {
     assert!(scratch.file("mcp-approved").contains(fingerprint));
 }
 
+/// SERVERS-3, SERVERS-26: the form has no field for the arguments a row may fill or the tools the
+/// plan covers, so editing a connector keeps them, and the declaration approved is the one with
+/// them. A connector edited to be reached by URL keeps neither, since a remote declaration cannot
+/// hold them, and is not refused for it. The regression it rejects is an edit that writes the
+/// connector without them under a new digest.
+#[test]
+fn editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_covers() {
+    let scratch = Scratch::new("bridge-connectors-apply");
+    std::fs::write(
+        scratch.home().join(".bravebot/mcp.json"),
+        r#"{"servers": {
+            "notes": {"transport": "stdio", "argv": ["notes-server"], "variables": ["PATH"],
+                "apply_arguments": {"write": {"path": "entry"}}, "covered_tools": ["write"]},
+            "moved": {"transport": "stdio", "argv": ["notes-server"], "variables": ["PATH"],
+                "apply_arguments": {"write": {"path": "entry"}}, "covered_tools": ["write"]}}}"#,
+    )
+    .expect("declarations");
+    let mut front = FrontEnd::start(&scratch.home());
+    let written = |alias: &str| {
+        Declarations::parse(&scratch.file("mcp.json"))
+            .expect("declarations")
+            .get(alias)
+            .expect("still declared")
+            .declaration
+            .expect("a declaration")
+    };
+
+    let edits = [
+        (
+            "notes",
+            json!({"alias": "notes", "transport": "stdio", "command": ["notes-server"],
+                "variables": [{"name": "PATH"}, {"name": "LANG"}]}),
+        ),
+        ("moved", remote("moved", "http://localhost/mcp")),
+    ];
+    for (alias, form) in edits {
+        let shown = front.call("connectors.preview", form.clone());
+        assert_eq!(shown["exists"], true, "{alias}: {shown}");
+        assert_eq!(shown["same"], false, "{alias}: {shown}");
+        let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
+        front.call(
+            "connectors.connect",
+            with(
+                with(form, "fingerprint", json!(fingerprint)),
+                "replace",
+                json!(true),
+            ),
+        );
+        // What was approved is the declaration as written.
+        assert_eq!(written(alias).digest().to_string(), fingerprint, "{alias}");
+        assert!(
+            scratch.file("mcp-approved").contains(fingerprint),
+            "{alias}"
+        );
+    }
+
+    let notes = written("notes");
+    assert_eq!(
+        serde_json::to_value(notes.apply_arguments()).expect("serializable"),
+        json!({"write": {"path": "entry"}}),
+        "{}",
+        scratch.file("mcp.json")
+    );
+    assert_eq!(
+        notes.covered_tools().iter().collect::<Vec<_>>(),
+        ["write"],
+        "{}",
+        scratch.file("mcp.json")
+    );
+
+    let moved = written("moved");
+    assert_eq!(moved.transport(), "http");
+    assert!(moved.apply_arguments().is_empty());
+    assert!(moved.covered_tools().is_empty());
+}
+
 /// SERVERS-3: the settings page has no field for a connector's tool filters, the headers a remote
 /// one sends, or the hosts a local one may reach, so editing a connector keeps them. The
 /// fingerprint the page shows and approves is the digest of the declaration with them, so

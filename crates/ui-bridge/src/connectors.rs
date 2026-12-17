@@ -279,12 +279,13 @@ fn resolve(
 ) -> Result<Declaration, Failure> {
     let declaration = resolved(request, directory, existing)?;
     // The form has no field for the bounds, for asking about every call, for sending the run's
-    // number, for vouching for the server's results or reading them by a shape, for the tool filters, for
-    // the headers a remote server sends, for the hosts a local one may reach or for the arguments
-    // that take a choice, so a declaration the page edits keeps what it had (SERVERS-3,
-    // SERVERS-15, SERVERS-21, SERVERS-22). A connector edited to be reached by URL keeps no hosts
-    // and no choices, and one edited to run a program keeps no headers, since the other transport
-    // declares none.
+    // number, for vouching for the server's results or reading them by a shape, for the tool
+    // filters, for the headers a remote server sends, for the hosts a local one may reach, for the
+    // arguments that take a choice, for the arguments a row may fill or for the tools the plan
+    // covers, so a declaration the page edits keeps what it had (SERVERS-3, SERVERS-15, SERVERS-21,
+    // SERVERS-22, SERVERS-26). A connector edited to be reached by URL keeps no hosts, choices,
+    // apply arguments or covered tools, and one edited to run a program keeps no headers, since the
+    // other transport declares none.
     let Some(existing) = existing else {
         return Ok(declaration);
     };
@@ -303,6 +304,8 @@ fn resolve(
         Declaration::Stdio { .. } => kept
             .hosting(existing.allowed_hosts().map(<[String]>::to_vec))
             .and_then(|kept| kept.choosing(existing.choice_arguments().clone()))
+            .and_then(|kept| kept.applying(existing.apply_arguments().clone()))
+            .and_then(|kept| kept.marking_covered(existing.covered_tools().clone()))
             .and_then(|kept| kept.handing_over_events_from(existing.event_senders().to_vec()))
             .map_err(refused),
         Declaration::Http { .. } => kept
