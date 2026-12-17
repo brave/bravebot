@@ -2402,7 +2402,9 @@ A task with the status `failed` is offered to the person with the tasks still `w
 through others, and a warning that writes and external actions of the failed attempt may already have
 taken effect and a new attempt may repeat them. The offer holds the task's id, the number of the attempt
 that failed and the waiting ids, all from the driver's own record. A task a person stopped is not offered,
-and a task the driver set `failed` because a bound or a refusal stopped it is.
+nor is a task whose delegate used the whole of a bound ([DELEGATE-38](#DELEGATE-38)), since both are
+`stopped`. A task the driver set `failed` because its delegate ended with an error, or because the start
+was refused, is offered.
 
 The person's confirmation carries the id and the attempt number it was shown. The gate
 takes it only where `swarm` is on and the run's context has met nothing
@@ -2416,7 +2418,10 @@ report, title or instruction.
 The new attempt starts as any task does ([DELEGATE-38](#DELEGATE-38)): through the same start, under the
 ceiling on running delegates, the depth, the budget, the held set and the permissions of the turn, with
 the approvals the delegate asks for asked again, and counted against the person's limits on the run. It
-starts a new delegate with none of the earlier attempt's conversation. A dependent starts exactly once,
+starts a new delegate with none of the earlier attempt's conversation. A task started again takes
+messages again although [DELEGATE-44](#DELEGATE-44) ends a receiver's inbox when its delegate ends, and what
+it sent in the attempt before does not count against the ten messages to one task of
+[DELEGATE-46](#DELEGATE-46): the send bound starts afresh. A dependent starts exactly once,
 when every task it depends on is `finished`. The driver never starts a `failed` or `stopped` task
 without a confirmation.
 
@@ -2439,6 +2444,8 @@ start one would let text decide what runs ([LABEL-5](labels.md#LABEL-5)).
 `verified-by: bravebot_agent::team_board::a_stale_or_double_confirmation_starts_no_extra_attempt`
 `verified-by: bravebot_agent::team_board::a_confirmation_starts_nothing_with_swarm_off_or_the_run_limit_reached`
 `verified-by: bravebot_agent::team_board::a_stopped_task_is_not_offered_and_stays_stopped_on_restore`
+`verified-by: bravebot_agent::messages::a_task_started_again_takes_messages_and_sends_afresh`
+`verified-by: bravebot_agent::messages::a_number_held_by_an_ended_task_ends_the_task_started_with_it`
 
 ## Known costs
 
@@ -2446,6 +2453,10 @@ start one would let text decide what runs ([LABEL-5](labels.md#LABEL-5)).
   ([`Conversation::retry_offers`], [`Task::with_retries`]) and no screen of the terminal client or the
   desktop application draws them or sends a confirmation. Until one does, a person cannot confirm a retry
   from either.
+
+- **A task that used the whole of a bound is not offered.** [DELEGATE-38](#DELEGATE-38) records it
+  `stopped`, the same as a task a person stopped, and the board holds no record that tells the two apart.
+  A task that depends on it stays `waiting`.
 
 - **A definition is trusted exactly as far as a configuration file somebody pasted is.** That is
   the cost [SKILL-1](skills.md#SKILL-1) already records for skills, and it is larger here: a
