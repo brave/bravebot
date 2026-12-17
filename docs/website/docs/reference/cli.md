@@ -76,7 +76,7 @@ Usage:
 | `bravebot sessions list [--json] [--limit <n>]` | print the sessions recorded for this directory, newest first ([Sessions](../using/sessions.md#picking-one-back-up)) |
 | `bravebot sessions delete <id>` | delete one session recorded for this directory, with its trail and search index ([Sessions](../using/sessions.md#deleting-a-session)) |
 | `bravebot sessions purge [--dry-run] [-y]` | delete every session recorded for this directory, asking first unless `-y` is given ([Sessions](../using/sessions.md#deleting-a-session)) |
-| `bravebot stats [--days <n>] [--models] [--project [<dir>]]` | total the sessions, turns and tokens, read and written, the recorded sessions spent, for every project or one ([below](#stats)) |
+| `bravebot stats [--days <n> \| --periods] [--models] [--project [<dir>]]` | total the sessions, turns and tokens, read and written, the recorded sessions spent, for every project or one, and for today, this week and this month ([below](#stats)) |
 | `bravebot schedule add\|list\|remove\|run-now\|history\|pause\|resume\|pending\|clear` | run a prompt from a cron expression as a one-shot run, started by your crontab, a launchd job or a systemd timer ([below](#schedule)) |
 | `bravebot skill eval <name> [--model <model>] [--max-rounds <n>] [--max-tokens <n>] [--trust-workspace]` | run a skill's saved cases with the skill and without it and report both scores ([below](#skill-eval)) |
 | `bravebot mcp <command>` | declare, list, approve and remove MCP servers ([below](#mcp)) |
@@ -1248,7 +1248,7 @@ It starts nothing and changes nothing. It checks the rules only, not the
 ## `stats`
 
 ```sh
-bravebot stats [--days <n>] [--models] [--project [<dir>]]
+bravebot stats [--days <n> | --periods] [--models] [--project [<dir>]]
 ```
 
 Adds up what the session records under `~/.bravebot` hold and prints the number of sessions, turns
@@ -1268,6 +1268,7 @@ Total               3     12  214600  198400    16200        0
 | Option | What it does |
 |---|---|
 | `--days <n>` | count only the sessions last written within the last `n` days, in days of 24 hours. `n` is a whole number from 1 to 9223372036854775807 |
+| `--periods` | put rows for today, this week and this month above the total, in local time. Cannot be combined with `--days` |
 | `--models` | put a row for each model above the total, the one that spent the most first |
 | `--project [<dir>]` | count only the sessions that ran in this directory, or in `<dir>` when one follows. A word that starts with `-` is the next option, not a directory. An empty `<dir>` is refused, so quote a variable: an unquoted empty one leaves `--project` bare, which is this directory |
 
@@ -1293,6 +1294,37 @@ Entries in the sessions directory that cannot be read as a record are counted th
 their names, and add to no figure. Stdout holds the table and nothing else, so
 `bravebot stats | tail -n 1` is the total. A project that is not a directory, a count that is zero,
 too large or not a number, a repeated option and any other word are refused with status 2.
+
+### Today, this week and this month
+
+```
+$ bravebot stats --periods
+Every recorded session in every project, and those last written today, this week and this month in local time (Europe/Paris), with weeks starting on Monday. A session counts whole under the period it was last written in, even if most of its tokens were spent earlier.
+
+            Sessions  Turns  Tokens    Read  Written  Unsplit  Cache read  Cache written  Hit rate
+Today              1      4   31200   29800     1400        0           0              0         -
+This week          2     10  214600  198400    16200        0           0              0         -
+This month         5     21  402900  371100    31800        0           0              0         -
+Total              9     40  880400  812300    68100        0           0              0         -
+```
+
+`--periods` uses the time zone of the machine, or the one `TZ` names on any platform, and reads
+the clock once. A `TZ` that names no zone bravebot can find is read as UTC, and the sentence names
+the zone `Etc/Unknown (UTC+00:00)`.
+Today starts at midnight, the week at midnight on Monday and the month at midnight on the 1st, and
+each ends where the next one of its kind starts. The boundaries are local midnights, so a day on
+which the clocks change is 23 or 25 hours long. A session counts whole under the period it was last
+written in. A session you resumed this morning is counted under today in full, even if most of its
+tokens were spent last week. Each period has its own boundaries, and a session written after the
+moment the command ran is in each period that holds its time: later the same day it is still in
+today, and on Friday 1 January, run on Thursday 31 December, it is in this week, which runs to
+Monday 4 January, and not in today or this month. A session outside all three periods is in the
+total only. The periods
+are totals only: with `--models`, the model rows are the ones `--models` gives alone, over every
+session, and the period rows follow them. `--project` narrows the periods as it narrows the
+total. `--periods` and `--days` together
+are refused with status 2. The periods are shown by `stats` only, not in the terminal interface or
+the desktop app.
 
 ## `schedule`
 
