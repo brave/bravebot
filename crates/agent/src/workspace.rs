@@ -451,17 +451,12 @@ pub struct Workspace {
     /// The handles a delegate's workspace, which is a clone, and the next turn's workspace share
     /// with this one, since the checkout is the session's.
     kept: KeptBetweenTurns,
-    /// The paths the person let programs reach for this session, oldest first (SANDBOX-28).
-    ///
-    /// Held here and nowhere else: not in the trust map, not on disk, and not in `added`, because a
-    /// path reached by a program is not a path the file tools open or a directory vouched for.
-    /// Shared for the reason `kept` is.
-    path_reach: Arc<Mutex<Vec<PathReach>>>,
     /// What the call in progress reaches outside the workspace because of the permission mode
     /// (PATHREQ-7). Held for one call and copied by a clone.
     call_reach: bypass::CallReach,
     /// The hosts the person let programs reach for this session beyond `allowedHosts`, and the
-    /// ones they declined (SANDBOX-24). Held here and nowhere else, for the reason `path_reach` is.
+    /// ones they declined (SANDBOX-24). Held here and nowhere else, for the reason
+    /// `kept.path_reach` is.
     host_grants: Arc<Mutex<HostGrants>>,
     /// The hosts the person kept for fetching at the fetch prompt, for the rest of the session
     /// (FETCH-3). Shared by a clone, as the host grants are, so a delegate is answered from the
@@ -515,6 +510,13 @@ pub struct KeptBetweenTurns {
     /// The directories a bypass session took the file tools into, which `/status` lists
     /// (PATHREQ-7).
     reached: Arc<Mutex<bypass::ReachedDirectories>>,
+    /// The paths the person let programs reach for this session, oldest first (SANDBOX-28).
+    ///
+    /// Held here and nowhere else: not in the trust map, not on disk, and not in `added`, because a
+    /// path reached by a program is not a path the file tools open or a directory vouched for. Kept
+    /// between turns because a front end that builds a workspace for each turn would otherwise end
+    /// a grant when the turn that made it ends.
+    path_reach: Arc<Mutex<Vec<PathReach>>>,
 }
 
 impl Default for KeptBetweenTurns {
@@ -527,6 +529,7 @@ impl Default for KeptBetweenTurns {
             working_writes: Arc::default(),
             touched: Arc::default(),
             reached: Arc::default(),
+            path_reach: Arc::default(),
         }
     }
 }
@@ -653,7 +656,6 @@ impl Workspace {
             rewind: Arc::default(),
             checkout: None,
             kept: KeptBetweenTurns::default(),
-            path_reach: Arc::default(),
             call_reach: bypass::CallReach::default(),
             host_grants: Arc::default(),
             fetch_hosts: Arc::default(),
@@ -979,7 +981,7 @@ impl Workspace {
     /// `/branch` also ends since no record holds them. A clone shares them, which is why a session
     /// handed on by `/resume` has to be cleared of them as well.
     pub fn forget_reach_and_hosts(&self) {
-        locked(&self.path_reach).clear();
+        locked(&self.kept.path_reach).clear();
         *locked(&self.host_grants) = HostGrants::default();
         locked(&self.fetch_hosts).clear();
     }

@@ -67,6 +67,8 @@ pub enum Kind {
     McpMove,
     /// Whether programs may reach more hosts through the session proxy for this session (SANDBOX-24).
     Host,
+    /// Whether programs may reach a path outside the workspace for this session (SANDBOX-28).
+    Path,
     /// Whether a hook a plugin carries may run, asked before it first does (HOOK-11).
     PluginHook,
     Ask,
@@ -147,6 +149,7 @@ pub enum Reply {
     McpCall(CallDecision),
     McpMove(Decision),
     Host(Decision),
+    Path(Decision),
     PluginHook(Decision),
     /// One answer per question, in the order they were asked. Empty means nobody could be
     /// asked — see [`Confirmer::ask_user`].
@@ -170,6 +173,7 @@ impl Reply {
             Reply::McpCall(_) => Kind::McpCall,
             Reply::McpMove(_) => Kind::McpMove,
             Reply::Host(_) => Kind::Host,
+            Reply::Path(_) => Kind::Path,
             Reply::PluginHook(_) => Kind::PluginHook,
             Reply::Ask(_) => Kind::Ask,
         }
@@ -194,6 +198,7 @@ impl Reply {
             | Reply::McpTools(decision)
             | Reply::McpMove(decision)
             | Reply::Host(decision)
+            | Reply::Path(decision)
             | Reply::PluginHook(decision) => Some(*decision),
             Reply::Run(_)
             | Reply::McpServer(_)
@@ -229,6 +234,7 @@ impl Kind {
             Kind::McpCall => Reply::McpCall(CallDecision::reject()),
             Kind::McpMove => Reply::McpMove(Decision::Reject),
             Kind::Host => Reply::Host(Decision::Reject),
+            Kind::Path => Reply::Path(Decision::Reject),
             Kind::PluginHook => Reply::PluginHook(Decision::Reject),
             // No answers at all, which is how this question says nobody was asked.
             Kind::Ask => Reply::Ask(Vec::new()),
@@ -1412,10 +1418,17 @@ impl Confirmer for BridgeConfirmer {
         }
     }
 
-    /// Refuses (SANDBOX-28). The desktop app has no card for a request for a path, so the planner
-    /// is told nobody was there to ask, the same as for a run with no one to answer.
-    fn confirm_path(&mut self, _request: &bravebot_agent::confirm::PathRequest) -> Decision {
-        Decision::Reject
+    /// Ask whether programs this session starts may reach a path outside the workspace
+    /// (SANDBOX-28).
+    ///
+    /// The request names the path as the agent spells it, whether programs may write there, and
+    /// the planner's reason. A yes lasts for this session and writes no rule. The agent binds the
+    /// grant to its own request, not to anything the window sends back. A no leaves the path out
+    /// of reach.
+    fn confirm_path(&mut self, request: &bravebot_agent::confirm::PathRequest) -> Decision {
+        self.yes_or_no(Kind::Path, "path.request", |id| {
+            wire::path_request(id, request)
+        })
     }
 
     /// Ask whether programs may reach more hosts through the session proxy (SANDBOX-24).

@@ -17974,6 +17974,33 @@ fn a_workspace_given_what_the_session_kept_has_the_files_it_touched() {
     assert!(stranger.touched_files().is_empty());
 }
 
+/// SANDBOX-28: a path the person let programs reach lasts for the session. A front end that builds
+/// a workspace for each turn gives it what the session kept, and the grant is among it, so the next
+/// turn's programs still reach the path. A workspace not given it holds none.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_workspace_given_what_the_session_kept_has_the_paths_it_was_let_reach() {
+    let scratch = Scratch::new("kept-path-reach");
+    let first = Workspace::new(&scratch.path).expect("workspace");
+    first.grant_path_reach(
+        PathBuf::from("/data/shared"),
+        true,
+        "writes there".to_string(),
+    );
+    let kept = first.kept_between_turns();
+
+    let next_turn = Workspace::new(&scratch.path)
+        .expect("workspace")
+        .with_kept_between_turns(&kept);
+
+    let held = next_turn.path_reach();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].path, PathBuf::from("/data/shared"));
+    assert!(held[0].write);
+    let stranger = Workspace::new(&scratch.path).expect("workspace");
+    assert!(stranger.path_reach().is_empty());
+}
+
 /// INSTR-14, INSTR-16: a workspace given a session's record has the names in it, and the record is a
 /// claim. A name that lands outside the root adds nothing, and the limits that bound a live session
 /// bound a record too, so a hand-edited one cannot make every turn compare thousands of names. A

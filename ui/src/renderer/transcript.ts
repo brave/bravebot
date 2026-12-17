@@ -30,6 +30,7 @@ import type {
   ManifestError,
   ManifestRequest,
   OutputRequest,
+  PathRequest,
   PluginHookRequest,
   RunRequest,
   Said,
@@ -221,6 +222,8 @@ export type Entry = (
   | { kind: 'mcp-move'; id: string; request: McpMoveRequest; decision: 'approve' | 'reject' | null }
   /** Hosts a confined program asked for that the allowed-hosts list does not cover, awaiting a decision. */
   | { kind: 'host'; id: string; request: HostRequest; decision: 'approve' | 'reject' | null }
+  /** A path outside the workspace the model asked that programs may reach, awaiting a decision. */
+  | { kind: 'path'; id: string; request: PathRequest; decision: 'approve' | 'reject' | null }
   /** A hook a plugin carries, awaiting a decision about running it. */
   | { kind: 'plugin-hook'; id: string; request: PluginHookRequest; decision: 'approve' | 'reject' | null }
   /** What starting the session's MCP servers came to. */
@@ -635,6 +638,7 @@ export const askedMcpTools = (request: McpToolsRequest): Entry => ({ kind: 'mcp-
 export const askedMcpCall = (request: McpCallRequest): Entry => ({ kind: 'mcp-call', id: nextId(), request, decision: null, remember: false })
 export const askedMcpMove = (request: McpMoveRequest): Entry => ({ kind: 'mcp-move', id: nextId(), request, decision: null })
 export const askedHost = (request: HostRequest): Entry => ({ kind: 'host', id: nextId(), request, decision: null })
+export const askedPath = (request: PathRequest): Entry => ({ kind: 'path', id: nextId(), request, decision: null })
 export const askedPluginHook = (request: PluginHookRequest): Entry => ({ kind: 'plugin-hook', id: nextId(), request, decision: null })
 export const mcpStarted = (started: McpStarted): Entry => ({ kind: 'mcp-started', id: nextId(), started })
 export const planAsked = (text: string): Entry => ({ kind: 'plan-task', id: nextId(), text })
@@ -762,6 +766,7 @@ export const REPLY = {
   'mcp-call': 'mcp-call.reply',
   'mcp-move': 'mcp-move.reply',
   host: 'host.reply',
+  path: 'path.reply',
   'plugin-hook': 'plugin-hook.reply',
 } as const
 
@@ -987,6 +992,7 @@ export function searchableText(entry: Entry): string {
     case 'mcp-call': return [entry.request.name, ...entry.request.arguments.map((argument) => `${argument.name} ${argument.value}`)].join(' ')
     case 'mcp-move': return [entry.request.alias, entry.request.declared, entry.request.destination].join(' ')
     case 'host': return entry.request.hosts.join(' ')
+    case 'path': return [entry.request.shownPath, entry.request.why].join(' ')
     case 'plugin-hook': return [entry.request.plugin, entry.request.moment, ...entry.request.argv].join(' ')
     case 'mcp-started': return [...entry.started.servers, ...entry.started.notes].join(' ')
     case 'plan-ended': return [entry.ended.problem ?? '', entry.ended.attempt?.plan ?? '', ...(entry.ended.attempt?.steps ?? [])].join(' ')
