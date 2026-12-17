@@ -847,9 +847,11 @@ fn run_accounted<S: Sink, C: Confirmer, R: Reporter>(
         cancel,
     ) {
         Ok(settling) => {
-            accounting
-                .spent
-                .add_unbudgeted_counted(settling.usage, settling.cache_misses);
+            accounting.spent.add_unbudgeted_counted(
+                crate::outcome::Purpose::Server,
+                settling.usage,
+                settling.cache_misses,
+            );
             accounting.elapsed.stalled += settling.waited;
             accounting.publish(reporter);
         }
@@ -1375,7 +1377,9 @@ fn ask<S: Sink, R: Reporter>(
         Err(error) => error.completed_usage(),
     };
     if let Some(usage) = usage {
-        accounting.spent.add_request(usage);
+        accounting
+            .spent
+            .add_request(crate::outcome::Purpose::Manifest, usage);
     }
     accounting.publish(reporter);
     let completion = completion?;
@@ -1687,6 +1691,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
         attempt: Some(attempt.clone()),
         addressed: None,
         compared_the_model_itself: false,
+        limit_reached: None,
         model,
         // The backend both planning calls were sent to, as the client that sent them reported it.
         backend: accounting.answered_by,
@@ -1703,6 +1708,8 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
         output_tokens: accounting.spent.output_tokens,
         cached: accounting.spent.cached,
         cache_misses: accounting.spent.cache_misses,
+        purposes: accounting.spent.purposes,
+        cost: accounting.spent.cost,
         context_tokens: 0,
         premium,
         // A manifest run has no loop to pace and is offered no way to ask for one.
@@ -1962,7 +1969,11 @@ fn run_step<S: Sink, C: Confirmer, R: Reporter>(
                 if let Some(usage) = usage {
                     // A processor's usage is the run's spend and no part of the figure a
                     // delegate's budget counts (DELEGATE-29).
-                    accounting.spent.add_unbudgeted_call(usage, true);
+                    accounting.spent.add_unbudgeted_call(
+                        crate::outcome::Purpose::Processor,
+                        usage,
+                        true,
+                    );
                 }
                 accounting.publish(reporter);
                 let mut processed = match processed {
@@ -2070,7 +2081,9 @@ fn run_step<S: Sink, C: Confirmer, R: Reporter>(
             );
             accounting.elapsed.inference += began.elapsed();
             let (note, usage) = applied?;
-            accounting.spent.add_unbudgeted(usage);
+            accounting
+                .spent
+                .add_unbudgeted(crate::outcome::Purpose::Processor, usage);
             accounting.publish(reporter);
             Ok(Done {
                 note,

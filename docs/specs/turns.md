@@ -278,7 +278,11 @@ The turn's totals of tokens, budgeted tokens, output tokens and requests, and a 
 added to them, stop at the largest number a count holds, since a gateway states the counts and a
 delegate's figures come from one. The output figure reported while a reply arrives stops there
 too. A sum that passes it neither wraps nor stops the program.
-Unknown usage adds nothing; no estimate is made for a failed or unfinished request. A later call
+Unknown usage adds nothing, and that covers a reply's stated cost ([SESSION-43](sessions.md#SESSION-43)):
+a cost is added only with the usage it was stated beside, so a failed or unfinished request adds no
+cost and a retried request's cost is added once. No estimate is made for a failed or unfinished
+request. A stated cost is display only: no total above, no limit and no stop reads it
+([TURN-8](turns.md#TURN-8)). A later call
 cannot inherit a previous call's retained usage. These totals use the existing session storage
 and resume path.
 
@@ -300,6 +304,9 @@ Raw backend errors remain outside planner context and user-facing history.
 `verified-by: bravebot_agent::shared::every_running_delegates_spend_is_in_the_total`
 `verified-by: bravebot_agent::shared::a_collected_delegates_spend_is_in_the_total_once`
 `verified-by: bravebot_agent::shared::a_delegates_context_reading_is_not_the_turns`
+`verified-by: bravebot_agent::outcome::a_stated_cost_is_summed_with_the_usage_and_through_a_delegate`
+`verified-by: bravebot_agent::outcome::a_stated_cost_moves_no_figure_a_limit_or_budget_reads`
+`verified-by: bravebot_aichat::protocol::adding_usage_adds_the_costs`
 `verified-by: bravebot_agent::shared::a_nested_delegates_spend_reaches_the_turns_total`
 `verified-by: bravebot_agent::turn::the_token_total_moves_while_a_delegate_works_and_counts_it_once`
 `verified-by: bravebot_agent::turn::a_report_the_policy_refuses_ends_its_delegate_and_leaves_its_spend_in_the_total_once`
@@ -518,6 +525,28 @@ none, for the reason [TURN-2](#TURN-2) gives, so neither of them is asked. The s
 the round bound: the desktop window still passes no round bound ([TURN-2](#TURN-2)) and no run
 limit ([TURN-14](#TURN-14)).
 
+**Asked once before the limit, where the person set a share.** The `limitAskPercentLeft` setting is
+a whole number from 1 to 99, the share of the limit that is left when the person is asked. Where it
+is set and the session is still under its limit, the driver puts one question before the request
+that finds what is left at or under that share of the limit (`left * 100 <= limit * share`, taken
+in 128 bits). The question names what is spent, the limit and what is left, and has two rows: stop,
+and go on under this limit. A new limit typed in the limit's unit above what is spent is the
+session's from then on, and a figure that is not asks again, up to three times in all. A stop, a
+declined question, an answer that is none of these and an interface that cannot ask end the turn as
+a stop, and no rule and no mode answers it. It is put once in a session whatever the answer was, so a
+stop at it also counts as asked, and `/clear` makes it due again. Whether it was asked is held in
+memory for the session and is not written to its record, so a resumed session is asked again when
+what is left is under the share. Going on leaves the question at
+the limit due when the limit is reached. A session at or over its limit is asked only the question
+at the limit. A figure outside 1 to 99, a string or `null` states no share, and no question is put
+where none is set. A project or local settings file may state a share only where it takes nothing
+from the person's: where the person stated none, or a figure no smaller than theirs, since a larger
+share asks earlier. A smaller one or one that reads as no share is not obeyed, and `doctor` and the
+desktop settings view name the file ([BACKEND-24](backends.md#BACKEND-24)). The trail gets a
+`spend_limit_ahead` line with the round, the spent total, the limit and what the person chose, which
+carries no content ([TRACE-2](trace.md#TRACE-2)). A delegate and a run with no session limit are
+never asked it.
+
 **Known costs.** The check comes before a request, so a limit is passed by the round that reached it
 and by whatever a delegate in flight spends before it is collected. A limit counted in tokens says
 nothing about money, and is not a per-model price. A limit counted in credits leaves out the
@@ -541,13 +570,33 @@ outside the turn; it is not kept when a session is resumed, and `/clear` starts 
 `verified-by: bravebot_agent::turn::a_credential_a_delegate_spends_is_counted`
 `verified-by: bravebot_agent::turn::two_questions_about_the_same_figures_are_different_questions`
 `verified-by: bravebot_agent::turn::a_session_with_no_limit_is_never_asked`
+`verified-by: bravebot_agent::turn::a_session_close_to_its_limit_is_asked_once_before_the_next_request`
+`verified-by: bravebot_agent::turn::the_question_before_the_limit_comes_at_exactly_the_share_left_and_not_before`
+`verified-by: bravebot_agent::turn::stopping_at_the_question_before_the_limit_ends_the_turn_as_a_stop`
+`verified-by: bravebot_agent::turn::a_question_before_the_limit_that_nobody_answers_stops_the_turn`
+`verified-by: bravebot_agent::turn::no_permission_mode_answers_the_question_before_the_limit`
+`verified-by: bravebot_agent::turn::the_question_before_the_limit_is_put_once_and_the_question_at_the_limit_still_comes`
+`verified-by: bravebot_agent::turn::a_stop_at_the_question_before_the_limit_counts_as_asked`
+`verified-by: bravebot_agent::turn::a_new_limit_typed_at_the_question_before_the_limit_is_the_sessions`
+`verified-by: bravebot_agent::turn::with_no_share_set_nothing_is_asked_before_the_limit`
+`verified-by: bravebot_agent::turn::a_session_already_at_its_limit_is_asked_only_the_question_at_the_limit`
+`verified-by: bravebot_agent::turn::a_resumed_session_already_close_to_its_limit_is_asked_before_its_first_request`
+`verified-by: bravebot_agent::turn::a_limit_in_credits_asks_before_it_when_what_is_left_is_under_the_share`
+`verified-by: bravebot_agent::turn::tokens_spent_do_not_bring_a_limit_in_credits_to_its_question`
+`verified-by: bravebot_agent::turn::a_task_with_no_limit_is_not_asked_before_one_either`
+`verified-by: bravebot_agent::turn::requests_outside_the_turn_do_not_count_towards_the_question_before_the_limit`
+`verified-by: bravebot_agent::turn::a_session_share_left_changes_neither_the_warning_a_delegate_gets_nor_who_is_asked`
+`verified-by: bravebot_agent::turn::a_delegate_past_the_session_limit_still_loses_its_tools_at_its_own_budget_and_asks_nobody`
 `verified-by: bravebot_tui::app::tests::remainder::a_turn_shares_the_sessions_limit_and_carries_what_was_spent`
+`verified-by: bravebot_tui::app::tests::remainder::clearing_the_conversation_makes_the_question_before_the_limit_due_again`
+`verified-by: bravebot_tui::app::tests::remainder::the_share_the_settings_name_is_what_the_terminal_asks_at`
 `verified-by: bravebot_ui_bridge::spend_limit::a_desktop_session_held_to_its_limit_asks_before_the_next_request`
 `verified-by: bravebot_ui_bridge::spend_limit::stopping_at_the_limit_ends_the_turn_as_a_stop`
 `verified-by: bravebot_ui_bridge::spend_limit::going_on_without_a_limit_sends_the_request`
 `verified-by: bravebot_ui_bridge::spend_limit::a_new_limit_typed_at_the_question_is_the_sessions_afterwards`
 `verified-by: bravebot_ui_bridge::spend_limit::a_figure_below_what_is_spent_is_asked_again_and_the_third_stops`
 `verified-by: bravebot_ui_bridge::spend_limit::session_limit_sets_clears_and_reads`
+`verified-by: bravebot_ui_bridge::spend_limit::the_desktop_asks_at_the_share_in_settings_only_when_set`
 `verified-by: bravebot_ui_bridge::spend_limit::a_limit_set_while_a_turn_runs_holds_its_next_request`
 `verified-by: bravebot_config::settings::only_a_positive_count_is_a_session_limit`
 `verified-by: bravebot_config::settings::a_checkout_layer_cannot_remove_raise_or_change_the_unit_of_the_limit`
@@ -922,9 +971,11 @@ a transport failure's note about a hundred.
 ### TURN-14: a limit a person gave a run ends it before it goes past
 
 A task may carry limits from the person who started it: the most rounds of tool calls the run may
-make and the most tokens it may spend. `--max-rounds` and `--max-tokens` set them for a one-shot run
-([CLI-38](cli.md#CLI-38)), and nothing else does. A run that reaches one ends there. The turn returns
-which limit it was and the rounds the run made. The tokens it spent are reported as for any turn
+make, the most tokens it may spend and the most seconds it may have been going. `--max-rounds`,
+`--max-tokens` and `--max-seconds` set them for a one-shot run ([CLI-38](cli.md#CLI-38)), and
+nothing else does except the allowance a firing of a capped schedule entry is given, which lowers
+the limit in tokens ([SCHEDULE-14](schedule.md#SCHEDULE-14)). A run that reaches one ends there. The turn returns which limit it was and the
+rounds the run made. The tokens it spent are reported as for any turn
 that stops ([TURN-5](#TURN-5)).
 
 **Rounds.** When the planner asks for a round of tool calls and the run has made the most it may,
@@ -939,22 +990,50 @@ and again after it, since the summary spends tokens of its own and the planner r
 is the one held back. An answer that carries the total past the limit is the turn's answer, since no
 request is left to stop.
 
-**It ends the turn where [TURN-1](#TURN-1) takes the tools.** The bound of TURN-1 has the planner
-answer with what it has, so the run ends on an answer. A person who set a limit has a script that
-needs to tell a run that was cut short from one that finished, and an answer written to a limit
-looks like the second. Both may be in force. `--max-rounds` is below that bound, so the limit is
-the one reached.
+**Wrap-up.** When the limit is not yet reached, the driver projects the next request: the tokens spent
+plus what the planner's latest request came to, both as the backends reported them, since the next
+request sends the conversation again with the reply and the results added. If that reaches the
+limit, the request about to be sent is the run's last. It carries no tools ([TURN-1](#TURN-1)
+takes them) and a driver notice, in the driver's own words and with the two counts, that the
+budget is final and the planner is to answer with what it has. The planner's reply is the turn's
+answer whatever it holds, a call it asks for anyway is dropped and not run, and the request is
+counted like any other, so its answer may carry the total past the limit. The turn then reports the
+limit it wrapped up at (`limit_reached`), which a caller reads to tell this answer from a finished
+run ([CLI-38](cli.md#CLI-38)). No projection is made before a request has reported usage, where a
+backend reports none or zero, where the limit is already reached (the stop above decides), where
+the tools are already gone, or right after a compaction has shortened the conversation, until a
+request reports its own size. The size the last reply reported is of the conversation the
+compaction replaced, and a projection from it would take the tools from a request that is small. A limit in rounds is read where it was: a planner that asks for a
+round past it ends the run on the rounds limit, whether or not a wrap-up is near. The limit in seconds is not
+projected. The trail gets a `run_wrap_up` line of counts and no content.
+
+**Seconds.** The driver takes an instant when the turn begins. Before a request is sent, the time
+since that instant is compared with the limit, at the two places the limit in tokens is compared.
+At or over the limit the request is not sent. The same instant and figure are what delegation reads:
+a run with this limit starts no delegate while it has no more than the integration reserve of 30
+seconds left ([DELEGATE-29](delegation.md#DELEGATE-29)). A run with no limit in seconds has no
+instant to compare, so it is not stopped by time and its delegates are not refused for it.
+
+**It ends the turn where [TURN-1](#TURN-1) takes the tools, except for the wrap-up.** The bound of
+TURN-1 has the planner answer with what it has, so the run ends on an answer. A person who set a
+limit has a script that needs to tell a run that was cut short from one that finished, and an answer
+written to a limit looks like the second, so a run that reached a limit stops. The wrap-up above is
+the one place a limit ends in an answer, and the turn reports the limit it was written at, so the
+script still has something to read. Both may be in force. `--max-rounds` is below that bound, so
+the limit is the one reached.
 
 **Nobody is asked.** The question of [TURN-8](#TURN-8) is not put. A run given limits has nobody to
 put it to, and a higher limit is the same task run again.
 
-**The figures are counts and the stop depends on no content.** Rounds are counted by the driver and
-tokens are the usage the backends reported ([BACKEND-31](backends.md#BACKEND-31)), so no reply and
-no tool result decides it. A request that reports nothing adds nothing, so a backend that reports no
+**The figures are counts and the stop depends on no content.** Rounds are counted by the driver,
+tokens are the usage the backends reported ([BACKEND-31](backends.md#BACKEND-31)) and seconds are
+read from a clock against an instant the driver took, so no reply and no tool result decides it. A request that reports nothing adds nothing, so a backend that reports no
 usage never stops a run at a limit in tokens, as it never stops a session at one ([TURN-8](#TURN-8)).
 
 **Only a caller with a flag to read them from sets them.** The terminal session, the desktop window,
-a manifest run and a delegate carry none. A delegate's spend reaches the run's total when it is
+a manifest run and a delegate carry none. A delegate has no limit in seconds of its own either: it
+is started with the instant its parent was held to, which bounds the delegates it starts
+([DELEGATE-29](delegation.md#DELEGATE-29)) and does not end it. A delegate's spend reaches the run's total when it is
 collected, and a delegate still running when the run ends is collected first, as for any stop
 ([TURN-5](#TURN-5)).
 
@@ -962,20 +1041,32 @@ collected, and a delegate still running when the run ends is collected first, as
 the limit counts and the limit, which carries no content ([TRACE-2](trace.md#TRACE-2)).
 
 **Known costs.** The check comes before a request, so a limit in tokens is passed by the request that
-reached it. A delegate still running when the run ends is waited for and not stopped, so what it
+reached it, and by the final request of a wrap-up, which is projected and not measured: it may cost
+more than the last request did and pass the limit, or less and leave tokens unspent. A delegate still running when the run ends is waited for and not stopped, so what it
 spends before it finishes is in the total and is not held to the limit. A backend that reports no
-usage never reaches a limit in tokens. A run that ends on a limit writes no session record, so
-`--resume` cannot carry it on, and the files it changed stay changed.
+usage never reaches a limit in tokens and is never wrapped up. The check in seconds is also made before a request, so the
+run passes the limit by as long as the request in flight takes, and a command or a delegate that is
+running is not interrupted at it. A run that ends on a limit without an answer writes no session
+record, so `--resume` cannot carry it on, and the files it changed stay changed. A wrapped-up run
+writes one, as a run that finished does.
 
 `verified-by: bravebot_agent::turn::a_planner_that_asks_for_a_round_past_the_limit_ends_the_run_before_it_runs`
 `verified-by: bravebot_agent::turn::a_planner_that_answers_after_its_last_allowed_round_reaches_no_limit`
 `verified-by: bravebot_agent::turn::a_run_that_has_spent_its_token_limit_sends_no_further_request`
 `verified-by: bravebot_agent::turn::a_compaction_that_spends_the_token_limit_is_not_followed_by_a_planner_request`
 `verified-by: bravebot_agent::turn::what_a_delegate_spent_counts_towards_the_token_limit`
+`verified-by: bravebot_agent::turn::a_run_that_has_used_its_seconds_sends_no_further_request`
+`verified-by: bravebot_agent::turn::a_run_inside_its_seconds_ends_as_an_answer`
 `verified-by: bravebot_agent::turn::spending_exactly_the_token_limit_reaches_it`
 `verified-by: bravebot_agent::turn::an_answer_that_carries_the_total_past_the_token_limit_is_still_an_answer`
 `verified-by: bravebot_agent::turn::the_limit_reached_first_is_the_one_that_ends_the_run`
 `verified-by: bravebot_agent::turn::a_task_with_no_limit_of_its_own_is_not_stopped_by_one`
+`verified-by: bravebot_agent::turn::a_run_whose_next_request_would_pass_the_token_limit_asks_for_an_answer_without_tools`
+`verified-by: bravebot_agent::turn::an_over_the_limit_answer_to_the_final_request_is_still_the_answer`
+`verified-by: bravebot_agent::turn::a_call_asked_for_after_the_tools_are_taken_away_is_dropped_and_not_run`
+`verified-by: bravebot_agent::turn::a_request_after_a_compaction_is_not_projected_from_the_size_of_the_conversation_it_replaced`
+`verified-by: bravebot_agent::turn::a_backend_reporting_no_usage_or_zero_is_never_wrapped_up`
+`verified-by: bravebot_agent::turn::a_wrapped_up_run_still_stops_at_the_rounds_limit_it_reaches_first`
 `verified-by: bravebot_agent::turn::a_limit_is_a_stop_and_says_which_limit_it_was`
 `verified-by: bravebot_cli::running::the_trail_of_a_run_stopped_at_its_limit_says_which_limit_it_was`
 

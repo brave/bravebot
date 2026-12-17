@@ -313,6 +313,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "webSearch.keyFile" => t!(doctor_settings_web_search_key_file_ignored, path = path),
         "webSearch.env" => t!(doctor_settings_web_search_env_ignored, path = path),
         "limit" => t!(doctor_settings_limit_ignored, path = path),
+        "limitAskPercentLeft" => t!(doctor_settings_limit_ask_percent_left_ignored, path = path),
         "updateCheck" => t!(doctor_settings_update_check_ignored, path = path),
         "deepLinks" => t!(doctor_settings_deep_links_ignored, path = path),
         "suggestions" => t!(doctor_settings_suggestions_ignored, path = path),

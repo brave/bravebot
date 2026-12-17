@@ -179,6 +179,7 @@ pub(super) fn with_tools_over<R>(
         team: None,
         remembering: None,
         budget_left: None,
+        deadline: None,
         advising: None,
         image_model: None,
         classifying: None,

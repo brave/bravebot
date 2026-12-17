@@ -9,6 +9,7 @@ governs:
   - crates/core/src/policy.rs
   - crates/agent/src/messages.rs
   - crates/agent/src/tools/team_board.rs
+  - crates/agent/src/team_acceptance.rs
   - crates/agent/src/tools/message.rs
   - crates/agent/src/agents.rs
   - crates/agent/src/delegate.rs
@@ -495,13 +496,29 @@ its report, and all of it to the parent's spend, so a parent cannot spend more t
 handing work down. A child still running when its parent's budget is reached keeps
 running to its own figure, which is at most what the parent had left.
 
+**The time a run has left.** A run a person bounded by seconds ([TURN-14](turns.md#TURN-14)) keeps
+30 seconds for itself, a constant of the driver, so it can integrate what its delegates found, run
+the checks it was asked for and report. The gate is given the time left at each delegate of a call,
+read again for each one, so a fan-out that outlasts its time is refused part-way: the delegates that
+fit start, and the rest are reported as not started, as for a full tree. With 30 seconds left or
+fewer, and with the limit already passed, the gate refuses with a sentence the driver wrote, which
+names no figure from the call, starts no worker and takes no number. A refusal for time comes after
+the integrity gate of [DELEGATE-2](#DELEGATE-2), which an untrusted context meets first, and the
+delegate rounds of [DELEGATE-6](#DELEGATE-6) are unchanged. A delegate is started with the instant
+its parent was held to, so the delegates it starts are checked against the same limit, and it does
+not end at it. A run with no limit in seconds is never refused for time. The tool's description
+names no figure.
+
 **Known limits.** Tokens are known only after a request completes, so a delegate may pass its
 budget by one request. A backend that reports no usage is counted from the words of its replies
 ([TURN-5](turns.md#TURN-5)), and a budget is compared with that count. Credits are a session-wide
 counter and cannot be attributed to one delegate while its siblings run, so a budget is in tokens
 only. The tokens a delegate's checks and processors spend are not bounded by its budget either, so
 a delegate whose work is mostly checks or processor calls spends more than its budget names. They
-are in the turn's spend, which the person's own limits read ([TURN-8](turns.md#TURN-8)).
+are in the turn's spend, which the person's own limits read ([TURN-8](turns.md#TURN-8)). The
+reserve is a figure chosen and not measured, and a late delegate is refused even where it could have
+started and finished, so a run bounded by seconds delegates less than one that is not. A delegate
+that started with more than the reserve left is not stopped when its parent's limit passes.
 
 **Why a call may set it though the call sets no round bound.** [DELEGATE-6](#DELEGATE-6) keeps
 the round bound out of the planner's call because a number that lengthens a bound is authority a
@@ -511,8 +528,10 @@ reach are exactly what they were.
 
 **What the comparison reads.** Two counts the driver holds, the tokens its backends reported for
 requests that are neither checks nor processors and a figure from a vouched definition or a public
-call field. It reads no reply or tool result, so no decision is taken from untrusted bytes
-([LABEL-5](labels.md#LABEL-5)).
+call field, and, for time, a clock reading, the instant the turn began, the person's figure from the
+flag and the constant reserve. It reads no reply or tool result, so no decision is taken from
+untrusted bytes ([LABEL-5](labels.md#LABEL-5)). Nothing from the task text, a delegate's output, a
+tool result or a command's deadline enters it.
 
 `verified-by: bravebot_core::delegate::a_later_definition_meets_the_budget_of_the_one_it_replaces`
 `verified-by: bravebot_core::policy::a_call_budget_can_only_lower_the_definitions`
@@ -521,6 +540,12 @@ call field. It reads no reply or tool result, so no decision is taken from untru
 `verified-by: bravebot_core::policy::each_delegate_of_a_fan_out_carries_the_figure`
 `verified-by: bravebot_core::policy::a_child_is_never_given_more_than_its_parent_has_left`
 `verified-by: bravebot_core::policy::a_run_with_no_budget_left_starts_no_delegate`
+`verified-by: bravebot_core::policy::a_run_with_no_time_to_integrate_starts_no_delegate`
+`verified-by: bravebot_core::policy::time_left_does_not_open_an_untrusted_run_to_delegation`
+`verified-by: bravebot_agent::turn::a_run_inside_the_integration_reserve_starts_no_delegate`
+`verified-by: bravebot_agent::turn::a_run_with_time_over_the_reserve_starts_its_delegate`
+`verified-by: bravebot_agent::turn::a_fan_out_that_meets_the_reserve_part_way_starts_what_fits_and_says_what_did_not`
+`verified-by: bravebot_agent::turn::a_delegate_inside_the_reserve_of_its_turn_starts_no_delegate_of_its_own`
 `verified-by: bravebot_agent::outcome::a_check_is_part_of_the_cost_and_not_of_the_budgeted_figure`
 `verified-by: bravebot_agent::outcome::a_processor_is_part_of_the_cost_and_not_of_the_budgeted_figure`
 `verified-by: bravebot_agent::turn::a_processors_document_size_does_not_change_what_a_delegate_is_told`
@@ -629,7 +654,8 @@ round limit ([TURN-2](turns.md#TURN-2)), so what bounds it is a person's stop an
 set, the session's spend limit, which only the terminal session sets
 ([TURN-8](turns.md#TURN-8)). A one-shot `-p` run and a manifest run carry a round limit of 200
 ([TURN-2](turns.md#TURN-2)), which bounds the calls the turn's own planner makes to start delegates and not the
-delegates those start.
+delegates those start. A person's limit in seconds ([TURN-14](turns.md#TURN-14)) bounds when the
+turn starts another one, at the gate of [DELEGATE-29](#DELEGATE-29), and not how many it starts.
 
 **Why a definition's list decides it.** A child is narrowed by its parent's capabilities, not by
 the tools its parent's file named. A definition naming `read_file` alone would otherwise start a
@@ -2020,7 +2046,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-49](#DELEGATE-49). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-51](#DELEGATE-51). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2302,6 +2328,72 @@ planner of the turn can make ([TEAMBOARD-4](tools/team-board.md#TEAMBOARD-4)).
 delegate's reach by it would let one planner write change what an approved delegate may do.
 
 `verified-by: bravebot_agent::tools::tests::team_board::an_append_gives_a_started_delegate_no_new_route_and_a_message_adds_no_task`
+
+<a id="DELEGATE-50"></a>
+### DELEGATE-50: a board may name a producer, a reviewer and held-back tasks, and only a person's acceptance of that pair starts the held-back tasks
+
+A board may carry a checkpoint ([TEAMBOARD-7](tools/team-board.md#TEAMBOARD-7)): a producer task, a
+separate reviewer task that depends on the producer, and one or more tasks that depend on the reviewer
+and are held back. The reviewer is an ordinary task: it starts when the producer is `finished`
+([DELEGATE-38](#DELEGATE-38)) and may finish before anybody answers. A held-back task is left out of
+the tasks that may start while no acceptance stands, however many of its dependencies are `finished`.
+Every other task, the reviewer's other dependents included, starts as [DELEGATE-38](#DELEGATE-38)
+says.
+
+When the producer and the reviewer are both `finished` and nobody has answered about them as they
+stand, the driver puts one question to the person, in the terminal or the window as a plan to approve
+is ([PROMPT-9](prompting.md#PROMPT-9)). It names the two task ids, the attempt of each, the label each
+report carries and the held-back ids, in the driver's own words. It holds no word of either report,
+because the reports reach the person as every delegate's report does ([DELEGATE-8](#DELEGATE-8)). It has
+two fixed choices, and only the first accepts. A refusal, a skipped question, typed words, a timeout and
+a confirmer that asks nobody accept nothing. A refusal is recorded as a refusal. The others record
+nothing, and the question is not put again about the same attempts in that turn. The held-back tasks stay
+`waiting` in every case but an acceptance, and the planner is told so in the driver's words.
+
+An acceptance names the attempt of each of the two tasks it was given for. The driver counts an attempt
+each time it starts a delegate for a task. An acceptance applies only while both tasks are `finished`
+on those attempts, so a task started again, by a resume that restored it `waiting` or by any later
+start, ends it and the person is asked again. A refusal ends the same way.
+
+The answer is kept in the session record with the checkpoint ([DELEGATE-41](#DELEGATE-41)). A record
+whose checkpoint does not stand as a declared one does (an unknown id, a reviewer that does not depend on
+the producer, a held-back task that does not depend on the reviewer, no held-back task) restores no
+board, so a resume cannot start a task the board was written to hold back. An answer whose word is
+neither `accepted` nor `rejected` is no answer and the person is asked again. A record from before the
+checkpoint existed has none.
+
+**What the decision reads.** The checkpoint's task ids, the driver's statuses, the driver's attempt
+counts and the person's choice among two fixed ones. It reads no report, no title and no instruction, so
+a report that claims success, a unanimous vote or command output that claims approval releases nothing
+([LABEL-5](labels.md#LABEL-5)). Acceptance does not change any label: a report keeps the label its
+context gave it ([DELEGATE-40](#DELEGATE-40)).
+
+**Why.** `finished` records that a delegate returned ([DELEGATE-38](#DELEGATE-38)) and says nothing of
+whether the work is right, and a reviewer's report is model output like the producer's. Where a team's
+next step is one a person should decide, the person is the only check that does not rest on a model.
+
+`verified-by: bravebot_core::board::a_held_back_task_waits_for_a_person_whatever_the_reports_claim`
+`verified-by: bravebot_core::board::an_acceptance_releases_only_the_held_back_tasks_whose_other_dependencies_are_met`
+`verified-by: bravebot_core::board::running_either_task_again_ends_an_earlier_acceptance`
+`verified-by: bravebot_core::board::a_resume_keeps_the_checkpoint_and_honours_an_answer_only_for_its_attempts`
+`verified-by: bravebot_agent::team_acceptance::only_the_first_choice_accepts`
+`verified-by: bravebot_agent::team_acceptance::the_question_names_both_tasks_their_attempts_and_what_it_releases`
+`verified-by: bravebot_agent::team_acceptance::each_question_carries_a_key_no_earlier_question_had`
+`verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
+`verified-by: bravebot_agent::team_board::anything_but_a_choice_to_accept_leaves_the_held_back_task_waiting`
+`verified-by: bravebot_agent::team_board::the_checkpoint_and_the_answer_survive_a_resume_and_an_edited_one_restores_no_board`
+
+<a id="DELEGATE-51"></a>
+### DELEGATE-51: the trail records each answer to an acceptance by task ids and attempts
+
+The audit trail records an answer to the question of [DELEGATE-50](#DELEGATE-50) as a board entry
+naming the producer's id and attempt, the reviewer's id and attempt and the word `accepted` or
+`not accepted` ([DELEGATE-47](#DELEGATE-47)). The ids are ones the board accepted
+([TEAMBOARD-1](tools/team-board.md#TEAMBOARD-1)). Nothing of a report, a title or an instruction is in
+the entry. A question that got no answer records no entry.
+
+`verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
+`verified-by: bravebot_agent::team_board::anything_but_a_choice_to_accept_leaves_the_held_back_task_waiting`
 
 ## Known costs
 

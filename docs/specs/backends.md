@@ -1828,6 +1828,7 @@ read as the table says.
 | `awaySummaryEnabled` | the same as `updateCheck`: a project or local layer may turn the automatic recap off and may not turn it on over the person's `false` |
 | `tui.mouse`, `tui.contextMenu` | the same as `updateCheck`, each key apart: a project or local layer may turn mouse capture or the right-click menu off and may not turn it back on over the person's `false` |
 | `deferMcpToolsAbove` | the same as `limit`: a project or local layer may lower the size, or state one where the person's files state none, and may not raise it or remove it |
+| `limitAskPercentLeft` | the same as `limit`, with the order reversed: a project or local layer may state a larger share, which asks earlier, or state one where the person's files state none, and may not state a smaller one or a value that reads as no share ([TURN-8](turns.md#TURN-8)) |
 | `promptCacheTtl` | the same as `limit`, with the default bound: a project or local layer may ask for `5m` and may not ask for `1h`, over the person's `5m` or over nothing |
 | anything else | the closest layer that set it wins, in either direction. The keys that are in neither table are the ones whose value changes no destination, spend, program environment, request that sends the conversation, or terminal input the person turned off, for example `effort` ([BACKEND-43](#BACKEND-43)), `editorMode`, `terminalTitle`, `notificationMethod`, `maxRunningDelegates` ([DELEGATE-7](delegation.md#DELEGATE-7)), `awaySummaryIdleSeconds`, `tui.wheelRows` ([SCROLL-3](scroller.md#SCROLL-3)), `search.maxFiles`, `search.maxSeconds` ([SEARCH-9](tools/search.md#SEARCH-9)), `run.maxOutput` ([RUN-21](tools/run.md#RUN-21)), `run.defaultSeconds`, `run.maxSeconds` ([RUN-23](tools/run.md#RUN-23)) and `download.maxBytes` ([DOWNLOAD-4](tools/download-url.md#DOWNLOAD-4)). A key moves into a table when it is found to decide one of those, and the table row and this one change together |
 
@@ -2474,6 +2475,14 @@ whether the numeric field is present and from nothing else in the reply, so a ro
 read of zero is told from a service that stated nothing; a session record keeps the figures for the
 first and not the second ([SESSION-11](sessions.md#SESSION-11)).
 
+An OpenAI-compatible reply, whole or streamed, may also state what it cost in `usage.cost`, as OpenRouter
+does, and the usage keeps it as an amount in millionths of a unit beside the token counts
+([SESSION-43](sessions.md#SESSION-43)). The unit is credits where `usage.currency` is absent and US dollars
+where it is `USD`, and the figure is read only if the usage object states `prompt_tokens` and the figure is a JSON number from 0 to 1000000000. A negative
+number, text, `null`, an object, a number above that and a `currency` naming anything else leave the cost
+absent and do not fail the reply. An absent cost is not a cost of zero. The Anthropic, Bedrock, Responses,
+generate-content and Ollama readers state no cost.
+
 **DeepSeek's counts are a fallback.** Any OpenAI-compatible chat reply, whole or streamed, may state
 `prompt_cache_hit_tokens` and `prompt_cache_miss_tokens` at the top of `usage`, with no provider-specific
 backend. Each is read only for what the standard fields left absent, and a standard field that is present
@@ -2675,6 +2684,9 @@ says which turn it speaks for, the counts beside it being the session's.
 `verified-by: bravebot_aichat::protocol::a_usage_object_without_cache_figures_still_parses`
 `verified-by: bravebot_aichat::protocol::a_null_cache_figure_reads_as_silence_rather_than_failing_the_reply`
 `verified-by: bravebot_aichat::protocol::a_stated_zero_is_a_cache_figure_and_an_absent_or_null_one_is_not`
+`verified-by: bravebot_aichat::protocol::a_stated_cost_is_kept_in_millionths_with_the_unit_the_driver_names`
+`verified-by: bravebot_aichat::protocol::a_cost_that_is_not_a_usable_figure_is_dropped_without_failing_the_reply`
+`verified-by: bravebot_aichat::protocol::a_streamed_usage_chunk_states_its_cost`
 `verified-by: bravebot_aichat::responses::protocol::a_stated_zero_is_a_cache_figure_and_an_absent_or_null_one_is_not`
 `verified-by: bravebot_aichat::generate_content::protocol::a_stated_zero_is_a_cache_figure_and_an_absent_or_null_one_is_not`
 `verified-by: bravebot_agent::turn::a_turn_sums_what_its_rounds_read_out_of_the_cache`
@@ -4014,7 +4026,9 @@ attempt succeeds, fails, or is cancelled during backoff. Reply content and progr
 retry. Each attempt starts with unknown usage; completed costs from earlier attempts remain
 separate and are added to the call total. Unfinished attempts contribute no estimate. A total
 containing a measured zero remains known; a call with no completed reported usage remains unknown.
-The final attempt's prompt measurement is separate from these cumulative costs.
+The final attempt's prompt measurement is separate from these cumulative costs. A cost a reply states
+([BACKEND-31](backends.md#BACKEND-31)) follows its usage: it is retained and added with that reply's
+tokens and with no other.
 
 Retained usage resets at the start of each call, including a call cancelled before sending.
 Unknown usage remains distinct from a measured zero. Both input and output token counts must be
@@ -4033,6 +4047,7 @@ would understate the cost; charging an unfinished reply would claim a cost not y
 `verified-by: bravebot_bedrock::lib::malformed_replies_keep_only_valid_reported_usage`
 `verified-by: bravebot_bedrock::lib::output_limit_keeps_completed_usage`
 `verified-by: bravebot_bedrock::lib::completed_usage_survives_later_exception`
+`verified-by: bravebot_aichat::protocol::adding_usage_adds_the_costs`
 `verified-by: bravebot_bedrock::lib::completed_usage_survives_later_corrupt_frame`
 `verified-by: bravebot_bedrock::eventstream::events_before_corruption_survive_any_read_boundary`
 `verified-by: bravebot_aichat::client::malformed_json_stream_keeps_usage_without_accepting_earlier_text`
@@ -4801,7 +4816,8 @@ model ends the turn. A delegate, and a turn running on the model a definition na
 drew.
 
 The person is told which model failed and which one the turn moved to, and the trail records both
-names with the category. Where the failure was one of the ChatGPT account's own, a renewal that was
+names with the category. The request that moved is attributed to the fallback's service and model,
+and the rounds before it stay with the first ([SESSION-42](sessions.md#SESSION-42)). Where the failure was one of the ChatGPT account's own, a renewal that was
 rate-limited or met an unavailable service, the line says it in that failure's sentence
 ([CHATGPT-8](chatgpt-sign-in.md#CHATGPT-8)) beside the model names, and the front end is handed the
 failure as a closed value so that the window can word it itself. The category of such a failure is

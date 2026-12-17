@@ -10,8 +10,8 @@
 //! The ping is sent only while [`bravebot_session::store::usage_ping`] says it is on and after a
 //! front end has shown the notice that says what it sends. An incognito session sends nothing.
 //!
-//! Dates are UTC days. The workspace has no timezone database and this crate may not call the C
-//! library, so a person far from UTC has their day change at a different hour than their clock's.
+//! Dates are UTC days. This crate reads no timezone database and may not call the C library, so a
+//! person far from UTC has their day change at a different hour than their clock's.
 
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

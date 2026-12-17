@@ -66,6 +66,11 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
     if let Some(note) = totals.all.unexplained_note() {
         eprintln!("{note}");
     }
+    // What the services said the requests cost, where they said. Beside the figures and not in
+    // the table, and never added to the tokens (SESSION-43, CLI-37).
+    if let Some(note) = totals.all.reported_cost_note() {
+        eprintln!("{note}");
+    }
     ExitCode::SUCCESS
 }
 
@@ -669,6 +674,7 @@ mod tests {
                 written: 100,
                 cache,
                 cache_misses: Default::default(),
+                ..Default::default()
             },
             cache_sessions: 1,
             cache_sessions_read: 600,

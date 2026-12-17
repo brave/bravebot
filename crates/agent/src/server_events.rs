@@ -283,7 +283,7 @@ pub fn read_an_event<S: Sink>(
         };
         match crate::processor::choose(policy, chat, &taken.store, &spec) {
             Ok(done) => {
-                account.add_unbudgeted_call(done.usage, true);
+                account.add_unbudgeted_call(crate::outcome::Purpose::Processor, done.usage, true);
                 answers.push(EventRead {
                     question: *question,
                     number: done.number,

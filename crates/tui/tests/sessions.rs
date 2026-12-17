@@ -4748,6 +4748,7 @@ mod preserved_history {
                             | ToMain::Written(_)
                             | ToMain::Returned(_)
                             | ToMain::Landed(_)
+                            | ToMain::Served(_)
                             | ToMain::RequestBuilt(_)
                             | ToMain::Forked(_)
                     ),

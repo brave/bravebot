@@ -206,6 +206,21 @@ fn token_limit_reached(task: &Task, state: &State<'_>) -> Option<LimitReached> {
     })
 }
 
+/// The limit on seconds a person gave the run, where the run has been going that long (TURN-14).
+///
+/// Read from an instant the driver took when the turn began and the clock, so no reply and no
+/// tool result decides it.
+fn time_limit_reached(task: &Task, state: &State<'_>) -> Option<LimitReached> {
+    let most = task.limits.seconds?;
+    let deadline = state.deadline.filter(|_| state.ends_at_deadline)?;
+    let now = Instant::now();
+    (now >= deadline).then(|| LimitReached::Seconds {
+        most,
+        spent: most.saturating_add(now.saturating_duration_since(deadline).as_secs()),
+        rounds: state.steps,
+    })
+}
+
 /// End the run at a limit its person gave it, with a line in the trail saying which and how far
 /// the run had got (TURN-14).
 fn stopped_at<S: Sink>(
@@ -216,6 +231,7 @@ fn stopped_at<S: Sink>(
     let (counts, made, limit) = match reached {
         LimitReached::Rounds { most } => ("rounds", round as u64, most as u64),
         LimitReached::Tokens { most, spent, .. } => ("tokens", spent, most),
+        LimitReached::Seconds { most, spent, .. } => ("seconds", spent, most),
     };
     policy.record_run_limit(round, counts, made, limit);
     TurnError::LimitReached(reached)
@@ -615,6 +631,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             cache: task.cache.as_deref(),
             remembering: task.remembering.as_deref(),
             budget_left: None,
+            deadline: None,
             advising: None,
             image_model: None,
             classifying: None,
@@ -1909,7 +1926,11 @@ fn collect_delegates<S: Sink, R: Reporter>(
             Ok(delegated) => {
                 // The whole of what the delegate cost is the turn's spend. Only what its own budget
                 // counted is added to what this run's budget counts (DELEGATE-29).
-                account.add_unbudgeted_counted(delegated.usage, delegated.cache_misses);
+                account.add_unbudgeted_counted(
+                    crate::outcome::Purpose::Delegate,
+                    delegated.usage,
+                    delegated.cache_misses,
+                );
                 account.budgeted_tokens = account
                     .budgeted_tokens
                     .saturating_add(delegated.budgeted_tokens);
@@ -2009,7 +2030,9 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     true => conversation.board_mut().stopped(id),
                     false => conversation.board_mut().failed(id),
                 }
-                account.add_spent(&partial);
+                // All of what a delegate did before it failed is the delegate's, whatever its own
+                // requests were for (SESSION-43).
+                account.add_spent(&partial.under(crate::outcome::Purpose::Delegate));
                 let (note, body) = delegate_end::unfinished_account(&finish, ran, limit.rounds, id);
                 let (said, told) = delegate_end::budget_sentences(limit.budget, tokens, false);
                 let note = match said.is_empty() {
@@ -2821,11 +2844,23 @@ struct Plan<'p> {
 )]
 struct State<'s> {
     steps: usize,
+    /// The instant the person's wall-clock limit ends, from the instant the turn began and the
+    /// figure on the flag, or one a delegate's parent was held to (TURN-14, DELEGATE-29).
+    deadline: Option<Instant>,
+    /// Whether the run itself ends at `deadline`, which a delegate does not: its limits are its
+    /// definition's, and the deadline only bounds the delegates it starts.
+    ends_at_deadline: bool,
     reminded: round_steps::Reminded,
     worked: Worked,
     may_call_tools: bool,
     /// Whether a delegate has been warned that it is near its token budget (DELEGATE-29).
     warned_of_token_budget: bool,
+    /// What the planner's latest request came to in tokens, as its backend reported them, or zero
+    /// where it reported none. The size of the next request is projected from it (TURN-14).
+    last_request_tokens: u64,
+    /// The limit in tokens the run is wrapping up before, once the driver has taken the tools away
+    /// from its last request for it (TURN-14).
+    wrapped_up_at: Option<u64>,
     account: crate::outcome::Spent,
     shown_before: u64,
     may_compact: bool,
@@ -2861,6 +2896,9 @@ struct State<'s> {
     turn_model: Option<String>,
     /// The backend the latest request was sent to, which the outcome names beside the model.
     answered_by: Option<crate::outcome::BackendKind>,
+    /// The service id and the model name the latest request was sent for, which the entry that
+    /// attributes its usage names (SESSION-42).
+    sent_to: Option<(String, String)>,
     effort: Option<Effort>,
     switched_by: Option<(String, String)>,
     notices: Vec<crate::skills::Notice>,
@@ -2880,6 +2918,10 @@ struct State<'s> {
     /// not lift by itself, each with the sentence the driver wrote, until the planner is told
     /// (DELEGATE-38).
     refused_tasks: Vec<(String, String)>,
+    /// The ids and attempts of a board's producer and reviewer a person was last put the acceptance
+    /// question about this turn, so an unanswered question is not put again every round. Cleared
+    /// when a board is declared, so a new board's pair is asked about (DELEGATE-50).
+    acceptance_asked: Option<(String, String, u32, u32)>,
 }
 
 /// The delegates a turn has started and not yet collected, with what waiting on them has cost.
@@ -4020,7 +4062,11 @@ where
         ..Default::default()
     };
     if let Some((_, cost)) = &mcp {
-        account.add_unbudgeted_counted(cost.usage, cost.cache_misses);
+        account.add_unbudgeted_counted(
+            crate::outcome::Purpose::Server,
+            cost.usage,
+            cost.cache_misses,
+        );
     }
     // Held events of a server the person named, or one a rule they wrote names with a fixed
     // question, are read by a processor and the planner is told one sentence and a reference to a
@@ -4126,6 +4172,12 @@ where
     };
     let mut state = State {
         steps: 0,
+        deadline: task
+            .limits
+            .seconds
+            .and_then(|seconds| began.checked_add(std::time::Duration::from_secs(seconds)))
+            .or(task.spawn_deadline),
+        ends_at_deadline: task.limits.seconds.is_some(),
         // Which reminders the driver has already put to the planner this turn.
         reminded: round_steps::Reminded::default(),
         // The round a file on disk first became different from how this turn found it, where one
@@ -4143,6 +4195,8 @@ where
         // rather than with the driver's apology.
         may_call_tools: true,
         warned_of_token_budget: false,
+        last_request_tokens: 0,
+        wrapped_up_at: None,
         // What this turn's requests did, summed from zero: not what the session has done, which the
         // session adds up itself. `output_tokens` is tracked apart from the total because it is what
         // the live count reports, and adding a round's output to a running total that also holds
@@ -4206,6 +4260,7 @@ where
         told_sandbox: sandbox_at_start,
         turn_model,
         answered_by: None,
+        sent_to: None,
         effort,
         switched_by,
         notices,
@@ -4218,6 +4273,7 @@ where
         hook_notices,
         held_rules: preamble.held,
         refused_tasks: Vec::new(),
+        acceptance_asked: None,
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
@@ -4327,6 +4383,8 @@ where
         context_tokens: state.account.context_tokens,
         cached: state.account.cached,
         cache_misses: state.account.cache_misses,
+        purposes: state.account.purposes,
+        cost: state.account.cost,
         // Whether a credential was actually presented, which is what `route` decides from. A
         // subscription that was found is one that will be spent on every round of this turn.
         premium: state.subscription.is_some(),
@@ -4347,6 +4405,11 @@ where
             || on_the_plan_model
             || state.switched_by.is_some()
             || state.retries.fell_back,
+        limit_reached: state.wrapped_up_at.map(|most| LimitReached::Tokens {
+            most,
+            spent: state.account.tokens,
+            rounds: state.steps,
+        }),
     })
 }
 
@@ -4489,6 +4552,10 @@ where
             waits,
             &mut grown,
         )?;
+        // Whatever finished was recorded by the collection above. A person is asked about a
+        // producer and reviewer that have both finished, so the tasks that answer holds back start
+        // before this request goes out or stay waiting (DELEGATE-38, DELEGATE-50).
+        round_steps::ask_for_acceptance(inputs, state, policy, conversation, confirmer);
         // Whatever finished was recorded by the collection above, so a task whose dependencies
         // are now finished starts before this request goes out (DELEGATE-38).
         round_steps::start_ready_tasks(
@@ -4596,6 +4663,7 @@ where
                 client = client.with_subscription(subscription);
             }
             state.answered_by = Some(client.kind());
+            state.sent_to = Some((client.provider_id(), model.to_string()));
             client.complete_streaming(policy, &request, |progress| {
                 let phase = if progress.attempt > 1 && progress.output_tokens == 0 {
                     Phase::Reconnecting(progress.retry)
@@ -4653,7 +4721,23 @@ where
         if let Err(error) = &completion
             && let Some(usage) = error.completed_usage()
         {
-            state.account.add_request(usage);
+            state
+                .account
+                .add_request(crate::outcome::Purpose::Planner, usage);
+            // A reply that could not be used still cost what it measured, and is attributed to
+            // what it was sent to before a fallback changes the turn's model (SESSION-42).
+            if let Some((provider, model)) = &state.sent_to {
+                let served = crate::outcome::Served::of(provider, model, usage);
+                policy.record_request_served(
+                    state.steps,
+                    &served.provider,
+                    &served.model,
+                    served.tokens,
+                    served.input_tokens,
+                    served.output_tokens,
+                );
+                reporter.request_served(served);
+            }
             if let Some(measured) = error.context_tokens() {
                 state.account.context_tokens = measured;
                 conversation.measured(state.account.context_tokens);
@@ -4689,7 +4773,7 @@ where
             state.may_call_tools,
         )? {
             round_steps::Recovery::Retry => continue,
-            round_steps::Recovery::Proceed(completion) => completion,
+            round_steps::Recovery::Proceed(completion) => *completion,
         };
         match round_steps::after_a_reply(
             inputs,
@@ -5024,7 +5108,12 @@ where
             if let Some(board) = output.board.take() {
                 match output.appended {
                     true => conversation.append_to_board(board),
-                    false => conversation.declare_board(board),
+                    false => {
+                        // A new board's pair has not been put to the person, whatever the old
+                        // board's pair was (DELEGATE-50).
+                        state.acceptance_asked = None;
+                        conversation.declare_board(board);
+                    }
                 }
                 round_steps::start_ready_tasks(
                     scope,
@@ -5474,9 +5563,11 @@ where
                             reporter.inference_interval(interval);
                             state.spent.inference += interval.duration();
                         }
-                        state
-                            .account
-                            .add_unbudgeted_call(released.usage, released.completed);
+                        state.account.add_unbudgeted_call(
+                            crate::outcome::Purpose::Check,
+                            released.usage,
+                            released.completed,
+                        );
                         // A stop during the check ends the turn once this run's result is
                         // recorded. The slot stays quarantined and unrefused, so the next turn
                         // can ask for it again.
@@ -7617,6 +7708,7 @@ mod tests {
                             report,
                             kind: "one-round".to_string(),
                             usage: bravebot_aichat::protocol::Usage {
+                                cost: Default::default(),
                                 prompt_tokens: 900,
                                 completion_tokens: 200,
                                 cached: Default::default(),
@@ -8176,6 +8268,7 @@ mod tests {
                                 report,
                                 kind: "one-round".to_string(),
                                 usage: bravebot_aichat::protocol::Usage {
+                                    cost: Default::default(),
                                     prompt_tokens: 400,
                                     completion_tokens: 100,
                                     ..Default::default()
@@ -8267,6 +8360,7 @@ mod tests {
         let collected = take_back_an_ended_delegate(
             &mut account,
             bravebot_aichat::protocol::Usage {
+                cost: Default::default(),
                 prompt_tokens: 1200,
                 completion_tokens: 30,
                 cached: bravebot_aichat::protocol::Cached {
@@ -11275,6 +11369,7 @@ mod tests {
                     .collect(),
                 context_tokens: 100,
                 usage: Usage {
+                    cost: Default::default(),
                     prompt_tokens: 100,
                     completion_tokens: 10,
                     ..Usage::default()
@@ -11300,6 +11395,7 @@ mod tests {
             Err(BackendError::from(BedrockError::TooLong(cut_off)).counted(
                 1,
                 Some(Usage {
+                    cost: Default::default(),
                     prompt_tokens: 100,
                     completion_tokens: CEILING,
                     ..Usage::default()

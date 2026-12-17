@@ -114,6 +114,9 @@ pub struct State {
     pub spend: BTreeMap<usize, u64>,
     /// The agent's per-turn timing, preserved when a terminal session resumes here.
     pub timing: BTreeMap<usize, bravebot_agent::timing::Timing>,
+    /// Each completed planner request attributed to the service and model it was sent to
+    /// (SESSION-42), oldest first.
+    pub served: Vec<bravebot_agent::outcome::Served>,
     /// The model the server reported answering with, as of the last turn.
     ///
     /// What answered rather than what was asked for: an endpoint may serve something other than
@@ -360,6 +363,7 @@ impl State {
             split: Default::default(),
             spend: BTreeMap::new(),
             timing: BTreeMap::new(),
+            served: Vec::new(),
             model: None,
             service: None,
             agent: None,
@@ -423,6 +427,7 @@ impl State {
             split: record.split,
             spend: record.spend.clone(),
             timing: record.timing.clone(),
+            served: record.served.clone(),
             model: record.model.clone(),
             agent: record.agent.clone(),
             todos: record.todo_rows(),
@@ -502,6 +507,7 @@ impl State {
             split: Default::default(),
             spend: BTreeMap::new(),
             timing: BTreeMap::new(),
+            served: Vec::new(),
             model: None,
             todos,
             asides: Vec::new(),

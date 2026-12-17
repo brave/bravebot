@@ -531,6 +531,7 @@ fn undoing_a_turn_takes_its_split_back_with_its_tokens() {
                     stated: true,
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             },
             "resumed: {resumed}, the split did not come back from the record with the tokens"
         );

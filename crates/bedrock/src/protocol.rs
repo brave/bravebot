@@ -19,7 +19,7 @@
 //! Nothing here inspects content to make a decision. Text is moved between shapes and handed on with
 //! whatever label it arrived under.
 
-use bravebot_aichat::protocol::{Cached, Effort};
+use bravebot_aichat::protocol::{Cached, Costs, Effort};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -842,6 +842,8 @@ impl From<BedrockUsage> for bravebot_aichat::protocol::Usage {
                 stated: usage.cache_read_input_tokens.is_some()
                     || usage.cache_write_input_tokens.is_some(),
             },
+            // This API states no cost (SESSION-43).
+            cost: Costs::default(),
         }
     }
 }

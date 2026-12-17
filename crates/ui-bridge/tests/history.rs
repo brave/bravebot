@@ -76,6 +76,8 @@ enum Chat {
     /// Answers "done", saying 6 of the 10 prompt tokens came out of its cache and 2 were written
     /// into it.
     AnswersFromTheCache,
+    /// Answers "done", stating in its usage object that the reply cost 0.0025 credits.
+    AnswersWithACost,
     /// Says it is overloaded (529, which a client does not send again) to every request naming
     /// [`STUB_MODEL`], and answers "done" to a request naming any other model.
     OverloadedForTheStubModel,
@@ -191,6 +193,9 @@ fn answer(mut stream: std::net::TcpStream, chat: Chat, held: &mpsc::Sender<()>) 
         let mut usage = json!({"prompt_tokens": prompt_tokens, "completion_tokens": 1});
         if matches!(chat, Chat::AnswersFromTheCache) {
             usage["prompt_tokens_details"] = json!({"cached_tokens": 6, "cache_write_tokens": 2});
+        }
+        if matches!(chat, Chat::AnswersWithACost) {
+            usage["cost"] = json!(0.0025);
         }
         let chunk = json!({"id": "c1", "object": "chat.completion.chunk",
             "model": "stub-model",
@@ -494,7 +499,7 @@ fn a_turn_records_its_split_and_a_resumed_one_adds_to_it() {
     assert_eq!(once["tokens"], 11, "{once}");
     assert_eq!(
         once["split"],
-        json!({"read": 10, "written": 1,
+        json!({"read": 10, "written": 1, "purposes": {"planner": 11},
                "cache_misses": {"unstated": 1, "stated_zero": 0, "cause_not_determined": 0,
                                 "stated_zero_uncached": 0, "cause_not_determined_uncached": 0}}),
         "{once}"
@@ -511,7 +516,7 @@ fn a_turn_records_its_split_and_a_resumed_one_adds_to_it() {
     assert_eq!(twice["tokens"], 22, "{twice}");
     assert_eq!(
         twice["split"],
-        json!({"read": 20, "written": 2,
+        json!({"read": 20, "written": 2, "purposes": {"planner": 22},
                "cache_misses": {"unstated": 2, "stated_zero": 0, "cause_not_determined": 0,
                                 "stated_zero_uncached": 0, "cause_not_determined_uncached": 0}}),
         "{twice}"
@@ -540,7 +545,7 @@ fn a_turn_records_its_cache_figures_inside_the_split_and_a_resumed_one_adds_to_t
     let once = record(&scratch.home());
     assert_eq!(
         once["split"],
-        json!({"read": 10, "written": 1,
+        json!({"read": 10, "written": 1, "purposes": {"planner": 11},
                "cache": {"read_tokens": 6, "written_tokens": 2},
                "cache_misses": {"unstated": 0, "stated_zero": 0, "cause_not_determined": 1,
                                 "stated_zero_uncached": 0, "cause_not_determined_uncached": 4}}),
@@ -557,7 +562,7 @@ fn a_turn_records_its_cache_figures_inside_the_split_and_a_resumed_one_adds_to_t
     let twice = record(&scratch.home());
     assert_eq!(
         twice["split"],
-        json!({"read": 20, "written": 2,
+        json!({"read": 20, "written": 2, "purposes": {"planner": 22},
                "cache": {"read_tokens": 12, "written_tokens": 4},
                "cache_misses": {"unstated": 0, "stated_zero": 0, "cause_not_determined": 2,
                                 "stated_zero_uncached": 0, "cause_not_determined_uncached": 8}}),
@@ -572,6 +577,75 @@ fn a_turn_records_its_cache_figures_inside_the_split_and_a_resumed_one_adds_to_t
     assert_eq!(once["timing"]["1"]["activity"], one_request, "{once}");
     assert_eq!(twice["timing"]["1"]["activity"], one_request, "{twice}");
     assert_eq!(twice["timing"]["2"]["activity"], one_request, "{twice}");
+}
+
+/// A turn taken in the desktop whose reply states what it cost records that cost inside the split,
+/// and a turn taken after a resume adds to it (SESSION-43).
+///
+/// The faults this rejects: saving the split without the stated cost, saving the last turn's cost
+/// alone, and resuming without reading the record's. The service states 0.0025 credits, which is
+/// 2500 millionths, for each reply.
+#[test]
+fn a_turn_records_the_cost_its_reply_states_inside_the_split_and_a_resumed_one_adds_to_it() {
+    let scratch = Scratch::new("bridge-history-cost");
+    let (endpoint, _) = stub_service(Chat::AnswersWithACost);
+
+    let id = take_turn(
+        &scratch.home(),
+        &scratch.project(),
+        &endpoint,
+        None,
+        "first question",
+    );
+    let once = record(&scratch.home());
+    assert_eq!(
+        once["split"]["cost"],
+        json!({"credits_micros": 2_500, "replies": 1}),
+        "{once}"
+    );
+
+    take_turn(
+        &scratch.home(),
+        &scratch.project(),
+        &endpoint,
+        Some(&id),
+        "second question",
+    );
+    let twice = record(&scratch.home());
+    assert_eq!(
+        twice["split"]["cost"],
+        json!({"credits_micros": 5_000, "replies": 2}),
+        "{twice}"
+    );
+}
+
+/// The desktop's cost report, asked after a turn whose reply stated a cost, carries the purpose the
+/// turn's tokens were spent on and the sentence for the stated cost (SESSION-43). Both reach the
+/// report from the session's split when the turn ends.
+///
+/// The faults this rejects: a turn that ends without handing its purposes or its stated cost to
+/// the report, which answers no purpose rows and a null `reportedCost`. The service counts 10 in
+/// and 1 out, all the planner's, and states 0.0025 credits for the one reply.
+#[test]
+fn the_cost_report_after_a_turn_carries_its_purposes_and_the_cost_its_reply_stated() {
+    let scratch = Scratch::new("bridge-report-cost");
+    let (endpoint, _) = stub_service(Chat::AnswersWithACost);
+    let mut window = Window::open(&scratch.home(), &scratch.project(), &endpoint, None);
+    let ended = window.turn("first question");
+    assert_eq!(ended["event"], "turn.done", "{ended}");
+
+    let session = window.session.clone();
+    let answer = window.call("session.report.cost", json!({"session": session}));
+    let report = &answer["ok"];
+    assert_eq!(report["total"], 11, "{answer}");
+    assert_eq!(
+        report["purposes"],
+        json!([{ "purpose": "Planner", "tokens": 11 }]),
+        "{answer}"
+    );
+    let sentence = report["reportedCost"].as_str().unwrap_or_default();
+    assert!(sentence.contains("0.0025"), "{answer}");
+    assert!(sentence.contains("1 reply"), "{answer}");
 }
 
 /// A turn taken in the desktop records the backend that answered it beside the model
@@ -632,7 +706,7 @@ fn undoing_a_desktop_turn_takes_its_split_back_with_its_tokens() {
     assert_eq!(saved["tokens"], 11, "{saved}");
     assert_eq!(
         saved["split"],
-        json!({"read": 10, "written": 1,
+        json!({"read": 10, "written": 1, "purposes": {"planner": 11},
                "cache": {"read_tokens": 6, "written_tokens": 2},
                "cache_misses": {"unstated": 0, "stated_zero": 0, "cause_not_determined": 1,
                                 "stated_zero_uncached": 0, "cause_not_determined_uncached": 4}}),
@@ -1070,7 +1144,7 @@ fn a_failed_turn_keeps_its_spend_and_its_task_list() {
     assert_eq!(saved["spend"], json!({"1": 107}), "{saved}");
     assert_eq!(
         saved["split"],
-        json!({"read": 100, "written": 7,
+        json!({"read": 100, "written": 7, "purposes": {"planner": 107},
                "cache_misses": {"unstated": 1, "stated_zero": 0, "cause_not_determined": 0,
                                 "stated_zero_uncached": 0, "cause_not_determined_uncached": 0}}),
         "the failed turn's tokens were not divided as the service counted them: {saved}"
@@ -1108,7 +1182,7 @@ fn a_stopped_turn_keeps_its_spend_its_wall_time_and_its_task_list() {
     assert_eq!(saved["spend"], json!({"1": 107}), "{saved}");
     assert_eq!(
         saved["split"],
-        json!({"read": 100, "written": 7,
+        json!({"read": 100, "written": 7, "purposes": {"planner": 107},
                "cache_misses": {"unstated": 1, "stated_zero": 0, "cause_not_determined": 0,
                                 "stated_zero_uncached": 0, "cause_not_determined_uncached": 0}}),
         "the stopped turn's tokens were not divided as the service counted them: {saved}"

@@ -345,6 +345,8 @@ pub struct BridgeReporter {
     /// The session's credits spent, read for a usage update's cost where the session spends them
     /// (TURN-8). Set together with `window`.
     spend_limit: Option<bravebot_agent::SpendLimit>,
+    /// The turn's own requests attributed to a service and model (SESSION-42).
+    served: Vec<bravebot_agent::outcome::Served>,
 }
 
 impl BridgeReporter {
@@ -366,6 +368,7 @@ impl BridgeReporter {
             mode: None,
             window: None,
             spend_limit: None,
+            served: Vec::new(),
         }
     }
 
@@ -483,6 +486,12 @@ impl BridgeReporter {
         self.spent
     }
 
+    /// The turn's own requests attributed to a service and model, in order, taken once at the
+    /// turn's end for the session to keep (SESSION-42). The turn number is the caller's to set.
+    pub fn take_served(&mut self) -> Vec<bravebot_agent::outcome::Served> {
+        std::mem::take(&mut self.served)
+    }
+
     /// The task list the turn last wrote, whichever way it ended. Empty where it wrote none.
     pub fn task_list(&self) -> &[Row] {
         &self.task_list
@@ -549,6 +558,13 @@ impl BridgeReporter {
 }
 
 impl Reporter for BridgeReporter {
+    fn request_served(&mut self, served: bravebot_agent::outcome::Served) {
+        if let Some(reports) = &self.reports {
+            crate::reports::hold(reports).request_served(served.clone());
+        }
+        self.served.push(served);
+    }
+
     fn spent(&mut self, spent: bravebot_agent::Spent) {
         self.spent = Some(spent);
         if let Some(reports) = &self.reports {
