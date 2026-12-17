@@ -537,7 +537,9 @@ try {
   await triggerSays(/brave/)
   await search.press('Escape')
   await page.locator('.model-popover').waitFor({ state: 'hidden' })
-  assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), [], 'a conversation-only pick records nothing')
+  // No `model.set` is checked for here: nothing signals a request that was not sent. The renderer's
+  // requests reach the fixture in order, so the check is made once Session Status's request has
+  // arrived, below, after which a `model.set` sent for either pick would have arrived too (TS-005).
   // The switch stays where it was left while this chat is open, so a second chat-only pick here
   // needs no second turn of it.
   await trigger.click()
@@ -547,7 +549,6 @@ try {
   await triggerSays(/sonnet/)
   await search.press('Escape')
   await page.locator('.model-popover').waitFor({ state: 'hidden' })
-  assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), [], 'a second conversation-only pick records nothing either')
   // Session Status asks about the model this chat sends on, the chat-only pick, and not the
   // configured default a new chat would open on.
   await app.evaluate(() => { globalThis.modelTest.statuses = [] })
@@ -555,6 +556,7 @@ try {
   const statusDialog = page.getByRole('dialog', { name: 'Session status', exact: true })
   await statusDialog.waitFor()
   assert.deepEqual((await app.evaluate(() => globalThis.modelTest.statuses)).map((params) => params?.model), ['openrouter/anthropic/claude-sonnet-4.5'], 'Session Status asks about the chat-only pick')
+  assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), [], 'neither conversation-only pick records anything')
   assert.match(await statusDialog.innerText(), /claude-sonnet-4\.5/)
   await page.keyboard.press('Escape')
   await statusDialog.waitFor({ state: 'hidden' })
@@ -596,9 +598,12 @@ try {
   await triggerSays(/haiku/)
   await search.press('Escape')
   await page.locator('.model-popover').waitFor({ state: 'hidden' })
-  assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), [], 'a chat-only pick after moving away and back records nothing')
   await startNewChat()
   await triggerSays(/haiku/)
+  // The New chat's trust question, which `startNewChat` answers, is asked only once its
+  // `session.new` has been answered. That request reaches the fixture after any `model.set` the pick
+  // above sent, so the check that none was sent is made only now (TS-005).
+  assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), [], 'a chat-only pick after moving away and back records nothing')
   console.log('PASS: with Use for new chats off, no model.set is sent, the switch stays off in that chat, also after moving to another chat and back, and a New chat opens on the configured default with it on')
 
   // A pick the bridge could not save is shown as a problem; the open chat still sends on the new
