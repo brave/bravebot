@@ -578,6 +578,7 @@ fn an_unanswerable_path_request_refuses() {
 /// waiting is about something else, so one read as this would open a path on a person's word about
 /// one write or one host.
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_path_request_is_put_to_the_window_and_takes_no_answer_but_its_own() {
     for other in [
         Reply::Write(WriteDecision::approve()),

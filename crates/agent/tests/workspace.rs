@@ -17978,6 +17978,7 @@ fn a_workspace_given_what_the_session_kept_has_the_files_it_touched() {
 /// a workspace for each turn gives it what the session kept, and the grant is among it, so the next
 /// turn's programs still reach the path. A workspace not given it holds none.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_workspace_given_what_the_session_kept_has_the_paths_it_was_let_reach() {
     let scratch = Scratch::new("kept-path-reach");
     let first = Workspace::new(&scratch.path).expect("workspace");
