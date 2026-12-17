@@ -51,6 +51,11 @@ export interface Queued {
   /** Which command the waiting `loop` line is: `/loop`, or `/after` (LOOP-18). */
   loopKind?: LoopKind
   /**
+   * Set for a typed `/watch` line that waits for the turn: its argument. It is asked of the bridge
+   * when the turn ends and is never sent as a prompt (FSWATCH-13, CMD-8).
+   */
+  watch?: string
+  /**
    * Set for a typed `/recap` line that waits for the turn, which the bridge refused while it ran
    * (CMD-16). It is asked of the bridge when the turn ends and is never sent as a prompt.
    */
