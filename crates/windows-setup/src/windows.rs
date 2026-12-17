@@ -1,6 +1,7 @@
 //! This module holds the setup program's calls to Windows. They find where the app goes, write its
 //! Start menu entry and Apps list entry, keep to one setup program at a time, run it as an
-//! administrator, keep DLLs from loading from where it runs and tell a person what went wrong.
+//! administrator, keep DLLs from loading from where it runs and tell a person what went wrong. The
+//! module also holds the hash of the payload that the setup program was built with.
 //!
 //! These are the crate's only `unsafe` blocks. Each makes a call with the arguments the call
 //! documents, and decides nothing inside the block.
@@ -9,6 +10,7 @@ use crate::Error;
 use crate::install::DISPLAY_NAME;
 use std::env;
 use std::path::{Path, PathBuf};
+use std::ptr;
 use windows::Win32::Foundation::{
     BOOL, CloseHandle, ERROR_FILE_NOT_FOUND, HANDLE, HWND, WAIT_ABANDONED, WAIT_OBJECT_0,
 };
@@ -40,6 +42,35 @@ use windows::core::{GUID, HSTRING, Interface, PCWSTR, PROPVARIANT};
 /// This key holds the Apps list entry. Brave's browser names its own `BraveSoftware Brave-Browser`.
 const UNINSTALL_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BraveSoftware Brave Bot Desktop";
+
+/// contrib/sign-windows-app.py finds this in the section `.bbsetup` by its magic, and writes the
+/// SHA-256 of the payload after it. payload.rs says why the hash is here.
+#[repr(C)]
+struct PayloadHash {
+    magic: [u8; 8],
+    sha256: [u8; 32],
+}
+
+#[allow(
+    unsafe_code,
+    reason = "puts the payload's hash into a section of its own, where the signing script finds it"
+)]
+#[used]
+#[unsafe(link_section = ".bbsetup")]
+static PAYLOAD_HASH: PayloadHash = PayloadHash {
+    magic: *b"BBDIGEST",
+    sha256: [0; 32],
+};
+
+/// Returns the SHA-256 of the payload this program was built with, or zeros for one built without.
+#[allow(
+    unsafe_code,
+    reason = "reads the hash volatile, since the compiler would take it for the zeros it was built with"
+)]
+pub fn payload_hash() -> [u8; 32] {
+    // SAFETY: the static is initialised and aligned, and nothing writes it while the program runs.
+    unsafe { ptr::read_volatile(&raw const PAYLOAD_HASH.sha256) }
+}
 
 /// Makes Windows load the DLLs this program loads from now on only from System32. Otherwise it
 /// would first look in the program's directory, such as Downloads, where others may have put a DLL

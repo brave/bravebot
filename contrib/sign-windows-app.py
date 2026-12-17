@@ -22,6 +22,12 @@ whole:
     trailer    = b'BBSETUP\\0', u32 format 1, u32 compression 1, u64 payload offset, u64 payload
                  length, the payload's SHA-256
 
+The script also writes the payload's SHA-256 into the stub's section `.bbsetup`. There the
+cross-build left the magic b'BBDIGEST' and 32 zero bytes, and the hash replaces the zeros. Windows
+maps the section into memory when the setup program starts. So the setup program can check that the
+payload it reads from its file is the one it was signed with, even if the file changed after UAC
+checked its signature.
+
 All numbers are little-endian, and the entries are sorted by name. The bundle's files are under
 `app/`, the signed launcher is `launcher.exe`, and a signed copy of the stub alone is `setup.exe`,
 which the installer leaves behind to uninstall with. The padding makes everything before the
@@ -90,6 +96,8 @@ RESERVED = frozenset(
     + [f'{port}{number}' for port in ('COM', 'LPT') for number in [*'123456789', '¹', '²', '³']])
 
 MAGIC = b'BBSETUP\0'
+HASH_SECTION = b'.bbsetup'
+HASH_MAGIC = b'BBDIGEST'
 FORMAT_VERSION = 1
 DEFLATE = 1
 TRAILER_BYTES = 64
@@ -147,6 +155,7 @@ def _sign_and_package(signing, app_tar, out_setup):
             _check_machine(path, MACHINES[arch])
         if _certificate_table(stub) != (0, 0):
             raise Refusal(f'{STUB} is signed already')
+        hash_offset = _hash_offset(stub)
         uninstaller = join(work, 'setup.exe')
         copyfile(stub, uninstaller)
         _sign(signing, [*executables, launcher, uninstaller], work)
@@ -154,7 +163,7 @@ def _sign_and_package(signing, app_tar, out_setup):
         entries += [('launcher.exe', launcher), ('setup.exe', uninstaller)]
         entries.sort(key=lambda entry: entry[0].encode())
         setup = join(work, 'out.exe')
-        _assemble(stub, entries, setup)
+        _assemble(stub, hash_offset, entries, setup)
         unsigned_length = getsize(setup)
         _sign(signing, [setup], work)
         _check_signature(signing, setup, unsigned_length)
@@ -307,6 +316,34 @@ def _certificate_table(path):
     return result
 
 
+# This returns where in the stub the payload's SHA-256 goes: after the magic at the start of the
+# section `.bbsetup`.
+def _hash_offset(path):
+    offset = _pe_offset(path)
+    with open(path, 'rb') as handle:
+        handle.seek(offset + 4)
+        header = handle.read(20)
+        if len(header) < 20:
+            raise Refusal(f'{basename(path)} is not a PE file')
+        count = unpack_from('<H', header, 2)[0]
+        handle.seek(offset + 24 + unpack_from('<H', header, 16)[0])
+        table = handle.read(40 * count)
+        if len(table) < 40 * count:
+            raise Refusal(f'{basename(path)} ends inside its section table')
+        sections = [unpack_from('<8sIIII', table, 40 * index) for index in range(count)]
+        found = [section for section in sections if section[0] == HASH_SECTION]
+        if len(found) != 1:
+            raise Refusal(f'{basename(path)} does not have one section {HASH_SECTION.decode()}')
+        _, virtual_size, _, raw_size, raw_offset = found[0]
+        expected = HASH_MAGIC + bytes(32)
+        handle.seek(raw_offset)
+        if min(virtual_size, raw_size) < len(expected) or handle.read(len(expected)) != expected:
+            raise Refusal(f'{basename(path)} does not have the magic and room for a hash in '
+                          f'{HASH_SECTION.decode()}')
+    result = raw_offset + len(HASH_MAGIC)
+    return result
+
+
 # signtool gets absolute paths with names chosen here, so that none can be taken for an option, and
 # signtool picks how to sign a file by its contents and not by an extension the tar chose. The names
 # also keep the command line short.
@@ -323,7 +360,7 @@ def _sign(signing, paths, work):
         replace(name, path)
 
 
-def _assemble(stub, entries, path):
+def _assemble(stub, hash_offset, entries, path):
     with open(path, 'xb') as out:
         with open(stub, 'rb') as handle:
             copyfileobj(handle, out)
@@ -344,6 +381,8 @@ def _assemble(stub, entries, path):
         length = out.tell() - offset
         out.write(b'\0' * (-(out.tell() + TRAILER_BYTES) % 8))
         out.write(MAGIC + pack('<IIQQ', FORMAT_VERSION, DEFLATE, offset, length) + payload.digest())
+        out.seek(hash_offset)
+        out.write(payload.digest())
 
 
 # signtool puts the certificate table at the end of the file. The stub finds the trailer right

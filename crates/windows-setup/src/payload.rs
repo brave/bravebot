@@ -16,6 +16,13 @@
 //! | length of the payload | u64 |
 //! | SHA-256 of the payload | 32 |
 //!
+//! The trailer's SHA-256 is also in the setup program's section `.bbsetup`, where the script writes
+//! it before signing. The setup program refuses a payload whose hash differs from the one there.
+//! Windows maps the section into memory when the program starts, and nothing can change it there.
+//! The file the program started from can change, though: it can be renamed while the program runs,
+//! and another file put in its place. This matters for an install for the machine, which runs as an
+//! administrator after UAC checked the signature of a file in a directory that others may write.
+//!
 //! Every integer is little-endian. Uncompressed, the payload is a list of files, each a u16 length,
 //! that many bytes of name in UTF-8 with `/` between the parts, a u64 size and that many bytes, and
 //! the list ends with a length of zero. Nothing else is in it: no directories, links or modes.
@@ -49,14 +56,25 @@ pub struct Trailer {
 }
 
 /// Read the payload of `file`, an executable with a payload as above, and hand each file in it to
-/// `visit` with its name and contents. Whatever `visit` was handed is only to be kept if this then
-/// returns `Ok`: only then has the whole payload been read and found to have the hash it should.
-pub fn read<F, V>(file: &mut F, mut visit: V) -> Result<(), Error>
+/// `visit` with its name and contents. `sha256` is the hash from the section `.bbsetup`. Whatever
+/// `visit` was handed is only to be kept if this then returns `Ok`: only then has the whole payload
+/// been read and found to have that hash.
+pub fn read<F, V>(file: &mut F, sha256: &[u8; 32], mut visit: V) -> Result<(), Error>
 where
     F: Read + Seek,
     V: FnMut(&str, &mut dyn Read) -> Result<(), Error>,
 {
+    if *sha256 == [0; 32] {
+        return Err(Error::new(
+            "this program carries no payload: run the installer a release built",
+        ));
+    }
     let trailer = find_trailer(file)?;
+    if trailer.sha256 != *sha256 {
+        return Err(Error::new(
+            "the payload is not the one this program was built with: its file changed after it started",
+        ));
+    }
     file.seek(SeekFrom::Start(trailer.offset))?;
     let mut hashing = Hashing {
         inner: file.take(trailer.length),
@@ -355,6 +373,31 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_payload_other_than_the_one_the_program_was_built_with() {
+        let files = [("launcher.exe", b"MZ launcher".as_slice())];
+        let built_with = setup_program(&files, Compression::Stored, None);
+        let sha256 = find_trailer(&mut Cursor::new(&built_with)).unwrap().sha256;
+        let other = setup_program(
+            &[("launcher.exe", b"MZ another launcher".as_slice())],
+            Compression::Stored,
+            None,
+        );
+        let error = read_all_with(other, &sha256).unwrap_err();
+        assert!(error.to_string().contains("not the one"), "{error}");
+    }
+
+    #[test]
+    fn refuses_to_read_without_the_hash_of_a_release() {
+        let executable = setup_program(
+            &[("launcher.exe", b"MZ".as_slice())],
+            Compression::Stored,
+            None,
+        );
+        let error = read_all_with(executable, &[0; 32]).unwrap_err();
+        assert!(error.to_string().contains("carries no payload"), "{error}");
+    }
+
+    #[test]
     fn refuses_a_trailer_that_points_outside_the_file() {
         let mut executable = setup_program(
             &[("launcher.exe", b"MZ".as_slice())],
@@ -409,9 +452,18 @@ mod tests {
         }
     }
 
+    /// Reads `executable` as a setup program does whose section holds the hash in its trailer.
     fn read_all(executable: Vec<u8>) -> Result<Vec<(String, Vec<u8>)>, Error> {
+        let sha256 = find_trailer(&mut Cursor::new(&executable))?.sha256;
+        read_all_with(executable, &sha256)
+    }
+
+    fn read_all_with(
+        executable: Vec<u8>,
+        sha256: &[u8; 32],
+    ) -> Result<Vec<(String, Vec<u8>)>, Error> {
         let mut result = Vec::new();
-        read(&mut Cursor::new(executable), |name, contents| {
+        read(&mut Cursor::new(executable), sha256, |name, contents| {
             let mut bytes = Vec::new();
             contents.read_to_end(&mut bytes)?;
             result.push((name.to_string(), bytes));

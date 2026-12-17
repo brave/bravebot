@@ -36,7 +36,9 @@ fn install(scope: Scope, layout: &Layout, options: &Options) -> Result<(), Error
     let executable = env::current_exe()?;
     let mut file = File::open(&executable).map_err(Error::at("open", &executable))?;
     install::install(layout, VERSION, |staging| {
-        payload::read(&mut file, |name, contents| unpack(staging, name, contents))
+        payload::read(&mut file, &windows::payload_hash(), |name, contents| {
+            unpack(staging, name, contents)
+        })
     })?;
     register(scope, layout, options.system_level)?;
     install::remove_inactive(layout, VERSION);

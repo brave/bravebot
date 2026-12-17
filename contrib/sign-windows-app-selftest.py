@@ -73,6 +73,11 @@ DATA = {
     'locales/en-US.pak': b'pak',
 }
 
+# These are where the section table of a stub that `_stub` builds begins, and where the hash goes in
+# a stub with one section.
+HASH_SECTION_AT = 64 + 24 + 240
+HASH_AT = HASH_SECTION_AT + 40 + 8
+
 SIGNTOOL_ARGS = 'sign /t http://timestamp.example /fd sha256 /sm'
 THUMBPRINT = '0123456789abcdef0123456789abcdef01234567'
 
@@ -118,7 +123,7 @@ class Fixture(TestCase):
         members = [(root, None), (f'{root}/resources', None), (f'{root}/locales', None)]
         members += [(f'{root}/{path}', _pe(machine, path.encode())) for path in EXECUTABLES]
         members += [(f'{root}/{path}', content) for path, content in DATA.items()]
-        members += [(STUB, _pe(machine, b'stub')), (LAUNCHER, _pe(machine, b'launcher'))]
+        members += [(STUB, _stub(machine)), (LAUNCHER, _pe(machine, b'launcher'))]
         if change:
             members = change(members)
         result = _tar(join(self.work, name), [_member(*member) for member in members])
@@ -145,10 +150,11 @@ class SignWindowsAppTest(Fixture):
     def test_the_installer_is_the_stub_with_the_signed_files_and_a_trailer_then_signed(self):
         out = self._run(self._app_tar())
         self.assertEqual(0, out.status, out.errors)
-        stub = _pe(X64, b'stub')
+        stub = _stub(X64)
         setup = Installer(out.setup)
         security = _directory(stub)
-        self.assertEqual(stub[:security] + stub[security + 8:],
+        with_hash = stub[:HASH_AT] + setup.payload_hash + stub[HASH_AT + 32:]
+        self.assertEqual(with_hash[:security] + with_hash[security + 8:],
                          setup.data[:security] + setup.data[security + 8:len(stub)])
         self.assertEqual(len(stub), setup.payload_offset)
         self.assertEqual(setup.certificate_offset, setup.trailer_end)
@@ -175,7 +181,8 @@ class SignWindowsAppTest(Fixture):
         setup = Installer(out.setup)
         self.assertEqual((0, 0), (setup.certificate_offset, setup.certificate_size))
         self.assertEqual(len(setup.data), setup.trailer_end)
-        self.assertEqual(_pe(X64, b'stub'), setup.files['setup.exe'])
+        self.assertEqual(_stub(X64), setup.files['setup.exe'])
+        self.assertEqual(setup.payload_hash, setup.data[HASH_AT:HASH_AT + 32])
         self.assertEqual(_pe(X64, b'Brave Bot.exe'), setup.files['app/Brave Bot.exe'])
 
     def test_nothing_runs_without_every_setting(self):
@@ -286,8 +293,23 @@ class SignWindowsAppTest(Fixture):
                 self.assertEqual(1, out.status)
                 self.assertIn('not a PE file', out.errors)
 
+    def test_a_stub_without_one_section_for_the_hash_of_the_payload_is_refused(self):
+        for case, stub in {
+            'no section': _pe(X64, b'stub'),
+            'two sections': _stub(X64, sections=2),
+            'another magic': _stub(X64, slot=b'BBDIGESX' + bytes(32)),
+            'a hash already': _stub(X64, slot=b'BBDIGEST' + bytes(31) + b'\1'),
+            'too small a section': _stub(X64, size=39),
+            'a table past the end': _stub(X64)[:HASH_SECTION_AT + 20],
+        }.items():
+            with self.subTest(case=case):
+                out = self._run(self._app_tar(change=_replacing(STUB, stub)))
+                self.assertEqual(1, out.status)
+                self.assertIn(STUB, out.errors)
+                self.assertEqual([], self._calls())
+
     def test_a_signed_stub_is_refused(self):
-        out = self._run(self._app_tar(change=_replacing(STUB, _signed(_pe(X64, b'stub')))))
+        out = self._run(self._app_tar(change=_replacing(STUB, _signed(_stub(X64)))))
         self.assertEqual(1, out.status)
         self.assertIn('signed already', out.errors)
         self.assertEqual([], self._calls())
@@ -467,6 +489,7 @@ class Installer:
         self.certificate_offset, self.certificate_size = unpack_from('<II', self.data, _directory(self.data))
         self.trailer_end = self.certificate_offset or len(self.data)
         trailer = self.data[self.trailer_end - 64:self.trailer_end]
+        self.payload_hash = trailer[32:]
         magic, version, compression, self.payload_offset, length = unpack_from('<8sIIQQ', trailer)
         if (magic, version, compression) != (b'BBSETUP\0', 1, 1):
             raise AssertionError(f'trailer {trailer!r}')
@@ -512,6 +535,20 @@ def _pe(machine, body):
     coff = b'PE\0\0' + pack('<HHIIIHH', machine, 0, 0, 0, 0, 240, 0x22)
     optional = pack('<H', 0x20B) + bytes(238)
     result = dos + coff + optional + body
+    return result
+
+
+# This builds the setup program as the cross-build does, as far as the script can tell: a PE file
+# whose one section `.bbsetup` holds the magic and room for the payload's hash, unless `slot` says
+# otherwise.
+def _stub(machine, slot=b'BBDIGEST' + bytes(32), size=40, sections=1):
+    dos = b'MZ' + bytes(58) + pack('<I', 64)
+    coff = b'PE\0\0' + pack('<HHIIIHH', machine, sections, 0, 0, 0, 240, 0x22)
+    optional = pack('<H', 0x20B) + bytes(238)
+    table = b''.join(pack('<8sIIIIIIHHI', b'.bbsetup', size, 0x1000 * (1 + index), size,
+                          HASH_SECTION_AT + 40 * sections + 40 * index, 0, 0, 0, 0, 0x40000040)
+                     for index in range(sections))
+    result = dos + coff + optional + table + slot * sections + b'stub'
     return result
 
 
