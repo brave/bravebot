@@ -10,8 +10,12 @@ jna = "5.19.1"
 # What the generated Kotlin's futures run on.
 coroutines = "1.11.0"
 junit = "4.13.2"
-# The Kotlin the Android Gradle plugin builds with, which the plain Kotlin module uses as well.
-kotlin = "2.2.10"
+# The Kotlin the app is built with, and so the version of the Compose compiler plugin, which has to
+# match it.
+kotlin = "2.5.0"
+# The Compose libraries, each at the version this release of the bill of materials names.
+compose-bom = "2026.12.00"
+activity-compose = "1.13.0"
 
 # Libraries the Android Gradle plugin's lint tool runs on, which the plugin chooses and whose
 # versions have advisories. They are not dependencies of the app: the root build.gradle.kts gives the
@@ -25,8 +29,16 @@ lint-httpclient = "4.5.14"
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 junit = { module = "junit:junit", version.ref = "junit" }
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
+compose-ui = { module = "androidx.compose.ui:ui" }
+compose-foundation = { module = "androidx.compose.foundation:foundation" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-ui-test = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

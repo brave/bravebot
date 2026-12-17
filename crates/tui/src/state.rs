@@ -771,6 +771,9 @@ pub struct Session {
     /// separable from the one they cannot: what was spent waiting on them, and what was spent
     /// waiting on the model.
     timing: std::collections::BTreeMap<usize, bravebot_agent::timing::Timing>,
+    /// Each completed planner request attributed to the service and model it was sent to
+    /// (SESSION-42), oldest first.
+    attributed: Vec<bravebot_agent::outcome::Served>,
     /// How large the last request was, and the budget it is compacted at.
     ///
     /// Not the same figure as [`Session::tokens`], which adds every round of every turn together
@@ -1557,6 +1560,7 @@ impl Session {
             split: Default::default(),
             spend: std::collections::BTreeMap::new(),
             timing: std::collections::BTreeMap::new(),
+            attributed: Vec::new(),
             occupancy: Occupancy::Unmeasured,
             served: None,
             recorded_model: None,
@@ -2016,8 +2020,10 @@ impl Session {
         self.tokens = 0;
         self.split = Default::default();
         self.spend_limit.forget_credits();
+        self.spend_limit.forget_the_question_ahead();
         self.spend.clear();
         self.timing.clear();
+        self.attributed.clear();
         // Goes with the spend rather than staying like the chosen model: it describes the prompt the
         // cleared conversation sent, and the panel prints it beside a cost that is now zero.
         self.cached = None;
@@ -4622,9 +4628,13 @@ impl Session {
 
     /// [`Session::end_aside`] for a model call that reported its usage, so that the cost is
     /// charged with how it divides into what was read and what was written.
-    pub fn end_aside_of(&mut self, usage: bravebot_aichat::protocol::Usage) {
+    pub fn end_aside_of(
+        &mut self,
+        purpose: bravebot_agent::outcome::Purpose,
+        usage: bravebot_aichat::protocol::Usage,
+    ) {
         self.end_aside(usage.total());
-        self.charged_split(bravebot_session::sessions::Split::of_usage(usage));
+        self.charged_split(bravebot_session::sessions::Split::of_usage(purpose, usage));
     }
 
     /// Leave a manifest run the session started, adding what it cost to the session's total.

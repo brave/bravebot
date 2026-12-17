@@ -57,6 +57,55 @@ pub(crate) fn quiet_firing(fired: Option<&str>) -> bool {
     bravebot_schedule::is_quiet_firing(fired, quiet_env.as_deref())
 }
 
+/// What a capped entry's firing may spend, which `run-now` put in the child's environment, or
+/// `None` for a run that is not a firing or whose entry has no cap (SCHEDULE-14).
+pub(crate) fn allowance(fired: Option<&str>) -> Option<bravebot_config::limit::Limit> {
+    fired?;
+    let value = std::env::var(bravebot_schedule::firing::ALLOWANCE_VARIABLE).ok()?;
+    bravebot_schedule::allowance::granted(&value)
+}
+
+/// `task` held to what a capped entry's firing was given (SCHEDULE-14). A token allowance lowers
+/// the run's token limit to it, or leaves the person's own `--max-tokens` where that is lower. A
+/// credit allowance is a session spend limit, which a run with nobody to ask is stopped by (TURN-8).
+pub(crate) fn held_to(
+    mut task: bravebot_agent::turn::Task,
+    granted: bravebot_config::limit::Limit,
+) -> bravebot_agent::turn::Task {
+    match granted.unit {
+        bravebot_config::limit::Unit::Tokens => {
+            task.limits.tokens = Some(
+                task.limits
+                    .tokens
+                    .map_or(granted.figure, |own| own.min(granted.figure)),
+            );
+            task
+        }
+        bravebot_config::limit::Unit::Credits => task.with_spend_limit(
+            bravebot_agent::spend_limit::SpendLimit::new(Some(granted)),
+            0,
+        ),
+    }
+}
+
+/// Write what this firing spent to the file `run-now` named, as two numbers and nothing else, so
+/// the driver settles the entry's ledger from counts and never from what the run printed
+/// (SCHEDULE-14). A firing with no such file has nothing to write.
+pub(crate) fn write_usage(fired: Option<&str>, tokens: u64, credits: u64) {
+    if fired.is_none() {
+        return;
+    }
+    let Some(path) = std::env::var_os(bravebot_schedule::firing::USAGE_VARIABLE) else {
+        return;
+    };
+    if let Err(error) = bravebot_agent::home::replace(
+        std::path::Path::new(&path),
+        bravebot_schedule::allowance::usage_text(tokens, credits),
+    ) {
+        eprintln!("{error}");
+    }
+}
+
 /// Keep the question a firing of `id` stopped at, where it stopped at one, and say so on stderr.
 pub(crate) fn record_firing(id: &str, asked: Option<&bravebot_core::ask::Asking>) {
     if let Some(sentence) = bravebot_schedule::record_firing(id, asked) {
@@ -90,6 +139,25 @@ fn finish(reply: Reply) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_allowance_a_firing_was_given_lowers_what_the_run_may_spend_and_never_raises_it() {
+        use bravebot_agent::turn::Task;
+        use bravebot_config::limit::Limit;
+        let tokens = |task: &Task| task.limits.tokens;
+        let held = held_to(Task::new("p"), Limit::tokens(900));
+        assert_eq!(tokens(&held), Some(900));
+        let mut lower = Task::new("p");
+        lower.limits.tokens = Some(400);
+        assert_eq!(tokens(&held_to(lower, Limit::tokens(900))), Some(400));
+        let mut higher = Task::new("p");
+        higher.limits.tokens = Some(5000);
+        assert_eq!(tokens(&held_to(higher, Limit::tokens(900))), Some(900));
+        let credits = held_to(Task::new("p"), Limit::credits(3));
+        assert_eq!(credits.spend_limit.limit(), Some(Limit::credits(3)));
+        assert_eq!(tokens(&credits), None);
+        assert_eq!(held.spend_limit.limit(), None);
+    }
 
     #[test]
     fn the_mode_is_read_only_unless_a_flag_was_typed() {

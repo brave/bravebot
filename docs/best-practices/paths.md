@@ -214,6 +214,17 @@ passes. A variable that names a directory the program reads configuration from c
 the program runs files from that directory, even though the directory also holds
 credentials ([BACKEND-65](../specs/backends.md#BACKEND-65)).
 
+A list also names the variables that choose where a request carrying a credential goes, which run
+no code. A program started with the person's access to a credential reads a service definition, an
+endpoint or a certificate from a place a variable names, and a file a stage wrote there sends the
+token to a host the stage chose. Such a variable that names a file or a directory is listed with
+the same kinds and removed on the same test as a code selector. A variable that holds a URL in the
+person's environment names no path a stage writes and is recorded as kept. The register in
+[SANDBOX-30](../specs/sandboxing.md#SANDBOX-30) has a row for each such start and says which of
+these variables its list removes, which it keeps and why, and which have not been checked and
+under which issue. A diff that adds a credentialed start adds its row, and a diff that lists a
+variable changes its row.
+
 A program bravebot starts for itself is one the person and the project did not ask to run. A `run`
 stage, a `run` command in the background, a hook, a language server and a line typed at the `!`
 prompt run commands the person or the project chose, so they are kept starts. A start of
@@ -235,7 +246,10 @@ In a diff that adds or changes the start of a program bravebot starts for itself
 the program's launcher and documentation for every variable that names an interpreter, a plugin or
 module directory, a configuration directory it runs files from, or a wrapper to run first. Each one
 is either in the generic table, listed in the start's own names with tests, or the diff says why the
-program never reads it. A program that is a script found under another program's name (an asdf or pyenv
+program never reads it. For a start with the person's access to a credential, a reviewer also
+reads the program's documentation for every variable that names a service definition, an endpoint,
+a proxy or a certificate, and checks the program's row in the register in
+[SANDBOX-30](../specs/sandboxing.md#SANDBOX-30) against it. A program that is a script found under another program's name (an asdf or pyenv
 shim, an `aws` from pip or Homebrew) is a bash or Python program, so the names of the interpreter
 and of the shell are in the generic table. Which names a program reads is recorded in SANDBOX-30 as
 run or as read from source, with the version, and a name read from source alone is not described as run. A variable the launcher reads that is in neither breaks the rule. A

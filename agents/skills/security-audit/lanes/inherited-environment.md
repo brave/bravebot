@@ -86,6 +86,14 @@ entry of which is a socket outside every stage-writable directory, and
 check that passes a file the account can write when a confined stage could have written it (the
 `outside_stage_writable` test in `programs.rs`).
 
+**Whether a credentialed start's register row is true.** For a start with the person's access to a
+credential (`aws`, `gcloud`, `ssh`, `git`, `gh`), read the program's documentation and source for
+every variable that names a service definition, an endpoint, a proxy or a certificate. A variable
+that names a file or directory a stage may write, and that changes the host a request carrying the
+credential goes to, belongs in the start's list even though it runs no code. Compare each with the
+start's row in the register in SANDBOX-30 (the table after `<!-- credential-destination-rows -->`).
+A variable that is in neither the list nor the register is a candidate.
+
 ### Already known, not to be filed again
 
 These are tracked. Name the issue in `already_tracked` instead of filing a candidate:
@@ -107,6 +115,7 @@ editor, an MCP server, and the destination program of a scheduled entry. These r
 program with the person's environment on purpose, and the code they choose is the person's. The
 start of bravebot's own executable. A variable the person exported to point bravebot at a program they
 meant to run, where the start is of a program the person chose. A selector that only changes where a
-program reads data and runs no code of the person's choosing. A finding whose whole content is that
+program reads data, runs no code of the person's choosing and does not choose where a request
+carrying a credential goes. A finding whose whole content is that
 the environment can be set: name the program, the variable its launcher reads, the code that variable
 makes it run and the line of the start that passes it on, or do not file it.

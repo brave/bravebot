@@ -1,6 +1,6 @@
 # Mobile app shell
 
-Status: not built. This page is what the native apps of the [remaining work](implementation-plan.md#remaining-work-in-order) implement: Compose on Android, and UIKit on iPhone and iPad, over one Rust core. Where it and the plan differ, the plan governs. A connection whose answers are empty (a `read` grant) offers no send, cancel or answer, and pairing, the kept pairing and pending-send records, and the wide-window layout are in the plan's scope.
+Status: the Android transcript and composer are built, and the rest is not. This page is what the native apps of the [remaining work](implementation-plan.md#remaining-work-in-order) implement: Compose on Android, and UIKit on iPhone and iPad, over one Rust core. Where it and the plan differ, the plan governs. A connection whose answers are empty (a `read` grant) offers no send, cancel or answer, and pairing, the kept pairing and pending-send records, and the wide-window layout are in the plan's scope.
 
 ## Purpose
 
@@ -49,7 +49,7 @@ The composer is the desktop's two-tier object: a message box with a round send c
 |---|---|
 | `awaiting_trust` | The box is disabled, and the trust card is pinned above it. |
 | `idle`, `completed`, `failed`, `cancelled` | Send is available once there is text. |
-| `running`, `waiting` | The round control becomes a stop control labelled Cancel. The field stays editable so the draft can be written, but it cannot be sent. There is no queue. The control keeps its size, so nothing moves. |
+| `running`, `waiting` | The round control becomes a stop control labelled Cancel. The field stays editable so the draft can be written, but it cannot be sent. There is no queue. The control stays at the end of the box. |
 | `detached`, or a view that has `ended` | Disabled with the reason (closed, connection lost, sequence gap). No recovery is claimed. |
 
 ### Empty session
@@ -80,4 +80,4 @@ Escaping and the reading of approval payloads are the Rust core's ([work out eac
 
 Each shell's dependencies are reviewed under [decision 9](decisions-and-tradeoffs.md#9-mobile-dependencies-and-builds) when it lands, and recorded in [app-dependencies.md](app-dependencies.md). The shells use the platform's own UI libraries, with no navigation library, UI kit or state framework beyond them.
 
-The Android app is a Gradle project in `apps/android` with a debug and a release build type and three modules. `:core` is plain Kotlin for the JVM, so no Android class is on its classpath and the build refuses an `android.` import in it. `:session` is an Android library that holds what comes from Rust: the generated Kotlin bindings and the native libraries. `:app` is the application and is kept as small as the application allows: the manifest and its resources, the activity, the signing and the build types. No module depends on `:app`, and `contrib/check-android-modules.py` holds that shape. The debug build carries the replay transport and leaves its window open to screenshots and recordings, so a developer or an agent can see it run; the release build has neither, and its window is secure. Gradle builds the Rust client and writes the Kotlin bindings through `contrib/android-rust.py`, so none of them is committed, and `make check-android` builds, lints and tests both build types without a device.
+The Android app is a Gradle project in `apps/android` with a debug and a release build type and four modules. `:core` is plain Kotlin for the JVM, so no Android class is on its classpath and the build refuses an `android.` import in it. `:session` is an Android library that holds what comes from Rust: the generated Kotlin bindings and the native libraries. `:ui` draws the screens with Jetpack Compose and Material 3 from what the bindings give, and calls no Android service: the device's language and the session's actions are interfaces in `:core`. `:app` is the application and is kept as small as the application allows: the manifest and its resources, the activity that wires the pieces together by hand, the signing and the build types. No module depends on `:app`, and `contrib/check-android-modules.py` holds that shape. The debug build carries the replay transport and leaves its window open to screenshots and recordings, so a developer or an agent can see it run; the release build has neither, and its window is secure. Gradle builds the Rust client and writes the Kotlin bindings through `contrib/android-rust.py`, so none of them is committed, and `make check-android` builds, lints and tests both build types without a device.

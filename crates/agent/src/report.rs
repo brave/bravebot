@@ -1280,6 +1280,11 @@ pub trait Reporter {
         self.spent(spent);
     }
 
+    /// A planner request completed and is attributed to the service and model it was sent to
+    /// (SESSION-42). Sent for a failed reply that still measured usage, and not for a delegate's
+    /// request, whose model is its own. A reporter that does not keep attribution ignores it.
+    fn request_served(&mut self, _served: crate::outcome::Served) {}
+
     /// The task list changed. Rows are already shaped for display and released.
     fn todos(&mut self, rows: Vec<Row>);
 
@@ -1547,6 +1552,8 @@ pub struct RecordingReporter {
     pub spent: Vec<crate::outcome::Spent>,
     /// Every request reported by `request_spent`, in order, with its own usage.
     pub requests_spent: Vec<Request>,
+    /// Every request attributed by `request_served`, in order.
+    pub requests_served: Vec<crate::outcome::Served>,
     pub prompts: Vec<usize>,
     /// Every tool call announced as starting, in order.
     pub started: Vec<Activity>,
@@ -1636,6 +1643,10 @@ impl Reporter for RecordingReporter {
     fn request_spent(&mut self, request: Request, spent: crate::outcome::Spent) {
         self.requests_spent.push(request);
         self.spent(spent);
+    }
+
+    fn request_served(&mut self, served: crate::outcome::Served) {
+        self.requests_served.push(served);
     }
 
     fn todos(&mut self, rows: Vec<Row>) {

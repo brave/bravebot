@@ -4763,8 +4763,8 @@ stages, and the programs of a workflow run again without the sandbox as the cont
 `cat` and `touch` among them. Each is resolved to an absolute path before it is started, from the
 absolute entries of `PATH` that lie outside every directory a confined stage may write.
 
-`clippy.toml` refuses every call the tree starts a program with, `std::process::Command::new` and
-`CreateProcessW`, whatever names the program: a string literal, a variable, an alias, or a helper
+`clippy.toml` refuses every call the tree starts a program with, `std::process::Command::new`,
+`CreateProcessW` and `ShellExecuteExW`, whatever names the program: a string literal, a variable, an alias, or a helper
 that passes it on. A program is started with `bravebot_sandbox::programs::start(program, inherits,
 path, selectors)`. `program` is a `Resolved` and not a path or a string. Only the lookup (`Resolved::find`,
 `Resolved::find_on`) and a named constructor build one, and each constructor says who chose the
@@ -4781,9 +4781,11 @@ or a service returned.
 `start` applies all of them, so a new spawn picks a constructor, what the program inherits, which
 `PATH` it is given and whether its code-selecting variables are checked in the diff, and does not
 compile until it has. `start` holds the one `Command::new` the tree
-has outside a build script and a test. `make check-security` fails a
-`#[allow(clippy::disallowed_methods, reason = "...")]` mark in a production file other than the three
-it lists (`start`, the one `CreateProcessW` and a build script) or a second mark in one of those, a
+has outside a build script, the Windows installer and a test. `make check-security` fails a
+`#[allow(clippy::disallowed_methods, reason = "...")]` mark in a production file other than the ones
+it lists (`start`, the one `CreateProcessW`, a build script, and the Windows setup program and
+launcher, which start only what they installed and the setup program itself) or a second mark in
+one of those, a
 mark whose reason is empty, a mark that covers more than one start, and a second clippy
 configuration that hides the refusal from a crate. Tests are allowed at the root of their crate or
 file. A new spawn that looks a name up through
@@ -4880,8 +4882,9 @@ file. A new spawn that looks a name up through
   is not found by it, such as a bare `credential_process` command in the person's `~/.aws/config`.
   On Windows the program is also not found in the current directory, which Windows searches before
   `PATH` for a name given without a directory: a start with a reduced `PATH` sets
-  `NoDefaultCurrentDirectoryInExePath=1`, and the AWS CLI start runs in the root of its drive, so
-  neither the process's directory nor the working directory a stage may write is searched.
+  `NoDefaultCurrentDirectoryInExePath=1`. The AWS CLI start runs in the root of the filesystem on
+  every platform (the root of its drive on Windows), so neither the process's directory nor the
+  working directory a stage may write is searched.
   `systemd-inhibit` and `systemctl --user` are given no `DBUS_SYSTEM_BUS_ADDRESS` or
   `DBUS_SESSION_BUS_ADDRESS` at all (SANDBOX-30, "What a checked start does not cover"), so no
   `unixexec:` address reaches them from the environment.
@@ -5000,23 +5003,25 @@ file. A new spawn that looks a name up through
 
   A checked start of such a shim also runs it in the root of the filesystem (`/`, or the root of the
   drive the program is on, on Windows; for a program path with no root, the root of the current
-  drive), because asdf and pyenv choose what a shim runs from a
-  `.tool-versions` or `.python-version` in the working directory or in any directory above it, and
+  drive), because asdf and pyenv choose what a shim runs from a `.tool-versions` or
+  `.python-version` in the working directory or in any directory above it, and
   resolve a `path:` version against the working directory. A stage may write the directory this
   process runs in, so a shim started there would run the program a file the stage wrote names,
   outside confinement. The root has no parent, so no file above it is read, and a relative `path:`
   value is read against it. The root is not judged against the directories a stage may write, since
-  the system temporary directory is one and every root holds it. On Windows a checked start that is
-  not a shim also runs in the root of its drive, so the directory the process runs in is not its
-  working directory, as a second guard beside `NoDefaultCurrentDirectoryInExePath=1`. A kept start
-  (the editor, a hook, the connector and the destination of a scheduled entry) keeps the directory
-  the process has on every platform, since it runs where the person is. Off Windows a start that is
-  not a shim keeps the directory the process has: `git` and `ssh` read the repository and the
-  configuration there. The starts that take the root on Windows are the AWS CLI, `gcloud`, the
+  the system temporary directory is one and every root holds it. Every other checked start also
+  runs in the root of the filesystem, or of its drive on Windows, on every platform, because a
+  program that is not a shim can start one (the launcher of `gcloud` runs the `python3` it finds on
+  `PATH`, which may be an asdf or mise shim) or be a shim of a manager the recogniser does not know
+  (mise, which reads `mise.toml`, `.mise.toml` and `.tool-versions` in the working directory and
+  honours a `path:` version). On Windows this is also a second guard beside
+  `NoDefaultCurrentDirectoryInExePath=1`. A kept start (the editor, a hook, the connector and the
+  destination of a scheduled entry) keeps the directory the process has on every platform, since
+  it runs where the person is. The starts that take the root are the AWS CLI, `gcloud`, the
   `ssh-keygen`, `ssh` and `git` of `doctor --push-identity` (which use absolute key paths and name
   the repository with `-C`), the clipboard and `powershell` starts, the browser opener and the
-  OpenShell start. The token, login and
-  revoke starts of `gcloud` go through the same start, so they all have it. The `git` start of
+  OpenShell start. The token, login and revoke starts of `gcloud` go through the same start, so
+  they all have it. The `git` start of
   `doctor --push-identity` names the repository directory itself with `-C`, so a `git` found as a
   shim reads the repository the command was run in and not the root's
   ([SANDBOX-16](#SANDBOX-16)). The Known cost below remains.
@@ -5445,9 +5450,8 @@ file. A new spawn that looks a name up through
   does not keep, so a start that keeps only named variables has it too, and it replaces a value the
   person's own environment holds. A start given `SearchPath::Inherited` (a language server) does not
   have it and keeps the lookup it has. Off Windows the variable is not set, since the current
-  directory is not searched. The decision is `programs::windows_exe_lookup_settings`, a function of
-  the start's `PATH`, whether it is checked and whether the host is Windows, so each rule is tested
-  on every host.
+  directory is not searched. The decision is `programs::windows_exe_lookup_variable`, a function of
+  the start's `PATH` and whether the host is Windows, so the rule is tested on every host.
 
   The only Windows run recorded for the variable is the `gcloud` stand-in run under the table of
   `gcloud` variables below: a bare `helper` in the current directory ran without the variable, and
@@ -5810,6 +5814,45 @@ file. A new spawn that looks a name up through
 
   The unconfined `make`, `cargo`, `npm`, `go` and `python3` starts of `doctor --sandbox-check` are
   not in this table, because they pass a list of their own.
+
+  **A list holds two kinds of variable.** A `CODE_SELECTORS` list names the variables that choose
+  code to run and the variables that choose where a request carrying a credential goes. The second
+  kind runs nothing: a program that reads a service definition, an endpoint or a certificate from a
+  directory a stage may write sends the person's token to a host the stage chose, and the start
+  has the person's access to the files that hold the token. A variable of the second kind is
+  listed in the same way, with the same kinds of value, and a value that a stage may write is
+  removed as a code selector is. A variable that holds a URL in the person's environment names no
+  path a stage writes, so it has no value to judge and is recorded as kept. The register below
+  has a row for each start that runs unconfined with the person's access to a credential. A row
+  says whether the variables that choose the destination of its request are removed by its list,
+  are kept with a reason, are known to fail with the issue that tracks the failure, or have not
+  been checked, with the issue that tracks the review. `make check-code-selectors` fails a
+  credentialed start with no row, a row that says a variable is removed when no list holds it, a
+  row that says a variable is kept, fails or is not checked when a list removes it, and a row that
+  says fails or not checked without citing an issue, so a change that lists a variable changes its
+  row in the same diff. The check does not read a program, so a row that says removed is a claim
+  about the list and not that the program reads no other variable of its kind
+  ([PATH-008](../best-practices/paths.md#PATH-008)). A start that carries a credential is added to
+  `CREDENTIALED` in `contrib/check-code-selectors.py` in the change that adds the start.
+
+  <!-- credential-destination-rows -->
+
+  | File | Variables | State | Issue or reason |
+  |---|---|---|---|
+  | `crates/bedrock/src/credentials.rs` | `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_DIRS`, `XDG_DATA_DIRS` | removed | [#3807](https://github.com/brave/bravebot/issues/3807) |
+  | `crates/bedrock/src/credentials.rs` | `AWS_DATA_PATH` | removed | [#5224](https://github.com/brave/bravebot/issues/5224): a service model in a directory it names chooses the host that receives the SSO token |
+  | `crates/bedrock/src/credentials.rs` | `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_<SERVICE>` | kept | a URL in the person's environment, which names no path a stage writes |
+  | `crates/bedrock/src/credentials.rs` | `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | not checked | [#5225](https://github.com/brave/bravebot/issues/5225): a certificate a stage wrote only matters with a second route that redirects the request, which has not been looked for |
+  | `crates/agent/src/gcloud.rs` | `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, `APPDATA` | removed | listed for the code they name ([BACKEND-65](backends.md#BACKEND-65)). Whether the files in them also move a request was not reviewed |
+  | `crates/agent/src/gcloud.rs` | the variables that move the API definition or the endpoint of a request | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
+  | `crates/cli/src/push_identity.rs` | the variables of `ssh` and `git` that choose the host, the proxy or the certificates of a request | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
+  | `crates/agent/src/plugin_git.rs` | the variables of `git` that choose the host, the proxy or the certificates of a fetch | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
+  | `crates/agent/src/usability.rs` | the variables of the stored-login `gh` that choose the host or the certificates of a request | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
+  | `crates/connector/src/lib.rs` | none | kept | the authority is started with the names [CONNECTOR-2](connectors.md#CONNECTOR-2) lists and no others |
+
+  A start that is in no row has not been reviewed for the variables that choose a destination.
+  [#5225](https://github.com/brave/bravebot/issues/5225) tracks the rows that are not checked and
+  stays open until each is closed.
 - **The stage's grants are not narrowed.** Withholding `PATH` directories from the write grants
   would stop `pip install` in an activated environment, which is what the grants are for.
 
@@ -8059,6 +8102,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_bedrock::credentials::the_cli_is_handed_the_files_outside_a_stage_and_none_inside_one`
 `verified-by: bravebot_bedrock::credentials::the_installed_cli_runs_a_credential_process_outside_a_stage_and_not_one_inside`
 `verified-by: bravebot_bedrock::credentials::the_aws_cli_start_on_windows_leaves_the_current_directory_out_of_the_search`
+`verified-by: bravebot_bedrock::credentials::the_aws_cli_start_runs_in_the_filesystem_root_whether_or_not_it_is_a_shim`
 `verified-by: bravebot_sandbox::programs::the_current_directory_is_left_out_of_the_program_search_only_for_a_reduced_path_on_windows`
 `verified-by: bravebot_sandbox::programs::a_reduced_start_on_windows_has_the_exe_lookup_variable_and_a_checked_one_runs_in_the_drive_root`
 `verified-by: bravebot_sandbox::programs::a_file_that_names_code_must_exist_as_a_file_outside_every_directory_a_stage_may_write`
@@ -8162,8 +8206,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::home_is_judged_for_a_shim_by_the_bytes_of_the_root_a_row_is_below_and_not_a_lossy_form`
 `verified-by: bravebot_sandbox::programs::home_is_kept_for_a_program_that_is_not_an_asdf_or_pyenv_shim`
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_directory_is_inside_what_it_reads_under_home`
-`verified-by: bravebot_sandbox::programs::a_checked_start_of_a_shim_runs_in_the_filesystem_root_and_other_starts_keep_their_directory`
-`verified-by: bravebot_sandbox::programs::only_a_checked_start_on_windows_runs_in_the_root_of_the_drive`
+`verified-by: bravebot_sandbox::programs::a_checked_start_runs_in_the_filesystem_root_and_a_kept_start_keeps_its_directory`
 `verified-by: bravebot_sandbox::programs::a_shim_started_checked_does_not_read_a_tool_versions_a_stage_wrote`
 `verified-by: bravebot_sandbox::programs::a_tool_versions_line_holds_the_bytes_of_a_path_that_is_not_text`
 `verified-by: bravebot_cli::push_identity::the_origin_lookup_names_the_repository_directory_with_dash_c_as_the_bytes_it_has`
@@ -8292,7 +8335,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_has_this_agents_credentials_removed`
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_has_the_generic_code_selectors_removed_as_well`
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_is_given_a_path_the_lookup_has_reduced`
-`verified-by: bravebot_agent::gcloud::the_token_login_and_revoke_starts_of_a_shim_run_in_the_filesystem_root`
+`verified-by: bravebot_agent::gcloud::the_token_login_and_revoke_starts_run_in_the_filesystem_root`
 `verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so the deletion of the eighteen names before each call of electron shell is pinned instead by ui/scripts/external-open.test.mjs, which asserts that the eighteen names are the ones the opener scripts read, that each of openExternal, openPath and showItemInFolder reaches electron with them already deleted, that PATH, EDITOR and HOME are left alone, and that no other file in ui/src/main calls the opening functions of shell; make check-ui runs it)`
 `verified-by: by-construction (the same deletion is pinned against Electron itself on Linux by ui/scripts/external-open-electron.test.mjs, which asserts that openExternal, openPath and showItemInFolder each start xdg-open without the eighteen names where Electron's own shell starts it with all eighteen; its showItemInFolder case is a test case of its own, asserts a start of xdg-open and passed on Linux in CI run 43104226342; the ui job of CI runs it through make check-ui-build on ubuntu-latest and fails on Linux when Electron or xvfb-run is missing)`
 `verified-by: bravebot_agent::workspace::each_alias_in_the_table_that_spells_a_directory_is_removed_from_a_browser_or_xdg_value_unless_it_is_a_listed_gap`
@@ -8400,6 +8443,8 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::process_start_lint::the_same_starts_with_a_mark_and_a_reason_pass`
 `verified-by: by-construction (make check, make check-linux and make check-windows run clippy over every target, so a start with no mark fails them; make check-security fails a clippy.toml that no longer lists std::process::Command::new, a second clippy configuration inside a crate, which clippy reads in place of the root one, and a mark with no reason, and its selftest pins each)`
 `verified-by: by-construction (make check-security runs agents/skills/security-audit/security-audit.py over the merged tree, and it fails a program lookup, in any spelling, in a file that LOOKUPS_LISTED does not list or beyond the count it gives, a PATH walk of a file's own that WALKS_LISTED does not list or count, and a call in main before the record that PRE_RECORD_CALLS does not allow, so a lookup placed before the working directory and its checkout are recorded is found; agents/skills/security-audit/selftest.py pins each with a case that fails without it)`
+
+`verified-by: by-construction (make check-code-selectors runs contrib/check-code-selectors.py, which fails a start in its CREDENTIALED list with no row in the register after the credential-destination-rows marker, a row for a file that is not in the list, a state that is not removed, kept, fails or not checked, a removed row naming a variable no CODE_SELECTORS list holds, a kept, fails or not checked row naming a variable a list removes, a fails or not checked row citing no issue and a kept row giving no reason; its selftest pins each with a case that fails without it)`
 
 <a id="SANDBOX-31"></a>
 ### SANDBOX-31: on macOS a confined process looks up a fixed list of Mach services and no others

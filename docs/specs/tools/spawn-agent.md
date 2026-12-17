@@ -161,8 +161,9 @@ and siblings ([trust-map.md](../trust-map.md)). A call naming more than eight, o
 none, is refused and starts nothing. The text of `each` says that one call starts at most that
 many and that a further call with the same `task` starts more, and takes the figure from the one
 the refusal enforces. A call that meets the turn's ceiling on delegates
-([DELEGATE-7](../delegation.md#DELEGATE-7)) part-way starts the ones that fit and says how many did
-not start, and why.
+([DELEGATE-7](../delegation.md#DELEGATE-7)), or the time a person's limit in seconds leaves
+([DELEGATE-29](../delegation.md#DELEGATE-29)), part-way starts the ones that fit and says how many
+did not start, and why.
 
 **Why.** A planner starting four delegates one call at a time writes four near-identical
 paragraphs, and none of them starts until the last word of the last copy is written. The prose is
@@ -178,6 +179,7 @@ field turning one sentence into an unbounded number of runs at once is worth a b
 `verified-by: bravebot_agent::turn::one_call_can_fan_a_task_out_over_several_delegates`
 `verified-by: bravebot_agent::turn::a_fan_out_past_the_ceiling_is_refused_and_starts_nothing`
 `verified-by: bravebot_agent::turn::a_fan_out_that_meets_the_turns_ceiling_starts_what_fits_and_says_what_did_not`
+`verified-by: bravebot_agent::turn::a_fan_out_that_meets_the_reserve_part_way_starts_what_fits_and_says_what_did_not`
 `verified-by: bravebot_agent::turn::a_fan_out_that_names_no_delegate_is_refused_and_starts_nothing`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_each_field_says_one_call_starts_at_most_the_fan_out_limit`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::an_empty_each_is_refused_with_a_sentence_saying_it_was_empty`

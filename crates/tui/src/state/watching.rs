@@ -418,9 +418,13 @@ impl Session {
     /// Charge what a question answered beside the turn cost to the turn it interrupted, with how it
     /// divides into what was read and what was written (SESSION-11). The status line and the clock
     /// are the turn's and are left alone.
-    pub fn charge_aside_beside_a_turn(&mut self, usage: bravebot_aichat::protocol::Usage) {
+    pub fn charge_aside_beside_a_turn(
+        &mut self,
+        purpose: bravebot_agent::outcome::Purpose,
+        usage: bravebot_aichat::protocol::Usage,
+    ) {
         self.charge(usage.total());
-        self.charged_split(bravebot_session::sessions::Split::of_usage(usage));
+        self.charged_split(bravebot_session::sessions::Split::of_usage(purpose, usage));
     }
 
     /// A row put ahead of every delegate in the list, with the place of the row the view is on moved

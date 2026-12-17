@@ -161,7 +161,7 @@ pub fn run<S: Sink, R: crate::report::Reporter>(
     chat: &mut Chat<'_>,
     reporter: &mut R,
     spec: &VettingSpec,
-) -> Result<Checked, Stopped> {
+) -> Result<Checked, Box<Stopped>> {
     // Assembled inside the kernel, so the bytes are never in a variable this function could
     // examine. What comes back is wrapped and stays wrapped until the line that hands it over.
     let input = policy.compose_vetting_input(spec);
@@ -214,11 +214,11 @@ pub fn run<S: Sink, R: crate::report::Reporter>(
         // catch-all below. A cancel flag read here instead could be set after a real failure.
         Err(error) if error.is_cancelled() => {
             policy.vetting_stopped(spec);
-            return Err(Stopped {
+            return Err(Box::new(Stopped {
                 attempts: error.diagnosis().attempts,
                 usage: error.completed_usage().unwrap_or_default(),
                 cache_misses: error.completed_cache_misses(),
-            });
+            }));
         }
         Err(_) => {
             // Through the kernel, exactly as a reply that could not be read goes. The word

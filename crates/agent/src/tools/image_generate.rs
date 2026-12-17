@@ -635,7 +635,8 @@ fn write_generated_image<S: Sink>(
     );
 
     if cancel.is_cancelled() {
-        return image_error_problem(ImageError::Cancelled { usage: None }, 0).costing(usage);
+        return image_error_problem(ImageError::Cancelled { usage: None }, 0)
+            .costing(crate::outcome::Purpose::Image, usage);
     }
 
     // The approval is the path's authority, and it is bound to this exact value (WRITE-3).
@@ -676,11 +677,12 @@ fn write_generated_image<S: Sink>(
                 format!("{written_bytes} bytes, {}", ctx.configured_model),
             )
             .marked_untrusted(true)
-            .costing(usage)
+            .costing(crate::outcome::Purpose::Image, usage)
             .having_changed_a_file_at(workspace, &landed)
         }
         Err(_) if cancel.is_cancelled() => {
-            image_error_problem(ImageError::Cancelled { usage: None }, 0).costing(usage)
+            image_error_problem(ImageError::Cancelled { usage: None }, 0)
+                .costing(crate::outcome::Purpose::Image, usage)
         }
         Err(e) => Produced::problem(workspace_failure(
             policy,
@@ -689,7 +691,7 @@ fn write_generated_image<S: Sink>(
             &e,
             ctx.shown_path,
         ))
-        .costing(usage),
+        .costing(crate::outcome::Purpose::Image, usage),
     }
 }
 
@@ -707,7 +709,7 @@ fn record_failed_image_generate<S: Sink>(
     let mut problem = image_error_problem(error, download_cap);
     if let Some(usage) = usage {
         policy.record_image_generate(configured_model, host, usage.total(), prompt_chars);
-        problem = problem.costing(usage);
+        problem = problem.costing(crate::outcome::Purpose::Image, usage);
     }
     problem
 }
@@ -957,6 +959,12 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[track_caller]
+    fn assert_image_charge(output: &Output, tokens: u64) {
+        assert_eq!(output.usage.total(), tokens);
+        assert_eq!(output.purpose, crate::outcome::Purpose::Image);
+    }
 
     fn text_of(policy: &mut Policy<'_, RecordingSink>, output: &Output) -> String {
         let mut slots = SlotStore::new();
@@ -1376,9 +1384,11 @@ mod tests {
             sandbox,
             asks_about_unconfined: false,
             board_running: false,
+            board: None,
             team: None,
             remembering: None,
             budget_left: None,
+            deadline: None,
             advising: None,
             image_model,
             classifying: None,
@@ -1982,7 +1992,7 @@ mod tests {
         assert!(!text.contains("FAKE_PNG_PAYLOAD_BYTES"), "{text}");
         assert_eq!(out.usage.prompt_tokens, 12);
         assert_eq!(out.usage.completion_tokens, 34);
-        assert_eq!(out.usage.total(), 46);
+        assert_image_charge(&out, 46);
 
         // Verify HTTP request details.
         assert_eq!(server.hits.load(Ordering::SeqCst), 1);
@@ -2167,6 +2177,11 @@ mod tests {
             }
             assert_eq!(out.usage.total(), expected_tokens, "{text}");
             if expected_tokens > 0 {
+                assert_eq!(
+                    out.purpose,
+                    crate::outcome::Purpose::Image,
+                    "the cost a failed call reported was charged to another purpose: {text}"
+                );
                 let trail = format!("{:?}", sink.events());
                 assert!(
                     trail.contains(&format!("{expected_tokens} tokens")),
@@ -2463,7 +2478,7 @@ mod tests {
         );
         let text1 = text_of(&mut policy1, &out1);
         assert!(text1.contains("cancelled"), "{text1}");
-        assert_eq!(out1.usage.total(), 30);
+        assert_image_charge(&out1, 30);
         assert_eq!(std::fs::read(&dest).unwrap(), b"original-keep");
         let trail1 = format!("{:?}", sink1.events());
         assert!(trail1.contains("30 tokens"), "{trail1}");
@@ -2503,7 +2518,7 @@ mod tests {
         );
         let text2 = text_of(&mut policy2, &out2);
         assert!(text2.contains("cancelled"), "{text2}");
-        assert_eq!(out2.usage.total(), 20);
+        assert_image_charge(&out2, 20);
         assert_eq!(std::fs::read(&dest).unwrap(), b"original-keep");
         let trail2 = format!("{:?}", sink2.events());
         assert!(trail2.contains("20 tokens"), "{trail2}");
@@ -2898,7 +2913,7 @@ mod tests {
         );
         assert_eq!(out.usage.prompt_tokens, 15);
         assert_eq!(out.usage.completion_tokens, 31);
-        assert_eq!(out.usage.total(), 46);
+        assert_image_charge(&out, 46);
         let trail = format!("{:?}", sink.events());
         assert!(trail.contains("openai/gpt-image-1"), "{trail}");
         assert!(trail.contains("127.0.0.1"), "{trail}");

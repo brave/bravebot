@@ -837,6 +837,129 @@ pub struct Usage {
     pub completion_tokens: u64,
     /// Of the prompt, how much of it the service did not have to read again.
     pub cached: Cached,
+    /// What the service said the request cost, where it said ([SESSION-43]). Nothing is composed
+    /// from the token counts: a reply that states no cost leaves this empty, which is not a cost
+    /// of zero.
+    ///
+    /// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
+    pub cost: Costs,
+}
+
+/// The units a provider-reported cost is kept in. A closed set the driver names: a reply never
+/// supplies the word, so nothing a service wrote is kept as text ([SESSION-43]).
+///
+/// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Currency {
+    /// The service's own credits, which is what an OpenRouter reply states when it names no
+    /// currency.
+    Credits,
+    /// United States dollars, where the usage object says `"currency": "USD"`.
+    Usd,
+}
+
+impl Currency {
+    /// The unit named by the `currency` field of a usage object, or `None` for any other word.
+    /// An absent field is [`Currency::Credits`] and is decided by the caller.
+    fn named(word: &str) -> Option<Self> {
+        match word {
+            "USD" => Some(Self::Usd),
+            _ => None,
+        }
+    }
+}
+
+/// The provider-reported cost of some requests, one amount per currency, in millionths of the
+/// currency ([SESSION-43]).
+///
+/// Fixed-point: an amount is a whole number of millionths, so no floating-point figure is kept or
+/// summed. An amount is `None` where no reply stated one in that currency, which is told from
+/// `Some(0)`, a reply that stated a cost of zero. Amounts of different currencies are never added
+/// to each other.
+///
+/// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Costs {
+    /// Millionths of a credit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credits_micros: Option<u64>,
+    /// Millionths of a dollar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usd_micros: Option<u64>,
+    /// How many replies stated a cost. A total over fewer replies than there were requests is the
+    /// part the provider reported, and is worded so.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub replies: u64,
+}
+
+impl Costs {
+    /// The most one reply may state, in whole currency units. A larger figure is read as not a
+    /// cost and dropped, so a hostile number cannot take the sums to the top of the range.
+    pub const LARGEST_UNITS: u64 = 1_000_000_000;
+
+    /// One reply's cost of `micros` millionths in `currency`.
+    pub fn of(micros: u64, currency: Currency) -> Self {
+        let mut costs = Self {
+            replies: 1,
+            ..Self::default()
+        };
+        match currency {
+            Currency::Credits => costs.credits_micros = Some(micros),
+            Currency::Usd => costs.usd_micros = Some(micros),
+        }
+        costs
+    }
+
+    /// Whether no reply stated a cost.
+    pub fn is_empty(&self) -> bool {
+        self.replies == 0
+    }
+
+    /// The amount stated in `currency`, or `None` where no reply stated one.
+    pub fn in_currency(&self, currency: Currency) -> Option<u64> {
+        match currency {
+            Currency::Credits => self.credits_micros,
+            Currency::Usd => self.usd_micros,
+        }
+    }
+
+    /// Add another sum, each currency to itself. Saturates, as every sum here does.
+    pub fn add(&mut self, other: Costs) {
+        let sum = |a: Option<u64>, b: Option<u64>| match (a, b) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
+        };
+        self.credits_micros = sum(self.credits_micros, other.credits_micros);
+        self.usd_micros = sum(self.usd_micros, other.usd_micros);
+        self.replies = self.replies.saturating_add(other.replies);
+    }
+
+    /// The amount a usage object states in its `cost` field, in millionths, or `None`.
+    ///
+    /// Only a JSON number that is finite, not negative and no larger than
+    /// [`Costs::LARGEST_UNITS`] is a cost. A string, `null`, a boolean, an object, a negative
+    /// number and one too large are all dropped.
+    fn micros_of(stated: &serde_json::Value) -> Option<u64> {
+        let number = stated.as_number()?;
+        if let Some(whole) = number.as_u64() {
+            return whole
+                .le(&Self::LARGEST_UNITS)
+                .then(|| whole.saturating_mul(1_000_000));
+        }
+        let units = number.as_f64()?;
+        if !units.is_finite() || units < 0.0 || units > Self::LARGEST_UNITS as f64 {
+            return None;
+        }
+        // At most 10^9 * 10^6, which is far inside `u64`, and not negative.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "checked finite, not negative and at most 10^9 above, so the product fits u64"
+        )]
+        let millionths = (units * 1_000_000.0).round() as u64;
+        Some(millionths)
+    }
 }
 
 /// A usage object as a reply wrote it, with a field's presence kept.
@@ -861,6 +984,13 @@ struct RawUsage {
     prompt_cache_hit_tokens: Option<serde_json::Value>,
     #[serde(default)]
     prompt_cache_miss_tokens: Option<serde_json::Value>,
+    /// What the service says the request cost, as a JSON value so that a figure that is not a
+    /// number costs the figure and not the reply (SESSION-43).
+    #[serde(default)]
+    cost: Option<serde_json::Value>,
+    /// The unit of `cost` where the reply names one, as a JSON value for the same reason.
+    #[serde(default)]
+    currency: Option<serde_json::Value>,
 }
 
 /// The figures a usage object nests under `prompt_tokens_details`, read by [`Usage::from`] so that
@@ -929,12 +1059,35 @@ impl From<RawUsage> for Usage {
             .and_then(|details| details.cache_write_tokens)
             .and_then(|figure| figure.as_u64());
         let fallback = if standard_read_present { None } else { hit };
+        // A cost is kept with the token counts it belongs to: a usage object that states no
+        // `prompt_tokens` of its own adds no cost (SESSION-43). The unit is the closed word the
+        // driver maps a `currency` field to, and a reply naming any other drops the figure.
+        //
+        // The figure is a number from a service. It is read here, in the same read of the
+        // transport envelope as the token counts (`Policy::decode_transport` has released the
+        // bytes before any caller reaches this). The value is kept or dropped by a validity
+        // filter (finite, non-negative, at most 1e9, currency absent or USD) and no decision
+        // depends on it otherwise.
+        let cost = match (raw.prompt_tokens, raw.cost.as_ref()) {
+            (Some(_), Some(stated)) => {
+                let currency = match raw.currency.as_ref() {
+                    None => Some(Currency::Credits),
+                    Some(word) => word.as_str().and_then(Currency::named),
+                };
+                match (Costs::micros_of(stated), currency) {
+                    (Some(micros), Some(currency)) => Costs::of(micros, currency),
+                    _ => Costs::default(),
+                }
+            }
+            _ => Costs::default(),
+        };
         let prompt_tokens = raw.prompt_tokens.unwrap_or_else(|| match (hit, miss) {
             (Some(hit), Some(miss)) => hit.checked_add(miss).unwrap_or_default(),
             _ => 0,
         });
         Usage {
             prompt_tokens,
+            cost,
             completion_tokens: raw.completion_tokens,
             cached: Cached {
                 written_1h_tokens: 0,
@@ -1186,6 +1339,7 @@ impl Usage {
         self.completion_tokens =
             bravebot_core::saturating_token_sum(self.completion_tokens, other.completion_tokens);
         self.cached.add(other.cached);
+        self.cost.add(other.cost);
     }
 
     /// Everything this request cost, in and out. Saturates at `u64::MAX`, as `add` does.
@@ -2633,6 +2787,158 @@ mod tests {
         assert_eq!(parsed.usage().total(), 0);
     }
 
+    fn cost_of(usage: &str) -> Costs {
+        let raw = format!(
+            r#"{{"model":"m","usage":{usage},"choices":[{{"message":{{"content":"hi"}}}}]}}"#
+        );
+        serde_json::from_str::<ChatResponse>(&raw)
+            .unwrap()
+            .usage()
+            .cost
+    }
+
+    /// SESSION-43: a figure the usage object states is kept in millionths of the currency, in the
+    /// closed unit the driver names, and the reply that stated it is counted.
+    #[test]
+    fn a_stated_cost_is_kept_in_millionths_with_the_unit_the_driver_names() {
+        assert_eq!(
+            cost_of(r#"{"prompt_tokens":1,"cost":0.0025}"#),
+            Costs::of(2_500, Currency::Credits),
+            "an unnamed unit is the service's credits"
+        );
+        assert_eq!(
+            cost_of(r#"{"prompt_tokens":1,"cost":2,"currency":"USD"}"#),
+            Costs::of(2_000_000, Currency::Usd)
+        );
+        assert_eq!(
+            cost_of(r#"{"prompt_tokens":1,"cost":0}"#),
+            Costs::of(0, Currency::Credits),
+            "a stated zero is a cost of zero and not an absent one"
+        );
+    }
+
+    /// SESSION-43: a reply that states no cost, or one that is not a usable number, or names a
+    /// unit the driver has no word for, leaves the cost empty and does not fail the reply.
+    #[test]
+    fn a_cost_that_is_not_a_usable_figure_is_dropped_without_failing_the_reply() {
+        for (what, usage) in [
+            ("none stated", r#"{"prompt_tokens":1}"#),
+            ("text", r#"{"prompt_tokens":1,"cost":"3"}"#),
+            ("null", r#"{"prompt_tokens":1,"cost":null}"#),
+            ("an object", r#"{"prompt_tokens":1,"cost":{"a":1}}"#),
+            ("negative", r#"{"prompt_tokens":1,"cost":-1}"#),
+            ("negative fraction", r#"{"prompt_tokens":1,"cost":-0.5}"#),
+            ("too large", r#"{"prompt_tokens":1,"cost":1000000001}"#),
+            ("too large fraction", r#"{"prompt_tokens":1,"cost":1e12}"#),
+            (
+                "an unknown unit",
+                r#"{"prompt_tokens":1,"cost":1,"currency":"EUR"}"#,
+            ),
+            (
+                "a unit that is not text",
+                r#"{"prompt_tokens":1,"cost":1,"currency":5}"#,
+            ),
+            (
+                "no prompt count of its own",
+                r#"{"completion_tokens":1,"cost":1}"#,
+            ),
+        ] {
+            let costs = cost_of(usage);
+            assert!(costs.is_empty(), "{what}: {costs:?}");
+            assert_eq!(costs, Costs::default(), "{what}");
+        }
+    }
+
+    /// SESSION-43: the unit is the closed word the driver maps a `currency` field to, so a name
+    /// that is very long, or one with control characters, a line break or an escape sequence in it,
+    /// drops the figure and keeps no text, while `"USD"` and an absent field are the two units
+    /// read.
+    ///
+    /// The faults it rejects: a currency matched by prefix or after trimming, so that a long string
+    /// starting `USD` or `"USD\n"` is kept as dollars; a currency of unbounded length or with
+    /// control characters accepted as a unit; a reply failed over its currency; an absent currency
+    /// dropped with the figure; a figure stated with a dropped currency kept as credits.
+    #[test]
+    fn a_currency_that_is_overlong_or_holds_control_characters_drops_the_figure() {
+        let overlong = format!("USD{}", "x".repeat(4096));
+        for (what, word) in [
+            ("overlong", overlong.as_str()),
+            ("a line break after the unit", "USD\\n"),
+            ("a null byte after the unit", "USD\\u0000"),
+            ("an escape sequence", "\\u001b[31mUSD"),
+            ("a tab", "\\tUSD"),
+            ("a different case", "usd"),
+            ("a trailing space", "USD "),
+            ("empty", ""),
+        ] {
+            let costs = cost_of(&format!(
+                r#"{{"prompt_tokens":1,"cost":1,"currency":"{word}"}}"#
+            ));
+            assert_eq!(costs, Costs::default(), "{what}");
+        }
+        assert_eq!(
+            cost_of(r#"{"prompt_tokens":1,"cost":1,"currency":"USD"}"#),
+            Costs::of(1_000_000, Currency::Usd)
+        );
+        assert_eq!(
+            cost_of(r#"{"prompt_tokens":1,"cost":1}"#),
+            Costs::of(1_000_000, Currency::Credits)
+        );
+    }
+
+    /// SESSION-43: sums keep each currency to itself, tell a stated zero from nothing stated, count
+    /// the replies that stated one, and saturate.
+    #[test]
+    fn costs_add_per_currency_and_saturate() {
+        let mut total = Costs::default();
+        assert_eq!(total.in_currency(Currency::Credits), None);
+        total.add(Costs::of(0, Currency::Credits));
+        assert_eq!(total.in_currency(Currency::Credits), Some(0));
+        assert_eq!(total.in_currency(Currency::Usd), None);
+        total.add(Costs::of(7, Currency::Usd));
+        total.add(Costs::of(5, Currency::Credits));
+        assert_eq!(total.in_currency(Currency::Credits), Some(5));
+        assert_eq!(total.in_currency(Currency::Usd), Some(7));
+        assert_eq!(total.replies, 3);
+        total.add(Costs::of(u64::MAX, Currency::Usd));
+        assert_eq!(total.in_currency(Currency::Usd), Some(u64::MAX));
+    }
+
+    /// SESSION-43: the cost on a usage total follows `Usage::add`, so a turn's figure is the sum of
+    /// its requests'.
+    #[test]
+    fn adding_usage_adds_the_costs() {
+        let usage = |micros| Usage {
+            prompt_tokens: 1,
+            cost: Costs::of(micros, Currency::Credits),
+            ..Default::default()
+        };
+        let mut total = usage(10);
+        total.add(usage(32));
+        assert_eq!(total.cost.in_currency(Currency::Credits), Some(42));
+        assert_eq!(total.cost.replies, 2);
+    }
+
+    /// SESSION-43: the usage chunk that ends a stream states the cost as the whole reply would.
+    #[test]
+    fn a_streamed_usage_chunk_states_its_cost() {
+        let mut accumulated = StreamAccumulator::new();
+        accumulated.push(
+            serde_json::from_str(
+                r#"{"model":"m","choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}"#,
+            )
+            .unwrap(),
+        );
+        accumulated.push(
+            serde_json::from_str(
+                r#"{"model":"m","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.5}}"#,
+            )
+            .unwrap(),
+        );
+        let (_, _, _, usage) = accumulated.finish();
+        assert_eq!(usage.cost, Costs::of(500_000, Currency::Credits));
+    }
+
     /// A partial usage object must not fail either.
     #[test]
     fn a_partial_usage_object_parses() {
@@ -2946,6 +3252,7 @@ mod tests {
                 written_tokens: 0,
                 stated,
             },
+            cost: Costs::default(),
         }
     }
 

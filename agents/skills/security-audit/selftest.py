@@ -5081,6 +5081,7 @@ LISTED = (
     "disallowed-methods = [\n"
     '    { path = "std::process::Command::new", reason = "r" },\n'
     '    { path = "windows_sys::Win32::System::Threading::CreateProcessW", reason = "r" },\n'
+    '    { path = "windows::Win32::UI::Shell::ShellExecuteExW", reason = "r" },\n'
     "]\n"
 )
 MARKED = (
@@ -5106,7 +5107,8 @@ def test_process_starts_are_refused_by_the_configuration():
     found = audit_starts(
         {
             "clippy.toml": 'disallowed-methods = ["std::process::Command::new", '
-            '"windows_sys::Win32::System::Threading::CreateProcessW"]\n',
+            '"windows_sys::Win32::System::Threading::CreateProcessW", '
+            '"windows::Win32::UI::Shell::ShellExecuteExW"]\n',
         }
     )
     check("the calls listed as bare strings are read as listed", found == [], str(found))
@@ -5132,6 +5134,10 @@ def test_process_starts_are_refused_by_the_configuration():
         "a clippy.toml that cannot be read": {"clippy.toml": "disallowed-methods = [\n"},
         "a clippy.toml without the Windows call": {
             "clippy.toml": 'disallowed-methods = [{ path = "std::process::Command::new" }]\n'
+        },
+        "a clippy.toml without the shell's call": {
+            "clippy.toml": 'disallowed-methods = [{ path = "std::process::Command::new" }, '
+            '{ path = "windows_sys::Win32::System::Threading::CreateProcessW" }]\n'
         },
         "a clippy.toml without the Unix call": {
             "clippy.toml": "disallowed-methods = "

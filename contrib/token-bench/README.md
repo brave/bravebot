@@ -307,7 +307,7 @@ manifest run is answered by the `--dangerously-skip-permissions` that every brav
 (manifest.md MANIFEST-10). `--incognito` is kept on both, since neither mode refuses it
 (`manifest_conflict` and the limit checks in `crates/cli/src/invocation.rs` refuse `--agent`,
 `--advisor`, `--output-schema`, `--tools`, `--system-prompt`, `--append-system-prompt`, `--resume`,
-`--continue`, `--max-rounds` and `--max-tokens`). A contestant whose `args` has one of those is not run
+`--continue`, `--max-rounds`, `--max-tokens` and `--max-seconds`). A contestant whose `args` has one of those is not run
 on the two scenarios and still runs `plain_copy`. A goal run and a manifest run write the same `--json`
 object as a plain turn, built from the same call list in `crates/cli/src/main.rs`, with `steps` and
 `tokens` covering every round and check of a goal run. A manifest run names no session. Its calls are

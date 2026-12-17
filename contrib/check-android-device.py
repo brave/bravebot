@@ -45,8 +45,12 @@ ACTIVITIES = {
     "debug": "com.brave.bravebot.debug/com.brave.bravebot.MainActivity",
     "release": "com.brave.bravebot/com.brave.bravebot.MainActivity",
 }
-# The message the app's one screen shows.
-MESSAGE = "phone-list-empty"
+# What each build's screen shows. The release build has no session to show, so it says it is not
+# paired, a message of the catalogs. The debug build plays the recorded session, whose first prompt
+# is drawn as a row of the transcript.
+MESSAGE = "phone-link-not-paired"
+RECORDING = ROOT / "crates/session-client/recordings/one-turn.json"
+RECORDING_PROMPT = "Summarise the release notes page into notes.md"
 
 
 def attached(adb_output):
@@ -55,25 +59,33 @@ def attached(adb_output):
             if line.endswith("\tdevice")]
 
 
-def words(catalog_texts):
-    """What `MESSAGE` says in each catalog that says it on one line."""
+def words(catalog_texts, message=MESSAGE):
+    """What `message` says in each catalog that says it on one line."""
     found = []
     for text in catalog_texts:
-        match = re.search(rf"^{MESSAGE} = (.+)$", text, re.MULTILINE)
+        match = re.search(rf"^{re.escape(message)} = (.+)$", text, re.MULTILINE)
         if match:
             found.append(match.group(1).strip())
     return found
 
 
+def screen_words(build):
+    """The words the screen of `build` shows, in each language it may be shown in."""
+    if build == "debug":
+        return [RECORDING_PROMPT]
+    return words([path.read_text(encoding="utf-8") for path in sorted(CATALOGS.glob("*.ftl"))])
+
+
 def shows(hierarchy, accepted):
-    """Whether the accessibility tree holds one of the accepted words as a text."""
-    return any(f'text="{word}"' in hierarchy for word in accepted)
+    """Whether the accessibility tree holds one of the accepted words in a text. A text may hold
+    more than the words: content from outside is drawn between direction isolates."""
+    return any(re.search(rf'text="[^"]*{re.escape(word)}', hierarchy) for word in accepted)
 
 
 def bounds_of(hierarchy, accepted):
     """Where the screen draws the first of the accepted words, as (left, top, right, bottom)."""
     for word in accepted:
-        found = re.search(rf'text="{re.escape(word)}"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
+        found = re.search(rf'text="[^"]*{re.escape(word)}[^"]*"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
                           hierarchy)
         if found:
             return tuple(int(part) for part in found.groups())
@@ -214,13 +226,18 @@ def selftest():
         ("one device", attached("List of devices attached\nemulator-5554\tdevice\n"), ["emulator-5554"]),
         ("an unauthorised device", attached("List of devices attached\nabc\tunauthorized\n"), []),
         ("two devices", attached("List of devices attached\na\tdevice\nb\tdevice\n"), ["a", "b"]),
-        ("words in two languages", words(["other = x\nphone-list-empty = No sessions yet.\n",
-                                          "phone-list-empty = Aucune session.\n"]),
+        ("words in two languages", words(["other = x\nphone-link-not-paired = No sessions yet.\n",
+                                          "phone-link-not-paired = Aucune session.\n"]),
          ["No sessions yet.", "Aucune session."]),
-        ("an apostrophe", words(["phone-list-empty = Don't\n"]), ["Don't"]),
+        ("an apostrophe", words(["phone-link-not-paired = Don't\n"]), ["Don't"]),
         ("a catalog without the message", words(["phone-other = No\n"]), []),
         ("the screen shows the words", shows(tree, ["No sessions yet."]), True),
         ("the screen shows other words", shows('<node text="Other" />', ["No sessions yet."]), False),
+        ("words between direction isolates", shows('<node text="\u2068Summarise it\u2069" />', ["Summarise it"]), True),
+        ("where words between direction isolates are",
+         bounds_of('<node text="\u2068Summarise it\u2069" bounds="[1,2][3,4]" />', ["Summarise it"]), (1, 2, 3, 4)),
+        ("the debug screen shows the recording's prompt", screen_words("debug"), [RECORDING_PROMPT]),
+        ("the release screen says the phone is not paired", "Not paired with a host." in screen_words("release"), True),
         ("where the words are", bounds_of(tree, ["Aucune", "No sessions yet."]), (0, 1, 4, 3)),
         ("no words, no place", bounds_of(tree, ["Aucune"]), None),
         ("a secure window under a busy status bar", region_state(secure, (0, 1, 4, 4)), "blank"),
@@ -254,6 +271,8 @@ def selftest():
     for claim, got, expected in cases:
         if got != expected:
             failures.append(f"{claim}: expected {expected!r}, got {got!r}")
+    if RECORDING_PROMPT not in RECORDING.read_text(encoding="utf-8"):
+        failures.append("the recording no longer holds the prompt this check looks for on the debug screen")
     for failure in failures:
         print(f"selftest: {failure}", file=sys.stderr)
     if failures:
@@ -279,9 +298,10 @@ def main():
         print(f"check-android-device: name one of the {len(ready)} ready devices with --serial: {ready}",
               file=sys.stderr)
         return 2
-    accepted = words([path.read_text(encoding="utf-8") for path in sorted(CATALOGS.glob("*.ftl"))])
+    accepted = screen_words(args.build)
     if not accepted:
-        print(f"check-android-device: no catalog in {CATALOGS} says {MESSAGE}", file=sys.stderr)
+        print(f"check-android-device: no catalog in {CATALOGS} says the words the {args.build} screen shows",
+              file=sys.stderr)
         return 2
     adb(serial, "install", "-r", str(args.apk or APKS[args.build]))
     adb(serial, "shell", "am", "start", "-W", "-n", ACTIVITIES[args.build])

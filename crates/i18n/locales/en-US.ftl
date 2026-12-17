@@ -200,7 +200,8 @@ cli-option-approve-input-lines = Let the program sending the lines approve or de
 cli-option-output-schema = Require the reply to match the JSON Schema in this file; with --json the value is in "structured"
 cli-option-goal = Work towards this condition: after each turn a judge says whether it holds, and the work goes back until it does; exits with status 7 if it never does
 cli-option-max-rounds = Stop the run when the agent asks for more than this many rounds of tool calls, ending on status 8
-cli-option-max-tokens = Stop the run before a request once this many tokens are spent, ending on status 8
+cli-option-max-tokens = Stop the run before a request once this many tokens are spent, ending on status 8; a run projected to pass it answers on its last request without tools, also ending on status 8
+cli-option-max-seconds = Stop the run before a request once it has run this many seconds, ending on status 8; with 30 seconds or fewer left no delegate is started
 cli-option-incognito = Write nothing to ~/.bravebot: no history, no session record, no preference
 cli-option-safe =
     Load none of your own hooks, skills, definitions, MCP servers or AGENTS.md. Sign-in, model and permissions still apply
@@ -369,6 +370,7 @@ cli-input-lines-session-unsaved = the turn before this one wrote no session reco
 cli-output-schema-not-with-a-manifest = --output-schema cannot be used with --mode manifest, which has a reply for each step and none for the run
 cli-max-rounds-needs-a-count = --max-rounds requires a whole number from 1 to { $most }
 cli-max-tokens-needs-a-count = --max-tokens requires a whole number of tokens, 1 or more
+cli-max-seconds-needs-a-count = --max-seconds requires a whole number of seconds, 1 or more
 cli-limit-not-with-a-manifest = { $flag } cannot be used with --mode manifest, which plans the whole run first and makes no rounds of tool calls
 cli-limit-not-with-a-goal = { $flag } cannot be used with --goal, which sends the work back for further rounds and would count the limit afresh in each of them
 cli-output-schema-not-served = --output-schema cannot be used with { $model }, which cannot be asked for a reply that matches a schema
@@ -948,6 +950,10 @@ doctor-settings-home-only-ignored =
 # still put at the figure the person wrote.
 doctor-settings-limit-ignored =
     limit in { $path } is not obeyed: it may lower the limit in ~/.bravebot/settings.json and cannot remove it, raise it or count it in another unit
+# A checkout may ask the question before the spend limit earlier, and not later, so a smaller share
+# than the person's, or a value that reads as no share, is dropped and the person's own share stays.
+doctor-settings-limit-ask-percent-left-ignored =
+    limitAskPercentLeft in { $path } is not obeyed: it may raise the share of the limit left in ~/.bravebot/settings.json, which asks sooner, and cannot lower it or remove it
 # A checkout may turn the startup check for a newer release off and not on, so a `true` over the
 # person's `false` is dropped and the check stays off.
 doctor-settings-update-check-ignored =
@@ -1281,9 +1287,18 @@ spend-limit-without-a-limit = Go on without a limit
 spend-limit-raised = the session limit is now { $limit } { $unit }
 spend-limit-lifted = the session has no limit
 spend-limit-stopped = stopped at the session limit: { $spent } { $unit } spent against a limit of { $limit }
+# Asked once, before the limit, when what is left of it is at or under the share the person set.
+spend-limit-ahead = This session has spent { $spent } of its limit of { $limit } { $unit }, and { $left } are left. Go on under this limit, or stop here.
+spend-limit-go-on = Go on under this limit
+spend-limit-stopped-ahead = stopped before the session limit: { $spent } { $unit } spent against a limit of { $limit }
 # What a run says when a limit its person gave it ended it, before the round or request it would have made.
 run-limit-rounds = stopped at the limit on rounds of tool calls ({ $most }): the planner asked for another and it was not run
 run-limit-tokens = stopped at the limit on tokens ({ $most }): { $spent } were spent and the next request was not sent
+run-limit-seconds = stopped at the limit on seconds ({ $most }): { $spent } had passed and the next request was not sent
+# What a run says when it answered at a limit its person gave it: the next request was projected to reach it, so the last one was sent without tools.
+run-limit-wrapped-up-tokens = reached the limit on tokens ({ $most }) with { $spent } spent: the run was asked to answer without tools, and this is that answer
+# Said among a turn's own lines when the next request is projected to reach the token limit its person gave the run.
+run-limit-wrap-up-narration = { $spent } of the { $most } tokens this run may spend are spent, so it has one more request, without tools, to answer with what it has
 repeated-call-refused = { $tool } was not run: the same call { $count } times in a row
 # Said when a turn's model kept failing and the person's fallbackModel takes over for the rest of it.
 fallback-model-in-use = { $from } failed as { $category }; this turn moves to { $to }
@@ -2344,6 +2359,11 @@ delegate-stopped-narration = you stopped this delegate, so it has to finish with
 # Said among a delegate's own lines when it has spent the token budget its definition or the call
 # set: it loses its tools and answers with what it has. The figure is a count of tokens.
 delegate-budget-narration = this delegate has spent its budget of { $budget } tokens, so it has to finish with what it has
+
+# Said among a turn's own lines when the service refused a request that held pictures or PDFs and the
+# turn sends it again with the older ones left out. A fixed sentence: it names no file and no count,
+# and says nothing the service wrote.
+media-left-out-narration = the service would not take the request as it was, so the older pictures and PDFs were left out of it and it is being sent again
 
 # Said among a turn's own lines when it has made the most rounds it may: it loses its tools and answers
 # with what it has. The figure is a count of rounds, each a reply with its tool calls.
@@ -3892,9 +3912,47 @@ request-label-unrecorded = unrecorded
 # spent before the resume. Reported as a figure rather than left out, because the rows are read
 # against the total on the first line and a remainder nobody names reads as an arithmetic fault.
 cost-unattributed = not recorded against any turn
+# One row per service and model the session sent planner requests to, listed after the turns. The
+# names are the ones the person configured. The figures are what the requests measured, and the
+# turn rows and the total above are not taken from them.
+cost-served-label = { $provider } · { $model }
+cost-served-requests = { $count ->
+    [one] { $count } request
+   *[other] { $count } requests
+    }
+cost-served-split = { $input } sent, { $output } written
 # The label of the line `/cost` adds when the session has cache misses: the sentence beside it says
 # how many had no cause the program can name. Absent when there are none.
 cost-cache-misses = Cache misses
+# One row for each purpose the session's tokens were spent on, after the turn rows. The figures are
+# the turns that have ended, and they add up to the session total beside them except for the row
+# below that says what no purpose accounts for.
+cost-purpose-planner = Planner
+cost-purpose-compaction = Compaction
+cost-purpose-processor = Processors
+cost-purpose-check = Content checks
+cost-purpose-server = Server tool checks
+cost-purpose-delegate = Delegates
+cost-purpose-advisor = Advisors
+cost-purpose-image = Images
+cost-purpose-manifest = Manifest runs
+cost-purpose-goal = Goal checks
+cost-purpose-side = Side requests
+# The note on the row of tokens no purpose accounts for: a session resumed from a record written
+# before purposes were kept holds its earlier tokens here, and so does any other tokens a record does
+# not split.
+cost-purpose-unsplit = not split by purpose
+# The label of the line `/cost` adds when a service stated what its replies cost. The figure is what
+# the services said and it is never added to the token figures, a limit or a budget.
+cost-reported = Reported cost
+# $amounts is the amounts joined, one for each currency, and $count is how many replies stated a
+# cost. Replies that stated none are not in it, so it can be less than what the session spent.
+cost-reported-amounts = { $count ->
+    [one] { $amounts } from 1 reply that stated a cost, so it may be less than the bill
+   *[other] { $amounts } from { $count } replies that stated a cost, so it may be less than the bill
+    }
+cost-reported-credits = { $amount } credits
+cost-reported-usd = ${ $amount }
 
 
 ## The indicator drawn while a turn runs
@@ -7368,7 +7426,7 @@ auth-status-google-account-nowhere = there is nowhere to keep a Google sign-in o
 auth-status-google-account-none = no Google sign-in of bravebot's own is stored
 doctor-gateway-token-google-cloud = none needed (the Google Cloud CLI is asked for an access token)
 schedule-usage = schedule takes add, list, remove, pause, resume, clear and a number, pending with or without a number, run-now and a number, or history with or without a number
-schedule-add-usage = schedule add takes --cron and five fields in quotes, --prompt and the text, and may add --dir and a directory, --scheduler and crontab, launchd or systemd, --deliver-to and the absolute path of a program, --quiet, and --accept-edits or --dangerously-skip-permissions
+schedule-add-usage = schedule add takes --cron and five fields in quotes, --prompt and the text, and may add --dir and a directory, --scheduler and crontab, launchd or systemd, --deliver-to and the absolute path of a program, --quiet, --cap and a limit such as 500k or "40 credits" in quotes with --per and day, week, month or year and optionally --zone and a time zone name, and --accept-edits or --dangerously-skip-permissions
 schedule-add-needs-a-terminal = schedule add is typed at a terminal, so that a run cannot add an entry to run again.
 schedule-add-mode-on-the-command-line = an entry added here can only read. To let its run write, add it with bravebot schedule add on the command line and give --accept-edits or --dangerously-skip-permissions there.
 schedule-command-unclosed-quote = /schedule: a quotation mark is opened and never closed.
@@ -7413,6 +7471,8 @@ schedule-nothing-to-clear = Schedule { $id } has no question to clear.
 schedule-stopped-at-question = schedule { $id } stopped at a question. Run bravebot schedule pending to read it.
 schedule-skipped-paused = schedule { $id } is paused, so this firing was skipped.
 schedule-skipped-running = schedule { $id } is still running from the last firing, so this firing was skipped.
+schedule-skipped-capped = schedule { $id } has spent its cap for this period, so this firing was skipped.
+schedule-flag-cap = { $limit } per { $period } in { $zone }, { $left } left
 
 # The words the phone's apps draw for the states the session presenter gives (LOCALE-9).
 # The presenter names each by id in crates/session-presenter/src/messages.rs, and the phone's

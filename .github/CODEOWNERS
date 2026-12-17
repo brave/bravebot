@@ -19,6 +19,8 @@
 /apps/android/session/build.gradle.kts @chrislacy
 /apps/android/session/lint.xml @chrislacy
 /apps/android/core/build.gradle.kts @chrislacy
+/apps/android/ui/build.gradle.kts @chrislacy
+/apps/android/ui/lint.xml @chrislacy
 # A line in gradle.properties can turn dependency verification off.
 /apps/android/gradle.properties @chrislacy
 /apps/android/app/src/*/AndroidManifest.xml @chrislacy
@@ -88,7 +90,6 @@
 /contrib/measure-mutants.py @bbondy
 /contrib/check-stale-issue-marks.py @bbondy
 /ui/scripts/check-windows-install.mjs @bbondy
-/ui/scripts/windows-installer.mjs @bbondy
 
 # The Verus definitions and the scripts that check them. A contract is checked against these, so an
 # edit to one can weaken what `make check-verus` and `make check` hold every contract to. `verify/`

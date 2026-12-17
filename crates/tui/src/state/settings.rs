@@ -474,6 +474,8 @@ impl Session {
     /// Start the session under the limit the settings name, if they name one.
     pub fn adopt_limit(&mut self, settings: &bravebot_config::Settings) {
         self.spend_limit.set(settings.limit());
+        self.spend_limit
+            .set_ask_percent_left(settings.limit_ask_percent_left());
     }
 
     /// The output style `/style` chose, or `None` where it chose none.
@@ -1594,7 +1596,10 @@ impl Session {
     /// figures and still in the session's total, as an aside is.
     pub fn charge_suggestion(&mut self, usage: bravebot_aichat::protocol::Usage) {
         self.charge(usage.total());
-        self.charged_split(bravebot_session::sessions::Split::of_usage(usage));
+        self.charged_split(bravebot_session::sessions::Split::of_usage(
+            bravebot_agent::outcome::Purpose::Side,
+            usage,
+        ));
     }
 }
 

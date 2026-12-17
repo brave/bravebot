@@ -2,6 +2,7 @@
 //! summary, an aside, a commit message, a handoff, an enhanced prompt and a goal check.
 
 use super::*;
+use bravebot_agent::outcome::Purpose;
 
 /// Interpret a key press while a summary or an aside is out.
 ///
@@ -235,7 +236,7 @@ pub(super) fn compact_ended(
 ) {
     match done {
         Ok(Some(summary)) => {
-            session.end_aside_of(summary.usage);
+            session.end_aside_of(Purpose::Compaction, summary.usage);
             session.compacted(room_won_back(&summary.usage), budget);
             session.note(t!(
                 compact_done,
@@ -591,7 +592,7 @@ pub(super) fn commit_message_answered(
 ) {
     match done {
         Ok(drafted) => {
-            session.end_aside_of(drafted.usage);
+            session.end_aside_of(Purpose::Side, drafted.usage);
             let Some(message) = drafted.message else {
                 session.note(t!(commit_message_untrusted));
                 return;
@@ -642,7 +643,7 @@ pub(super) fn handoff_answered(
 ) {
     match done {
         Ok(answered) if answered.kept.is_some() => {
-            session.end_aside_of(answered.usage);
+            session.end_aside_of(Purpose::Side, answered.usage);
             session.propose_handoff(&bravebot_agent::aside::handoff_prompt(
                 &answered.shown,
                 goal,
@@ -650,7 +651,7 @@ pub(super) fn handoff_answered(
             session.note(t!(handoff_ready));
         }
         Ok(answered) => {
-            session.end_aside_of(answered.usage);
+            session.end_aside_of(Purpose::Side, answered.usage);
             session.note(t!(handoff_untrusted));
         }
         Err(Unanswered::Stopped) => {
@@ -679,7 +680,7 @@ pub(super) fn enhance_answered(
 ) {
     match done {
         Ok(answered) => {
-            session.end_aside(answered.usage.total());
+            session.end_aside_of(Purpose::Side, answered.usage);
             if answered.kept.is_none() {
                 session.note(t!(enhance_untrusted));
             } else if let Some(text) = session.clean_enhancement(&answered.shown) {
@@ -731,7 +732,7 @@ pub(super) fn aside_answered(
     asked: String,
     answered: bravebot_agent::aside::Answered,
 ) {
-    session.end_aside_of(answered.usage);
+    session.end_aside_of(Purpose::Side, answered.usage);
     // The row and the view are the whole of it, and nothing joins the transcript. A line there
     // about an exchange the planner has read no part of is one a reader takes it to have had, and
     // what says afterwards that an aside happened is the hint line, which counts the rows and
@@ -901,7 +902,7 @@ fn take_the_ended_aside(session: &mut Session) -> Option<EndedAside> {
 fn land_the_aside(session: &mut Session, ended: EndedAside) {
     match ended.done {
         Ok(answered) => {
-            session.charge_aside_beside_a_turn(answered.usage);
+            session.charge_aside_beside_a_turn(Purpose::Side, answered.usage);
             session.kept_aside_beside_a_turn(bravebot_session::sessions::Aside {
                 question: ended.asked,
                 answer: Some(answered.shown),
@@ -1132,6 +1133,7 @@ pub(super) fn goal_checked(
     stopped: bool,
 ) -> Option<String> {
     session.end_aside_of(
+        Purpose::Goal,
         done.as_ref()
             .map_or_else(|_| Default::default(), |assessed| assessed.usage),
     );

@@ -183,14 +183,14 @@ restores it, so an arm64 bundle does not start until it is signed. And it has no
 digest, which the packager writes only on a Mac. `app-dmg` needs a Mac for `hdiutil`.
 
 `app-bundles` downloads what it builds from: the packages in `ui/pnpm-lock.yaml`, and an Electron
-zip per architecture. To build without network, first run
-`contrib/download-mac-app-dependencies.sh` with network. Then pass the directory it filled to
-`app-bundles`, or to `app-tars` below:
+zip per architecture. To build without network, first run `contrib/download-app-dependencies.sh`
+with network. Then pass the directory it filled to `app-bundles`, or to `app-tars` below. It holds
+what the Windows bundles need as well, for `app-bundles-windows` and `app-tars-windows`:
 
 ```sh
 mkdir ui-files && cp ui/package.json ui/pnpm-lock.yaml ui/pnpm-workspace.yaml ui-files/
-contrib/download-mac-app-dependencies.sh ui-files downloads   # with network
-make app-tars APP_DOWNLOADS=downloads                         # without
+contrib/download-app-dependencies.sh ui-files downloads   # with network
+make app-tars APP_DOWNLOADS=downloads                     # without
 ```
 
 The release build works this way, so that it never runs bravebot's code with network. The
@@ -411,81 +411,85 @@ make app-release-windows
 ```
 
 It packages the app once per architecture from what the cross-build left in `dist/`, and writes an
-installer for each:
+unsigned installer for each:
 
 | Reads | Writes |
 | --- | --- |
-| `dist/bravebot-rpc-windows-arm64.exe`, `dist/bravebot-ui-files-windows-arm64.exe` | `dist/bravebot-desktop-windows-arm64-setup.exe` |
-| `dist/bravebot-rpc-windows-amd64.exe`, `dist/bravebot-ui-files-windows-amd64.exe` | `dist/bravebot-desktop-windows-amd64-setup.exe` |
+| `dist/bravebot-<name>-windows-arm64.exe` | `dist/bravebot-app-windows-arm64-setup.exe` |
+| `dist/bravebot-<name>-windows-amd64.exe` | `dist/bravebot-app-windows-amd64-setup.exe` |
 
-Two steps with the signing between them, as on the Mac, and each runs on different hosts:
+for `<name>` `rpc`, `ui-files`, `desktop-setup` and `desktop-launcher`. The first two go into the
+bundle, as on the Mac. The other two are the installer's setup program and launcher, from
+`crates/windows-setup`. The Windows cross-build writes all four beside the CLI, `make strip` strips
+them with the rest, and `make checksums` leaves them out of the assets.
+
+It runs on any host, and the release runs it on Linux. Everything platform-specific about a Windows
+bundle is the icon and the version resource in `Brave Bot.exe`, which `@electron/packager` writes
+with resedit, a JavaScript library. And the installer is not written by an installer framework: it
+is the setup program with the app appended to it, which `contrib/sign-windows-app.py` does in Python.
+
+It takes three steps, with the signing in the last:
 
 ```sh
-make app-bundles-windows      # ui/dist/Brave Bot-win32-arm64/ and ui/dist/Brave Bot-win32-x64/, on any host
-# sign every PE in each bundle where it lies
-make app-installers-windows   # the two installers, on Windows or a Mac; then sign those
+make app-bundles-windows   # ui/dist/Brave Bot-win32-arm64/ and ui/dist/Brave Bot-win32-x64/
+make app-tars-windows      # ui/dist/bravebot-app-windows-<arch>.tar, each bundle with the setup program and launcher
+contrib/sign-windows-app.py ui/dist/bravebot-app-windows-<arch>.tar bravebot-app-windows-<arch>-setup.exe
 ```
 
-The bundles build on any host, because everything platform-specific about a Windows bundle is the
-icon and the version resource in `Brave Bot.exe`, and `@electron/packager` writes both with
-resedit, a JavaScript library. The Windows cross-build keeps the same pair of executables beside
-the CLI as the Mac one does, `make strip` strips them with the rest, and `make checksums` leaves
-them out of the assets. The bundle is fused, in `Brave Bot.exe` rather than in a framework, and
-unsigned. The job signs every PE in it where it lies: `Brave Bot.exe`, both helpers in
-`resources/`, and Electron's own DLLs.
+The release runs the script on a Windows node with signtool, and `make app-release-windows` runs it
+with `--unsigned`. It reads the tar as untrusted, and signs every PE in it: `Brave Bot.exe`, Electron's
+DLLs, both helpers in `resources/`, the launcher, and a copy of the setup program. It appends them to
+the setup program as its payload and signs that too. The installer leaves the signed copy behind to
+uninstall with, so everything an install leaves is signed. The script's docstring states the
+payload's format, and `crates/windows-setup/src/payload.rs` reads it.
 
-The installers do not build on Linux. electron-builder writes each one's uninstaller by running a
-stub build of the installer, which runs natively on Windows and which it reads in JavaScript on
-macOS, and on Linux it needs Wine. So the release builds the installers on the Windows node that
-signed the bundles, and signs them there too.
+**What the installer does.** `crates/windows-setup` states all of it:
 
-**What the installer does.** It is NSIS, written by electron-builder from the bundle as
-`prepackaged`, so electron-builder packs and edits nothing and the files the job signed are the
-files installed. It is one click and per user, with no administrator prompt, as
-[#769](https://github.com/brave/bravebot/issues/769) settled:
+| | Per user | For the machine |
+| --- | --- | --- |
+| Install root | `%LOCALAPPDATA%\BraveSoftware\Brave Bot Desktop\Application` | `%ProgramFiles%\BraveSoftware\Brave Bot Desktop\Application` |
+| Apps list entry | `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\BraveSoftware Brave Bot Desktop` | the same under `HKLM` |
+| Start menu entry | `Brave Bot Desktop`, for the user | `Brave Bot Desktop`, for every user |
 
-| | |
-| --- | --- |
-| Install directory | `%LOCALAPPDATA%\Programs\bravebot-desktop` |
-| Uninstall key | `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\bravebot-desktop` |
-| Start menu entry, Apps list | `Brave Bot Desktop` |
-| Silent install | `/S`, which Intune and SCCM can run; Group Policy software installation takes only MSI |
+Run as it is, the installer installs for the user, with no administrator prompt, and starts the app.
+`--system-level` installs for the machine, which needs an administrator: run without one, the
+installer runs itself again as an administrator, which shows the UAC prompt, as Chrome's does. It
+does not start the app, which would then run as an administrator too. `--silent` shows nothing and
+starts nothing, which is how Chromium's updater runs an installer, and how Intune or SCCM can.
+`--uninstall` uninstalls, which leaves the app's data and `~/.bravebot` where they are. It changes
+nothing while the app runs, and says to close it first. Like Chrome's, it first moves its own
+executable to a temporary directory, since Windows does not let it remove the directory it runs
+from, and starts nothing from there.
 
-A newer installer finds the install it replaces through the uninstall key and runs that install's
-uninstaller first. So the key is fixed by the first release, like the macOS bundle id and the Linux
-package name, and so are the directory and the per-user scope: an installer that changes any of
-them installs a second copy beside the first. Uninstalling leaves the app's data and `~/.bravebot`
-where they are. `ui/scripts/windows-installer.mjs` states all of it, and refuses a bundle of the
-other architecture, or one that is not fused, which is what a debug bundle packaged on a Windows
-checkout looks like under the same directory name.
+Each version is installed into its own directory in the install root, and the launcher beside them,
+`Brave Bot.exe`, starts the active one. So an update installs while the app runs, and the next start
+runs the new version. The older version's directory goes once nothing runs from it, at the next
+install. The Start menu entry carries `com.brave.bravebot` as its AppUserModelID, which the app sets
+for itself too, so that Windows takes the windows of every version for the entry's.
 
-The Start menu entry carries `com.brave.bravebot` as its AppUserModelID. Windows groups a window
-under the entry with the ID the process sets, and the app sets none yet, which is part of
-[#767](https://github.com/brave/bravebot/issues/767).
+The first release fixes the install root, the Apps list key and the AppUserModelID, like the macOS
+bundle id and the Linux package name: an installer that changes them installs a second copy beside
+the first.
 
-The arm64 installer's archive puts every file through the BCJ filter, which makes it about a
-tenth larger. Left to choose, electron-builder's 7-Zip puts each ARM64 executable through a filter
-the installer's own 7-Zip lacks, and the installer then skips all of them and reports success.
+The payload is compressed, since the installer is what a person downloads. The format can also store
+it uncompressed, which an update served through Chromium's updater would use: the updater patches the
+last payload it downloaded into the new one, and a binary diff finds the executables only in an
+uncompressed payload.
 
-Each installer carries an uninstaller that electron-builder writes during the build, so the job
-cannot sign it afterwards the way it signs the installer. electron-builder signs it in the same
-build when given a certificate there, and setting that up is
-[#770](https://github.com/brave/bravebot/issues/770).
-
-**What CI checks.** CI's `Windows installer` jobs build one installer each, per architecture, with
-`make app-release-windows` from the cross-built helpers, and `Install on Windows` installs each on a
-hosted runner of its own architecture, `windows-latest` and `windows-11-arm`, with
-`ui/scripts/check-windows-install.mjs`. The install is silent, its Apps list entry is the per-user
-key above and the only one, and the installed files are the bundle's, byte for byte. The Start menu
-entry starts the app, and the app starts its agent. Started with `ELECTRON_RUN_AS_NODE=1`, with a
-`--require` in `NODE_OPTIONS`, or with `--inspect`, the app ignores each and starts as usual. It
-uninstalls cleanly, upgrades over an older installer, and leaves the app's data and `~/.bravebot`
-in place through both.
+**What CI checks.** CI's `Windows installer` jobs build one installer each, per architecture, on
+Linux with `make app-release-windows` from the cross-built executables. `Install on Windows` installs
+each on a hosted runner of its own architecture, `windows-latest` and `windows-11-arm`, with
+`ui/scripts/check-windows-install.mjs`. The install is silent, per user and then for the machine, its
+Apps list entry is the one for its scope and the only one, and the installed files are the bundle's,
+byte for byte. The Start menu entry starts the app, and the app starts its agent. Started with
+`ELECTRON_RUN_AS_NODE=1`, with a `--require` in `NODE_OPTIONS`, or with `--inspect`, the app ignores
+each and starts as usual. An update installs while an older version runs and leaves it running, and
+the install after it has stopped removes it. Uninstalling while the app runs changes nothing.
+Uninstalling removes the install and the Start menu entry, and leaves the app's data and
+`~/.bravebot` in place.
 
 What that cannot show. A runner's account is an administrator, so no prompt could appear either way:
-that the installer needs none shows only in where it installs, a per-user Apps list key with no
-per-machine one, the files under `%LOCALAPPDATA%`, and a Start menu entry under `%APPDATA%`.
-The installers are unsigned, which is #770. And the older installer is this build's bundle under a
-lower version, since no release carries one yet, so an upgrade from a release that changed the
-names above would pass here; `ui/scripts/windows-installer.test.mjs` pins them instead, and once a
-release carries an installer the job can upgrade from that.
+that the per-user install needs none shows only in where it installs, and the relaunch as an
+administrator for the machine never happens. The installers are unsigned.
+And no release carries an installer yet, so the older version is an install of this build that the
+check renames; once a release carries one, the job can update from that.

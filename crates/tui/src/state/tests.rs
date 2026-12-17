@@ -8625,6 +8625,7 @@ fn a_session_that_has_spent_nothing_says_so() {
 fn cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses() {
     use bravebot_aichat::protocol::{Cached, Usage};
     let miss = |read| Usage {
+        cost: Default::default(),
         prompt_tokens: 1000,
         completion_tokens: 0,
         cached: Cached {
@@ -8642,12 +8643,273 @@ fn cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses() {
         "a session with no misses drew the line: {lines:?}"
     );
 
-    s.charged_split(bravebot_session::sessions::Split::of_usage(miss(0)));
-    s.charged_split(bravebot_session::sessions::Split::of_usage(miss(400)));
+    s.charged_split(bravebot_session::sessions::Split::of_usage(
+        bravebot_agent::outcome::Purpose::Planner,
+        miss(0),
+    ));
+    s.charged_split(bravebot_session::sessions::Split::of_usage(
+        bravebot_agent::outcome::Purpose::Planner,
+        miss(400),
+    ));
     let lines = spending(&mut s);
     let line = row(&lines, "Cache misses");
     assert!(line.contains("1 of 2"), "{lines:?}");
     assert!(line.contains("50.0%"), "{lines:?}");
+}
+
+/// A request the planner made, as the worker reports it before the session numbers it.
+fn attributed_request(provider: &str, model: &str, tokens: u64) -> bravebot_agent::outcome::Served {
+    bravebot_agent::outcome::Served::of(
+        provider,
+        model,
+        bravebot_aichat::protocol::Usage {
+            prompt_tokens: tokens - 1,
+            completion_tokens: 1,
+            ..Default::default()
+        },
+    )
+}
+
+/// A session that took two turns, the first with two requests on one service and model and the
+/// second with one on the same service and one on a fallback that has a model of the same name.
+/// Each turn is charged more than its requests report, as a turn is charged for what is not a
+/// request of the planner too, so a figure built from the requests differs from the charge.
+fn a_session_with_attributed_requests() -> Session {
+    let mut s = session();
+    s.type_char('a');
+    s.submit();
+    s.request_served(attributed_request("gateway", "m1", 100));
+    s.request_served(attributed_request("gateway", "m1", 200));
+    s.complete("first", Vec::new(), 350);
+    s.type_char('b');
+    s.submit();
+    s.request_served(attributed_request("gateway", "m2", 400));
+    s.request_served(attributed_request("fallback", "m1", 50));
+    s.complete("second", Vec::new(), 480);
+    s
+}
+
+/// SESSION-42: `/cost` lists one row per service and model after the turn rows, with the number
+/// of requests and what they sent and wrote, and the total and the turn rows are what they were.
+///
+/// The faults it rejects: rows grouped by model alone or not grouped at all, rows that leave out
+/// the service, and a total or turn row taken from the entries.
+#[test]
+fn cost_lists_the_requests_by_service_and_model_beside_the_unchanged_turn_rows() {
+    let mut s = a_session_with_attributed_requests();
+    let lines = spending(&mut s);
+
+    assert!(
+        row(&lines, "gateway · m1").contains("300 tokens"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "gateway · m1").contains("2 requests"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "gateway · m1").contains("298 tokens sent, 2 tokens written"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "gateway · m2").contains("400 tokens"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "gateway · m2").contains("1 request"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "fallback · m1").contains("50 tokens"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "fallback · m1").contains("1 request"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "This session").contains("830 tokens"),
+        "{lines:?}"
+    );
+    assert!(row(&lines, "Turn 1").contains("350 tokens"), "{lines:?}");
+    assert!(row(&lines, "Turn 2").contains("480 tokens"), "{lines:?}");
+    let at = |word: &str| lines.iter().position(|line| line.contains(word)).unwrap();
+    assert!(
+        at("Turn 2") < at("gateway · m1"),
+        "the rows come before the turns: {lines:?}"
+    );
+    assert!(
+        at("gateway · m1") < at("gateway · m2") && at("gateway · m2") < at("fallback · m1"),
+        "not in first-use order: {lines:?}"
+    );
+}
+
+/// SESSION-43: `/cost` lists what the turns' tokens were spent on after the turn rows, in the
+/// fixed order of the purposes, and says how many tokens no purpose accounts for.
+///
+/// The faults it rejects: rows left out, rows in the order they were charged, and a total that
+/// leaves the unsplit figure out.
+#[test]
+fn cost_lists_the_purposes_and_the_tokens_no_purpose_accounts_for() {
+    use bravebot_agent::outcome::Purpose;
+    let mut s = session();
+    s.restore_spend(1_000, std::collections::BTreeMap::from([(1, 1_000)]));
+    let mut purposes = bravebot_agent::outcome::Purposes::default();
+    purposes.add(Purpose::Side, 100);
+    purposes.add(Purpose::Planner, 600);
+    s.charged_split(bravebot_session::sessions::Split {
+        purposes,
+        ..Default::default()
+    });
+    let lines = spending(&mut s);
+    let at = |word: &str| lines.iter().position(|line| line.contains(word)).unwrap();
+    assert!(row(&lines, "Planner").contains("600 tokens"), "{lines:?}");
+    assert!(
+        row(&lines, "Side requests").contains("100 tokens"),
+        "{lines:?}"
+    );
+    assert!(at("Planner") < at("Side requests"), "{lines:?}");
+    assert!(
+        row(&lines, "not split by purpose").contains("300 tokens"),
+        "{lines:?}"
+    );
+}
+
+/// SESSION-43: a session with no purpose recorded, such as one resumed from an older record, gets
+/// the report it always did.
+///
+/// The fault it rejects: a row drawn for tokens when none was split, which would read as a split.
+#[test]
+fn cost_with_no_purposes_recorded_draws_no_purpose_rows() {
+    let mut s = session();
+    s.restore_spend(1_000, std::collections::BTreeMap::from([(1, 1_000)]));
+    let lines = spending(&mut s);
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("Planner") || line.contains("not split by purpose")),
+        "{lines:?}"
+    );
+}
+
+/// SESSION-43: `/cost` says what the services stated the requests cost, with how many replies
+/// stated one, and says nothing where none did. The line is beside the token figures, and the
+/// total is the tokens as it was.
+///
+/// The faults it rejects: a cost line drawn for a stated nothing, a cost that moves the token
+/// total, and a sentence that does not say it covers only the replies that stated one.
+#[test]
+fn cost_says_what_the_services_stated_beside_the_tokens() {
+    let mut s = session();
+    s.restore_spend(1_000, std::collections::BTreeMap::from([(1, 1_000)]));
+    let before = spending(&mut s);
+    assert!(
+        !before.iter().any(|line| line.contains("Reported cost")),
+        "{before:?}"
+    );
+
+    s.charged_split(bravebot_session::sessions::Split {
+        cost: bravebot_aichat::protocol::Costs::of(
+            2_500_000,
+            bravebot_aichat::protocol::Currency::Credits,
+        ),
+        ..Default::default()
+    });
+    let lines = spending(&mut s);
+    let stated = row(&lines, "Reported cost");
+    assert!(stated.contains("2.5"), "{stated}");
+    assert!(stated.contains("1 reply"), "{stated}");
+    assert!(stated.contains("may be less"), "{stated}");
+    assert!(
+        row(&lines, "This session").contains("1.0k tokens"),
+        "{lines:?}"
+    );
+}
+
+/// SESSION-42: a session with no attributed requests, such as one resumed from an older record,
+/// gets the report it always did.
+///
+/// The fault it rejects: a header or an empty row drawn for no entries.
+#[test]
+fn cost_with_no_attributed_requests_draws_no_request_rows() {
+    let mut s = session();
+    s.restore_spend(1_000, std::collections::BTreeMap::from([(1, 1_000)]));
+    let lines = spending(&mut s);
+    assert!(
+        !lines.iter().any(|line| line.contains("request")),
+        "a row was drawn for no requests: {lines:?}"
+    );
+}
+
+/// SESSION-42: each entry is filed under the turn that was running when it arrived, and undoing
+/// back to a turn drops the entries of the turns after it.
+///
+/// The faults it rejects: entries all filed under one turn, and an undo that leaves the later
+/// turns' entries in the report.
+#[test]
+fn undoing_to_a_turn_drops_the_requests_of_the_later_turns() {
+    let mut s = a_session_with_attributed_requests();
+    let turns: Vec<usize> = s.attributed().iter().map(|entry| entry.turn).collect();
+    assert_eq!(turns, vec![1, 1, 2, 2]);
+
+    s.truncate_attributed(1);
+
+    let kept: Vec<_> = s
+        .attributed()
+        .iter()
+        .map(|entry| entry.model.as_str())
+        .collect();
+    assert_eq!(kept, vec!["m1", "m1"]);
+    let lines = spending(&mut s);
+    assert!(
+        !lines.iter().any(|line| line.contains("gateway · m2")),
+        "{lines:?}"
+    );
+}
+
+/// SESSION-42: clearing the conversation forgets the entries with the spend they describe.
+///
+/// The fault it rejects: a cleared session that still lists requests beside a zero total.
+#[test]
+fn clearing_the_conversation_forgets_the_attributed_requests() {
+    let mut s = a_session_with_attributed_requests();
+    assert!(!s.attributed().is_empty());
+    s.clear();
+    assert!(s.attributed().is_empty());
+}
+
+/// SESSION-42: a record's entries come back with the spend on resume, and a record written before
+/// they were kept leaves none.
+///
+/// The faults it rejects: a resume that starts from an empty list, and one that keeps the entries
+/// of the session that was open before.
+#[test]
+fn resuming_restores_the_attributed_requests_the_record_kept() {
+    let mut record: bravebot_session::sessions::Record =
+        serde_json::from_value(serde_json::json!({
+            "id": "1-2",
+            "directory": "/tmp/x",
+            "title": "a session",
+            "started": 1,
+            "updated": 1,
+            "turns": 1,
+            "tokens": 10,
+            "conversation": {
+                "messages": [],
+                "context": "trusted",
+                "references": 0,
+                "archive": [],
+                "measured": 0,
+            },
+        }))
+        .unwrap();
+    let mut s = a_session_with_attributed_requests();
+    s.restore_accounts(&record);
+    assert!(s.attributed().is_empty(), "an older record left entries");
+
+    record.served = vec![attributed_request("gateway", "m1", 10)];
+    s.restore_accounts(&record);
+    assert_eq!(s.attributed(), record.served.as_slice());
 }
 
 #[test]
@@ -12011,21 +12273,30 @@ mod replay {
         let mut s = session();
 
         s.begin_aside();
-        s.end_aside_of(bravebot_aichat::protocol::Usage {
-            prompt_tokens: 200,
-            completion_tokens: 50,
-            cached: bravebot_aichat::protocol::Cached {
-                written_1h_tokens: 0,
-                read_tokens: 120,
-                written_tokens: 30,
-                stated: true,
+        s.end_aside_of(
+            bravebot_agent::outcome::Purpose::Side,
+            bravebot_aichat::protocol::Usage {
+                cost: Default::default(),
+                prompt_tokens: 200,
+                completion_tokens: 50,
+                cached: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
+                    read_tokens: 120,
+                    written_tokens: 30,
+                    stated: true,
+                },
             },
-        });
+        );
 
         assert_eq!(s.tokens, 250);
         assert_eq!(
             s.split(),
             bravebot_session::sessions::Split {
+                purposes: {
+                    let mut purposes = bravebot_agent::outcome::Purposes::default();
+                    purposes.add(bravebot_agent::outcome::Purpose::Side, 250);
+                    purposes
+                },
                 read: 200,
                 written: 50,
                 cache: bravebot_aichat::protocol::Cached {
@@ -12040,6 +12311,7 @@ mod replay {
                     cause_not_determined_uncached: 80,
                     ..Default::default()
                 },
+                ..Default::default()
             }
         );
     }
@@ -12057,12 +12329,15 @@ mod replay {
             ..Default::default()
         };
 
-        s.charge_aside_beside_a_turn(huge);
-        s.charge_aside_beside_a_turn(bravebot_aichat::protocol::Usage {
-            prompt_tokens: 7,
-            completion_tokens: 5,
-            ..Default::default()
-        });
+        s.charge_aside_beside_a_turn(bravebot_agent::outcome::Purpose::Side, huge);
+        s.charge_aside_beside_a_turn(
+            bravebot_agent::outcome::Purpose::Side,
+            bravebot_aichat::protocol::Usage {
+                prompt_tokens: 7,
+                completion_tokens: 5,
+                ..Default::default()
+            },
+        );
 
         assert_eq!(s.tokens, u64::MAX);
         assert!(s.spend_by_turn().values().all(|row| *row == u64::MAX));
@@ -12077,16 +12352,20 @@ mod replay {
         s.submit();
         let timing = s.timing_by_turn().clone();
 
-        s.charge_aside_beside_a_turn(bravebot_aichat::protocol::Usage {
-            prompt_tokens: 200,
-            completion_tokens: 50,
-            cached: bravebot_aichat::protocol::Cached {
-                written_1h_tokens: 0,
-                read_tokens: 120,
-                written_tokens: 30,
-                stated: true,
+        s.charge_aside_beside_a_turn(
+            bravebot_agent::outcome::Purpose::Side,
+            bravebot_aichat::protocol::Usage {
+                cost: Default::default(),
+                prompt_tokens: 200,
+                completion_tokens: 50,
+                cached: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
+                    read_tokens: 120,
+                    written_tokens: 30,
+                    stated: true,
+                },
             },
-        });
+        );
 
         assert_eq!(s.tokens, 250);
         assert_eq!(
@@ -12097,6 +12376,11 @@ mod replay {
         assert_eq!(
             s.split(),
             bravebot_session::sessions::Split {
+                purposes: {
+                    let mut purposes = bravebot_agent::outcome::Purposes::default();
+                    purposes.add(bravebot_agent::outcome::Purpose::Side, 250);
+                    purposes
+                },
                 read: 200,
                 written: 50,
                 cache: bravebot_aichat::protocol::Cached {
@@ -12111,6 +12395,7 @@ mod replay {
                     cause_not_determined_uncached: 80,
                     ..Default::default()
                 },
+                ..Default::default()
             }
         );
         assert_eq!(
@@ -12132,16 +12417,20 @@ mod replay {
     fn restoring_the_spend_leaves_no_split_from_before_it() {
         let mut s = session();
         s.begin_aside();
-        s.end_aside_of(bravebot_aichat::protocol::Usage {
-            prompt_tokens: 200,
-            completion_tokens: 50,
-            cached: bravebot_aichat::protocol::Cached {
-                written_1h_tokens: 0,
-                read_tokens: 120,
-                written_tokens: 30,
-                stated: true,
+        s.end_aside_of(
+            bravebot_agent::outcome::Purpose::Side,
+            bravebot_aichat::protocol::Usage {
+                cost: Default::default(),
+                prompt_tokens: 200,
+                completion_tokens: 50,
+                cached: bravebot_aichat::protocol::Cached {
+                    written_1h_tokens: 0,
+                    read_tokens: 120,
+                    written_tokens: 30,
+                    stated: true,
+                },
             },
-        });
+        );
 
         s.restore_spend(100, std::collections::BTreeMap::from([(1, 100)]));
 
@@ -12186,6 +12475,7 @@ mod replay {
                 stated: true,
             },
             cache_misses: Default::default(),
+            ..Default::default()
         });
 
         s.type_char('a');
@@ -12212,6 +12502,7 @@ mod replay {
                     stated: true,
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             }
         );
     }

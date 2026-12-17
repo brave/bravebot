@@ -124,6 +124,99 @@ pub fn ask<'config, S: Sink, U>(
     (Roster { entries, brave }, meanwhile)
 }
 
+/// What one place of the roster is, as [`ask_streaming`] settles it: an ordinary entry, at a
+/// position among the gateways and Bedrock ([BACKEND-4](../../../docs/specs/backends.md#BACKEND-4)),
+/// or Brave's own listing, which [`Roster`] already keeps apart from the entries.
+#[derive(Debug)]
+pub enum Settled<'config> {
+    Entry(Entry<'config>),
+    Brave(Result<Vec<Model>, String>),
+}
+
+/// Slots [`ask_streaming`] never numbers an entry with, so a caller that asks the accounts itself
+/// (`ask_streaming` does not) can place their rows after every entry and still before Brave's,
+/// which [`ask_streaming`] numbers at `BRAVE_SLOT` regardless of how many entries there are.
+pub const CHATGPT_SLOT: usize = usize::MAX - 2;
+pub const XAI_SLOT: usize = usize::MAX - 1;
+pub const BRAVE_SLOT: usize = usize::MAX;
+
+/// Ask the services `scope` names as [`ask`] does, calling `on_settle(slot, settled)` for each as it
+/// answers rather than once every one of them has
+/// ([BACKEND-64](../../../docs/specs/backends.md#BACKEND-64)).
+///
+/// A place that needs no request, an account AWS serves, a gateway whose block names its models, or
+/// one whose credential nothing holds, settles in the call that builds it, before this returns:
+/// there is nothing to wait for. The gateways and Brave that are asked settle as their own request
+/// answers, each at its own slot, so a picker can show a service's rows as they arrive rather than
+/// once the slowest of them has. An entry settles at its position among the gateways and Bedrock,
+/// `0..`, in the order [BACKEND-4](../../../docs/specs/backends.md#BACKEND-4) gives them; Brave
+/// settles at `brave_slot`, which the caller chooses so it sorts after every entry and after
+/// whatever slots it gives the accounts, which this function does not ask: [`CHATGPT_SLOT`] and
+/// [`XAI_SLOT`] exist for that.
+///
+/// `on_settle` is called on the ask's own thread for a place that was asked, so it is called from
+/// more than one thread at once where more than one request is in flight, and has to be safe for
+/// that; [`crate::models::concurrently_streaming`] documents the same requirement, which this is
+/// built on.
+pub fn ask_streaming<'config, S: Sink, U>(
+    config: &'config Config,
+    scope: RosterScope<'_>,
+    sink: &(impl Fn() -> S + Sync),
+    brave_slot: usize,
+    on_settle: &(impl Fn(usize, Settled<'config>) + Sync),
+    meanwhile: impl FnOnce() -> U,
+) -> U {
+    let mut slot = 0usize;
+    let mut asks: Vec<Box<dyn FnOnce() -> (usize, Settled<'config>) + Send + '_>> = Vec::new();
+
+    if let Some(bedrock) = config.bedrock.as_ref() {
+        on_settle(slot, Settled::Entry(Entry::Bedrock(bedrock)));
+        slot += 1;
+    }
+    for provider in &config.providers {
+        if let Some(bedrock) = provider.bedrock.as_ref() {
+            on_settle(slot, Settled::Entry(Entry::Bedrock(bedrock)));
+            slot += 1;
+        } else if !provider.models.is_empty() {
+            on_settle(slot, Settled::Entry(Entry::Named(provider)));
+            slot += 1;
+        } else if scope.asks_gateway(provider) {
+            let credential = provider.credential(|name| std::env::var(name).ok());
+            if matches!(
+                credential,
+                Credential::Absent | Credential::KeyFileUnusable(_)
+            ) && provider.compiled_roster().is_none()
+            {
+                on_settle(slot, Settled::Entry(Entry::NoCredential(provider)));
+            } else {
+                let this_slot = slot;
+                asks.push(Box::new(move || {
+                    (
+                        this_slot,
+                        Settled::Entry(Entry::Asked(
+                            provider,
+                            ask_gateway(sink, provider, &credential),
+                        )),
+                    )
+                }));
+            }
+            slot += 1;
+        }
+    }
+    let asks_brave = scope.brave && config.serves_aichat();
+    if asks_brave {
+        asks.push(Box::new(move || {
+            (brave_slot, Settled::Brave(ask_brave(sink, config)))
+        }));
+    }
+
+    crate::models::concurrently_streaming(
+        asks,
+        &|_position, (slot, settled)| on_settle(slot, settled),
+        meanwhile,
+    )
+}
+
 /// Run a listing request under a policy that may fetch and nothing else.
 ///
 /// A policy exists because `bravebot-net` is the only way out to the network and its gate takes one.
@@ -483,5 +576,110 @@ mod tests {
             }),
             ["named a-named", "answered d-answers 1"]
         );
+    }
+
+    /// A server on this machine that waits `delay` before answering every connection with `reply`.
+    fn a_server_that_answers_after(delay: Duration, reply: Vec<u8>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    if line == "\r\n" || line == "\n" {
+                        break;
+                    }
+                    line.clear();
+                }
+                std::thread::sleep(delay);
+                stream.write_all(&reply).ok();
+                stream.flush().ok();
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    /// BACKEND-64: a slow gateway does not hold back a fast one's settling. `ask_streaming` calls
+    /// `on_settle` for the fast gateway's slot as soon as it answers, well before the slow one does,
+    /// rather than once every gateway has.
+    ///
+    /// The regression this rejects is `on_settle` called only after every ask has joined, which
+    /// is what a prior revision of this test caught: wrapping the calls in a buffer flushed after
+    /// `ask_streaming` returns (restoring the old all-at-once shape) made both arrivals land
+    /// together, within a millisecond of each other, rather than hundreds of milliseconds apart.
+    #[test]
+    fn a_slow_gateways_settling_does_not_hold_back_a_fast_ones() {
+        let slow = a_server_that_answers_after(Duration::from_millis(250), listing(&["slow"]));
+        let fast = crate::stand_in::serve_paths(vec![("/v1/models", listing(&["fast"]))]);
+        let config = configured(&format!(
+            r#"{{"a-slow": {{"options": {{"baseURL": "{slow}/v1"}}}},
+                "b-fast": {{"options": {{"baseURL": "{fast}/v1"}}}}}}"#
+        ));
+
+        let (settled, arrivals) = std::sync::mpsc::channel();
+        let began = Instant::now();
+        ask_streaming(
+            &config,
+            everything(),
+            &|| NullSink,
+            usize::MAX,
+            &|slot, _settled| {
+                settled.send((slot, began.elapsed())).ok();
+            },
+            || (),
+        );
+        drop(settled);
+        let arrivals: Vec<(usize, Duration)> = arrivals.into_iter().collect();
+        let fast_at = arrivals
+            .iter()
+            .find(|(slot, _)| *slot == 1)
+            .map(|(_, at)| *at)
+            .unwrap();
+        let slow_at = arrivals
+            .iter()
+            .find(|(slot, _)| *slot == 0)
+            .map(|(_, at)| *at)
+            .unwrap();
+        assert!(
+            fast_at < slow_at,
+            "the fast gateway did not settle before the slow one: fast {fast_at:?}, slow {slow_at:?}"
+        );
+        assert!(
+            slow_at - fast_at > Duration::from_millis(100),
+            "the fast gateway's settling waited on the slow one: fast {fast_at:?}, slow {slow_at:?}"
+        );
+    }
+
+    /// BACKEND-64: an entry that needs no request, here a gateway whose block names its models,
+    /// settles before `ask_streaming` asks anything, so a picker shows it without waiting on a
+    /// single gateway that does answer over the network.
+    #[test]
+    fn an_entry_needing_no_request_settles_before_any_asked_gateway_does() {
+        let hung = a_server_that_never_answers();
+        let config = configured(&format!(
+            r#"{{"a-named": {{"options": {{"baseURL": "http://127.0.0.1:1/v1"}},
+                              "models": {{"m": {{}}}}}},
+                "b-hung": {{"options": {{"baseURL": "{hung}/v1"}}}}}}"#
+        ));
+        let (settled, arrivals) = std::sync::mpsc::channel();
+        std::thread::spawn({
+            let settled = settled.clone();
+            move || {
+                ask_streaming(
+                    &config,
+                    everything(),
+                    &|| NullSink,
+                    usize::MAX,
+                    &|slot, s| {
+                        settled.send((slot, format!("{s:?}"))).ok();
+                    },
+                    || (),
+                );
+            }
+        });
+        let (slot, described) = arrivals.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(slot, 0);
+        assert!(described.contains("Named"), "{described}");
     }
 }

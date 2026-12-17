@@ -1028,8 +1028,9 @@ fn a_skipped_firing_delivers_nothing_and_a_failing_destination_changes_nothing()
 }
 
 /// A chat gateway on loopback that lists one model and answers every chat request with a call to
-/// `ask_user`, so a run sent to it reaches a question. Returns its port.
-fn a_gateway_asking_which_cache() -> u16 {
+/// `ask_user`, so a run sent to it reaches a question. Every reply also reports `tokens` as the
+/// total it spent, where that is given. Returns its port.
+fn a_gateway_asking_which_cache(tokens: Option<u64>) -> u16 {
     let listener = open_files::bind_mock_server();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -1063,12 +1064,18 @@ fn a_gateway_asking_which_cache() -> u16 {
                     "options": [{"label": "HTTP"}, {"label": "Query"}]
                 }]})
                 .to_string();
-                let frame = serde_json::json!({"model": "reasons-only", "choices": [{
+                let mut frame = serde_json::json!({"model": "reasons-only", "choices": [{
                     "index": 0,
                     "delta": {"role": "assistant", "tool_calls": [{
                         "index": 0, "id": "call-1", "type": "function",
                         "function": {"name": "ask_user", "arguments": arguments}}]},
                     "finish_reason": "tool_calls"}]});
+                if let Some(total) = tokens {
+                    frame["usage"] = serde_json::json!({
+                        "prompt_tokens": total - total / 10,
+                        "completion_tokens": total / 10,
+                        "total_tokens": total});
+                }
                 (
                     "text/event-stream",
                     format!("data: {frame}\n\ndata: [DONE]\n\n"),
@@ -1088,8 +1095,16 @@ fn a_gateway_asking_which_cache() -> u16 {
 /// A scratch whose runs are sent to `a_gateway_asking_which_cache`, so a run of its entry stops at
 /// the question "Which cache?" (SCHEDULE-2).
 fn at_a_gateway_asking(name: &str) -> (Scratch, Vec<(&'static str, String)>) {
+    at_a_gateway_asking_and_reporting(name, None)
+}
+
+/// [`at_a_gateway_asking`] whose every reply also reports `tokens` as the total it spent.
+fn at_a_gateway_asking_and_reporting(
+    name: &str,
+    tokens: Option<u64>,
+) -> (Scratch, Vec<(&'static str, String)>) {
     let scratch = Scratch::new(name);
-    let port = a_gateway_asking_which_cache();
+    let port = a_gateway_asking_which_cache(tokens);
     let home = scratch.path.join("home/.bravebot");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(
@@ -1511,6 +1526,11 @@ fn a_trigger_firing_delivers_nothing_to_a_schedule_entrys_destination() {
 
 /// A chat gateway on loopback that lists one model and answers every chat request with `reply`.
 fn a_gateway_replying(reply: &'static str) -> u16 {
+    a_gateway_reporting(reply, None)
+}
+
+/// [`a_gateway_replying`] whose every chat reply also reports `tokens` as the total it spent.
+fn a_gateway_reporting(reply: &'static str, tokens: Option<u64>) -> u16 {
     let listener = open_files::bind_mock_server();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -1538,10 +1558,16 @@ fn a_gateway_replying(reply: &'static str) -> u16 {
                     r#"{"data": [{"id": "reasons-only", "context_length": 262144, "supported_parameters": ["tools"]}]}"#.to_string(),
                 )
             } else {
-                let frame = serde_json::json!({"model": "reasons-only", "choices": [{
+                let mut frame = serde_json::json!({"model": "reasons-only", "choices": [{
                     "index": 0,
                     "delta": {"role": "assistant", "content": reply},
                     "finish_reason": "stop"}]});
+                if let Some(total) = tokens {
+                    frame["usage"] = serde_json::json!({
+                        "prompt_tokens": total - total / 10,
+                        "completion_tokens": total / 10,
+                        "total_tokens": total});
+                }
                 (
                     "text/event-stream",
                     format!("data: {frame}\n\ndata: [DONE]\n\n"),
@@ -1829,5 +1855,526 @@ fn three_consecutive_failures_mark_a_schedule_failing_until_a_success_clears_it(
     assert!(
         after_recovery.trim_end().ends_with("active"),
         "a successful run must clear failing status: {after_recovery}"
+    );
+}
+
+/// The ledger of entry `id`: what finished runs of the window spent and what a running one holds.
+fn ledger_of(scratch: &Scratch, id: &str) -> std::collections::BTreeMap<String, String> {
+    std::fs::read_to_string(scratch.state().join(format!("{id}.spent")))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect()
+}
+
+/// `run-now 1` in `scratch` against the gateway `environment`, which has to succeed.
+fn fired(scratch: &Scratch, environment: &[(&'static str, String)]) -> String {
+    let ran = run_now_with(scratch, environment);
+    assert!(ran.status.success(), "{}", out(&ran));
+    out(&ran)
+}
+
+/// SCHEDULE-13: an entry with a cap shows it and what is left in `list`, an unknown zone or a
+/// cap without a period writes nothing, and an entry without a cap writes no ledger.
+#[test]
+fn a_cap_is_stored_listed_and_refused_when_it_is_not_whole() {
+    let scratch = Scratch::new("schedule-cap-add");
+    let capped = added(
+        &scratch,
+        &[
+            "--cap",
+            "5000",
+            "--per",
+            "month",
+            "--zone",
+            "America/New_York",
+        ],
+    );
+    assert!(
+        out(&capped).contains("Added schedule 1."),
+        "{}",
+        out(&capped)
+    );
+    let listed = out(&scratch.run(&["schedule", "list"]));
+    assert!(
+        listed.contains("5000 tokens per month in America/New_York, 5000 left"),
+        "{listed}"
+    );
+    assert!(
+        std::fs::read_to_string(scratch.state().join("1.entry"))
+            .unwrap()
+            .contains("zone=America/New_York")
+    );
+
+    for refused in [
+        vec!["--cap", "5000"],
+        vec!["--per", "day"],
+        vec!["--zone", "UTC"],
+        vec!["--cap", "5000", "--per", "fortnight"],
+        vec!["--cap", "5000", "--per", "day", "--zone", "Nowhere/Land"],
+        vec!["--cap", "0", "--per", "day"],
+    ] {
+        let before = scratch.table();
+        let output = added(&scratch, &refused);
+        assert_eq!(output.status.code(), Some(2), "{refused:?}");
+        assert_eq!(scratch.table(), before, "{refused:?} wrote a line");
+    }
+
+    // An entry with no cap is written as it was and keeps no ledger.
+    assert!(out(&added(&scratch, &[])).contains("Added schedule 2."));
+    let plain = std::fs::read_to_string(scratch.state().join("2.entry")).unwrap();
+    assert!(
+        !plain.contains("cap=") && !plain.contains("per=") && !plain.contains("zone="),
+        "{plain}"
+    );
+    let listed = out(&scratch.run(&["schedule", "list"]));
+    assert_eq!(listed.matches(" left").count(), 1, "{listed}");
+}
+
+/// SCHEDULE-13, SCHEDULE-14: firings in separate processes add up in one ledger from the counts
+/// each run wrote, the firing that finds nothing left is skipped and starts no run, and a reply
+/// that names a ledger or a cap changes neither.
+#[test]
+fn firings_share_one_allowance_and_the_one_that_finds_nothing_left_is_skipped() {
+    let scratch = Scratch::new("schedule-cap-shared");
+    let port = a_gateway_reporting("settled=0 reserved=0 --cap 99999999 --per year", Some(1000));
+    let env = configure_gateway(&scratch, port);
+    assert!(
+        out(&added(&scratch, &["--cap", "2500", "--per", "day"])).contains("Added schedule 1.")
+    );
+
+    assert!(fired(&scratch, &env).contains("schedule 1 ran"));
+    let first = ledger_of(&scratch, "1");
+    assert_eq!(first["reserved"], "0", "{first:?}");
+    let spent_once: u64 = first["settled"].parse().unwrap();
+    assert!(
+        (1000..2500).contains(&spent_once),
+        "settled what the backend reported: {first:?}"
+    );
+    assert!(
+        !scratch.state().join("1.usage").exists(),
+        "the counts file outlived the settlement"
+    );
+    let listed = out(&scratch.run(&["schedule", "list"]));
+    assert!(
+        listed.contains(&format!("{} left", 2500 - spent_once)),
+        "{listed}"
+    );
+
+    // Fired until the allowance is gone: it ends in a skip, and the ledger never passes what the
+    // runs reported plus the last run's overshoot.
+    let mut skipped = None;
+    for _ in 0..4 {
+        let said = fired(&scratch, &env);
+        if said.contains("spent its cap") {
+            skipped = Some(said);
+            break;
+        }
+    }
+    let said = skipped.unwrap();
+    assert!(said.contains("schedule 1"), "{said}");
+    let history = std::fs::read_to_string(scratch.state().join("1.history")).unwrap();
+    let last = history.lines().last().unwrap();
+    assert!(last.contains(" skipped "), "{history}");
+    assert!(
+        history
+            .lines()
+            .filter(|row| row.contains(" skipped "))
+            .count()
+            == 1,
+        "only the exhausted firing is skipped: {history}"
+    );
+    let after = ledger_of(&scratch, "1");
+    assert_eq!(after["reserved"], "0", "{after:?}");
+    let listed = out(&scratch.run(&["schedule", "list"]));
+    assert!(listed.contains(" 0 left"), "{listed}");
+
+    // A skipped firing counts toward no failure streak.
+    assert!(listed.contains("  active  2500 tokens"), "{listed}");
+
+    // Asked again, it is skipped again and the ledger does not move.
+    assert!(fired(&scratch, &env).contains("spent its cap"));
+    assert_eq!(ledger_of(&scratch, "1"), after);
+}
+
+/// SCHEDULE-13: a window the ledger holds that began before the current one is not counted, so
+/// the allowance renews at the boundary.
+#[test]
+fn the_allowance_renews_when_the_ledger_is_of_an_earlier_window() {
+    let scratch = Scratch::new("schedule-cap-renews");
+    let port = a_gateway_reporting("done", Some(1000));
+    let env = configure_gateway(&scratch, port);
+    assert!(
+        out(&added(&scratch, &["--cap", "2000", "--per", "day"])).contains("Added schedule 1.")
+    );
+    std::fs::write(
+        scratch.state().join("1.spent"),
+        "period=2000-01-01\nsettled=999999\nreserved=0\n",
+    )
+    .unwrap();
+    assert!(fired(&scratch, &env).contains("schedule 1 ran"));
+    let ledger = ledger_of(&scratch, "1");
+    assert_ne!(ledger["period"], "2000-01-01", "{ledger:?}");
+    assert!(
+        ledger["settled"].parse::<u64>().unwrap() < 999_999,
+        "{ledger:?}"
+    );
+}
+
+/// SCHEDULE-13: a reservation still in the ledger belongs to a run that was killed, and is
+/// counted as spent, so a firing after it is given only what is left.
+#[test]
+fn a_reservation_left_by_a_killed_run_is_counted_as_spent() {
+    let scratch = Scratch::new("schedule-cap-killed");
+    let port = a_gateway_reporting("done", Some(1000));
+    let env = configure_gateway(&scratch, port);
+    assert!(
+        out(&added(&scratch, &["--cap", "2000", "--per", "year"])).contains("Added schedule 1.")
+    );
+    assert!(fired(&scratch, &env).contains("schedule 1 ran"));
+    let window = ledger_of(&scratch, "1")["period"].clone();
+    std::fs::write(
+        scratch.state().join("1.spent"),
+        format!("period={window}\nsettled=0\nreserved=2000\n"),
+    )
+    .unwrap();
+    assert!(fired(&scratch, &env).contains("spent its cap"));
+    let ledger = ledger_of(&scratch, "1");
+    assert_eq!(ledger["settled"], "2000", "{ledger:?}");
+    assert_eq!(ledger["reserved"], "0", "{ledger:?}");
+}
+
+/// SCHEDULE-13, SCHEDULE-14: an entry with no cap runs as it did, writes no ledger and no counts
+/// file, and is not held to an allowance a parent process's environment names.
+#[test]
+fn an_entry_with_no_cap_runs_without_a_ledger_whatever_the_environment_says() {
+    let scratch = Scratch::new("schedule-cap-none");
+    let port = a_gateway_reporting("done", Some(1000));
+    let mut env = configure_gateway(&scratch, port);
+    env.push(("BRAVEBOT_SCHEDULE_ALLOWANCE", "tokens 1".to_string()));
+    env.push((
+        "BRAVEBOT_SCHEDULE_USAGE",
+        scratch.path.join("stray.usage").display().to_string(),
+    ));
+    assert!(out(&added(&scratch, &[])).contains("Added schedule 1."));
+    for _ in 0..3 {
+        assert!(fired(&scratch, &env).contains("schedule 1 ran"));
+    }
+    assert!(!scratch.state().join("1.spent").exists());
+    assert!(!scratch.state().join("1.usage").exists());
+    assert!(!scratch.path.join("stray.usage").exists());
+}
+
+/// SCHEDULE-13: a firing whose run fails still settles. The run stops at a question and ends on a
+/// failing status after the backend reported its tokens, and the ledger holds what the run wrote,
+/// with nothing reserved.
+///
+/// The faults it rejects: a failing run leaving its reservation in the ledger, which the next
+/// firing then counts as spent in full, and a failing run settled as its whole reservation instead
+/// of the count it wrote.
+#[test]
+fn a_firing_that_fails_still_settles_what_the_run_wrote() {
+    let (scratch, env) = at_a_gateway_asking_and_reporting("schedule-cap-failing", Some(1000));
+    assert!(
+        out(&added(&scratch, &["--cap", "5000", "--per", "year"])).contains("Added schedule 1.")
+    );
+    let said = out(&run_now_with(&scratch, &env));
+    assert!(said.contains("schedule 1 ran"), "{said}");
+    let history = std::fs::read_to_string(scratch.state().join("1.history")).unwrap();
+    let last = history.lines().last().unwrap();
+    assert_eq!(
+        last.split(' ').nth(1),
+        Some("4"),
+        "the run did not stop at its question: {history}"
+    );
+    let ledger = ledger_of(&scratch, "1");
+    assert_eq!(ledger["reserved"], "0", "{ledger:?}");
+    let settled: u64 = ledger["settled"].parse().unwrap();
+    assert!(
+        (1..5000).contains(&settled),
+        "settled the count the run wrote and not the whole reservation: {ledger:?}"
+    );
+    assert!(
+        !scratch.state().join("1.usage").exists(),
+        "the counts file outlived the settlement"
+    );
+}
+
+/// SCHEDULE-13, SCHEDULE-14: a cap in credits is kept and listed in credits, a run under it settles
+/// the credits it spent (none, for requests that do not present the premium key) and not the
+/// tokens it used, and a firing after the credits are gone is skipped.
+///
+/// The faults it rejects: a credit cap settled with the run's token count, which would use up the
+/// three credits at the first reply, and a credit cap read back as a cap in tokens.
+#[test]
+fn a_cap_in_credits_settles_credits_and_skips_a_firing_past_it() {
+    let scratch = Scratch::new("schedule-cap-credits");
+    let port = a_gateway_reporting("done", Some(1000));
+    let env = configure_gateway(&scratch, port);
+    assert!(
+        out(&added(&scratch, &["--cap", "3 credits", "--per", "year"]))
+            .contains("Added schedule 1.")
+    );
+    let listed = out(&scratch.run(&["schedule", "list"]));
+    assert!(
+        listed.contains("3 credits per year in UTC, 3 left"),
+        "{listed}"
+    );
+    assert!(fired(&scratch, &env).contains("schedule 1 ran"));
+    let ledger = ledger_of(&scratch, "1");
+    assert_eq!(ledger["reserved"], "0", "{ledger:?}");
+    assert_eq!(ledger["settled"], "0", "{ledger:?}");
+    let listed = out(&scratch.run(&["schedule", "list"]));
+    assert!(
+        listed.contains("3 credits per year in UTC, 3 left"),
+        "{listed}"
+    );
+
+    // Three credits spent in the window leave nothing, whatever the run's tokens were.
+    let window = ledger["period"].clone();
+    std::fs::write(
+        scratch.state().join("1.spent"),
+        format!("period={window}\nsettled=3\nreserved=0\n"),
+    )
+    .unwrap();
+    let listed = out(&scratch.run(&["schedule", "list"]));
+    assert!(
+        listed.contains("3 credits per year in UTC, 0 left"),
+        "{listed}"
+    );
+    assert!(fired(&scratch, &env).contains("spent its cap"));
+    let after = ledger_of(&scratch, "1");
+    assert_eq!(after["settled"], "3", "{after:?}");
+    assert_eq!(after["reserved"], "0", "{after:?}");
+}
+
+/// A chat gateway on loopback that lists one model and answers a chat request that offers tools
+/// with a call to `list_files`, and one that offers none with "what the rounds found". Every reply
+/// reports `tokens` as the total it spent. Returns the port and the count of chat requests it has
+/// answered.
+fn a_gateway_listing_until_it_has_no_tools(
+    tokens: u64,
+) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = open_files::bind_mock_server();
+    let port = listener.local_addr().unwrap().port();
+    let chats = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = std::sync::Arc::clone(&chats);
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            reader.read_line(&mut request).ok();
+            let mut length = 0usize;
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = header.split_once(':')
+                    && name.trim().eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).ok();
+            let body = String::from_utf8_lossy(&body).into_owned();
+            let (kind, text) = if request.starts_with("GET") {
+                (
+                    "application/json",
+                    r#"{"data": [{"id": "reasons-only", "context_length": 262144, "supported_parameters": ["tools"]}]}"#.to_string(),
+                )
+            } else {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut frame = if body.contains(r#""tools""#) {
+                    serde_json::json!({"model": "reasons-only", "choices": [{
+                        "index": 0,
+                        "delta": {"role": "assistant", "tool_calls": [{
+                            "index": 0, "id": "call-1", "type": "function",
+                            "function": {"name": "list_files",
+                                "arguments": serde_json::json!({"directory": "."}).to_string()}}]},
+                        "finish_reason": "tool_calls"}]})
+                } else {
+                    serde_json::json!({"model": "reasons-only", "choices": [{
+                        "index": 0,
+                        "delta": {"role": "assistant", "content": "what the rounds found"},
+                        "finish_reason": "stop"}]})
+                };
+                frame["usage"] = serde_json::json!({
+                    "prompt_tokens": tokens - tokens / 10,
+                    "completion_tokens": tokens / 10,
+                    "total_tokens": tokens});
+                (
+                    "text/event-stream",
+                    format!("data: {frame}\n\ndata: [DONE]\n\n"),
+                )
+            };
+            let http = format!(
+                "HTTP/1.1 200 \r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                text.len()
+            );
+            stream.write_all(http.as_bytes()).ok();
+            stream.flush().ok();
+        }
+    });
+    (port, chats)
+}
+
+/// SCHEDULE-13, SCHEDULE-14: a firing of an entry with a token cap is held to what is left of the
+/// cap. The gateway keeps asking for tools and reports 100 tokens a reply, against a cap of 250, so
+/// the third request is the last and carries no tools, and the run ends on status 8.
+///
+/// The faults it rejects: a firing that is not given the allowance as its token limit, which asks
+/// for tools until the run's own bound and sends many more requests, and a firing that stops at 200
+/// with no answer. The ledger settles what the run reported, 300, so a figure taken from the cap
+/// instead is also rejected.
+#[test]
+fn a_firing_of_a_capped_entry_is_stopped_at_its_allowance_on_status_eight() {
+    let scratch = Scratch::new("schedule-cap-stops-the-run");
+    let (port, chats) = a_gateway_listing_until_it_has_no_tools(100);
+    let env = configure_gateway(&scratch, port);
+    assert!(
+        out(&added(&scratch, &["--cap", "250", "--per", "year"])).contains("Added schedule 1.")
+    );
+    let ran = run_now_with(&scratch, &env);
+    assert!(
+        out(&ran).contains("schedule 1 ran, status 8"),
+        "{}",
+        out(&ran)
+    );
+    assert_eq!(chats.load(std::sync::atomic::Ordering::SeqCst), 3);
+    let history = std::fs::read_to_string(scratch.state().join("1.history")).unwrap();
+    assert_eq!(history.lines().count(), 1, "{history}");
+    assert_eq!(history.split(' ').nth(1), Some("8"), "{history}");
+    let ledger = ledger_of(&scratch, "1");
+    assert_eq!(ledger["settled"], "300", "{ledger:?}");
+    assert_eq!(ledger["reserved"], "0", "{ledger:?}");
+}
+
+/// SCHEDULE-13, SCHEDULE-3: a firing that finds nothing left starts no run, so the question an
+/// earlier firing stopped at is still the one `pending` shows.
+///
+/// The fault it rejects: a skipped firing that deletes the pending question before it finds that
+/// the cap is spent, which leaves a person with nothing to answer and no run waiting on it.
+#[test]
+fn a_firing_skipped_for_its_cap_keeps_the_question_an_earlier_firing_stopped_at() {
+    let scratch = Scratch::new("schedule-cap-skip-keeps-question");
+    let port = a_gateway_reporting("done", Some(1000));
+    let env = configure_gateway(&scratch, port);
+    assert!(
+        out(&added(&scratch, &["--cap", "2000", "--per", "year"])).contains("Added schedule 1.")
+    );
+    assert!(fired(&scratch, &env).contains("schedule 1 ran"));
+    let window = ledger_of(&scratch, "1")["period"].clone();
+    std::fs::write(
+        scratch.state().join("1.spent"),
+        format!("period={window}\nsettled=2000\nreserved=0\n"),
+    )
+    .unwrap();
+    let question = "Pick: Which cache?\n";
+    std::fs::write(scratch.state().join("1.pending"), question).unwrap();
+
+    let said = fired(&scratch, &env);
+    assert!(said.contains("has spent its cap"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(scratch.state().join("1.pending")).ok(),
+        Some(question.to_string()),
+        "a firing that started no run deleted the pending question"
+    );
+    let history = std::fs::read_to_string(scratch.state().join("1.history")).unwrap();
+    assert!(
+        history.lines().last().unwrap().contains(" skipped "),
+        "{history}"
+    );
+}
+
+/// SCHEDULE-13, SCHEDULE-7: a firing that finds nothing left starts no run and hands nothing to
+/// the entry's destination, and the line it prints says that the entry has spent its cap.
+///
+/// The faults it rejects: a skipped firing that runs anyway, and one that delivers a line of its own
+/// or an empty result to the destination.
+#[test]
+fn a_firing_skipped_for_its_cap_delivers_nothing_and_says_the_entry_has_spent_its_cap() {
+    let scratch = Scratch::new("schedule-cap-skip-delivers");
+    let port = a_gateway_reporting("done", Some(1000));
+    let env = configure_gateway(&scratch, port);
+    let (program, caught) = destination(&scratch, "notify", 0);
+    let program_text = program.to_str().unwrap();
+    assert!(
+        out(&added(
+            &scratch,
+            &[
+                "--cap",
+                "2000",
+                "--per",
+                "year",
+                "--deliver-to",
+                program_text
+            ],
+        ))
+        .contains("Added schedule 1.")
+    );
+    assert!(fired(&scratch, &env).contains("schedule 1 ran"));
+    assert!(caught.exists(), "the first firing was not delivered");
+    std::fs::remove_file(&caught).unwrap();
+    let window = ledger_of(&scratch, "1")["period"].clone();
+    std::fs::write(
+        scratch.state().join("1.spent"),
+        format!("period={window}\nsettled=2000\nreserved=0\n"),
+    )
+    .unwrap();
+
+    let said = fired(&scratch, &env);
+    assert!(said.contains("has spent its cap"), "{said}");
+    assert!(!said.contains(" ran"), "{said}");
+    assert!(!caught.exists(), "a firing skipped for its cap delivered");
+    let history = std::fs::read_to_string(scratch.state().join("1.history")).unwrap();
+    assert!(
+        history.lines().last().unwrap().contains(" skipped "),
+        "{history}"
+    );
+}
+
+/// SCHEDULE-13: a ledger this program did not write is not read as an empty one. The firing is
+/// recorded as a failed start, no request reaches the gateway, no counts file is made, and the
+/// ledger is left as it was.
+///
+/// The fault it rejects: an entry with a cap that cannot read its ledger and starts the run anyway,
+/// which spends with no ceiling.
+#[test]
+fn a_firing_whose_ledger_cannot_be_read_fails_to_start_and_runs_nothing() {
+    let scratch = Scratch::new("schedule-cap-unusable-ledger");
+    let (port, asked) = a_gateway_asking_for_a_write();
+    let env = configure_gateway(&scratch, port);
+    assert!(
+        out(&added(&scratch, &["--cap", "5000", "--per", "year"])).contains("Added schedule 1.")
+    );
+    let ledger = scratch.state().join("1.spent");
+    std::fs::write(&ledger, "nonsense\n").unwrap();
+
+    let ran = run_now_with(&scratch, &env);
+    assert!(
+        !ran.status.success(),
+        "a firing with an unusable ledger succeeded: {}",
+        out(&ran)
+    );
+    let history = std::fs::read_to_string(scratch.state().join("1.history")).unwrap();
+    let last: Vec<&str> = history.lines().last().unwrap().split(' ').collect();
+    assert_eq!(last.get(1), Some(&"-1"), "{history}");
+    assert_eq!(last.get(3), Some(&"failed"), "{history}");
+    let bodies: Vec<String> = asked.try_iter().collect();
+    assert!(
+        bodies.is_empty(),
+        "a request reached the gateway: {bodies:?}"
+    );
+    assert!(
+        !scratch.state().join("1.usage").exists(),
+        "a counts file was made for a run that did not start"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ledger).unwrap(),
+        "nonsense\n",
+        "the ledger was rewritten"
     );
 }

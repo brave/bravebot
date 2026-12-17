@@ -73,7 +73,7 @@ guards:
       - crates/agent/src/vet.rs: 2
       - crates/agent/src/workspace.rs: 4
       - crates/agent/tests/audited_environment.rs: 1
-      - crates/agent/tests/workspace.rs: 75
+      - crates/agent/tests/workspace.rs: 76
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
@@ -91,7 +91,7 @@ guards:
       - crates/agent/src/commit_message.rs: 3
       - crates/agent/src/connectors.rs: 1
       - crates/agent/src/tools/message.rs: 2
-      - crates/agent/src/tools/team_board.rs: 1
+      - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/manifest.rs: 13
       - crates/agent/src/mcp.rs: 1
@@ -106,13 +106,13 @@ guards:
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
       - crates/agent/src/turn.rs: 12
       - crates/agent/src/workspace.rs: 19
-      - crates/core/src/board.rs: 3
+      - crates/core/src/board.rs: 4
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/turn.rs: 2
       - crates/agent/tests/mcp.rs: 2
       - crates/agent/tests/trust_fold_volume.rs: 1
-      - crates/agent/tests/workspace.rs: 333
+      - crates/agent/tests/workspace.rs: 334
       - crates/core/src/policy.rs: 33
       - crates/core/src/value.rs: 3
       - crates/ui-bridge/tests/workspace.rs: 2
@@ -635,6 +635,11 @@ The reader that takes the issues and pull requests a session names out of a `run
 runs after the gate that reads the argument and only where that gate has handed the bytes over, so a
 context that has met something untrusted collects nothing from the planner's arguments, and it adds
 no gate of its own.
+
+A schedule entry's spend cap ([SCHEDULE-13](schedule.md#SCHEDULE-13)) is decided from the person's
+typed cap, the host's clock and counts a run wrote as numbers. The reply a run printed is carried to
+the entry's destination and never read for it ([SCHEDULE-14](schedule.md#SCHEDULE-14)), so no
+comparison is made on untrusted bytes.
 
 An argument naming something the driver minted is held the same way, since the planner is the one
 who picks which of those names a call is about. [routing.md](routing.md) is where that case is
@@ -1906,3 +1911,15 @@ arrives at all.
   compared: an untrusted answer can never set `silent` to `true` or suppress delivery. A change that
   reads `reply` directly in `bravebot-schedule`, or that drops the `Policy::read_trusted_content`
   gate or the trusted-label requirement, is a violation of shape 1 or 3 and is not covered here.
+
+- **A provider-stated cost is kept or dropped by a validity filter, and is not one of the twelve.**
+  An OpenAI-compatible reply may state `usage.cost` and `usage.currency` ([BACKEND-31](backends.md#BACKEND-31),
+  [SESSION-43](sessions.md#SESSION-43)). `Costs::micros_of` and the read of `currency` in
+  `bravebot-aichat` keep the figure only where it is a JSON number that is finite, not negative and
+  at most 1e9, and where the currency is absent or `USD`. Any other figure is dropped and the reply
+  is not failed. That is a branch on bytes a service wrote, taken in the transport crate, which is
+  not the driver and holds no `declassify`. It is not counted among the twelve because it chooses
+  only whether a number is kept: no limit, budget, stop, route or label reads the number, and the
+  number reaches the display as digits the driver formatted. A change that lets a limit, a gate or
+  a label depend on the stated cost, or that keeps a stated word from the reply, is a violation of
+  shape 1 and is not covered here.
