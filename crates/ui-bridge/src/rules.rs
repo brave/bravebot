@@ -106,14 +106,10 @@ pub fn bypass_bar(settings: &Settings, managed: &Managed) -> Option<BypassBar> {
     if bravebot_config::locked() {
         return Some(BypassBar::Locked);
     }
-    let by = crate::settings::narrowed_by(
-        settings,
-        managed,
-        bravebot_config::Narrowing::BYPASS_UNREACHABLE,
-    );
-    by.path
-        .or_else(|| managed.path().filter(|_| by.managed))
-        .map(|file| BypassBar::Key(bravebot_agent::confirm::shown_path(file)))
+    // The lookup the terminal's refusal of the flag makes too, so both name the same file (SHARE-001).
+    settings
+        .bypass_made_unreachable_by(managed)
+        .map(|file| BypassBar::Key(bravebot_agent::confirm::shown_path(&file)))
 }
 
 /// What put bypass out of reach, kept with the restriction so a refusal names it after the file is

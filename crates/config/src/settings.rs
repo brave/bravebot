@@ -2779,6 +2779,32 @@ impl Settings {
             .map(|(path, _)| path.as_path())
     }
 
+    /// The file that put the bypass mode out of reach (PERM-17), where these layers or `managed`
+    /// did: the weakest settings file that asked, else the managed file where it asked.
+    ///
+    /// The strictest thing any layer said decides whether bypass is out of reach (PERM-18). The
+    /// settings files come first because a person told about their own checkout's line has
+    /// somewhere to go that a person told about `/etc` does not. One lookup for every client, so
+    /// the terminal refusing the flag and the desktop refusing the mode name the same file; each
+    /// client keeps only its own sentence (SHARE-001).
+    pub fn bypass_made_unreachable_by(&self, managed: &crate::Managed) -> Option<PathBuf> {
+        let managed_narrowing = managed.narrowing();
+        if !self
+            .narrowing
+            .strictest(managed_narrowing)
+            .makes_bypass_unreachable()
+        {
+            return None;
+        }
+        self.narrowed_by(Narrowing::BYPASS_UNREACHABLE)
+            .or_else(|| {
+                managed
+                    .path()
+                    .filter(|_| managed_narrowing.bypass_unreachable == Some(true))
+            })
+            .map(Path::to_path_buf)
+    }
+
     /// The layers that named one of those keys as something other than a boolean, with the key.
     ///
     /// For `doctor` and for the session that read the file. A value that is not a boolean is
