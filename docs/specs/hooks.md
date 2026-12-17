@@ -893,6 +893,12 @@ another moment.
   runs in a checkout of HEAD, so there `./scripts/setup.sh` runs the repository's own file at that
   name, which is a command that arrived with a clone, and a hook that must not do that names its
   program by an absolute path outside the repository.
+
+  The same cost applies to an approved plugin hook ([HOOK-11](#HOOK-11)). A saved approval covers
+  the plugin's name, the moment, the expanded command and the plugin's tree. It covers neither the
+  workspace nor the contents of an executable outside that tree. If the hook names `./scripts/format.sh`,
+  it can run a different project's copy without asking again, including one a confined stage wrote.
+  An absolute path into a directory a stage can write also runs whatever the stage left there.
 - **A tool a hook starts by name is found only among the entries bravebot searches.** A hook that is
   a script with an `env` shebang, or a launcher that starts another program by name, has that name
   looked up in the `PATH` entries a confined stage may not write (HOOK-4), as they stand when the
