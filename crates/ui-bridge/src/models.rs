@@ -636,12 +636,9 @@ pub fn record(
     let expected = store::parse_model(config.name_to_record(&model)).ok_or_else(|| {
         Failure::bad_request("model must be a non-empty model ID of at most 128 bytes")
     })?;
-    // Which record decides is settled before writing, by the rule `record_model_where_it_decides`
-    // writes by, so the record read back is the one written.
-    let project_decides = project
-        .filter(|project| store::model(store::load_project_model(project), settings).is_some());
-    store::record_model_where_it_decides(config, project, settings, &model);
-    let (project_recorded, global_recorded) = match project_decides {
+    // The store answers which record it wrote, so the record read back is the one written.
+    let written = store::record_model_where_it_decides(config, project, settings, &model);
+    let (project_recorded, global_recorded) = match written {
         Some(project) => (store::load_project_model(project), store::load_model()),
         None => (None, store::load_model()),
     };

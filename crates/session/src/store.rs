@@ -581,18 +581,22 @@ pub fn record_project_model(project: &Path, config: &bravebot_config::Config, mo
 /// Record `model` as the pick that decides a start in `project`: the project's own where its
 /// record is in force over `settings`, and the global one otherwise. A start that reads the pick
 /// back then reads the one just written.
-pub fn record_model_where_it_decides(
+///
+/// Answers the project whose record was written, or `None` where the global record was, so a caller
+/// that reads the pick back reads the record this chose and does not decide it again.
+pub fn record_model_where_it_decides<'a>(
     config: &bravebot_config::Config,
-    project: Option<&Path>,
+    project: Option<&'a Path>,
     settings: &bravebot_config::Settings,
     model: &str,
-) {
+) -> Option<&'a Path> {
     let project_decides = project
         .and_then(|project| self::model(load_project_model(project), settings).map(|_| project));
     match project_decides {
         Some(project) => record_project_model(project, config, model),
         None => record_model(config, model),
     }
+    project_decides
 }
 
 /// Remove the recorded model for `project`, and say what came of it.
@@ -2498,14 +2502,22 @@ and this?
         let without = crate::test_profile::project("choice-at-start-without-a-record");
         save_project_model(&with_a_record, "proj-pick");
 
-        record_model_where_it_decides(&config, Some(&with_a_record), &settings, "global-pick");
+        assert_eq!(
+            record_model_where_it_decides(&config, Some(&with_a_record), &settings, "global-pick"),
+            Some(with_a_record.as_path()),
+            "the answer must name the project whose record was written"
+        );
         assert_eq!(
             load_project_model(&with_a_record).as_deref(),
             Some("global-pick")
         );
         assert_eq!(load_model(), None, "the global record must stay unwritten");
 
-        record_model_where_it_decides(&config, Some(&without), &settings, "proj-served");
+        assert_eq!(
+            record_model_where_it_decides(&config, Some(&without), &settings, "proj-served"),
+            None,
+            "the answer must say the global record was written"
+        );
         assert_eq!(load_project_model(&without), None);
         assert_eq!(load_model().as_deref(), Some("proj-served"));
 
@@ -2522,11 +2534,14 @@ and this?
             "the fixture needs settings that outrank a pick"
         );
         save_project_model(&with_a_record, "proj-pick");
-        record_model_where_it_decides(
-            &config,
-            Some(&with_a_record),
-            &outranking,
-            "configured-default",
+        assert_eq!(
+            record_model_where_it_decides(
+                &config,
+                Some(&with_a_record),
+                &outranking,
+                "configured-default",
+            ),
+            None
         );
         assert_eq!(
             load_project_model(&with_a_record).as_deref(),
