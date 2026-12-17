@@ -24662,6 +24662,54 @@ fn a_one_shot_run_records_the_cache_counts_a_deepseek_gateway_states() {
     );
 }
 
+/// A gateway that answers `reply` to every request and states in its final usage object that the
+/// reply cost 0.0025 credits.
+fn a_gateway_stating_a_cost(reply: &'static str) -> Gateway {
+    a_gateway(r#"["tools"]"#, move |_| {
+        let frame = serde_json::json!({"model":"reasons-only","choices":[{
+            "index":0,"delta":{"role":"assistant","content":reply},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":10,"completion_tokens":1,"cost":0.0025}});
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+}
+
+/// SESSION-43: a one-shot run records what its replies stated they cost inside the split, and a run
+/// that continues the session adds to it.
+///
+/// The faults this rejects: saving the split without the stated cost, saving the continued run's
+/// cost alone, and a cost kept as a count of replies without its amount. The service states 0.0025
+/// credits, which is 2500 millionths, for each reply.
+#[test]
+fn a_one_shot_run_records_the_cost_its_reply_states_and_a_continued_one_adds_to_it() {
+    let gateway = a_gateway_stating_a_cost("done");
+    let scratch = Scratch::new("cli-running-cost-split").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+
+    let id = a_writing_run(&scratch, &project, &["-p", "FIRST-QUESTION"]);
+    let first = the_record(&scratch, &id);
+    assert_eq!(
+        first["split"]["cost"],
+        serde_json::json!({"credits_micros": 2_500, "replies": 1}),
+        "{first}"
+    );
+
+    assert_eq!(
+        a_writing_run(&scratch, &project, &["-p", "SECOND-QUESTION", "--continue"]),
+        id
+    );
+    let second = the_record(&scratch, &id);
+    assert_eq!(
+        second["split"]["cost"],
+        serde_json::json!({"credits_micros": 5_000, "replies": 2}),
+        "{second}"
+    );
+}
+
 /// SESSION-11: a one-shot run records the backend that answered it, and a run that continues the
 /// session writes the backend that answered the continued turn over the word the record held.
 ///
