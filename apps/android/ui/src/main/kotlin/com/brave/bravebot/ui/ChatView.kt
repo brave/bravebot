@@ -62,6 +62,7 @@ fun ChatView(state: ChatState, actions: ChatActions, modifier: Modifier = Modifi
                 Transcript(state, draft)
             }
         }
+        state.card?.let { ApprovalCard(it, actions, Modifier.padding(horizontal = Space.m)) }
         state.composer?.let { Composer(it, draft, actions) }
     }
 }
