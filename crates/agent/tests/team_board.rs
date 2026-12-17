@@ -1250,7 +1250,7 @@ fn reports_and_team_messages_do_not_change_the_board_view() {
                 .any(|body| body.contains(report) && body.contains(note))
         );
         assert!(requests.iter().any(|body| body.contains(
-            "the board has 2 task(s). The driver starts the tasks with no dependency now: first."
+            "the board has 2 task(s) at revision 1. The driver starts the tasks with no dependency now: first."
         )));
         assert_eq!(views.last().map(|v| v.groups[2].count()), Some(2));
         // Runs take different amounts of time. Compare every other field.

@@ -903,7 +903,7 @@ Pressing it again selects the next one. The terminal shows the task id, status a
 descendant once, and warns that earlier writes or external actions might be repeated. The
 question and warning stay visible while the list scrolls. Only `y` after the final line is shown
 with the full question, warning and confirmation keys confirms the selection. Closing the board
-cancels it. The driver checks the selection again under [DELEGATE-51](delegation.md#DELEGATE-51).
+cancels it. The driver checks the selection again under [DELEGATE-53](delegation.md#DELEGATE-53).
 While the target is zero, `r` offers nothing, and setting zero withdraws a question already shown,
 so a later `y` confirms nothing. Task statuses and history do not change.
 

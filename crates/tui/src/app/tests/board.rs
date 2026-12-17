@@ -485,6 +485,7 @@ fn a_resumed_board_waits_for_a_new_delegate_only_with_swarm_enabled() {
         kind: "reader".into(),
         isolation: None,
         status: "running".into(),
+        attempt: 0,
         previous: vec![],
         board_target: None,
         remaining_rounds: None,
