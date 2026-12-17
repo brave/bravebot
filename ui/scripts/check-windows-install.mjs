@@ -244,7 +244,7 @@ function checkEditor(scope, installed) {
   const run = spawnSync(editor, ['--version'], { encoding: 'utf8', timeout: 120_000 })
   check(
     run.status === 0 && run.stdout.startsWith('bravebot-acp '),
-    `and its --version exits 0 (${run.status ?? run.signal ?? run.error?.message}: ${run.stdout.trim() || run.stderr.trim()})`,
+    `and its --version exits 0 (${run.status ?? run.signal ?? run.error?.message}: ${(run.stdout ?? '').trim() || (run.stderr ?? '').trim()})`,
   )
 }
 

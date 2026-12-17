@@ -53,7 +53,7 @@ check(existsSync(editor), 'the ACP server for editors ships beside the app')
 const answered = existsSync(editor) ? spawnSync(editor, ['--version'], { encoding: 'utf8', timeout: 30000 }) : undefined
 check(
   answered?.status === 0 && answered.stdout.startsWith('bravebot-acp '),
-  `and its --version exits 0 (${answered ? `${answered.status ?? answered.signal}: ${answered.stdout.trim() || answered.stderr.trim()}` : 'not run'})`,
+  `and its --version exits 0 (${answered ? `${answered.status ?? answered.signal ?? answered.error?.message}: ${(answered.stdout ?? '').trim() || (answered.stderr ?? '').trim()}` : 'not run'})`,
 )
 
 const app = await electron.launch({
