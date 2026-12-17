@@ -8,7 +8,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Nothing of a session is kept off the device or backed up: the app holds a transcript in
-         memory only. It asks for no permission, since it makes no connection yet. -->
+         memory only. It asks for no permission, since it makes no connection yet. A change of
+         what the screen is drawn on, such as a turn of the phone or a larger text size, does not
+         end the activity, since that would end the session and drop what is being typed. A change
+         of language does, since the words are said once and the activity says them again when it
+         is made. -->
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
@@ -18,6 +22,7 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|uiMode|colorMode|density|fontScale|fontWeightAdjustment|layoutDirection|mcc|mnc"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

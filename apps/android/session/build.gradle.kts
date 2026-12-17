@@ -82,7 +82,11 @@ abstract class RustStep : DefaultTask() {
 
 android {
     namespace = "com.brave.bravebot.session"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
     ndkVersion = "27.1.12297006"
 
     defaultConfig {

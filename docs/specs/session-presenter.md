@@ -75,6 +75,7 @@ Among the characters a screen might take for hidden ones, the phone draws as tex
 `verified-by: bravebot_session_presenter::tests::a_line_break_and_a_tab_are_kept_in_lines_and_marked_in_one_line`
 `verified-by: bravebot_session_presenter::tests::an_override_in_a_file_name_is_written_out_as_a_mark`
 `verified-by: bravebot_session_presenter::tests::hidden_characters_and_controls_are_marked_as_the_terminal_marks_them`
+`verified-by: bravebot_session_presenter::tests::every_text_direction_control_is_a_mark_and_none_stays_in_text`
 `verified-by: bravebot_session_presenter::tests::letters_and_emoji_are_drawn_and_an_emojis_joiner_and_selector_are_written_out`
 `verified-by: bravebot_session_presenter::tests::text_that_spells_a_mark_is_not_one`
 `verified-by: bravebot_session_presenter::tests::a_windows_line_ending_is_one_break_and_a_lone_carriage_return_is_marked`

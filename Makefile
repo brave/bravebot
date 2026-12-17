@@ -87,7 +87,7 @@ help:
 	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
 	@echo "  make check-android         Build the Android app (Kotlin, lint, JVM tests, both build types) and check the release APK holds no recorded session; needs the Android SDK, JDK 21 and NDK 27.1, and no device"
 	@echo "  make check-android-deps    Check the libraries the Android app ships against advisories and the licence list"
-	@echo "  make check-android-device  Install the debug and the release build on the one attached device or emulator, or SERIAL=..., and check the debug window can be screenshotted and the release one cannot"
+	@echo "  make check-android-device  Install the debug and the release build on the one attached device or emulator, or SERIAL=..., and check the debug window can be screenshotted and the release one cannot, and run the Compose tests on it"
 	@echo "  make check-all             All local checks, including Linux, UI and the security scan"
 	@echo "  make locales               What each translation has, and what it is missing"
 	@echo "  make check-linux           The same checks on Linux, current stable toolchain"
@@ -968,7 +968,7 @@ check-android:
 	rustup target add aarch64-linux-android x86_64-linux-android
 	cargo test --locked -q -p bravebot-session-bindings --features replay -- --list | grep -qx 'tests::the_replay_build_carries_the_recorded_session: test'
 	cargo test --locked -q -p bravebot-session-bindings --features replay -- --exact tests::the_replay_build_carries_the_recorded_session
-	cd apps/android && ./gradlew --no-daemon --console=plain --dependency-verification=strict :core:test :session:lintDebug :session:lintRelease :session:testDebugUnitTest :session:testReleaseUnitTest :app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease
+	cd apps/android && ./gradlew --no-daemon --console=plain --dependency-verification=strict :core:test :session:lintDebug :session:lintRelease :session:testDebugUnitTest :session:testReleaseUnitTest :ui:lintDebug :ui:lintRelease :ui:testDebugUnitTest :ui:testReleaseUnitTest :app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease :ui:assembleDebugAndroidTest
 	python3 contrib/check-android-apk.py --debug $(ANDROID_BUILD)/debug/app-debug.apk --release $(ANDROID_BUILD)/release/app-release.apk
 
 # The libraries the release app ships: advisories (OSV-Scanner, a pinned release) and the list of
@@ -985,6 +985,7 @@ check-android-device:
 	python3 contrib/check-android-device.py --selftest
 	python3 contrib/check-android-device.py --build debug $(if $(SERIAL),--serial $(SERIAL))
 	python3 contrib/check-android-device.py --build release $(if $(SERIAL),--serial $(SERIAL))
+	cd apps/android && $(if $(SERIAL),ANDROID_SERIAL=$(SERIAL) )./gradlew --no-daemon --console=plain --dependency-verification=strict :ui:connectedDebugAndroidTest
 
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
 # steps below.

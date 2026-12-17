@@ -1093,7 +1093,7 @@ jobs:
       - name: Install the Android platform and NDK the app pins
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "ndk;27.1.12297006"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "ndk;27.1.12297006"
 
       # The runner's own variable names JDK 21, which the build needs and which is not the image's
       # default. The shell reads it: the `env` context of a workflow holds only what a workflow set.
