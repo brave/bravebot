@@ -80,22 +80,21 @@ where
         inner: file.take(trailer.length),
         hasher: Sha256::new(),
     };
-    match trailer.compression {
-        Compression::Stored => read_entries(&mut hashing, &mut visit)?,
+    let goes_on = match trailer.compression {
+        Compression::Stored => {
+            read_entries(&mut hashing, &mut visit)?;
+            hashing.read(&mut [0])? != 0
+        }
         Compression::Deflate => {
             let mut decoder = DeflateDecoder::new(BufReader::new(&mut hashing));
             read_entries(&mut decoder, &mut visit)?;
-            if decoder.read(&mut [0])? != 0 {
-                return Err(Error::new("the payload goes on after its last file"));
-            }
+            decoder.read(&mut [0])? != 0
         }
+    };
+    if goes_on {
+        return Err(Error::new("the payload goes on after its last file"));
     }
     io::copy(&mut hashing, &mut io::sink())?;
-    if hashing.inner.limit() != 0 {
-        return Err(Error::new(
-            "the payload is shorter than its trailer says: the download may be incomplete",
-        ));
-    }
     if hashing.hasher.finalize().as_slice() != trailer.sha256 {
         return Err(Error::new(
             "the payload does not have the hash its trailer says: the download may be damaged",
@@ -411,6 +410,95 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_certificate_table_past_the_end_of_the_file() {
+        let mut executable = setup_program(
+            &[("launcher.exe", b"MZ".as_slice())],
+            Compression::Stored,
+            None,
+        );
+        let end = u32::try_from(executable.len()).unwrap();
+        let header = pe_header(end - 8, 16);
+        executable[..header.len()].copy_from_slice(&header);
+        let error = read_all(executable).unwrap_err();
+        assert!(
+            error.to_string().contains("past the end of the file"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn refuses_a_payload_that_goes_on_after_its_last_file() {
+        for compression in [Compression::Stored, Compression::Deflate] {
+            let mut archive = entry(b"launcher.exe", 2, b"MZ");
+            archive.extend_from_slice(&0u16.to_le_bytes());
+            archive.push(0);
+            let executable = setup_program_of(archive, compression, None);
+            let error = read_all(executable).unwrap_err();
+            assert!(
+                error.to_string().contains("goes on after its last file"),
+                "{compression:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_payload_that_ends_inside_a_file() {
+        let executable = setup_program_of(
+            entry(b"launcher.exe", 100, b"MZ"),
+            Compression::Stored,
+            None,
+        );
+        let error = read_all(executable).unwrap_err();
+        assert!(
+            error.to_string().contains("ends inside launcher.exe"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn refuses_a_format_or_compression_it_does_not_know() {
+        for (at, expected) in [(8, "has format 7"), (12, "with method 7")] {
+            let mut executable = setup_program(
+                &[("launcher.exe", b"MZ".as_slice())],
+                Compression::Stored,
+                None,
+            );
+            let trailer = executable.len() - TRAILER_LEN;
+            executable[trailer + at..trailer + at + 4].copy_from_slice(&7u32.to_le_bytes());
+            let error = read_all(executable).unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn refuses_eight_bytes_of_padding_before_the_trailer() {
+        let mut executable = setup_program(
+            &[("launcher.exe", b"MZ".as_slice())],
+            Compression::Stored,
+            None,
+        );
+        let trailer = executable.len() - TRAILER_LEN;
+        executable.splice(trailer..trailer, [0; 8]);
+        let error = read_all(executable).unwrap_err();
+        assert!(error.to_string().contains("does not describe"), "{error}");
+    }
+
+    #[test]
+    fn refuses_a_name_that_is_too_long_or_not_utf_8() {
+        let long = vec![b'a'; MAX_NAME_LEN + 1];
+        for (name, expected) in [
+            (long.as_slice(), "with 1025 bytes"),
+            (b"app/\xff".as_slice(), "other than UTF-8"),
+        ] {
+            let mut archive = entry(name, 0, b"");
+            archive.extend_from_slice(&0u16.to_le_bytes());
+            let executable = setup_program_of(archive, Compression::Stored, None);
+            let error = read_all(executable).unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
+    #[test]
     fn refuses_names_that_are_not_plain_files_inside_the_app() {
         for name in [
             "",
@@ -480,12 +568,28 @@ mod tests {
     ) -> Vec<u8> {
         let mut archive = Vec::new();
         for (name, contents) in files {
-            archive.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
-            archive.extend_from_slice(name.as_bytes());
-            archive.extend_from_slice(&(contents.len() as u64).to_le_bytes());
-            archive.extend_from_slice(contents);
+            archive.extend(entry(name.as_bytes(), contents.len() as u64, contents));
         }
         archive.extend_from_slice(&0u16.to_le_bytes());
+        setup_program_of(archive, compression, certificate_table)
+    }
+
+    /// Builds an entry of an archive, which says it holds `size` bytes, whatever `contents` holds.
+    fn entry(name: &[u8], size: u64, contents: &[u8]) -> Vec<u8> {
+        let mut result = Vec::new();
+        result.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+        result.extend_from_slice(name);
+        result.extend_from_slice(&size.to_le_bytes());
+        result.extend_from_slice(contents);
+        result
+    }
+
+    /// Builds a setup program as above, with `archive` as it is.
+    fn setup_program_of(
+        archive: Vec<u8>,
+        compression: Compression,
+        certificate_table: Option<&[u8]>,
+    ) -> Vec<u8> {
         let payload = match compression {
             Compression::Stored => archive,
             Compression::Deflate => {
