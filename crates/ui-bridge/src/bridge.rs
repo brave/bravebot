@@ -1508,18 +1508,6 @@ impl Bridge {
                     })).collect::<Vec<_>>()
                 }),
             },
-            "branchNote": bravebot_session::sessions::branch_note(
-                record.branch.as_deref(),
-                bravebot_session::sessions::branch_of(directory).as_deref(),
-            ),
-            "buildNote": bravebot_session::sessions::build_note(
-                record.build.as_deref(),
-                crate::agent_build(),
-            ),
-            "frontNote": bravebot_session::sessions::front_note(
-                record.front.as_deref(),
-                crate::FRONT,
-            ),
             "autoVetting": auto_vetting,
             "permissionMode": self.permission_mode_of(handle),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(directory, None)),

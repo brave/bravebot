@@ -354,8 +354,6 @@ function opened(session: Held, record: SessionSummary | undefined): OpenedSessio
     },
     todos: everything ? { main: TODOS } : {},
     trust: { known: true, rules: [{ path: '', integrity: 'trusted' }] }, shownDirectory: session.directory,
-    branchNote: null, buildNote: null,
-    frontNote: session.id === IDS.long ? 'The terminal wrote this conversation, so some of its tool lines are drawn without their outcomes.' : null,
     archived: session.archived, rewind: everything ? REWIND : [],
     autoVetting: everything, permissionMode: 'ask', sandboxMode: 'workspace-write', settingsRules: everything ? RULES : null,
     remembered: everything ? { at: Math.floor(Date.now() / 1000) - 7 * 86400, path: DIRECTORY, shownPath: DIRECTORY } : null,

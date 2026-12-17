@@ -1049,14 +1049,11 @@ fn a_session_written_by(project: &std::path::Path, front: sessions::Front) -> St
     handle.id().to_string()
 }
 
-/// The app opens sessions the terminal wrote, which is the whole point of one store, and the
-/// transcript it then shows was drawn by a program that is not this one. Saying so is the only
-/// thing that distinguishes "the agent behaved oddly here" from "the other surface renders this
-/// differently", and a reader with the session in front of them cannot tell those apart from the
-/// content. Opening one the app wrote itself must stay silent, or the caveat is on every session
-/// and means nothing.
+/// The record names the surface that wrote it, and the app sends that word on. The sentences about
+/// another branch, build or surface are the terminal's: the window drew them as an error over a chat
+/// that had opened correctly, so a reply carrying one again is a regression (SESSION-29).
 #[test]
-fn opening_a_session_the_terminal_wrote_says_which_surface_drew_it() {
+fn opening_a_session_says_which_surface_wrote_it_and_adds_no_caveat() {
     if !profile::in_isolated_profile() {
         return;
     }
@@ -1079,13 +1076,13 @@ fn opening_a_session_the_terminal_wrote_says_which_surface_drew_it() {
         Some("terminal"),
         "the record the app opened does not say which surface wrote it"
     );
-    let note = opened["frontNote"]
-        .as_str()
-        .expect("opening the terminal's session says so");
-    assert!(
-        note.contains("terminal") && note.contains("desktop app"),
-        "the note names neither surface: {note}"
-    );
+    for note in ["branchNote", "buildNote", "frontNote"] {
+        assert!(
+            opened.get(note).is_none(),
+            "opening the terminal's session carries {note}: {}",
+            opened[note]
+        );
+    }
 
     let from_the_app = a_session_written_by(&project, bravebot_ui_bridge::FRONT);
     let opened = call(
@@ -1100,10 +1097,5 @@ fn opening_a_session_the_terminal_wrote_says_which_surface_drew_it() {
         opened["record"]["front"].as_str(),
         Some("desktop"),
         "a session the app wrote does not say the app wrote it"
-    );
-    assert!(
-        opened["frontNote"].is_null(),
-        "opening the app's own session is not worth a caveat: {}",
-        opened["frontNote"]
     );
 }

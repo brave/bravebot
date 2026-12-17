@@ -373,9 +373,7 @@ Loads the `Record` via `sessions::load` and the trail and todos via `sessions::r
   "context": "trusted",
   "todos":  { "1": [ { "content": "…", "status": "done" } ] },
   "audit":  { "1": [ { "at": 1756200003, "event": { "kind": "gate_passed", … } } ] },
-  "trust":  { "known": true, "rules": [ { "path": "…", "integrity": "trusted" } ] },
-  "branchNote": "the branch has changed since this session ran",
-  "buildNote":  null
+  "trust":  { "known": true, "rules": [ { "path": "…", "integrity": "trusted" } ] }
 } }
 ```
 
@@ -421,8 +419,6 @@ Loads the `Record` via `sessions::load` and the trail and todos via `sessions::r
   Where a kept answer settles it, `known` is `true` and `rules` are the rule a yes writes.
 - `remembered` and `keeping` are what §9 says of a kept answer. Both are `null` on a record
   that kept its map, which answers first.
-- `branchNote` / `buildNote` are the existing `sessions::branch_note` and
-  `sessions::build_note` outputs: a sentence, or `null` when there is nothing to say.
 
 `session.open` does **not** start a turn. If the record has no saved trust map and no kept
 answer settles the directory, it emits `trust.request`; the client must answer before sending

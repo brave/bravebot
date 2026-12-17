@@ -1649,7 +1649,7 @@ place it genuinely is.
 `verified-by: bravebot_ui_bridge::no_state_directory::a_desktop_session_with_no_state_directory_runs_its_turn_and_writes_nothing`
 
 <a id="SESSION-29"></a>
-### SESSION-29: a record says which surface wrote it, and resuming in the other says so
+### SESSION-29: a record says which surface wrote it, and the terminal says so when it resumes the other's
 
 Beside the build that produced a record, the record names which of the two front ends wrote it.
 The surface is the one doing the writing rather than the one the record arrived with, so a
@@ -1657,8 +1657,9 @@ resumed session's word describes the turns being added to it and not the turns a
 exactly as the build stamp does. Every caller states it, since a surface that could leave it out
 would be recorded as the other one.
 
-Resuming a session the other surface wrote says so, beside the caveats about a different build
-and a different branch. A record with no surface written down says nothing, because it is one
+Resuming in the terminal a session the desktop app wrote says so, beside the caveats about a
+different build and a different branch. The desktop app says none of the three when it opens a
+session. A record with no surface written down says nothing, because it is one
 from before this was kept and has nothing to compare. A word this build does not recognise is
 said as it was written rather than passed over: a front end added later is still not this one.
 
@@ -1669,10 +1670,12 @@ surface's rendering of the same record. Without the word, that has to be inferre
 transcript's own symptoms, which is the inference the build stamp exists to remove and the same
 inference in a second dimension. Folding it into the build string instead would tie two facts that
 go stale independently: one build ships both surfaces, and every build ships the same two.
+The desktop app leaves the caveats out because they are for reading a transcript as evidence, and
+they told a person opening a chat nothing they could act on.
 
 `verified-by: bravebot_session::sessions::a_record_says_which_front_end_wrote_it`
 `verified-by: bravebot_session::sessions::a_session_written_in_the_other_front_end_says_so`
-`verified-by: bravebot_ui_bridge::interop::opening_a_session_the_terminal_wrote_says_which_surface_drew_it`
+`verified-by: bravebot_ui_bridge::interop::opening_a_session_says_which_surface_wrote_it_and_adds_no_caveat`
 
 <a id="SESSION-30"></a>
 ### SESSION-30: a stored session can be deleted, and nothing else goes with it

@@ -402,8 +402,7 @@ export function App(): React.JSX.Element {
         context: opened.context,
         rewind: opened.rewind ?? [],
       }))
-      const notes = [opened.branchNote, opened.buildNote, opened.frontNote].filter(Boolean) as string[]
-      setProblem(notes.length ? notes.join(' · ') : null)
+      setProblem(null)
     } catch (error) {
       setProblem(String(error))
     }

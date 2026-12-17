@@ -100,7 +100,8 @@ bravebot 0.9.0 (f2a6e1a, modified)
 ```
 
 Both matter when reading a transcript back: a session that behaved oddly is usually being read against
-code that has moved since. Resuming a session recorded by a different build says so.
+code that has moved since. Resuming a session in the terminal says so
+when a different build recorded it.
 
 The stamp watches every crate's sources rather than only its own, so `modified` cannot go stale while
 another crate changes underneath it.

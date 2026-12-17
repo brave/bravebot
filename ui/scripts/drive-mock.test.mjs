@@ -139,9 +139,6 @@ test('the session.open answer carries every field the renderer reads', () => {
     context: '',
     trust: { known: true, rules: [] },
     archived: 0,
-    branchNote: null,
-    buildNote: null,
-    frontNote: null,
   })
 })
 
