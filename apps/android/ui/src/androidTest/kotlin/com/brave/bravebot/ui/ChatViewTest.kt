@@ -111,6 +111,15 @@ class ChatViewTest {
     }
 
     @Test
+    fun sendIsDisabledWhenThePresenterDoesNotAllowItEvenWithTextTyped() {
+        // A send in flight, or a field that takes no text, gives a Send control that cannot send.
+        val state = stateOf("composer-idle").let { it.copy(composer = it.composer!!.copy(canSend = false)) }
+        show(state)
+        compose.onNodeWithContentDescription(words(state.composer!!.label)).performTextInput("fix the bug")
+        compose.onNodeWithText(words(state.composer.controlName!!)).assertIsNotEnabled()
+    }
+
+    @Test
     fun aMessageTheHostDidNotAcceptStaysInTheBox() {
         val state = stateOf("composer-idle")
         val actions = Recorder().apply { accepts = false }
