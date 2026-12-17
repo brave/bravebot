@@ -4359,7 +4359,18 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   driver at dispatch, with an error that names the tool and says the kind may not call it
   ([DELEGATE-12](delegation.md#DELEGATE-12)), since a path asked for from inside
   a sub-task is reach the person never set up.
-- The desktop shows no card for it and refuses, which grants nothing.
+- The desktop bridge puts it to the window as `path.request`, carrying the path as `shown_path`
+  spells it (`shownPath`), whether programs may write it, and the planner's reason with each
+  character that draws as nothing written out. The raw path is not sent. The window draws a card
+  with the path and the access in a row the yes waits on, the reason, and a row saying a yes lasts
+  until the conversation ends, saves nothing and marks the folder neither trusted nor believed.
+  Only an answer on `path.reply` settles it. Nobody able to answer, a closed window, a cancelled
+  turn and an answer to another question are each a no. The bridge builds a workspace for each
+  turn and gives it the grants the session holds, so a yes reaches the path in every later turn of
+  the conversation. A resumed or forked conversation starts with none. An editor over ACP is asked a permission
+  titled with the shown path, holding the terminal's lines for it, with "Allow for this session"
+  and "Reject". Its allow is a yes on `path.reply`. A request without the access is not shown and
+  is refused.
 - **Under bypass, nothing needs asking for.** Where the permission mode answers every question
   ([MODE-4](permission-modes.md#MODE-4)), the mode is `workspace-write`, the workspace is trusted
   ([TRUST-7](trust-map.md#TRUST-7), [TRUST-26](trust-map.md#TRUST-26)) and the platform is macOS or
@@ -4470,7 +4481,15 @@ back.
 `verified-by: bravebot_tui::confirm::grants::a_path_longer_than_the_box_takes_no_yes_until_the_end_of_it_has_been_drawn`
 `verified-by: bravebot_tui::status::the_report_lists_the_paths_programs_were_let_reach`
 `verified-by: bravebot_cli::plain::a_path_is_asked_in_lines_and_only_a_yes_lets_programs_reach_it`
-`verified-by: bravebot_ui_bridge::refusal::a_request_for_a_path_is_refused_with_no_card_whatever_the_window_would_say`
+`verified-by: bravebot_agent::workspace::a_workspace_given_what_the_session_kept_has_the_paths_it_was_let_reach`
+`verified-by: bravebot_ui_bridge::refusal::an_unanswerable_path_request_refuses`
+`verified-by: bravebot_ui_bridge::refusal::a_path_request_is_put_to_the_window_and_takes_no_answer_but_its_own`
+`verified-by: bravebot_ui_bridge::refusal::a_path_answer_answers_no_other_question`
+`verified-by: bravebot_ui_bridge::wire::a_path_prompt_carries_the_shown_path_the_access_and_the_reason`
+`verified-by: bravebot_ui_bridge::wire::a_path_prompt_spells_a_path_that_is_not_text_and_writes_out_a_hidden_character`
+`verified-by: bravebot_ui_bridge::acp::a_path_request_is_shown_with_its_spelled_path_and_the_terminals_lines`
+`verified-by: bravebot_ui_bridge::acp::a_path_request_offers_the_session_and_is_answered_on_path_reply`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so the card is pinned instead by ui/scripts/path-card.test.mjs, which asserts that it draws the shown path and the access, the reason as text, how long a yes lasts and that the folder is not trusted, takes only a path answer, and that the main process lets path.reply through; ui/scripts/shown.test.mjs asserts that an approval waits on the whole path being on screen; make check-ui runs both)`
 
 <a id="SANDBOX-29"></a>
 ### SANDBOX-29: a `run` call may ask for one line to start with no sandbox, and the person is asked every time

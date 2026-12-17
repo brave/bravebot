@@ -2980,6 +2980,63 @@ fn a_host_prompt_carries_the_hosts_and_nothing_else() {
     );
 }
 
+/// SANDBOX-28: a path request crosses as the path spelled for a person, whether programs may write
+/// it, and the planner's reason, and never as the raw path.
+#[test]
+fn a_path_prompt_carries_the_shown_path_the_access_and_the_reason() {
+    use bravebot_agent::confirm::PathRequest;
+    for write in [true, false] {
+        let value = wire::path_request(
+            4,
+            &PathRequest {
+                path: "/data/out".into(),
+                write,
+                why: "the build writes its output there".into(),
+            },
+        );
+        assert_eq!(
+            value,
+            json!({
+                "request": 4,
+                "shownPath": "/data/out",
+                "write": write,
+                "why": "the build writes its output there",
+            })
+        );
+    }
+}
+
+/// A path that is not UTF-8 reaches the window spelled with the byte written `\xNN` instead of
+/// panicking, and is drawn apart from a path that holds an actual replacement character. A
+/// character in the reason that draws as nothing is written out (PROMPT-13).
+#[cfg(unix)]
+#[test]
+fn a_path_prompt_spells_a_path_that_is_not_text_and_writes_out_a_hidden_character() {
+    use bravebot_agent::confirm::PathRequest;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let value = |path: &OsStr| {
+        wire::path_request(
+            1,
+            &PathRequest {
+                path: path.into(),
+                write: false,
+                why: "read\u{202e}me".into(),
+            },
+        )
+    };
+    let invalid = value(OsStr::from_bytes(b"/data/a\xffb"));
+    let lookalike = value(OsStr::new("/data/a\u{fffd}b"));
+
+    assert_eq!(invalid["shownPath"], "\"/data/a\\xffb\"");
+    assert_ne!(
+        invalid["shownPath"], lookalike["shownPath"],
+        "an unspelled byte and an actual replacement character were drawn the same"
+    );
+    assert!(invalid.get("path").is_none(), "the raw path was sent");
+    assert_eq!(invalid["why"], "read‹U+202E›me");
+}
+
 /// HOOK-11: the plugin, the moment and each word cross separately, with whether a yes is saved. A
 /// word that holds a space stays one word, since a joined line would hide where it ends.
 #[test]

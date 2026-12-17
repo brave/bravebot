@@ -1336,6 +1336,20 @@ export interface HostRequest {
 }
 
 /**
+ * A path outside the workspace the model asked that programs this conversation starts may reach
+ * (SANDBOX-28). `shownPath` is the agent's spelling of the path, with each byte that is not text
+ * written as `\xNN` and edge spaces marked, so it is drawn as sent; the raw path never comes here.
+ * `write` asks for read and write access rather than read alone. `why` is the model's reason, drawn
+ * as text. A yes lasts until the conversation ends and writes nothing to disk.
+ */
+export interface PathRequest {
+  request: number
+  shownPath: string
+  write: boolean
+  why: string
+}
+
+/**
  * A hook a plugin carries, about to run for the first time in this session (HOOK-11). `plugin` and
  * each word of `argv` are the plugin's text, to be drawn as text in a marked container. They are
  * display copies with each character that draws as nothing written out; `hidden` counts those and
@@ -1673,6 +1687,7 @@ export interface EventMap {
   'mcp-call.request': McpCallRequest
   'mcp-move.request': McpMoveRequest
   'host.request': HostRequest
+  'path.request': PathRequest
   'plugin-hook.request': PluginHookRequest
   /** Sent as a session's first turn starts the MCP servers its project requests. */
   'mcp.starting': { servers: string[] }
