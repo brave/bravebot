@@ -61,6 +61,16 @@ test('a pick an earlier build stored reopens its own conversation and no other',
   assert.equal(reopenedModel('bot/model', 'stored/pick', null).modelPicked, false)
 })
 
+// An older build stored every model a conversation showed under `bravebot.conversation-model:`,
+// checkout defaults included (BACKEND-33), so those entries cannot be told apart from picks and are
+// not read as one.
+test('an entry under the older conversation-model key is not read as a pick', () => {
+  const held = memory()
+  held.set(`bravebot.conversation-model:${JSON.stringify(['/work', 'a'])}`, 'checkout/default')
+  assert.equal(earlierPickedModel('/work', 'a'), null)
+  assert.equal(reopenedModel(undefined, earlierPickedModel('/work', 'a'), 'recorded/pick').model, 'recorded/pick')
+})
+
 // A conversation-only pick lasts while the conversation is open: nothing is stored for it, and
 // the entry an earlier build left is read and not rewritten.
 test('no pick is stored for a conversation', () => {
