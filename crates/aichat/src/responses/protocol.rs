@@ -984,6 +984,7 @@ mod tests {
     /// BACKEND-61: a document of a type this API does not take as one is dropped, the way a
     /// picture of a type it does not take is dropped.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_document_of_a_type_this_api_does_not_take_is_dropped() {
         let message = Message {
             content: Content::Parts(vec![
