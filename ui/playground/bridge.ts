@@ -342,7 +342,7 @@ export function stop(handle: string): void { held.get(handle)?.abort?.abort() }
 
 // ---------------------------------------------------------------- answering requests
 
-const REPLIES = new Set(['confirm', 'run', 'output', 'vouch', 'vet', 'fetch', 'server', 'manifest', 'exposure', 'mcp-server', 'mcp-tools', 'mcp-call', 'mcp-move', 'host', 'plugin-hook'])
+const REPLIES = new Set(['confirm', 'run', 'output', 'vouch', 'vet', 'fetch', 'server', 'manifest', 'exposure', 'mcp-server', 'mcp-tools', 'mcp-call', 'mcp-move', 'host', 'path', 'plugin-hook'])
 
 function opened(session: Held, record: SessionSummary | undefined): OpenedSession {
   const everything = session.id === IDS.everything

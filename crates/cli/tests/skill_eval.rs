@@ -458,10 +458,12 @@ fn a_run_that_reaches_its_cap_has_no_score() {
 }
 
 /// SKILLEVAL-5, CLI-38: `--max-tokens` caps each run as it does a one-shot run. Each reply spends
-/// 100 tokens, so a limit of 150 is passed by the second request and the third is not sent: with
-/// two runs of one case in two arms, each run makes two requests. Rejects a command that takes the
-/// flag and does not hand it to its runs (each run would then make a request for every round the
-/// model asks for, up to the default round limit) and one that scores a stopped run.
+/// 100 tokens, so after the first request the projection (100 spent plus 100 for the next request)
+/// reaches a limit of 150 and the second request is the wrap-up one, sent without tools. Its answer
+/// is the run's last and no third request is sent: with two runs of one case in two arms, each run
+/// makes two requests. Rejects a command that takes the flag and does not hand it to its runs (each
+/// run would then make a request for every round the model asks for, up to the default round limit)
+/// and one that scores a stopped run.
 #[test]
 fn a_run_that_has_spent_max_tokens_is_stopped_and_has_no_score() {
     let gateway = a_gateway_calling(
@@ -507,6 +509,64 @@ fn a_run_that_has_spent_max_tokens_is_stopped_and_has_no_score() {
         8,
         "two requests for each of the four runs, then the cap: {}",
         asked.len()
+    );
+}
+
+/// SKILLEVAL-5, TURN-14: a run that answered at `--max-tokens` on its last request, sent without
+/// tools, is reported as stopped and has no score, and its rubric is not put to the judge. Each
+/// reply spends 100 tokens against a limit of 150, so each run makes two requests, the second the
+/// wrap-up one. The four runs of one case in two arms send four requests without tools in all,
+/// which are the wrap-up ones: a judge request offers no tools either, so a run whose rubric was
+/// judged anyway would add three each. Rejects a runner that scores or judges an answer written at
+/// the limit, which the model may have said leaves work undone.
+#[test]
+fn a_run_that_answered_at_max_tokens_is_not_judged_and_has_no_score() {
+    let gateway = a_gateway_calling(
+        "list_files",
+        |given| {
+            let directory = if given % 2 == 0 { "." } else { "./" };
+            format!(r#"{{"directory":"{directory}"}}"#)
+        },
+        None,
+    );
+    let scratch = Scratch::new("skill-eval-wrapped-up");
+    scratch.write(".bravebot/settings.json", &settings_for(&gateway));
+    scratch.write(".bravebot/skills/demo/SKILL.md", SKILL);
+    scratch.write(
+        ".bravebot/skills/demo/evals/one.json",
+        r#"{"prompt": "keep looking", "repeats": 2,
+            "graders": [{"check": {"rubric": "the imports are sorted"}}]}"#,
+    );
+
+    let output = bravebot(
+        &scratch.path,
+        &scratch.project(),
+        &["skill", "eval", "demo", "--max-tokens", "150"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(
+        stdout.contains("WITH no score, W/OUT no score, difference no score"),
+        "a run that answered at its token limit was given a score: {stdout}"
+    );
+    assert!(
+        stdout.contains("with the skill: 2 runs,") && stdout.contains("2 stopped at a limit"),
+        "the stop was not counted: {stdout}"
+    );
+    let asked: Vec<String> = gateway.asked.try_iter().collect();
+    let without_tools = asked
+        .iter()
+        .filter(|body| !body.contains(r#""tools""#))
+        .count();
+    assert_eq!(
+        (asked.len(), without_tools),
+        (8, 4),
+        "four runs make two requests each, one of them the wrap-up, and none is judged"
     );
 }
 

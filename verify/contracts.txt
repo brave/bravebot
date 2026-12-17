@@ -379,6 +379,7 @@ crates/core/src/policy.rs::ExDenial: assumes external_type_specification
 crates/core/src/policy.rs::ExDenial: assumes external_body
 crates/core/src/policy.rs::clone: assumes external
 crates/core/src/policy.rs::joined: assumes external_body
+crates/core/src/policy.rs::on_one_line: assumes external_body
 crates/core/src/policy.rs::same_slot: assumes external_body
 crates/core/src/policy.rs::same_destination: assumes external_body
 crates/core/src/policy.rs::allow: assumes external

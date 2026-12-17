@@ -6,7 +6,7 @@
 import type { EventMap, TodoRow } from '../src/shared/protocol'
 import {
   ALL_ENTRIES_REPLY, ASK, EXPOSURE, FAILURES, FETCH, FETCH_TRICKY, HOST, MANIFEST, MCP_CALL, MCP_MOVE, MCP_SERVER, MCP_SERVER_REMOTE, MCP_TOOLS,
-  NO_MODEL, OUTPUT, OUTPUT_UNSAFE, PLAN_DECLINED, PLAN_FAILED, PLAN_STOPPED, PLUGIN_HOOK, PLUGIN_HOOK_HIDDEN, QUARANTINE, RUN_ONE, RUN_PIPE, RUN_UNCONFINED, SERVER, SERVER_DECLARED, TODOS, VET,
+  NO_MODEL, OUTPUT, OUTPUT_UNSAFE, PATH, PLAN_DECLINED, PLAN_FAILED, PLAN_STOPPED, PLUGIN_HOOK, PLUGIN_HOOK_HIDDEN, QUARANTINE, RUN_ONE, RUN_PIPE, RUN_UNCONFINED, SERVER, SERVER_DECLARED, TODOS, VET,
   VET_PICTURE, VOUCH, WRITE_CREATE, WRITE_EDIT, WRITE_OVERWRITE, WRITE_UNTRUSTED, tool,
 } from './fixtures'
 import type { Described, Kind, Scenario, Script, Want } from './script'
@@ -234,6 +234,7 @@ const CARDS: CardCase[] = [
   { id: 'mcp-call', title: 'MCP call', detail: 'One call with its arguments.', card: card('mcp-call.request', 'mcp-call', withId(MCP_CALL)), want: 'always' },
   { id: 'mcp-move', title: 'MCP server moved', detail: 'A reply pointed somewhere else.', card: card('mcp-move.request', 'mcp-move', withId(MCP_MOVE)), want: 'reject' },
   { id: 'host', title: 'Network hosts', detail: 'Hosts a confined program asked for.', card: card('host.request', 'host', withId(HOST)) },
+  { id: 'path', title: 'A path outside the workspace', detail: 'A directory the model asked programs to reach, and why.', card: card('path.request', 'path', withId(PATH)) },
   { id: 'plugin-hook', title: 'Plugin hook', detail: 'A hook about to run for the first time; a yes is saved.', card: card('plugin-hook.request', 'plugin-hook', withId(PLUGIN_HOOK)) },
   { id: 'plugin-hook-hidden', title: 'Plugin hook: hidden characters', detail: 'Characters that draw as nothing, long words, and a yes that is not saved.', card: card('plugin-hook.request', 'plugin-hook', withId(PLUGIN_HOOK_HIDDEN)), want: 'reject' },
   { id: 'ask', title: 'Questions from the agent', detail: 'One at a time: pick one, pick several, answer in words.', card: card('ask.request', 'ask', withId(ASK)) },
@@ -343,7 +344,7 @@ export const SCENARIOS: Described[] = [
   { id: 'notices', group: 'Turns', title: 'A reply with notices', detail: 'Hook output under the reply.', run: BUDGET },
   ...WORKING,
   ...CARD_SCENARIOS,
-  { id: 'all-waiting', group: 'All at once', title: 'Every question, waiting', detail: 'All 24 cards unanswered. Stop the turn to see each one cut off.', run: WAITING },
+  { id: 'all-waiting', group: 'All at once', title: 'Every question, waiting', detail: `All ${CARDS.length} cards unanswered. Stop the turn to see each one cut off.`, run: WAITING },
   { id: 'all-answered', group: 'All at once', title: 'Every question, answered', detail: 'The harness presses yes and no in turn. Takes about a minute.', run: ANSWERED },
   { id: 'cut-off', group: 'All at once', title: 'Questions cut off', detail: 'Four cards, then the turn fails before any is answered.', run: CUT_OFF },
   ...FAILURES.map((failure) => failing(failure.label, failure.category, failure.message, failure.extra)),

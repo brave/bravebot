@@ -596,6 +596,25 @@ pub fn host_lines(hosts: &[String]) -> Vec<String> {
     lines
 }
 
+/// The lines read before a program is let reach a path outside the workspace (SANDBOX-28): the
+/// path with whether it is read or also written, the planner's reason, how long a yes lasts, and
+/// that the directory is not marked trusted.
+///
+/// `shown_path` is the path as `bravebot_agent::confirm::shown_path` spells it. The reason is the
+/// planner's text, so it goes through `printable_spelled`, which also writes out each character
+/// that draws as nothing.
+pub fn path_lines(shown_path: &str, write: bool, why: &str) -> Vec<String> {
+    vec![
+        match write {
+            true => t!(path_writes, path = shown_path),
+            false => t!(path_reads, path = shown_path),
+        },
+        t!(path_why, why = printable_spelled(why).as_str()),
+        t!(path_explained).to_string(),
+        t!(path_not_trusted).to_string(),
+    ]
+}
+
 /// Where a yes to the question about a working directory is kept (TRUST-23), as the front end
 /// asking says it.
 pub struct Keeping<'a> {
@@ -1354,6 +1373,37 @@ mod tests {
         );
         let nothing = t!(vouch_nothing).to_string();
         assert!(lines.iter().all(|line| *line != nothing), "{lines:?}");
+    }
+
+    /// SANDBOX-28: the question about a path says read or read and write of the path as shown, the
+    /// planner's reason with a control character pictured and an invisible character written out,
+    /// how long a yes lasts, and that the directory is not trusted.
+    ///
+    /// Rejects: the access wording swapped, the reason passed through raw, and a line left out.
+    #[test]
+    fn the_path_lines_say_the_access_the_reason_how_long_a_yes_lasts_and_not_trusted() {
+        let why = "the build\u{1b}[31m writes\u{200b} there";
+        let reason = t!(path_why, why = printable_spelled(why).as_str()).to_string();
+        assert!(
+            !reason.contains('\u{1b}') && !reason.contains('\u{200b}'),
+            "{reason:?}"
+        );
+        assert_ne!(t!(path_writes, path = "p"), t!(path_reads, path = "p"));
+        for (write, access) in [
+            (true, t!(path_writes, path = "/data/out").to_string()),
+            (false, t!(path_reads, path = "/data/out").to_string()),
+        ] {
+            assert_eq!(
+                path_lines("/data/out", write, why),
+                [
+                    access,
+                    reason.clone(),
+                    t!(path_explained).to_string(),
+                    t!(path_not_trusted).to_string(),
+                ],
+                "write {write}"
+            );
+        }
     }
 
     /// PROMPT-1: the credential-read lines name the file so a name that would draw as nothing, or as

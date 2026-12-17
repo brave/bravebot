@@ -1144,7 +1144,7 @@ See §8. Returns `{}`. An unknown or already-answered `request` errors
 
 `run.reply`, `output.reply`, `vouch.reply`, `fetch.reply`, `server.reply`,
 `manifest.reply`, `exposure.reply`, `mcp-server.reply`, `mcp-tools.reply`, `mcp-call.reply`,
-`mcp-move.reply`, `host.reply`, `plugin-hook.reply` and `ask.reply` all require `session` and `request`, and
+`mcp-move.reply`, `host.reply`, `path.reply`, `plugin-hook.reply` and `ask.reply` all require `session` and `request`, and
 must match the pending question's kind as well as its ID. `run.reply` accepts `decision` and `remember`; only an approval with literal
 `remember: true` records a command grant. Output, vouch, fetch, server, manifest and
 exposure replies accept `decision`. A fetch reply has no `remember`: an approval covers the one URL it was given
@@ -1152,7 +1152,7 @@ for. A server reply has none either: an approval lasts as long as the session do
 `mcp-server.reply` and `mcp-call.reply` accept `decision` and `remember`, read as a run's are:
 `remember: true` with an approval is the third answer, every future server in this project for
 the first and no more questions about this tool in this project for the second. `mcp-tools.reply`,
-`mcp-move.reply` and `plugin-hook.reply` accept `decision`.
+`mcp-move.reply`, `host.reply`, `path.reply` and `plugin-hook.reply` accept `decision`.
 `ask.reply` accepts an `answers` array, whose entries contain `typed` text or `chosen`
 indices; unreadable entries decline. Choices are fitted to the question before use. The entries
 answer the `prompts` of the request by position. A question the person answered earlier in the
@@ -1466,6 +1466,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `mcp-call.request` | `{ request, alias, tool, name, arguments, description, mayStand, askedForPrivateArguments, also }` | call a server's tool (SERVERS-7) |
 | `mcp-move.request` | `{ request, alias, declared, destination, authority, mayRecord }` | a remote server's reply pointed elsewhere (SERVERS-11) |
 | `host.request` | `{ request, hosts }` | let programs reach hosts `sandbox.network.allowedHosts` does not list (SANDBOX-24) |
+| `path.request` | `{ request, shownPath, write, why }` | let programs reach a path outside the workspace for the session (SANDBOX-28) |
 | `plugin-hook.request` | `{ request, plugin, moment, argv, records, hidden, hiddenNote }` | run a hook a plugin carries (HOOK-11) |
 | `ask.request` | `{ request, prompts, closesWhenIdle }` | user questions; `closesWhenIdle` is true only for the planner's own `ask_user` |
 | `trust.request` | `{ directory, shownDirectory, keeping, shownKeeping, confinedLines }` | initial project trust; `keeping` as §9 |
@@ -2198,6 +2199,15 @@ Still open:
   session, request and explicit decision. A yes allows the hosts for the rest of the session and
   writes nothing, so a reopened or new session asks again. It is refused without a card in
   bypass mode, as in the terminal.
+- `path.request` asks whether programs the conversation starts may reach a path outside the
+  workspace that the model named with `request_path` (SANDBOX-28). It carries `request`,
+  `shownPath`, `write` and `why`. `shownPath` is the agent's `shown_path` spelling of the path,
+  which writes out unreadable bytes as `\xNN` and marks edge spaces; the raw path is not sent, and
+  the window draws `shownPath` as sent. `write` is true where the model asked to read and write,
+  false where it asked to read. `why` is the model's reason, as printable text. `path.reply`
+  carries the session, request and explicit decision. A yes lets programs reach the path until the
+  session ends and writes nothing, so a reopened or new session asks again. It does not mark the
+  path trusted.
 - An approval covers the file for the session, as the agent keeps it. It is not written to the
   record, so a reopened or new session asks again.
 - `plugin-hook.request` asks whether a plugin's hook may run, before it first does

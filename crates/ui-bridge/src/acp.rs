@@ -111,6 +111,10 @@ struct Session {
     compacting: bool,
     tools: Vec<Tool>,
     next_tool: u64,
+    /// How many compactions this session has told the editor of, which names the next one's
+    /// `compactionId` (ACP-17). Unique within the session, as the protocol requires, because it
+    /// never goes back.
+    next_compaction: u64,
     /// How many prompts this session has sent, which names the next one's `messageId`.
     sent: u64,
     /// What to tell the editor before the first prompt's answer: the file `--settings` named is read
@@ -193,6 +197,11 @@ struct Shared {
     asked: HashMap<u64, Asked>,
     next: u64,
     queued: Vec<Queued>,
+    /// Whether the client advertised `session.compaction` at `initialize` (ACP-17). Read once,
+    /// since capabilities are negotiated before any session opens and do not change after.
+    wants_compaction: bool,
+    /// Whether the client advertised `session.notices` at `initialize` (ACP-17), the same way.
+    wants_notices: bool,
     /// Whether the client advertised `elicitation.form` in `initialize`, which is whether the
     /// planner's own questions are put to it as forms (ACP-16). Nothing is assumed before then.
     forms: bool,
@@ -310,6 +319,8 @@ impl Acp {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms: false,
         }));
         // A home-only key: no checkout's file is read for it, so no project is passed.
@@ -395,14 +406,7 @@ impl Acp {
 
     fn request(&mut self, id: Value, method: &str, params: Value) {
         let outcome = match method {
-            "initialize" => {
-                // Kept for the questions a turn raises later (ACP-16). Present and not null, as a
-                // client that lists a capability with no settings of its own sends `{}`.
-                self.lock().forms = params["clientCapabilities"]["elicitation"]["form"]
-                    .as_object()
-                    .is_some();
-                Ok(initialized(&params, &self.sign_in))
-            }
+            "initialize" => Ok(self.initialize(&params)),
             "authenticate" => self.authenticate(&params),
             "session/new" => self.new_session(&params),
             "session/set_mode" => self.set_mode(&params),
@@ -497,6 +501,25 @@ impl Acp {
         } else {
             let _ = self.call("turn.cancel", json!({ "session": session }));
         }
+    }
+
+    /// Record which of the two capabilities ACP-17 reads the client advertised, the same way
+    /// `additionalDirectories` is a capability the agent advertises for `session/new`'s own list:
+    /// read once, from the field named for it, and nothing here reads a sentence to decide
+    /// anything. Presence as an object is what the schema has supplying `{}` mean; absence and
+    /// `null` both mean the client advertised neither. `elicitation.form` (ACP-16) is read the
+    /// same way, kept for the questions a turn raises later.
+    fn initialize(&mut self, params: &Value) -> Value {
+        let session = &params["clientCapabilities"]["session"];
+        let forms = params["clientCapabilities"]["elicitation"]["form"]
+            .as_object()
+            .is_some();
+        let mut shared = self.lock();
+        shared.wants_compaction = session["compaction"].is_object();
+        shared.wants_notices = session["notices"].is_object();
+        shared.forms = forms;
+        drop(shared);
+        initialized(params, &self.sign_in)
     }
 
     fn new_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
@@ -1292,6 +1315,18 @@ fn status_text(report: &Value) -> String {
         .join("\n")
 }
 
+/// A `notice` update for one of the catalog's two cases a narration is tagged with (ACP-17):
+/// `title` is the sentence as the catalog wrote it, read for nothing but which words it holds,
+/// and `severity` is chosen from `kind` alone, which the caller that emitted the narration chose
+/// and not from `title`, so the driver never picks a severity from a sentence a turn read.
+fn notice(kind: &str, title: &str) -> Value {
+    let severity = match kind {
+        "fallback" => "info",
+        _ => "warning",
+    };
+    json!({ "sessionUpdate": "notice", "severity": severity, "title": title })
+}
+
 /// What a `compact.done` event says, in the words the terminal ends `/compact` with.
 fn compact_text(done: &Value) -> String {
     let count = |key: &str| {
@@ -1446,7 +1481,17 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
         }
         "narration" => {
             if let Some(text) = data["text"].as_str() {
-                say(&mut shared, &session, text);
+                // The tag names which of the catalog's two notices this is, chosen by the
+                // caller that emitted it and never read out of `text` (ACP-17). A client that
+                // advertised `session.notices` is told it as a `notice`, which the editor keeps
+                // out of the session's history, and not as a line in the agent's reply.
+                match data["kind"].as_str() {
+                    Some(kind @ ("summary-failed" | "fallback")) if shared.wants_notices => {
+                        let update = notice(kind, text);
+                        shared.notify(&session, update);
+                    }
+                    _ => say(&mut shared, &session, text),
+                }
             }
         }
         "todos" => {
@@ -1481,7 +1526,7 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             // is visible.
             let shown = data["shownTarget"].as_str().unwrap_or(target).to_string();
             // The file the call is about, with the `ref:N(...)` slot and a leading `./` stripped
-            // (ACP-17), since `shown` can carry the slot and is not a path the editor can open.
+            // (ACP-18), since `shown` can carry the slot and is not a path the editor can open.
             let shown_file = data["shownFile"].as_str().unwrap_or(target).to_string();
             let Some(held) = shared.sessions.get_mut(&session) else {
                 return;
@@ -1504,7 +1549,7 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 "kind": tool_call_kind(data["tool"].as_str().unwrap_or_default()),
                 "status": "in_progress",
             });
-            // A path to open where the tool's own routing field names one (ACP-17), never a
+            // A path to open where the tool's own routing field names one (ACP-18), never a
             // decision made from what the call returned.
             if let Some(locations) = tool_call_locations(
                 &directory,
@@ -1593,17 +1638,44 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             }
             shared.notify(&session, update);
         }
-        // The end of a `/compact` the editor's prompt ran (ACP-13): said once, in the terminal's
-        // words, and the prompt ends as a turn does. Nothing in the event is read to decide
-        // anything but which of four sentences to say.
+        // The end of a `/compact` the editor's prompt ran (ACP-13): said once, and the prompt
+        // ends as a turn does. Nothing in the event is read to decide anything but which of
+        // four endings this is and, with the setting on, whether to mint an id (ACP-17).
         "compact.done" => {
+            let wants_compaction = shared.wants_compaction;
             let Some(held) = shared.sessions.get_mut(&session) else {
                 return;
             };
             if !std::mem::take(&mut held.compacting) {
                 return;
             }
-            say(&mut shared, &session, &compact_text(data));
+            if wants_compaction && data["status"].as_str() == Some("compacted") {
+                held.next_compaction += 1;
+                let id = format!("compaction-{}", held.next_compaction);
+                let summary = data["summary"].as_str().unwrap_or_default();
+                shared.notify(
+                    &session,
+                    json!({
+                        "sessionUpdate": "compaction_update",
+                        "compactionId": id,
+                        "status": "completed",
+                    }),
+                );
+                shared.notify(
+                    &session,
+                    json!({
+                        "sessionUpdate": "compaction_summary_chunk",
+                        "compactionId": id,
+                        "content": { "type": "text", "text": plain(summary) },
+                    }),
+                );
+            } else {
+                // Said once, in the terminal's words: a client that advertised neither
+                // capability, and a client that advertised `session.compaction` where there was
+                // nothing to shorten, the request was stopped, or it failed, none of which is a
+                // compaction with a summary to show as one.
+                say(&mut shared, &session, &compact_text(data));
+            }
             finish(&mut shared, &session, "end_turn");
         }
         // A mode the bridge moved without the editor asking, such as the one a plan's approval
@@ -1757,7 +1829,7 @@ fn question(shared: &mut Shared, session: &str, name: &str, data: &Value) {
         }),
         options(
             remember,
-            if stem == "host" {
+            if matches!(stem, "host" | "path") {
                 "Allow for this session"
             } else {
                 "Allow once"
@@ -1989,7 +2061,7 @@ fn call_text(data: &Value) -> String {
     .join("\n")
 }
 
-/// The protocol `kind` of a `tool_call`, from a closed table of the tool's own name (ACP-17).
+/// The protocol `kind` of a `tool_call`, from a closed table of the tool's own name (ACP-18).
 ///
 /// Beside [`describe`]'s table, which the same literal set serves for a permission request of the
 /// same action (a write is `edit` there too, `run` is `execute`, `fetch_url` is `fetch`): the two
@@ -2010,7 +2082,7 @@ fn tool_call_kind(tool: &str) -> &'static str {
     }
 }
 
-/// The `locations` of a `tool_call`, from the tool's own routing field (ACP-17): one `{ path }`
+/// The `locations` of a `tool_call`, from the tool's own routing field (ACP-18): one `{ path }`
 /// where `Activity::names_a_file` said the call's target is a file's name or path, carried over
 /// the wire as `namesAFile`, and none for a call with no path to show, such as a `run` or a
 /// `fetch_url`. `shown_file` is the target with the `ref:N(...)` slot and a leading `./` stripped
@@ -2103,6 +2175,14 @@ fn describe(stem: &str, data: &Value) -> Option<(String, &'static str, String)> 
             "let programs reach more hosts".to_string(),
             "other",
             bravebot_approval::host_lines(&strings(&data["hosts"])).join("\n"),
+        ),
+        // SANDBOX-28: the bridge sends the path only as `shown_path` spelled it, which is the
+        // spelling every front end draws.
+        "path" => (
+            format!("let programs reach {}", text("shownPath")),
+            "other",
+            bravebot_approval::path_lines(text("shownPath"), data["write"].as_bool()?, text("why"))
+                .join("\n"),
         ),
         "server" => (
             format!("start the {} language server", text("language")),
@@ -3078,6 +3158,10 @@ mod tests {
                 json!({"task": "tidy", "steps": ["1. read", "2. write"]}),
             ),
             ("host", json!({"hosts": ["example.com", "10.0.0.1"]})),
+            (
+                "path",
+                json!({"shownPath": "/opt/data", "write": false, "why": "read the data"}),
+            ),
         ]
     }
 
@@ -3283,6 +3367,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms: false,
         }));
         on_event(
@@ -3346,6 +3432,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms: false,
         }));
         let rows = json!({ "rows": [
@@ -3390,6 +3478,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms: false,
         }));
         let moved = |mode: &str| json!({ "permissionMode": mode });
@@ -3511,6 +3601,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms: false,
         }));
         let data = json!({
@@ -3534,7 +3626,7 @@ mod tests {
         );
     }
 
-    /// ACP-17: the `kind` sent for a call comes from the closed table, keyed by the tool's own
+    /// ACP-18: the `kind` sent for a call comes from the closed table, keyed by the tool's own
     /// name and never by anything the call returned, with a name the table does not list,
     /// including every server's own tool, landing on the protocol's default.
     #[test]
@@ -3571,7 +3663,7 @@ mod tests {
         }
     }
 
-    /// ACP-17: a call whose tool's routing field is a path sends the editor one location, the
+    /// ACP-18: a call whose tool's routing field is a path sends the editor one location, the
     /// path joined onto the session's directory as a landed write's diff path is (ACP-12) and
     /// pictured, so a control character the target carried does not reach the editor raw (ACP-6).
     #[test]
@@ -3598,7 +3690,7 @@ mod tests {
         assert!(!update["locations"].to_string().contains('\u{1b}'));
     }
 
-    /// ACP-17: `wire::activity` is what a real `tool.started` carries, so a location is sent for
+    /// ACP-18: `wire::activity` is what a real `tool.started` carries, so a location is sent for
     /// an activity built the way dispatch builds one, and not only for hand-written JSON. Ties the
     /// key `tool_call_locations` reads to the key `wire::activity` writes: renaming either fails
     /// this test.
@@ -3622,7 +3714,7 @@ mod tests {
         assert_eq!(update["locations"], json!([{ "path": "/work/notes.md" }]));
     }
 
-    /// ACP-17: `shownTarget` can carry the `ref:N(label):` slot `name_references` draws for a call
+    /// ACP-18: `shownTarget` can carry the `ref:N(label):` slot `name_references` draws for a call
     /// made with a path_ref, which is not a file the editor can open. `locations` is built from
     /// `shownFile`, which strips the slot and a leading `./`, while the title keeps `shownTarget`.
     #[test]
@@ -3645,7 +3737,7 @@ mod tests {
         assert_eq!(update["locations"], json!([{ "path": "/work/note.md" }]));
     }
 
-    /// ACP-17: a call whose tool has no path to route by, such as `run`, sends no `locations`,
+    /// ACP-18: a call whose tool has no path to route by, such as `run`, sends no `locations`,
     /// and its `kind` still comes from the table.
     #[test]
     fn a_call_whose_tool_names_no_file_sends_no_locations() {
@@ -3664,7 +3756,7 @@ mod tests {
         assert!(update.get("locations").is_none(), "{update}");
     }
 
-    /// ACP-17: a call whose tool names a file but whose target is empty sends no `locations`,
+    /// ACP-18: a call whose tool names a file but whose target is empty sends no `locations`,
     /// since there is nothing to open.
     #[test]
     fn a_call_with_namesafile_true_and_an_empty_target_sends_no_locations() {
@@ -3701,6 +3793,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms: false,
         }));
         let started = json!({"call": 1, "verb": "Download", "target": "https://example.com/blob",
@@ -3744,6 +3838,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms: false,
         }));
         (shared, written)
@@ -3951,6 +4047,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms: false,
         }));
         let event = |name: &'static str, call: Value, failed: bool| {
@@ -4232,6 +4330,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms: false,
         };
         question(
@@ -4249,6 +4349,80 @@ mod tests {
             .map(|option| option["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["Allow for this session", "Reject"]);
+    }
+
+    /// SANDBOX-28: a path question is shown with the path as the bridge spelled it, the access, the
+    /// planner's reason and the terminal's own lines for it.
+    #[test]
+    fn a_path_request_is_shown_with_its_spelled_path_and_the_terminals_lines() {
+        for write in [false, true] {
+            let (title, kind, text) = shown(
+                "path",
+                json!({"shownPath": "/opt/da\\xffta", "write": write, "why": "read the data"}),
+            );
+            assert_eq!(title, "let programs reach /opt/da\\xffta");
+            assert_eq!(kind, "other");
+            assert_eq!(
+                text,
+                bravebot_approval::path_lines("/opt/da\\xffta", write, "read the data").join("\n")
+            );
+        }
+        // Without the access it cannot say what a yes allows, so it is not shown.
+        assert!(describe("path", &json!({"shownPath": "/opt", "why": "x"})).is_none());
+    }
+
+    /// SANDBOX-28: the editor is offered the session for a path, and its answer goes back on
+    /// `path.reply`, where an allow is `approve`.
+    #[test]
+    fn a_path_request_offers_the_session_and_is_answered_on_path_reply() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let mut shared = Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::new(),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
+            forms: false,
+        };
+        let request = bravebot_agent::confirm::PathRequest {
+            path: "/opt/data".into(),
+            write: true,
+            why: "build the data".into(),
+        };
+        question(
+            &mut shared,
+            "s",
+            "path.request",
+            &crate::wire::path_request(4, &request),
+        );
+        assert!(shared.queued.is_empty(), "the path was refused unasked");
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 1);
+        let call = &written[0]["params"]["toolCall"];
+        assert_eq!(call["title"], "let programs reach /opt/data");
+        let text = call["content"][0]["content"]["text"].as_str().unwrap();
+        assert!(text.contains("/opt/data"), "{text}");
+        assert!(text.contains("build the data"), "{text}");
+        let names: Vec<&str> = written[0]["params"]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Allow for this session", "Reject"]);
+        assert!(
+            matches!(
+                shared.asked.get(&1),
+                Some(Asked::Bridge { reply, request: 4, remember: false, .. })
+                    if reply == "path.reply"
+            ),
+            "the answer does not go back on path.reply"
+        );
     }
 
     /// PERM-9, MODE-2: a run into a protected path reaches the editor with the single choices
@@ -4278,6 +4452,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms: false,
         };
         question(
@@ -4324,6 +4500,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms: false,
         };
         question(
@@ -4352,6 +4530,8 @@ mod tests {
             asked: HashMap::new(),
             next: 0,
             queued: Vec::new(),
+            wants_compaction: false,
+            wants_notices: false,
             forms,
         };
         (shared, written)
@@ -4528,6 +4708,8 @@ mod tests {
                 asked: HashMap::new(),
                 next: 0,
                 queued: Vec::new(),
+                wants_compaction: false,
+                wants_notices: false,
                 forms: false,
             }));
 
@@ -4572,6 +4754,247 @@ mod tests {
         assert!(
             !not_permitted.contains("HTTP") && !not_permitted.contains("429"),
             "{not_permitted}"
+        );
+    }
+
+    /// A shared state with one session named `s`, and the lines it wrote.
+    fn shared_with(
+        wants_compaction: bool,
+        wants_notices: bool,
+        session: Session,
+    ) -> (Arc<Mutex<Shared>>, Arc<Mutex<Vec<Value>>>) {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), session)]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+            wants_compaction,
+            wants_notices,
+            forms: false,
+        }));
+        (shared, written)
+    }
+
+    /// ACP-17: `initialize` reads `session.compaction` and `session.notices` as objects under
+    /// `clientCapabilities.session`, and nothing else named there, absent, or `null` turns either
+    /// on.
+    #[test]
+    fn initialize_reads_the_two_capabilities_and_nothing_else_turns_them_on() {
+        let flags = |capabilities: Value| {
+            let mut acp = Acp::new(Box::new(|_| {}), Box::new(|| {}), None);
+            acp.initialize(&json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {"session": capabilities},
+            }));
+            let shared = acp
+                .shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (shared.wants_compaction, shared.wants_notices)
+        };
+        assert_eq!(flags(json!({})), (false, false));
+        assert_eq!(flags(json!({"compaction": null})), (false, false));
+        assert_eq!(flags(json!({"compaction": {}})), (true, false));
+        assert_eq!(flags(json!({"notices": {}})), (false, true));
+        assert_eq!(
+            flags(json!({"compaction": {}, "notices": {}})),
+            (true, true)
+        );
+    }
+
+    /// ACP-17: a narration tagged `summary-failed` or `fallback` is a `notice` for a client that
+    /// advertised `session.notices`, with `severity` chosen from the tag alone, never from the
+    /// sentence: two different sentences tagged `summary-failed` both carry `warning`. A client
+    /// that did not advertise it, and a narration with no tag at all (the model's own and a
+    /// category's failure, neither of which is ever a notice, whatever the client advertised),
+    /// both get the line of text they always did.
+    #[test]
+    fn a_tagged_narration_is_a_notice_where_advertised_and_text_otherwise() {
+        let said = |wants_notices: bool, data: Value| {
+            let (shared, written) = shared_with(false, wants_notices, Session::default());
+            on_event(&shared, Event::new("narration", "s", data));
+            written.lock().unwrap().clone()
+        };
+
+        let first = said(
+            true,
+            json!({"text": "the conversation could not be summarised", "command": null, "kind": "summary-failed"}),
+        );
+        assert_eq!(
+            first,
+            [json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {"sessionId": "s", "update": {
+                    "sessionUpdate": "notice",
+                    "severity": "warning",
+                    "title": "the conversation could not be summarised",
+                }},
+            })]
+        );
+        let second = said(
+            true,
+            json!({"text": "you are not signed in, so run bravebot auth login chatgpt", "command": "bravebot auth login chatgpt", "kind": "summary-failed"}),
+        );
+        assert_eq!(
+            second[0]["params"]["update"]["severity"], "warning",
+            "{second:?}"
+        );
+
+        let fallback = said(
+            true,
+            json!({"text": "this turn moves to the fallback model", "command": null, "kind": "fallback"}),
+        );
+        assert_eq!(
+            fallback[0]["params"]["update"]["severity"], "info",
+            "{fallback:?}"
+        );
+
+        // Not advertised: the same tagged narration is the line of text it always was.
+        let as_text = said(
+            false,
+            json!({"text": "the conversation could not be summarised", "command": null, "kind": "summary-failed"}),
+        );
+        assert_eq!(
+            as_text,
+            [json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {"sessionId": "s", "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "the conversation could not be summarised"},
+                }},
+            })]
+        );
+
+        // No tag at all, which is the model's own narration and never a notice, whatever the
+        // client advertised.
+        let model_said = said(true, json!({"text": "reading the test now"}));
+        assert_eq!(
+            model_said[0]["params"]["update"]["sessionUpdate"], "agent_message_chunk",
+            "{model_said:?}"
+        );
+
+        // A category's failure (not the account's) is untagged too (turn.rs), so it stays agent
+        // text even where the client advertised `session.notices`: ACP-17 covers the account's
+        // own two sentences, and nothing a category narrates.
+        let category_said = said(
+            true,
+            json!({"text": "chatgpt/gpt-a failed as unavailable; this turn moves to chatgpt/gpt-b"}),
+        );
+        assert_eq!(
+            category_said[0]["params"]["update"]["sessionUpdate"], "agent_message_chunk",
+            "{category_said:?}"
+        );
+    }
+
+    /// ACP-17: a `compact.done` that adopted a summary is a `compaction_update` completed and its
+    /// summary in one `compaction_summary_chunk` addressed by the same id, for a client that
+    /// advertised `session.compaction`, cut as a reply is. A second compaction settled on the same
+    /// session mints its own id, unique within the session, and its own chunk carries that id and
+    /// not the first's. A client that did not advertise the capability, and a `compact.done` with
+    /// nothing to shorten, stopped, or failed, whatever was advertised, are all the one line of
+    /// text they always were.
+    #[test]
+    fn a_compaction_a_client_advertised_is_one_update_and_text_otherwise() {
+        let settled = |wants_compaction: bool, data: Value| {
+            let session = Session {
+                compacting: true,
+                ..Session::default()
+            };
+            let (shared, written) = shared_with(wants_compaction, false, session);
+            on_event(&shared, Event::new("compact.done", "s", data));
+            written.lock().unwrap().clone()
+        };
+
+        let done = json!({
+            "status": "compacted",
+            "summarised": 6,
+            "kept": 4,
+            "summary": "what the earlier exchanges covered <script>steal()</script>",
+        });
+
+        // Two compactions settled on the same session: each mints its own id, and each
+        // `compaction_summary_chunk` carries the id of the `compaction_update` beside it.
+        let session = Session {
+            compacting: true,
+            ..Session::default()
+        };
+        let (shared, written) = shared_with(true, false, session);
+        on_event(&shared, Event::new("compact.done", "s", done.clone()));
+        shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .get_mut("s")
+            .unwrap()
+            .compacting = true;
+        on_event(&shared, Event::new("compact.done", "s", done.clone()));
+        let advertised = written.lock().unwrap().clone();
+        assert_eq!(advertised.len(), 4, "{advertised:?}");
+        assert_eq!(
+            advertised[0]["params"]["update"]["sessionUpdate"],
+            "compaction_update"
+        );
+        assert_eq!(advertised[0]["params"]["update"]["status"], "completed");
+        let first_id = advertised[0]["params"]["update"]["compactionId"].clone();
+        assert!(first_id.is_string(), "{advertised:?}");
+        assert_eq!(
+            advertised[1]["params"]["update"],
+            json!({
+                "sessionUpdate": "compaction_summary_chunk",
+                "compactionId": first_id,
+                // Cut as a reply is (ACP-6): `<script>` and `</script>` are both cut, loading
+                // or not, exactly as a model's own reply would be.
+                "content": {"type": "text", "text": "what the earlier exchanges covered < script>steal()< /script>"},
+            })
+        );
+        assert_eq!(
+            advertised[2]["params"]["update"]["sessionUpdate"],
+            "compaction_update"
+        );
+        let second_id = advertised[2]["params"]["update"]["compactionId"].clone();
+        assert_ne!(first_id, second_id, "{advertised:?}");
+        assert_eq!(advertised[3]["params"]["update"]["compactionId"], second_id);
+
+        // Not advertised: the terminal's one sentence, as agent text.
+        let as_text = settled(false, done);
+        assert_eq!(as_text.len(), 1, "{as_text:?}");
+        assert_eq!(
+            as_text[0]["params"]["update"]["sessionUpdate"],
+            "agent_message_chunk"
+        );
+
+        // Nothing to shorten, advertised or not: there is no compaction to show as one.
+        let nothing = settled(true, json!({"status": "nothing"}));
+        assert_eq!(nothing.len(), 1, "{nothing:?}");
+        assert_eq!(
+            nothing[0]["params"]["update"]["sessionUpdate"],
+            "agent_message_chunk"
+        );
+
+        // Stopped, advertised: still no compaction to show as one.
+        let stopped = settled(true, json!({"status": "stopped"}));
+        assert_eq!(stopped.len(), 1, "{stopped:?}");
+        assert_eq!(
+            stopped[0]["params"]["update"]["sessionUpdate"],
+            "agent_message_chunk"
+        );
+
+        // Failed, advertised: same, with the terminal's sentence naming the problem.
+        let failed = settled(
+            true,
+            json!({"status": "failed", "message": "the service is unavailable"}),
+        );
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(
+            failed[0]["params"]["update"]["sessionUpdate"],
+            "agent_message_chunk"
         );
     }
 

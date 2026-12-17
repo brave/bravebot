@@ -1229,6 +1229,22 @@ pub fn host_request(id: u64, request: &HostRequest) -> Value {
     })
 }
 
+/// A path outside the workspace the planner asked for programs to reach (SANDBOX-28).
+///
+/// The path goes out only as `shownPath`, spelled as [`bravebot_agent::confirm::shown_path`]
+/// spells it, with a byte that is not text written `\xNN`. The raw path is not sent, because a
+/// path that is not UTF-8 has no JSON string, and the agent binds a yes to its own request. `why`
+/// is the planner's reason with each character that draws as nothing written out. `write` says
+/// whether programs may write the path as well as read it.
+pub fn path_request(id: u64, request: &bravebot_agent::confirm::PathRequest) -> Value {
+    json!({
+        "request": id,
+        "shownPath": bravebot_agent::confirm::shown_path(&request.path),
+        "write": request.write,
+        "why": bravebot_agent::confirm::printable_spelled(&request.why),
+    })
+}
+
 /// A hook a plugin carries, about to run for the first time in this session (HOOK-11).
 ///
 /// `plugin` and each word of `argv` are the plugin's text, so a front end draws them as text behind

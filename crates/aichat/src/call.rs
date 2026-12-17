@@ -833,6 +833,59 @@ mod tests {
         assert_eq!(spent.attempts, 3);
     }
 
+    /// SESSION-43: a call that retried and then failed, or retried and then succeeded, holds the
+    /// cost each attempt stated once, in the total a caller charges and in the reply a retry is
+    /// billed onto. Reading the total again changes nothing.
+    ///
+    /// The faults it rejects: a retry that drops the earlier attempt's cost; a failed final
+    /// attempt whose cost is counted both in `retried` and in `completed`; a bill that adds the
+    /// retried cost to a reply that already holds it, so that the cost is counted twice; a total
+    /// that moves when it is read twice.
+    #[test]
+    fn a_retried_and_a_failed_request_each_add_the_stated_cost_once() {
+        use crate::protocol::{Costs, Currency};
+        let costed = |micros| Usage {
+            prompt_tokens: 10,
+            cost: Costs::of(micros, Currency::Credits),
+            ..Usage::default()
+        };
+        let mut spent = Spent::default();
+        spent.begin_call();
+        spent.sent();
+        spent.record(Some(costed(7)));
+        // The first attempt failed and a second was sent: its cost is set aside, not repeated.
+        spent.begin_attempt();
+        spent.sent();
+        let after_retry = spent.total().unwrap();
+        assert_eq!(after_retry.cost.in_currency(Currency::Credits), Some(7));
+        assert_eq!(after_retry.cost.replies, 1);
+
+        // The second attempt failed with a cost of its own.
+        spent.record(Some(costed(30)));
+        for _ in 0..2 {
+            let total = spent.total().unwrap();
+            assert_eq!(total.cost.in_currency(Currency::Credits), Some(37));
+            assert_eq!(total.cost.replies, 2);
+        }
+
+        // A reply that carries the last attempt's usage is billed the earlier ones only.
+        let mut completion = completion_with(costed(30));
+        spent.bill(&mut completion);
+        assert_eq!(
+            completion.usage.cost.in_currency(Currency::Credits),
+            Some(37)
+        );
+        assert_eq!(completion.usage.cost.replies, 2);
+        assert_eq!(Some(completion.usage), spent.total());
+
+        // A third attempt that stated no cost adds none and keeps both earlier figures.
+        spent.begin_attempt();
+        spent.record(Some(usage(10, 0)));
+        let total = spent.total().unwrap();
+        assert_eq!(total.cost.in_currency(Currency::Credits), Some(37));
+        assert_eq!(total.cost.replies, 2);
+    }
+
     #[test]
     fn an_attempt_that_reports_nothing_replaces_the_one_before_it_with_nothing() {
         let mut spent = Spent::default();
@@ -857,6 +910,7 @@ mod tests {
                 written_tokens: 0,
                 stated: true,
             },
+            cost: crate::protocol::Costs::default(),
         };
         let mut spent = Spent::default();
         spent.begin_call();

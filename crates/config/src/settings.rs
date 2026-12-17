@@ -348,6 +348,11 @@ enum Narrows {
     /// when it is no larger. Where the person stated nothing there is no bound, so a checkout's
     /// figure is a bound added.
     Count,
+    /// A percentage of a limit that is left when a question is put, where a higher figure is the
+    /// narrower one because it asks earlier and takes nothing from the person. A whole number from 1
+    /// to 99 states it ([`percent_stated`]). A figure is narrower when it is no smaller. Where the
+    /// person stated nothing there is no question, so a checkout's figure adds one.
+    Earlier,
     /// One word out of a short list, narrowest first, where a word further down the list takes
     /// more of something from the person than one above it. A string that is one of the words,
     /// ignoring surrounding space, states it ([`word_rank`]); any other string and any other type
@@ -366,6 +371,7 @@ impl Narrows {
             Self::Limit => limit_stated(Some(value)).is_some(),
             Self::Off | Self::OffByDefault => value.is_boolean(),
             Self::Count => count_stated(value).is_some(),
+            Self::Earlier => percent_stated(value).is_some(),
             Self::Word(words) => word_rank(words, value).is_some(),
         }
     }
@@ -390,6 +396,9 @@ impl Narrows {
             // No threshold is in force where nothing is stated, which offers every tool in full,
             // so any figure a checkout states is a bound added.
             Self::Count => None,
+            // No question before the limit is put where nothing is stated, and a question put is a
+            // question added, so any figure a checkout states is a bound added.
+            Self::Earlier => None,
             // The narrowest word is what a checkout may state over a person who stated nothing,
             // and a wider one would choose for them what only they choose.
             Self::Word(words) => words.first().map(|word| serde_json::Value::from(*word)),
@@ -412,6 +421,10 @@ impl Narrows {
             },
             Self::Count => match (count_stated(held), count_stated(offered)) {
                 (Some(held), Some(offered)) => offered <= held,
+                _ => false,
+            },
+            Self::Earlier => match (percent_stated(held), percent_stated(offered)) {
+                (Some(held), Some(offered)) => offered >= held,
                 _ => false,
             },
             Self::Word(words) => match (word_rank(words, held), word_rank(words, offered)) {
@@ -446,6 +459,15 @@ const NARROW_ONLY: &[(&str, Narrows, Entitled)] = &[
     // Where a question about the person's spend is put is decided by this figure (TURN-8), so a
     // checkout cannot remove it, raise it or count in another unit.
     ("limit", Narrows::Limit, Entitled::OwnOrNamed),
+    // The question before the session limit is a question about the person's spend (TURN-8), so a
+    // checkout may ask it earlier than the person's own figure or state one where the person stated
+    // none, and may not state a smaller share left that asks it later, remove it, or state
+    // something that reads as no figure.
+    (
+        "limitAskPercentLeft",
+        Narrows::Earlier,
+        Entitled::OwnOrNamed,
+    ),
     // A checkout may turn the startup check off for whoever runs it there, and may not turn it back
     // on over a person who turned it off.
     ("updateCheck", Narrows::Off, Entitled::OwnOrNamed),
@@ -654,6 +676,7 @@ const READ_KEYS: &[&str] = &[
     "keybindings",
     "language",
     "limit",
+    "limitAskPercentLeft",
     "maxRunningDelegates",
     "mcp",
     "mcpServers",
@@ -881,6 +904,9 @@ pub struct Settings {
     /// The size in tokens above which the top-level `deferMcpToolsAbove` key asks for a server's
     /// tools to be offered by name, if it named a usable one.
     defer_mcp_tools_above: Option<u64>,
+    /// The share of the session limit, in percent, at or under which the top-level
+    /// `limitAskPercentLeft` key asks before the limit, if it named a usable one.
+    limit_ask_percent_left: Option<u64>,
     /// What the top-level `terminalTitle` key said, if it said a boolean.
     terminal_title: Option<bool>,
     /// What the top-level `tipOfTheDay` key said, if it said a boolean.
@@ -2343,6 +2369,7 @@ impl Settings {
         settings.editor_mode = word(root, "editorMode");
         settings.limit = limit_stated(root.get("limit"));
         settings.defer_mcp_tools_above = root.get("deferMcpToolsAbove").and_then(count_stated);
+        settings.limit_ask_percent_left = root.get("limitAskPercentLeft").and_then(percent_stated);
         settings.terminal_title = flag(root, "terminalTitle");
         settings.tip_of_the_day = flag(root, TIP_OF_THE_DAY_KEY);
         settings.suggestions = flag(root, "suggestions");
@@ -2603,6 +2630,17 @@ impl Settings {
     /// The file whose figure [`Settings::limit`] is, where the layers named one.
     pub fn limit_by(&self) -> Option<&Path> {
         self.narrowed_from.get("limit").map(PathBuf::as_path)
+    }
+
+    /// The share of the session limit, in percent, that is left when the person is asked once
+    /// whether to go on, if the settings in force name one (TURN-8).
+    ///
+    /// A whole number from 1 to 99. Anything else, zero included, is absence: no question is put
+    /// before the limit. A project or local layer's figure is obeyed only where it is no smaller
+    /// than the one the person's own files state, since a larger share asks earlier
+    /// ([`NARROW_ONLY`]).
+    pub fn limit_ask_percent_left(&self) -> Option<u64> {
+        self.limit_ask_percent_left
     }
 
     /// The size in tokens above which the settings in force have a server's tools offered by name
@@ -3147,6 +3185,7 @@ impl Settings {
             && self.editor_mode.is_none()
             && self.limit.is_none()
             && self.defer_mcp_tools_above.is_none()
+            && self.limit_ask_percent_left.is_none()
             && self.terminal_title.is_none()
             && self.tip_of_the_day.is_none()
             && self.suggestions.is_none()
@@ -3561,6 +3600,11 @@ impl Settings {
                 self.defer_mcp_tools_above
                     .is_some()
                     .then_some("deferMcpToolsAbove"),
+            )
+            .chain(
+                self.limit_ask_percent_left
+                    .is_some()
+                    .then_some("limitAskPercentLeft"),
             )
             .chain(self.terminal_title.is_some().then_some("terminalTitle"))
             .chain(self.tip_of_the_day.is_some().then_some(TIP_OF_THE_DAY_KEY))
@@ -4257,6 +4301,15 @@ fn count_stated(value: &serde_json::Value) -> Option<u64> {
         serde_json::Value::String(text) => crate::limit::parse_count(text),
         _ => None,
     }
+}
+
+/// The percentage a value states, or `None` where it states none.
+///
+/// A whole number from 1 to 99. Zero, a hundred or more, a negative or fractional number, a string,
+/// `null` and a boolean state nothing. The one reading for the merged root ([`Settings::from_map`])
+/// and for the settlement of [`NARROW_ONLY`].
+fn percent_stated(value: &serde_json::Value) -> Option<u64> {
+    value.as_u64().filter(|percent| (1..=99).contains(percent))
 }
 
 /// The place of the word `value` states in `words`, or `None` where it states none.
@@ -10526,6 +10579,25 @@ mod tests {
             person: r#""200k""#,
             wider: &["null", "0", r#""999999999999""#, r#""1 credits""#],
             narrower: r#""100k""#,
+        },
+        // A percentage left: the person's `20` is not made later by a smaller figure or by a value
+        // that reads as no figure, and a larger one asks earlier, so it is taken.
+        NarrowCase {
+            key: "limitAskPercentLeft",
+            read: |settings| format!("{:?}", settings.limit_ask_percent_left()),
+            person: "20",
+            wider: &[
+                "null",
+                "0",
+                "100",
+                "true",
+                "-5",
+                "1.5",
+                r#""banana""#,
+                "19",
+                "1",
+            ],
+            narrower: "30",
         },
         // The one value wider than a person's `false` is `true`, and a person who wrote `true` is
         // held to nothing wider, so the case holds the values that state no boolean over `true`.

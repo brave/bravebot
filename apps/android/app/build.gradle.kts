@@ -7,11 +7,17 @@ import com.android.build.api.variant.HostTestBuilder
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
 }
 
 android {
     namespace = "com.brave.bravebot"
-    compileSdk = 35
+    // The API the code compiles against, which the Compose libraries' own requirement sets.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
     // The NDK that strips the native libraries :session builds. The module that packages them is the
     // one that strips them, so this matches :session's.
     ndkVersion = "27.1.12297006"
@@ -19,7 +25,7 @@ android {
     defaultConfig {
         applicationId = "com.brave.bravebot"
         minSdk = 31
-        targetSdk = 35
+        targetSdk = 37
         versionCode = 1
         versionName = "0.0.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -68,6 +74,10 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":session"))
+    implementation(project(":ui"))
+    implementation(platform(libs.compose.bom))
+    implementation(libs.activity.compose)
+    implementation(libs.coroutines)
     testImplementation(libs.junit)
 }
 

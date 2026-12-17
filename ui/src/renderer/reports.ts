@@ -17,8 +17,18 @@ export interface CostReport {
   rows: { turn: number; tokens: number; share: number }[]
   unattributed: number
   running: number
+  /** The planner's requests by the service and model they were sent to, with the names the person configured (SESSION-42). Optional so an older answer still types. */
+  requests?: { provider: string; model: string; requests: number; tokens: number; inputTokens: number; outputTokens: number }[]
   /** The terminal's sentence on cache misses with no determined cause, null where the session has no misses (SESSION-41). Optional so an older answer still types. */
   cacheMisses?: string | null
+  /** What the tokens of the turns that have ended were spent on, worded by the bridge, in the fixed order of the purposes (SESSION-43). Optional so an older answer still types. */
+  purposes?: { purpose: string; tokens: number }[]
+  /** The tokens no purpose accounts for, as in a session resumed from a record written before purposes were kept (SESSION-43). The bridge sends zero for a session that recorded no purpose, so a nonzero figure is drawn. */
+  unsplit?: number
+  /** The terminal's words for the unsplit row, from its catalog (SESSION-43). */
+  unsplitLabel?: string
+  /** The sentence on what the services said the replies cost, null where none did. It covers only the replies that stated one and is never a bill (SESSION-43). Optional so an older answer still types. */
+  reportedCost?: string | null
 }
 
 /** What `session.report.context` answers. */
@@ -111,6 +121,20 @@ export function costNotice(report: CostReport): ReportNotice {
   }
   if (report.unattributed > 0) {
     rows.push(['Not recorded against any turn', tokens(report.unattributed)])
+  }
+  for (const row of report.requests ?? []) {
+    const count = row.requests === 1 ? '1 request' : `${row.requests} requests`
+    rows.push([`${row.provider} · ${row.model}`, tokens(row.tokens), `${count} · ${tokens(row.inputTokens)} sent, ${tokens(row.outputTokens)} written`])
+  }
+  for (const row of report.purposes ?? []) {
+    rows.push([row.purpose, tokens(row.tokens)])
+  }
+  // The bridge sends a zero figure where the session recorded no purpose, so this draws what it is sent.
+  if ((report.unsplit ?? 0) > 0) {
+    rows.push(['', tokens(report.unsplit ?? 0), report.unsplitLabel ?? ''])
+  }
+  if (report.reportedCost) {
+    rows.push(['Reported cost', report.reportedCost])
   }
   if (report.cacheMisses) {
     rows.push(['Cache misses', report.cacheMisses])
@@ -336,6 +360,8 @@ export interface StatsReport {
     unexplainedUncachedTokens: number
     note: string | null
   }
+  /** The sentence on what the services said the replies cost, null where none did (SESSION-43, CLI-37). Optional so an older answer still types. */
+  reportedCost?: string | null
 }
 
 /** A row of the spend table: a label, the service word (empty on Total), its figures, and whether it is the Total row. */

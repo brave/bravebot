@@ -555,9 +555,12 @@ last case the variable itself is removed as well. The program the shim stands fo
 root sets its own `PYENV_ROOT`, so removing the variable does not stop it. Brave Bot does not look
 for a program in the `shims` directory of such a pyenv root (`.pyenv`, or the directory `PYENV_ROOT`
 names), so a pyenv shim there is not found and the next program on `PATH` is used
-([#5028](https://github.com/brave/bravebot/issues/5028)). A checked start of a shim
-also runs in the root of the filesystem, so a `.tool-versions` that a stage wrote in the directory
-Brave Bot runs in or above it does not choose what the shim runs. The `git` that `bravebot doctor
+([#5028](https://github.com/brave/bravebot/issues/5028)). Every checked start of a program
+Brave Bot runs outside confinement (the AWS CLI, `gcloud`, the push-identity programs, and the
+clipboard and browser opener starts) runs in the root of the filesystem. A version-manager file
+(`.tool-versions`, `mise.toml`) that a stage wrote in the directory Brave Bot runs in or above it
+does not choose what runs, and neither does a version manager that a program starts, such as the
+`python3` that the launcher of `gcloud` finds on `PATH`. The `git` that `bravebot doctor
 --push-identity` runs for the remote of your repository is given the repository directory with
 `-C`, so it reads your repository when it is a shim.
 

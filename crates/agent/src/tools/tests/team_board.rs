@@ -181,6 +181,339 @@ fn a_new_board_is_refused_while_a_task_of_the_old_one_is_running() {
     assert!(board.is_none());
 }
 
+// Appending to a board that is running (TEAMBOARD-6, DELEGATE-49).
+
+use bravebot_core::board::{Board, Declared};
+
+fn declared(id: &str, after: &[&str]) -> Declared {
+    Declared {
+        id: id.to_string(),
+        title: format!("title of {id}"),
+        instruction: format!("instruction of {id}"),
+        dependencies: after.iter().map(|d| (*d).to_string()).collect(),
+        kind: "reader".to_string(),
+        isolation: None,
+    }
+}
+
+/// A board of `fetch` and `build` (after `fetch`) whose `fetch` is running.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_running_board() -> Board {
+    let mut board = Board::declare(vec![declared("fetch", &[]), declared("build", &["fetch"])])
+        .expect("a board");
+    board.started(0, bravebot_core::delegate::DelegateId::nth(1));
+    board
+}
+
+/// What `dispatch` made of a `team_board` call made while the turn holds `held`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn append_call(
+    arguments: &serde_json::Value,
+    met: Integrity,
+    held: Option<Board>,
+    running: bool,
+) -> (String, Option<Board>, bool) {
+    let scratch = Scratch::new("team-board-append");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink, true).resuming(met);
+    let output = with_tools(&workspace, |tools| {
+        tools.board = held;
+        tools.board_running = running;
+        dispatch(
+            &mut policy,
+            tools,
+            &mut Unattended,
+            &mut crate::report::IgnoreReports,
+            &call(arguments),
+        )
+    });
+    let said = told(&mut policy, &output.text);
+    (said, output.board, output.appended)
+}
+
+fn appending(revision: serde_json::Value, list: &[(&str, &[&str])]) -> serde_json::Value {
+    let mut arguments = tasks(list);
+    arguments["expected_revision"] = revision;
+    arguments
+}
+
+/// TEAMBOARD-6. An append is taken while a task of the board is running, which a replacement is
+/// not. It returns the board with the old tasks as they were and the new ones after them, names the
+/// new revision, and the new task with an unfinished dependency is not said to start.
+///
+/// Rejects: an append that is held back by the replacement's refusal, one that returns only the new
+/// tasks, and one that says a task with an unfinished dependency starts now.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_append_is_taken_while_a_task_runs_and_a_replacement_is_not() {
+    let (said, board, appended) = append_call(
+        &appending(json!(1), &[("lint", &[]), ("ship", &["build", "lint"])]),
+        Integrity::Trusted,
+        Some(a_running_board()),
+        true,
+    );
+    assert!(said.contains("2 task(s) were added"), "{said}");
+    assert!(said.contains("revision 2"), "{said}");
+    assert!(said.contains("ready now: lint."), "{said}");
+    assert!(appended, "the turn was not told this was an append");
+    let board = board.expect("the board reached the turn");
+    let ids: Vec<_> = board.tasks().iter().map(|task| task.id()).collect();
+    assert_eq!(ids, ["fetch", "build", "lint", "ship"]);
+    assert_eq!(
+        board.tasks()[0].status(),
+        bravebot_core::board::Status::Running,
+        "the running task was not kept running"
+    );
+
+    let (replaced, board, appended) = append_call(
+        &tasks(&[("only", &[])]),
+        Integrity::Trusted,
+        Some(a_running_board()),
+        true,
+    );
+    assert!(replaced.contains("still running"), "{replaced}");
+    assert!(board.is_none() && !appended);
+}
+
+/// TEAMBOARD-7. An append that also names an `acceptance` is refused with the call and hands the
+/// turn no board, and the same append without it is taken and keeps the checkpoint the held board
+/// has.
+///
+/// Rejects: an append that ignores a second checkpoint, one that replaces the held checkpoint, and
+/// one that drops it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_append_that_names_an_acceptance_is_refused_and_the_board_keeps_its_checkpoint() {
+    let held = || {
+        let mut board = Board::declare_with(
+            vec![
+                declared("fetch", &[]),
+                declared("build", &["fetch"]),
+                declared("ship", &["build"]),
+            ],
+            Some(bravebot_core::board::Acceptance {
+                producer: "fetch".to_string(),
+                reviewer: "build".to_string(),
+                protected: vec!["ship".to_string()],
+            }),
+        )
+        .expect("a board with a checkpoint");
+        board.started(0, bravebot_core::delegate::DelegateId::nth(1));
+        board
+    };
+    let mut both = appending(json!(1), &[("lint", &[])]);
+    both["acceptance"] = json!({"producer": "fetch", "reviewer": "build", "protected": ["lint"]});
+    let (said, board, appended) = append_call(&both, Integrity::Trusted, Some(held()), true);
+    assert!(said.starts_with("refused:"), "{said}");
+    assert!(
+        said.contains("keeps the acceptance the board holds"),
+        "{said}"
+    );
+    assert!(
+        board.is_none() && !appended,
+        "the refused append handed the turn a board"
+    );
+
+    let (said, board, appended) = append_call(
+        &appending(json!(1), &[("lint", &[])]),
+        Integrity::Trusted,
+        Some(held()),
+        true,
+    );
+    assert!(said.contains("1 task(s) were added"), "{said}");
+    assert!(appended);
+    let board = board.expect("the append reached the turn");
+    let checkpoint = board.checkpoint().expect("the checkpoint was dropped");
+    assert_eq!(checkpoint.protected(), ["ship"]);
+    assert_eq!(checkpoint.producer(), "fetch");
+    assert_eq!(checkpoint.reviewer(), "build");
+}
+
+/// TEAMBOARD-6. A board written again over a held board, with none of its tasks running, is taken as
+/// one revision after the board it replaces, and an append written against the replaced board's
+/// revision is refused as stale against the new one.
+///
+/// Rejects: a replacement that restarts the count at 1 (a revision that names two boards) and one
+/// that keeps the old revision, either of which would take an append written for the old board.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_replacement_continues_the_revision_and_an_append_for_the_old_board_is_stale() {
+    let held = a_running_board()
+        .appended(1, vec![declared("extra", &[])])
+        .expect("an append");
+    assert_eq!(held.revision(), 2);
+
+    let (said, board, appended) = append_call(
+        &tasks(&[("only", &[])]),
+        Integrity::Trusted,
+        Some(held),
+        false,
+    );
+    assert!(said.contains("at revision 3"), "{said}");
+    assert!(!appended, "a replacement was taken as an append");
+    let board = board.expect("the replacement reached the turn");
+    assert_eq!(board.revision(), 3);
+    let ids: Vec<_> = board.tasks().iter().map(|task| task.id()).collect();
+    assert_eq!(ids, ["only"]);
+
+    let (stale, refused, appended) = append_call(
+        &appending(json!(2), &[("lint", &[])]),
+        Integrity::Trusted,
+        Some(board),
+        false,
+    );
+    assert!(stale.starts_with("refused:"), "{stale}");
+    assert!(stale.contains("revision 3, not 2"), "{stale}");
+    assert!(refused.is_none() && !appended);
+}
+
+/// TEAMBOARD-6. A stale revision, a repeated id (of an old task as well), an unknown dependency, a
+/// cycle, a kind outside the list, a revision that is not a number, an append with no board held and
+/// one from a context that has met untrusted content are each refused, with no board handed to the
+/// turn, and the one valid append beside them is taken.
+///
+/// Rejects: a tool that hands on a partly valid append, one that checks only the new tasks against
+/// each other, and a gate that reads the arguments' labels and not the context.
+#[test]
+fn an_append_with_any_fault_is_refused_and_hands_the_turn_no_board() {
+    let mut bad_kind = appending(json!(1), &[("lint", &[])]);
+    bad_kind["tasks"][0]["kind"] = json!("root");
+    let held = || Some(a_running_board());
+    for (arguments, met, board, said) in [
+        (
+            appending(json!(2), &[("lint", &[])]),
+            Integrity::Trusted,
+            held(),
+            "revision 1, not 2",
+        ),
+        (
+            appending(json!(1), &[("fetch", &[])]),
+            Integrity::Trusted,
+            held(),
+            "two tasks have the id 'fetch'",
+        ),
+        (
+            appending(json!(1), &[("lint", &["ghost"])]),
+            Integrity::Trusted,
+            held(),
+            "ghost",
+        ),
+        (
+            appending(json!(1), &[("a", &["b"]), ("b", &["a"])]),
+            Integrity::Trusted,
+            held(),
+            "cycle",
+        ),
+        (bad_kind, Integrity::Trusted, held(), "root"),
+        (
+            appending(json!("1"), &[("lint", &[])]),
+            Integrity::Trusted,
+            held(),
+            "whole number",
+        ),
+        (
+            appending(json!(1), &[("lint", &[])]),
+            Integrity::Trusted,
+            None,
+            "no board is held",
+        ),
+        (
+            appending(json!(1), &[("lint", &[])]),
+            Integrity::Untrusted,
+            held(),
+            "untrusted",
+        ),
+    ] {
+        let (answer, board, appended) = append_call(&arguments, met, board, true);
+        assert!(
+            answer.starts_with("refused:") || answer.starts_with("error:"),
+            "{said}: {answer}"
+        );
+        assert!(answer.contains(said), "{said}: {answer}");
+        assert!(
+            board.is_none() && !appended,
+            "{said}: a refused append reached the turn"
+        );
+    }
+    let (answer, board, _) = append_call(
+        &appending(json!(1), &[("lint", &[])]),
+        Integrity::Trusted,
+        held(),
+        true,
+    );
+    assert!(answer.contains("1 task(s) were added"), "{answer}");
+    assert!(board.is_some());
+}
+
+/// DELEGATE-49. A delegate started before an append keeps the routes it was started with: it may not
+/// name a task the append added, and one started after the append may. A message whose text is a
+/// board write adds no task.
+///
+/// Rejects: an append that widens an existing delegate's targets, a target list read from the
+/// board's present state at send time, and a message that reaches the board.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_append_gives_a_started_delegate_no_new_route_and_a_message_adds_no_task() {
+    let mail = a_team();
+    let before = Team::new(Arc::clone(&mail), "one", DelegateId::nth(1));
+    mail.append(vec!["four".to_string()]);
+    let after = Team::new(Arc::clone(&mail), "two", DelegateId::nth(2));
+    assert_eq!(mail.declared(), ["one", "two", "three", "four"]);
+
+    let scratch = Scratch::new("team-append-routes");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let held: &'static CapabilitySet = Box::leak(Box::new(CapabilitySet::from_iter([
+        Capability::FileRead,
+        Capability::WebFetch,
+    ])));
+    let payload = tasks(&[("injected", &[])]).to_string();
+    let mut answers = Vec::new();
+    for (team, target) in [(before, "four"), (after.clone(), "four"), (after, "three")] {
+        let mut sink = RecordingSink::new();
+        let mut policy = policy(&mut sink, true).resuming(Integrity::Trusted);
+        let output = with_tools(&workspace, |tools| {
+            tools.delegated = true;
+            tools.delegate = Some(DelegateCall {
+                capabilities: held,
+                may_delegate: false,
+                in_checkout: false,
+                kind: "reader",
+            });
+            tools.team = Some(team);
+            dispatch(
+                &mut policy,
+                tools,
+                &mut Unattended,
+                &mut crate::report::IgnoreReports,
+                &message_call(target, &payload),
+            )
+        });
+        answers.push(told(&mut policy, &output.text));
+        assert!(output.board.is_none(), "a message produced a board");
+    }
+    assert!(
+        answers[0].starts_with("refused:") && answers[0].contains("names no task"),
+        "a delegate started before the append named a task the append added: {}",
+        answers[0]
+    );
+    assert!(
+        answers[1].contains("held for the task 'four'"),
+        "{}",
+        answers[1]
+    );
+    assert!(
+        answers[2].contains("held for the task 'three'"),
+        "{}",
+        answers[2]
+    );
+    assert_eq!(
+        mail.declared(),
+        ["one", "two", "three", "four"],
+        "a message changed the tasks of the board"
+    );
+}
+
 // Messages between the delegates of a team (DELEGATE-42 to DELEGATE-47, MSG-12).
 
 use crate::messages::{Team, TeamMail};

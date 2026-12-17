@@ -94,6 +94,13 @@ import { raiseMainWindow, takeSingleInstance } from './single-instance'
 import { REQUEST_CHANNEL } from '../shared/channels'
 
 /**
+ * The app takes the identity that the Windows installer's Start menu entry carries. Windows groups
+ * the app's windows and a taskbar pin under it, rather than under the executable, which is a
+ * different one in each installed version.
+ */
+if (process.platform === 'win32') app.setAppUserModelId('com.brave.bravebot')
+
+/**
  * One instance per user-data profile, taken before anything makes a window, reads state or starts
  * the agent. A launch that does not get the lock quits and the code below starts nothing for it:
  * `whenReady` is only waited on when `primary` is true. A later launch raises the main window and
@@ -753,6 +760,7 @@ const ALLOWED = new Set([
   'mcp-call.reply',
   'mcp-move.reply',
   'host.reply',
+  'path.reply',
   'plugin-hook.reply',
   'ask.reply',
   'trust.reply',

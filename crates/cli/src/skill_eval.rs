@@ -323,9 +323,16 @@ fn run_once(
     );
     match &completed.outcome {
         Ok(outcome) => Ran {
-            how: How::Finished,
+            // An answer written at a limit is not a finished run, so it is not scored (SKILLEVAL-5).
+            how: match outcome.limit_reached {
+                Some(_) => How::Capped,
+                None => How::Finished,
+            },
             record: Record::of(reporter.calls(), outcome.steps),
-            rubrics: judge_rubrics(prepared, task, &completed, &conversation, rubrics),
+            rubrics: match outcome.limit_reached {
+                Some(_) => Vec::new(),
+                None => judge_rubrics(prepared, task, &completed, &conversation, rubrics),
+            },
         },
         Err(error) => Ran {
             how: match error.limit_reached() {

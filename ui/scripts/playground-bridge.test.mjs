@@ -132,6 +132,37 @@ test('auto-answer ends the scenario when no button can be pressed', async () => 
   }
 })
 
+test('the path scenario puts a path card up and finishes on path.reply', async () => {
+  const { SCENARIOS } = load('playground/scenarios.ts')
+  const scenario = SCENARIOS.find((each) => each.id === 'path')
+  assert.ok(scenario, 'the playground lists a path scenario')
+  const created = await request('session.new', { directory: '/work/app' })
+  const handle = created.ok.session
+  const heard = []
+  const stop = window.bravebot.onEvent((event) => { if (event.session === handle) heard.push(event) })
+  const until = async (name) => {
+    const deadline = Date.now() + 10000
+    while (!heard.some((event) => event.event === name)) {
+      if (Date.now() > deadline) throw new Error(`no ${name} event`)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    return heard.find((event) => event.event === name).data
+  }
+  try {
+    assert.ok(play(handle, scenario.title, scenario.run))
+    const asked = await until('path.request')
+    assert.deepEqual(Object.keys(asked).sort(), ['request', 'shownPath', 'why', 'write'])
+    const wrong = await request('host.reply', { session: handle, request: asked.request, decision: 'approve' })
+    assert.ok(wrong.error, 'a host reply does not answer the path question')
+    const answered = await request('path.reply', { session: handle, request: asked.request, decision: 'approve' })
+    assert.ok(answered.ok, JSON.stringify(answered))
+    const done = await until('turn.done')
+    assert.equal(done.reply, 'That went ahead as you allowed.')
+  } finally {
+    stop()
+  }
+})
+
 test('background.list answers with a session in each state, as the bridge words them', async () => {
   const listed = await request('background.list')
   const groups = listed.ok.groups

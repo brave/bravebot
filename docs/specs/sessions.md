@@ -554,6 +554,11 @@ the total, and clearing the conversation resets it. A record written before the 
 neither figure, and a session continued from one holds the split of its later turns only, so the two
 can total less than the tokens. `bravebot stats` reports the difference ([CLI-37](cli.md#CLI-37)).
 
+The split also holds what each purpose spent and what the replies stated they cost, under
+`purposes` and `cost` ([SESSION-43](sessions.md#SESSION-43)). Each charge adds to them with the rest
+of its split, and undoing, clearing, restoring and a resume carry them with it. A record written
+before they were kept has neither, and reads as having no purpose split.
+
 The split also holds, under `cache`, how many of the tokens read the service answered out of its own
 cache (`read_tokens`) and how many it wrote into the cache (`written_tokens`). They are two more
 running totals that each charge adds to with the rest of its split, and they are undone, cleared,
@@ -1575,12 +1580,20 @@ nothing gives. A turn is charged when it ends, so asked while one runs
 When the session's requests include cache misses, one more line follows the rows with the
 unexplained-share sentence of [SESSION-41](sessions.md#SESSION-41), and a session with no misses
 has no such line, whatever the session's total is: a request that completed with no tokens still
-counted its miss. The counts are of the turns that have ended, as the rows' totals are.
+counted its miss. The counts are of the turns that have ended, as the rows' totals are. After the
+turn rows, one row for each service and model the planner's requests were sent to follows
+([SESSION-42](sessions.md#SESSION-42)), and it changes no figure above it. One row for each purpose
+that holds tokens follows ([SESSION-43](sessions.md#SESSION-43)), and the rows of the purposes and
+the row for the tokens no purpose accounts for add up to the session's total. A record written
+before purposes were kept has no such rows and says nothing about them.
 
-The figures are tokens. Nothing here states a price: no model listing carries one, and a prompt a
-service answered out of its own cache is billed at a fraction of a fresh one while the breakdown
-keeps no cache split per turn, so a figure in money would be composed here rather than measured.
-That the figures are not a bill is under Known costs.
+The figures are tokens. The one figure in money is what a reply itself stated it cost, which
+[SESSION-43](sessions.md#SESSION-43) keeps beside the tokens and states in a sentence that says it
+covers only the replies that stated one. No price is composed here: no model listing carries one,
+and a prompt a service answered out of its own cache is billed at a fraction of a fresh one while
+the breakdown keeps no cache split per turn, so a figure worked out from tokens would be composed
+rather than measured. The stated cost is not a limit and no limit reads it
+([TURN-8](turns.md#TURN-8)). That the figures are not a bill is under Known costs.
 
 **Why.** The breakdown exists to answer "where did it go", and a figure only a file on disk holds
 answers nobody. A total cannot tell twenty even turns from one that ran away, and the share is
@@ -1594,6 +1607,7 @@ what makes the second one visible without the reader dividing each row by the to
 `verified-by: bravebot_tui::app::tests::commands_words::typing_the_cost_command_reports_rather_than_prompting`
 `verified-by: bravebot_tui::app::tests::sessions_records::cost_asked_mid_turn_counts_what_the_running_turn_has_spent`
 `verified-by: bravebot_tui::state::tests::cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses`
+`verified-by: bravebot_tui::state::tests::cost_lists_the_requests_by_service_and_model_beside_the_unchanged_turn_rows`
 `verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_carries_the_cache_miss_sentence_or_null`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles, so ui/scripts/reports.test.mjs asserts that the cost notice lists the cache-miss sentence the bridge sent, keeps it where the session has misses and no spend rows, and has no such line where the bridge sent none; make check-ui runs it)`
 
@@ -1998,6 +2012,12 @@ stay behind because they were given for work that the brief describes only in wo
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/handoff.test.mjs asserts that a handoff is armed with the brief, keeps the draft it replaced, is dropped by Escape or an emptied box and is taken on send, and reads the Composer, Transcript, App and use-handoff sources to assert that Escape in the box reaches the rule that drops the brief and puts the draft back; make check-ui runs it)`
 
 ## Known costs
+
+- **A session keeps the latest 1000 attributed requests.** An entry is about a hundred bytes, so a
+  full list adds about a hundred kilobytes to the record, and a session that made more requests
+  than that loses the service and model of the oldest, while its totals still hold their tokens
+  ([SESSION-42](#SESSION-42)). The entries cover the planner's rounds only, so the rows of
+  `/cost` can come to less than the total.
 
 - **A local absolute `gitdir:` is followed wherever it leads.** A `.git` file whose `gitdir:` value
   is a network path is refused from its text ([SESSION-3](#SESSION-3)), so no call reaches the host
@@ -2482,3 +2502,117 @@ leaves the field out. The counts are undone, cleared, and carried by a resume wi
 `verified-by: bravebot_session::stats::an_unexplained_note_names_the_share_of_misses_and_of_uncached_tokens`
 `verified-by: bravebot_session::stats::an_unexplained_note_truncates_the_miss_share`
 `verified-by: bravebot_ui_bridge::stats::session_stats_carries_the_cache_miss_counts_and_their_sentence`
+
+<a id="SESSION-42"></a>
+### SESSION-42: the record says which service and model each planner request was sent to
+
+Each planner request that completed is kept as one entry: the turn it belongs to, the service it
+was sent to, the model, and the request's own usage as the backend counted it (all tokens, those
+sent and those written). The service is the id of the `provider` block that selected the backend,
+or the closed word that names the other backends (`Backend::provider_id`); the model is the name
+the turn was sent on as the person configured it, such as `gateway/m1`, and not the id put on the
+wire and not the model a reply reports ([SESSION-11](sessions.md#SESSION-11)). The backends that
+hold no model name of their own (the aichat endpoint and AWS Bedrock) are given the
+caller's configured name. Nothing a service wrote reaches an entry, so an entry needs no release
+([TRACE-2](trace.md#TRACE-2)).
+
+An entry is made for the planner's rounds only. A processor's call, a summary, the check on a file
+and a delegate's requests are charged to the turn as before and make no entry. A request that
+needed retries is one entry, and it counts the usage of the attempt that answered, since attempts
+that failed measured nothing. A request that moved to the fallback model
+([BACKEND-53](backends.md#BACKEND-53)) is attributed to the fallback's service and model, and the
+rounds before it stay with the first. Where the model of the turn changes, the entry has the model
+the request was sent for, read before the reply could change it.
+
+The record holds the list under `served`, oldest first, and a resume reads it back. A record
+written before the list was kept reads as none, and `/cost` draws the rows it drew before. A
+session keeps the latest 1000 entries and drops the oldest. A rewind drops the entries of the turns
+it takes back, and clearing the conversation clears them. The audit trail has one line for each
+entry under the gate `request_served` that reads `round <n>: <service> served <model>, <t> tokens
+(<i> sent, <o> written)`, beside the `model-fallback` line ([BACKEND-53](backends.md#BACKEND-53)), which is unchanged
+([TRACE-13](trace.md#TRACE-13)). Entries are not an input to any total: the session total, the rows
+of the turns, their shares, the row for what no turn accounts for and the cache-miss sentence of
+[SESSION-27](sessions.md#SESSION-27) are as they were.
+
+`/cost` and the desktop cost report list one row for each pair of service and model after the turn
+rows and before the cache-miss line, in the order each pair was first used, with the number of
+requests and the tokens sent and written. A session with no entries draws no such row. The
+session panel ([PANEL-9](info-panel.md#PANEL-9)) shows no entry: it shows what is in force now, and
+the entries are a record of what was spent. The one-shot `usage` event of `--json` already states
+each request's own figures and does not name a service or model, and it is not changed here.
+
+**Why.** A person who reads `/cost` after a fallback or a switch of model cannot tell which
+service and model the tokens went to, because the session holds only a figure for each turn and the
+model of the last turn. Taking the names from the configuration the backend was selected with
+keeps the entry free of what a service wrote, and keeping the usage per request lets the figures
+be checked against the totals without changing them.
+
+`verified-by: bravebot_agent::turn::each_request_is_attributed_to_the_service_and_model_it_was_sent_for`
+`verified-by: bravebot_agent::turn::a_request_sent_to_the_fallback_is_attributed_to_it`
+`verified-by: bravebot_agent::turn::a_request_that_needed_retries_is_one_entry`
+`verified-by: bravebot_agent::turn::a_reply_that_failed_after_it_was_measured_is_one_entry`
+`verified-by: bravebot_agent::turn::a_delegates_requests_are_not_in_the_turns_list`
+`verified-by: bravebot_agent::backend::the_service_an_entry_names_is_the_providers_id_or_the_closed_word`
+`verified-by: bravebot_agent::breakdown::the_requests_are_grouped_by_service_and_model_in_first_use_order`
+`verified-by: bravebot_agent::breakdown::a_row_total_saturates`
+`verified-by: bravebot_session::sessions::the_attributed_requests_are_written_with_the_save_and_a_resume_reads_them_back`
+`verified-by: bravebot_session::sessions::a_record_from_before_the_attribution_reads_as_having_none`
+`verified-by: bravebot_session::sessions::only_the_latest_attributed_requests_are_kept`
+`verified-by: bravebot_tui::state::tests::cost_lists_the_requests_by_service_and_model_beside_the_unchanged_turn_rows`
+`verified-by: bravebot_tui::state::tests::cost_with_no_attributed_requests_draws_no_request_rows`
+`verified-by: bravebot_tui::state::tests::undoing_to_a_turn_drops_the_requests_of_the_later_turns`
+`verified-by: bravebot_tui::state::tests::clearing_the_conversation_forgets_the_attributed_requests`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::undoing_a_turn_writes_a_record_without_the_requests_of_that_turn`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::the_save_a_turn_makes_keeps_the_requests_it_attributed`
+`verified-by: bravebot_tui::state::tests::resuming_restores_the_attributed_requests_the_record_kept`
+`verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_lists_the_requests_by_service_and_model`
+`verified-by: bravebot_ui_bridge::reports_tests::a_request_the_running_turn_has_completed_is_in_the_cost_answer_under_its_number`
+`verified-by: bravebot_ui_bridge::rewind::undo_removes_only_the_failed_desktop_turns_completed_requests`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles, so ui/scripts/reports.test.mjs asserts that the cost notice lists the requests by service and model after the turn rows and draws none for an answer that has none; make check-ui runs it)`
+
+<a id="SESSION-43"></a>
+### SESSION-43: the record says what each purpose spent, and what the services said it cost
+
+Each request is charged to one purpose: planner, compaction, processor, check, server tool check, delegate, advisor, image, manifest run, goal check or side request. A delegate's whole total is charged to the delegate whatever its own requests were for. The split holds the tokens of each purpose that holds any, under `purposes`, and a record written before purposes were kept reads as none. `/cost` and the desktop cost report list the purposes after the turn rows, in the fixed order of the purposes, with the tokens no purpose accounts for as one row that says so.
+
+Where a reply states what it cost, the figure is read from its usage object as a non-negative number no larger than 1000000000, kept in millionths of the currency, in credits or US dollars (`usd`), with the count of replies that stated one, under `cost` in the split. A figure that is not a usable number or names another unit is dropped and does not fail the reply. Costs of different currencies are never added. `/cost`, the desktop cost report, `bravebot stats` and `session.stats` state the figure in a sentence that says it covers only the replies that stated one, and say nothing where none did. The cost is display only: no limit, budget, total or stop reads it ([TURN-8](turns.md#TURN-8)), and it is not an input to the tokens above. The figure is read in the same read of the transport envelope as the token counts, and the only decision made from its value is to drop it where it is not a usable number or names another unit. The sentence that states it tests only whether a figure was stated.
+
+**Why.** Without a purpose split, `/cost` cannot say what went to compaction, goal checks or side requests, and a cost a gateway states and nobody keeps leaves the person no figure in money.
+
+`verified-by: bravebot_agent::breakdown::the_purposes_are_listed_in_order_and_what_they_leave_is_unsplit`
+`verified-by: bravebot_agent::outcome::every_charge_is_filed_under_the_purpose_it_was_given`
+`verified-by: bravebot_agent::outcome::a_delegates_whole_cost_is_filed_under_the_delegate`
+`verified-by: bravebot_agent::outcome::a_delegates_own_delegate_is_filed_under_the_delegate_once`
+`verified-by: bravebot_agent::outcome::purposes_are_written_as_the_ones_that_hold_tokens_and_read_back`
+`verified-by: bravebot_agent::outcome::a_stated_cost_is_summed_with_the_usage_and_through_a_delegate`
+`verified-by: bravebot_agent::outcome::a_stated_cost_moves_no_figure_a_limit_or_budget_reads`
+`verified-by: bravebot_aichat::protocol::a_stated_cost_is_kept_in_millionths_with_the_unit_the_driver_names`
+`verified-by: bravebot_aichat::protocol::a_cost_that_is_not_a_usable_figure_is_dropped_without_failing_the_reply`
+`verified-by: bravebot_aichat::protocol::a_currency_that_is_overlong_or_holds_control_characters_drops_the_figure`
+`verified-by: bravebot_aichat::protocol::costs_add_per_currency_and_saturate`
+`verified-by: bravebot_aichat::protocol::adding_usage_adds_the_costs`
+`verified-by: bravebot_aichat::protocol::a_streamed_usage_chunk_states_its_cost`
+`verified-by: bravebot_aichat::call::a_retried_and_a_failed_request_each_add_the_stated_cost_once`
+`verified-by: bravebot_agent::outcome::add_request_sums_the_cost_and_the_purpose`
+`verified-by: bravebot_agent::turn::a_failed_reply_that_stated_its_cost_is_charged_once`
+`verified-by: bravebot_agent::turn::a_summary_made_during_a_turn_is_counted_as_a_compaction_and_a_request`
+`verified-by: bravebot_agent::turn::a_check_is_charged_to_the_check_purpose`
+`verified-by: bravebot_agent::turn::a_check_inside_a_runs_result_is_charged_to_the_check_purpose`
+`verified-by: bravebot_agent::turn::a_check_on_an_ended_jobs_account_is_charged_to_the_check_purpose`
+`verified-by: bravebot_agent::turn::a_processor_is_charged_to_the_processor_purpose`
+`verified-by: bravebot_agent::turn::a_processor_that_failed_is_charged_to_the_processor_purpose`
+`verified-by: bravebot_agent::turn::image_generation_is_charged_to_the_image_purpose`
+`verified-by: bravebot_agent::turn::an_advisor_call_is_counted_and_recorded`
+`verified-by: bravebot_agent::tools::tests::model_requests::a_cancelled_request_is_worded_as_cancelled_and_carried_as_a_cancellation`
+`verified-by: bravebot_agent::tools::tests::model_requests::a_failed_request_is_worded_by_its_category_and_is_not_marked_cancelled`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_posts_writes_atomically_and_quarantines_written_file`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_failures_leave_destination_untouched_and_hide_server_prose`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_cancellation_after_response_leaves_destination_untouched_and_records_usage`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_local_write_failure_still_records_trail_and_usage`
+`verified-by: bravebot_session::sessions::a_splits_purposes_and_cost_are_written_when_held_and_read_back`
+`verified-by: bravebot_session::stats::the_stats_total_adds_the_stated_costs_per_currency_and_is_silent_without_one`
+`verified-by: bravebot_tui::state::tests::cost_lists_the_purposes_and_the_tokens_no_purpose_accounts_for`
+`verified-by: bravebot_tui::state::tests::cost_with_no_purposes_recorded_draws_no_purpose_rows`
+`verified-by: bravebot_tui::state::tests::cost_says_what_the_services_stated_beside_the_tokens`
+`verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_carries_the_purposes_and_the_stated_cost`
+`verified-by: bravebot_ui_bridge::stats::session_stats_carries_the_stated_cost_or_null`

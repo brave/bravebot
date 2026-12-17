@@ -1467,12 +1467,10 @@ fn a_prompt_file_naming_a_model_fills_the_box_and_asks_for_the_picker() {
         !session.has_model_to_offer(),
         "the name would open a second picker"
     );
-    answer
-        .send(Ok((
-            vec![listed("opus-arn", None), listed("some-model", None)],
-            Vec::new(),
-        )))
-        .unwrap();
+    super::settle_all(
+        &answer,
+        vec![listed("opus-arn", None), listed("some-model", None)],
+    );
     assert!(session.settle_picking());
     let Some(crate::picking::Picking::Model(picker)) = session.picking() else {
         panic!("no model picker is open");
@@ -1513,9 +1511,7 @@ fn a_prompt_file_naming_a_model_opens_the_picker_in_the_every_session_scope() {
     let config = a_config_with_a_named_roster();
     let (answer, listing) = std::sync::mpsc::channel();
     open_model_picker_awaiting(&mut session, &config, listing, Scope::EverySession);
-    answer
-        .send(Ok((vec![listed("some-model", None)], Vec::new())))
-        .unwrap();
+    super::settle_all(&answer, vec![listed("some-model", None)]);
     assert!(session.settle_picking());
     assert_eq!(the_scope_of_the_open_picker(&session), Scope::EverySession);
 }
@@ -1541,12 +1537,10 @@ fn escape_on_the_picker_a_prompt_file_opened_leaves_the_model_and_the_text() {
         listing,
         crate::model_prompt::Scope::EverySession,
     );
-    answer
-        .send(Ok((
-            vec![listed("opus-arn", None), listed("some-model", None)],
-            Vec::new(),
-        )))
-        .unwrap();
+    super::settle_all(
+        &answer,
+        vec![listed("opus-arn", None), listed("some-model", None)],
+    );
     assert!(session.settle_picking());
     assert!(session.picking().is_some(), "the picker did not open");
 

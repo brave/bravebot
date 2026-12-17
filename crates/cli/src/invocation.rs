@@ -92,7 +92,7 @@ pub(crate) struct Invocation {
     pub(crate) limits: RunLimits,
 }
 
-/// The whole number after `--max-rounds` or `--max-tokens`, or `None` where the word is anything
+/// The whole number after `--max-rounds`, `--max-tokens` or `--max-seconds`, or `None` where the word is anything
 /// else (CLI-38).
 ///
 /// Digits and nothing else, so a sign, a fraction, an exponent or a space is refused as the
@@ -290,6 +290,13 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                 limits.tokens = Some(
                     limit_count(args.get(index + 1))
                         .ok_or_else(|| t!(cli_max_tokens_needs_a_count).to_string())?,
+                );
+                index += 2;
+            }
+            "--max-seconds" => {
+                limits.seconds = Some(
+                    limit_count(args.get(index + 1))
+                        .ok_or_else(|| t!(cli_max_seconds_needs_a_count).to_string())?,
                 );
                 index += 2;
             }
@@ -501,7 +508,8 @@ pub(crate) fn limit_not_with_a_goal(has_goal: bool, limits: RunLimits) -> Option
     has_goal.then(|| t!(cli_limit_not_with_a_goal, flag = flag))
 }
 
-/// The flag that gave the run a limit, `--max-rounds` before `--max-tokens` where it gave both
+/// The flag that gave the run a limit, in the order `--max-rounds`, `--max-tokens`, `--max-seconds`
+/// where it gave several
 /// (CLI-38). `None` for a run given none.
 pub(crate) fn limit_flag(limits: RunLimits) -> Option<&'static str> {
     match limits {
@@ -511,6 +519,9 @@ pub(crate) fn limit_flag(limits: RunLimits) -> Option<&'static str> {
         RunLimits {
             tokens: Some(_), ..
         } => Some("--max-tokens"),
+        RunLimits {
+            seconds: Some(_), ..
+        } => Some("--max-seconds"),
         _ => None,
     }
 }

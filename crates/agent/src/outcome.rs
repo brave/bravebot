@@ -3,7 +3,7 @@
 use crate::timing::Timing;
 use bravebot_aichat::AccountFailure;
 use bravebot_aichat::call::Conceded;
-use bravebot_aichat::protocol::{CacheMissCounts, Cached, Usage};
+use bravebot_aichat::protocol::{CacheMissCounts, Cached, Costs, Usage};
 pub use bravebot_net::TransportCause;
 
 /// Which backend a request was sent to, as a closed set of words.
@@ -482,6 +482,202 @@ impl Work {
     }
 }
 
+/// One completed planner request, attributed to the service and model it was sent to
+/// ([SESSION-42](../../../docs/specs/sessions.md#SESSION-42)).
+///
+/// Both names come from the configuration the backend was selected with and the model name the
+/// caller sent it, never from a reply, so the entry holds no word a service wrote. The figures are
+/// the request's own usage as the backend counted it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Served {
+    /// The turn the request belongs to, which the session sets when it takes the entry in and which
+    /// is `0` for a request made before any prompt.
+    pub turn: usize,
+    /// The id of the service that was sent the request: a `provider` block's id, or the closed
+    /// word [`BackendKind::as_str`] names for the others.
+    pub provider: String,
+    /// The model name the request was selected and sent for, as the person configured it.
+    pub model: String,
+    /// What the request cost in all, as the service counted it.
+    pub tokens: u64,
+    /// Of those, what the request sent.
+    pub input_tokens: u64,
+    /// Of those, what the model wrote.
+    pub output_tokens: u64,
+}
+
+impl Served {
+    /// The most entries a session keeps. At about a hundred bytes each, a full list is about a
+    /// hundred kilobytes in the record, and a session that makes more requests than this keeps the
+    /// latest ones (SESSION-42).
+    pub const KEPT: usize = 1000;
+
+    /// Drop the oldest entries beyond [`Served::KEPT`].
+    pub fn keep_latest(entries: &mut Vec<Self>) {
+        let over = entries.len().saturating_sub(Self::KEPT);
+        entries.drain(..over);
+    }
+
+    /// Add `served` to `entries` as a request of `turn`, the turn the session sets when it takes
+    /// the entry in, and keep the latest [`Served::KEPT`] (SESSION-42). Both clients take an entry
+    /// in through this, so the terminal and the window attribute a request the same way.
+    pub fn record_under(entries: &mut Vec<Self>, turn: usize, mut served: Self) {
+        served.turn = turn;
+        entries.push(served);
+        Self::keep_latest(entries);
+    }
+
+    /// Put `entries` back to the turns up to `turns`, as an undo puts the spend back: an entry of a
+    /// later turn belongs to a prompt that is no longer sent (SESSION-42).
+    pub fn truncate_to_turn(entries: &mut Vec<Self>, turns: usize) {
+        entries.retain(|served| served.turn <= turns);
+    }
+
+    /// The entry for a request whose own usage was `usage`, sent to `provider` for `model`.
+    pub fn of(provider: &str, model: &str, usage: Usage) -> Self {
+        Self {
+            turn: 0,
+            provider: provider.to_string(),
+            model: model.to_string(),
+            tokens: usage.total(),
+            input_tokens: usage.prompt_tokens,
+            output_tokens: usage.completion_tokens,
+        }
+    }
+}
+
+/// Why a request was made: the closed set the driver assigns at each place it charges one
+/// ([SESSION-43](../../../docs/specs/sessions.md#SESSION-43)).
+///
+/// Assigned by the call site and never from a reply, a tool result or any text a model wrote, so a
+/// purpose is a fact about the driver's own code path. The word a person reads is a catalog entry
+/// per variant.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    /// A round of the planner.
+    Planner,
+    /// A summary that shortened the conversation, automatic or asked for with `/compact`.
+    Compaction,
+    /// A processor reading content nobody vouched for.
+    Processor,
+    /// A check over content nobody vouched for, before it is released.
+    Check,
+    /// The check on a server's tool list.
+    Server,
+    /// A delegate's requests, nested delegates included.
+    Delegate,
+    /// An advisor's answer.
+    Advisor,
+    /// An image generated for the planner.
+    Image,
+    /// A manifest run's own requests.
+    Manifest,
+    /// The check whether a goal has been met.
+    Goal,
+    /// A request made beside a turn: `/btw`, a commit message, a handoff, a suggestion.
+    Side,
+}
+
+impl Purpose {
+    /// Every purpose, in the order a report lists them.
+    pub const ALL: [Purpose; 11] = [
+        Purpose::Planner,
+        Purpose::Compaction,
+        Purpose::Processor,
+        Purpose::Check,
+        Purpose::Server,
+        Purpose::Delegate,
+        Purpose::Advisor,
+        Purpose::Image,
+        Purpose::Manifest,
+        Purpose::Goal,
+        Purpose::Side,
+    ];
+
+    /// The purpose's place in [`Purpose::ALL`].
+    fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|each| *each == self)
+            .unwrap_or_default()
+    }
+}
+
+/// Tokens by [`Purpose`], for one turn or one run. Sums saturate, as every token sum does.
+///
+/// Written to a session record as the purposes that hold tokens, so a record written before this
+/// existed reads as an empty tally ([SESSION-43](../../../docs/specs/sessions.md#SESSION-43)).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Purposes([u64; Purpose::ALL.len()]);
+
+impl Purposes {
+    /// The tokens charged for `purpose`.
+    pub fn of(&self, purpose: Purpose) -> u64 {
+        self.0[purpose.index()]
+    }
+
+    /// Charge `tokens` to `purpose`.
+    pub fn add(&mut self, purpose: Purpose, tokens: u64) {
+        let slot = &mut self.0[purpose.index()];
+        *slot = slot.saturating_add(tokens);
+    }
+
+    /// Add another tally, purpose by purpose.
+    pub fn merge(&mut self, other: &Purposes) {
+        for purpose in Purpose::ALL {
+            self.add(purpose, other.of(purpose));
+        }
+    }
+
+    /// Whether no purpose holds any tokens.
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(|tokens| *tokens == 0)
+    }
+
+    /// What every purpose holds added together.
+    pub fn total(&self) -> u64 {
+        self.0
+            .iter()
+            .fold(0u64, |sum, tokens| sum.saturating_add(*tokens))
+    }
+
+    /// This tally with all of it charged to `purpose`.
+    pub fn collapsed_to(&self, purpose: Purpose) -> Self {
+        let mut collapsed = Self::default();
+        collapsed.add(purpose, self.total());
+        collapsed
+    }
+
+    /// The purposes that hold tokens, in the order of [`Purpose::ALL`].
+    pub fn held(&self) -> impl Iterator<Item = (Purpose, u64)> + '_ {
+        Purpose::ALL
+            .into_iter()
+            .map(|purpose| (purpose, self.of(purpose)))
+            .filter(|(_, tokens)| *tokens > 0)
+    }
+}
+
+impl serde::Serialize for Purposes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.held())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Purposes {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let held = std::collections::BTreeMap::<Purpose, u64>::deserialize(deserializer)?;
+        let mut purposes = Self::default();
+        for (purpose, tokens) in held {
+            purposes.add(purpose, tokens);
+        }
+        Ok(purposes)
+    }
+}
+
 /// Cumulative usage from completed requests, retained even if the turn later fails.
 ///
 /// Reports replace the previous total rather than adding to it. Failed requests contribute only
@@ -490,6 +686,14 @@ impl Work {
 pub struct Spent {
     /// Every round added together, as the service counted them.
     pub tokens: u64,
+    /// Of [`Spent::tokens`], what each purpose charged ([SESSION-43]). Adds up to the total except
+    /// for tokens that were charged with no purpose, which none of the charging methods does.
+    ///
+    /// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
+    pub purposes: Purposes,
+    /// What the services said the requests cost, where they said. Display only: no limit, budget
+    /// or stop reads it ([TURN-8](../../../docs/specs/turns.md#TURN-8), SESSION-43).
+    pub cost: Costs,
     /// Of [`Spent::tokens`], what a delegate's token budget counts: everything except the checks
     /// made over content nobody vouched for and the processors' calls (DELEGATE-29).
     ///
@@ -521,9 +725,9 @@ pub struct Spent {
 impl Spent {
     /// Add one request's usage to the cost: its total, what the model wrote and what the cache
     /// served. The context reading and the timing are left as they are.
-    pub fn add_usage(&mut self, usage: Usage) {
+    pub fn add_usage(&mut self, purpose: Purpose, usage: Usage) {
         self.budgeted_tokens = self.budgeted_tokens.saturating_add(usage.total());
-        self.add_unbudgeted(usage);
+        self.add_unbudgeted(purpose, usage);
     }
 
     /// Add usage to the cost and not to what a delegate's token budget counts (DELEGATE-29): a
@@ -535,8 +739,10 @@ impl Spent {
     /// of a call that made none, and neither is one request (SESSION-41). A request that completed
     /// is recorded by [`Spent::add_request`] and [`Spent::add_unbudgeted_call`], and a sum is added
     /// with the counts taken for its requests by [`Spent::add_unbudgeted_counted`].
-    pub fn add_unbudgeted(&mut self, usage: Usage) {
+    pub fn add_unbudgeted(&mut self, purpose: Purpose, usage: Usage) {
         self.tokens = self.tokens.saturating_add(usage.total());
+        self.purposes.add(purpose, usage.total());
+        self.cost.add(usage.cost);
         self.output_tokens = self.output_tokens.saturating_add(usage.completion_tokens);
         self.cached.add(usage.cached);
     }
@@ -546,15 +752,20 @@ impl Spent {
     /// Does not call [`CacheMissCounts::record`]: classifying a sum would call a full hit plus a
     /// stated zero a partial miss. Used for a delegate's total and for the checks of the servers'
     /// lists, each of which counted its own requests.
-    pub fn add_unbudgeted_counted(&mut self, usage: Usage, counts: CacheMissCounts) {
-        self.add_unbudgeted(usage);
+    pub fn add_unbudgeted_counted(
+        &mut self,
+        purpose: Purpose,
+        usage: Usage,
+        counts: CacheMissCounts,
+    ) {
+        self.add_unbudgeted(purpose, usage);
         self.cache_misses.add(counts);
     }
 
     /// Add a check's or a processor's usage as [`Spent::add_unbudgeted`] does, counting a request
     /// where one completed for it and recording that request's cache figures.
-    pub fn add_unbudgeted_call(&mut self, usage: Usage, completed: bool) {
-        self.add_unbudgeted(usage);
+    pub fn add_unbudgeted_call(&mut self, purpose: Purpose, usage: Usage, completed: bool) {
+        self.add_unbudgeted(purpose, usage);
         if completed {
             self.requests += 1;
             self.cache_misses.record(&usage);
@@ -566,31 +777,45 @@ impl Spent {
     /// A reply that stated no usage is still a request, which is why the count is made here and
     /// not from whether the usage was empty. It is also what records the request's cache figures,
     /// so a call that made no request records nothing.
-    pub fn add_request(&mut self, usage: Usage) {
-        self.add_usage(usage);
+    pub fn add_request(&mut self, purpose: Purpose, usage: Usage) {
+        self.add_usage(purpose, usage);
         self.requests += 1;
         self.cache_misses.record(&usage);
     }
 
     /// Add a call's usage, counting a request where one completed for it.
-    pub fn add_call(&mut self, usage: Usage, completed: bool) {
+    pub fn add_call(&mut self, purpose: Purpose, usage: Usage, completed: bool) {
         if completed {
-            self.add_request(usage);
+            self.add_request(purpose, usage);
         } else {
-            self.add_usage(usage);
+            self.add_usage(purpose, usage);
         }
     }
 
     /// Add another run's cost, such as a delegate's, to this one: its total, what the model wrote,
     /// what the cache served and how many requests made it. The context reading is that run's own
     /// conversation and the timing overlaps this one's clock, so both are left as they are.
+    ///
+    /// The purposes are merged, so a later run of the same session keeps its split. A delegate's
+    /// cost is added with [`Spent::under`] so that all of it is charged to the delegate.
     pub fn add_spent(&mut self, other: &Spent) {
         self.tokens = self.tokens.saturating_add(other.tokens);
+        self.purposes.merge(&other.purposes);
+        self.cost.add(other.cost);
         self.budgeted_tokens = self.budgeted_tokens.saturating_add(other.budgeted_tokens);
         self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
         self.cached.add(other.cached);
         self.cache_misses.add(other.cache_misses);
         self.requests = self.requests.saturating_add(other.requests);
+    }
+
+    /// This cost with every token it holds charged to `purpose`, as a delegate's total is charged
+    /// to the delegate whatever its own requests were for.
+    pub fn under(&self, purpose: Purpose) -> Spent {
+        Spent {
+            purposes: self.purposes.collapsed_to(purpose),
+            ..*self
+        }
     }
 }
 
@@ -600,6 +825,7 @@ mod tests {
 
     fn a_usage(prompt: u64, completion: u64, read: u64, written: u64) -> Usage {
         Usage {
+            cost: Costs::default(),
             prompt_tokens: prompt,
             completion_tokens: completion,
             cached: Cached {
@@ -620,6 +846,8 @@ mod tests {
         };
         let mut spent = Spent {
             tokens: 1_000,
+            purposes: Default::default(),
+            cost: Default::default(),
             budgeted_tokens: 900,
             output_tokens: 100,
             context_tokens: 700,
@@ -634,7 +862,7 @@ mod tests {
             timing,
         };
 
-        spent.add_usage(a_usage(300, 50, 5, 7));
+        spent.add_usage(Purpose::Planner, a_usage(300, 50, 5, 7));
         assert_eq!(
             spent.budgeted_tokens, 1_250,
             "a request counts toward the figure a budget is compared with"
@@ -653,6 +881,8 @@ mod tests {
 
         spent.add_spent(&Spent {
             tokens: 2_000,
+            purposes: Default::default(),
+            cost: Default::default(),
             budgeted_tokens: 1_500,
             output_tokens: 400,
             context_tokens: 9_999,
@@ -693,20 +923,20 @@ mod tests {
     #[test]
     fn a_check_is_part_of_the_cost_and_not_of_the_budgeted_figure() {
         let mut spent = Spent::default();
-        spent.add_unbudgeted_call(a_usage(0, 9_000, 0, 0), true);
+        spent.add_unbudgeted_call(Purpose::Planner, a_usage(0, 9_000, 0, 0), true);
         assert_eq!(spent.tokens, 9_000);
         assert_eq!(spent.output_tokens, 9_000);
         assert_eq!(spent.requests, 1, "a completed check is a request");
         assert_eq!(spent.budgeted_tokens, 0);
 
-        spent.add_unbudgeted_call(a_usage(10, 0, 0, 0), false);
+        spent.add_unbudgeted_call(Purpose::Planner, a_usage(10, 0, 0, 0), false);
         assert_eq!(
             spent.requests, 1,
             "a check that did not complete is not one"
         );
         assert_eq!((spent.tokens, spent.budgeted_tokens), (9_010, 0));
 
-        spent.add_unbudgeted(a_usage(5, 5, 0, 0));
+        spent.add_unbudgeted(Purpose::Planner, a_usage(5, 5, 0, 0));
         assert_eq!((spent.tokens, spent.budgeted_tokens), (9_020, 0));
     }
 
@@ -720,7 +950,7 @@ mod tests {
     #[test]
     fn a_processor_is_part_of_the_cost_and_not_of_the_budgeted_figure() {
         let mut spent = Spent::default();
-        spent.add_unbudgeted_call(a_usage(100, 15_000, 20, 30), true);
+        spent.add_unbudgeted_call(Purpose::Planner, a_usage(100, 15_000, 20, 30), true);
         assert_eq!(spent.tokens, 15_100);
         assert_eq!(spent.output_tokens, 15_000);
         assert_eq!(spent.cached.read_tokens, 20);
@@ -728,7 +958,7 @@ mod tests {
         assert_eq!(spent.requests, 1, "a completed processor is a request");
         assert_eq!(spent.budgeted_tokens, 0);
 
-        spent.add_call(a_usage(10, 5, 0, 0), true);
+        spent.add_call(Purpose::Planner, a_usage(10, 5, 0, 0), true);
         assert_eq!((spent.tokens, spent.budgeted_tokens), (15_115, 15));
         assert_eq!(spent.requests, 2);
     }
@@ -747,12 +977,12 @@ mod tests {
             budgeted_tokens: 1,
             ..Spent::default()
         };
-        spent.add_usage(a_usage(u64::MAX, 0, 0, 0));
+        spent.add_usage(Purpose::Planner, a_usage(u64::MAX, 0, 0, 0));
         assert_eq!(spent.budgeted_tokens, u64::MAX, "the budgeted figure");
         assert_eq!(spent.tokens, u64::MAX, "the total");
 
         let mut both = Spent::default();
-        both.add_usage(a_usage(u64::MAX, u64::MAX, 0, 0));
+        both.add_usage(Purpose::Planner, a_usage(u64::MAX, u64::MAX, 0, 0));
         assert_eq!(
             (both.tokens, both.budgeted_tokens),
             (u64::MAX, u64::MAX),
@@ -766,7 +996,7 @@ mod tests {
             tokens: 1,
             ..Spent::default()
         };
-        spent.add_unbudgeted(a_usage(u64::MAX, 0, 0, 0));
+        spent.add_unbudgeted(Purpose::Planner, a_usage(u64::MAX, 0, 0, 0));
         assert_eq!(spent.tokens, u64::MAX);
         assert_eq!(spent.budgeted_tokens, 0, "it is not a budgeted figure");
     }
@@ -777,7 +1007,7 @@ mod tests {
             output_tokens: 1,
             ..Spent::default()
         };
-        spent.add_unbudgeted(a_usage(0, u64::MAX, 0, 0));
+        spent.add_unbudgeted(Purpose::Planner, a_usage(0, u64::MAX, 0, 0));
         assert_eq!(spent.output_tokens, u64::MAX);
     }
 
@@ -809,14 +1039,14 @@ mod tests {
     #[test]
     fn a_request_is_counted_when_it_completed_whatever_usage_it_stated() {
         let mut spent = Spent::default();
-        spent.add_usage(a_usage(0, 0, 0, 0));
+        spent.add_usage(Purpose::Planner, a_usage(0, 0, 0, 0));
         assert_eq!(spent.requests, 0, "an empty usage is not a request");
 
-        spent.add_request(a_usage(0, 0, 0, 0));
+        spent.add_request(Purpose::Planner, a_usage(0, 0, 0, 0));
         assert_eq!(spent.requests, 1, "a reply that stated no usage is one");
         assert_eq!(spent.tokens, 0);
 
-        spent.add_request(a_usage(10, 1, 2, 0));
+        spent.add_request(Purpose::Planner, a_usage(10, 1, 2, 0));
         assert_eq!(spent.requests, 2);
         assert_eq!(
             (spent.tokens, spent.output_tokens, spent.cached.read_tokens),
@@ -1000,6 +1230,7 @@ mod tests {
     #[test]
     fn one_stated_zero_request_is_counted_once_and_a_full_hit_is_not_a_miss() {
         let stated_zero = Usage {
+            cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: Cached {
@@ -1010,10 +1241,11 @@ mod tests {
             },
         };
         let mut spent = Spent::default();
-        spent.add_request(stated_zero);
+        spent.add_request(Purpose::Planner, stated_zero);
         assert_eq!(spent.cache_misses.stated_zero, 1);
         assert_eq!(spent.cache_misses.misses(), 1);
         let full_hit = Usage {
+            cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: Cached {
@@ -1023,7 +1255,7 @@ mod tests {
                 stated: true,
             },
         };
-        spent.add_request(full_hit);
+        spent.add_request(Purpose::Planner, full_hit);
         assert_eq!(spent.cache_misses.misses(), 1, "a full hit is not a miss");
         assert_eq!(spent.requests, 2);
     }
@@ -1034,11 +1266,11 @@ mod tests {
     #[test]
     fn a_call_that_made_no_request_records_no_cache_figure() {
         let mut spent = Spent::default();
-        spent.add_call(Usage::default(), false);
+        spent.add_call(Purpose::Planner, Usage::default(), false);
         assert_eq!(spent.requests, 0);
         assert_eq!(spent.cache_misses, CacheMissCounts::default());
 
-        spent.add_call(Usage::default(), true);
+        spent.add_call(Purpose::Planner, Usage::default(), true);
         assert_eq!(spent.requests, 1);
         assert_eq!(
             spent.cache_misses.unstated, 1,
@@ -1052,6 +1284,7 @@ mod tests {
     #[test]
     fn a_completed_check_records_its_request_and_a_sum_records_nothing() {
         let stated_zero = Usage {
+            cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: Cached {
@@ -1062,14 +1295,14 @@ mod tests {
             },
         };
         let mut spent = Spent::default();
-        spent.add_unbudgeted_call(stated_zero, true);
+        spent.add_unbudgeted_call(Purpose::Planner, stated_zero, true);
         assert_eq!(spent.cache_misses.stated_zero, 1);
-        spent.add_unbudgeted_call(stated_zero, false);
+        spent.add_unbudgeted_call(Purpose::Planner, stated_zero, false);
         assert_eq!(
             spent.cache_misses.stated_zero, 1,
             "a check that did not complete was recorded"
         );
-        spent.add_unbudgeted(stated_zero);
+        spent.add_unbudgeted(Purpose::Planner, stated_zero);
         assert_eq!(
             spent.cache_misses.stated_zero, 1,
             "a usage added as a sum was recorded"
@@ -1081,16 +1314,20 @@ mod tests {
     #[test]
     fn a_stated_zero_request_with_no_tokens_still_records_its_miss() {
         let mut spent = Spent::default();
-        spent.add_request(Usage {
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            cached: Cached {
-                written_1h_tokens: 0,
-                read_tokens: 0,
-                written_tokens: 0,
-                stated: true,
+        spent.add_request(
+            Purpose::Planner,
+            Usage {
+                cost: Costs::default(),
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                cached: Cached {
+                    written_1h_tokens: 0,
+                    read_tokens: 0,
+                    written_tokens: 0,
+                    stated: true,
+                },
             },
-        });
+        );
         assert_eq!(spent.tokens, 0);
         assert_eq!(spent.cache_misses.stated_zero, 1);
     }
@@ -1103,33 +1340,42 @@ mod tests {
     #[test]
     fn a_delegates_summed_usage_is_added_with_its_own_counts_and_not_classified_again() {
         let mut delegate = Spent::default();
-        delegate.add_request(Usage {
-            prompt_tokens: 1000,
-            completion_tokens: 0,
-            cached: Cached {
-                written_1h_tokens: 0,
-                read_tokens: 0,
-                written_tokens: 0,
-                stated: true,
+        delegate.add_request(
+            Purpose::Planner,
+            Usage {
+                cost: Costs::default(),
+                prompt_tokens: 1000,
+                completion_tokens: 0,
+                cached: Cached {
+                    written_1h_tokens: 0,
+                    read_tokens: 0,
+                    written_tokens: 0,
+                    stated: true,
+                },
             },
-        });
-        delegate.add_request(Usage {
-            prompt_tokens: 1000,
-            completion_tokens: 0,
-            cached: Cached {
-                written_1h_tokens: 0,
-                read_tokens: 1000,
-                written_tokens: 0,
-                stated: true,
+        );
+        delegate.add_request(
+            Purpose::Planner,
+            Usage {
+                cost: Costs::default(),
+                prompt_tokens: 1000,
+                completion_tokens: 0,
+                cached: Cached {
+                    written_1h_tokens: 0,
+                    read_tokens: 1000,
+                    written_tokens: 0,
+                    stated: true,
+                },
             },
-        });
+        );
         let summed = Usage {
+            cost: Costs::default(),
             prompt_tokens: 2000,
             completion_tokens: 0,
             cached: delegate.cached,
         };
         let mut parent = Spent::default();
-        parent.add_unbudgeted_counted(summed, delegate.cache_misses);
+        parent.add_unbudgeted_counted(Purpose::Planner, summed, delegate.cache_misses);
         assert_eq!(parent.cache_misses, delegate.cache_misses);
         assert_eq!(parent.cache_misses.stated_zero, 1);
         assert_eq!(
@@ -1137,6 +1383,213 @@ mod tests {
             "the sum was classified as one request"
         );
         assert_eq!(parent.cached.read_tokens, 1000);
+    }
+
+    /// SESSION-42: a request is filed under the turn it was taken in under, whatever turn the
+    /// service-side entry carried, and the list keeps the latest [`Served::KEPT`].
+    ///
+    /// Rejects: an entry that keeps the turn it arrived with, a list that grows past the bound,
+    /// and one that drops the newest entries instead of the oldest.
+    #[test]
+    fn a_request_is_recorded_under_the_turn_it_is_taken_in_under_and_the_list_is_bounded() {
+        let entry = |model: &str, turn: usize| Served {
+            turn,
+            model: model.to_string(),
+            ..Served::default()
+        };
+        let mut entries = Vec::new();
+        Served::record_under(&mut entries, 4, entry("first", 99));
+        Served::record_under(&mut entries, 5, entry("second", 0));
+        let turns: Vec<usize> = entries.iter().map(|each| each.turn).collect();
+        assert_eq!(turns, [4, 5]);
+
+        let mut full: Vec<Served> = (0..Served::KEPT)
+            .map(|n| entry(&n.to_string(), 1))
+            .collect();
+        Served::record_under(&mut full, 2, entry("newest", 0));
+        assert_eq!(full.len(), Served::KEPT);
+        assert_eq!(full.first().map(|each| each.model.as_str()), Some("1"));
+        assert_eq!(
+            full.last().map(|each| (each.model.as_str(), each.turn)),
+            Some(("newest", 2))
+        );
+    }
+
+    /// SESSION-42: a rewind to a turn keeps the entries of that turn and the turns before it, and
+    /// drops those of later turns, including a request made before any prompt (turn 0) being kept.
+    ///
+    /// Rejects: a cut that is strict (`<`) and drops the turn rewound to, one that keeps later
+    /// turns, and one that drops the turn-0 entries.
+    #[test]
+    fn a_rewind_keeps_the_requests_up_to_its_turn_and_drops_later_ones() {
+        let mut entries: Vec<Served> = [0, 1, 1, 2, 3, 3]
+            .into_iter()
+            .map(|turn| Served {
+                turn,
+                ..Served::default()
+            })
+            .collect();
+        Served::truncate_to_turn(&mut entries, 2);
+        let turns: Vec<usize> = entries.iter().map(|each| each.turn).collect();
+        assert_eq!(turns, [0, 1, 1, 2]);
+        Served::truncate_to_turn(&mut entries, 0);
+        assert_eq!(entries.len(), 1);
+        Served::truncate_to_turn(&mut entries, 7);
+        assert_eq!(entries.len(), 1, "a later turn removes nothing");
+    }
+
+    fn stated(micros: u64) -> Usage {
+        Usage {
+            cost: Costs::of(micros, bravebot_aichat::protocol::Currency::Credits),
+            ..a_usage(10, 5, 0, 0)
+        }
+    }
+
+    /// SESSION-43: each charging method charges its tokens to the purpose it is given, and the
+    /// purposes add up to the total.
+    #[test]
+    fn every_charge_is_filed_under_the_purpose_it_was_given() {
+        let mut spent = Spent::default();
+        spent.add_request(Purpose::Planner, a_usage(10, 5, 0, 0));
+        spent.add_usage(Purpose::Compaction, a_usage(20, 5, 0, 0));
+        spent.add_unbudgeted_call(Purpose::Check, a_usage(30, 5, 0, 0), true);
+        spent.add_call(Purpose::Goal, a_usage(40, 5, 0, 0), false);
+        spent.add_unbudgeted(Purpose::Side, a_usage(50, 5, 0, 0));
+        assert_eq!(spent.purposes.of(Purpose::Planner), 15);
+        assert_eq!(spent.purposes.of(Purpose::Compaction), 25);
+        assert_eq!(spent.purposes.of(Purpose::Check), 35);
+        assert_eq!(spent.purposes.of(Purpose::Goal), 45);
+        assert_eq!(spent.purposes.of(Purpose::Side), 55);
+        assert_eq!(spent.purposes.of(Purpose::Delegate), 0);
+        assert_eq!(spent.purposes.total(), spent.tokens);
+    }
+
+    /// SESSION-43: a delegate's total is charged to the delegate whatever its own requests were
+    /// for, and a nested delegate's tokens stay in it.
+    #[test]
+    fn a_delegates_whole_cost_is_filed_under_the_delegate() {
+        let mut child = Spent::default();
+        child.add_request(Purpose::Planner, a_usage(10, 5, 0, 0));
+        child.add_unbudgeted_call(Purpose::Check, a_usage(20, 5, 0, 0), true);
+        let mut parent = Spent::default();
+        parent.add_request(Purpose::Planner, a_usage(100, 0, 0, 0));
+        parent.add_spent(&child.under(Purpose::Delegate));
+        assert_eq!(parent.purposes.of(Purpose::Delegate), 40);
+        assert_eq!(parent.purposes.of(Purpose::Planner), 100);
+        assert_eq!(parent.purposes.of(Purpose::Check), 0);
+        assert_eq!(parent.purposes.total(), parent.tokens);
+    }
+
+    /// SESSION-43: `add_request` adds a request's cost and tokens to the total and to the purpose
+    /// it is given, and each request adds its own.
+    ///
+    /// The faults it rejects: a cost added under a purpose other than the one given; a request
+    /// whose tokens are charged and whose cost is not.
+    #[test]
+    fn add_request_sums_the_cost_and_the_purpose() {
+        let mut spent = Spent::default();
+        spent.add_request(Purpose::Planner, stated(40));
+        assert_eq!(spent.cost.credits_micros, Some(40));
+        assert_eq!(spent.cost.replies, 1);
+        assert_eq!(spent.purposes.of(Purpose::Planner), 15);
+        assert_eq!(spent.tokens, 15);
+        spent.add_request(Purpose::Compaction, stated(2));
+        assert_eq!(spent.cost.credits_micros, Some(42));
+        assert_eq!(spent.cost.replies, 2);
+        assert_eq!(spent.purposes.of(Purpose::Compaction), 15);
+        assert_eq!(spent.purposes.of(Purpose::Planner), 15);
+    }
+
+    /// SESSION-43: a delegate's own delegate is charged up the chain once. The parent files the
+    /// child's whole total, the grandchild's included, under the delegate, and the stated cost
+    /// of each request in the chain is added once.
+    ///
+    /// The faults it rejects: a grandchild's tokens or cost counted twice, once in the child's
+    /// total and again when the parent adds the grandchild; a grandchild left under its own
+    /// purpose in the parent's split; a grandchild's cost dropped on the way up; the child's
+    /// own planner tokens left in the parent's planner row.
+    #[test]
+    fn a_delegates_own_delegate_is_filed_under_the_delegate_once() {
+        let mut grandchild = Spent::default();
+        grandchild.add_request(Purpose::Planner, stated(5));
+        let mut child = Spent::default();
+        child.add_request(Purpose::Planner, stated(30));
+        child.add_spent(&grandchild.under(Purpose::Delegate));
+        assert_eq!(child.purposes.of(Purpose::Planner), 15);
+        assert_eq!(child.purposes.of(Purpose::Delegate), 15);
+
+        let mut parent = Spent::default();
+        parent.add_request(Purpose::Planner, stated(100));
+        parent.add_spent(&child.under(Purpose::Delegate));
+        assert_eq!(parent.purposes.of(Purpose::Planner), 15);
+        assert_eq!(
+            parent.purposes.of(Purpose::Delegate),
+            30,
+            "the child's and the grandchild's tokens, once each"
+        );
+        assert_eq!(parent.tokens, 45);
+        assert_eq!(parent.purposes.total(), parent.tokens);
+        assert_eq!(parent.cost.credits_micros, Some(135));
+        assert_eq!(parent.cost.replies, 3);
+    }
+
+    /// SESSION-43: a tally is written as the purposes that hold tokens, and one written before
+    /// purposes existed reads as empty.
+    #[test]
+    fn purposes_are_written_as_the_ones_that_hold_tokens_and_read_back() {
+        let mut purposes = Purposes::default();
+        purposes.add(Purpose::Side, 7);
+        purposes.add(Purpose::Planner, 3);
+        let written = serde_json::to_value(purposes).unwrap();
+        assert_eq!(written, serde_json::json!({ "planner": 3, "side": 7 }));
+        assert_eq!(
+            serde_json::from_value::<Purposes>(written).unwrap(),
+            purposes
+        );
+        assert!(
+            serde_json::from_value::<Purposes>(serde_json::json!({}))
+                .unwrap()
+                .is_empty()
+        );
+        let mut full = Purposes::default();
+        full.add(Purpose::Image, u64::MAX);
+        full.add(Purpose::Image, 1);
+        assert_eq!(full.of(Purpose::Image), u64::MAX, "a sum saturates");
+    }
+
+    /// SESSION-43: a stated cost is added with the usage, through a delegate's total too, and a
+    /// request that stated none adds none and is told from one that stated zero.
+    #[test]
+    fn a_stated_cost_is_summed_with_the_usage_and_through_a_delegate() {
+        let mut child = Spent::default();
+        child.add_request(Purpose::Planner, stated(40));
+        child.add_request(Purpose::Planner, a_usage(10, 5, 0, 0));
+        assert_eq!(child.cost.credits_micros, Some(40));
+        assert_eq!(
+            child.cost.replies, 1,
+            "a reply that stated none was counted as one that did"
+        );
+        let mut parent = Spent::default();
+        parent.add_request(Purpose::Planner, stated(2));
+        parent.add_spent(&child.under(Purpose::Delegate));
+        assert_eq!(parent.cost.credits_micros, Some(42));
+        assert_eq!(parent.cost.replies, 2);
+        let none = Spent::default();
+        assert!(none.cost.is_empty());
+        assert_eq!(none.cost.credits_micros, None);
+    }
+
+    /// TURN-8, SESSION-43: the cost is display only, and no figure a limit or a budget reads moves
+    /// with it.
+    #[test]
+    fn a_stated_cost_moves_no_figure_a_limit_or_budget_reads() {
+        let mut with = Spent::default();
+        with.add_request(Purpose::Planner, stated(u64::MAX));
+        let mut without = Spent::default();
+        without.add_request(Purpose::Planner, a_usage(10, 5, 0, 0));
+        assert_eq!(with.tokens, without.tokens);
+        assert_eq!(with.budgeted_tokens, without.budgeted_tokens);
+        assert_eq!(with.output_tokens, without.output_tokens);
     }
 }
 

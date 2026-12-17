@@ -22,6 +22,8 @@ bravebot-i18n = { path = "../i18n" }
 bravebot-sandbox = { path = "../sandbox" }
 # The search index a recorded run is written to, and the sessions an entry resumes.
 bravebot-session = { path = "../session" }
+# The date a spend cap's period begins on, in the zone the person named (SCHEDULE-13).
+jiff = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

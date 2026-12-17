@@ -910,6 +910,7 @@ fn background_start(
         "--output-schema",
         "--max-rounds",
         "--max-tokens",
+        "--max-seconds",
     ];
     if skip_permissions {
         return fail(Ending::Argument, t!(bg_bypass_refused));
@@ -1802,6 +1803,12 @@ fn run_and_report(
     if schedule::quiet_firing(scheduled.as_deref()) {
         task.check_quiet_marker = true;
     }
+    // The allowance of a capped entry (SCHEDULE-14): a token allowance lowers the run's token limit
+    // to it, and a credit allowance is a session spend limit with nobody to answer its question,
+    // which stops the run (TURN-8). The figure is the driver's, written from the person's cap.
+    if let Some(granted) = schedule::allowance(scheduled.as_deref()) {
+        task = schedule::held_to(task, granted);
+    }
     let task = &task;
     // Screening off the task, so the answer the tools fill a verdict in under and the answer that
     // decides whether a verdict which objects can refuse are the one value resolved above.
@@ -1912,6 +1919,12 @@ fn run_and_report(
     if let Some(id) = &scheduled {
         schedule::record_firing(id, one_shot.asked());
     }
+    // Counts only, for the driver that started this firing to settle the entry's ledger with.
+    schedule::write_usage(
+        scheduled.as_deref(),
+        reporter.spent().tokens,
+        task.spend_limit.credits(),
+    );
     if let Some(name) = &triggered {
         trigger::record_firing(name, one_shot.asked());
     }
@@ -1962,7 +1975,21 @@ fn run_and_report(
                 not_served.is_some(),
             );
             let ending = ending_with_the_goal(ending, unmet.as_ref());
-
+            // A run that answered at a limit its person gave it ends on the status of that limit,
+            // so a script that reads any answer as a finished run has something to read (TURN-14,
+            // CLI-38). Any other ending outranks it: a refusal or a substituted model is what a
+            // person deals with first.
+            let wrapped_up = outcome
+                .limit_reached
+                .as_ref()
+                .filter(|_| ending == Ending::Done);
+            let ending = if wrapped_up.is_some() {
+                Ending::Limit
+            } else {
+                ending
+            };
+            let wrapped_up_said =
+                wrapped_up.map(bravebot_agent::turn::LimitReached::wrapped_up_said);
             // Held to the schema only once the turn is otherwise a success: a run that failed for
             // another reason keeps that reason, and a reply that was not asked for in this shape
             // has nothing to be held to (CLI-28).
@@ -1982,6 +2009,7 @@ fn run_and_report(
                     message: failure_with_the_goal(
                         off_schema
                             .as_deref()
+                            .or(wrapped_up_said.as_deref())
                             .or_else(|| failure_of_a_turn(ending, not_served.as_deref())),
                         unmet.as_ref(),
                     )
@@ -2035,6 +2063,9 @@ fn run_and_report(
             }
             if let Some(complaint) = &off_schema {
                 eprintln!("{}", ending.told(progress::printable_lines(complaint)));
+            }
+            if let Some(said) = &wrapped_up_said {
+                eprintln!("{}", ending.told(said));
             }
             if let Some(why) = &unmet {
                 say_the_goal_unmet(&mut std::io::stderr().lock(), ending, why);
@@ -5850,6 +5881,8 @@ mod tests {
             "do a thing",
             "--max-tokens",
             "250000",
+            "--max-seconds",
+            "900",
         ]))
         .expect("parses");
         assert_eq!(
@@ -5857,6 +5890,7 @@ mod tests {
             RunLimits {
                 rounds: Some(12),
                 tokens: Some(250_000),
+                seconds: Some(900),
             }
         );
         assert_eq!(invocation.prompt, "do a thing");
@@ -5892,7 +5926,7 @@ mod tests {
     /// among them, since a limit of nothing stops the run before its first request.
     #[test]
     fn a_limit_flag_that_is_not_a_whole_number_of_one_or_more_is_refused() {
-        for flag in ["--max-rounds", "--max-tokens"] {
+        for flag in ["--max-rounds", "--max-tokens", "--max-seconds"] {
             for value in [
                 "",
                 " ",
@@ -5936,11 +5970,16 @@ mod tests {
             "10",
             "--max-tokens",
             "20",
+            "--max-seconds",
+            "60",
+            "--max-seconds",
+            "45",
             "go",
         ]))
         .expect("parses");
         assert_eq!(invocation.limits.rounds, Some(3));
         assert_eq!(invocation.limits.tokens, Some(20));
+        assert_eq!(invocation.limits.seconds, Some(45));
     }
 
     /// A manifest run plans before it makes a round of tool calls, so a limit on rounds has nothing
@@ -5951,14 +5990,17 @@ mod tests {
         let both = RunLimits {
             rounds: Some(3),
             tokens: Some(100),
+            seconds: None,
         };
         let rounds = RunLimits {
             rounds: Some(3),
             tokens: None,
+            seconds: None,
         };
         let tokens = RunLimits {
             rounds: None,
             tokens: Some(100),
+            seconds: None,
         };
 
         let refused = limit_not_with_a_manifest(Mode::Manifest, rounds).expect("refused");
@@ -5967,6 +6009,12 @@ mod tests {
         assert!(refused.contains("--max-tokens"), "{refused}");
         let refused = limit_not_with_a_manifest(Mode::Manifest, both).expect("refused");
         assert!(refused.contains("--max-rounds"), "{refused}");
+        let seconds = RunLimits {
+            seconds: Some(60),
+            ..RunLimits::default()
+        };
+        let refused = limit_not_with_a_manifest(Mode::Manifest, seconds).unwrap();
+        assert!(refused.contains("--max-seconds"), "{refused}");
 
         assert_eq!(limit_not_with_a_manifest(Mode::Turn, both), None);
         assert_eq!(
@@ -5984,14 +6032,17 @@ mod tests {
         let both = RunLimits {
             rounds: Some(3),
             tokens: Some(100),
+            seconds: None,
         };
         let rounds = RunLimits {
             rounds: Some(3),
             tokens: None,
+            seconds: None,
         };
         let tokens = RunLimits {
             rounds: None,
             tokens: Some(100),
+            seconds: None,
         };
 
         let refused = limit_not_with_a_goal(true, rounds).expect("refused");
@@ -6001,6 +6052,13 @@ mod tests {
         assert!(refused.contains("--max-tokens"), "{refused}");
         let refused = limit_not_with_a_goal(true, both).expect("refused");
         assert!(refused.contains("--max-rounds"), "{refused}");
+        let seconds = RunLimits {
+            seconds: Some(60),
+            ..RunLimits::default()
+        };
+        let refused = limit_not_with_a_goal(true, seconds).unwrap();
+        assert!(refused.contains("--max-seconds"), "{refused}");
+        assert!(refused.contains("--goal"), "{refused}");
 
         assert_eq!(limit_not_with_a_goal(false, both), None);
         assert_eq!(limit_not_with_a_goal(true, RunLimits::default()), None);
@@ -6010,7 +6068,7 @@ mod tests {
     /// is a one-shot run and not an unknown option.
     #[test]
     fn a_limit_flag_may_lead_the_line_like_the_other_task_flags() {
-        for flag in ["--max-rounds", "--max-tokens"] {
+        for flag in ["--max-rounds", "--max-tokens", "--max-seconds"] {
             assert!(TASK_FLAGS.contains(&flag), "{flag}");
             assert!(
                 flags::is_a_one_shot(&args(&[flag, "3", "go"]), false),

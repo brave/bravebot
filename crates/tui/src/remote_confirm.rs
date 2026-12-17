@@ -97,6 +97,9 @@ pub enum ToMain {
     Written(u64),
     /// Cumulative usage from completed requests.
     Spent(bravebot_agent::Spent),
+    /// A completed planner request, attributed to the service and model it was sent to
+    /// (SESSION-42). No reply.
+    Served(bravebot_agent::outcome::Served),
     /// The turn is waiting on the model again. No reply.
     Phase(Phase),
     /// The model said something between tool calls. No reply.
@@ -445,6 +448,14 @@ impl Reporter for RemoteReporter {
 
     fn spent(&mut self, spent: bravebot_agent::Spent) {
         let _ = self.outbound.send(ToMain::Spent(spent));
+    }
+
+    fn request_served(&mut self, served: bravebot_agent::outcome::Served) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a closed channel means the display is gone, and nothing rests on the record arriving"
+        )]
+        let _ = self.outbound.send(ToMain::Served(served));
     }
 
     fn todos(&mut self, rows: Vec<Row>) {
@@ -1287,6 +1298,19 @@ mod tests {
         reporter.check_finished();
     }
 
+    /// A request the planner made, as the worker reports it.
+    fn a_served_request() -> bravebot_agent::outcome::Served {
+        bravebot_agent::outcome::Served::of(
+            "gateway",
+            "m1",
+            bravebot_aichat::protocol::Usage {
+                prompt_tokens: 9,
+                completion_tokens: 1,
+                ..Default::default()
+            },
+        )
+    }
+
     /// Both handles share one channel, and a write still gets its answer with reports interleaved.
     #[test]
     fn questions_and_reports_share_the_channel() {
@@ -1319,6 +1343,7 @@ mod tests {
                     ToMain::Todos(_) => seen.push("todos"),
                     ToMain::References(_) => seen.push("references"),
                     ToMain::Spent(_) => seen.push("spent"),
+                    ToMain::Served(_) => seen.push("served"),
                     ToMain::PromptRecorded(_) => seen.push("prompt"),
                     ToMain::RequestBuilt(_) => seen.push("request"),
                     ToMain::Forked(_) => seen.push("forked"),
@@ -1363,6 +1388,7 @@ mod tests {
         reporter.phase(Phase::Planning);
         reporter.narration("about to write".into());
         reporter.notice("AGENTS.md was not loaded".into());
+        reporter.request_served(a_served_request());
         reporter.streaming("about".into());
         reporter.thinking("weighing it".into());
         reporter.composing(Some("Write"));
@@ -1381,6 +1407,7 @@ mod tests {
                 "phase",
                 "narration",
                 "notice",
+                "served",
                 "streaming",
                 "thinking",
                 "composing",

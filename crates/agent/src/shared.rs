@@ -348,6 +348,14 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
         }
     }
 
+    /// Only the turn's own requests: a delegate's are a different conversation with a model of its
+    /// own (SESSION-42).
+    fn request_served(&mut self, served: crate::outcome::Served) {
+        if self.from.is_none() {
+            self.lent.hold().request_served(served);
+        }
+    }
+
     reports! {
         fn todos(&mut self, rows: Vec<Row>);
         fn references(&mut self, found: &[crate::links::Reference]);

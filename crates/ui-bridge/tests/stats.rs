@@ -382,6 +382,32 @@ fn session_stats_carries_the_cache_miss_counts_and_their_sentence() {
     assert_eq!(other["ok"]["cacheMisses"]["note"], Value::Null, "{other}");
 }
 
+/// SESSION-43: `session.stats` carries the sentence for what the services stated the requests
+/// cost, added over the records that carry one, and `null` where none does. A bridge that always
+/// sent a sentence, or that left the cost out, fails it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn session_stats_carries_the_stated_cost_or_null() {
+    let fixture = Fixture::new("bravebot-ui-bridge-stats-cost");
+    let c = fixture.root.join("c");
+    std::fs::create_dir_all(&c).expect("project c");
+    let recent = now();
+    fixture.record(
+        &c,
+        "20260101T000000-kkkk",
+        json!({"updated": recent, "turns": 1, "tokens": 11, "model": "m", "service": "gateway",
+               "split": {"read": 10, "written": 1,
+                         "cost": {"credits_micros": 1_500_000, "replies": 2}}}),
+    );
+    let answer = fixture.stats(json!({"directory": c.display().to_string()}));
+    let sentence = answer["ok"]["reportedCost"].as_str().unwrap_or_default();
+    assert!(sentence.contains("1.5"), "{answer}");
+    assert!(sentence.contains("2 replies"), "{answer}");
+
+    let other = fixture.stats(json!({"directory": fixture.a.display().to_string()}));
+    assert_eq!(other["ok"]["reportedCost"], Value::Null, "{other}");
+}
+
 /// The escape the server's model name carried never reaches the answer, and what is left of the
 /// name does.
 #[test]

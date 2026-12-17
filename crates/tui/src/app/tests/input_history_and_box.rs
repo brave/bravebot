@@ -524,6 +524,7 @@ fn a_finished_compaction_reads_what_it_won_back_and_an_unfinished_one_keeps_the_
         kept: 2,
         model: "a-model".to_string(),
         usage,
+        summary: "a summary".to_string(),
     };
     let mut session = having_sent(&["first question"]);
     session.measured(90_000, 100_000, false);

@@ -146,6 +146,7 @@ mod tests {
                     stated: true,
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             },
             "the split was not the latest report's"
         );

@@ -21,7 +21,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Every kind of question. A kind added to `Kind` must be added here, or the loss of every client
 /// that could answer it is not tested for it.
-const KINDS: [Kind; 16] = [
+const KINDS: [Kind; 17] = [
     Kind::Write,
     Kind::Run,
     Kind::Output,
@@ -36,6 +36,7 @@ const KINDS: [Kind; 16] = [
     Kind::McpCall,
     Kind::McpMove,
     Kind::Host,
+    Kind::Path,
     Kind::PluginHook,
     Kind::Ask,
 ];

@@ -1438,6 +1438,7 @@ fn a_summary_that_came_back_is_kept_though_a_stop_landed_with_it() {
         kept: 2,
         model: "a-model".to_string(),
         usage: Default::default(),
+        summary: "a summary".to_string(),
     };
 
     compact_ended(&mut session, 100_000, &Ok(Some(summary)), true);
