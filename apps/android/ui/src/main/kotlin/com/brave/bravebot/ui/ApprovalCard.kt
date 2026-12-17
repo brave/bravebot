@@ -83,7 +83,11 @@ private fun CardContent(card: CardState, actions: ChatActions, modifier: Modifie
                         onClick = { scope.launch { actions.decide(request, false) } },
                         enabled = card.answers.enabled,
                     ) {
-                        RunsText(card.answers.reject, Type.body, roles.inkPrimary)
+                        RunsText(
+                            card.answers.reject,
+                            Type.body,
+                            if (card.answers.enabled) roles.inkPrimary else roles.inkDisabled,
+                        )
                     }
                     Button(
                         onClick = { scope.launch { actions.decide(request, true) } },

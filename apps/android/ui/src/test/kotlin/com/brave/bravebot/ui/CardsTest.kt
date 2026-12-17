@@ -227,7 +227,7 @@ class CardsTest {
             said,
         )
         assertEquals(listOf("nothere:ON_THE_COMPUTER", "wayout:ANOTHER_DEVICE"), notHere.words())
-        val fetch = cardOf(card(CardBody.Ask(emptyList(), false)), said)
-        assertEquals(listOf("nothere:NOT_THIS_DEVICE", "wayout:CANCEL_THE_TURN"), fetch.words())
+        val ask = cardOf(card(CardBody.Ask(emptyList(), false)), said)
+        assertEquals(listOf("nothere:NOT_THIS_DEVICE", "wayout:CANCEL_THE_TURN"), ask.words())
     }
 }
