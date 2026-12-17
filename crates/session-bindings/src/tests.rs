@@ -2591,7 +2591,9 @@ fn the_replay_build_carries_the_recorded_session() {
 
 /// The recorded session is what the debug app shows, so every row of it must read, and the
 /// question it asks must be one the phone can answer, or the person sees "could not be shown" and
-/// nothing to approve. The recording once held payloads of shapes the presenter does not read.
+/// nothing to approve. A row whose payload has a shape the presenter does not read shows as
+/// unreadable, and so fails this test.
+#[cfg(feature = "replay")]
 #[test]
 fn the_recorded_session_reads_completely_and_its_question_can_be_answered() {
     let queue = Arc::new(Queue::default());
