@@ -652,7 +652,7 @@ try {
     await page.locator('.tooltip-anchor').waitFor({ state: 'detached', timeout: PATIENCE })
     for (const scheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: scheme })
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await within(page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))), PATIENCE, 'two frames to be drawn')
       await settled()
       await page.screenshot({ path: `/tmp/bravebot-ui/${name}-${scheme}.png` })
     }
