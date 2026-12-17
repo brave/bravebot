@@ -23,7 +23,8 @@ use super::{
     Worked, Working, adopt_and_say, collect_delegates, collect_jobs, fire_hooks,
     narrate_between_calls, note_rules_added, record_answer, rule_notices, say_prompt_notices,
     show_what_running_jobs_have_printed, stopped_at, take_interjections, take_session_messages,
-    take_team_messages, tell_of_kept_jobs, token_limit_reached, wait_for_a_wake,
+    take_team_messages, tell_of_kept_jobs, time_limit_reached, token_limit_reached,
+    wait_for_a_wake,
 };
 use crate::backend::BackendError;
 use crate::confirm::Confirmer;
@@ -487,9 +488,11 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
                 reporter.inference_interval(interval);
                 state.spent.inference += interval.duration();
             }
-            state
-                .account
-                .add_unbudgeted_call(released.usage, released.completed);
+            state.account.add_unbudgeted_call(
+                crate::outcome::Purpose::Check,
+                released.usage,
+                released.completed,
+            );
             if released.stopped.is_some() {
                 stopped = released.stopped;
             }
@@ -565,11 +568,13 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // The person's own limit on the run, which ends it where the session limit above asks
     // (TURN-14). Nobody is asked: a run that has one has nobody to ask, and raising a limit
     // the person set is theirs to do by running it again.
-    if let Some(reached) = token_limit_reached(task, state) {
+    if let Some(reached) =
+        token_limit_reached(task, state).or_else(|| time_limit_reached(task, state))
+    {
         return Err(stopped_at(policy, state.steps, reached));
     }
 
-    compact_if_due(
+    let shortened = compact_if_due(
         config,
         egress,
         task.account_session(),
@@ -605,12 +610,24 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
             Some(_) => None,
         },
     )?;
+    // The size the last reply reported is of the conversation before it was shortened. Kept, the
+    // projection below would count a request that is no longer the one that will be sent. The
+    // next reply reports a size of its own, and no projection is made until then (TURN-14).
+    if shortened {
+        state.last_request_tokens = 0;
+    }
 
     // Again, because the summary a compaction asks for spends tokens of its own, and the
     // request that follows it is the one this limit is meant to hold back (TURN-14).
-    if let Some(reached) = token_limit_reached(task, state) {
+    if let Some(reached) =
+        token_limit_reached(task, state).or_else(|| time_limit_reached(task, state))
+    {
         return Err(stopped_at(policy, state.steps, reached));
     }
+
+    // After both stops above, so a limit already reached ends the run as it always did, and after
+    // the compaction, which spends tokens of its own (TURN-14).
+    wrap_up_before_token_limit(task, state, policy, reporter, conversation);
     Ok(())
 }
 
@@ -658,7 +675,24 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
     if completion.cut_off.is_some() {
         completion.calls.clear();
     }
-    state.account.add_request(completion.usage);
+    state
+        .account
+        .add_request(crate::outcome::Purpose::Planner, completion.usage);
+    state.last_request_tokens = completion.usage.total();
+    // Attributed to what the request was sent to, which the round set from the configuration
+    // before sending and no reply can change (SESSION-42).
+    if let Some((provider, model)) = &state.sent_to {
+        let served = crate::outcome::Served::of(provider, model, completion.usage);
+        policy.record_request_served(
+            state.steps,
+            &served.provider,
+            &served.model,
+            served.tokens,
+            served.input_tokens,
+            served.output_tokens,
+        );
+        reporter.request_served(served);
+    }
     state.account.context_tokens = completion.context_tokens;
     conversation.measured(state.account.context_tokens);
     reporter.request_spent(
@@ -1186,6 +1220,51 @@ pub(super) fn stop_at_token_budget<R: Reporter>(
     true
 }
 
+/// Take the tools away from the next request of a run whose token limit that request is projected
+/// to reach, so the run ends with an answer and reports the limit (TURN-14).
+///
+/// The projection is the tokens the run has spent plus what the planner's latest request came to,
+/// both as the backends reported them: the next request sends the conversation again with the reply
+/// and the tool results added, so it costs at least that. Nothing a reply or a tool result says is
+/// read, and a size is never measured. No projection is made before a request has reported, from a
+/// backend that reported nothing, or once the limit is spent, which the hard stop decides. A run
+/// whose tools are already gone, as a bound on rounds takes them, is already on its last request.
+/// The seconds limit is not projected: it stops a run at the instant it is reached (TURN-14).
+pub(super) fn wrap_up_before_token_limit<S: Sink, R: Reporter>(
+    task: &Task,
+    state: &mut State<'_>,
+    policy: &mut Policy<'_, S>,
+    reporter: &mut R,
+    conversation: &mut Conversation,
+) {
+    let Some(most) = task.limits.tokens else {
+        return;
+    };
+    let spent = state.account.tokens;
+    if !state.may_call_tools
+        || state.wrapped_up_at.is_some()
+        || state.last_request_tokens == 0
+        || spent >= most
+        || spent.saturating_add(state.last_request_tokens) < most
+    {
+        return;
+    }
+    state.may_call_tools = false;
+    state.wrapped_up_at = Some(most);
+    policy.record_run_wrap_up(state.steps, "tokens", spent, most);
+    reporter.narration(t!(run_limit_wrap_up_narration, spent = spent, most = most));
+    conversation.push_composed_from(
+        Message::user(format!(
+            "{TOOL_BUDGET_SPENT} You have spent {spent} of the {most} tokens this run may spend, \
+             and another request like your last would pass that. This request is your last and \
+             has no tool calls. Answer now with what you know. If the work is not finished, say \
+             what you found and what is left to do."
+        )),
+        Composed::Notice,
+        Provenance::Driver,
+    );
+}
+
 /// Whether `tokens` of a `budget` leave a delegate near the end of it: four fifths spent, or
 /// fewer tokens left than two requests at the current context size cost, since every request
 /// counts the whole context again. False once the budget is spent, which
@@ -1497,7 +1576,7 @@ pub(super) enum Recovery {
     /// Ask again: a message was added, a compaction is waiting, or the turn moved to its fallback.
     Retry,
     /// The request was answered.
-    Proceed(Completion),
+    Proceed(Box<Completion>),
 }
 
 /// What a turn has already done about a request that did not succeed. Each is done once, which is
@@ -1685,7 +1764,7 @@ pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
         }
         other => other?,
     };
-    Ok(Recovery::Proceed(completion))
+    Ok(Recovery::Proceed(Box::new(completion)))
 }
 
 /// The request for one round: the conversation under the system prompt, the turn's effort and
@@ -2060,6 +2139,9 @@ fn fire_compacted<R: Reporter>(
 ///
 /// Once a summary has been adopted, the hooks declared for `compacted` run (HOOK-2). They read
 /// nothing of the summary and decide nothing about the turn, which goes on as it would have.
+///
+/// Returns whether the conversation was made shorter, by dropping old tool results, by a cut or by
+/// a summary. A measurement of its size taken before that no longer describes it.
 #[expect(
     clippy::too_many_arguments,
     reason = "the arguments are the turn's collaborators, its spend and step counters, the compaction flag and the hooks"
@@ -2081,11 +2163,12 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     retries: &mut Retries,
     retrieving: Option<Retrieving<'_>>,
     afterwards: Option<AfterCompacting<'_>>,
-) -> Result<(), TurnError> {
+) -> Result<bool, TurnError> {
     // Before the request rather than after the reply that overflowed. The figure being
     // compared is the last round's, so this is one round late by construction, which is why
     // the budget sits below any window rather than at it.
     let mut shortened = false;
+    let mut masked = false;
     // The cheaper step first (COMPACT-18): drop what old tool results hold, and summarise only
     // if that was not enough. A refused request has no figure to lower, so it goes straight on.
     if retries.refused.is_none()
@@ -2093,6 +2176,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
         && account.context_tokens >= config.context_budget
         && conversation.mask_old_results().is_some()
     {
+        masked = true;
         account.context_tokens = conversation.last_request_tokens();
         reporter.spent(crate::outcome::Spent {
             timing: spent.finish(&*account),
@@ -2119,7 +2203,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
             (account, spent),
         ) {
             Retrieved::Cut => shortened = true,
-            Retrieved::AsItIs => return Ok(()),
+            Retrieved::AsItIs => return Ok(masked),
             Retrieved::Compact(why) => fell_back = why,
         }
     }
@@ -2139,7 +2223,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
         if let Err(error) = &summary
             && let Some(usage) = error.completed_usage()
         {
-            account.add_request(usage);
+            account.add_request(crate::outcome::Purpose::Compaction, usage);
             reporter.spent(crate::outcome::Spent {
                 timing: spent.finish(&*account),
                 ..*account
@@ -2148,7 +2232,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
         match summary {
             Ok(Some(done)) => {
                 shortened = true;
-                account.add_request(done.usage);
+                account.add_request(crate::outcome::Purpose::Compaction, done.usage);
                 spent.compactions += 1;
                 // The figure measured the conversation the summary replaced.
                 reporter.spent(crate::outcome::Spent {
@@ -2197,7 +2281,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     {
         return Err(error.into());
     }
-    Ok(())
+    Ok(shortened || masked)
 }
 
 /// What the turn does once its rounds have returned, whatever way they ended: end the jobs it
@@ -2365,6 +2449,7 @@ pub(super) fn tools_for_a_call<'a>(
         profile: task.profile.as_deref(),
         cache: task.cache.as_deref(),
         remembering: task.remembering.as_deref(),
+        deadline: state.deadline,
         budget_left: task
             .delegate
             .as_ref()
@@ -2810,8 +2895,10 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     match output.usage_is_unbudgeted {
         true => state
             .account
-            .add_unbudgeted_call(output.usage, output.requested()),
-        false => state.account.add_call(output.usage, output.requested()),
+            .add_unbudgeted_call(output.purpose, output.usage, output.requested()),
+        false => state
+            .account
+            .add_call(output.purpose, output.usage, output.requested()),
     }
     reporter.spent(crate::outcome::Spent {
         timing: state.spent.finish(&state.account),

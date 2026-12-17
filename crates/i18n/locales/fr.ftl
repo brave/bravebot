@@ -194,7 +194,8 @@ cli-option-approve-input-lines = Laisser le programme qui envoie les lignes appr
 cli-option-output-schema = Exiger que la réponse respecte le schéma JSON de ce fichier ; avec --json, la valeur est dans « structured »
 cli-option-goal = Travailler vers cette condition : après chaque tour, un juge dit si elle est remplie, et le travail est renvoyé jusqu'à ce qu'elle le soit ; termine avec le statut 7 si elle ne l'est jamais
 cli-option-max-rounds = Arrêter l'exécution quand l'agent demande plus de cycles d'appels d'outils que ce nombre, avec le statut 8
-cli-option-max-tokens = Arrêter l'exécution avant une requête une fois ce nombre de jetons dépensé, avec le statut 8
+cli-option-max-tokens = Arrêter l'exécution avant une requête une fois ce nombre de jetons dépensé, avec le statut 8 ; une exécution dont la requête suivante dépasserait ce nombre répond à sa dernière requête sans outils, aussi avec le statut 8
+cli-option-max-seconds = Arrêter l'exécution avant une requête une fois ce nombre de secondes écoulé, avec le statut 8 ; avec 30 secondes ou moins restantes, aucun délégué n'est démarré
 cli-option-incognito = Ne rien écrire dans ~/.bravebot : ni historique, ni session, ni préférence
 cli-option-safe =
     Ne charger ni hooks, ni skills, ni définitions, ni serveurs MCP, ni AGENTS.md. La connexion, le modèle et les permissions s'appliquent toujours
@@ -336,6 +337,7 @@ cli-input-lines-session-unsaved = le tour précédent n'a écrit aucun enregistr
 cli-output-schema-not-with-a-manifest = --output-schema est incompatible avec --mode manifest, qui donne une réponse par étape et aucune pour l'exécution
 cli-max-rounds-needs-a-count = --max-rounds demande un nombre entier de 1 à { $most }
 cli-max-tokens-needs-a-count = --max-tokens demande un nombre entier de jetons, 1 ou plus
+cli-max-seconds-needs-a-count = --max-seconds demande un nombre entier de secondes, 1 ou plus
 cli-limit-not-with-a-manifest = { $flag } est incompatible avec --mode manifest, qui planifie tout le déroulement d'abord et ne fait aucun cycle d'appels d'outils
 cli-limit-not-with-a-goal = { $flag } est incompatible avec --goal, qui renvoie le travail pour des tours supplémentaires et compterait la limite à nouveau dans chacun
 cli-output-schema-not-served = --output-schema est incompatible avec { $model }, auquel on ne peut pas demander une réponse conforme à un schéma
@@ -733,6 +735,11 @@ doctor-settings-home-only-ignored =
 # unité est écartée, de sorte que la question sur la dépense est posée au chiffre que la personne a écrit.
 doctor-settings-limit-ignored =
     limit dans { $path } n'est pas appliqué : il peut abaisser la limite de ~/.bravebot/settings.json et ne peut ni la supprimer, ni la relever, ni la compter dans une autre unité
+# Une copie de travail peut poser la question avant la limite plus tôt, et non plus tard, de sorte
+# qu'une part plus petite que celle de la personne, ou une valeur qui ne se lit pas comme une part,
+# est écartée et la part de la personne reste.
+doctor-settings-limit-ask-percent-left-ignored =
+    limitAskPercentLeft dans { $path } n'est pas appliqué : il peut relever la part de la limite restante de ~/.bravebot/settings.json, ce qui pose la question plus tôt, et ne peut ni l'abaisser ni la supprimer
 # Une copie de travail peut désactiver la vérification de mise à jour au démarrage et ne peut pas la
 # réactiver : un `true` posé sur le `false` de la personne est écarté et la vérification reste désactivée.
 doctor-settings-update-check-ignored =
@@ -986,9 +993,18 @@ spend-limit-without-a-limit = Continuer sans limite
 spend-limit-raised = la limite de la session est maintenant de { $limit } { $unit }
 spend-limit-lifted = la session n'a plus de limite
 spend-limit-stopped = arrêté à la limite de la session : { $spent } { $unit } dépensés pour une limite de { $limit }
+# Posée une fois, avant la limite, quand ce qui en reste est au plus la part choisie par la personne.
+spend-limit-ahead = Cette session a dépensé { $spent } sur sa limite de { $limit } { $unit }, et il en reste { $left }. Continuer sous cette limite, ou s'arrêter ici.
+spend-limit-go-on = Continuer sous cette limite
+spend-limit-stopped-ahead = arrêté avant la limite de la session : { $spent } { $unit } dépensés pour une limite de { $limit }
 # Ce que dit une exécution arrêtée par une limite que son auteur lui a donnée, avant le cycle ou la requête qu'elle aurait faits.
 run-limit-rounds = arrêt à la limite de cycles d'appels d'outils ({ $most }) : le planificateur en a demandé un autre, qui n'a pas été exécuté
 run-limit-tokens = arrêt à la limite de jetons ({ $most }) : { $spent } ont été dépensés et la requête suivante n'a pas été envoyée
+run-limit-seconds = arrêt à la limite de secondes ({ $most }) : { $spent } s'étaient écoulées et la requête suivante n'a pas été envoyée
+# Ce que dit une exécution qui a répondu à une limite que son auteur lui a donnée : la requête suivante devait l'atteindre, la dernière a donc été envoyée sans outils.
+run-limit-wrapped-up-tokens = limite de jetons ({ $most }) atteinte avec { $spent } dépensés : l'exécution a dû répondre sans outils, et voici cette réponse
+# Dit parmi les lignes d'un cycle quand la requête suivante doit atteindre la limite de jetons que son auteur a donnée à l'exécution.
+run-limit-wrap-up-narration = { $spent } des { $most } jetons que cette exécution peut dépenser sont dépensés, il lui reste donc une requête, sans outils, pour répondre avec ce qu'elle a
 repeated-call-refused = { $tool } n'a pas été exécuté : le même appel { $count } fois de suite
 ceiling-stop-answer-now = le modèle a atteint sa limite de sortie de { $tokens } jetons ; il lui est demandé une réponse plus courte
 ceiling-stop-ends-in-call = le modèle a de nouveau atteint sa limite de sortie de { $tokens } jetons en écrivant un appel à { $tool }, qui n'a donc pas été fait, et cette réponse s'arrête là où elle s'est arrêtée ; relevez BRAVEBOT_OUTPUT_BUDGET ou demandez moins en un seul tour
@@ -5422,7 +5438,7 @@ auth-status-google-account-nowhere = il n'y a nulle part où garder une connexio
 auth-status-google-account-none = aucune connexion Google propre à bravebot n'est enregistrée
 doctor-gateway-token-google-cloud = aucun requis (la CLI Google Cloud fournit un jeton d'accès)
 schedule-usage = schedule accepte add, list, remove, pause, resume et clear avec un numéro, pending avec ou sans numéro, run-now avec un numéro, ou history avec ou sans numéro
-schedule-add-usage = schedule add accepte --cron et cinq champs entre guillemets, --prompt et le texte, et peut y ajouter --dir et un répertoire, --scheduler et crontab, launchd ou systemd, --deliver-to et le chemin absolu d'un programme, --quiet, et --accept-edits ou --dangerously-skip-permissions
+schedule-add-usage = schedule add accepte --cron et cinq champs entre guillemets, --prompt et le texte, et peut y ajouter --dir et un répertoire, --scheduler et crontab, launchd ou systemd, --deliver-to et le chemin absolu d'un programme, --quiet, --cap et une limite comme 500k ou "40 credits" entre guillemets avec --per et day, week, month ou year et éventuellement --zone et le nom d'un fuseau horaire, et --accept-edits ou --dangerously-skip-permissions
 schedule-add-needs-a-terminal = schedule add se tape dans un terminal, pour qu'une exécution ne puisse pas ajouter une entrée qui s'exécutera de nouveau.
 schedule-add-mode-on-the-command-line = une entrée ajoutée ici ne peut que lire. Pour que son exécution puisse écrire, ajoutez-la avec bravebot schedule add en ligne de commande et donnez-y --accept-edits ou --dangerously-skip-permissions.
 schedule-command-unclosed-quote = /schedule : un guillemet est ouvert et jamais fermé.
@@ -5454,6 +5470,8 @@ schedule-history-none = Aucune exécution planifiée n'est enregistrée.
 schedule-history-row = { $id }  { $when }  { $outcome }  statut { $status }  { $duration }  session { $session }  jetons { $tokens }
 schedule-state-failing = en échec ({ $count } échecs consécutifs)
 schedule-flag-quiet = silencieuse
+schedule-skipped-capped = la planification { $id } a dépensé son plafond pour cette période, donc ce déclenchement a été ignoré.
+schedule-flag-cap = { $limit } par { $period } en { $zone }, { $left } restants
 
 # The words the phone's apps draw for the states the session presenter gives (LOCALE-9).
 # The presenter names each by id in crates/session-presenter/src/messages.rs, and the phone's

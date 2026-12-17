@@ -68,7 +68,7 @@ const fn flag(long: &'static str, short: Option<char>, value: bool) -> Flag {
     Flag { long, short, value }
 }
 
-const FLAGS: [Flag; 56] = [
+const FLAGS: [Flag; 57] = [
     flag("interactive", Some('i'), true),
     flag("plain", None, false),
     flag("handle-uri", None, true),
@@ -113,6 +113,7 @@ const FLAGS: [Flag; 56] = [
     flag("goal", None, true),
     flag("max-rounds", None, true),
     flag("max-tokens", None, true),
+    flag("max-seconds", None, true),
     flag("incognito", None, false),
     flag("safe", None, false),
     flag("locked", None, false),

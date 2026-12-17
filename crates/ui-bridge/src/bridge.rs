@@ -1418,7 +1418,9 @@ impl Bridge {
     /// same way in `Session::adopt_limit`.
     fn spend_limit(&self, project: &std::path::Path) -> bravebot_agent::SpendLimit {
         let settings = crate::settings::layers(Some(project), self.settings.as_deref());
-        bravebot_agent::SpendLimit::new(settings.limit())
+        let limit = bravebot_agent::SpendLimit::new(settings.limit());
+        limit.set_ask_percent_left(settings.limit_ask_percent_left());
+        limit
     }
 
     /// The mode a session opened in `project` starts in: auto where the person's own settings say
@@ -3690,6 +3692,8 @@ impl Bridge {
         state.split = snapshot.split;
         state.spend = snapshot.spend;
         state.timing = snapshot.timing;
+        // The requests of the turns gone are not the session's any more (SESSION-42).
+        bravebot_agent::outcome::Served::truncate_to_turn(&mut state.served, snapshot.turns);
         // The snapshot's approvals that are still held. The terminal takes the snapshot's whole,
         // which is the same set there, since its approvals only grow; here one can be revoked
         // after the turn that is being undone, and a rewind must not hand it back.
@@ -5608,6 +5612,9 @@ fn session_stats(request: &Request) -> Result<Value, Failure> {
             "unexplainedUncachedTokens": totals.all.split.cache_misses.unexplained_uncached_tokens(),
             "note": totals.all.unexplained_note(),
         },
+        // What the services said the requests cost, null where no record holds one. Display only
+        // (SESSION-43): the figures above are tokens and this is never added to them.
+        "reportedCost": totals.all.reported_cost_note(),
     }))
 }
 
@@ -6597,6 +6604,11 @@ fn work(work: Work) {
     }
 
     state.turns = turn;
+    // Each request the turn completed, whichever way it ends: a failed turn's requests still cost
+    // what they measured (SESSION-42).
+    for served in reporter.take_served() {
+        bravebot_agent::outcome::Served::record_under(&mut state.served, turn, served);
+    }
     let ended = match &outcome {
         Ok(_) => bravebot_session::sessions::StoredOutcome::Completed,
         Err(error) => bravebot_session::sessions::StoredOutcome::ended_by(
@@ -7413,6 +7425,7 @@ pub(crate) fn save(
     // left open (OPEN-6).
     handle.set_work(state.work);
     handle.set_written(&state.written);
+    handle.set_served(state.served.clone());
 
     let checkouts = state
         .kept

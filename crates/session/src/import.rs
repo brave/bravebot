@@ -217,6 +217,7 @@ fn record_of(project: &Path, found: &Found) -> Record {
         asides: Vec::new(),
         notes: Vec::new(),
         injected_facts: Default::default(),
+        served: Vec::new(),
         work: Default::default(),
         written: Vec::new(),
         manifest: None,

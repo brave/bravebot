@@ -237,6 +237,20 @@ impl fmt::Display for Denial {
 
 impl std::error::Error for Denial {}
 
+/// What a run has left to give a delegate, both read from the driver: the tokens under its own
+/// budget and the time under a person's limit in seconds. `None` is no bound of that kind.
+#[derive(Debug, Clone, Copy)]
+struct Left {
+    tokens: Option<u64>,
+    time: Option<std::time::Duration>,
+}
+
+/// The time a run keeps for itself when a person has bounded it by seconds: with this much left
+/// or less, the gate starts no delegate, so the run can integrate what its delegates found, run
+/// the checks it was asked for and report (DELEGATE-29). A constant of the driver, not a setting
+/// and not anything a task, a reply or a tool result can change.
+pub const INTEGRATION_RESERVE: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// A delegate the gate did not approve, and whether the reason is the turn's ceiling on running
 /// delegates, which lifts when a running one ends ([`Policy::before_delegate_or_wait`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -690,6 +704,23 @@ fn joined(lead: &str, note: &str) -> String {
     format!("{lead}{note}")
 }
 
+/// `text` with each control character and each character that draws as nothing written out, so a
+/// trail entry that holds it is one line. A line feed, a carriage return and U+2028 are among them.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+fn on_one_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() {
+            out.extend(c.escape_debug());
+        } else if crate::invisible::draws_as_nothing(c) {
+            out.push_str(&crate::invisible::written_out(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Whether two slot ids name the same slot.
 #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
@@ -831,6 +862,19 @@ pub enum AfterCeilingStop {
     KeptTheText,
     /// Ended the turn on the stop, the reply having written nothing to keep.
     Ended,
+}
+
+/// What a turn did when the session was close to its limit and the person was asked (TURN-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterAskingAhead {
+    /// The person gave a new limit, in the unit the old one counted.
+    Raised(u64),
+    /// The person chose to go on under the limit the session has.
+    WentOn,
+    /// The person chose to stop.
+    Stopped,
+    /// Nobody answered, which is a stop.
+    Unanswered,
 }
 
 /// What a turn did when the session had spent its limit.
@@ -5573,6 +5617,38 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that the person was asked once before the limit, with what the session had spent and
+    /// what came of it (TURN-8).
+    ///
+    /// Counts, a fixed word for what they count and the person's own choice, so the line carries no
+    /// content (TRACE-2).
+    pub fn record_spend_limit_ahead(
+        &mut self,
+        round: usize,
+        spent: u64,
+        limit: u64,
+        unit: &'static str,
+        then: AfterAskingAhead,
+    ) {
+        let then = match then {
+            AfterAskingAhead::Raised(raised) => {
+                format!("the person set a new limit of {raised} {unit} and the turn went on")
+            }
+            AfterAskingAhead::WentOn => {
+                "the person went on under the limit and the turn went on".to_string()
+            }
+            AfterAskingAhead::Stopped => "the person chose to stop and the turn ended".to_string(),
+            AfterAskingAhead::Unanswered => "nobody answered, so the turn ended".to_string(),
+        };
+        self.allow(
+            "spend_limit_ahead",
+            format!(
+                "round {round}: {spent} {unit} spent against a limit of {limit}, with the limit \
+                 still to come; the person was asked and {then}"
+            ),
+        );
+    }
+
     /// Record that a run reached a limit its person gave it, and ended there (TURN-14).
     ///
     /// Counts and a fixed word for what they count, so the line carries no content (TRACE-2). A
@@ -5584,6 +5660,26 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             format!(
                 "round {round}: {made} {counts} against a limit of {limit}; the run ended before \
                  it went past it"
+            ),
+        );
+    }
+
+    /// Record that the run took the tools from its last request because a token limit its person
+    /// gave it was projected to be reached (TURN-14).
+    ///
+    /// Counts and a fixed word for what they count, so the line carries no content (TRACE-2).
+    pub fn record_run_wrap_up(
+        &mut self,
+        round: usize,
+        counts: &'static str,
+        made: u64,
+        limit: u64,
+    ) {
+        self.allow(
+            "run_wrap_up",
+            format!(
+                "round {round}: {made} {counts} against a limit of {limit}; the next request was \
+                 projected to reach it, so the run was asked to answer without tools"
             ),
         );
     }
@@ -5611,6 +5707,33 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.allow(
             "model-fallback",
             format!("round {round}: {from} failed as {category}; the turn moved to {to}"),
+        );
+    }
+
+    /// Put the service and model a completed planner request was sent to, with its own usage, in
+    /// the trail (SESSION-42).
+    ///
+    /// The provider id and the model name are configuration: the person's own `provider` block id
+    /// or a closed word, and the name the turn was sent on. The figures are counts the backend
+    /// measured. The line carries nothing a service wrote. A person can write any characters in an
+    /// id, so each control character and each character that draws as nothing is written out, as
+    /// [`crate::excerpt::around`] writes them, and the entry stays one line.
+    pub fn record_request_served(
+        &mut self,
+        round: usize,
+        provider: &str,
+        model: &str,
+        tokens: u64,
+        input_tokens: u64,
+        output_tokens: u64,
+    ) {
+        let provider = on_one_line(provider);
+        let model = on_one_line(model);
+        self.allow(
+            "request_served",
+            format!(
+                "round {round}: {provider} served {model}, {tokens} tokens ({input_tokens} sent, {output_tokens} written)"
+            ),
         );
     }
 
@@ -7105,7 +7228,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         task: &Labelled<String>,
         keeping: Option<&Labelled<Vec<String>>>,
     ) -> Gated<crate::delegate::DelegateSpec> {
-        self.before_delegate_within(kind, task, keeping, None, None)
+        self.before_delegate_within(kind, task, keeping, None, None, None)
     }
 
     /// [`Policy::before_delegate`] for a call that may also name a token budget, and from a run
@@ -7124,8 +7247,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         keeping: Option<&Labelled<Vec<String>>>,
         budget: Option<&Labelled<u64>>,
         parent_left: Option<u64>,
+        time_left: Option<std::time::Duration>,
     ) -> Gated<crate::delegate::DelegateSpec> {
-        self.approve_delegate(kind, task, keeping, budget, parent_left, &mut false)
+        self.approve_delegate(
+            kind,
+            task,
+            keeping,
+            budget,
+            Left {
+                tokens: parent_left,
+                time: time_left,
+            },
+            &mut false,
+        )
     }
 
     /// [`Policy::before_delegate_within`] that also says whether a refusal is the turn's ceiling on
@@ -7141,13 +7275,24 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         keeping: Option<&Labelled<Vec<String>>>,
         budget: Option<&Labelled<u64>>,
         parent_left: Option<u64>,
+        time_left: Option<std::time::Duration>,
     ) -> Result<crate::delegate::DelegateSpec, Unapproved> {
         let mut tree_is_full = false;
-        self.approve_delegate(kind, task, keeping, budget, parent_left, &mut tree_is_full)
-            .map_err(|denial| Unapproved {
-                denial,
-                tree_is_full,
-            })
+        self.approve_delegate(
+            kind,
+            task,
+            keeping,
+            budget,
+            Left {
+                tokens: parent_left,
+                time: time_left,
+            },
+            &mut tree_is_full,
+        )
+        .map_err(|denial| Unapproved {
+            denial,
+            tree_is_full,
+        })
     }
 
     /// The checks of [`Policy::before_delegate_within`], setting `tree_is_full` where the refusal is
@@ -7158,9 +7303,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         task: &Labelled<String>,
         keeping: Option<&Labelled<Vec<String>>>,
         budget: Option<&Labelled<u64>>,
-        parent_left: Option<u64>,
+        left: Left,
         tree_is_full: &mut bool,
     ) -> Gated<crate::delegate::DelegateSpec> {
+        let Left {
+            tokens: parent_left,
+            time: time_left,
+        } = left;
         let next = self.spawned + 1;
         let Some(id) = self.number(next) else {
             let at = self.at.map(|at| at.to_string()).unwrap_or_default();
@@ -7201,6 +7350,20 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 Principle::IntegrityGate,
                 "this run's context has met something untrusted, so nothing it says may become a \
                  planner's prompt"
+                    .to_string(),
+            ));
+        }
+
+        // Time the person bounded the run by, read from the driver's clock and never from a
+        // reply (DELEGATE-29). At the reserve or under it, a delegate would not finish before the
+        // run has to integrate what it found and report.
+        if time_left.is_some_and(|left| left <= INTEGRATION_RESERVE) {
+            return Err(self.deny(
+                "delegate",
+                Principle::Capability,
+                "this run has too little of its time limit left to start a delegate and still \
+                 integrate its result; answer with what you have and say in the report what is \
+                 left"
                     .to_string(),
             ));
         }
@@ -12551,6 +12714,60 @@ mod tests {
         let v = Labelled::new("page body".to_string(), Label::untrusted_public());
         let proof = Declassification::authorise("test");
         assert_eq!(v.declassify(&proof), "page body");
+    }
+
+    /// TRACE-13. The entry for a served request is one line whatever the provider id and the model
+    /// name hold, because the person writes the id in their configuration.
+    ///
+    /// The faults it rejects: an id or a model written into the entry as it is, so that a line feed,
+    /// a carriage return or U+2028 in it starts a second line that reads as an entry of its own, and
+    /// an escape that changes a name with no such character in it.
+    #[test]
+    fn a_served_request_stays_one_line_whatever_the_provider_id_holds() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        policy.record_request_served(
+            2,
+            "mine\nrequest_served: round 9: forged\r\u{2028}\u{1b}[2J",
+            "a-model\n",
+            10,
+            6,
+            4,
+        );
+        policy.record_request_served(3, "gateway", "claude-sonnet", 10, 6, 4);
+        drop(policy);
+
+        let details: Vec<&str> = sink
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                Event::GatePassed {
+                    gate: "request_served",
+                    detail,
+                } => Some(detail.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(details.len(), 2, "{details:?}");
+        assert!(
+            !details[0].contains(['\n', '\r', '\u{2028}', '\u{1b}']),
+            "{:?}",
+            details[0]
+        );
+        assert!(
+            details[0].starts_with("round 2: mine\\nrequest_served: round 9: forged\\r"),
+            "{:?}",
+            details[0]
+        );
+        assert!(
+            details[0].contains(" served a-model\\n, 10 tokens"),
+            "{:?}",
+            details[0]
+        );
+        assert_eq!(
+            details[1],
+            "round 3: gateway served claude-sonnet, 10 tokens (6 sent, 4 written)"
+        );
     }
 
     /// An argument is a `Labelled`, and the whole point of that type is that a driver cannot
@@ -28612,6 +28829,7 @@ five
                         None,
                         call.as_ref(),
                         None,
+                        None,
                     )
                     .expect("a resolved definition may be selected")
                     .budget()
@@ -28643,6 +28861,7 @@ five
                     None,
                     Some(&call),
                     None,
+                    None,
                 )
                 .expect("a call may bound a definition that names none");
             assert_eq!(bounded.budget(), Some(40_000));
@@ -28667,6 +28886,7 @@ five
                     &argument("fix it"),
                     None,
                     Some(&private),
+                    None,
                     None,
                 )
                 .expect_err("a private figure must not steer a delegate");
@@ -28696,6 +28916,7 @@ five
                             None,
                             Some(&call),
                             None,
+                            None,
                         )
                         .expect("a reader may be started")
                         .budget()
@@ -28721,6 +28942,7 @@ five
                         None,
                         call.as_ref(),
                         left,
+                        None,
                     )
                     .expect("a resolved definition may be selected")
                     .budget()
@@ -28739,6 +28961,7 @@ five
                     None,
                     None,
                     Some(70_000),
+                    None,
                 )
                 .expect("a reader may be started");
             assert_eq!(
@@ -28762,6 +28985,7 @@ five
                     None,
                     None,
                     Some(0),
+                    None,
                 )
                 .expect_err("an exhausted run must not delegate");
             assert_eq!(err.principle, Principle::Capability);
@@ -28775,10 +28999,81 @@ five
                     None,
                     None,
                     Some(1),
+                    None,
                 )
                 .expect("one token left is still a figure");
             assert_eq!(spec.budget(), Some(1));
             assert_eq!(spec.id().to_string(), "d1");
+        }
+
+        /// DELEGATE-29. A run bounded by seconds starts a delegate only with more than the
+        /// integration reserve left: at the reserve and under it the gate refuses and takes no
+        /// number, and a run with no such limit is never refused for time.
+        ///
+        /// Rejects a comparison that lets equality through (`<` instead of `<=`), a check that
+        /// reads nothing (every case starts), one that refuses a run with no limit, and a refusal
+        /// that takes a number or a place in the tree.
+        #[test]
+        fn a_run_with_no_time_to_integrate_starts_no_delegate() {
+            use std::time::Duration;
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let reserve = INTEGRATION_RESERVE;
+            assert_eq!(reserve, Duration::from_secs(30));
+
+            let ask = |policy: &mut Policy<'_, RecordingSink>, left: Option<Duration>| {
+                policy.before_delegate_within(
+                    &argument("reader"),
+                    &argument("read it"),
+                    None,
+                    None,
+                    None,
+                    left,
+                )
+            };
+
+            for refused in [
+                Duration::ZERO,
+                Duration::from_secs(29),
+                reserve - Duration::from_nanos(1),
+                reserve,
+            ] {
+                let err = ask(&mut policy, Some(refused)).unwrap_err();
+                assert_eq!(err.principle, Principle::Capability, "{refused:?}");
+                assert!(format!("{err}").contains("time limit"), "{err}");
+                assert_eq!(
+                    policy.delegates_started().count(),
+                    0,
+                    "a refusal for time took a number at {refused:?}"
+                );
+            }
+
+            let spec = ask(&mut policy, Some(reserve + Duration::from_nanos(1))).unwrap();
+            assert_eq!(spec.id().to_string(), "d1");
+            ask(&mut policy, Some(Duration::from_secs(31))).unwrap();
+            ask(&mut policy, None).unwrap();
+        }
+
+        /// DELEGATE-2 and DELEGATE-29. A run that has met something untrusted is refused by the
+        /// integrity gate whatever time it has, so the time check does not reopen it.
+        ///
+        /// Rejects a time check placed ahead of the integrity gate and returning early with
+        /// success for a run with time left.
+        #[test]
+        fn time_left_does_not_open_an_untrusted_run_to_delegation() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).resuming(Integrity::Untrusted);
+            let err = policy
+                .before_delegate_within(
+                    &argument("reader"),
+                    &argument("read it"),
+                    None,
+                    None,
+                    None,
+                    Some(std::time::Duration::from_secs(3_600)),
+                )
+                .unwrap_err();
+            assert_eq!(err.principle, Principle::IntegrityGate);
         }
 
         /// DELEGATE-29. The trail names which bound ended the run: the token budget, the round

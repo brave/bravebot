@@ -454,6 +454,7 @@ dependencies = [
  "bravebot-i18n",
  "bravebot-sandbox",
  "bravebot-session",
+ "jiff",
  "tempfile",
 ]
 
@@ -1746,6 +1747,7 @@ dependencies = [
  "defmt 1.1.1",
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",

@@ -20,7 +20,7 @@
 
 use crate::conversation::{self, Spelling};
 use crate::protocol::{
-    CacheControl, Cached, Effort, Message, Tool, ToolCall, ToolCallFunction, Usage,
+    CacheControl, Cached, Costs, Effort, Message, Tool, ToolCall, ToolCallFunction, Usage,
 };
 use bravebot_config::{CacheLifetimes, CacheTtl};
 use serde::{Deserialize, Serialize};
@@ -590,6 +590,8 @@ impl From<WireUsage> for Usage {
                 written_1h_tokens: written_1h,
                 stated,
             },
+            // This API states no cost (SESSION-43).
+            cost: Costs::default(),
         }
     }
 }

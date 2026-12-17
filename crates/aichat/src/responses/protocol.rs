@@ -22,7 +22,7 @@
 
 use crate::anthropic::protocol::Failure;
 use crate::conversation::{self, Spelling};
-use crate::protocol::{Cached, Effort, Message, Tool, ToolCall, ToolCallFunction, Usage};
+use crate::protocol::{Cached, Costs, Effort, Message, Tool, ToolCall, ToolCallFunction, Usage};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -361,6 +361,8 @@ impl From<WireUsage> for Usage {
                 written_tokens: details.cache_write_tokens.unwrap_or(0),
                 stated: details.cached_tokens.is_some() || details.cache_write_tokens.is_some(),
             },
+            // This API states no cost (SESSION-43).
+            cost: Costs::default(),
         }
     }
 }
