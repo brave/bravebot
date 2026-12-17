@@ -2579,8 +2579,7 @@ fn the_replay_build_carries_the_recorded_session() {
     assert!(first.card.is_none(), "{:?}", first.card);
     assert_eq!(presenter.rows().len(), 2);
     assert!(host.advance());
-    // The recording's question is not a complete payload of its kind, so the card carries the
-    // request but offers the phone no answer.
+    // The question arrives as a card for the request.
     let asked = screens.last().expect("the screen after the question");
     assert!(
         matches!(&asked.card, Some(card) if card.request == Some(1)),
@@ -2588,6 +2587,81 @@ fn the_replay_build_carries_the_recorded_session() {
         asked.card
     );
     assert!(!host.advance(), "the next step waits for the answer");
+}
+
+/// The recorded session is what the debug app shows, so every row of it must read, and the
+/// question it asks must be one the phone can answer, or the person sees "could not be shown" and
+/// nothing to approve. The recording once held payloads of shapes the presenter does not read.
+#[test]
+fn the_recorded_session_reads_completely_and_its_question_can_be_answered() {
+    let queue = Arc::new(Queue::default());
+    let told = Arc::new(Told::default());
+    let host = crate::objects::ReplayHost::new(queue.clone(), told, settings(), backoff())
+        .expect("the recording is a list of steps");
+    let link = host.link();
+    link.foreground();
+    let connection = link.connection().expect("a connection is open");
+    let session = now(connection.attach("s1".into()))
+        .expect("answered")
+        .expect("joined");
+    let screens = Arc::new(Screens::default());
+    let presenter = ChatPresenter::new(
+        link,
+        session,
+        vec!["confirm".to_owned()],
+        Some("storefront".into()),
+        None,
+        true,
+        screens.clone(),
+    );
+    let unreadable = |rows: Vec<crate::ffi::ScreenRow>| {
+        rows.into_iter()
+            .filter(|row| matches!(row.body, crate::ffi::ScreenRowBody::Unreadable { .. }))
+            .map(|row| row.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unreadable(presenter.rows()), Vec::<u64>::new());
+
+    assert!(host.advance());
+    assert_eq!(unreadable(presenter.rows()), Vec::<u64>::new());
+    let asked = screens.last().expect("the screen after the question");
+    let card = asked.card.expect("the question is a card");
+    assert!(
+        matches!(card.body, crate::ffi::CardBody::Write { .. }),
+        "{:?}",
+        card.body
+    );
+    assert!(
+        card.answers.offered && card.answers.enabled,
+        "{:?}",
+        card.answers
+    );
+
+    // The yes works once the card has been read to its end, which the platform measures.
+    assert!(
+        card.answers.after_reading && !card.answers.yes_enabled,
+        "{:?}",
+        card.answers
+    );
+    presenter.read_to_end(1);
+    assert!(
+        screens
+            .last()
+            .is_some_and(|screen| matches!(&screen.card, Some(card) if card.answers.yes_enabled))
+    );
+    now(presenter.decide(1, true)).expect("answered");
+    queue.run_all();
+    assert!(
+        host.advance(),
+        "the reply plays once the question is answered"
+    );
+    assert_eq!(unreadable(presenter.rows()), Vec::<u64>::new());
+    let last = presenter.rows().pop().expect("a row");
+    assert!(
+        matches!(&last.body, crate::ffi::ScreenRowBody::Reply { text } if text.iter().map(|s| s.text.as_str()).collect::<String>() == "Wrote notes.md."),
+        "{:?}",
+        last.body
+    );
 }
 
 fn words(text: &str) -> Vec<Segment> {
