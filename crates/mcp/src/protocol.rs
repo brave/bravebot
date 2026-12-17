@@ -725,7 +725,7 @@ pub(crate) fn event_params(line: &str) -> Option<(String, String)> {
     struct Notice {
         params: Value,
     }
-    let notice: Notice = serde_json::from_str(line).ok()?;
+    let notice: Notice = tolerant_decode(line).ok()?;
     // A struct would also be read from a JSON array, so only an object is taken.
     let params = notice.params.as_object()?;
     let word = |key: &str| params.get(key)?.as_str().map(str::to_string);
@@ -962,7 +962,7 @@ impl ElicitationRequest {
             #[serde(default)]
             params: Value,
         }
-        let message: Message = serde_json::from_str(line).ok()?;
+        let message: Message = tolerant_decode(line).ok()?;
         Self::from_params(&message.params)
     }
 
@@ -1352,7 +1352,7 @@ pub fn classify(line: &str) -> Incoming {
     if !line.trim_start().starts_with('{') {
         return Incoming::Other;
     }
-    let Ok(message) = serde_json::from_str::<Message>(line) else {
+    let Ok(message) = tolerant_decode::<Message>(line) else {
         return Incoming::Other;
     };
     // An `id` written as `null` is a member that is present, so a message with a method and that id
@@ -1770,6 +1770,129 @@ pub fn get_prompt_params(name: &str, arguments: &[(String, String)]) -> Value {
         );
     }
     params
+}
+
+/// Decode `text`, a JSON document a server wrote, tolerating an unpaired UTF-16 surrogate escape
+/// inside a string. MCP-18.
+///
+/// `serde_json` refuses such an escape outright (a tool description cut mid-emoji, say), which
+/// turns one cut character into a reply this client cannot use at all, or a line `classify`
+/// cannot read, so a call waits for a reply it was already sent. [`tolerant_surrogates`] runs
+/// first and rewrites exactly that case, as the UTF-8 bytes of U+FFFD, before `serde_json` ever
+/// sees the text. A valid pair, every other escape, and every byte outside a string are copied
+/// unchanged, so what reaches `serde_json::from_str` parses exactly as it would have without the
+/// lone surrogate, or fails exactly as it would have for any other reason (MCP-5, MCP-8). A
+/// server-originated line or payload is read through this and nothing else, so every caller gets
+/// the same tolerance: `classify`, [`event_params`], [`ElicitationRequest::from_line`], and the
+/// `RpcResponse` parse in the stdio and HTTP transports.
+pub(crate) fn tolerant_decode<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+    serde_json::from_str(&tolerant_surrogates(text))
+}
+
+/// The lexical pass [`tolerant_decode`] runs before parsing.
+///
+/// One left-to-right scan over `text`'s bytes, tracking only whether the scan is inside a string
+/// (an unescaped quote opens or closes one) and nothing about the document's shape: no tree is
+/// built and no byte is read twice. It is bounded by `text`'s own length, which every caller
+/// already bounds (MCP-13's 16 MiB line, [`MAX_EVENT_BYTES`]), and it changes nothing about which
+/// payload a caller picked first (MCP-7): a caller extracts the one payload it will decode and
+/// runs this on that payload alone. Repairing how a string decodes takes no decision from the
+/// server's words: every comparison and label downstream is still taken from the decoded value
+/// exactly as before, so LABEL-5 is unaffected.
+///
+/// The common case, a reply with no lone surrogate, borrows `text` and allocates nothing.
+fn tolerant_surrogates(text: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+
+    let bytes = text.as_bytes();
+    let mut repaired: Option<Vec<u8>> = None;
+    let mut in_string = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if !in_string {
+            if byte == b'"' {
+                in_string = true;
+            }
+            if let Some(out) = repaired.as_mut() {
+                out.push(byte);
+            }
+            i += 1;
+            continue;
+        }
+        if byte == b'"' {
+            in_string = false;
+            if let Some(out) = repaired.as_mut() {
+                out.push(byte);
+            }
+            i += 1;
+            continue;
+        }
+        if byte != b'\\' {
+            if let Some(out) = repaired.as_mut() {
+                out.push(byte);
+            }
+            i += 1;
+            continue;
+        }
+        let (consumed, rewrite) = surrogate_escape_at(bytes, i);
+        match rewrite {
+            Some(replacement) => {
+                let out = repaired.get_or_insert_with(|| bytes[..i].to_vec());
+                out.extend_from_slice(replacement);
+            }
+            None => {
+                if let Some(out) = repaired.as_mut() {
+                    out.extend_from_slice(&bytes[i..i + consumed]);
+                }
+            }
+        }
+        i += consumed;
+    }
+    match repaired {
+        Some(bytes) => Cow::Owned(
+            String::from_utf8(bytes)
+                .expect("every byte copied is ascii or the fixed utf-8 of u+fffd"),
+        ),
+        None => Cow::Borrowed(text),
+    }
+}
+
+/// `bytes[i]` is the backslash of an escape inside a string. Returns how many bytes of it to
+/// consume, and the replacement for an unpaired surrogate where it is one.
+///
+/// A high surrogate (`0xD800..=0xDBFF`) immediately followed by a valid low surrogate is a pair
+/// and is copied whole (12 bytes), the only case this reads past the one escape at `i`. A high
+/// surrogate with no such partner, and a low surrogate reached on its own, are each unpaired and
+/// become the replacement. Anything else, including a truncated or non-hex `\u` escape, is left
+/// for `serde_json` to accept or refuse on its own terms.
+fn surrogate_escape_at(bytes: &[u8], i: usize) -> (usize, Option<&'static [u8]>) {
+    const REPLACEMENT: &[u8] = "\u{FFFD}".as_bytes();
+    if bytes.get(i + 1) != Some(&b'u') {
+        return (if bytes.get(i + 1).is_some() { 2 } else { 1 }, None);
+    }
+    let Some(code) = hex4(bytes, i + 2) else {
+        return (2, None);
+    };
+    match code {
+        0xD800..=0xDBFF if paired_low_surrogate(bytes, i + 6) => (12, None),
+        0xD800..=0xDFFF => (6, Some(REPLACEMENT)),
+        _ => (6, None),
+    }
+}
+
+/// The four bytes at `bytes[at..at + 4]`, read as a UTF-16 code unit, or `None` where there are
+/// not four hex digits there.
+fn hex4(bytes: &[u8], at: usize) -> Option<u16> {
+    let digits = bytes.get(at..at + 4)?;
+    u16::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
+}
+
+/// Whether a low surrogate escape, which would complete a valid pair, starts at `bytes[at]`.
+fn paired_low_surrogate(bytes: &[u8], at: usize) -> bool {
+    bytes.get(at) == Some(&b'\\')
+        && bytes.get(at + 1) == Some(&b'u')
+        && matches!(hex4(bytes, at + 2), Some(0xDC00..=0xDFFF))
 }
 
 #[cfg(test)]
@@ -2971,6 +3094,104 @@ mod tests {
             r#""x""#
         );
         assert_eq!(serde_json::to_string(&number(7)).unwrap(), "7");
+    }
+
+    /// A lone high surrogate inside a string decodes as U+FFFD rather than failing the document.
+    #[test]
+    fn a_lone_high_surrogate_in_a_string_decodes_as_the_replacement_character() {
+        let value: Value = tolerant_decode(r#"{"text":"before\uD800after"}"#).expect("decodes");
+        assert_eq!(value["text"], "before\u{FFFD}after");
+    }
+
+    /// A lone low surrogate, reached with no high surrogate before it, decodes the same way.
+    #[test]
+    fn a_lone_low_surrogate_in_a_string_decodes_as_the_replacement_character() {
+        let value: Value = tolerant_decode(r#"{"text":"before\uDC00after"}"#).expect("decodes");
+        assert_eq!(value["text"], "before\u{FFFD}after");
+    }
+
+    /// A lone high surrogate at the very end of a string, with no escape after it at all, is still
+    /// read as the replacement rather than left for the closing quote to disambiguate.
+    #[test]
+    fn a_lone_high_surrogate_at_the_end_of_a_string_decodes_as_the_replacement_character() {
+        let value: Value = tolerant_decode(r#"{"text":"before\uD800"}"#).expect("decodes");
+        assert_eq!(value["text"], "before\u{FFFD}");
+    }
+
+    /// A high surrogate immediately followed by its low surrogate is a valid pair and decodes to
+    /// the one character it spells, untouched by the tolerant pass.
+    #[test]
+    fn a_valid_surrogate_pair_decodes_to_its_character_unchanged() {
+        let value: Value = tolerant_decode(r#"{"text":"before😀after"}"#).expect("decodes");
+        assert_eq!(value["text"], "before\u{1F600}after");
+    }
+
+    /// A valid pair followed by a second, unrelated low surrogate leaves the pair intact and
+    /// replaces only the extra low surrogate, which has no high surrogate of its own.
+    #[test]
+    fn a_pair_followed_by_an_unrelated_low_surrogate_leaves_the_pair_intact() {
+        let value: Value = tolerant_decode(r#"{"text":"😀\uDC00"}"#).expect("decodes");
+        assert_eq!(value["text"], "\u{1F600}\u{FFFD}");
+    }
+
+    /// A high surrogate followed by an ordinary escape, rather than its low surrogate, is unpaired
+    /// on its own; the escape after it is read as what it is and not folded into the replacement.
+    #[test]
+    fn a_high_surrogate_followed_by_an_unrelated_escape_is_unpaired() {
+        let value: Value = tolerant_decode(r#"{"text":"\uD800A"}"#).expect("decodes");
+        assert_eq!(value["text"], "\u{FFFD}A");
+    }
+
+    /// Every other escape, and every byte outside a string, survives the tolerant pass exactly as
+    /// `serde_json` would already decode it.
+    #[test]
+    fn ordinary_escapes_and_non_string_structure_survive_the_tolerant_pass_unchanged() {
+        let value: Value = tolerant_decode(
+            r#"{"n":42,"b":true,"nil":null,"arr":[1,2],"s":"line one\nline two\t\"quoted\"\\end"}"#,
+        )
+        .expect("decodes");
+        assert_eq!(value["n"], 42);
+        assert_eq!(value["b"], true);
+        assert!(value["nil"].is_null());
+        assert_eq!(value["arr"], serde_json::json!([1, 2]));
+        assert_eq!(value["s"], "line one\nline two\t\"quoted\"\\end");
+    }
+
+    /// A line is still classified by its method and id with a lone surrogate elsewhere in it,
+    /// rather than falling back to `Incoming::Other` as it would if the whole line failed to
+    /// parse.
+    #[test]
+    fn a_line_with_a_lone_surrogate_elsewhere_is_still_classified_by_its_method_and_id() {
+        let line = r#"{"jsonrpc":"2.0","id":7,"result":{"text":"before\uD800after"}}"#;
+        assert_eq!(
+            classify(line),
+            Incoming::Reply {
+                id: Some(RpcId::Number(7.into()))
+            }
+        );
+    }
+
+    /// A reply whose result holds a lone surrogate decodes instead of being a reply this client
+    /// cannot use, which is what it would be if the parse failed outright (MCP-5).
+    #[test]
+    fn a_reply_whose_result_holds_a_lone_surrogate_decodes_instead_of_failing() {
+        let raw = r#"{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"before\uD800after"}]}}"#;
+        let response: RpcResponse = tolerant_decode(raw).expect("decodes despite the surrogate");
+        assert_eq!(response.id, Some(1));
+        let result = response.result.expect("a result");
+        assert_eq!(result["content"][0]["text"], "before\u{FFFD}after");
+    }
+
+    /// JSON that is malformed for a reason other than a lone surrogate still fails to decode: the
+    /// tolerant pass repairs exactly one defect and nothing else.
+    #[test]
+    fn malformed_json_other_than_a_lone_surrogate_still_fails_to_decode() {
+        let error = tolerant_decode::<Value>(r#"{"text": not json}"#).expect_err("not valid json");
+        assert_eq!(error.classify(), serde_json::error::Category::Syntax);
+
+        let truncated =
+            tolerant_decode::<Value>(r#"{"text":"abc\u12"}"#).expect_err("a truncated escape");
+        assert_eq!(truncated.classify(), serde_json::error::Category::Syntax);
     }
 
     /// A tool its server says is read-only is drawn as one, and a tool that says nothing, says

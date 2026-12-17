@@ -15,7 +15,7 @@ use crate::protocol::{
     Incoming, Listing, MAX_EVENT_BYTES, MAX_HELD_EVENTS, PromptListing, PromptResult, RpcId,
     RpcNotification, RpcReply, RpcRequest, RpcResponse, ToolOutput, ToolResult, call_params,
     classify, declares_prompts, declares_tools_list_changed, event_params, get_prompt_params,
-    initialize_params, paged, paged_prompts,
+    initialize_params, paged, paged_prompts, tolerant_decode,
 };
 use crate::{McpError, McpResult, log_step, malformed, named};
 use bravebot_core::event::{NullSink, Sink};
@@ -735,7 +735,7 @@ impl StdioServer {
                 continue;
             }
 
-            let response: RpcResponse = match serde_json::from_str(&line) {
+            let response: RpcResponse = match tolerant_decode(&line) {
                 Ok(r) => r,
                 // Not JSON-RPC we understand; ignore rather than fail the call.
                 Err(_) => continue,
