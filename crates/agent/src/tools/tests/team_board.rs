@@ -193,6 +193,7 @@ fn declared(id: &str, after: &[&str]) -> Declared {
         dependencies: after.iter().map(|d| (*d).to_string()).collect(),
         kind: "reader".to_string(),
         isolation: None,
+        pool: None,
     }
 }
 

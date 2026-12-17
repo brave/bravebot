@@ -2760,7 +2760,11 @@ pub fn team_may_call(
 /// answers a delegate's call to it as an unknown name.
 ///
 /// `kinds` is what `kind` accepts, the names of the delegate kinds this turn may start.
-pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one tool definition, written as the schema it sends"
+)]
+pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String], pools: &[String]) {
     let mut board = Tool::function(
         "team_board",
         "Declare a team of tasks and the order they depend on. The driver starts each task as a \
@@ -2855,6 +2859,20 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
         }),
     );
     ask_why(&mut board);
+    // Offered only where the person declared a pool, so a planner is not told of a field it cannot
+    // use. The names are the person's own settings.
+    if !pools.is_empty() {
+        board.function.parameters["properties"]["tasks"]["items"]["properties"]["pool"] = json!({
+            "type": "string",
+            "enum": pools,
+            "description": "A pool of slots shared by every board running in this process. The \
+                            task starts only while one slot of the pool is free and gives it \
+                            back when its delegate ends; tasks of the pool start in the order \
+                            they became ready, and tasks with no pool are not held back. A pool \
+                            limits how many tasks run at once and grants nothing else. Leave \
+                            out for none."
+        });
+    }
     tools.push(board);
 }
 

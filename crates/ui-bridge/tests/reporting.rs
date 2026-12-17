@@ -623,6 +623,7 @@ fn the_board_crosses_separately_from_the_agents_list() {
         dependencies,
         kind: "reader".into(),
         isolation: None,
+        pool: None,
     };
     let mut board = Board::declare(vec![
         task("root", vec![]),

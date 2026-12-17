@@ -2052,7 +2052,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-55](#DELEGATE-55). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-56](#DELEGATE-56). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2594,6 +2594,67 @@ The window is kept in the process and is not saved: a resumed session starts wit
 `verified-by: bravebot_agent::messages::the_same_events_give_the_same_decisions_whatever_the_words`
 `verified-by: bravebot_agent::tools::tests::team_board::a_traffic_warning_reaches_the_person_and_the_trail_and_never_the_sender`
 `verified-by: bravebot_agent::turn::collecting_a_finished_delegate_clears_the_traffic_window_and_a_stopped_one_does_not`
+
+<a id="DELEGATE-56"></a>
+### DELEGATE-56: a task may name a pool of slots the person declared, and the driver starts it only while the pool has a slot free for it, across every board in the process
+
+The `resourcePools` setting is an object of pool name to a whole number above zero, for example
+`{"build": 2, "simulator": 1}`. Only the person's home settings file and the file named with
+`--settings` are read for it, for the reason [DELEGATE-36](#DELEGATE-36) gives for `swarm`: a
+settings file in a clone is content, so a project or local layer naming it is not obeyed and is
+reported. An entry whose count is not a whole number above zero is not a pool.
+
+A task of a board may name one pool in `pool`, from the names the settings declare. The gate reads
+it as it reads `kind` ([TEAMBOARD-1](tools/team-board.md#TEAMBOARD-1)) and refuses the whole board,
+before any task starts, when the name is not one the settings declare. A task that names none takes
+no slot. A pool is scheduling only. It grants no capability, changes no dependency, and does not
+lift the ceiling on running delegates ([DELEGATE-7](#DELEGATE-7)) or any bound of
+[DELEGATE-38](#DELEGATE-38), which a task that holds a slot meets as any task does. Waiting for a
+slot occupies no running delegate's place.
+
+A task takes its place in its pool's queue when the driver first finds it ready, which is when the
+board says every dependency is finished. Every board in the host process shares each pool's slots,
+and the pool serves its waiters in the order they became ready, whichever board they are on. A
+task is started only while it holds a slot. A task that waits does not hold back the ready tasks
+after it that take no slot or take one of another pool. The planner is told once, in a sentence the
+driver writes from the task id, the pool name and the count of slots in use, that a task waits and
+which pool is full, and the trail records the wait with the same two names.
+
+The slot is held by the delegate's own thread and given back as that thread ends, by any route:
+the delegate reports, fails, is stopped by a person or a bound, or its thread dies. Nothing gives a
+slot back by a call, so no route to an end can be the one that forgot to, and a slot is not given
+back twice. A task that waits when its turn ends, or is stopped, leaves the queue and never starts.
+A task set aside for good gives up its place. A board restored from a session record
+([DELEGATE-41](#DELEGATE-41)) takes new places: a task that was `running` is `waiting`, and every
+ready task with a pool queues behind what the pool already holds. A pool name read from a record is
+checked as the gate checks it, and a name the settings no longer declare sets the task `failed`.
+The turn that has a task waiting for a slot does not end while the task waits.
+
+**What the queue reads.** The task ids and pool names of boards the gate accepted, the counts the
+person's settings gave, and a counter the driver increments. No report, message, title or
+instruction.
+
+**Why.** A bound on delegates says how many run at once and nothing about what they run against.
+Two boards each building at the same time, or each driving the one simulator, need a limit the
+person states once and every board keeps. The queue lives in the process because the resource does.
+A limit that lived in a board would be a limit per board, which the person did not ask for.
+
+`verified-by: bravebot_config::settings::only_the_persons_files_name_resource_pools_and_only_by_positive_counts`
+`verified-by: bravebot_config::lib::resource_pools_reach_the_configuration_as_positive_counts`
+`verified-by: bravebot_core::policy::a_task_may_name_a_declared_pool_and_any_other_is_refused_whole`
+`verified-by: bravebot_core::policy::a_delegate_cannot_change_the_pools_its_turn_declared`
+`verified-by: bravebot_core::board::a_pool_is_a_name_and_survives_a_save`
+`verified-by: bravebot_agent::pools::slots_go_to_waiters_in_the_order_they_queued`
+`verified-by: bravebot_agent::pools::a_waiter_that_is_dropped_never_holds_a_slot_and_pools_are_apart`
+`verified-by: bravebot_agent::pools::capacity_is_not_leaked_by_tickets_that_came_and_went`
+`verified-by: bravebot_agent::pools::a_slot_is_given_back_when_the_thread_holding_it_panics`
+`verified-by: bravebot_agent::pools::a_turn_gives_up_the_place_of_a_task_that_is_no_longer_waiting`
+`verified-by: bravebot_agent::team_board::a_task_waits_for_a_slot_held_by_another_board_and_the_unpooled_task_starts_meanwhile`
+`verified-by: bravebot_agent::team_board::a_waiting_task_whose_turn_is_stopped_never_starts_and_leaves_the_queue`
+`verified-by: bravebot_agent::team_board::a_slot_comes_back_when_its_delegate_finishes_and_when_it_fails`
+`verified-by: bravebot_agent::team_board::a_restored_board_waits_for_a_free_slot_before_it_starts_a_task`
+`verified-by: bravebot_agent::team_board::a_board_naming_an_undeclared_pool_is_refused_before_any_task_starts`
+`verified-by: bravebot_agent::team_board::a_pool_does_not_lift_the_ceiling_on_delegates_or_a_dependency`
 
 ## Guidance from a person
 

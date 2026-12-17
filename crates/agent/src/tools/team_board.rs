@@ -232,6 +232,11 @@ fn tasks_in(arguments: &Value) -> Result<Vec<Proposed>, String> {
                 Some(Value::String(isolation)) => Some(labelled(isolation)),
                 Some(_) => return Err("error: 'isolation' must be a string".to_string()),
             };
+            let pool = match task.get("pool") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(pool)) => Some(labelled(pool)),
+                Some(_) => return Err("error: 'pool' must be a string".to_string()),
+            };
             Ok(Proposed {
                 id: labelled(id),
                 title: labelled(title),
@@ -239,6 +244,7 @@ fn tasks_in(arguments: &Value) -> Result<Vec<Proposed>, String> {
                 dependencies,
                 kind: labelled(kind),
                 isolation,
+                pool,
             })
         })
         .collect()

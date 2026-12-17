@@ -1519,6 +1519,10 @@ pub struct Config {
     /// setting, which only the person's own file and the file `--settings` names can state. `None`
     /// leaves the board with the bounds of `delegation.md` DELEGATE-46 alone (DELEGATE-54).
     pub swarm_message_allowance: Option<u64>,
+    /// The pools of slots that tasks of a swarm's boards share, from the `resourcePools` setting,
+    /// which only the person's own file and the file `--settings` names can state. Empty names no
+    /// pool (`delegation.md` DELEGATE-56).
+    pub resource_pools: std::collections::BTreeMap<String, u32>,
     /// The model the settings in force name for a turn to move to when its own keeps failing, as
     /// the file spelled it.
     ///
@@ -1950,6 +1954,7 @@ impl Config {
         config.max_running_delegates = settings.max_running_delegates();
         config.swarm = settings.swarm();
         config.swarm_message_allowance = settings.swarm_message_allowance();
+        config.resource_pools = settings.resource_pools().clone();
         config.fallback_model = settings.fallback_model().map(str::to_string);
         config.summary_model = settings.summary_model().map(str::to_string);
         config.plan_model = settings.plan_model().map(str::to_string);
@@ -2122,6 +2127,7 @@ impl Config {
             max_running_delegates: None,
             swarm: false,
             swarm_message_allowance: None,
+            resource_pools: std::collections::BTreeMap::new(),
             fallback_model: None,
             summary_model: None,
             plan_model: None,
@@ -5759,6 +5765,25 @@ mod tests {
         let none = Settings::default();
         let config = resolved(&none, |_| None, complete_env).expect("configured");
         assert!(!config.swarm);
+    }
+
+    /// DELEGATE-56: the `resourcePools` setting reaches the configuration as pool names with whole
+    /// positive counts, only from the person's own file, and an entry with any other count is
+    /// dropped.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn resource_pools_reach_the_configuration_as_positive_counts() {
+        let named = Settings::parse(
+            r#"{"resourcePools": {"build": 2, "simulator": 1, "zero": 0, "word": "3", "half": 1.5}}"#,
+        );
+        let config = resolved(&named, |_| None, complete_env).expect("configured");
+        assert_eq!(
+            config.resource_pools.into_iter().collect::<Vec<_>>(),
+            [("build".to_string(), 2), ("simulator".to_string(), 1)]
+        );
+        let none = Settings::default();
+        let config = resolved(&none, |_| None, complete_env).expect("configured");
+        assert!(config.resource_pools.is_empty());
     }
 
     /// DELEGATE-7: the bound a settings file names on the delegates a turn may have running is what

@@ -265,7 +265,7 @@ guards:
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/tools/web_search.rs: 1
       - crates/agent/src/workspace.rs: 1
-      - crates/core/src/policy.rs: 16
+      - crates/core/src/policy.rs: 17
   - symbol: Policy::promote_confined_read
     sites:
       - crates/agent/src/lsp.rs: 1

@@ -2415,6 +2415,10 @@ pub struct StoredTask {
     /// names none, which is where a record written without it reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<String>,
+    /// The pool of slots the task takes one of while it runs (DELEGATE-56). Left out where the task
+    /// names none, which is where a record written without it reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
     pub status: String,
     /// How many delegates the driver has started for the task (DELEGATE-50). Left out at none,
     /// which is where a record written without it reads.
@@ -2441,6 +2445,7 @@ impl StoredTask {
             dependencies: row.dependencies,
             kind: row.kind,
             isolation: row.isolation,
+            pool: row.pool,
             status: row.status,
             attempt: row.attempt,
             previous: row.previous,
@@ -2458,6 +2463,7 @@ impl StoredTask {
             dependencies: self.dependencies,
             kind: self.kind,
             isolation: self.isolation,
+            pool: self.pool,
             status: self.status,
             attempt: self.attempt,
             previous: self.previous,
@@ -3617,6 +3623,7 @@ mod tests {
             dependencies: after.iter().map(|d| (*d).to_string()).collect(),
             kind: "reader".to_string(),
             isolation: None,
+            pool: None,
         };
         let mut conversation = Conversation::new();
         conversation.declare_board(
@@ -3676,6 +3683,7 @@ mod tests {
                 dependencies: Vec::new(),
                 kind: "reader".to_string(),
                 isolation: None,
+                pool: None,
             }])
             .expect("a board of one task"),
         );
@@ -3713,6 +3721,7 @@ mod tests {
                 dependencies: Vec::new(),
                 kind: "reader".to_string(),
                 isolation: None,
+                pool: None,
             }])
             .expect("a board of one task"),
         );
@@ -3751,6 +3760,7 @@ mod tests {
             dependencies: Vec::new(),
             kind: "reader".to_string(),
             isolation: None,
+            pool: None,
         };
         let declare = |conversation: &mut Conversation| {
             conversation.declare_board(
@@ -3797,6 +3807,7 @@ mod tests {
             dependencies: Vec::new(),
             kind: "reader".to_string(),
             isolation: None,
+            pool: None,
         };
         let mut conversation = Conversation::new();
         conversation.declare_board(
