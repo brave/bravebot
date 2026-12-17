@@ -1363,6 +1363,7 @@ mod tests {
 
     /// Both handles share one channel, and a write still gets its answer with reports interleaved.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     fn questions_and_reports_share_the_channel() {
         let (outbound, inbound) = channel::<ToMain>();
         let (answer_tx, answer_rx) = channel::<Reply>();

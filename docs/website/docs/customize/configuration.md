@@ -971,16 +971,10 @@ it) opens a live view of the board. Type a number from `0` to `64` and press Ent
 Each board starts with a target of 64. Zero holds new starts without stopping running tasks.
 The session remembers the target. It never overrides `maxRunningDelegates`.
 
-Between turns, `r` in that view selects a failed or stopped task
-that can be tried again, and pressing it again selects the next. The view names the task and every
-task still waiting on it, and warns that earlier writes or external actions may already have taken
-effect and could be repeated. `y` after the full question requests a fresh attempt, and Esc cancels.
-While new starts are on hold (target `0`), `r` offers nothing and a selection made earlier is
-withdrawn. Set a positive target and select the task again.
-The attempt is a new delegate that is told the task's own instruction and the reports of the tasks it
-depends on, labelled as they were. It asks again for every write, run and server call, is held to
-what remains of the turn's limits and the current permissions, and keeps the earlier attempts in the
-board's history. Finished tasks do not rerun. Nothing starts a task again unless you press `y`.
+Between turns, `r` in that view selects a failed or stopped task that can be tried again, and `y`
+after the full question requests a fresh attempt. Nothing starts a task again unless you press `y`.
+[Trying a failed swarm task again](../using/interactive-mode.md#trying-a-failed-swarm-task-again)
+says what the view shows and warns about.
 
 ### `deferMcpToolsAbove`
 
