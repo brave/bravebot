@@ -1,5 +1,6 @@
 ## [0.26.0](https://github.com/brave/bravebot/releases/tag/v0.26.0)
 
+ - Added `bravebot stats compare <file> --baseline <id>`, which sets recorded runs of one task at different swarm sizes side by side by the time and tokens each took to reach the same confirmed milestone. It shows a speedup and a token ratio only for runs of the same task, model, revision and milestone with complete measurements, lists the rest apart, and starts no worker. ([#5253](https://github.com/brave/bravebot/issues/5253))
  - Added an opt-in `image_generate` tool and an `/image-model` picker, which make images through an OpenAI-style endpoint. The `imageModel` setting is read only from your own settings, and `imageGif` lets a request ask for an animated GIF.
  - Added sign-in to remote MCP servers that ask for OAuth, with `bravebot mcp auth <alias>` and `--oauth-scope` on `mcp add`. Tokens are kept readable by your account alone, renewed when they run out, and removed by `bravebot mcp remove`.
  - Added a way for an MCP server to ask you for input while a call waits. ([#1562](https://github.com/brave/bravebot/issues/1562), [#1563](https://github.com/brave/bravebot/issues/1563))

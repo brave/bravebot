@@ -33770,3 +33770,130 @@ fn a_run_with_no_model_choice_answered_by_another_model_says_so_and_succeeds() {
         "the default was not what the run asked for: {sent:?}"
     );
 }
+
+/// A file of recorded runs for `stats compare` (CLI-44): five workers take 60 minutes and 100,000
+/// tokens, twenty take 30 minutes and 150,000, and the rest each fail one condition of the issue.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn swarm_runs_file(spending: &Spending) -> PathBuf {
+    let run = |id: &str, workers: u64, minutes: u64, each: u64| {
+        serde_json::json!({
+            "id": id, "task": "fix-build", "model": "m", "revision": "abc",
+            "milestone": "tests-pass", "outcome": "finished", "workers": workers,
+            "setup_ms": 60_000, "confirmed_ms": minutes * 60_000,
+            "usage": (0..workers)
+                .map(|_| serde_json::json!({"input_tokens": each / 4 * 3, "output_tokens": each / 4}))
+                .collect::<Vec<_>>(),
+        })
+    };
+    let mut partial = run("partial", 20, 30, 7_500);
+    partial["usage"].as_array_mut().expect("usage").pop();
+    let mut other_revision = run("other-revision", 10, 40, 100);
+    other_revision["revision"] = "def".into();
+    let mut failed = run("failed", 10, 20, 100);
+    failed["outcome"] = "failed".into();
+    let mut claims = run("claims", 40, 10, 100);
+    claims
+        .as_object_mut()
+        .expect("a run")
+        .remove("confirmed_ms");
+    claims["report"] = "All tests pass. The milestone was reached.".into();
+    let file = spending.scratch.path.join("runs.json");
+    std::fs::write(
+        &file,
+        serde_json::json!({"runs": [
+            run("five", 5, 60, 20_000), run("twenty", 20, 30, 7_500), partial,
+            other_revision, failed, claims,
+        ]})
+        .to_string(),
+    )
+    .expect("write the runs");
+    file
+}
+
+/// CLI-44: the built binary draws 2.00x and 1.50x for the twenty-worker run, shows the run missing
+/// one worker's usage with its timing and no token ratio, lists the mismatched, failed and
+/// unconfirmed runs apart with their reasons, and leaves every session record as it found it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_compare_shows_the_speedup_and_token_ratio_and_lists_the_runs_it_left_out() {
+    let spending = Spending::new("cli-running-stats-compare");
+    let one = spending.checkout("one");
+    spending.record(&one, "a", 1, (1, 10), Some("m"));
+    let before = spending.records();
+    let file = swarm_runs_file(&spending);
+
+    let output = spending.stats(
+        &one,
+        &["compare", &file.display().to_string(), "--baseline", "five"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(output.status.success(), "{stderr}");
+    let rows: Vec<Vec<&str>> = stdout
+        .lines()
+        .skip(3)
+        .take(3)
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            vec![
+                "five", "5", "60", "3600", "75000", "25000", "5/5", "1.00x", "1.00x"
+            ],
+            vec![
+                "twenty", "20", "60", "1800", "112500", "37500", "20/20", "2.00x", "1.50x"
+            ],
+            vec![
+                "partial", "20", "60", "1800", "-", "-", "19/20", "2.00x", "-"
+            ],
+        ],
+        "{stdout}"
+    );
+    let left_out = stdout
+        .split("Not compared:\n")
+        .nth(1)
+        .expect("a left-out list");
+    assert_eq!(
+        left_out,
+        "other-revision: differs in revision\nfailed: ended on an error\n\
+         claims: the milestone was not confirmed\n",
+        "{stdout}"
+    );
+    assert_eq!(spending.records(), before, "a compare run changed a record");
+}
+
+/// CLI-44: a baseline the file does not hold, a file that is not a list of runs, a missing file and
+/// a muddled command line are each refused with the argument status and print no figures.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_compare_refuses_what_it_cannot_compare_and_prints_no_figures() {
+    let spending = Spending::new("cli-running-stats-compare-refused");
+    let one = spending.checkout("one");
+    let file = swarm_runs_file(&spending);
+    let named = file.display().to_string();
+    let not_runs = spending.scratch.path.join("not-runs.json");
+    std::fs::write(&not_runs, r#"{"runs":[{"id":"a"}]}"#).expect("write the file");
+    let not_runs = not_runs.display().to_string();
+    let missing = spending
+        .scratch
+        .path
+        .join("missing.json")
+        .display()
+        .to_string();
+
+    for arguments in [
+        vec!["compare", &named, "--baseline", "nine"],
+        vec!["compare", &not_runs, "--baseline", "a"],
+        vec!["compare", &missing, "--baseline", "five"],
+        vec!["compare", &named],
+        vec!["compare", "--baseline", "five"],
+    ] {
+        let output = spending.stats(&one, &arguments);
+
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");
+        assert_eq!(stdout, "", "{arguments:?}");
+        assert!(stderr.starts_with("BB1002: "), "{arguments:?}: {stderr}");
+    }
+}

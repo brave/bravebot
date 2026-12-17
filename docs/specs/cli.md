@@ -27,6 +27,8 @@ governs:
   - crates/cli/src/sessions_list.rs
   - crates/cli/src/session_delete.rs
   - crates/cli/src/stats.rs
+  - crates/cli/src/compare.rs
+  - crates/session/src/compare.rs
   - crates/cli/src/schedule.rs
   - crates/schedule/src/schedule.rs
   - crates/schedule/src/calendar.rs
@@ -3318,3 +3320,80 @@ do or what it is told.
 `verified-by: bravebot_cli::running::trigger_add_prints_the_secret_once_and_list_and_remove_keep_to_it`
 `verified-by: bravebot_cli::running::a_signed_delivery_starts_the_prompt_and_the_planner_never_sees_the_body`
 `verified-by: bravebot_cli::flags::exactly_the_eighteen_commands_that_start_no_session_are_named`
+
+<a id="CLI-44"></a>
+### CLI-44: `stats compare` sets recorded runs of different swarm sizes side by side, for the same confirmed milestone
+
+`bravebot stats compare <file> --baseline <id>` reads a list of runs the person wrote in `<file>`
+and prints how long and how many tokens each took to reach one milestone. The file is a JSON object
+with a `runs` list. Each run has an `id`, a `task`, a `model`, a `revision`, a `milestone`, an
+`outcome` that is one of `finished`, `failed` and `stopped`, and `workers`, the number of workers it
+had at once, at least 1. It may have `setup_ms`, the time before the first worker started,
+`confirmed_ms`, the time from the start of setup to the moment the person confirmed the milestone
+was reached, and `usage`, one entry for each worker with its `input_tokens` and `output_tokens` up to
+that point. Any other key is not read. The file is read only where it is at most 8 MiB. Both words
+are required and each is taken once, in either order. A word that opens with `-` other than
+`--baseline`, a missing or unreadable file, a file that is not of that shape, two runs with one id, a
+run with no workers and a baseline no run is called are refused with the status for an argument
+(CLI-6) and print no figures.
+
+A run is compared when its task, model, revision and milestone are equal to the baseline's, its
+outcome is `finished` and its `confirmed_ms` is more than zero. The table has a row for each, the
+baseline first, with the workers, the setup time and the elapsed time in whole seconds, the input
+and output tokens added over the workers, how many workers have both token figures out of all of
+them, the speedup, which is the baseline's `confirmed_ms` over the run's, and the token ratio, which
+is the run's input and output tokens over the baseline's. Each ratio is cut to hundredths, not
+rounded, and drawn with the decimal separator and `x` of the catalog. The elapsed time includes
+setup. A run that does not satisfy the condition is not in the table. It is listed under `Not
+compared:` in the order of the file with its reason: the names of the fields in which it differs
+from the baseline, that it ended on an error, that it was stopped, or that the milestone was not
+confirmed. A run that failed or was stopped is listed so whatever else it carries.
+
+A token figure is complete only where `usage` has exactly one entry for each worker and every entry
+has both figures. Otherwise the run shows `-` for its tokens and for its token ratio, shows the
+number of workers that are covered, and keeps its speedup. A baseline with incomplete tokens gives
+no run a token ratio. A baseline that failed, was stopped or has no confirmed time is left out, and
+no run has a ratio. The output says so, and the runs that match it are drawn with `-` for both
+ratios. The sums and the ratios stop at the largest number a count holds.
+
+It writes nothing and starts no worker. It reads no session record, no report and no model output:
+the decisions are comparisons of the equality of four words, a fixed outcome word and numbers the
+person wrote, so a report that claims the milestone was reached confirms nothing, and no figure is
+extrapolated or rerun. Only a run's id, which the person chose, is a word that is not fixed, and it
+is drawn with the characters a terminal would act on removed and cut to 60 characters. The figures
+the table is built from are the person's, and the record of a session does not keep the time a
+milestone was confirmed or what each worker spent, so a swarm's comparison is taken from a file the
+person keeps.
+
+**Why.** A person choosing how many workers to give a task needs to know what the extra workers
+bought in time and what they cost in tokens, for the same task, model and revision, measured to a
+moment a person agreed the work had got to. A ratio over runs that did different work, or that
+never got there, or whose usage is partly missing, reads as a result and is not one.
+
+**Known costs.**
+
+- The comparison needs a file the person writes. The record keeps a session's total tokens and turn
+  times ([SESSION-11](sessions.md#SESSION-11), [SESSION-12](sessions.md#SESSION-12)) and not the
+  number of workers, the time of a milestone or what each worker spent, so `stats compare` cannot
+  read them from the records. Recording them is a change to the record that this command does not
+  make.
+- A run is as comparable as the person says it is. Two runs given equal words for a task are taken
+  as one task, and the command cannot tell that they were not.
+- A speedup of runs whose setup differs includes the difference, since the elapsed time includes
+  setup. The setup time is drawn beside it so the two can be told apart.
+
+`verified-by: bravebot_session::compare::five_workers_at_sixty_minutes_and_twenty_at_thirty_read_two_times_and_one_and_a_half`
+`verified-by: bravebot_session::compare::a_run_that_differs_in_one_of_task_model_revision_or_milestone_is_left_out_by_name`
+`verified-by: bravebot_session::compare::one_workers_missing_usage_withholds_the_token_ratio_and_keeps_the_timing`
+`verified-by: bravebot_session::compare::a_worker_with_one_figure_is_not_covered_and_an_extra_entry_does_not_cover_for_it`
+`verified-by: bravebot_session::compare::a_failed_stopped_or_unconfirmed_run_has_no_ratio_whatever_it_carries`
+`verified-by: bravebot_session::compare::a_report_claiming_success_is_not_read_and_confirms_nothing`
+`verified-by: bravebot_session::compare::a_baseline_that_failed_or_is_unconfirmed_leaves_every_run_without_a_ratio`
+`verified-by: bravebot_session::compare::a_file_with_a_repeated_id_or_no_workers_or_the_wrong_shape_is_refused`
+`verified-by: bravebot_session::compare::a_ratio_is_cut_to_hundredths_and_the_largest_figures_do_not_wrap`
+`verified-by: bravebot_cli::compare::a_file_and_a_baseline_are_read_in_either_order_and_anything_else_is_refused`
+`verified-by: bravebot_cli::compare::the_table_shows_two_times_the_speed_for_one_and_a_half_times_the_tokens`
+`verified-by: bravebot_cli::compare::a_partial_run_shows_its_timing_and_coverage_and_a_left_out_run_says_why`
+`verified-by: bravebot_cli::compare::a_baseline_that_never_reached_the_milestone_is_said_and_an_id_is_cleaned`
+`verified-by: bravebot_cli::running::stats_compare_shows_the_speedup_and_token_ratio_and_lists_the_runs_it_left_out`
+`verified-by: bravebot_cli::running::stats_compare_refuses_what_it_cannot_compare_and_prints_no_figures`

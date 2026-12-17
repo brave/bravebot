@@ -28,6 +28,9 @@ struct Request {
 
 /// `bravebot stats ...`, after `stats`.
 pub(crate) fn command(args: &[String]) -> ExitCode {
+    if args.first().map(String::as_str) == Some("compare") {
+        return crate::compare::command(&args[1..]);
+    }
     let Some(request) = read(args) else {
         return fail(Ending::Argument, t!(stats_usage));
     };
@@ -155,10 +158,21 @@ fn report(request: &Request, project: Option<&Path>, totals: &Totals) -> String 
             row
         })
         .collect();
+    let mut out = String::new();
+    out.push_str(&scope(request.days, project));
+    out.push_str("\n\n");
+    out.push_str(&table(&heading, &cells, named));
+    out
+}
+
+/// A heading row and the rows under it, drawn in columns: the first `named` columns left-aligned
+/// and the rest right-aligned, each line without trailing spaces.
+pub(crate) fn table(heading: &[String], cells: &[Vec<String>], named: usize) -> String {
+    let heading = heading.to_vec();
     let widths: Vec<usize> = (0..heading.len())
         .map(|column| {
             std::iter::once(&heading)
-                .chain(&cells)
+                .chain(cells)
                 .map(|row| width(&row[column]))
                 .max()
                 .unwrap_or(0)
@@ -166,9 +180,7 @@ fn report(request: &Request, project: Option<&Path>, totals: &Totals) -> String 
         .collect();
 
     let mut out = String::new();
-    out.push_str(&scope(request.days, project));
-    out.push_str("\n\n");
-    for row in std::iter::once(&heading).chain(&cells) {
+    for row in std::iter::once(&heading).chain(cells) {
         // The name is left-aligned and the figures right-aligned, so a column of them lines up by
         // place value. Padded by hand because `format!` pads by characters, and a name of wide
         // characters takes two columns each.
@@ -192,7 +204,7 @@ fn report(request: &Request, project: Option<&Path>, totals: &Totals) -> String 
 }
 
 /// How many columns of the terminal a cell takes, which is what the interface measures text by.
-fn width(cell: &str) -> usize {
+pub(crate) fn width(cell: &str) -> usize {
     bravebot_tui::wrap::display_width(cell)
 }
 

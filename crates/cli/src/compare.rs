@@ -1,0 +1,380 @@
+//! `bravebot stats compare <file> --baseline <id>`: what swarm sizes cost to reach the same
+//! milestone (CLI-44).
+//!
+//! The file is the person's own list of recorded runs, named on the command line, and the figures in
+//! it are the ones they wrote. Nothing is read from a session record, a report or the model, no
+//! worker is started, and nothing is written. The comparison itself is
+//! [`bravebot_session::compare`], which compares numbers and fixed words only.
+//!
+//! The only text that is not fixed is a run's id, which the person chose and which is cleaned of
+//! anything a terminal would act on before it is drawn (VIEW-4).
+
+use crate::exit::{Ending, fail};
+use bravebot_i18n::t;
+use bravebot_session::compare::{
+    Comparison, Fault, Field, Ratio, Row, Tokens, Why, compare, parse,
+};
+use bravebot_session::search;
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+/// The most bytes of a file that is read. A list of runs is a few lines each, so a file past this is
+/// not one.
+const MOST_BYTES: u64 = 8 * 1024 * 1024;
+
+/// What was asked for, once the words are read.
+#[derive(Debug, PartialEq, Eq)]
+struct Request {
+    file: PathBuf,
+    baseline: String,
+}
+
+/// `bravebot stats compare ...`, after `compare`.
+pub(crate) fn command(args: &[String]) -> ExitCode {
+    let Some(request) = read(args) else {
+        return fail(Ending::Argument, t!(compare_usage));
+    };
+    let Some(text) = read_file(&request.file) else {
+        return fail(Ending::Argument, t!(compare_file_unreadable));
+    };
+    let runs = match parse(&text) {
+        Ok(runs) => runs,
+        Err(fault) => return fail(Ending::Argument, said(&fault)),
+    };
+    let comparison = match compare(&runs, &request.baseline) {
+        Ok(comparison) => comparison,
+        Err(fault) => return fail(Ending::Argument, said(&fault)),
+    };
+    // A closed stdout is a caller that stopped reading, as it is for the reply.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a caller that stopped reading is not a failure of the comparison"
+    )]
+    let _ = write!(std::io::stdout().lock(), "{}", report(&comparison));
+    ExitCode::SUCCESS
+}
+
+/// `<file>` and `--baseline <id>`, in either order, each once. A word that opens with `-` other
+/// than `--baseline` is refused, so a mistyped flag is not taken for a file name.
+fn read(words: &[String]) -> Option<Request> {
+    let mut file = None;
+    let mut baseline = None;
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        match word.as_str() {
+            "--baseline" if baseline.is_none() => {
+                let id = rest.next()?;
+                if id.is_empty() {
+                    return None;
+                }
+                baseline = Some(id.clone());
+            }
+            named if !named.starts_with('-') && !named.is_empty() && file.is_none() => {
+                file = Some(PathBuf::from(named));
+            }
+            _ => return None,
+        }
+    }
+    Some(Request {
+        file: file?,
+        baseline: baseline?,
+    })
+}
+
+/// The file's text, or `None` where it cannot be read or is longer than [`MOST_BYTES`].
+fn read_file(path: &std::path::Path) -> Option<String> {
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MOST_BYTES + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() as u64 <= MOST_BYTES).then_some(text)
+}
+
+/// A refusal in words. The id in it is the person's own, cleaned like every id drawn.
+fn said(fault: &Fault) -> String {
+    match fault {
+        Fault::Unreadable => t!(compare_file_malformed).to_string(),
+        Fault::DuplicateId(id) => t!(compare_duplicate_id, id = shown(id)),
+        Fault::NoWorkers(id) => t!(compare_no_workers, id = shown(id)),
+        Fault::NoBaseline(id) => t!(compare_no_baseline, id = shown(id)),
+    }
+}
+
+fn shown(id: &str) -> String {
+    search::clean(id, 60)
+}
+
+/// A figure that was not measured or cannot be worked out.
+const ABSENT: &str = "-";
+
+/// A ratio as a row shows it, to hundredths with the catalog's decimal separator, or a dash.
+fn shown_ratio(ratio: Option<Ratio>) -> String {
+    match ratio {
+        Some(Ratio(hundredths)) => t!(
+            compare_ratio,
+            ratio = format!(
+                "{}{}{:02}",
+                hundredths / 100,
+                t!(number_decimal_separator),
+                hundredths % 100
+            )
+        ),
+        None => ABSENT.to_string(),
+    }
+}
+
+/// Milliseconds as whole seconds, cut, or a dash where not measured.
+fn shown_seconds(milliseconds: Option<u64>) -> String {
+    milliseconds.map_or_else(|| ABSENT.to_string(), |ms| (ms / 1000).to_string())
+}
+
+fn row_cells(row: &Row<'_>) -> Vec<String> {
+    let run = row.run;
+    let (input, output, covered) = match row.tokens {
+        Tokens::Complete { input, output } => (input.to_string(), output.to_string(), run.workers),
+        Tokens::Partial { covered } => (ABSENT.to_string(), ABSENT.to_string(), covered),
+    };
+    vec![
+        shown(&run.id),
+        run.workers.to_string(),
+        shown_seconds(run.setup_ms),
+        shown_seconds(run.confirmed_ms),
+        input,
+        output,
+        format!("{covered}/{}", run.workers),
+        shown_ratio(row.speedup),
+        shown_ratio(row.token_ratio),
+    ]
+}
+
+fn field_word(field: Field) -> &'static str {
+    match field {
+        Field::Task => t!(compare_field_task),
+        Field::Model => t!(compare_field_model),
+        Field::Revision => t!(compare_field_revision),
+        Field::Milestone => t!(compare_field_milestone),
+    }
+}
+
+fn why_words(why: &Why) -> String {
+    match why {
+        Why::Differs(fields) => t!(
+            compare_why_differs,
+            fields = fields
+                .iter()
+                .map(|field| field_word(*field))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Why::Failed => t!(compare_why_failed).to_string(),
+        Why::Stopped => t!(compare_why_stopped).to_string(),
+        Why::Unconfirmed => t!(compare_why_unconfirmed).to_string(),
+    }
+}
+
+/// The sentence saying what the figures are, the table of the runs that were compared, and the
+/// runs that were not, each with why.
+fn report(comparison: &Comparison<'_>) -> String {
+    let base = comparison.baseline;
+    let mut out = t!(
+        compare_scope,
+        baseline = shown(&base.id),
+        task = shown(&base.task),
+        model = shown(&base.model),
+        revision = shown(&base.revision),
+        milestone = shown(&base.milestone)
+    );
+    out.push_str("\n\n");
+
+    let heading: Vec<String> = [
+        t!(compare_column_run),
+        t!(compare_column_workers),
+        t!(compare_column_setup),
+        t!(compare_column_elapsed),
+        t!(compare_column_input),
+        t!(compare_column_output),
+        t!(compare_column_covered),
+        t!(compare_column_speedup),
+        t!(compare_column_token_ratio),
+    ]
+    .iter()
+    .map(|word| word.to_string())
+    .collect();
+    let cells: Vec<Vec<String>> = comparison.rows.iter().map(row_cells).collect();
+    out.push_str(&crate::stats::table(&heading, &cells, 1));
+
+    if comparison.ratios_withheld {
+        out.push('\n');
+        out.push_str(t!(compare_ratios_withheld));
+        out.push('\n');
+    }
+    if !comparison.left_out.is_empty() {
+        out.push('\n');
+        out.push_str(t!(compare_left_out));
+        out.push('\n');
+        for (run, why) in &comparison.left_out {
+            out.push_str(&format!("{}: {}\n", shown(&run.id), why_words(why)));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "a test states what it expected and fails with that sentence"
+)]
+mod tests {
+    use super::*;
+    use bravebot_session::compare::{Outcome, Run, WorkerUsage};
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    fn run(id: &str, workers: u64, minutes: u64, tokens_each: u64) -> Run {
+        Run {
+            id: id.to_string(),
+            task: "t".to_string(),
+            model: "m".to_string(),
+            revision: "r".to_string(),
+            milestone: "x".to_string(),
+            outcome: Outcome::Finished,
+            workers,
+            setup_ms: Some(60_000),
+            confirmed_ms: Some(minutes * 60_000),
+            usage: (0..workers)
+                .map(|_| WorkerUsage {
+                    input_tokens: Some(tokens_each / 4 * 3),
+                    output_tokens: Some(tokens_each / 4),
+                })
+                .collect(),
+        }
+    }
+
+    /// The words on each row after the sentence and the heading.
+    fn rows_of(report: &str) -> Vec<Vec<&str>> {
+        report
+            .lines()
+            .skip(3)
+            .take_while(|line| !line.is_empty())
+            .map(|line| line.split_whitespace().collect())
+            .collect()
+    }
+
+    /// Each word names one thing, a file and the baseline, and each is required once. A flag typed
+    /// twice, a mistyped flag and a missing part are refused rather than guessed at.
+    #[test]
+    fn a_file_and_a_baseline_are_read_in_either_order_and_anything_else_is_refused() {
+        let expected = Some(Request {
+            file: PathBuf::from("runs.json"),
+            baseline: "five".to_string(),
+        });
+        assert_eq!(read(&words("runs.json --baseline five")), expected);
+        assert_eq!(read(&words("--baseline five runs.json")), expected);
+        for muddled in [
+            "",
+            "runs.json",
+            "--baseline five",
+            "runs.json --baseline",
+            "runs.json --baseline five --baseline six",
+            "runs.json other.json --baseline five",
+            "--base five runs.json",
+            "-r --baseline five",
+            "runs.json --baseline five extra",
+        ] {
+            assert_eq!(read(&words(muddled)), None, "{muddled}");
+        }
+        assert_eq!(
+            read(&[
+                "runs.json".to_string(),
+                "--baseline".to_string(),
+                String::new()
+            ]),
+            None
+        );
+    }
+
+    /// Five workers at 60 minutes and 100,000 tokens against twenty at 30 minutes and 150,000: the
+    /// twenty row reads 2.00x and 1.50x, and the baseline reads 1.00x against itself. A table that
+    /// drew the ratios the other way up would read 0.50x and 0.66x.
+    #[test]
+    fn the_table_shows_two_times_the_speed_for_one_and_a_half_times_the_tokens() {
+        let runs = [run("five", 5, 60, 20_000), run("twenty", 20, 30, 7_500)];
+        let comparison = compare(&runs, "five").expect("a baseline");
+
+        let report = report(&comparison);
+
+        let rows = rows_of(&report);
+        assert_eq!(
+            rows,
+            [
+                vec![
+                    "five", "5", "60", "3600", "75000", "25000", "5/5", "1.00x", "1.00x"
+                ],
+                vec![
+                    "twenty", "20", "60", "1800", "112500", "37500", "20/20", "2.00x", "1.50x"
+                ],
+            ],
+            "{report}"
+        );
+        assert!(!report.contains(t!(compare_left_out)), "{report}");
+    }
+
+    /// A run whose usage is partial shows its timing and its coverage and draws no token figure and
+    /// no ratio, and a run left out is listed under its reason after the table.
+    #[test]
+    fn a_partial_run_shows_its_timing_and_coverage_and_a_left_out_run_says_why() {
+        let mut partial = run("partial", 20, 30, 7_500);
+        partial.usage.pop();
+        let mut other_model = run("other", 10, 40, 100);
+        other_model.model = "x".to_string();
+        let mut failed = run("failed", 10, 40, 100);
+        failed.outcome = Outcome::Failed;
+        let runs = [run("five", 5, 60, 20_000), partial, other_model, failed];
+        let comparison = compare(&runs, "five").expect("a baseline");
+
+        let report = report(&comparison);
+
+        assert_eq!(
+            rows_of(&report)[1],
+            [
+                "partial", "20", "60", "1800", "-", "-", "19/20", "2.00x", "-"
+            ],
+            "{report}"
+        );
+        let after: Vec<&str> = report.lines().skip(5).collect();
+        assert_eq!(
+            after,
+            [
+                "",
+                t!(compare_left_out),
+                &format!(
+                    "other: {}",
+                    t!(compare_why_differs, fields = t!(compare_field_model))
+                ),
+                &format!("failed: {}", t!(compare_why_failed)),
+            ],
+            "{report}"
+        );
+    }
+
+    /// A baseline that has no ratio says so, and every row shows dashes. An id is the person's own
+    /// and is drawn without anything a terminal would act on.
+    #[test]
+    fn a_baseline_that_never_reached_the_milestone_is_said_and_an_id_is_cleaned() {
+        let mut base = run("ba\u{1b}[2Jse", 5, 60, 20_000);
+        base.outcome = Outcome::Failed;
+        let runs = [base, run("other", 10, 30, 100)];
+        let comparison = compare(&runs, "ba\u{1b}[2Jse").expect("a baseline");
+
+        let report = report(&comparison);
+
+        assert!(!report.contains('\u{1b}'), "{report:?}");
+        assert!(report.contains(t!(compare_ratios_withheld)), "{report}");
+        assert_eq!(rows_of(&report)[0][7..], ["-", "-"], "{report}");
+    }
+}
