@@ -19,9 +19,10 @@ const REPORTING: [(&str, &str); 4] = [
     ("crates/ui-bridge/src/bin/bravebot-acp.rs", "Acp"),
 ];
 
-/// The executables that do not, each with the reason. Neither starts a session or holds anything a
-/// panic report would say more about than the program it relays or the file it opens.
-const NOT_REPORTING: [(&str, &str); 2] = [
+/// The executables that do not, each with the reason. None starts a session or holds anything a
+/// panic report would say more about than the program it relays, the file it opens or the app it
+/// installs.
+const NOT_REPORTING: [(&str, &str); 3] = [
     (
         "crates/browser/src/main.rs",
         "relays messages between a browser extension and a server and links no workspace crate",
@@ -29,6 +30,10 @@ const NOT_REPORTING: [(&str, &str); 2] = [
     (
         "crates/ui-files/src/main.rs",
         "opens and writes the files the window names, under a directory it is handed, and depends on nothing but the file type crate",
+    ),
+    (
+        "crates/windows-setup/src/main.rs",
+        "installs, updates and uninstalls the desktop app on Windows, and links no workspace crate",
     ),
 ];
 

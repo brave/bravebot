@@ -881,13 +881,13 @@ jobs:
       - name: Verify the artifact is the expected format
         run: file "dist/bravebot-${{ matrix.name }}${{ matrix.ext }}"
 
-      # The desktop app's two executables, which the Windows installers job below packages,
-      # stripped as a release strips them before it does.
+      # The desktop app's two executables and the installer's setup program and launcher, which
+      # the Windows installers job below packages. They are stripped as a release strips them.
       - name: Keep the desktop helpers
         if: startsWith(matrix.name, 'windows-')
         run: |
           docker create --name helpers bravebot-${{ matrix.name }} /dev/null
-          for helper in bravebot-rpc bravebot-ui-files; do
+          for helper in bravebot-rpc bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do
             docker cp "helpers:/$helper" "dist/$helper-${{ matrix.name }}.exe"
           done
           docker rm helpers
@@ -900,6 +900,8 @@ jobs:
           path: |
             dist/bravebot-rpc-${{ matrix.name }}.exe
             dist/bravebot-ui-files-${{ matrix.name }}.exe
+            dist/bravebot-desktop-setup-${{ matrix.name }}.exe
+            dist/bravebot-desktop-launcher-${{ matrix.name }}.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -1691,21 +1693,21 @@ jobs:
             --nocapture | tee "$RUNNER_TEMP/trust-fold.log"
           grep -q 'test result: ok. 3 passed' "$RUNNER_TEMP/trust-fold.log"
 
-  # The installers a release ships, built as a release builds them from the cross-built helpers,
-  # and each installed on a runner of its own architecture by the job after this one. Beside each
-  # goes an installer of the same bundle under a lower version, for that job to upgrade from, since
-  # no release carries an installer yet.
+  # These jobs build the installers a release ships, as a release builds them, on Linux from the
+  # cross-built executables, and the job after this one installs each on a runner of its own
+  # architecture. They are unsigned: contrib/sign-windows-app.py writes the same installer without
+  # a signature.
   #
-  # One job per architecture. The four installers took over sixteen minutes one after another,
-  # most of it compressing, and nothing one architecture builds is read by the other.
+  # Each architecture has a job of its own, since nothing one architecture builds is read by the
+  # other.
   #
-  # On a pull request, only where the scripts that build, fuse or check an installer changed. A
-  # change to the lockfile or a manifest still runs the cross-builds, which link every target, but
-  # is no longer packaged and installed on Windows before it lands: main and every tag build and
-  # install both, so a dependency that breaks the installed app is found on main instead.
+  # On a pull request, they run only where the code that builds, fuses or checks an installer
+  # changed. A change to the lockfile or a manifest still runs the cross-builds, which link every
+  # target, but is no longer packaged and installed on Windows before it lands: main and every tag
+  # build and install both, so a dependency that breaks the installed app is found on main instead.
   windows-installers:
     name: Windows installer (${{ matrix.arch }})
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     needs: [changes, cross-build]
     if: ${{ !cancelled() && needs.cross-build.result == 'success' && needs.changes.outputs.installers != 'false' }}
     strategy:
@@ -1716,11 +1718,6 @@ jobs:
             electron: x64
           - arch: arm64
             electron: arm64
-    defaults:
-      run:
-        shell: bash
-    env:
-      pnpm_config_script_shell: C:\Program Files\Git\bin\bash.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1728,7 +1725,7 @@ jobs:
         with:
           node-version: "24"
 
-      # As in the Front end job. The store is the one Desktop on Windows saves.
+      # This step works as in the Front end job.
       - name: Enable pnpm
         id: pnpm
         run: |
@@ -1750,19 +1747,11 @@ jobs:
       - name: Build the installer
         run: make app-release-windows APP_ARCHES=${{ matrix.arch }}:${{ matrix.electron }}
 
-      - name: Build an older installer
-        run: |
-          npm --prefix ui pkg set version=0.0.1
-          node ui/scripts/windows-installer.mjs --bundle="ui/dist/Brave Bot-win32-${{ matrix.electron }}" \
-            --arch=${{ matrix.arch }} --out=dist/previous
-          git checkout -- ui/package.json
-
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: windows-installer-${{ matrix.arch }}
           path: |
-            dist/bravebot-desktop-windows-${{ matrix.arch }}-setup.exe
-            dist/previous/bravebot-desktop-windows-${{ matrix.arch }}-setup.exe
+            dist/bravebot-app-windows-${{ matrix.arch }}-setup.exe
             ui/dist/Brave Bot-win32-${{ matrix.electron }}/
           if-no-files-found: error
           retention-days: 1
@@ -1794,6 +1783,6 @@ jobs:
         with:
           name: windows-installer-${{ matrix.arch }}
 
-      - name: Install, start, upgrade and uninstall
+      - name: Install, start, update and uninstall
         timeout-minutes: 30
         run: node ui/scripts/check-windows-install.mjs --arch=${{ matrix.arch }}
