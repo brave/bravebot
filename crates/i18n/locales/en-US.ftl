@@ -5723,6 +5723,27 @@ desktop-loop-stop-which = { $count ->
 desktop-loop-stop-or = { $some } or { $last }
 desktop-loop-no-such = No loop is numbered { $number }. Type /loop to list what is running.
 desktop-loop-stopped-numbered = Loop { $number } stopped.
+# The answers to `/watch` typed in the window (FSWATCH-13). They carry the same facts as the
+# terminal's `watch-*` sentences.
+desktop-watch-armed =
+    Watch { $number } is on { $path }. You will be told when it is written to, removed or created, with no turn running. /watch lists the watches, and /watch stop { $number } ends this one.
+desktop-watch-listed = Watch { $number }: { $path }, armed by turn { $turn }, { $left } left
+desktop-watch-listed-by-you = Watch { $number }: { $path }, added by you, { $left } left
+desktop-watch-none =
+    Nothing is being watched. /watch <path> watches a file, as a turn does when you ask to be told about one, and /watch stop <number> ends a watch.
+desktop-watch-stopped = Watch { $number } stopped.
+desktop-watch-no-such = No watch is numbered { $number }. Type /watch to list the active ones.
+desktop-watch-already = Watch { $number } is already on { $path }.
+desktop-watch-refused-directory = No watch was added on { $path }. It is a directory, and a watch is on one file.
+desktop-watch-refused-unreachable = No watch was added on { $path }. This chat cannot reach that path.
+desktop-watch-full =
+    No watch was added. { $count } watches are already active, which is as many as a chat keeps. Type /watch stop <number> to end one.
+desktop-watch-refused-under-a-loop =
+    No watch was added. A loop is running, and a chat does one thing at a time that happens without anybody typing. /loop stop ends the loop.
+desktop-watch-refused-under-a-goal =
+    No watch was added. This chat is working towards a goal, and it does one thing at a time. /goal clear ends the goal.
+desktop-watch-command-takes =
+    /watch lists what this chat is watching, /watch <path> watches that file, and /watch stop <number> ends the watch with that number.
 desktop-after-needs-a-delay = /after needs a delay and something to send, as in /after 5m check the deploy.
 desktop-after-started =
     Sending once in { $delay } as loop { $number }. /loop stop { $number } cancels it, and so does Stop or closing the chat.

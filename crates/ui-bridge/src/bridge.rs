@@ -796,6 +796,7 @@ impl Bridge {
             "session.goal" => self.goal_command(request),
             "session.goal.continue" => self.goal_continue(request),
             "loop.command" => self.loop_command(request),
+            "watch.command" => self.watch_command(request),
             "after.command" => self.after_command(request),
             "loops.list" => self.loops_list(request),
             "loops.poll" => {
@@ -5076,6 +5077,80 @@ impl Bridge {
             self.fire_loop(&handle, number);
         }
         Ok(answer)
+    }
+
+    /// `watch.command`: `/watch <argument>` typed into the composer of a session (FSWATCH-13).
+    ///
+    /// Takes `files` and `pictures` as `loop.command` does (DROP-4). The window sends it only for a
+    /// line a person typed (CMD-1). Listing and stopping are answered at any time. Arming is
+    /// refused with `TurnInFlight` while a turn runs, so the window holds the line until it ends
+    /// (CMD-8), and its first look is the one `poll_watches_at` takes (FSWATCH-7).
+    fn watch_command(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        self.reap(&handle);
+        let argument = request.string("argument")?;
+        let argument = crate::attached::in_words_for_a_command(request, &argument)?;
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        let ready = if !open.answered_trust {
+            Err(Failure::bad_request(
+                "Answer the project trust question first.",
+            ))
+        } else if open.questions.reply_method().is_some() {
+            Err(Failure::bad_request(
+                "Answer the question about the project's settings first.",
+            ))
+        } else if open.running.is_some() {
+            Err(Failure::new(
+                ErrorCode::TurnInFlight,
+                "Wait for the current turn before adding a watch.",
+            ))
+        } else {
+            Ok(())
+        };
+        let settings = &self.settings;
+        let arming = || {
+            // Never waited on: where a worker still holds the state, the line waits as it does
+            // for a turn.
+            let (directories, trust) = match open.state.try_lock() {
+                Ok(state) => (state.directories.clone(), state.answers.trust.clone()),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                    let state = poisoned.into_inner();
+                    (state.directories.clone(), state.answers.trust.clone())
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    return Err(Failure::new(
+                        ErrorCode::TurnInFlight,
+                        "Wait for the current work before adding a watch.",
+                    ));
+                }
+            };
+            let layers = crate::settings::layers(Some(&open.project), settings.as_deref());
+            let mut workspace =
+                turn_workspace(open.project.clone(), &layers, open.reads_stay_in_workspace)
+                    .map_err(|_| Failure::bad_request("Project unavailable."))?;
+            open_session_directories(&mut workspace, &directories);
+            Ok(crate::watch_command::Arming {
+                workspace,
+                mode: open.permission_mode.clone(),
+                trust,
+                looping: open.loops.lock().map_or(true, |loops| !loops.is_empty()),
+                goal_set: open.goal.lock().map_or(true, |slot| slot.is_set()),
+            })
+        };
+        let mut watches = open
+            .watches
+            .lock()
+            .map_err(|_| Failure::bad_request("Watches unavailable."))?;
+        crate::watch_command::command(
+            &argument,
+            &mut watches,
+            ready,
+            arming,
+            std::time::Instant::now(),
+        )
     }
 
     /// `after.command`: `/after <argument>` typed into the composer of a session (LOOP-18).
@@ -10410,6 +10485,10 @@ mod goal_tests;
 #[cfg(test)]
 #[path = "loop_command_tests.rs"]
 mod loop_command_tests;
+
+#[cfg(test)]
+#[path = "watch_command_tests.rs"]
+mod watch_command_tests;
 
 // Beside the turn worker rather than the store, because one of them runs a turn.
 #[cfg(test)]
