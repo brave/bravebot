@@ -40,7 +40,7 @@ test('a bot\'s model wins over the model in force', () => {
 
 test('a pick changes the model the open conversation shows and keeps the rest', () => {
   const shown = { model: 'recorded/pick', handle: 's-1' }
-  assert.deepEqual(pickModel(shown, 'picked/model'), { model: 'picked/model', handle: 's-1' })
+  assert.deepEqual(pickModel(shown, 'picked/model'), { model: 'picked/model', modelPicked: true, handle: 's-1' })
 })
 
 // A conversation-only pick lasts while the conversation is open. Nothing is stored for it, so a
@@ -52,5 +52,5 @@ test('no pick is stored for a conversation and an old stored pick is not read', 
   assert.equal(picked.model, 'picked/model')
   assert.deepEqual([...held.keys()], [`bravebot.picked-model:${JSON.stringify(['/work', 'a'])}`])
   assert.equal(reopenedModel(undefined, 'recorded/pick').model, 'recorded/pick')
-  assert.deepEqual(Object.keys(models).sort(), ['pickModel', 'reopenedModel'])
+  assert.deepEqual(Object.keys(models).sort(), ['knownModelName', 'nameModel', 'pickModel', 'reopenedModel'])
 })
