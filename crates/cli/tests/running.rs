@@ -24684,6 +24684,7 @@ fn a_gateway_stating_a_cost(reply: &'static str) -> Gateway {
 /// cost alone, and a cost kept as a count of replies without its amount. The service states 0.0025
 /// credits, which is 2500 millionths, for each reply.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_one_shot_run_records_the_cost_its_reply_states_and_a_continued_one_adds_to_it() {
     let gateway = a_gateway_stating_a_cost("done");
     let scratch = Scratch::new("cli-running-cost-split").with_settings(&settings_for(&gateway));
