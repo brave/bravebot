@@ -11,6 +11,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.bravebot_session_bindings.AskedKind
 import uniffi.bravebot_session_bindings.CardAnswers as BoundAnswers
 import uniffi.bravebot_session_bindings.CardBody
 import uniffi.bravebot_session_bindings.ChangeLine
@@ -18,9 +19,11 @@ import uniffi.bravebot_session_bindings.Confidentiality
 import uniffi.bravebot_session_bindings.Integrity
 import uniffi.bravebot_session_bindings.Intent
 import uniffi.bravebot_session_bindings.LabelAxes
+import uniffi.bravebot_session_bindings.NotHereReason
 import uniffi.bravebot_session_bindings.RemarkCard
 import uniffi.bravebot_session_bindings.ScreenCard
 import uniffi.bravebot_session_bindings.Segment
+import uniffi.bravebot_session_bindings.WayOut
 import uniffi.bravebot_session_bindings.WriteCard
 
 private val said = FakeSaid()
@@ -200,9 +203,31 @@ class CardsTest {
     fun aQuestionOfAnotherKindIsNamedAndOffersNoAnswer() {
         val state = cardOf(card(CardBody.Ask(emptyList(), false)), said)
         assertEquals("asked:ASK", state.title.plain())
-        assertTrue(state.lines.isEmpty())
+        assertEquals(2, state.lines.size)
         assertFalse(state.answers.offered)
         assertNull(state.answers.approve)
         assertNotNull(state.request)
+    }
+
+    /** A yes held shut because an answer is in flight or the app is in the background is not waiting for reading. */
+    @Test
+    fun aYesHeldShutForAnotherReasonDoesNotAskForReading() {
+        val answers = cardOf(
+            card(CardBody.Write(write()), enabled = false, afterReading = true, yesEnabled = false),
+            said,
+        ).answers
+        assertNull(answers.scrollHint)
+    }
+
+    /** A card that offers no answer says why and what the person can do. */
+    @Test
+    fun aCardThatOffersNoAnswerSaysWhyAndWhatToDo() {
+        val notHere = cardOf(
+            card(CardBody.NotHere(AskedKind.RUN, NotHereReason.ON_THE_COMPUTER, WayOut.ANOTHER_DEVICE), offered = false),
+            said,
+        )
+        assertEquals(listOf("nothere:ON_THE_COMPUTER", "wayout:ANOTHER_DEVICE"), notHere.words())
+        val fetch = cardOf(card(CardBody.Ask(emptyList(), false)), said)
+        assertEquals(listOf("nothere:NOT_THIS_DEVICE", "wayout:CANCEL_THE_TURN"), fetch.words())
     }
 }

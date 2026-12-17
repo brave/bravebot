@@ -14,10 +14,12 @@ import uniffi.bravebot_session_bindings.ComposerNote
 import uniffi.bravebot_session_bindings.Intent
 import uniffi.bravebot_session_bindings.Label
 import uniffi.bravebot_session_bindings.LinkState
+import uniffi.bravebot_session_bindings.NotHereReason
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RowKind
 import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.Text
+import uniffi.bravebot_session_bindings.WayOut
 import uniffi.bravebot_session_bindings.addedLineMessage
 import uniffi.bravebot_session_bindings.approvalStateMessage
 import uniffi.bravebot_session_bindings.askedKindMessage
@@ -34,16 +36,18 @@ import uniffi.bravebot_session_bindings.intentMessage
 import uniffi.bravebot_session_bindings.keptLineMessage
 import uniffi.bravebot_session_bindings.labelMessage
 import uniffi.bravebot_session_bindings.linkMessage
+import uniffi.bravebot_session_bindings.notHereMessage
 import uniffi.bravebot_session_bindings.omittedMessage
 import uniffi.bravebot_session_bindings.previewMessage
 import uniffi.bravebot_session_bindings.reachMessage
+import uniffi.bravebot_session_bindings.readyInMessage
 import uniffi.bravebot_session_bindings.remarkMessage
 import uniffi.bravebot_session_bindings.removedLineMessage
-import uniffi.bravebot_session_bindings.readyInMessage
 import uniffi.bravebot_session_bindings.suggestedPromptMessages
 import uniffi.bravebot_session_bindings.unreadableMessage
 import uniffi.bravebot_session_bindings.vettedMessage
 import uniffi.bravebot_session_bindings.watchMessage
+import uniffi.bravebot_session_bindings.wayOutMessage
 
 /**
  * The words of each state the chat screen draws, said by the bindings in the person's language. The
@@ -66,6 +70,10 @@ interface Said {
     fun composerNote(note: ComposerNote): Text
 
     fun askedKind(kind: AskedKind): Text
+
+    fun notHere(reason: NotHereReason): Text
+
+    fun wayOut(way: WayOut): Text
 
     fun approvalState(state: ApprovalState): Text
 
@@ -123,6 +131,10 @@ class BindingsSaid(private val language: Language) : Said {
     override fun composerNote(note: ComposerNote) = composerNoteMessage(tag, note)
 
     override fun askedKind(kind: AskedKind) = askedKindMessage(tag, kind)
+
+    override fun notHere(reason: NotHereReason) = notHereMessage(tag, reason)
+
+    override fun wayOut(way: WayOut) = wayOutMessage(tag, way)
 
     override fun approvalState(state: ApprovalState) = approvalStateMessage(tag, state)
 

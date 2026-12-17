@@ -9,7 +9,9 @@ import uniffi.bravebot_session_bindings.AskedKind
 import uniffi.bravebot_session_bindings.CardBody
 import uniffi.bravebot_session_bindings.ChangeLine
 import uniffi.bravebot_session_bindings.Label
+import uniffi.bravebot_session_bindings.NotHereReason
 import uniffi.bravebot_session_bindings.ScreenCard
+import uniffi.bravebot_session_bindings.WayOut
 import uniffi.bravebot_session_bindings.WriteCard
 
 /** What the presenter lets the person do with a card, and the words of the controls. */
@@ -115,10 +117,16 @@ fun cardOf(card: ScreenCard, said: Said): CardState {
         is CardBody.Trust -> said.label(Label.TRUST_TITLE)
     }.runs()
     val offered = write != null && card.answers.offered
+    val why = when (val body = card.body) {
+        is CardBody.NotHere -> body.why to body.wayOut
+        is CardBody.Write -> null
+        else -> NotHereReason.NOT_THIS_DEVICE to WayOut.CANCEL_THE_TURN
+    }
     return CardState(
         request = card.request,
         title = title,
-        lines = write?.let { writeLines(it, said) }.orEmpty(),
+        lines = write?.let { writeLines(it, said) }
+            ?: why?.let { (reason, way) -> listOf(meta(said.notHere(reason).runs()), body(said.wayOut(way).runs())) }.orEmpty(),
         untrusted = write?.untrusted == true,
         answers = CardAnswers(
             offered = offered,
@@ -127,7 +135,7 @@ fun cardOf(card: ScreenCard, said: Said): CardState {
             yesEnabled = card.answers.yesEnabled,
             approve = if (offered) said.label(Label.APPROVE_WRITE).runs() else null,
             reject = said.label(Label.REJECT).runs(),
-            scrollHint = if (offered && card.answers.afterReading && !card.answers.yesEnabled) {
+            scrollHint = if (offered && card.answers.enabled && card.answers.afterReading && !card.answers.yesEnabled) {
                 said.label(Label.SCROLL).runs()
             } else {
                 null

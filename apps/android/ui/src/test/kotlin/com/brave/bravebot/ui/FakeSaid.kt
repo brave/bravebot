@@ -12,11 +12,13 @@ import uniffi.bravebot_session_bindings.ComposerControl
 import uniffi.bravebot_session_bindings.ComposerNote
 import uniffi.bravebot_session_bindings.Label
 import uniffi.bravebot_session_bindings.LinkState
+import uniffi.bravebot_session_bindings.NotHereReason
 import uniffi.bravebot_session_bindings.Piece
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RowKind
 import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.Text
+import uniffi.bravebot_session_bindings.WayOut
 
 /** Words for tests: each state says the name of the function that said it and the state's own name. */
 class FakeSaid : Said {
@@ -39,6 +41,10 @@ class FakeSaid : Said {
     override fun composerNote(note: ComposerNote) = said("note:${note::class.simpleName}")
 
     override fun askedKind(kind: AskedKind) = said("asked:$kind")
+
+    override fun notHere(reason: NotHereReason) = said("nothere:$reason")
+
+    override fun wayOut(way: WayOut) = said("wayout:$way")
 
     override fun approvalState(state: ApprovalState) = said("approval:$state")
 
