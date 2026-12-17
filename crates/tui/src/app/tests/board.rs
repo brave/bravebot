@@ -529,3 +529,126 @@ fn a_resumed_board_waits_for_a_new_delegate_only_with_swarm_enabled() {
         );
     }
 }
+
+/// A board taller than the screen, with the first task running so the footer offers the view.
+fn a_tall_board_in_a_session() -> Session {
+    let mut session = Session::new("none");
+    session.status = Status::Working;
+    let tasks: Vec<Declared> = (0..40).map(|n| task(&format!("task{n:02}"), &[])).collect();
+    let mut board = Board::declare(tasks).expect("a flat board");
+    board.started(0, DelegateId::nth(1));
+    publish(&mut session, &board);
+    session
+}
+
+/// While the board is open the wheel scrolls it and every other mouse event is ignored, so a press
+/// or a drag cannot select in, or act on, the transcript beneath it.
+#[test]
+fn the_open_board_takes_the_wheel_and_ignores_the_rest_of_the_mouse() {
+    let mut session = a_tall_board_in_a_session();
+    drawn_at(&mut session, 100, 24);
+    handle_key_while_working(&mut session, key(KeyCode::F(6)));
+    drawn_at(&mut session, 100, 24);
+    assert_eq!(session.board_top, Some(0));
+
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Drag(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+        MouseEventKind::Moved,
+    ] {
+        assert_eq!(handle_mouse(&mut session, drag(kind, 5, 5)), Action::None);
+        assert_eq!(session.board_top, Some(0), "{kind:?} moved the board");
+    }
+
+    assert_eq!(
+        handle_mouse(&mut session, drag(MouseEventKind::ScrollDown, 5, 5)),
+        Action::Redraw
+    );
+    assert_eq!(session.board_top, Some(1));
+    handle_mouse(&mut session, drag(MouseEventKind::ScrollUp, 5, 5));
+    assert_eq!(session.board_top, Some(0));
+}
+
+/// A click on the board hint opens the view, as the key does (WATCH-26), and there is nothing to
+/// open where the session has no board.
+#[test]
+fn a_click_on_the_board_hint_opens_the_view() {
+    let mut session = a_tall_board_in_a_session();
+    let buffer = drawn_at(&mut session, 100, 24);
+    assert!(session.board_top.is_none());
+    let (row, column) = find_cell(&buffer, "F6 board");
+    assert_eq!(click(&mut session, row, column), Action::Redraw);
+    assert_eq!(session.board_top, Some(0));
+
+    session.board_top = None;
+    session.board = None;
+    assert!(!buffer_text(&drawn_at(&mut session, 100, 24)).contains("F6 board"));
+}
+
+/// A hold set while no turn runs is written to the session's record, so a resume finds the board
+/// still on hold (DELEGATE-41).
+#[test]
+fn a_hold_set_between_turns_survives_a_resume() {
+    use bravebot_session::sessions;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-board-hold-resumed");
+    std::fs::create_dir_all(&root).expect("create");
+    let extra = tempfile::tempdir().expect("extra directory");
+    let mut workspace = Workspace::new(&root).expect("a workspace");
+    let mut config = a_config_needing_no_sign_in();
+    config.swarm = true;
+    let mut record = a_recorded_session_in(&root, extra.path());
+    record.conversation.board = vec![bravebot_agent::conversation::StoredTask {
+        id: "queued".into(),
+        title: "work".into(),
+        instruction: "work".into(),
+        dependencies: vec![],
+        kind: "reader".into(),
+        isolation: None,
+        status: "waiting".into(),
+        attempt: 0,
+        previous: vec![],
+        board_target: Some(2),
+        board_revision: Some(3),
+        remaining_rounds: None,
+        remaining_tokens: None,
+        report: None,
+    }];
+
+    let mut session = Session::new("none");
+    let (conversation, mut stored, _) =
+        restore_resumed(&mut session, &config, &mut workspace, &record).expect("record available");
+    with_standing(
+        &session,
+        &conversation,
+        &TrustStore::new(&root),
+        &TrustedPrograms::new(),
+        &workspace,
+        |standing| stored.save("a session", standing),
+    );
+    assert_eq!(conversation.board().snapshot().target.get(), 2);
+
+    // The person holds the board between turns: F6, 0, Enter.
+    handle_key(&mut session, key(KeyCode::F(6)));
+    handle_key(&mut session, key(KeyCode::Char('0')));
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+    assert!(session.board_edited);
+    save_a_board_edit(&mut session, &mut stored, &conversation);
+    assert!(!session.board_edited);
+
+    let saved = sessions::load(&root, stored.id()).expect("the record");
+    assert_eq!(saved.conversation.board[0].board_target, Some(0));
+    drop(stored);
+
+    let mut resumed = Session::new("none");
+    let (conversation, _stored, _) =
+        restore_resumed(&mut resumed, &config, &mut workspace, &saved).expect("record is free");
+    assert_eq!(conversation.board().snapshot().target.get(), 0);
+}

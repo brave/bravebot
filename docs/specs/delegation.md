@@ -2216,7 +2216,7 @@ from `running` to `waiting`.
 `verified-by: bravebot_agent::team_board::targets::a_resumed_hold_refuses_replacement_until_explicit_release`
 
 Each task keeps its prior outcomes in order and its remaining rounds and token budget.
-Zero means exhausted. Older records have no prior outcomes or recorded limits. A history
+Zero means exhausted. A record with no prior outcomes or remaining limits restores with no prior outcomes and no bound on remaining rounds or tokens. A history
 with more than 63 prior outcomes or any outcome other than `failed` or `stopped` invalidates
 the board. A task restored without a report that would otherwise wait with no allowance
 left stays stopped. A retry that the record shows as `running` was started again before its

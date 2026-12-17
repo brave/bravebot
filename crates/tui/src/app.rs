@@ -3217,9 +3217,7 @@ fn event_loop(
             other => other,
         };
 
-        if std::mem::take(&mut session.board_edited) {
-            stored.save_board(conversation.stored_board());
-        }
+        save_a_board_edit(&mut session, &mut stored, &conversation);
         let private = matches!(action, Action::RunPrivately(_));
         let mut held = Held {
             session: &mut session,
@@ -3700,6 +3698,18 @@ fn suggested_text(
             answered.usage,
         ),
         None => (None, Default::default()),
+    }
+}
+
+/// Write the board to the session's record when a target or a hold was set between turns, which
+/// is the one edit no turn is running to save (DELEGATE-41).
+fn save_a_board_edit(
+    session: &mut Session,
+    stored: &mut bravebot_session::sessions::Handle,
+    conversation: &Conversation,
+) {
+    if std::mem::take(&mut session.board_edited) {
+        stored.save_board(conversation.stored_board());
     }
 }
 

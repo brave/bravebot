@@ -1092,6 +1092,50 @@ fn guidance_is_typed_for_the_watched_delegate_alone() {
     assert!(session.interjections().drain().is_empty());
 }
 
+/// A correction is refused for a delegate that is already stopping, at the key that opens the
+/// draft and at the Enter that sends it. The draft text stays so a person can copy it.
+#[test]
+fn guidance_is_refused_for_a_delegate_that_is_stopping() {
+    let mut session = Session::new("kernel-enforced");
+    session.status = Status::Working;
+    spawn(&mut session, "reader", "find the parser");
+    handle_key_while_working(&mut session, ctrl('l'));
+    session.open_watched();
+    handle_key_while_working(&mut session, key(KeyCode::Char('p')));
+    let press = |session: &mut Session, code| handle_key_while_working(session, key(code));
+
+    // Stopping before the draft opens: `i` does nothing.
+    session.watched_delegate().unwrap().stop.request();
+    assert_eq!(press(&mut session, KeyCode::Char('i')), Action::None);
+    assert!(session.guidance.is_none());
+
+    // Stopping after the draft opened: Enter keeps the text and says why it was not sent.
+    let mut session = Session::new("kernel-enforced");
+    session.status = Status::Working;
+    spawn(&mut session, "reader", "find the parser");
+    handle_key_while_working(&mut session, ctrl('l'));
+    session.open_watched();
+    handle_key_while_working(&mut session, key(KeyCode::Char('p')));
+    assert_eq!(press(&mut session, KeyCode::Char('i')), Action::Redraw);
+    press(&mut session, KeyCode::Char('z'));
+    session.watched_delegate().unwrap().stop.request();
+    press(&mut session, KeyCode::Enter);
+    let draft = session.guidance.as_ref().unwrap();
+    assert_eq!(draft.line.text(), "z");
+    assert_eq!(
+        draft.warning.as_deref(),
+        Some("Delegate ended · Esc closes")
+    );
+    assert!(
+        session
+            .watched_delegate()
+            .unwrap()
+            .stop
+            .take_guidance()
+            .is_empty()
+    );
+}
+
 /// A person who sees one delegate going the wrong way stops that one. The turn and the
 /// delegate beside it are the work they did not want thrown away.
 #[test]
