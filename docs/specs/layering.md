@@ -339,6 +339,26 @@ one:
   answer, and the answer is a capability rather than a decoration: the main process answers a
   window-open by handing the URL to the operating system.
 
+**The Android app is such a surface, and it is in this repository.** `apps/android` draws what the
+presenter gives with Jetpack Compose, built by Gradle, so no row of LAYER-1's table reaches it and
+no Rust test draws it. The same three properties reach it:
+
+- **Released content is a run the presenter marks, drawn as text.** A mark is a run of its own in a
+  style content cannot take, text that spells a mark is drawn as text, and each piece of content is
+  set between a direction isolate and its end. The presenter writes out every character that sets
+  or ends a text direction, so no content can close an isolate early.
+- **Content reaches no markup.** No source the app ships from the two modules that draw content,
+  `:ui` and `:app`, uses a linkifier, an automatic link, a link annotation, HTML or a web view.
+- **Nothing content renders makes the app fetch.** Neither built APK asks for the INTERNET
+  permission, so the app can make no connection of its own, and the release app ships no library
+  that loads an image or makes a request. The checks named below read the permissions of both APKs,
+  the manifests of these modules, the release lockfile and every line of the Kotlin and Java sources
+  of both modules for a use of a link, markup or a request. The scan of the sources skips nothing,
+  not a comment and not a string, so it can report a word that is only text, which is reworded, and
+  cannot hide a use that its list of words names. The permission is what stops the app's own
+  connections, and the list is a tripwire in front of it that also names some of the ways to hand
+  a link to the system, which need no permission.
+
 Formatting is part of the marking rather than beside it. Markdown is applied to the assistant
 bubble and to nothing else, so a heading or a bold run is itself a statement that these words came
 from the planner. Giving quarantined content that vocabulary would hand it the signals the reader
@@ -346,6 +366,9 @@ is meant to trust, an inch above them.
 
 `verified-by: bravebot_cli::layering::every_presentation_crate_is_named_by_the_clause_that_marks_content`
 `verified-by: by-construction (a surface this workspace compiles is one of its crates, and the test above holds the clause naming them to every row of the table whose constraint opens on presentation, in both directions; the desktop renderer is not one of its crates and is pinned instead by ui/scripts/marking.test.mjs, which renders the real components through react-dom and asserts the three properties above on the markup that comes out, for every kind of entry the transcript has and for each of those both as a live card and as one whose turn ended unanswered; the set of kinds is read out of the Entry union in transcript.ts rather than listed by hand, so a kind added without a card drawn for it fails the test, and one that shows no released content is recorded there with the reason, which is the half no grep decides; the second property is asserted as the absence it is stated as, over every source under ui/src and the dependencies ui/package.json declares; and make check-ui and the Front end CI job both run all of it, while the governs list above holds the file's existence to make check-spec; a surface in neither place has no run to check, which is the known cost below)`
+`verified-by: bravebot_session_presenter::tests::every_text_direction_control_is_a_mark_and_none_stays_in_text`
+`verified-by: bravebot_session_presenter::tests::text_that_spells_a_mark_is_not_one`
+`verified-by: by-construction (the Android surface is pinned by the unit tests of apps/android/ui, RunsTest and RunsTextTest, which assert that a mark is a run of its own in one style, that text spelling a mark stays text and that nothing is a link, and by contrib/check-android-modules.py, which make check-android runs and which fails on a link, markup or an image fetch in :ui or :app, on an INTERNET permission in a manifest of either and on a library that loads an image or makes a request in the release app, and by contrib/check-android-apk.py, which fails on an INTERNET permission in the debug or the release APK)`
 
 <a id="LAYER-6"></a>
 ### LAYER-6: what a message is comes from the record, not from its words
