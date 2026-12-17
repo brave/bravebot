@@ -2651,7 +2651,13 @@ pub(super) fn ask_for_acceptance<S: Sink, C: Confirmer>(
         return;
     };
     let attempts = (producer.attempt(), reviewer.attempt());
-    if state.acceptance_asked == Some(attempts) {
+    let asked = (
+        producer.id().to_string(),
+        reviewer.id().to_string(),
+        attempts.0,
+        attempts.1,
+    );
+    if state.acceptance_asked.as_ref() == Some(&asked) {
         return;
     }
     let protected: Vec<String> = board
@@ -2667,13 +2673,15 @@ pub(super) fn ask_for_acceptance<S: Sink, C: Confirmer>(
             &protected,
         )]),
     );
-    state.acceptance_asked = Some(attempts);
+    state.acceptance_asked = Some(asked);
     let canonical = policy.render_in_place("team_board", &series, |s| ask::canonical_series(&s));
     if let Err(denial) = policy.before_asking("team_board", &canonical) {
-        state.refused_tasks.push((
-            reviewer_id,
-            format!("A person could not be asked to accept the work: {denial}."),
-        ));
+        say_the_held_back_tasks_wait(
+            conversation,
+            &format!(
+                "A person could not be asked to accept the work of '{producer_id}' and '{reviewer_id}': {denial}."
+            ),
+        );
         return;
     }
     let shaped = policy.render_in_place("team_board", &series, |s| ask::asking(&s));
@@ -2682,7 +2690,12 @@ pub(super) fn ask_for_acceptance<S: Sink, C: Confirmer>(
     asked_afresh(&mut asking);
     let answers = confirmer.ask_user(&asking);
     if let Err(denial) = policy.record_answers("team_board", &series, &answers) {
-        tracing_free_note(state, &reviewer_id, &denial.to_string());
+        say_the_held_back_tasks_wait(
+            conversation,
+            &format!(
+                "The answer about the work of '{producer_id}' and '{reviewer_id}' could not be recorded: {denial}."
+            ),
+        );
         return;
     }
     let said = match verdict(answers.first()) {
@@ -2725,13 +2738,18 @@ pub(super) fn ask_for_acceptance<S: Sink, C: Confirmer>(
     );
 }
 
-/// Say, once, that the question could not be recorded. A fixed sentence with an id the board
-/// accepted.
-fn tracing_free_note(state: &mut State<'_>, task: &str, why: &str) {
-    state.refused_tasks.push((
-        task.to_string(),
-        format!("The answer about the acceptance could not be recorded: {why}."),
-    ));
+/// Tell the planner, in the driver's words, that the question about a board's checkpoint was not
+/// put or not recorded and that the tasks held back for it have not started. The board is as it
+/// was, so no task is marked failed. `why` holds task ids the board accepted and the policy's own
+/// sentence.
+fn say_the_held_back_tasks_wait(conversation: &mut Conversation, why: &str) {
+    conversation.push_composed_from(
+        Message::user(format!(
+            "{why} The tasks held back for that acceptance have not started and stay waiting."
+        )),
+        Composed::Notice,
+        Provenance::Driver,
+    );
 }
 
 /// Tell the planner which tasks of its board the driver could not start, and why, in the sentence

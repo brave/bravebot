@@ -1298,6 +1298,31 @@ fn a_checkpoint_that_does_not_stand_refuses_the_board_and_starts_nothing() {
             "nothing",
             serde_json::json!({"producer": "build", "reviewer": "check", "protected": []}),
         ),
+        ("not-an-object", serde_json::json!("x")),
+        (
+            "no-reviewer",
+            serde_json::json!({"producer": "build", "protected": ["ship"]}),
+        ),
+        (
+            "no-producer",
+            serde_json::json!({"reviewer": "check", "protected": ["ship"]}),
+        ),
+        (
+            "no-protected",
+            serde_json::json!({"producer": "build", "reviewer": "check"}),
+        ),
+        (
+            "protected-not-a-list",
+            serde_json::json!({"producer": "build", "reviewer": "check", "protected": "ship"}),
+        ),
+        (
+            "protected-entry-not-a-string",
+            serde_json::json!({"producer": "build", "reviewer": "check", "protected": [1]}),
+        ),
+        (
+            "producer-not-a-string",
+            serde_json::json!({"producer": 1, "reviewer": "check", "protected": ["ship"]}),
+        ),
     ] {
         let mut board: serde_json::Value =
             serde_json::from_str(&a_checked_board()).expect("the board is JSON");
@@ -1323,4 +1348,123 @@ fn a_checkpoint_that_does_not_stand_refuses_the_board_and_starts_nothing() {
         assert!(delegates(&bodies).is_empty(), "{name}: a task started");
         assert!(conversation.snapshot().board.is_empty(), "{name}");
     }
+}
+
+/// DELEGATE-50. A planner whose context fell to untrusted after the pair finished cannot put the
+/// question to a person, so no question is shown, the held-back task never starts, and the planner
+/// is told in the driver's words that the held-back tasks have not started and stay waiting. The
+/// board is not changed: no task is marked failed.
+///
+/// Rejects: a question put on behalf of an untrusted context, a held-back task released without
+/// one, a refusal the planner is never told of, and a notice that says a finished task failed.
+#[test]
+fn an_untrusted_planner_context_puts_no_question_and_is_told_the_held_back_tasks_wait() {
+    let mut first = Conversation::new();
+    run_checked(
+        "team-accept-untrusted-setup",
+        Integrity::Trusted,
+        &mut first,
+        Vec::new(),
+    );
+    let mut snapshot = first.snapshot();
+    assert!(
+        snapshot
+            .acceptance
+            .as_ref()
+            .is_some_and(|a| a.decision.is_none()),
+        "the setup run recorded an answer"
+    );
+    snapshot.context = "untrusted".to_string();
+    let mut conversation = Conversation::restored(snapshot);
+    let (bodies, _trail, asked) = run_asking(
+        "team-accept-untrusted",
+        true,
+        None,
+        None,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![(
+            PLANNER,
+            vec![
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        )],
+        vec![bravebot_core::ask::Answer::Chosen(vec![0])],
+    );
+    assert!(
+        asked.is_empty(),
+        "a question was put for an untrusted context"
+    );
+    assert!(
+        delegates(&bodies).iter().all(|body| !body.contains(SHIP)),
+        "the held-back task started"
+    );
+    assert!(
+        bodies.iter().any(
+            |body| body.contains("could not be asked to accept the work of")
+                && body.contains("stay waiting")
+        ),
+        "the planner was not told the held-back tasks wait"
+    );
+    assert!(
+        bodies.iter().all(|body| !body.contains("is marked failed")),
+        "the planner was told a task failed"
+    );
+    assert!(
+        statuses(&conversation)
+            .iter()
+            .any(|(id, status)| id == "ship" && status == "waiting"),
+        "ship did not stay waiting"
+    );
+}
+
+/// DELEGATE-50. A second board the planner writes in the same turn, whose producer and reviewer
+/// also finish on their first attempt, is put to the person as the first was.
+///
+/// Rejects: a question remembered across boards by attempts alone, which leaves the second board's
+/// held-back task waiting with no question and no notice.
+#[test]
+fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
+    use bravebot_core::ask::Answer;
+    let second = a_checked_board();
+    let mut conversation = Conversation::new();
+    let mut waiting = vec![
+        tool_request("team_board", &a_checked_board()),
+        reply_with("waiting"),
+        reply_with("waiting"),
+        reply_with("waiting"),
+        tool_request("team_board", &second),
+    ];
+    waiting.extend((0..8).map(|_| reply_with("waiting")));
+    waiting.push(reply_with("the team is done"));
+    let (_bodies, _trail, asked) = run_asking(
+        "team-accept-two-boards",
+        true,
+        None,
+        None,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![
+            (PLANNER, waiting),
+            (
+                BUILD,
+                vec![reply_with(BUILD_WORDS), reply_with(BUILD_WORDS)],
+            ),
+            (
+                CHECK,
+                vec![reply_with(CHECK_WORDS), reply_with(CHECK_WORDS)],
+            ),
+            (SHIP, vec![reply_with("shipped"), reply_with("shipped")]),
+            (
+                DOCS,
+                vec![reply_with("documented"), reply_with("documented")],
+            ),
+        ],
+        vec![Answer::Declined, Answer::Declined],
+    );
+    assert_eq!(asked.len(), 2, "each board's pair is put to the person");
 }
