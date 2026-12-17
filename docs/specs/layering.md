@@ -256,7 +256,7 @@ so an `unsafe` block there is one of the crate's own and is named the same way.
 **Why.** Nearly every crate here contains no `unsafe` at all. Undeclared, that is a property
 nothing records: it holds by accident, and the first `unsafe` to arrive arrives silently. Declared,
 the compiler decides it, and what a reviewer reads is the sites that name themselves rather than
-every crate in the workspace. Five crates name sites: `bravebot-sandbox`, whose landlock
+every crate in the workspace. Six crates name sites: `bravebot-sandbox`, whose landlock
 syscalls and whose Win32 calls creating a process inside a container are its reason for existing,
 and which also makes the calls on this process's own limits and pages that a crate holding a
 credential forbids itself ([CRED-23](credential-protection.md#CRED-23)), and whose test harness
@@ -270,9 +270,14 @@ premium key `bravebot auth login brave` stores to one account ([CHATGPT-6](chatg
 tests point `HOME` at a scratch directory, and `bravebot-agent`, which asks Windows for its own
 version ([INSTR-9](instructions.md#INSTR-9)) in the one call a platform states that in,
 `bravebot-ui-files`, whose Windows walk opens, renames and removes relative to a handle in calls
-only the native API offers, and `bravebot-session-bindings`, whose UniFFI scaffolding and derives
+only the native API offers, `bravebot-session-bindings`, whose UniFFI scaffolding and derives
 write the extern functions and the unsafe impls each call from a phone app crosses, in its
-`setup`, `ffi` and `objects` modules alone ([session-bindings.md](session-bindings.md)). `bravebot-fuzz`, a workspace of its own that the tests below do not
+`setup`, `ffi` and `objects` modules alone ([session-bindings.md](session-bindings.md)), and
+`bravebot-windows-setup`, the desktop app's installer on Windows, whose `windows` module alone
+makes the Win32 and COM calls that write the Start menu and Apps list entries, keep to one setup
+program at a time, run it as an administrator, keep DLLs from loading from where it runs and show
+an error, and holds the payload's hash in a section of the program
+([releasing.md](../development/releasing.md#the-windows-installers)). `bravebot-fuzz`, a workspace of its own that the tests below do not
 read, names one site: the counting allocator its `event_stream` target measures with
 ([fuzzing.md](../development/fuzzing.md)). `bravebot-uniffi-bindgen`, UniFFI's generator under
 `uniffi-bindgen/`, is a workspace of its own too, which those tests do not read either. It names no
