@@ -468,6 +468,12 @@ export const scheduleAnswered = (answer: { lines: string[]; refused: boolean }):
   text: answer.lines.join('\n'),
   ...(answer.refused ? { refused: true as const } : {}),
 })
+/**
+ * What a typed `/watch` line came back with (FSWATCH-13): the bridge's lines as one narration,
+ * marked where it refused, appended to `entries`. Never part of the conversation.
+ */
+export const watchAnswered = (entries: Entry[], answer: { lines: string[]; refused: boolean }): Entry[] =>
+  [...entries, scheduleAnswered(answer)]
 /** That a `/btw` asked beside the running turn is out (CMD-8). A narration, never part of the conversation. */
 export const asideOut = (question: string): Entry => narrated(`/btw ${question}: asked beside the turn. The answer goes in the Asides panel when it is in, and the turn goes on.`, '/btw')
 /**
