@@ -393,12 +393,16 @@ impl TeamMail {
 
     /// Record that `delegate` ended, so its task takes no more messages and what was held for it
     /// is dropped.
+    ///
+    /// Delegate numbers restart each turn, so an earlier task whose delegate already ended can hold
+    /// the same number as a task started since. The task that ends is the one with that number whose
+    /// delegate has not ended.
     pub fn ended(&self, delegate: bravebot_core::delegate::DelegateId) {
         let mut mail = self.lock();
         let task = mail
             .started
             .iter()
-            .find(|(_, started)| **started == delegate)
+            .find(|(task, started)| **started == delegate && !mail.ended.contains(*task))
             .map(|(task, _)| task.clone());
         if let Some(task) = task {
             mail.inboxes.remove(&task);
@@ -598,6 +602,63 @@ fn quoted_rows(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bravebot_core::delegate::DelegateId;
+
+    /// Put `count` messages from `from` to `to`, taking each out of the inbox so the bound on unread
+    /// messages is not what stops them.
+    fn put(mail: &TeamMail, from: (&str, DelegateId), to: &str, count: usize) {
+        for _ in 0..count {
+            let delivery = mail.send_under(from.0, to, from.1, Label::trusted_public(), "hi");
+            assert!(matches!(delivery, TeamDelivery::Queued(_)), "{delivery:?}");
+            assert_eq!(mail.take(to).len(), 1);
+        }
+    }
+
+    /// DELEGATE-49: a task started again takes messages again, and the messages it sent in the
+    /// attempt before do not count against the bound of the new one.
+    #[test]
+    fn a_task_started_again_takes_messages_and_sends_afresh() {
+        let mail = TeamMail::new(vec!["a".to_string(), "b".to_string()]);
+        mail.started("a", DelegateId::nth(1));
+        mail.started("b", DelegateId::nth(2));
+        put(&mail, ("b", DelegateId::nth(2)), "a", 1);
+        put(
+            &mail,
+            ("a", DelegateId::nth(1)),
+            "b",
+            bravebot_core::message::MOST_TEAM_PER_TARGET,
+        );
+        let refused = mail.send_under("a", "b", DelegateId::nth(1), Label::trusted_public(), "x");
+        assert_eq!(refused, TeamDelivery::TooMany);
+        mail.ended(DelegateId::nth(1));
+        let refused = mail.send_under("b", "a", DelegateId::nth(2), Label::trusted_public(), "x");
+        assert_eq!(refused, TeamDelivery::Ended(DelegateId::nth(1)));
+
+        mail.started("a", DelegateId::nth(3));
+        let to_it = mail.send_under("b", "a", DelegateId::nth(2), Label::trusted_public(), "x");
+        assert_eq!(to_it, TeamDelivery::Queued(Some(DelegateId::nth(3))));
+        let from_it = mail.send_under("a", "b", DelegateId::nth(3), Label::trusted_public(), "x");
+        assert!(matches!(from_it, TeamDelivery::Queued(_)), "{from_it:?}");
+    }
+
+    /// DELEGATE-49: delegate numbers restart each turn, so a retried task can be given the number an
+    /// earlier, ended task holds. Ending that number ends the retried task and leaves the earlier
+    /// one ended.
+    #[test]
+    fn a_number_held_by_an_ended_task_ends_the_task_started_with_it() {
+        let mail = TeamMail::new(vec!["a".to_string(), "b".to_string()]);
+        mail.started("a", DelegateId::nth(1));
+        mail.ended(DelegateId::nth(1));
+        mail.started("b", DelegateId::nth(1));
+        let live = mail.send_under("a", "b", DelegateId::nth(1), Label::trusted_public(), "x");
+        assert_eq!(live, TeamDelivery::Queued(Some(DelegateId::nth(1))));
+
+        mail.ended(DelegateId::nth(1));
+        let to_b = mail.send_under("a", "b", DelegateId::nth(1), Label::trusted_public(), "x");
+        assert_eq!(to_b, TeamDelivery::Ended(DelegateId::nth(1)));
+        let to_a = mail.send_under("b", "a", DelegateId::nth(1), Label::trusted_public(), "x");
+        assert_eq!(to_a, TeamDelivery::Ended(DelegateId::nth(1)));
+    }
 
     fn a_message(name: &str) -> Arrived {
         Arrived {
