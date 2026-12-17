@@ -963,7 +963,7 @@ export function Transcript({
                 ? <ProjectMenu directory={footer.directory} choices={footer.choices} onChoose={footer.onChoose} disabled={live.running} variant="title" />
                 : <span className="fresh-project">{projectLabel(live.summary.directory)}</span>}</h1>
               <p>Ask for a change, a review or an explanation. {live.permissionMode === 'bypass'
-                ? 'Bypass is on, so writes and commands run without asking you.'
+                ? 'Bypass is on, so writes and commands run without asking you, except a command that asks to run outside the sandbox.'
                 : 'Nothing is written without your approval.'}</p>
             </>}
           </div>

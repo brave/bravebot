@@ -417,7 +417,7 @@ try {
     // A session nobody has written in stays as it was: the greeting, the composer mid-window, and the notice with the other notes.
     assert.equal(await page.locator('.transcript.fresh .fresh-greeting').count(), 1, 'the notice does not end the fresh session')
     const greeting = (await page.locator('.transcript.fresh .fresh-greeting').innerText()).trim()
-    assert.ok(greeting.includes('Bypass is on, so writes and commands run without asking you.'), `the greeting in bypass says what bypass does: ${greeting}`)
+    assert.ok(greeting.includes('Bypass is on, so writes and commands run without asking you, except a command that asks to run outside the sandbox.'),`the greeting in bypass says what bypass does: ${greeting}`)
     assert.ok(!greeting.includes('Nothing is written without your approval.'), `the greeting in bypass promises an approval: ${greeting}`)
     const drawn = (selector) => page.locator(selector).first().evaluate((node) => {
       const style = getComputedStyle(node)
