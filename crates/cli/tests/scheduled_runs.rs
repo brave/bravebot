@@ -2149,6 +2149,109 @@ fn a_cap_in_credits_settles_credits_and_skips_a_firing_past_it() {
     assert_eq!(after["reserved"], "0", "{after:?}");
 }
 
+/// A chat gateway on loopback that lists one model and answers a chat request that offers tools
+/// with a call to `list_files`, and one that offers none with "what the rounds found". Every reply
+/// reports `tokens` as the total it spent. Returns the port and the count of chat requests it has
+/// answered.
+fn a_gateway_listing_until_it_has_no_tools(
+    tokens: u64,
+) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = open_files::bind_mock_server();
+    let port = listener.local_addr().unwrap().port();
+    let chats = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = std::sync::Arc::clone(&chats);
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            reader.read_line(&mut request).ok();
+            let mut length = 0usize;
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = header.split_once(':')
+                    && name.trim().eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).ok();
+            let body = String::from_utf8_lossy(&body).into_owned();
+            let (kind, text) = if request.starts_with("GET") {
+                (
+                    "application/json",
+                    r#"{"data": [{"id": "reasons-only", "context_length": 262144, "supported_parameters": ["tools"]}]}"#.to_string(),
+                )
+            } else {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut frame = if body.contains(r#""tools""#) {
+                    serde_json::json!({"model": "reasons-only", "choices": [{
+                        "index": 0,
+                        "delta": {"role": "assistant", "tool_calls": [{
+                            "index": 0, "id": "call-1", "type": "function",
+                            "function": {"name": "list_files",
+                                "arguments": serde_json::json!({"directory": "."}).to_string()}}]},
+                        "finish_reason": "tool_calls"}]})
+                } else {
+                    serde_json::json!({"model": "reasons-only", "choices": [{
+                        "index": 0,
+                        "delta": {"role": "assistant", "content": "what the rounds found"},
+                        "finish_reason": "stop"}]})
+                };
+                frame["usage"] = serde_json::json!({
+                    "prompt_tokens": tokens - tokens / 10,
+                    "completion_tokens": tokens / 10,
+                    "total_tokens": tokens});
+                (
+                    "text/event-stream",
+                    format!("data: {frame}\n\ndata: [DONE]\n\n"),
+                )
+            };
+            let http = format!(
+                "HTTP/1.1 200 \r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                text.len()
+            );
+            stream.write_all(http.as_bytes()).ok();
+            stream.flush().ok();
+        }
+    });
+    (port, chats)
+}
+
+/// SCHEDULE-13, SCHEDULE-14: a firing of an entry with a token cap is held to what is left of the
+/// cap. The gateway keeps asking for tools and reports 100 tokens a reply, against a cap of 250, so
+/// the third request is the last and carries no tools, and the run ends on status 8.
+///
+/// The faults it rejects: a firing that is not given the allowance as its token limit, which asks
+/// for tools until the run's own bound and sends many more requests, and a firing that stops at 200
+/// with no answer. The ledger settles what the run reported, 300, so a figure taken from the cap
+/// instead is also rejected.
+#[test]
+fn a_firing_of_a_capped_entry_is_stopped_at_its_allowance_on_status_eight() {
+    let scratch = Scratch::new("schedule-cap-stops-the-run");
+    let (port, chats) = a_gateway_listing_until_it_has_no_tools(100);
+    let env = configure_gateway(&scratch, port);
+    assert!(
+        out(&added(&scratch, &["--cap", "250", "--per", "year"])).contains("Added schedule 1.")
+    );
+    let ran = run_now_with(&scratch, &env);
+    assert!(
+        out(&ran).contains("schedule 1 ran, status 8"),
+        "{}",
+        out(&ran)
+    );
+    assert_eq!(chats.load(std::sync::atomic::Ordering::SeqCst), 3);
+    let history = std::fs::read_to_string(scratch.state().join("1.history")).unwrap();
+    assert_eq!(history.lines().count(), 1, "{history}");
+    assert_eq!(history.split(' ').nth(1), Some("8"), "{history}");
+    let ledger = ledger_of(&scratch, "1");
+    assert_eq!(ledger["settled"], "300", "{ledger:?}");
+    assert_eq!(ledger["reserved"], "0", "{ledger:?}");
+}
+
 /// SCHEDULE-13, SCHEDULE-3: a firing that finds nothing left starts no run, so the question an
 /// earlier firing stopped at is still the one `pending` shows.
 ///

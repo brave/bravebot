@@ -8671,18 +8671,21 @@ fn attributed_request(provider: &str, model: &str, tokens: u64) -> bravebot_agen
 }
 
 /// A session that took two turns, the first with two requests on one service and model and the
-/// second with one request on the fallback.
+/// second with one on the same service and one on a fallback that has a model of the same name.
+/// Each turn is charged more than its requests report, as a turn is charged for what is not a
+/// request of the planner too, so a figure built from the requests differs from the charge.
 fn a_session_with_attributed_requests() -> Session {
     let mut s = session();
     s.type_char('a');
     s.submit();
     s.request_served(attributed_request("gateway", "m1", 100));
     s.request_served(attributed_request("gateway", "m1", 200));
-    s.complete("first", Vec::new(), 300);
+    s.complete("first", Vec::new(), 350);
     s.type_char('b');
     s.submit();
     s.request_served(attributed_request("gateway", "m2", 400));
-    s.complete("second", Vec::new(), 400);
+    s.request_served(attributed_request("fallback", "m1", 50));
+    s.complete("second", Vec::new(), 480);
     s
 }
 
@@ -8717,18 +8720,26 @@ fn cost_lists_the_requests_by_service_and_model_beside_the_unchanged_turn_rows()
         "{lines:?}"
     );
     assert!(
-        row(&lines, "This session").contains("700 tokens"),
+        row(&lines, "fallback · m1").contains("50 tokens"),
         "{lines:?}"
     );
-    assert!(row(&lines, "Turn 1").contains("300 tokens"), "{lines:?}");
-    assert!(row(&lines, "Turn 2").contains("400 tokens"), "{lines:?}");
+    assert!(
+        row(&lines, "fallback · m1").contains("1 request"),
+        "{lines:?}"
+    );
+    assert!(
+        row(&lines, "This session").contains("830 tokens"),
+        "{lines:?}"
+    );
+    assert!(row(&lines, "Turn 1").contains("350 tokens"), "{lines:?}");
+    assert!(row(&lines, "Turn 2").contains("480 tokens"), "{lines:?}");
     let at = |word: &str| lines.iter().position(|line| line.contains(word)).unwrap();
     assert!(
         at("Turn 2") < at("gateway · m1"),
         "the rows come before the turns: {lines:?}"
     );
     assert!(
-        at("gateway · m1") < at("gateway · m2"),
+        at("gateway · m1") < at("gateway · m2") && at("gateway · m2") < at("fallback · m1"),
         "not in first-use order: {lines:?}"
     );
 }
@@ -8839,7 +8850,7 @@ fn cost_with_no_attributed_requests_draws_no_request_rows() {
 fn undoing_to_a_turn_drops_the_requests_of_the_later_turns() {
     let mut s = a_session_with_attributed_requests();
     let turns: Vec<usize> = s.attributed().iter().map(|entry| entry.turn).collect();
-    assert_eq!(turns, vec![1, 1, 2]);
+    assert_eq!(turns, vec![1, 1, 2, 2]);
 
     s.truncate_attributed(1);
 

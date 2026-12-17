@@ -246,7 +246,10 @@ impl Held {
                     "tokens": tokens,
                 }))
                 .collect::<Vec<Value>>(),
-            "unsplit": purposes.unsplit,
+            // With no purpose recorded the rows are empty and `unsplit` is zero, as the terminal
+            // draws no purpose row for such a session, so a client draws only what it is sent.
+            "unsplit": if purposes.is_empty() { 0 } else { purposes.unsplit },
+            "unsplitLabel": bravebot_session::stats::unsplit_word(),
             "reportedCost": bravebot_session::stats::reported_cost_sentence(self.cost),
         })
     }

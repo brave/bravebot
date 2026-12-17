@@ -242,13 +242,13 @@ test('spend lists the requests by service and model after the turns, and none fo
 test('spend lists what each purpose spent after the turns, and none for an older answer', () => {
   const base = { total: 1000, turns: 1, rows: [{ turn: 1, tokens: 700, share: 70 }], unattributed: 300, running: 0 }
   const purposes = [{ purpose: 'Planner', tokens: 600 }, { purpose: 'Compaction', tokens: 100 }]
-  const lines = costNotice({ ...base, purposes, unsplit: 300 }).body.split('\n')
+  const lines = costNotice({ ...base, purposes, unsplit: 300, unsplitLabel: 'not split by purpose' }).body.split('\n')
   assert.match(lines[3], /^Planner +600 tokens$/)
   assert.match(lines[4], /^Compaction +100 tokens$/)
   assert.match(lines[5], /^ +300 tokens +not split by purpose$/)
   assert.equal(lines.length, 6)
-  // A record from before purposes were kept has none, and its tokens are not shown as unsplit.
-  for (const older of [{}, { purposes: [], unsplit: 1000 }]) {
+  // The bridge sends no figure for a session that recorded no purpose, and an older answer has none.
+  for (const older of [{}, { purposes: [], unsplit: 0, unsplitLabel: 'not split by purpose' }]) {
     assert.equal(costNotice({ ...base, ...older }).body.split('\n').length, 3)
   }
 })

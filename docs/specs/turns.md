@@ -1000,8 +1000,10 @@ answer whatever it holds, a call it asks for anyway is dropped and not run, and 
 counted like any other, so its answer may carry the total past the limit. The turn then reports the
 limit it wrapped up at (`limit_reached`), which a caller reads to tell this answer from a finished
 run ([CLI-38](cli.md#CLI-38)). No projection is made before a request has reported usage, where a
-backend reports none or zero, where the limit is already reached (the stop above decides), or
-where the tools are already gone. A limit in rounds is read where it was: a planner that asks for a
+backend reports none or zero, where the limit is already reached (the stop above decides), where
+the tools are already gone, or right after a compaction has shortened the conversation, until a
+request reports its own size. The size the last reply reported is of the conversation the
+compaction replaced, and a projection from it would take the tools from a request that is small. A limit in rounds is read where it was: a planner that asks for a
 round past it ends the run on the rounds limit, whether or not a wrap-up is near. The limit in seconds is not
 projected. The trail gets a `run_wrap_up` line of counts and no content.
 
@@ -1062,6 +1064,7 @@ writes one, as a run that finished does.
 `verified-by: bravebot_agent::turn::a_run_whose_next_request_would_pass_the_token_limit_asks_for_an_answer_without_tools`
 `verified-by: bravebot_agent::turn::an_over_the_limit_answer_to_the_final_request_is_still_the_answer`
 `verified-by: bravebot_agent::turn::a_call_asked_for_after_the_tools_are_taken_away_is_dropped_and_not_run`
+`verified-by: bravebot_agent::turn::a_request_after_a_compaction_is_not_projected_from_the_size_of_the_conversation_it_replaced`
 `verified-by: bravebot_agent::turn::a_backend_reporting_no_usage_or_zero_is_never_wrapped_up`
 `verified-by: bravebot_agent::turn::a_wrapped_up_run_still_stops_at_the_rounds_limit_it_reaches_first`
 `verified-by: bravebot_agent::turn::a_limit_is_a_stop_and_says_which_limit_it_was`

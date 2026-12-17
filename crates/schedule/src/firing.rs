@@ -92,7 +92,7 @@ impl Store {
     }
 
     /// Write the question a run stopped at, replacing an earlier one. `lines` are already cleaned.
-    fn write_pending(&self, name: &str, lines: &[String]) -> std::io::Result<()> {
+    pub(crate) fn write_pending(&self, name: &str, lines: &[String]) -> std::io::Result<()> {
         let mut text = lines.join("\n");
         text.push('\n');
         home::replace(&self.sidecar(name, PENDING), text)

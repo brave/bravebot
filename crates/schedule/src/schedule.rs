@@ -1997,9 +1997,6 @@ fn run_now_in(store: &Path, id: &str) -> Reply {
         Ok(granted) => granted,
         Err(reply) => return reply,
     };
-    // The question an earlier firing stopped at is no longer the one this run is waiting on. A
-    // firing that starts no run (SCHEDULE-13) leaves it for `pending` to show.
-    kept.clear_pending(id);
     let began = sessions::now();
     let Ok(me) = bravebot_sandbox::programs::Resolved::own_executable() else {
         settle_unstarted(&kept, id, granted.as_ref());
@@ -2013,8 +2010,16 @@ fn run_now_in(store: &Path, id: &str) -> Reply {
         .stderr(std::process::Stdio::null());
     let started = Instant::now();
     command.stdout(std::process::Stdio::piped());
+    // The question an earlier firing stopped at is no longer the one this run is waiting on, and
+    // the run writes its own, so it is cleared before the run starts. A firing that starts no run
+    // (SCHEDULE-13) leaves it for `pending` to show, so it is put back where the start fails.
+    let earlier = kept.pending(id);
+    kept.clear_pending(id);
     // Only the start is under the gate: the wait is as long as the run is.
     let Ok(child) = bravebot_sandbox::process::starting_a_program(|| command.spawn()) else {
+        if let Some(lines) = &earlier {
+            kept.write_pending(id, lines).ok();
+        }
         settle_unstarted(&kept, id, granted.as_ref());
         record_start_failure(store, id, began, 0);
         return Reply::said(Outcome::Failed, t!(schedule_failed));
@@ -2777,6 +2782,33 @@ mod tests {
         // An entry with no cap has no ledger to settle.
         settle_unstarted(&kept, "8", None);
         assert!(!kept.sidecar("8", firing::SPENT).exists());
+    }
+
+    /// SCHEDULE-13: a firing that starts no run leaves the question an earlier firing kept. The
+    /// entry's directory is gone, so the run cannot start. Rejects clearing the question before the
+    /// start is known to have worked, and a question put back changed.
+    #[test]
+    fn a_firing_that_cannot_start_its_run_leaves_the_question_an_earlier_firing_kept() {
+        let store = tempfile::tempdir().unwrap();
+        let missing = store.path().join("no-such-directory");
+        let text = entry_text(
+            "0 9 * * *",
+            &missing,
+            Mode::Read,
+            Scheduler::Crontab,
+            None,
+            false,
+        )
+        .unwrap();
+        std::fs::write(store.path().join("1.entry"), text).unwrap();
+        std::fs::write(store.path().join("1.prompt"), "hi").unwrap();
+        std::fs::write(store.path().join("1.pending"), "Pick: Deploy?\n1. Yes\n").unwrap();
+        let reply = run_now_in(store.path(), "1");
+        assert_eq!(reply.outcome, Outcome::Failed, "{reply:?}");
+        assert_eq!(
+            std::fs::read_to_string(store.path().join("1.pending")).unwrap(),
+            "Pick: Deploy?\n1. Yes\n"
+        );
     }
 
     #[test]

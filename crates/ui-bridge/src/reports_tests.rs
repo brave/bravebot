@@ -429,7 +429,8 @@ fn the_cost_report_counts_the_running_turn_and_what_no_turn_accounts_for() {
             "requests": [],
             "cacheMisses": null,
             "purposes": [],
-            "unsplit": 500,
+            "unsplit": 0,
+            "unsplitLabel": "not split by purpose",
             "reportedCost": null,
         })
     );
@@ -485,7 +486,7 @@ fn the_cost_report_of_a_new_session_is_empty() {
     let answer = ask(&mut bridge, "session.report.cost", &handle);
     assert_eq!(
         answer,
-        json!({ "total": 0, "turns": 0, "rows": [], "unattributed": 0, "running": 0, "requests": [], "cacheMisses": null, "purposes": [], "unsplit": 0, "reportedCost": null })
+        json!({ "total": 0, "turns": 0, "rows": [], "unattributed": 0, "running": 0, "requests": [], "cacheMisses": null, "purposes": [], "unsplit": 0, "unsplitLabel": "not split by purpose", "reportedCost": null })
     );
 }
 
@@ -498,22 +499,25 @@ fn the_cost_report_of_a_new_session_is_empty() {
 #[test]
 fn the_cost_answer_lists_the_requests_by_service_and_model() {
     use bravebot_agent::outcome::Served;
-    let entry = |turn, model: &str, tokens| Served {
+    let entry = |turn, provider: &str, model: &str, tokens| Served {
         turn,
-        provider: "gateway".to_string(),
+        provider: provider.to_string(),
         model: model.to_string(),
         tokens,
         input_tokens: tokens - 1,
         output_tokens: 1,
     };
+    // Each turn is charged more than its requests report, so a total or a turn row built from the
+    // entries differs from the charge.
     let (mut bridge, handle) = a_session(|held| {
         held.turns = 2;
-        held.total = 700;
-        held.spend = BTreeMap::from([(1, 300), (2, 400)]);
+        held.total = 830;
+        held.spend = BTreeMap::from([(1, 350), (2, 480)]);
         held.served = vec![
-            entry(1, "m1", 100),
-            entry(1, "m1", 200),
-            entry(2, "m2", 400),
+            entry(1, "gateway", "m1", 100),
+            entry(1, "gateway", "m1", 200),
+            entry(2, "gateway", "m2", 400),
+            entry(2, "fallback", "m1", 50),
         ];
     });
     let answer = ask(&mut bridge, "session.report.cost", &handle);
@@ -522,11 +526,19 @@ fn the_cost_answer_lists_the_requests_by_service_and_model() {
         json!([
             { "provider": "gateway", "model": "m1", "requests": 2, "tokens": 300, "inputTokens": 298, "outputTokens": 2 },
             { "provider": "gateway", "model": "m2", "requests": 1, "tokens": 400, "inputTokens": 399, "outputTokens": 1 },
+            { "provider": "fallback", "model": "m1", "requests": 1, "tokens": 50, "inputTokens": 49, "outputTokens": 1 },
         ]),
         "{answer}"
     );
-    assert_eq!(answer["total"], 700);
-    assert_eq!(answer["rows"].as_array().map(Vec::len), Some(2));
+    assert_eq!(answer["total"], 830);
+    assert_eq!(
+        answer["rows"],
+        json!([
+            { "turn": 1, "tokens": 350, "share": 42 },
+            { "turn": 2, "tokens": 480, "share": 57 },
+        ]),
+        "{answer}"
+    );
 }
 
 /// SESSION-43: the cost answer carries the purposes that hold tokens in the terminal's order and
@@ -711,6 +723,41 @@ fn the_status_report_leaves_out_the_rules_a_running_turn_holds() {
     }
     assert_eq!(after["turns"], 1, "{after}");
     assert!(after["tokens"].as_u64().unwrap() > 0, "{after}");
+}
+
+/// The requests a running turn has completed are in the answer before the turn ends, under its
+/// number. Rejects a reporter that keeps them only for the outcome it hands back at the end of the
+/// turn, which leaves the answer empty while the turn runs.
+#[test]
+fn a_request_the_running_turn_has_completed_is_in_the_cost_answer_under_its_number() {
+    use bravebot_agent::Reporter;
+    let (mut bridge, handle) = a_session(|held| held.turn_started(2, 8_000));
+    let shared = Arc::clone(&bridge.open[&handle].reports);
+    let mut reporter = BridgeReporter::new(quiet(), "s1").holding(shared);
+    reporter.request_served(bravebot_agent::outcome::Served {
+        turn: 0,
+        provider: "gateway".to_string(),
+        model: "m1".to_string(),
+        tokens: 120,
+        input_tokens: 100,
+        output_tokens: 20,
+    });
+    let answer = ask(&mut bridge, "session.report.cost", &handle);
+    assert_eq!(
+        answer["requests"],
+        json!([
+            { "provider": "gateway", "model": "m1", "requests": 1, "tokens": 120, "inputTokens": 100, "outputTokens": 20 },
+        ]),
+        "{answer}"
+    );
+    assert_eq!(
+        hold(&bridge.open[&handle].reports)
+            .served
+            .iter()
+            .map(|entry| entry.turn)
+            .collect::<Vec<_>>(),
+        vec![2]
+    );
 }
 
 fn scripted_config(endpoint: &str) -> Config {

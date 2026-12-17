@@ -23,8 +23,10 @@ export interface CostReport {
   cacheMisses?: string | null
   /** What the tokens of the turns that have ended were spent on, worded by the bridge, in the fixed order of the purposes (SESSION-43). Optional so an older answer still types. */
   purposes?: { purpose: string; tokens: number }[]
-  /** The tokens no purpose accounts for, as in a session resumed from a record written before purposes were kept (SESSION-43). */
+  /** The tokens no purpose accounts for, as in a session resumed from a record written before purposes were kept (SESSION-43). The bridge sends zero for a session that recorded no purpose, so a nonzero figure is drawn. */
   unsplit?: number
+  /** The terminal's words for the unsplit row, from its catalog (SESSION-43). */
+  unsplitLabel?: string
   /** The sentence on what the services said the replies cost, null where none did. It covers only the replies that stated one and is never a bill (SESSION-43). Optional so an older answer still types. */
   reportedCost?: string | null
 }
@@ -127,9 +129,9 @@ export function costNotice(report: CostReport): ReportNotice {
   for (const row of report.purposes ?? []) {
     rows.push([row.purpose, tokens(row.tokens)])
   }
-  // With no purpose recorded the bridge sends the whole total as unsplit, and no row says so.
-  if ((report.purposes ?? []).length > 0 && (report.unsplit ?? 0) > 0) {
-    rows.push(['', tokens(report.unsplit ?? 0), 'not split by purpose'])
+  // The bridge sends a zero figure where the session recorded no purpose, so this draws what it is sent.
+  if ((report.unsplit ?? 0) > 0) {
+    rows.push(['', tokens(report.unsplit ?? 0), report.unsplitLabel ?? ''])
   }
   if (report.reportedCost) {
     rows.push(['Reported cost', report.reportedCost])

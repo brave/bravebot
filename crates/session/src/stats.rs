@@ -87,6 +87,14 @@ pub fn unexplained_sentence(counts: bravebot_aichat::protocol::CacheMissCounts) 
     })
 }
 
+/// The word a person reads for the tokens of a session no purpose accounts for in `/cost`
+/// ([SESSION-43]).
+///
+/// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
+pub fn unsplit_word() -> &'static str {
+    t!(cost_purpose_unsplit)
+}
+
 /// The word a person reads for a purpose in `/cost` ([SESSION-43]).
 ///
 /// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
