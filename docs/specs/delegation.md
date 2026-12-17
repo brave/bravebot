@@ -2118,7 +2118,7 @@ the board and the turn have room. Raising it while the driver waits for delegate
 start without waiting for a delegate to end. The same eligibility, approval and budget checks apply.
 
 At zero the driver holds all new starts. A retry is neither offered nor accepted while the hold
-lasts ([DELEGATE-50](#DELEGATE-50)). Running tasks finish normally. Once
+lasts ([DELEGATE-51](#DELEGATE-51)). Running tasks finish normally. Once
 they end, waiting tasks alone neither keep the turn open nor cause polling. Only a positive target
 releases the hold. Between turns, setting a positive target with ready work starts a turn that runs
 eligible tasks and asks the planner for a report without tools.

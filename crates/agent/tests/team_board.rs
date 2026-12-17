@@ -658,6 +658,7 @@ fn retry_rejects_stale_exhausted_and_revoked_starts() {
             Task::new(PLANNER).with_run_limits(turn::RunLimits {
                 rounds: Some(0),
                 tokens: None,
+                seconds: None,
             }),
         ),
         (
@@ -666,6 +667,7 @@ fn retry_rejects_stale_exhausted_and_revoked_starts() {
             Task::new(PLANNER).with_run_limits(turn::RunLimits {
                 rounds: None,
                 tokens: Some(0),
+                seconds: None,
             }),
         ),
         (false, true, Task::new(PLANNER).with_rounds(Some(0))),

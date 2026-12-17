@@ -154,7 +154,7 @@ impl Snapshot {
     }
 }
 
-/// Live facts for the task named by the selection (DELEGATE-50).
+/// Live facts for the task named by the selection (DELEGATE-51).
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 struct RetryCandidate {
     status: Status,
