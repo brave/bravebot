@@ -2324,6 +2324,7 @@ pub(super) fn tools_for_a_call<'a>(
     arrival: &crate::interjections::Arrival,
     delegate_may_delegate: bool,
     board_running: bool,
+    board: Option<bravebot_core::board::Board>,
 ) -> tools::Tools<'a> {
     let Inputs {
         config,
@@ -2421,6 +2422,7 @@ pub(super) fn tools_for_a_call<'a>(
         sandbox: task.sandbox.get(),
         asks_about_unconfined: task.asks_about_unconfined,
         board_running,
+        board,
         team: task.team.clone(),
     }
 }
@@ -2546,6 +2548,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             &crate::interjections::Arrival::never(),
             may_delegate,
             board_running,
+            None,
         );
         let mut refused: Vec<(usize, String, String)> = Vec::new();
         for (at, id, kind, isolation, instruction, reports) in ready {

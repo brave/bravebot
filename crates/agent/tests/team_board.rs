@@ -810,6 +810,96 @@ fn a_tasks_isolation_is_carried_to_the_start_and_a_refused_checkout_starts_no_de
     );
 }
 
+const FOURTH: &str = "TASK-FOURTH-MARKER";
+
+/// TEAMBOARD-6, DELEGATE-38, DELEGATE-41. The planner writes a board, then appends two tasks to it,
+/// one that depends on a task of the first board and one that depends on nothing, and then writes
+/// the same append again against the revision it has already used. Each task starts once, the
+/// second append is refused as stale, the old tasks are untouched, and the saved record holds the
+/// four tasks and revision 2, which a resumed conversation reads back.
+///
+/// Rejects: an append that replaces the board (the old tasks are started again or dropped), one
+/// that starts a task twice, a repeat of an applied append that is taken a second time, and a
+/// record that loses the revision.
+#[test]
+fn an_appended_task_starts_once_when_ready_and_a_second_append_at_the_same_revision_is_refused() {
+    let append = serde_json::json!({"expected_revision": 1, "tasks": [
+        {"id": "late", "title": "late", "instruction": THIRD, "kind": "reader",
+         "dependencies": ["first"]},
+        {"id": "extra", "title": "extra", "instruction": FOURTH, "kind": "reader"},
+    ]})
+    .to_string();
+    let mut conversation = Conversation::new();
+    let (bodies, trail) = run_recorded(
+        "team-board-append",
+        true,
+        None,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![
+            (
+                PLANNER,
+                [
+                    tool_request("team_board", &two_tasks()),
+                    tool_request("team_board", &append),
+                    tool_request("team_board", &append),
+                ]
+                .into_iter()
+                .chain((0..8).map(|_| reply_with("waiting")))
+                .chain(std::iter::once(reply_with("the team is done")))
+                .collect(),
+            ),
+            (FOURTH, vec![reply_with("the extra task is done")]),
+            (THIRD, vec![reply_with("the late task is done")]),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+        ],
+    );
+    let mut started = started_tasks(&trail);
+    started.sort();
+    assert_eq!(
+        started,
+        ["extra", "first", "late", "second"],
+        "each task starts once: {trail:?}"
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.contains(PLANNER) && body.contains("is at revision 2, not 1")),
+        "the planner was not told the second append was stale"
+    );
+    let late: Vec<_> = requests_of(&bodies, THIRD);
+    assert!(
+        !late.is_empty(),
+        "the appended dependent task never started"
+    );
+    assert!(
+        late.iter()
+            .all(|body| body.contains("The report of task first (label (T,pub))")),
+        "the appended task did not start with its old dependency's report"
+    );
+    let snapshot = conversation.snapshot();
+    let statuses: Vec<_> = snapshot
+        .board
+        .iter()
+        .map(|task| (task.id.as_str(), task.status.as_str()))
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("first", "finished"),
+            ("second", "finished"),
+            ("late", "finished"),
+            ("extra", "finished")
+        ]
+    );
+    assert_eq!(snapshot.board_revision, 2, "the record lost the revision");
+    let resumed = Conversation::restored(snapshot);
+    assert_eq!(resumed.board().revision(), 2);
+    assert_eq!(resumed.board().tasks().len(), 4);
+}
+
 /// DELEGATE-38. A task the delegate gate refuses for a reason that no running delegate lifts is
 /// set aside as `failed`, the planner is told why in the driver's words, and the tasks listed after
 /// it that do not depend on it still start. Under the sandbox mode `read-only` a task that asks for

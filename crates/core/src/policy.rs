@@ -6608,6 +6608,66 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         &mut self,
         proposed: &[crate::board::Proposed],
     ) -> Gated<crate::board::Board> {
+        let declared = self.team_tasks(proposed)?;
+        match crate::board::Board::declare(declared) {
+            Ok(board) => {
+                self.allow(
+                    "team_board",
+                    format!("a board of {} task(s) was accepted", board.tasks().len()),
+                );
+                Ok(board)
+            }
+            Err(fault) => Err(self.deny(
+                "team_board",
+                Principle::Capability,
+                format!("the board is refused whole: {fault}"),
+            )),
+        }
+    }
+
+    /// Take the tasks a coordinating planner appends to the board it already wrote, and return the
+    /// board with them added (TEAMBOARD-6, DELEGATE-49).
+    ///
+    /// Held to everything [`Policy::before_team_board`] holds a declared board to: `swarm` on, a
+    /// context that has met nothing untrusted, public titles and instructions, and `kind` and
+    /// `isolation` compared with the enumerated sets. `expected` is the revision the planner wrote
+    /// against and `board` is the driver's own record, so the comparison reads two numbers. The
+    /// whole append is refused, and `board` is not changed, for a stale revision, a repeated id, an
+    /// unknown dependency, a cycle or more tasks than a board holds. The returned board holds every
+    /// task `board` held, with its status, delegate and report, and the new tasks `waiting`.
+    pub fn before_team_append(
+        &mut self,
+        board: &crate::board::Board,
+        expected: u64,
+        proposed: &[crate::board::Proposed],
+    ) -> Gated<crate::board::Board> {
+        let added = self.team_tasks(proposed)?;
+        let count = added.len();
+        match board.appended(expected, added) {
+            Ok(appended) => {
+                self.allow(
+                    "team_board",
+                    format!(
+                        "an append of {count} task(s) to revision {expected} of the board was \
+                         accepted"
+                    ),
+                );
+                Ok(appended)
+            }
+            Err(fault) => Err(self.deny(
+                "team_board",
+                Principle::Capability,
+                format!("the append is refused whole: {fault}"),
+            )),
+        }
+    }
+
+    /// The tasks of a board or an append, read as the planner's own words and checked against the
+    /// enumerated sets, in the order written.
+    fn team_tasks(
+        &mut self,
+        proposed: &[crate::board::Proposed],
+    ) -> Gated<Vec<crate::board::Declared>> {
         if !a_team_may_act(self.swarm(), self.context.integrity()) {
             if !self.swarm() {
                 return Err(self.deny(
@@ -6691,20 +6751,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 isolation,
             });
         }
-        match crate::board::Board::declare(declared) {
-            Ok(board) => {
-                self.allow(
-                    "team_board",
-                    format!("a board of {} task(s) was accepted", board.tasks().len()),
-                );
-                Ok(board)
-            }
-            Err(fault) => Err(self.deny(
-                "team_board",
-                Principle::Capability,
-                format!("the board is refused whole: {fault}"),
-            )),
-        }
+        Ok(declared)
     }
 
     /// Record a message to another session: who sent it, who it went to, the label, how long it

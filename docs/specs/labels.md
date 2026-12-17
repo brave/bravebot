@@ -91,7 +91,7 @@ guards:
       - crates/agent/src/commit_message.rs: 3
       - crates/agent/src/connectors.rs: 1
       - crates/agent/src/tools/message.rs: 2
-      - crates/agent/src/tools/team_board.rs: 1
+      - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/manifest.rs: 13
       - crates/agent/src/mcp.rs: 1
@@ -106,7 +106,7 @@ guards:
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
       - crates/agent/src/turn.rs: 12
       - crates/agent/src/workspace.rs: 19
-      - crates/core/src/board.rs: 3
+      - crates/core/src/board.rs: 4
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/turn.rs: 2
