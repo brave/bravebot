@@ -216,7 +216,7 @@ test('the tick row is drawn as an automatic turn, its line cut to one line with 
 
 test('a refused narration has a warning glyph in the error colour and its text in the error ink', () => {
   const drawn = readFileSync('src/renderer/components/Transcript.tsx', 'utf8')
-  assert.match(drawn, /<Icon name=\{entry\.refused \? 'warning-triangle-outline' : 'file-text'\} \/>/)
+  assert.match(drawn, /<Icon name=\{entry\.refused \? 'warning-triangle-outline' : entry\.watch \? 'eye-on' : 'file-text'\} \/>/)
   const css = readFileSync('src/renderer/styles/activity.css', 'utf8')
   assert.match(css, /\.narration\.refused \{ color: var\(--status-error-ink\); --leo-icon-color: var\(--status-error\); \}/)
 })

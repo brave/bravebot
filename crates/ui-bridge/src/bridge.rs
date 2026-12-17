@@ -5083,7 +5083,8 @@ impl Bridge {
     ///
     /// Takes `files` and `pictures` as `loop.command` does (DROP-4). The window sends it only for a
     /// line a person typed (CMD-1). Listing and stopping are answered at any time. Arming is
-    /// refused with `TurnInFlight` while a turn runs, so the window holds the line until it ends
+    /// refused with `TurnInFlight` while a turn, a goal's check or compaction runs, as
+    /// `Open::ready_for_work` refuses a turn, so the window holds the line until it ends
     /// (CMD-8), and its first look is the one `poll_watches_at` takes (FSWATCH-7).
     fn watch_command(&mut self, request: &Request) -> Result<Value, Failure> {
         let handle = request.string("session")?;
@@ -5107,8 +5108,15 @@ impl Bridge {
                 ErrorCode::TurnInFlight,
                 "Wait for the current turn before adding a watch.",
             ))
+        } else if open.goal.lock().map_or(true, |slot| slot.is_judging()) {
+            // The check's verdict decides the turn after it, so nothing is armed until it is in,
+            // as `Open::ready_for_work` holds a turn.
+            Err(Failure::new(
+                ErrorCode::TurnInFlight,
+                "Wait for the goal's check to finish.",
+            ))
         } else {
-            Ok(())
+            open.not_compacting()
         };
         let settings = &self.settings;
         let arming = || {

@@ -5726,9 +5726,9 @@ desktop-loop-stopped-numbered = Loop { $number } stopped.
 # The answers to `/watch` typed in the window (FSWATCH-13). They carry the same facts as the
 # terminal's `watch-*` sentences.
 desktop-watch-armed =
-    Watch { $number } is on { $path }. You will be told when it is written to, removed or created, with no turn running. /watch lists the watches, and /watch stop { $number } ends this one.
-desktop-watch-listed = Watch { $number }: { $path }, armed by turn { $turn }, { $left } left
-desktop-watch-listed-by-you = Watch { $number }: { $path }, added by you, { $left } left
+    Watch { $number } is on { $path }. When the file is changed, removed or created, a turn starts in this chat and may use model credits. /watch lists the watches, and /watch stop { $number } ends this one.
+desktop-watch-listed = Watch { $number }: { $path } · armed by turn { $turn } · { $left } left
+desktop-watch-listed-by-you = Watch { $number }: { $path } · added by you · { $left } left
 desktop-watch-none =
     Nothing is being watched. /watch <path> watches a file, as a turn does when you ask to be told about one, and /watch stop <number> ends a watch.
 desktop-watch-stopped = Watch { $number } stopped.

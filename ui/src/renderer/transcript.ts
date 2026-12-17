@@ -85,9 +85,11 @@ export type Entry = (
   /** `command` is the words of `text` that are a command to run, where a notice names one. */
   /**
    * `agent` is set on the note about the agent the chat runs under: `gone` where the one it named
-   * does not exist.
+   * does not exist. `codes` are several such commands, in the order `text` holds them, and take the
+   * place of `command`. `watch` is set on what a typed `/watch` came back with, which is drawn with
+   * the File watches icon where it did not refuse.
    */
-  | { kind: 'narration'; id: string; text: string; command?: string | null; refused?: true; agent?: 'standing' | 'gone'; modeNotice?: true }
+  | { kind: 'narration'; id: string; text: string; command?: string | null; codes?: readonly string[]; refused?: true; agent?: 'standing' | 'gone'; modeNotice?: true; watch?: true }
   /**
    * The questions an `ask_user` call put and what became of each, worded by the kernel and drawn
    * under the call once the series is settled (ASK-13). The words are the kernel's; nothing here
@@ -470,10 +472,18 @@ export const scheduleAnswered = (answer: { lines: string[]; refused: boolean }):
 })
 /**
  * What a typed `/watch` line came back with (FSWATCH-13): the bridge's lines as one narration,
- * marked where it refused, appended to `entries`. Never part of the conversation.
+ * marked where it refused, appended to `entries`. The commands the bridge sent beside the lines are
+ * drawn as code. Never part of the conversation.
  */
-export const watchAnswered = (entries: Entry[], answer: { lines: string[]; refused: boolean }): Entry[] =>
-  [...entries, scheduleAnswered(answer)]
+export const watchAnswered = (entries: Entry[], answer: { lines: string[]; codes?: readonly string[]; refused: boolean }): Entry[] =>
+  [...entries, {
+    kind: 'narration',
+    id: nextId(),
+    text: answer.lines.join('\n'),
+    codes: answer.codes ?? [],
+    watch: true,
+    ...(answer.refused ? { refused: true as const } : {}),
+  }]
 /** That a `/btw` asked beside the running turn is out (CMD-8). A narration, never part of the conversation. */
 export const asideOut = (question: string): Entry => narrated(`/btw ${question}: asked beside the turn. The answer goes in the Asides panel when it is in, and the turn goes on.`, '/btw')
 /**
