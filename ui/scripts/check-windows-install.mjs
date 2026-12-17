@@ -1,6 +1,6 @@
 // This checks that a Windows installer does what crates/windows-setup says, on a machine of the
 // architecture it is for: it installs silently, per user and for the machine, the Start menu entry
-// starts the app and the app starts its agent, the three ways into a fused Electron are shut, it
+// starts the app and the app starts its agent, the ACP server for editors runs, the three ways into a fused Electron are shut, it
 // updates an install while the app runs, uninstalling while the app runs changes nothing, and
 // uninstalling leaves the app's data and the agent's where they are.
 //
@@ -65,6 +65,7 @@ const AGENT_STATE = join(homedir(), '.bravebot')
 const launcher = (scope) => join(SCOPES[scope].root, 'Brave Bot.exe')
 const appOf = (scope, installed) => join(SCOPES[scope].root, installed, 'Brave Bot.exe')
 const agentOf = (scope, installed) => join(SCOPES[scope].root, installed, 'resources', 'bravebot-rpc.exe')
+const editorOf = (scope, installed) => join(SCOPES[scope].root, installed, 'resources', 'bravebot-acp.exe')
 
 const problems = []
 function check(ok, what) {
@@ -233,6 +234,20 @@ function checkInstalled(scope, bundle) {
   check(processes().length === 0, 'installing silently started nothing')
 }
 
+// This checks that the ACP server an editor starts is installed in `installed` and runs. Nothing
+// in the app starts it, so it is run here: `--version` answers before the server reads stdin or
+// the store, and it exits, so it leaves nothing running for the checks after this one. The bound
+// is generous for the same reason as in waitForAgent.
+function checkEditor(scope, installed) {
+  const editor = editorOf(scope, installed)
+  if (!check(existsSync(editor), `the ACP server for editors is installed at ${editor}`)) return
+  const run = spawnSync(editor, ['--version'], { encoding: 'utf8', timeout: 120_000 })
+  check(
+    run.status === 0 && run.stdout.startsWith('bravebot-acp '),
+    `and its --version exits 0 (${run.status ?? run.signal ?? run.error?.message}: ${run.stdout.trim() || run.stderr.trim()})`,
+  )
+}
+
 // This returns how many icons Explorer finds in each of `files`, which is 0 for a program built
 // without one.
 function iconCounts(files) {
@@ -397,6 +412,7 @@ async function main() {
   console.log(`\n${asset} ${version}, installed fresh for the user:`)
   await install('user', installer)
   checkInstalled('user', bundle)
+  checkEditor('user', version)
   const started = await startFromStartMenu('user', version)
   uninstallWhileRunning('user', started, bundle)
   await stop()
@@ -419,9 +435,11 @@ async function main() {
   check(active === version, `updating makes ${version} the active version (${active})`)
   check(processes().some((p) => p.ProcessId === running.ProcessId), `and leaves the app of ${OLDER} running`)
   checkVersion('user', OLDER, bundle)
+  checkEditor('user', version)
   await stop()
   await install('user', installer)
   checkInstalled('user', bundle)
+  checkEditor('user', version)
   checkDataKept('updating')
   await startFromStartMenu('user', version)
   await stop()
@@ -430,6 +448,7 @@ async function main() {
   console.log(`\n${asset} ${version}, installed for the machine:`)
   await install('machine', installer)
   checkInstalled('machine', bundle)
+  checkEditor('machine', version)
   await startFromStartMenu('machine', version)
   await stop()
   await uninstall('machine')
