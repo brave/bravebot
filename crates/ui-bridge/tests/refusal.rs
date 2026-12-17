@@ -589,6 +589,7 @@ fn a_path_request_is_put_to_the_window_and_takes_no_answer_but_its_own() {
         Reply::Exposure(Decision::Approve),
         Reply::McpMove(Decision::Approve),
         Reply::Host(Decision::Approve),
+        Reply::Path(Decision::Reject),
     ] {
         let mut h = harness();
         h.running.answers.send(other.clone()).unwrap();
