@@ -170,6 +170,14 @@ pub fn remove_inactive(layout: &Layout, active: &str) {
 
 /// Remove the install root, unless the app runs from it, and then the directories it was in if
 /// that left them empty.
+///
+/// Once the root has its retired name, the app is uninstalled, whether or not every file in it can
+/// be deleted. A file that cannot stays behind in the retired directory. Failing then would leave
+/// the Apps list entry pointing at a setup program that is no longer where it says.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a file of the retired root that cannot be deleted stays behind"
+)]
 pub fn remove_root(layout: &Layout) -> Result<(), Error> {
     let Some(parent) = layout.root.parent() else {
         return Err(Error::new(format!(
@@ -187,7 +195,7 @@ pub fn remove_root(layout: &Layout) -> Result<(), Error> {
             layout.root.display()
         ))
     })?;
-    fs::remove_dir_all(&retired).map_err(Error::at("remove", &retired))?;
+    let _ = retry_while_held(PATIENCE, || fs::remove_dir_all(&retired));
     for directory in parent.ancestors().take(2) {
         if fs::remove_dir(directory).is_err() {
             break;
