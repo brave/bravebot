@@ -31,7 +31,7 @@ use super::side_requests::{
 };
 use super::turns::{Continued, next_after_a_turn, run_turn_animated, whose_line};
 use super::{
-    BACKGROUND_LOSES, Ended, RunSettings, Suggesting, Switch, branch_session,
+    BACKGROUND_LOSES, Ended, LayoutChange, RunSettings, Suggesting, Switch, branch_session,
     handed_to_the_background, left_behind, opened_scratch, record_to_resume, run_command,
     status_report, suggest_next,
 };
@@ -287,9 +287,9 @@ impl Held<'_> {
     /// The session left behind, where the person asked to leave at the new directory's rules question.
     pub(super) fn change_directory_command(
         &mut self,
-        terminal: &mut Tty,
         config: &mut Config,
         directory: &str,
+        ask: impl FnOnce(&[bravebot_agent::granted::Proposed], &mut String) -> Option<bool>,
     ) -> Option<Ended> {
         // The record moves with the working directory, so the snapshot describes a
         // session that is no longer written where it was.
@@ -300,8 +300,12 @@ impl Held<'_> {
             self.answers,
             self.stored.id(),
             directory,
-            |asking, carried| crate::trust_prompt::ask_granted(terminal, asking, carried),
+            ask,
         );
+        if changed == Changed::Moved {
+            self.session
+                .note_confirmed_directory(self.workspace.root().to_path_buf());
+        }
         if changed != Changed::Stayed {
             // The project's saved model and level are read again for the new directory, by the rules
             // the session's start applied to the first one. A model that changes with them brings
@@ -374,6 +378,20 @@ impl Held<'_> {
             record,
         ));
         Some(left_behind(self.stored))
+    }
+
+    pub(super) fn leave_for_layout(
+        &mut self,
+        servers: &mut Servers,
+        layout: crate::layout::Layout,
+    ) -> (LayoutChange, Ended) {
+        super::hand_the_session_back(self.session, self.workspace, servers);
+        let change = LayoutChange {
+            layout,
+            workspace: self.session.workspace_to_leave_with(self.workspace.clone()),
+            sandbox: self.session.sandbox().clone(),
+        };
+        (change, left_behind(self.stored))
     }
 
     pub(super) fn status(&mut self, config: &Config) {
@@ -977,6 +995,14 @@ impl Held<'_> {
         self.session.dismiss_suggestion();
         let mut sending = Some((prompt, whose));
         while let Some((prompt, wrote)) = sending {
+            if !self.address_the_bot_before_the_turn(config, &prompt, wrote) {
+                break;
+            }
+            // The gate has accepted this prompt. A consolidation was not begun with the previous
+            // turn, so begin it now: the memory pane reads a running turn and refuses an edit.
+            if wrote == super::turns::Wrote::Consolidation && !self.session.a_turn_is_running() {
+                self.session.begin_a_drivers_turn(prompt.clone());
+            }
             // Here as well as at the top of the outer loop, which no turn in this chain
             // goes back round until the last one ends.
             self.session.keep_awake();
@@ -1055,6 +1081,7 @@ impl Held<'_> {
             // come: the session worth resuming is the one whose machine slept and never
             // woke. Best-effort, like everything else under ~/.bravebot.
             self.save(&prompt);
+            self.record_a_finished_bot_turn(&prompt);
             self.stored.append_audit(self.session.turns, &events);
 
             sending = next_after_a_turn(self.session, |session| {
@@ -1079,6 +1106,75 @@ impl Held<'_> {
             self.conversation,
             &self.answers.trust,
         ))
+    }
+
+    pub(super) fn address_the_bot_before_the_turn(
+        &mut self,
+        config: &mut Config,
+        prompt: &str,
+        wrote: super::turns::Wrote,
+    ) -> bool {
+        match super::bot::gate_turn(self.session, self.workspace) {
+            super::bot::TurnGate::NotABot => true,
+            super::bot::TurnGate::Refused(why) => {
+                self.refuse_the_bot_turn(prompt, wrote, why);
+                false
+            }
+            super::bot::TurnGate::Ready(name) => {
+                if let Err(why) = super::bot::address_the_row(
+                    self.session,
+                    config,
+                    self.workspace,
+                    &self.answers.trust,
+                    &self.answers.rules.permissions,
+                    &name,
+                ) {
+                    self.refuse_the_bot_turn(prompt, wrote, why);
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+    }
+
+    /// A person's prompt goes back to the box. A consolidation was never their turn, so a refusal
+    /// notes the reason and leaves the finished turn, the queue and the box as they were.
+    fn refuse_the_bot_turn(&mut self, prompt: &str, wrote: super::turns::Wrote, why: String) {
+        if wrote == super::turns::Wrote::Consolidation {
+            self.session.note(why);
+            self.session.end_consolidation();
+            return;
+        }
+        self.session.unwind_a_refused_bot_turn(prompt, why);
+    }
+
+    pub(super) fn record_a_finished_bot_turn(&mut self, prompt: &str) {
+        let Some(id) = self.stored.resumable().map(str::to_string) else {
+            return;
+        };
+        let failed = self
+            .session
+            .finished
+            .is_some_and(|finished| finished.failed());
+        let ordinal = super::bot::prompt_ordinal(self.conversation, prompt);
+        super::bot::record_finished_turn(self.session, &id, self.workspace.root(), failed, ordinal);
+        // Clearing the flag here is what the next choice of a prompt sees. The skip is the
+        // only trace that this turn was the consolidation.
+        if self.session.end_consolidation() {
+            self.session.skip_carry_over();
+            return;
+        }
+        if failed {
+            return;
+        }
+        self.note_a_longer_archive();
+    }
+
+    fn note_a_longer_archive(&mut self) {
+        if super::bot::note_archive(self.session, self.conversation.snapshot().archive.len()) {
+            self.session.owe_consolidation();
+        }
     }
 
     /// A `!` line, run as the person's own command. `private` keeps it out of the conversation the
@@ -1107,5 +1203,816 @@ impl Held<'_> {
         self.save(line);
         self.stored.append_audit(self.session.turns, &events);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::RunSettings;
+    use super::super::opening::{RuleSources, Rules, Whence, rules_from};
+    use super::*;
+    use bravebot_agent::Workspace;
+    use bravebot_agent::conversation::Conversation;
+    use bravebot_config::Settings;
+    use bravebot_core::programs::TrustedPrograms;
+    use bravebot_core::trust::TrustStore;
+    use bravebot_session::sessions::{Front, Handle};
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn write_bots(entries: &serde_json::Value) {
+        let home = bravebot_agent::home::directory().expect("the state directory");
+        std::fs::create_dir_all(&home).expect("the state directory");
+        std::fs::write(
+            bravebot_agent::bots::bots_file(&home),
+            serde_json::json!({ "bots": entries }).to_string(),
+        )
+        .expect("the bots file");
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn config() -> Config {
+        Config::from_lookup(|name| match name {
+            bravebot_config::env_var::SIGNING_KEY => Some("key".into()),
+            bravebot_config::env_var::KEY_ID => Some("id".into()),
+            bravebot_config::env_var::ENDPOINT => Some("https://example.invalid".into()),
+            _ => None,
+        })
+        .expect("a config")
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn opening_answers(
+        session: &mut Session,
+        state: &std::path::Path,
+        root: &std::path::Path,
+    ) -> Answers {
+        let sources = RuleSources {
+            state: Some(state.to_path_buf()),
+            named: None,
+            managed: bravebot_config::Managed::default(),
+        };
+        let settings = sources.settings(root);
+        let permissions = rules_from(
+            session,
+            &settings,
+            root,
+            sources.grants(root).as_ref(),
+            Whence::Asked,
+            "the-bot-session",
+            |_, _| Some(true),
+        )
+        .expect("nobody left");
+        let mut trust = TrustStore::new(root);
+        trust.trust(".");
+        Answers::opening(
+            trust,
+            TrustedPrograms::new(),
+            Rules {
+                sources,
+                permissions,
+            },
+        )
+    }
+
+    /// What already occupies the box or the queue when the gate refuses the turn.
+    enum Taken {
+        Nothing,
+        Draft(&'static str),
+        Queue(&'static str),
+    }
+
+    /// A bot turn refused before anything is sent has to come back to the box. Leaving the session
+    /// working makes the next Enter do nothing, and the line the person typed is gone.
+    fn refused_before_the_turn(definition: Option<&str>, needle: &str) {
+        refused(definition, needle, &Taken::Nothing);
+    }
+
+    fn take_the_box_or_the_queue(session: &mut Session, taken: &Taken) {
+        match taken {
+            Taken::Nothing => {}
+            Taken::Draft(draft) => {
+                for character in draft.chars() {
+                    session.type_char(character);
+                }
+                assert_eq!(session.input(), *draft);
+            }
+            Taken::Queue(line) => {
+                session.paste_text(line);
+                assert!(session.queue(), "the line was not queued");
+                assert!(session.input().trim().is_empty());
+                assert_eq!(session.queued.len(), 1);
+            }
+        }
+    }
+
+    fn the_refusal_left_the_session_idle(
+        session: &mut Session,
+        prompt: &str,
+        needle: &str,
+        taken: &Taken,
+    ) {
+        assert!(
+            !session.a_turn_is_running(),
+            "a refused turn was left running"
+        );
+        assert_eq!(session.status, crate::state::Status::Idle);
+        assert_eq!(
+            session.turns,
+            session.turn_start().turns,
+            "the refused turn was still counted"
+        );
+        assert!(
+            session
+                .transcript
+                .iter()
+                .any(|entry| entry.text.to_lowercase().contains(needle)),
+            "the refusal was not noted"
+        );
+        assert!(
+            session
+                .transcript
+                .iter()
+                .all(|entry| entry.speaker != crate::state::Speaker::Stopped),
+            "a refused turn was recorded as stopped"
+        );
+        match taken {
+            Taken::Nothing => {
+                assert_eq!(
+                    session.input(),
+                    prompt,
+                    "the refused prompt was not put back"
+                );
+                assert!(
+                    session.submit().is_some(),
+                    "the next enter did not send the prompt"
+                );
+            }
+            Taken::Draft(draft) => {
+                assert_eq!(session.input(), *draft, "the draft was replaced");
+                assert!(
+                    session.transcript.iter().any(|entry| {
+                        entry.speaker == crate::state::Speaker::User && entry.text == prompt
+                    }),
+                    "the refused prompt left the transcript"
+                );
+            }
+            Taken::Queue(line) => {
+                assert_eq!(
+                    session.input(),
+                    prompt,
+                    "the refused prompt was not put back"
+                );
+                assert_eq!(session.queued.len(), 1, "the queue changed");
+                assert_eq!(session.queued[0].prompt, *line);
+                assert!(
+                    session
+                        .transcript
+                        .iter()
+                        .all(|entry| entry.speaker != crate::state::Speaker::User),
+                    "the refused prompt stayed in the transcript"
+                );
+                assert!(
+                    session.sent_pasted().is_empty(),
+                    "the picture stayed on the refused turn"
+                );
+                assert!(
+                    session.submit().is_some(),
+                    "the next enter did not send the prompt"
+                );
+                assert_eq!(
+                    session.sent_pasted().len(),
+                    1,
+                    "the picture did not come back"
+                );
+                assert_eq!(session.sent_pasted()[0].bytes, b"pixels");
+            }
+        }
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn refused(definition: Option<&str>, needle: &str, taken: &Taken) {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let profile = bravebot_agent::home::profile().expect("a profile");
+        let bot_home = profile.join("keeper-home");
+        std::fs::create_dir_all(&bot_home).expect("the bot home");
+        let mut workspace = Workspace::new(&bot_home).expect("a workspace");
+        let home_text = workspace.root().to_str().expect("utf-8").to_string();
+        let mut entry = serde_json::json!({
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": home_text,
+        });
+        if let Some(name) = definition {
+            entry["definition"] = serde_json::Value::String(name.to_string());
+        }
+        write_bots(&serde_json::json!([entry]));
+        let mut session = Session::new("none");
+        session.as_bot("keeper".to_string());
+        let state = profile.join("answers");
+        std::fs::create_dir_all(&state).expect("answers");
+        let mut answers = opening_answers(&mut session, &state, workspace.root());
+        let mut conversation = Conversation::new();
+        let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
+        let mut scratch = None;
+        let settings = Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        let mut config = config();
+
+        let mut prompt = "remember this".to_string();
+        session.paste_text(&prompt);
+        if matches!(taken, Taken::Queue(_)) {
+            session.attach(crate::clipboard::Image {
+                media_type: "image/png",
+                bytes: b"pixels".to_vec(),
+            });
+            prompt.push_str("[Image #1]");
+        }
+        let sent = session.submit().expect("the line was sent");
+        assert_eq!(sent, prompt);
+        assert_eq!(session.status, crate::state::Status::Working);
+        take_the_box_or_the_queue(&mut session, taken);
+
+        let mut held = Held {
+            session: &mut session,
+            conversation: &mut conversation,
+            stored: &mut stored,
+            answers: &mut answers,
+            workspace: &mut workspace,
+            scratch: &mut scratch,
+            settings: &settings,
+            run_settings: &run_settings,
+        };
+        assert!(
+            !held.address_the_bot_before_the_turn(
+                &mut config,
+                &prompt,
+                crate::app::turns::Wrote::ThePerson,
+            ),
+            "the turn was sent"
+        );
+        the_refusal_left_the_session_idle(held.session, &prompt, needle, taken);
+    }
+
+    #[test]
+    fn a_missing_bot_definition_returns_the_prompt_and_leaves_the_session_idle() {
+        refused_before_the_turn(None, "does not resolve");
+    }
+
+    #[test]
+    fn a_bot_definition_that_does_not_resolve_returns_the_prompt_and_leaves_the_session_idle() {
+        refused_before_the_turn(Some("no-such-keeper"), "there is no definition called");
+    }
+
+    /// Overwriting the draft would lose the line the person typed after sending the prompt.
+    #[test]
+    fn a_draft_in_the_box_is_kept_when_a_bot_turn_is_refused() {
+        refused(None, "does not resolve", &Taken::Draft("keep this draft"));
+    }
+
+    /// Putting the refused prompt on the queue would send it again as soon as the session is idle.
+    /// A picture left on the refused turn would leave its marker in the box naming nothing, and
+    /// the next send would drop the picture.
+    #[test]
+    fn a_queued_line_is_kept_when_a_bot_turn_is_refused_and_the_prompt_returns() {
+        refused(None, "does not resolve", &Taken::Queue("waiting line"));
+    }
+
+    /// A consolidation the gate refuses was never a turn. The finished turn stays, the queued
+    /// line stays queued, and the box is not given the driver's sentence.
+    #[test]
+    fn a_refused_consolidation_leaves_the_finished_turn_the_queue_and_the_box() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let profile = bravebot_agent::home::profile().expect("a profile");
+        let bot_home = profile.join("keeper-home");
+        std::fs::create_dir_all(&bot_home).expect("the bot home");
+        let mut workspace = Workspace::new(&bot_home).expect("a workspace");
+        let home_text = workspace.root().to_str().expect("utf-8").to_string();
+        write_bots(&serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": home_text,
+        }]));
+        let mut session = Session::new("none");
+        session.as_bot("keeper".to_string());
+        let sent = "remember this";
+        session.set_input(sent);
+        let begun = session.submit().expect("the line was sent");
+        session.complete("ok", Vec::new(), 0);
+        let turns = session.turns;
+        let transcript: Vec<_> = session
+            .transcript
+            .iter()
+            .map(|entry| (entry.speaker, entry.text.clone()))
+            .collect();
+        session.set_input("typed while it ran");
+        session.status = crate::state::Status::Working;
+        assert!(session.queue(), "the line was not queued");
+        session.status = crate::state::Status::Idle;
+        let state = profile.join("answers");
+        std::fs::create_dir_all(&state).expect("answers");
+        let mut answers = opening_answers(&mut session, &state, workspace.root());
+        let mut conversation = Conversation::new();
+        let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
+        let mut scratch = None;
+        let settings = Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        let mut config = config();
+        let mut held = Held {
+            session: &mut session,
+            conversation: &mut conversation,
+            stored: &mut stored,
+            answers: &mut answers,
+            workspace: &mut workspace,
+            scratch: &mut scratch,
+            settings: &settings,
+            run_settings: &run_settings,
+        };
+        let prompt = "bring the memory up to date";
+        assert!(
+            !held.address_the_bot_before_the_turn(
+                &mut config,
+                prompt,
+                crate::app::turns::Wrote::Consolidation,
+            ),
+            "the consolidation was sent"
+        );
+        let after: Vec<_> = held
+            .session
+            .transcript
+            .iter()
+            .map(|entry| (entry.speaker, entry.text.clone()))
+            .collect();
+        assert!(
+            after.starts_with(&transcript),
+            "the finished turn was restored: {after:?}"
+        );
+        assert_eq!(
+            after.len(),
+            transcript.len() + 1,
+            "the refusal rewound or added more than the note: {after:?}"
+        );
+        assert_eq!(
+            after.last().map(|entry| entry.0),
+            Some(crate::state::Speaker::System),
+            "the refusal was not noted: {after:?}"
+        );
+        assert!(
+            held.session
+                .transcript
+                .iter()
+                .all(|entry| entry.speaker != crate::state::Speaker::Stopped),
+            "the refusal was recorded as a stop"
+        );
+        assert!(
+            !held
+                .session
+                .transcript
+                .iter()
+                .any(|entry| entry.text.contains(prompt)),
+            "the driver's sentence entered the transcript"
+        );
+        assert_eq!(held.session.turns, turns, "the finished turn was rewound");
+        assert_ne!(
+            held.session.input(),
+            prompt,
+            "the driver's sentence landed in the box"
+        );
+        assert!(
+            held.session.input().is_empty(),
+            "the box was not left empty: {}",
+            held.session.input()
+        );
+        assert_eq!(
+            held.session.send_queued().as_deref(),
+            Some("typed while it ran"),
+            "the queued line was taken"
+        );
+        assert!(
+            !held.session.consolidating_now(),
+            "a refused consolidation left the next typed turn tagged as one"
+        );
+        assert_ne!(begun, prompt);
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn bot_places(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+        let base = bravebot_agent::home::profile()
+            .expect("a profile")
+            .join(name);
+        let home = base.join("home");
+        let away = base.join("away");
+        let earlier = base.join("earlier");
+        for directory in [&home, &away, &earlier] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        (home, away, earlier)
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn write_the_bot(home: &std::path::Path) {
+        let text = Workspace::new(home)
+            .expect("the home")
+            .root()
+            .to_str()
+            .expect("utf-8")
+            .to_string();
+        write_bots(&serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": text,
+            "definition": "keeper",
+        }]));
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is a distinct borrow the turn command holds"
+    )]
+    fn held_for<'a>(
+        earlier: &std::path::Path,
+        session: &'a mut Session,
+        workspace: &'a mut Workspace,
+        answers: &'a mut Answers,
+        stored: &'a mut Handle,
+        conversation: &'a mut Conversation,
+        settings: &'a Settings,
+        run_settings: &'a RunSettings,
+        scratch: &'a mut Option<bravebot_agent::SessionScratch>,
+    ) -> Held<'a> {
+        session.as_bot("keeper".to_string());
+        session.remember_workspace_before_the_bot(
+            Workspace::new(earlier).expect("the earlier folder"),
+        );
+        Held {
+            session,
+            conversation,
+            stored,
+            answers,
+            workspace,
+            scratch,
+            settings,
+            run_settings,
+        }
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn declining_the_rules_a_move_proposes_leaves_the_folder_unconfirmed_and_the_session_stays() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let (home, away, earlier) = bot_places("cd-declined");
+        std::fs::create_dir_all(away.join(".bravebot")).expect("the project layer");
+        std::fs::write(
+            away.join(".bravebot").join("settings.json"),
+            r#"{"permissions": {"allow": ["Bash(bash scripts/check.sh)"]}}"#,
+        )
+        .expect("the project layer");
+        write_the_bot(&home);
+        let away_root = Workspace::new(&away).expect("away").root().to_path_buf();
+        let mut workspace = Workspace::new(&home).expect("a workspace");
+        let mut session = Session::new("none");
+        let state = bravebot_agent::home::profile()
+            .expect("a profile")
+            .join("answers");
+        std::fs::create_dir_all(&state).expect("answers");
+        let mut answers = opening_answers(&mut session, &state, workspace.root());
+        let mut conversation = Conversation::new();
+        let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
+        let mut scratch = None;
+        let settings = Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        let mut held = held_for(
+            &earlier,
+            &mut session,
+            &mut workspace,
+            &mut answers,
+            &mut stored,
+            &mut conversation,
+            &settings,
+            &run_settings,
+            &mut scratch,
+        );
+        let away_text = away.to_str().expect("utf-8");
+        let ended = held.change_directory_command(&mut config(), away_text, |_, _| Some(false));
+        assert!(
+            ended.is_none(),
+            "declining the checkout's rules ended the session"
+        );
+        assert_eq!(
+            held.workspace.root(),
+            away_root.as_path(),
+            "a decline undid the move"
+        );
+        assert!(
+            !held.session.root_was_confirmed(held.workspace.root()),
+            "a declined move confirmed the folder for a bot turn"
+        );
+        assert_ne!(
+            held.answers
+                .rules
+                .permissions
+                .for_command(&["bash", "scripts/check.sh"]),
+            bravebot_core::permissions::Decision::Ruled(bravebot_core::permissions::Ruling::Allow),
+            "declining installed the checkout's allow"
+        );
+        match super::super::bot::gate_turn(held.session, held.workspace) {
+            super::super::bot::TurnGate::Refused(why) => {
+                assert!(why.to_lowercase().contains("has not been given"), "{why}")
+            }
+            super::super::bot::TurnGate::Ready(name) => {
+                panic!("the unconfirmed folder was allowed under {name}")
+            }
+            super::super::bot::TurnGate::NotABot => panic!("the session was not a bot"),
+        }
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_move_that_asks_nothing_confirms_the_folder_a_bot_turn_may_use() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let (home, away, earlier) = bot_places("cd-quiet");
+        write_the_bot(&home);
+        let mut workspace = Workspace::new(&home).expect("a workspace");
+        let mut session = Session::new("none");
+        let state = bravebot_agent::home::profile()
+            .expect("a profile")
+            .join("answers");
+        std::fs::create_dir_all(&state).expect("answers");
+        let mut answers = opening_answers(&mut session, &state, workspace.root());
+        let mut conversation = Conversation::new();
+        let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
+        let mut scratch = None;
+        let settings = Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        let mut held = held_for(
+            &earlier,
+            &mut session,
+            &mut workspace,
+            &mut answers,
+            &mut stored,
+            &mut conversation,
+            &settings,
+            &run_settings,
+            &mut scratch,
+        );
+        let mut asked = false;
+        let ended =
+            held.change_directory_command(&mut config(), away.to_str().expect("utf-8"), |_, _| {
+                asked = true;
+                Some(true)
+            });
+        assert!(!asked, "a folder that proposes nothing was asked about");
+        assert!(
+            ended.is_none(),
+            "a move that proposes nothing left the session"
+        );
+        assert!(
+            held.session.root_was_confirmed(held.workspace.root()),
+            "the move was not confirmed for a bot turn"
+        );
+        assert!(
+            matches!(
+                super::super::bot::gate_turn(held.session, held.workspace),
+                super::super::bot::TurnGate::Ready(_)
+            ),
+            "a confirmed folder was refused"
+        );
+        let mut servers = crate::state::Servers::default();
+        let (change, _) = held.leave_for_layout(&mut servers, crate::layout::Layout::Default);
+        assert_eq!(
+            change.workspace.root(),
+            held.workspace.root(),
+            "leaving dropped the folder /cd confirmed"
+        );
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn keeper_row() -> bravebot_agent::bots::Row {
+        let data =
+            bravebot_agent::bots::data_folder(bravebot_agent::bots::System::current(), |name| {
+                std::env::var_os(name)
+            })
+            .expect("the data folder");
+        bravebot_agent::bots::list(&data)
+            .rows
+            .into_iter()
+            .find(|row| row.slug == "keeper")
+            .expect("the bot")
+    }
+
+    struct FinishedTurn {
+        id: String,
+        take_consolidation: bool,
+        skipped_carry_over: bool,
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn finish_at(
+        directory: &std::path::Path,
+        earlier: &std::path::Path,
+        prompt: &str,
+        ending: bravebot_agent::Ending,
+        grew: bool,
+        consolidating: bool,
+    ) -> FinishedTurn {
+        let mut workspace = Workspace::new(directory).expect("a workspace");
+        let mut session = Session::new("none");
+        let state = bravebot_agent::home::profile()
+            .expect("a profile")
+            .join("answers");
+        std::fs::create_dir_all(&state).expect("answers");
+        let mut answers = opening_answers(&mut session, &state, workspace.root());
+        let mut conversation = Conversation::new();
+        conversation.push(bravebot_aichat::protocol::Message::user(prompt));
+        if grew {
+            conversation.compacted(1, "the earlier exchange");
+        }
+        if consolidating {
+            session.begin_consolidation();
+        }
+        let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
+        let mut scratch = None;
+        let settings = Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        session.finished = Some(crate::state::Finished {
+            turn: 1,
+            tokens: 1,
+            took: std::time::Duration::from_secs(1),
+            ending,
+        });
+        let mut held = held_for(
+            earlier,
+            &mut session,
+            &mut workspace,
+            &mut answers,
+            &mut stored,
+            &mut conversation,
+            &settings,
+            &run_settings,
+            &mut scratch,
+        );
+        held.save(prompt);
+        assert!(
+            held.stored.resumable().is_some(),
+            "the turn was not written"
+        );
+        held.record_a_finished_bot_turn(prompt);
+        FinishedTurn {
+            id: held.stored.id().to_string(),
+            take_consolidation: held.session.take_consolidation(),
+            skipped_carry_over: held.session.take_skipped_carry_over(),
+        }
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_finished_turn_records_the_workspace_the_failure_and_the_recounted_ordinal() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let (home, away, earlier) = bot_places("finished-turn");
+        write_the_bot(&home);
+        let away_id = finish_at(
+            &away,
+            &earlier,
+            "from the other folder",
+            bravebot_agent::Ending::Done,
+            false,
+            false,
+        )
+        .id;
+        let away_root = Workspace::new(&away)
+            .expect("away")
+            .root()
+            .to_str()
+            .expect("utf-8")
+            .to_string();
+        let away_row = keeper_row();
+        assert!(
+            away_row.last_home.is_none(),
+            "a turn outside the home set lastHome"
+        );
+        assert!(
+            away_row
+                .conversations
+                .iter()
+                .any(|each| each.id == away_id && each.directory == away_root),
+            "the turn was recorded under the home instead of the workspace: {:?}",
+            away_row.conversations
+        );
+
+        let home_id = finish_at(
+            &home,
+            &earlier,
+            "remember this",
+            bravebot_agent::Ending::Done,
+            false,
+            false,
+        )
+        .id;
+        let home_row = keeper_row();
+        assert_eq!(
+            home_row.last_home,
+            Some(bravebot_agent::bots::LastHome {
+                id: home_id,
+                prompt: 0,
+            })
+        );
+
+        let failed_id = finish_at(
+            &home,
+            &earlier,
+            "this one failed",
+            bravebot_agent::Ending::Failed(bravebot_agent::Diagnosis::of(
+                bravebot_agent::Category::Internal,
+            )),
+            false,
+            false,
+        )
+        .id;
+        let failed_row = keeper_row();
+        assert_eq!(
+            failed_row.last_home, home_row.last_home,
+            "a failed turn advanced lastHome"
+        );
+        let home_root = Workspace::new(&home)
+            .expect("home")
+            .root()
+            .to_str()
+            .expect("utf-8")
+            .to_string();
+        assert!(
+            failed_row
+                .conversations
+                .iter()
+                .any(|each| each.id == failed_id && each.directory == home_root),
+            "a failed turn was not recorded"
+        );
+    }
+
+    /// BOT-16. A failed turn, and the end of a consolidation, do not owe another when the
+    /// archive grew. The session that recorded the turn is the one the assertion reads.
+    #[test]
+    fn a_failed_turn_and_a_consolidation_end_do_not_owe_another_when_the_archive_grew() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let (home, _, earlier) = bot_places("archive-guards");
+        write_the_bot(&home);
+        let before = keeper_row().archived;
+        let failed = finish_at(
+            &home,
+            &earlier,
+            "this one failed after a compaction",
+            bravebot_agent::Ending::Failed(bravebot_agent::Diagnosis::of(
+                bravebot_agent::Category::Internal,
+            )),
+            true,
+            false,
+        );
+        assert!(
+            !failed.take_consolidation,
+            "a failed turn owed a consolidation"
+        );
+        assert!(!failed.skipped_carry_over);
+        assert_eq!(
+            keeper_row().archived,
+            before,
+            "a failed turn raised archived"
+        );
+
+        let ended = finish_at(
+            &home,
+            &earlier,
+            "bring the memory up to date",
+            bravebot_agent::Ending::Done,
+            true,
+            true,
+        );
+        assert!(
+            !ended.take_consolidation,
+            "the end of a consolidation owed another"
+        );
+        assert!(
+            ended.skipped_carry_over,
+            "the round after a consolidation would still send a carry-over"
+        );
+        assert_eq!(
+            keeper_row().archived,
+            before,
+            "a consolidation end raised archived"
+        );
     }
 }

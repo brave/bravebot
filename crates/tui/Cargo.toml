@@ -38,6 +38,8 @@ bravebot-stamp = { path = "../stamp" }
 bravebot-update = { path = "../update" }
 # The daily usage ping, sent once the session has said the notice.
 bravebot-usage-ping = { path = "../usage-ping" }
+# The memory the bots layout shows and the save a person makes from that view (BOT-13).
+bravebot-ui-files = { path = "../ui-files", default-features = false }
 image = { workspace = true }
 ratatui = { workspace = true }
 ratatui-image = { workspace = true }

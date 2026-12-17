@@ -45,7 +45,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-pub(crate) use crate::names::misleads;
+pub(crate) use super::names::misleads;
 
 /// The drive's root directory, and the rest of `root` to descend by name.
 ///

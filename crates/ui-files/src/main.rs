@@ -15,7 +15,8 @@
 )]
 
 #[cfg(any(windows, test))]
-mod names;
+#[path = "names.rs"]
+pub(crate) mod names;
 #[cfg(unix)]
 mod posix;
 #[cfg(windows)]
@@ -50,7 +51,7 @@ struct Request {
     ignore: Option<String>,
 }
 
-fn invalid(message: &str) -> io::Error {
+pub(crate) fn invalid(message: &str) -> io::Error {
     io::Error::other(message)
 }
 
@@ -74,6 +75,16 @@ fn components(path: &Path, root: bool) -> io::Result<Vec<&str>> {
 }
 fn root_directory(root: &str) -> io::Result<File> {
     let (mut directory, rest) = sys::volume(Path::new(root))?;
+    for part in components(rest, true)? {
+        directory = sys::directory_at(&directory, part, false)?;
+    }
+    Ok(directory)
+}
+
+/// Open `root`, following a symlink only when it is part of `prefix`.
+#[cfg(all(unix, test))]
+fn descend(root: &str, prefix: &Path) -> io::Result<File> {
+    let (mut directory, rest) = sys::volume_in(Path::new(root), prefix)?;
     for part in components(rest, true)? {
         directory = sys::directory_at(&directory, part, false)?;
     }
@@ -123,7 +134,7 @@ fn attachable_at(parent: &File, leaf: &str) -> io::Result<()> {
 }
 
 /// The largest file this helper will compare, replace, or judge the contents of.
-const TEXT_MAX: usize = 65536;
+pub const TEXT_MAX: usize = 65536;
 
 /// The one directory inside a checkout that belongs to the front end.
 const HOME: &str = ".bravebot-ui";
@@ -300,18 +311,46 @@ fn handle(request: Request) -> io::Result<Value> {
         }
         "replace" => {
             // This channel writes only bot memory, never an arbitrary project file.
-            saved_memory_leaf(&request.path)?;
             let text = request.text.ok_or_else(|| invalid("Missing memory"))?;
-            if text.len() > TEXT_MAX || text.contains('\0') {
-                return Err(invalid("Memory must be text under 64 KB"));
-            }
-            let (parent, leaf) = parent_directory(&request.root, &request.path, true)?;
-            let previous = replace_at(&parent, &leaf, &text, request.expected.as_deref())?;
+            let previous = replace_memory(
+                &request.root,
+                &request.path,
+                &text,
+                request.expected.as_deref(),
+            )?;
             Ok(json!({"previous": previous}))
         }
         _ => Err(invalid("Unknown file operation")),
     }
 }
+/// Replace a bot memory the way the `replace` operation does.
+///
+/// The size, the null and the check that the file is still the text the person started from are
+/// decided here. The graphical front end reaches this through the `replace` operation, and the
+/// terminal calls this function (BOT-13).
+pub fn replace_memory(
+    root: &str,
+    path: &str,
+    text: &str,
+    expected: Option<&str>,
+) -> io::Result<Option<String>> {
+    saved_memory_leaf(path)?;
+    if text.len() > TEXT_MAX || text.contains('\0') {
+        return Err(invalid("Memory must be text under 64 KB"));
+    }
+    let (parent, leaf) = parent_directory(root, path, true)?;
+    replace_at(&parent, &leaf, text, expected)
+}
+
+/// Read a file under `root` the way the `read` operation does.
+///
+/// The bytes come back to a caller that draws them. Nothing here reaches a turn.
+pub fn read_text(root: &str, path: &str, limit: usize) -> io::Result<(String, bool)> {
+    let (parent, leaf) = parent_directory(root, path, false)?;
+    read_at(&parent, &leaf, limit)
+}
+
+#[cfg(feature = "binary")]
 fn main() {
     let result = (|| {
         let mut input = String::new();
@@ -577,9 +616,10 @@ mod tests {
             // A root whose middle component is a link.
             link(&f.path.join("real"), &f.path.join("linked"), kind);
             let through = f.path.join("linked/project");
+            let opened = root_directory(through.to_str().unwrap());
             assert!(
-                root_directory(through.to_str().unwrap()).is_err(),
-                "{kind:?}"
+                opened.is_err(),
+                "{kind:?} opened the linked root: {opened:?}"
             );
             assert!(
                 call(through.to_str().unwrap(), "read", "folder/file").is_err(),
@@ -945,6 +985,54 @@ mod tests {
             link(&f.path.join("large.txt"), &f.path.join(&name), kind);
             assert!(attachment(&name).is_err(), "{kind:?}");
         }
+    }
+
+    /// A checkout under a symlinked temporary directory is read. A link at the root is not.
+    ///
+    /// macOS keeps the temporary directory behind `/var` -> `/private/var`, and a no-follow open
+    /// of that component answers `ENOTDIR`. The same layout is built here and named as the
+    /// prefix the walk may follow. A link that is the directory a person opened is outside that
+    /// prefix, so a read through it does not reach the target.
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_under_a_symlinked_temporary_directory_is_read_and_a_link_at_the_root_is_not() {
+        let holder = tempfile::tempdir().unwrap();
+        let canonical = fs::canonicalize(holder.path()).unwrap();
+        fs::create_dir_all(canonical.join("private/var/folders/xx/checkout")).unwrap();
+        fs::write(
+            canonical.join("private/var/folders/xx/checkout/file"),
+            "inside",
+        )
+        .unwrap();
+        link(
+            &canonical.join("private/var"),
+            &canonical.join("var"),
+            Link::Symlink,
+        );
+        let prefix = canonical.join("var/folders");
+        let checkout = prefix.join("xx/checkout");
+        let root = descend(checkout.to_str().unwrap(), &prefix).expect("ancestors");
+        let (text, truncated) = read_at(&root, "file", 100).expect("the file under the link");
+        assert!(!truncated);
+        assert_eq!(text, "inside");
+        // The same spelling through the ordinary entry refuses the link, because that entry
+        // follows only the real temporary directory and this tree is not under it.
+        assert!(root_directory(checkout.to_str().unwrap()).is_err());
+
+        fs::write(canonical.join("secret"), "outside").unwrap();
+        link(
+            &canonical.join("private/var/folders/xx/checkout"),
+            &canonical.join("linked-root"),
+            Link::Symlink,
+        );
+        assert!(
+            root_directory(canonical.join("linked-root").to_str().unwrap()).is_err(),
+            "a link at the chosen root must not be entered"
+        );
+        assert_eq!(
+            fs::read_to_string(canonical.join("secret")).unwrap(),
+            "outside"
+        );
     }
 
     /// A root that is not absolute is refused rather than resolved against anything.

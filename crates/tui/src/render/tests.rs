@@ -7544,6 +7544,7 @@ fn every_command_row_reads_the_label_the_spec_table_gives_it() {
         "/sidebar",
         "/diff",
         "/todos",
+        "/layout",
         "/caffeinate",
         "/redraw",
         "/thinking",
@@ -8164,7 +8165,7 @@ fn the_key_list_names_the_mouse_only_where_it_is_reported() {
         // The tip of the day is chosen by date and can mention dragging.
         session.set_tip_of_the_day(false);
         session.type_char('?');
-        rendered_at(&session, 120, 40)
+        rows_at(&session, 120, 40).join("\n")
     };
     let by_default = on_the_screen(None, None);
     for key in ["shift-drag", "option-drag", "right-click"] {
@@ -8174,9 +8175,15 @@ fn the_key_list_names_the_mouse_only_where_it_is_reported() {
         );
     }
     let uncaptured = on_the_screen(Some(false), None);
+    let listed = uncaptured
+        .lines()
+        .skip_while(|line| !line.contains("this list"))
+        .take_while(|line| !line.contains("for shortcuts"))
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
-        !uncaptured.contains("drag") && !uncaptured.contains("right-click"),
-        "{uncaptured}"
+        !listed.contains("drag") && !listed.contains("right-click"),
+        "{listed}"
     );
     assert!(
         uncaptured.contains("this list"),
@@ -8389,15 +8396,16 @@ fn a_skill_row_says_where_it_came_from_within_the_width() {
     });
 
     let width = 120;
-    let rows: Vec<String> = lines_beneath_the_box(&session, width, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, width, usize::MAX, &session.offered(), width)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
 
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows[0].starts_with("  ❯ /release-check"), "{rows:?}");
@@ -8435,15 +8443,16 @@ fn a_plugin_skill_row_says_it_came_from_a_plugin() {
         }]
     });
 
-    let rows: Vec<String> = lines_beneath_the_box(&session, 120, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, 120, usize::MAX, &session.offered(), 120)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
 
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].contains("/review-plan"), "{rows:?}");
@@ -8464,15 +8473,16 @@ fn typed_with_prompts(line: &str) -> Session {
 #[test]
 fn a_servers_prompt_row_names_its_server_and_what_it_takes() {
     let session = typed_with_prompts("/mcp__w");
-    let rows: Vec<String> = lines_beneath_the_box(&session, 100, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, 100, usize::MAX, &session.offered(), 100)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
     let [row] = rows.as_slice() else {
         panic!("{rows:?}");
     };
@@ -8539,15 +8549,16 @@ fn a_skill_row_says_when_only_the_person_can_have_it_loaded() {
             .to_vec()
     });
 
-    let rows: Vec<String> = lines_beneath_the_box(&session, 120, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, 120, usize::MAX, &session.offered(), 120)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
 
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows[0].contains("/ship-it"), "{rows:?}");
@@ -8557,6 +8568,40 @@ fn a_skill_row_says_when_only_the_person_can_have_it_loaded() {
     );
     assert!(rows[1].contains("/ship-notes"), "{rows:?}");
     assert!(rows[1].ends_with("Put it live (project)"), "{rows:?}");
+}
+
+/// The last row is the one that says how many prompts are not drawn, or the mark that offers to
+/// send now. Leaving the note out of the budget draws one row past the room, and that row is the
+/// one cut.
+#[test]
+fn a_queue_under_a_narrow_bots_session_keeps_the_row_that_says_more_are_waiting() {
+    let mut session = Session::new("none").in_layout(crate::layout::Layout::Bots);
+    session.type_char('a');
+    session.submit();
+    session.ctrl_enter_arrives = true;
+    for line in ["one", "two", "three", "four"] {
+        for character in line.chars() {
+            session.type_char(character);
+        }
+        assert!(session.queue(), "{line} was not queued");
+    }
+
+    let width = 80;
+    let columns = 80;
+    let room = 8;
+    let lines = lines_beneath_the_box(&session, width, room, &session.offered(), columns);
+    let (fitted, _) = fit_to_room(&session, width, columns, &session.offered(), lines, room);
+    let text: String = fitted
+        .iter()
+        .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
+        .collect();
+
+    assert!(text.contains("wider terminal"), "{text}");
+    assert!(text.contains("and 1 more waiting"), "{text}");
+    assert!(
+        !text.contains("four"),
+        "the fourth prompt was drawn and the row that says more are waiting was cut: {text}"
+    );
 }
 
 /// The first row of the box after its border and prompt, one cell to an entry with the colour
@@ -10714,10 +10759,14 @@ fn a_full_row_is_not_clipped() {
     let mut session = typed(&"x".repeat(input_text_width(width)));
     // The tip of the day is chosen by date and can contain an "x".
     session.set_tip_of_the_day(false);
-    let output = rendered_at(&session, width, 12);
+    let output = rows_at(&session, width, 12).join("\n");
+    let row = output
+        .lines()
+        .find(|line| line.contains('│'))
+        .unwrap_or_else(|| panic!("the box was not drawn: {output}"));
 
     assert_eq!(
-        output.matches('x').count(),
+        row.matches('x').count(),
         input_text_width(width),
         "a character was pushed off the edge: {output}"
     );
