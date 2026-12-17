@@ -172,8 +172,14 @@ a checkpoint it could not use would start the tasks it was written to hold back.
 not an object, or that lacks a field, is refused with the call. A call with no `acceptance` is
 unchanged.
 
+A call that gives `expected_revision` appends to the board the turn holds ([TEAMBOARD-6](#TEAMBOARD-6)),
+which keeps the checkpoint the board has. An append that also gives `acceptance` is refused with the
+call, and the board and its checkpoint are as they were.
+
 The result of an accepted board says which tasks are held back and that a person's acceptance releases
 them, in the driver's words.
 
 `verified-by: bravebot_core::board::a_checkpoint_that_holds_back_nothing_or_names_nothing_real_refuses_the_board`
 `verified-by: bravebot_agent::team_board::a_checkpoint_that_does_not_stand_refuses_the_board_and_starts_nothing`
+`verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
+`verified-by: bravebot_agent::tools::tests::team_board::an_append_that_names_an_acceptance_is_refused_and_the_board_keeps_its_checkpoint`

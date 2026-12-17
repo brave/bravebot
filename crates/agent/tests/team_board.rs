@@ -1115,6 +1115,12 @@ fn a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report(
             vec![bravebot_core::ask::Answer::Chosen(vec![0])],
         );
         assert_eq!(asked.len(), 1, "the person is asked once ({met:?})");
+        assert!(
+            bodies.iter().any(|body| body.contains(
+                "start only after you have finished 'build' and 'check' and a person has accepted that pair"
+            )),
+            "the board's result did not name the held-back tasks ({met:?})"
+        );
         let shown = &asked[0].prompts[0];
         for word in ["build", "check", "ship", "attempt 1"] {
             assert!(shown.question.contains(word), "{word}: {}", shown.question);

@@ -276,6 +276,60 @@ fn an_append_is_taken_while_a_task_runs_and_a_replacement_is_not() {
     assert!(board.is_none() && !appended);
 }
 
+/// TEAMBOARD-7. An append that also names an `acceptance` is refused with the call and hands the
+/// turn no board, and the same append without it is taken and keeps the checkpoint the held board
+/// has.
+///
+/// Rejects: an append that ignores a second checkpoint, one that replaces the held checkpoint, and
+/// one that drops it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_append_that_names_an_acceptance_is_refused_and_the_board_keeps_its_checkpoint() {
+    let held = || {
+        let mut board = Board::declare_with(
+            vec![
+                declared("fetch", &[]),
+                declared("build", &["fetch"]),
+                declared("ship", &["build"]),
+            ],
+            Some(bravebot_core::board::Acceptance {
+                producer: "fetch".to_string(),
+                reviewer: "build".to_string(),
+                protected: vec!["ship".to_string()],
+            }),
+        )
+        .expect("a board with a checkpoint");
+        board.started(0, bravebot_core::delegate::DelegateId::nth(1));
+        board
+    };
+    let mut both = appending(json!(1), &[("lint", &[])]);
+    both["acceptance"] = json!({"producer": "fetch", "reviewer": "build", "protected": ["lint"]});
+    let (said, board, appended) = append_call(&both, Integrity::Trusted, Some(held()), true);
+    assert!(said.starts_with("refused:"), "{said}");
+    assert!(
+        said.contains("keeps the acceptance the board holds"),
+        "{said}"
+    );
+    assert!(
+        board.is_none() && !appended,
+        "the refused append handed the turn a board"
+    );
+
+    let (said, board, appended) = append_call(
+        &appending(json!(1), &[("lint", &[])]),
+        Integrity::Trusted,
+        Some(held()),
+        true,
+    );
+    assert!(said.contains("1 task(s) were added"), "{said}");
+    assert!(appended);
+    let board = board.expect("the append reached the turn");
+    let checkpoint = board.checkpoint().expect("the checkpoint was dropped");
+    assert_eq!(checkpoint.protected(), ["ship"]);
+    assert_eq!(checkpoint.producer(), "fetch");
+    assert_eq!(checkpoint.reviewer(), "build");
+}
+
 /// TEAMBOARD-6. A board written again over a held board, with none of its tasks running, is taken as
 /// one revision after the board it replaces, and an append written against the replaced board's
 /// revision is refused as stale against the new one.
