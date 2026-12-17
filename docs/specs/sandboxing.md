@@ -5633,6 +5633,17 @@ file. A new spawn that looks a name up through
   entry lies in, leads into or holds a directory a stage may write, which is judged as
   `XDG_DATA_DIRS` is.
 
+  **Known cost: `~/.aws/models` is not judged ([#5319](https://github.com/brave/bravebot/issues/5319)).**
+  The CLI also reads service models from `~/.aws/models` with no variable set, and the start keeps
+  `HOME`, which is judged as the directory itself. Run the same way, with `~/.aws/models/sso` a
+  relative link to a directory holding that `endpoint-rule-set-1.json`, the server received the
+  request and the token, and with the file removed it received nothing. The start does not judge
+  the links below `~/.aws/models`. A stage cannot create the link, since `~/.aws` is refused
+  ([SANDBOX-12](#SANDBOX-12)), so the cost applies only to a person who links `~/.aws/models` or a
+  service directory in it to a directory a stage may write. The writers of that directory then choose
+  the host that receives the SSO bearer token, account and role. A person's own files below `HOME`
+  are the person's to arrange, as `~/.aws/config` is, and the start does not narrow them.
+
   The rest of the variables the CLI documents (`AWS_PROFILE`, `AWS_CA_BUNDLE`,
   `AWS_WEB_IDENTITY_TOKEN_FILE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) name data the CLI
   parses and does not run. Whether a stage-writable `AWS_CA_BUNDLE` or `SSL_CERT_*` file matters needs a second route that sends a request elsewhere, and is not checked here. This list was read from the CLI's own topic pages, the strings of the
@@ -5860,6 +5871,7 @@ file. A new spawn that looks a name up through
   |---|---|---|---|
   | `crates/bedrock/src/credentials.rs` | `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_DIRS`, `XDG_DATA_DIRS` | removed | [#3807](https://github.com/brave/bravebot/issues/3807) |
   | `crates/bedrock/src/credentials.rs` | `AWS_DATA_PATH` | removed | [#5224](https://github.com/brave/bravebot/issues/5224): a service model in a directory it names chooses the host that receives the SSO token |
+  | `crates/bedrock/src/credentials.rs` | the customer-model root `~/.aws/models`, a path the CLI reads with no variable | kept | [#5319](https://github.com/brave/bravebot/issues/5319): a known cost, since only a link the person made into a directory a stage may write lets a stage choose the host |
   | `crates/bedrock/src/credentials.rs` | `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_<SERVICE>` | kept | a URL in the person's environment, which names no path a stage writes |
   | `crates/bedrock/src/credentials.rs` | `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | not checked | [#5225](https://github.com/brave/bravebot/issues/5225): a certificate a stage wrote only matters with a second route that redirects the request, which has not been looked for |
   | `crates/agent/src/gcloud.rs` | `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, `APPDATA` | removed | listed for the code they name ([BACKEND-65](backends.md#BACKEND-65)). Whether the files in them also move a request was not reviewed |
