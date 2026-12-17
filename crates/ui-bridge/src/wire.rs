@@ -112,8 +112,8 @@ pub fn status(status: Status) -> &'static str {
 }
 
 /// The name a front end knows a permission mode by. The inverse of [`permission_mode`] for the
-/// four a window may choose. A window cannot reach bypass or accepting runs (MODE-11), so their
-/// names are only ever sent.
+/// five a window may choose. A window cannot reach accepting runs (MODE-11), so its name is only
+/// ever sent.
 pub fn permission_mode_name(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask => "ask",
@@ -134,17 +134,19 @@ pub fn sandbox_mode_name(mode: SandboxMode) -> &'static str {
 
 /// The permission mode a `session.mode` asks for.
 ///
-/// Refused rather than read as asking where the word is anything else, `bypass` included. Bypass
-/// is reachable only where the command line asked for it (MODE-5), and a window has no command
-/// line. Quietly asking instead would leave a client drawing a mode the session is not in.
+/// Refused rather than read as asking where the word is anything else, `acceptRuns` included:
+/// accepting runs needs the sandbox mode `off`, which no window reaches (MODE-15). Quietly asking
+/// instead would leave a client drawing a mode the session is not in. Whether the session may enter
+/// bypass is decided where the mode is set (MODE-11).
 pub fn permission_mode(value: &Value) -> Result<PermissionMode, Failure> {
     match value.as_str() {
         Some("ask") => Ok(PermissionMode::Ask),
         Some("acceptEdits") => Ok(PermissionMode::AcceptEdits),
         Some("plan") => Ok(PermissionMode::Plan),
         Some("auto") => Ok(PermissionMode::Auto),
+        Some("bypass") => Ok(PermissionMode::Bypass),
         _ => Err(Failure::bad_request(format!(
-            "`mode` may be `ask`, `acceptEdits`, `plan` or `auto`, not {value}"
+            "`mode` may be `ask`, `acceptEdits`, `plan`, `auto` or `bypass`, not {value}"
         ))),
     }
 }
