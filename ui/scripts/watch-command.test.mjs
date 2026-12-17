@@ -23,7 +23,7 @@ const load = (contents) => {
 const shared = load("export * from './src/shared/watch'")
 const staging = load("export { exitOf } from './src/renderer/staging'")
 const transcript = load("export * from './src/renderer/transcript'")
-const composer = load("export { queuedRow } from './src/renderer/components/Composer'")
+const composer = load("export { queuedRow, queueNote } from './src/renderer/components/Composer'")
 
 test('only the command word, alone or with an argument, is the command (CMD-2)', () => {
   assert.equal(shared.watchArgument('/watch'), '')
@@ -101,4 +101,25 @@ test('the window lets watch.command through with the argument, markers and names
 test('a waiting /watch line is a command in the queue, so the queue does not call it a turn', () => {
   assert.equal(composer.queuedRow({ prompt: '/watch a.md', attachments: [], staged: [], watch: 'a.md' }).command, true)
   assert.equal(composer.queuedRow({ prompt: 'hello', attachments: [], staged: [] }).command, false)
+})
+
+test('a /watch line typed during a turn waits as the line typed, captioned as a command and not a turn', () => {
+  // The bare form waits too when it is behind a waiting add, so an empty argument still counts.
+  const rows = [
+    composer.queuedRow({ prompt: '/watch other.md', attachments: [], staged: [], watch: 'other.md' }),
+    composer.queuedRow({ prompt: '/watch', attachments: [], staged: [], watch: '' }),
+  ]
+  assert.deepEqual(rows, [
+    { text: '/watch other.md', plan: false, command: true },
+    { text: '/watch', plan: false, command: true },
+  ])
+  assert.equal(composer.queueNote(rows, false), 'Each starts after this one')
+})
+
+test('a waiting /watch line leaves the queue for watch.command ahead of the fallback to send', () => {
+  const turn = readFileSync('src/renderer/use-turn.ts', 'utf8')
+  const effect = turn.slice(turn.indexOf('const [message, ...remaining] = item.queued'), turn.indexOf('void settled.finally'))
+  const asked = effect.indexOf('watchCommand(handle, message.watch, message.prompt, message.staged, true)')
+  const sent = effect.indexOf('send(message.prompt, handle, message.attachments, message.staged)')
+  assert.ok(asked > 0 && sent > asked, 'the watch branch is taken before the line could be sent to the model')
 })
