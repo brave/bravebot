@@ -24,6 +24,7 @@ import uniffi.bravebot_session_bindings.RemarkCard
 import uniffi.bravebot_session_bindings.ScreenCard
 import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.WayOut
+import uniffi.bravebot_session_bindings.TrustCard
 import uniffi.bravebot_session_bindings.WriteCard
 
 private val said = FakeSaid()
@@ -234,7 +235,7 @@ class CardsTest {
     /** No turn has started while trust is asked, so its way out is a new session, not a cancel. */
     @Test
     fun aTrustCardThisScreenDoesNotDrawSaysToStartANewSession() {
-        val trust = cardOf(card(CardBody.Trust(TrustCard(emptyList())), offered = false), said)
+        val trust = cardOf(card(CardBody.Trust(TrustCard(emptyList(), null, null)), offered = false), said)
         assertEquals(listOf("nothere:NOT_THIS_DEVICE", "wayout:NEW_SESSION"), trust.words())
     }
 }
