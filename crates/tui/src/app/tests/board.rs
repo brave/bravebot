@@ -488,6 +488,7 @@ fn a_resumed_board_waits_for_a_new_delegate_only_with_swarm_enabled() {
         attempt: 0,
         previous: vec![],
         board_target: None,
+        board_revision: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,

@@ -9876,6 +9876,8 @@ mod tests {
         assert!(prior.conversation.board.is_empty());
         row.previous.push("failed".into());
         row.remaining_rounds = Some(3);
+        // An append raised the revision before this checkpoint; the record keeps it with the rows.
+        row.board_revision = Some(4);
         // A retry running when the record was written is not given its pre-run allowance back.
         for (status, restored, rounds) in [
             ("running", "stopped", Some(0)),
@@ -9892,6 +9894,7 @@ mod tests {
             assert_eq!(after[0].status, restored);
             assert_eq!(after[0].previous, ["failed"]);
             assert_eq!(after[0].remaining_rounds, rounds);
+            assert_eq!(resumed.board().revision(), 4);
         }
     }
 

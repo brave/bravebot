@@ -1010,6 +1010,7 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
         attempt: 0,
         previous: vec![],
         board_target: None,
+        board_revision: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: report.map(str::to_string),

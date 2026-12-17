@@ -736,6 +736,7 @@ impl Conversation {
             .collect();
         if let Some(first) = rows.first_mut() {
             first.board_target = Some(self.board.target());
+            first.board_revision = Some(self.board.revision());
         }
         rows
     }
@@ -2391,6 +2392,10 @@ pub struct StoredTask {
     /// Board metadata goes on the first row so checkpoints still replace one array.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board_target: Option<usize>,
+    /// The board's revision (TEAMBOARD-6), on the first row with `board_target`, so a checkpoint
+    /// holds the revision of the rows it writes (DELEGATE-41).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_revision: Option<u64>,
     pub id: String,
     pub title: String,
     pub instruction: String,
@@ -2420,6 +2425,7 @@ impl StoredTask {
     fn from_row(row: bravebot_core::board::Row) -> Self {
         Self {
             board_target: None,
+            board_revision: None,
             id: row.id,
             title: row.title,
             instruction: row.instruction,
@@ -2640,6 +2646,12 @@ impl Conversation {
             && !holds_a_mode_notice(snapshot.archive.iter().chain(&messages));
 
         let target = snapshot.board.first().and_then(|row| row.board_target);
+        // A mid-turn checkpoint writes the revision beside the rows, so it is read from them first.
+        let revision = snapshot
+            .board
+            .first()
+            .and_then(|row| row.board_revision)
+            .unwrap_or(snapshot.board_revision);
         let board = bravebot_core::board::Board::restored_with(
             snapshot
                 .board
@@ -2648,7 +2660,7 @@ impl Conversation {
                 .collect(),
             snapshot.acceptance.map(StoredAcceptance::into_row),
         )
-        .at_revision(snapshot.board_revision);
+        .at_revision(revision);
         if let Some(count) = target {
             board.control().set(count);
         }
