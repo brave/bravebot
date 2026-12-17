@@ -174,11 +174,21 @@ pub fn remove_inactive(layout: &Layout, active: &str) {
 /// Once the root has its retired name, the app is uninstalled, whether or not every file in it can
 /// be deleted. A file that cannot stays behind in the retired directory. Failing then would leave
 /// the Apps list entry pointing at a setup program that is no longer where it says.
+pub fn remove_root(layout: &Layout) -> Result<(), Error> {
+    remove_root_with(layout, |retired| {
+        retry_while_held(PATIENCE, || fs::remove_dir_all(retired))
+    })
+}
+
+/// Does what `remove_root` says, and deletes the retired root with `delete`.
 #[expect(
     clippy::let_underscore_must_use,
     reason = "a file of the retired root that cannot be deleted stays behind"
 )]
-pub fn remove_root(layout: &Layout) -> Result<(), Error> {
+fn remove_root_with(
+    layout: &Layout,
+    delete: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), Error> {
     let Some(parent) = layout.root.parent() else {
         return Err(Error::new(format!(
             "{} has no parent",
@@ -195,7 +205,7 @@ pub fn remove_root(layout: &Layout) -> Result<(), Error> {
             layout.root.display()
         ))
     })?;
-    let _ = retry_while_held(PATIENCE, || fs::remove_dir_all(&retired));
+    let _ = delete(&retired);
     for directory in parent.ancestors().take(2) {
         if fs::remove_dir(directory).is_err() {
             break;
@@ -572,6 +582,23 @@ mod tests {
         remove_root(&layout).unwrap();
         assert!(!home.path().join("BraveSoftware").exists());
         assert!(home.path().exists());
+    }
+
+    #[test]
+    fn uninstalls_even_if_the_retired_root_cannot_be_deleted() {
+        let (_home, layout) = layout();
+        install(&layout, "1.2.3", |staging| {
+            unpack(staging, "app", "launcher")
+        })
+        .unwrap();
+        remove_root_with(&layout, |_| {
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        })
+        .unwrap();
+        assert!(!layout.root.exists());
+        let parent = layout.root.parent().unwrap();
+        let left = names(parent);
+        assert!(left.len() == 1 && left[0].starts_with(RETIRED), "{left:?}");
     }
 
     #[test]
