@@ -2405,7 +2405,7 @@ that failed and the waiting ids, all from the driver's own record. A task a pers
 and a task the driver set `failed` because a bound or a refusal stopped it is.
 
 The person's confirmation carries the id and the attempt number it was shown. The gate
-(`Policy::before_team_retry`) takes it only where `swarm` is on and the run's context has met nothing
+takes it only where `swarm` is on and the run's context has met nothing
 untrusted, and the board takes it only where the task is `failed` and still on that attempt. The task is
 then `waiting` again, the failed attempt stays in its history, and the tasks that finished keep their
 reports and are not started again. A second confirmation of one offer finds the task no longer `failed`
