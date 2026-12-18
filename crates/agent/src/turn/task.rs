@@ -83,6 +83,13 @@ pub struct RunLimits {
     /// The most tokens the run may have spent when it is about to send a request. A request already
     /// sent is paid for whatever it came to, so the total passes this by the round that reached it.
     pub tokens: Option<u64>,
+    /// The most whole seconds the run may have been going when it is about to send a request. The
+    /// count starts when the turn does. A request already sent is waited for, so the run passes
+    /// this by as long as that request took.
+    ///
+    /// Also what delegation reads: a run under this limit starts no delegate with
+    /// `INTEGRATION_RESERVE` (in `bravebot_core::policy`) or less of it left (DELEGATE-29).
+    pub seconds: Option<u64>,
 }
 
 /// What takes the next look at a turn's line once the turn ends, as the caller says it.
@@ -195,6 +202,9 @@ pub struct Inherited {
 /// What a turn is asked to do.
 #[derive(Debug, Clone)]
 pub struct Task {
+    /// An operator selection, never taken from a prompt or a tool argument.
+    pub(super) board_retry: Option<bravebot_core::board::Retry>,
+    pub(super) board_release: bool,
     pub(crate) file_authority: Option<bravebot_core::file_authority::FileAuthority>,
     /// The session's background jobs, where the session keeps them between turns (RUN-15).
     ///
@@ -463,6 +473,11 @@ pub struct Task {
     /// A delegate carries none: its bounds are its definition's, and what it spends reaches the
     /// run's total when it is collected.
     pub limits: RunLimits,
+    /// The instant the run that started this delegate was to end by, where a person bounded that
+    /// run by seconds, which the delegates this one starts are checked against (DELEGATE-29).
+    /// `None` for a turn, whose own limit is in [`Task::limits`], and for a delegate of a run with
+    /// no such limit.
+    pub(crate) spawn_deadline: Option<std::time::Instant>,
     /// The session's spend limit, which the turn asks about before a request that would go past it
     /// (TURN-8). Empty unless a caller with a person in front of it sets one, for the reason
     /// `rounds` is the caller's: only that caller can put the question.
@@ -817,6 +832,7 @@ impl Task {
             courier: None,
             keeps_links: false,
             every_tool_in_full: false,
+            spawn_deadline: None,
             inherited: None,
             front_end: None,
             default_repository: None,
@@ -874,6 +890,8 @@ impl Task {
             mcp: None,
             check_quiet_marker: false,
             clocks_read_ahead: ClocksReadAhead::default(),
+            board_retry: None,
+            board_release: false,
         }
     }
 
@@ -915,6 +933,18 @@ impl Task {
     pub fn composed_rather_than_typed(mut self, composed: Composed) -> Self {
         self.composed = Some(composed);
         self
+    }
+
+    /// Run released tasks before requesting a tool-free report.
+    pub fn release_board(mut self) -> Self {
+        self.board_release = true;
+        self.written_by_the_driver()
+    }
+
+    /// Run the selected board attempt and its dependents before asking for a report without tools.
+    pub fn retry_board_task(mut self, retry: bravebot_core::board::Retry) -> Self {
+        self.board_retry = Some(retry);
+        self.written_by_the_driver()
     }
 
     /// Say that the driver wrote this prompt, for a line it sends when nobody typed one.

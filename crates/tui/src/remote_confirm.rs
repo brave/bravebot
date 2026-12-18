@@ -40,6 +40,8 @@ pub use bravebot_agent::interjections::Interjections;
 /// What a worker sends the main thread.
 #[derive(Debug)]
 pub enum ToMain {
+    /// The session owner checkpoints these rows before the worker continues.
+    SaveBoard(Vec<bravebot_agent::conversation::StoredTask>, Sender<()>),
     /// The submitted prompt entered the conversation at this recounted position.
     PromptRecorded(usize),
     /// The request the turn is about to send the planner. No reply.
@@ -97,6 +99,9 @@ pub enum ToMain {
     Written(u64),
     /// Cumulative usage from completed requests.
     Spent(bravebot_agent::Spent),
+    /// A completed planner request, attributed to the service and model it was sent to
+    /// (SESSION-42). No reply.
+    Served(bravebot_agent::outcome::Served),
     /// The turn is waiting on the model again. No reply.
     Phase(Phase),
     /// The model said something between tool calls. No reply.
@@ -139,6 +144,8 @@ pub enum ToMain {
     Interjected(String),
     /// The turn is about to wait on this delegate's report. No reply.
     DelegateWaiting(DelegateId),
+    /// The task graph and its sample time. No reply.
+    Board(bravebot_core::board::Snapshot, std::time::Instant),
     /// A delegate has begun. No reply.
     DelegateStarted(Delegation),
     /// One delegate has finished, with what the turn was told and what it reported. No reply.
@@ -447,6 +454,14 @@ impl Reporter for RemoteReporter {
         let _ = self.outbound.send(ToMain::Spent(spent));
     }
 
+    fn request_served(&mut self, served: bravebot_agent::outcome::Served) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a closed channel means the display is gone, and nothing rests on the record arriving"
+        )]
+        let _ = self.outbound.send(ToMain::Served(served));
+    }
+
     fn todos(&mut self, rows: Vec<Row>) {
         // Deliberately ignored. Unlike a write, there is no decision resting on this arriving,
         // so a closed channel means the display is gone, not that the turn should stop.
@@ -547,6 +562,27 @@ impl Reporter for RemoteReporter {
 
     fn delegate_waiting(&mut self, delegate: DelegateId) {
         let _ = self.outbound.send(ToMain::DelegateWaiting(delegate));
+    }
+
+    fn save_board(&mut self, rows: Vec<bravebot_agent::conversation::StoredTask>) {
+        let (saved, wait) = std::sync::mpsc::channel();
+        if self.outbound.send(ToMain::SaveBoard(rows, saved)).is_ok() {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the main thread may have stopped waiting"
+            )]
+            let _ = wait.recv();
+        }
+    }
+
+    fn board_changed(&mut self, snapshot: bravebot_core::board::Snapshot) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a closed channel means nobody is drawing the board"
+        )]
+        let _ = self
+            .outbound
+            .send(ToMain::Board(snapshot, std::time::Instant::now()));
     }
 
     fn delegate_started(&mut self, delegation: Delegation) {
@@ -1287,8 +1323,47 @@ mod tests {
         reporter.check_finished();
     }
 
+    /// A request the planner made, as the worker reports it.
+    fn a_served_request() -> bravebot_agent::outcome::Served {
+        bravebot_agent::outcome::Served::of(
+            "gateway",
+            "m1",
+            bravebot_aichat::protocol::Usage {
+                prompt_tokens: 9,
+                completion_tokens: 1,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// A board write must not consume a reply to a delegate's approval question.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_board_checkpoint_has_its_own_acknowledgement() {
+        let (outbound, inbound) = channel();
+        let (done, finished) = channel();
+        let limit = std::time::Duration::from_secs(5);
+        let worker = thread::spawn(move || {
+            let mut reporter = RemoteReporter::new(outbound);
+            reporter.save_board(Vec::new());
+            done.send(()).expect("checkpoint returned");
+        });
+        let ToMain::SaveBoard(_, saved) = inbound.recv_timeout(limit).expect("checkpoint") else {
+            panic!("expected a session write");
+        };
+        assert!(matches!(
+            finished.recv_timeout(std::time::Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        saved.send(()).expect("worker waits for the write");
+        finished.recv_timeout(limit).expect("worker resumed");
+        worker.join().expect("worker");
+    }
+
     /// Both handles share one channel, and a write still gets its answer with reports interleaved.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     fn questions_and_reports_share_the_channel() {
         let (outbound, inbound) = channel::<ToMain>();
         let (answer_tx, answer_rx) = channel::<Reply>();
@@ -1319,6 +1394,7 @@ mod tests {
                     ToMain::Todos(_) => seen.push("todos"),
                     ToMain::References(_) => seen.push("references"),
                     ToMain::Spent(_) => seen.push("spent"),
+                    ToMain::Served(_) => seen.push("served"),
                     ToMain::PromptRecorded(_) => seen.push("prompt"),
                     ToMain::RequestBuilt(_) => seen.push("request"),
                     ToMain::Forked(_) => seen.push("forked"),
@@ -1343,6 +1419,8 @@ mod tests {
                     ToMain::Landed(_) => seen.push("landed"),
                     ToMain::Interjected(_) => seen.push("interjected"),
                     ToMain::DelegateWaiting(_) => seen.push("delegate waiting"),
+                    ToMain::SaveBoard(..) => seen.push("save board"),
+                    ToMain::Board(..) => seen.push("board"),
                     ToMain::DelegateStarted(_) => seen.push("delegate started"),
                     ToMain::DelegateFinished { .. } => seen.push("delegate finished"),
                     ToMain::ReportingFor(_) => seen.push("reporting for"),
@@ -1363,6 +1441,7 @@ mod tests {
         reporter.phase(Phase::Planning);
         reporter.narration("about to write".into());
         reporter.notice("AGENTS.md was not loaded".into());
+        reporter.request_served(a_served_request());
         reporter.streaming("about".into());
         reporter.thinking("weighing it".into());
         reporter.composing(Some("Write"));
@@ -1381,6 +1460,7 @@ mod tests {
                 "phase",
                 "narration",
                 "notice",
+                "served",
                 "streaming",
                 "thinking",
                 "composing",

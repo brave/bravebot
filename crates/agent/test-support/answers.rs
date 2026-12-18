@@ -6,6 +6,11 @@ pub struct Answers {
     pub run: RunDecision,
     pub exposures: usize,
     pub writes: Vec<WriteRequest>,
+    /// What each question put through `ask_user` is answered, in order. Once spent, a question is
+    /// answered with no answers, as a confirmer that cannot ask does.
+    pub replies: std::collections::VecDeque<bravebot_core::ask::Answer>,
+    /// The prompts put through `ask_user`, in order, as the person's screen would draw them.
+    pub asked: Vec<bravebot_core::ask::Asking>,
 }
 impl Answers {
     pub fn new(run: RunDecision) -> Self {
@@ -14,6 +19,8 @@ impl Answers {
             run,
             exposures: 0,
             writes: Vec::new(),
+            replies: std::collections::VecDeque::new(),
+            asked: Vec::new(),
         }
     }
 }
@@ -83,8 +90,9 @@ impl Confirmer for Answers {
     ) -> bravebot_agent::confirm::Decision {
         bravebot_agent::confirm::Decision::Reject
     }
-    fn ask_user(&mut self, _: &bravebot_core::ask::Asking) -> Vec<bravebot_core::ask::Answer> {
-        Vec::new()
+    fn ask_user(&mut self, asking: &bravebot_core::ask::Asking) -> Vec<bravebot_core::ask::Answer> {
+        self.asked.push(asking.clone());
+        self.replies.pop_front().into_iter().collect()
     }
     fn interjection(&mut self) -> Option<String> {
         None

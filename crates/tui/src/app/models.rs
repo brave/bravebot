@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::state::ProjectClear;
+use bravebot_aichat::roster::Entry;
 use bravebot_config::{Gateways, RosterAccounts, RosterScope};
 
 /// The model a request names now: the pick where there is one, and otherwise the configured default,
@@ -34,7 +35,7 @@ pub(super) fn refused_level_in_force(
 /// The budget lookup a session does when it starts, and every other question about one model's row.
 /// It waits on that service alone: a person with several gateways configured would otherwise wait
 /// for each of them in turn to learn the window of a model only one of them serves. The picker asks
-/// all of them, through [`list_models_for_picker`].
+/// all of them, as [`roster_streaming`] does.
 pub(super) fn list_models(
     config: &Config,
     chosen: Option<&str>,
@@ -50,12 +51,31 @@ pub(super) struct PickerRoster {
     /// and could not be asked, and the ChatGPT account where a sign-in is stored and its listing
     /// could not be had. A person who never signed in to ChatGPT is told nothing, and a listing that
     /// was read, even an empty one, is not a problem.
+    ///
+    /// Read by [`list_models_for_picker`] alone outside this module, which is `#[cfg(test)]`, so a
+    /// build without it never reads this field.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::allow_attributes,
+            reason = "an expect of dead_code is unfulfilled outside a test build, which never reads this field"
+        ),
+        allow(
+            dead_code,
+            reason = "read by list_models_for_picker, which is cfg(test) only"
+        )
+    )]
     pub(super) problems: Vec<String>,
 }
 
 /// [`list_models`] for the picker, which offers the accounts' models whatever is in force
 /// ([CHATGPT-9](../../../../docs/specs/chatgpt-sign-in.md#CHATGPT-9),
 /// [XAI-19](../../../../docs/specs/xai-sign-in.md#XAI-19)).
+///
+/// The picker itself is built from [`roster_streaming`], which shows a service's rows as they
+/// arrive rather than once every one of them has; this stays for a test that wants the whole
+/// roster gathered in one call.
+#[cfg(test)]
 pub(super) fn list_models_for_picker(
     config: &Config,
     chosen: Option<&str>,
@@ -63,26 +83,19 @@ pub(super) fn list_models_for_picker(
     roster(config, chosen, RosterScope::for_a_picker())
 }
 
-/// [`list_models_for_picker`] for the image picker, which lists only what an API-key provider
-/// serves. The ChatGPT and xAI accounts and Brave's own listing are not asked, so a stored sign-in's
-/// token is not sent to their hosts and the picker does not wait on them for rows
+/// The scope the image picker asks: an API-key provider only. The ChatGPT and xAI accounts and
+/// Brave's own listing are not asked, so a stored sign-in's token is not sent to their hosts and
+/// the picker does not wait on them for rows
 /// [`bravebot_config::Config::image_provider_for`] refuses.
-pub(super) fn list_models_for_image_picker(
-    config: &Config,
-    chosen: Option<&str>,
-) -> Result<PickerRoster, String> {
-    roster(
-        config,
-        chosen,
-        RosterScope {
-            accounts: RosterAccounts {
-                chatgpt: false,
-                xai: false,
-            },
-            gateways: Gateways::All,
-            brave: false,
+fn image_picker_scope() -> RosterScope<'static> {
+    RosterScope {
+        accounts: RosterAccounts {
+            chatgpt: false,
+            xai: false,
         },
-    )
+        gateways: Gateways::All,
+        brave: false,
+    }
 }
 
 /// The rosters of the services `scope` names, asked at once
@@ -154,40 +167,13 @@ fn gather<U>(
     scope: RosterScope<'_>,
     meanwhile: impl FnOnce() -> U,
 ) -> (Gathered, U) {
-    use bravebot_aichat::roster::Entry;
-
     let (roster, meanwhile) = bravebot_aichat::roster::ask(config, scope, &Trail::new, meanwhile);
     let mut configured = Vec::new();
     let mut problems = Vec::new();
     for entry in roster.entries {
-        match entry {
-            // Bedrock is additive: its tiers come from configuration rather than from a listing,
-            // since it has no listing endpoint and an ARN does not say which model it resolves to,
-            // but the Brave roster is what everyone has and a settings block adds to it rather than
-            // replacing it. The configured tiers come first: someone who named them went out of
-            // their way to, and the alternative buries them under a roster they did not ask about.
-            // An entry naming AWS reaches the Bedrock backend, so its rows are built the way that
-            // backend's are, and a block that named none offers none rather than being asked what
-            // it serves.
-            Entry::Bedrock(bedrock) => configured.extend(bedrock_models(bedrock)),
-            // A block that named its models is taken at its word and costs no round trip, which is
-            // what keeps a configured gateway working offline.
-            Entry::Named(provider) => configured.extend(provider_models(provider)),
-            // Said by `doctor`, and again when a turn is sent without one. A credential that is
-            // missing is not told in the words of a listing that failed, since trying again does
-            // not change it.
-            Entry::NoCredential(_) => {}
-            Entry::Asked(_, Ok(listed)) => {
-                configured.extend(in_reading_order(listed, model_in_force(chosen, config)));
-            }
-            // Why it could not be read is not told in the words of the error, which belong to the
-            // service and to this process and are not for a picker's note.
-            Entry::Asked(provider, Err(_)) => problems.push(t!(
-                session_gateway_models_unreadable,
-                gateway = provider.display_name(),
-                id = provider.id.as_str()
-            )),
-        }
+        let (rows, problem) = entry_to_rows(entry, model_in_force(chosen, config));
+        configured.extend(rows);
+        problems.extend(problem);
     }
     (
         Gathered {
@@ -197,6 +183,49 @@ fn gather<U>(
         },
         meanwhile,
     )
+}
+
+/// What one entry of the roster contributes: its rows, and the sentence to say instead where it
+/// could not be read ([BACKEND-19](../../../../docs/specs/backends.md#BACKEND-19)).
+///
+/// Split out of [`gather`] so [`gather_streaming`] builds the same rows and the same sentence from
+/// an entry that settled on its own, rather than from one a whole roster already gathered.
+fn entry_to_rows(
+    entry: Entry<'_>,
+    chosen: &str,
+) -> (Vec<bravebot_aichat::models::Model>, Option<String>) {
+    match entry {
+        // Bedrock is additive: its tiers come from configuration rather than from a listing,
+        // since it has no listing endpoint and an ARN does not say which model it resolves to,
+        // but the Brave roster is what everyone has and a settings block adds to it rather than
+        // replacing it. The configured tiers come first: someone who named them went out of
+        // their way to, and the alternative buries them under a roster they did not ask about.
+        // An entry naming AWS reaches the Bedrock backend, so its rows are built the way that
+        // backend's are, and a block that named none offers none rather than being asked what
+        // it serves.
+        Entry::Bedrock(bedrock) => (bedrock_models(bedrock), None),
+        // A block that named its models is taken at its word and costs no round trip, which is
+        // what keeps a configured gateway working offline.
+        Entry::Named(provider) => (provider_models(provider), None),
+        // Said by `doctor`, and again when a turn is sent without one. A credential that is
+        // missing is not told in the words of a listing that failed, since trying again does
+        // not change it.
+        Entry::NoCredential(_) => (Vec::new(), None),
+        Entry::Asked(_, Ok(listed)) => (in_reading_order(listed, chosen), None),
+        // Why it could not be read is not told in the words of the error, which belong to the
+        // service and to this process and are not for a picker's note.
+        Entry::Asked(provider, Err(_)) => (
+            Vec::new(),
+            Some(
+                t!(
+                    session_gateway_models_unreadable,
+                    gateway = provider.display_name(),
+                    id = provider.id.as_str()
+                )
+                .to_string(),
+            ),
+        ),
+    }
 }
 
 /// The rows of the Bedrock account and of every gateway the configuration names, in the order a
@@ -944,7 +973,9 @@ pub(super) fn open_model_picker_awaiting(
     ));
 }
 
-/// Ask the endpoints for the rows of the picker away from the thread that draws and reads keys.
+/// Ask the endpoints for the rows of the picker away from the thread that draws and reads keys,
+/// sending each service's rows as it answers rather than once every one of them has
+/// ([BACKEND-64](../../../../docs/specs/backends.md#BACKEND-64)).
 ///
 /// A unit test asks on its own thread before this returns, because the account it scripts is
 /// answered per thread.
@@ -956,16 +987,117 @@ fn listed_in_the_background(
     let config = config.clone();
     let chosen = chosen.map(str::to_string);
     let ask = move || {
-        let listed = list_models_for_picker(&config, chosen.as_deref())
-            .map(|PickerRoster { models, problems }| (models, problems));
-        // The picker was left before the answer came, so nobody is waiting for it.
-        send.send(listed).ok();
+        roster_streaming(
+            &config,
+            chosen.as_deref(),
+            RosterScope::for_a_picker(),
+            &|rows| rows,
+            // The picker was left before an answer came, so nobody is waiting for it: a message
+            // nothing receives any more is not an error.
+            &send,
+        );
     };
     #[cfg(test)]
     ask();
     #[cfg(not(test))]
     drop(thread::spawn(ask));
     receive
+}
+
+/// Ask the services `scope` names for the rows of a picker, sending one
+/// [`crate::model_prompt::Listed::Settled`] for each as it answers, in addition to the terminal
+/// [`crate::model_prompt::Listed::Done`] or [`crate::model_prompt::Listed::Failed`]
+/// ([BACKEND-64](../../../../docs/specs/backends.md#BACKEND-64)).
+///
+/// Mirrors [`roster`]/[`gather`]'s composition, the order [BACKEND-4] gives: Bedrock and the
+/// gateways, then the ChatGPT account, then xAI, then Brave, and the machine-level refusals of
+/// BACKEND-48 applied to each service's rows as they arrive rather than to the roster as a whole.
+/// `filter` narrows a service's rows further still, for the image picker
+/// ([`filter_image_models`]); the ordinary picker passes one that keeps every row.
+///
+/// Brave failing is said only where nothing else offered a row either, the one case
+/// [`combined`] also turns into a refusal of the whole picker: a configured roster that answered
+/// leaves the picker usable, and a person is not told of a service whose rows made no difference.
+///
+/// [BACKEND-4]: ../../../../docs/specs/backends.md#BACKEND-4
+pub(super) fn roster_streaming(
+    config: &Config,
+    chosen: Option<&str>,
+    scope: RosterScope<'_>,
+    filter: &(
+         impl Fn(Vec<bravebot_aichat::models::Model>) -> Vec<bravebot_aichat::models::Model> + Sync
+     ),
+    send: &mpsc::Sender<crate::model_prompt::Listed>,
+) {
+    use bravebot_aichat::roster::{BRAVE_SLOT, CHATGPT_SLOT, Settled, XAI_SLOT, ask_streaming};
+
+    let in_force = model_in_force(chosen, config).to_string();
+    // Whether any service offered a row at all, and the reason Brave's failed, for the one case
+    // where that reason is worth saying: both are read only once every service has settled.
+    let state: std::sync::Mutex<(bool, Option<String>)> = std::sync::Mutex::new((false, None));
+
+    let emit = |slot: usize, rows: Vec<bravebot_aichat::models::Model>, problem: Option<String>| {
+        let rows = filter(requestable(config, rows));
+        if !rows.is_empty() {
+            state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0 = true;
+        }
+        if rows.is_empty() && problem.is_none() {
+            return;
+        }
+        send.send(crate::model_prompt::Listed::Settled {
+            slot,
+            rows,
+            problem,
+        })
+        .ok();
+    };
+
+    ask_streaming(
+        config,
+        scope,
+        &Trail::new,
+        BRAVE_SLOT,
+        &|slot, settled| match settled {
+            Settled::Entry(entry) => {
+                let (rows, problem) = entry_to_rows(entry, &in_force);
+                emit(slot, rows, problem);
+            }
+            Settled::Brave(Ok(listed)) => emit(slot, listed, None),
+            Settled::Brave(Err(problem)) => {
+                state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .1 = Some(problem);
+            }
+        },
+        || {
+            if scope.accounts.chatgpt {
+                let account = ask_the_account(config);
+                let problem = account_problem_said(&account);
+                emit(CHATGPT_SLOT, account_rows(account, &in_force), problem);
+            }
+            if scope.accounts.xai {
+                let account = ask_the_xai_account(config);
+                let problem = xai_problem_said(&account);
+                emit(XAI_SLOT, xai_rows(account, &in_force), problem);
+            }
+        },
+    );
+
+    let (any_rows, brave_failed) = state
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match brave_failed {
+        Some(problem) if !any_rows => {
+            send.send(crate::model_prompt::Listed::Failed(problem)).ok();
+        }
+        _ => {
+            send.send(crate::model_prompt::Listed::Done).ok();
+        }
+    }
 }
 
 /// Put the model the person chose in force for the next turn, and say so.
@@ -1075,10 +1207,13 @@ fn listed_image_models_in_the_background(
     let config = config.clone();
     let chosen = chosen.map(str::to_string);
     let ask = move || {
-        let listed = list_models_for_image_picker(&config, chosen.as_deref()).map(
-            |PickerRoster { models, problems }| (filter_image_models(&config, models), problems),
+        roster_streaming(
+            &config,
+            chosen.as_deref(),
+            image_picker_scope(),
+            &|rows| filter_image_models(&config, rows),
+            &send,
         );
-        send.send(listed).ok();
     };
     #[cfg(test)]
     ask();

@@ -785,6 +785,15 @@ pub(super) fn run_turn_animated(
         // A question that arrives once the work has been stopped is refused undrawn, by the
         // wrapper below; see [`drain_worker_until_stopped`].
         let mut handle = |message: crate::remote_confirm::ToMain| {
+            if let crate::remote_confirm::ToMain::SaveBoard(rows, saved) = message {
+                beside.stored.save_board(rows);
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the waiting worker may have gone"
+                )]
+                let _ = saved.send(());
+                return;
+            }
             // What asks nothing is taken into the session, and what is left is a question.
             let Some(message) = crate::from_worker::show_in_a_turn(
                 session,
@@ -1591,6 +1600,12 @@ pub(super) fn the_turn_task(
     if session.take_driver_prompt() || wrote == Wrote::TheDriver {
         task = task.written_by_the_driver();
     }
+    if std::mem::take(&mut session.board_release) {
+        task = task.release_board();
+    }
+    if let Some(retry) = session.confirmed_retry.take() {
+        task = task.retry_board_task(retry);
+    }
     task = with_firing_watch(task, session);
     // The jobs the session keeps, so one started here is still running when the next turn begins
     // (RUN-15).
@@ -2034,13 +2049,18 @@ pub(super) fn complete_turn(
     output_tokens: u64,
     cached: bravebot_aichat::protocol::Cached,
     cache_misses: bravebot_aichat::protocol::CacheMissCounts,
+    purposes: bravebot_agent::outcome::Purposes,
+    cost: bravebot_aichat::protocol::Costs,
     answered_as: Option<String>,
 ) {
     session.complete_as(reply, trail, tokens, answered_as);
     // The counts were taken for each request as it completed, so they are carried and not
-    // classified again from the turn's summed cache figures (SESSION-41).
+    // classified again from the turn's summed cache figures (SESSION-41). The purposes and the cost
+    // a service stated are the turn's own, carried the same way (SESSION-43).
     let mut split = bravebot_session::sessions::Split::of(tokens, output_tokens).with_cache(cached);
     split.cache_misses = cache_misses;
+    split.purposes = purposes;
+    split.cost = cost;
     session.charged_split(split);
 }
 
@@ -2072,6 +2092,8 @@ pub(super) fn fold_outcome(
                 outcome.output_tokens,
                 outcome.cached,
                 outcome.cache_misses,
+                outcome.purposes,
+                outcome.cost,
                 outcome
                     .addressed
                     .as_ref()

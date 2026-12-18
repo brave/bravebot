@@ -44,8 +44,9 @@
 
 use bravebot_agent::conversation::Snapshot;
 use bravebot_agent::links::{LinkKind, Reference};
+use bravebot_agent::outcome::{Purpose, Purposes};
 use bravebot_agent::workspace::Workspace;
-use bravebot_aichat::protocol::{CacheMissCounts, Cached, Effort};
+use bravebot_aichat::protocol::{CacheMissCounts, Cached, Costs, Effort};
 use bravebot_core::command::{Route, Spelling};
 use bravebot_core::label::Integrity;
 use bravebot_core::programs::TrustedPrograms;
@@ -154,6 +155,17 @@ pub struct Split {
     /// were kept.
     #[serde(default, skip_serializing_if = "CacheMissCounts::is_empty")]
     pub cache_misses: CacheMissCounts,
+    /// Of the session's tokens, what each purpose charged ([SESSION-43]). The purposes that hold
+    /// tokens are written, so a record written before purposes were kept reads as none and `/cost`
+    /// says it has no split for those tokens.
+    ///
+    /// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
+    #[serde(default, skip_serializing_if = "Purposes::is_empty")]
+    pub purposes: Purposes,
+    /// What the services said the requests cost, where they said. Display only: no limit, budget
+    /// or stop reads it (TURN-8, SESSION-43). Left out of a record where no reply stated one.
+    #[serde(default, skip_serializing_if = "Costs::is_empty")]
+    pub cost: Costs,
 }
 
 fn no_cache_figure(cache: &Cached) -> bool {
@@ -181,6 +193,8 @@ impl Split {
             written,
             cache: Cached::default(),
             cache_misses: CacheMissCounts::default(),
+            purposes: Purposes::default(),
+            cost: Costs::default(),
         }
         .within(tokens)
     }
@@ -194,6 +208,8 @@ impl Split {
     pub fn of_spent(spent: bravebot_agent::Spent) -> Self {
         let mut split = Self::of(spent.tokens, spent.output_tokens).with_cache(spent.cached);
         split.cache_misses = spent.cache_misses;
+        split.purposes = spent.purposes;
+        split.cost = spent.cost;
         split
     }
 
@@ -201,13 +217,17 @@ impl Split {
     pub fn of_outcome(outcome: &bravebot_agent::Outcome) -> Self {
         let mut split = Self::of(outcome.tokens, outcome.output_tokens).with_cache(outcome.cached);
         split.cache_misses = outcome.cache_misses;
+        split.purposes = outcome.purposes;
+        split.cost = outcome.cost;
         split
     }
 
     /// The split of one request's `usage`, for the requests made beside the work.
-    pub fn of_usage(usage: bravebot_aichat::protocol::Usage) -> Self {
+    pub fn of_usage(purpose: Purpose, usage: bravebot_aichat::protocol::Usage) -> Self {
         let mut split = Self::of(usage.total(), usage.completion_tokens).with_cache(usage.cached);
         split.cache_misses.record(&usage);
+        split.purposes.add(purpose, usage.total());
+        split.cost = usage.cost;
         split
     }
 
@@ -221,6 +241,8 @@ impl Split {
             written,
             cache: self.cache,
             cache_misses: self.cache_misses,
+            purposes: self.purposes,
+            cost: self.cost,
         }
     }
 
@@ -231,6 +253,8 @@ impl Split {
         self.written = self.written.saturating_add(other.written);
         self.cache.add(other.cache);
         self.cache_misses.add(other.cache_misses);
+        self.purposes.merge(&other.purposes);
+        self.cost.add(other.cost);
     }
 }
 
@@ -729,6 +753,16 @@ pub struct Record {
     /// this was kept, and for a session that met nothing.
     #[serde(default, deserialize_with = "read_stored_references")]
     pub references: Vec<StoredReference>,
+    /// Each completed planner request, attributed to the service and model it was sent to and the
+    /// usage it measured, oldest first ([SESSION-42](sessions.md#SESSION-42)).
+    ///
+    /// Both names are the configuration the request was selected with, never a word a service
+    /// wrote, so this is not [`Record::model`], which is what the server reported. Bounded by
+    /// [`bravebot_agent::outcome::Served::KEPT`].
+    ///
+    /// Empty for a record written before this was kept, which `/cost` then reports as it did.
+    #[serde(default)]
+    pub served: Vec<bravebot_agent::outcome::Served>,
 }
 
 /// The entries of the list that read as a [`StoredReference`], in the order written.
@@ -1986,6 +2020,8 @@ pub fn manifest_usage(
         .ok()
         .map(|done| bravebot_agent::Spent {
             tokens: done.tokens,
+            purposes: done.purposes,
+            cost: done.cost,
             budgeted_tokens: done.budgeted_tokens,
             output_tokens: done.output_tokens,
             context_tokens: done.context_tokens,
@@ -2705,6 +2741,8 @@ pub struct Handle {
     touched: bravebot_agent::workspace::TouchedRecord,
     /// The issues and pull requests the session met, as of the last turn's save (PANEL-16).
     references: Vec<Reference>,
+    /// The requests attributed to a service and model, as of the last turn's save (SESSION-42).
+    served: Vec<bravebot_agent::outcome::Served>,
     /// Whether a record for this id is on disk yet.
     ///
     /// An id exists from the first moment, but a session that was opened and abandoned leaves
@@ -2888,6 +2926,7 @@ impl Handle {
             service: None,
             touched: bravebot_agent::workspace::TouchedRecord::default(),
             references: Vec::new(),
+            served: Vec::new(),
             wrote: false,
             server_children_may_run: false,
             build: build.to_string(),
@@ -2969,6 +3008,7 @@ impl Handle {
                 .and_then(bravebot_agent::BackendKind::named),
             touched: record.touched.clone(),
             references: read_references(&record.references),
+            served: record.served.clone(),
             // The record it came from is the one being written back to.
             wrote: true,
             server_children_may_run: record.server_children_may_run(),
@@ -3264,6 +3304,19 @@ impl Handle {
         &self.references
     }
 
+    /// Take the requests the session attributed to a service and model, written with the record at
+    /// the turn's save (SESSION-42). Replaces the list whole, keeping the latest
+    /// [`bravebot_agent::outcome::Served::KEPT`].
+    pub fn set_served(&mut self, mut served: Vec<bravebot_agent::outcome::Served>) {
+        bravebot_agent::outcome::Served::keep_latest(&mut served);
+        self.served = served;
+    }
+
+    /// The requests the session attributed to a service and model, oldest first (SESSION-42).
+    pub fn served(&self) -> &[bravebot_agent::outcome::Served] {
+        &self.served
+    }
+
     /// Add a note a person typed, belonging to `turn`, and write it to the record at once.
     ///
     /// Written at once because a note is typed while a turn runs, and the record is otherwise
@@ -3376,6 +3429,7 @@ impl Handle {
             work: self.work,
             written: self.written.clone(),
             references: self.references.iter().map(StoredReference::of).collect(),
+            served: self.served.clone(),
             title,
             started: self.started,
             updated: now(),
@@ -3444,6 +3498,46 @@ impl Handle {
         };
 
         self.write(&directory, &mut record);
+    }
+
+    /// Checkpoint the board without committing an unfinished turn's messages or
+    /// approvals. Use the session's lock and revision for every update (DELEGATE-41).
+    pub fn save_board(&mut self, board: Vec<bravebot_agent::conversation::StoredTask>) {
+        if self.wrote {
+            if let Some(directory) = self.directory()
+                && let Some(mut record) = load(&self.project, &self.id)
+            {
+                record.conversation.board = board;
+                self.write(&directory, &mut record);
+            }
+            return;
+        }
+        // A first turn has no completed exchange to restore yet.
+        let mut snapshot = bravebot_agent::Conversation::new().snapshot();
+        snapshot.board = board;
+        self.save(
+            "",
+            Standing {
+                history: None,
+                conversation: &snapshot,
+                turns: 0,
+                tokens: 0,
+                split: Default::default(),
+                spend: &BTreeMap::new(),
+                timing: &BTreeMap::new(),
+                model: None,
+                todos: &BTreeMap::new(),
+                asides: &[],
+                trust: &TrustStore::new(&self.project),
+                programs: &TrustedPrograms::default(),
+                directories: &[],
+                manifest: None,
+                rewind: &[],
+                checkouts: &[],
+                touched: None,
+                answered_by_mode: false,
+            },
+        );
     }
 
     /// Write `record` under `directory`, and remember that this session now has one on disk.
@@ -3545,6 +3639,7 @@ impl Handle {
         record.work = self.work;
         record.written = self.written.clone();
         record.references = self.references.iter().map(StoredReference::of).collect();
+        record.served = self.served.clone();
         self.write(&directory, &mut record)
     }
 
@@ -4799,16 +4894,20 @@ mod tests {
     fn a_failed_turn_with_no_tokens_keeps_the_misses_its_requests_counted() {
         let (mut tokens, mut split, mut spend, mut timing) = Default::default();
         let mut spent = bravebot_agent::Spent::default();
-        spent.add_request(bravebot_aichat::protocol::Usage {
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            cached: Cached {
-                written_1h_tokens: 0,
-                read_tokens: 0,
-                written_tokens: 0,
-                stated: true,
+        spent.add_request(
+            bravebot_agent::outcome::Purpose::Planner,
+            bravebot_aichat::protocol::Usage {
+                cost: Default::default(),
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                cached: Cached {
+                    written_1h_tokens: 0,
+                    read_tokens: 0,
+                    written_tokens: 0,
+                    stated: true,
+                },
             },
-        });
+        );
         assert_eq!(spent.tokens, 0);
 
         assert!(!charge_failed_turn(
@@ -4889,6 +4988,7 @@ mod tests {
                     stated: true,
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             },
             "the failed turn's split was not charged with its total and its cache figures"
         );
@@ -8111,6 +8211,7 @@ mod tests {
                     stated: true
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             }
         );
 
@@ -8137,6 +8238,7 @@ mod tests {
                     stated: true
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             },
             "the second turn's split did not add to the first's"
         );
@@ -8159,6 +8261,7 @@ mod tests {
                 stated: true,
             },
             cache_misses: Default::default(),
+            ..Default::default()
         };
         let mut record = a_record();
         record.rewind = vec![stored];
@@ -8179,6 +8282,7 @@ mod tests {
                     stated: true
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             }
         );
         assert_eq!(
@@ -8256,6 +8360,7 @@ mod tests {
                     stated: true
                 },
                 cache_misses: Default::default(),
+                ..Default::default()
             }
         );
     }
@@ -8366,6 +8471,7 @@ mod tests {
                 stated: true,
             },
             cache_misses: Default::default(),
+            ..Default::default()
         };
         let mut written = serde_json::to_value(record).expect("serialises");
         let split = written["split"].as_object_mut().expect("an object");
@@ -8458,6 +8564,7 @@ mod tests {
                 stated: true,
             },
             cache_misses: Default::default(),
+            ..Default::default()
         }
         .within(100);
 
@@ -8542,6 +8649,115 @@ mod tests {
 
         let forked = fork(&root, resumed.id()).expect("the session forks");
         assert_eq!(read_references(&forked.references), met);
+    }
+
+    /// The attributed requests are written with the turn's save and a resume reads them back in
+    /// order, with the turn each belongs to (SESSION-42).
+    ///
+    /// The faults it rejects: a save that leaves the list out of the record, and a resume that
+    /// starts from an empty list or reorders it.
+    #[test]
+    fn the_attributed_requests_are_written_with_the_save_and_a_resume_reads_them_back() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-served");
+        let served = vec![
+            a_served(1, "aichat", "first", 110),
+            a_served(1, "aichat", "second", 220),
+            a_served(2, "gateway", "first", 330),
+        ];
+
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.set_served(served.clone());
+        save_a_turn_session(&mut handle);
+
+        let record = load(&root, handle.id()).unwrap();
+        assert_eq!(record.served, served, "the record does not hold the list");
+        drop(handle);
+        let resumed = Handle::resuming(&root, &record, Front::Terminal, A_BUILD).unwrap();
+        assert_eq!(resumed.served(), served, "the resume changed the list");
+    }
+
+    /// A record written before the list was kept reads as having none, so the session it
+    /// describes opens and `/cost` reports it as it did (SESSION-42).
+    ///
+    /// The fault it rejects: a required field, which makes every older record unreadable.
+    #[test]
+    fn a_record_from_before_the_attribution_reads_as_having_none() {
+        let mut written = serde_json::to_value(a_record()).unwrap();
+        written.as_object_mut().unwrap().remove("served").unwrap();
+
+        let record: Record = serde_json::from_value(written).unwrap();
+        assert!(record.served.is_empty());
+    }
+
+    /// The purposes and the stated cost of a split are written with the record and read back, and a
+    /// split written before they were kept reads as having none (SESSION-43).
+    ///
+    /// The faults it rejects: a field that is not written, one that is written when empty (every
+    /// older record then differs from a new one), and a required field that makes older records
+    /// unreadable.
+    #[test]
+    fn a_splits_purposes_and_cost_are_written_when_held_and_read_back() {
+        let plain = serde_json::to_value(Split::of(10, 2)).unwrap();
+        assert!(plain.get("purposes").is_none(), "{plain}");
+        assert!(plain.get("cost").is_none(), "{plain}");
+        let older: Split = serde_json::from_value(plain).unwrap();
+        assert!(older.purposes.is_empty());
+        assert!(older.cost.is_empty());
+
+        let mut split = Split::of(10, 2);
+        split
+            .purposes
+            .add(bravebot_agent::outcome::Purpose::Goal, 10);
+        split.cost =
+            bravebot_aichat::protocol::Costs::of(1_500, bravebot_aichat::protocol::Currency::Usd);
+        let written = serde_json::to_value(split).unwrap();
+        assert_eq!(written["purposes"], serde_json::json!({ "goal": 10 }));
+        assert_eq!(written["cost"]["usd_micros"], 1_500);
+        let read: Split = serde_json::from_value(written).unwrap();
+        assert_eq!(read, split);
+    }
+
+    /// A session keeps the latest [`bravebot_agent::outcome::Served::KEPT`] entries and drops the
+    /// oldest, so a long session does not grow its record without bound (SESSION-42).
+    ///
+    /// The fault it rejects: a list with no bound, or one that drops the latest entries.
+    #[test]
+    fn only_the_latest_attributed_requests_are_kept() -> std::io::Result<()> {
+        let kept = bravebot_agent::outcome::Served::KEPT;
+        let scratch = tempfile::tempdir()?;
+        let mut handle = Handle::begin(scratch.path(), Front::Terminal, A_BUILD);
+        handle.set_served(
+            (0..kept as u64 + 5)
+                .map(|n| a_served(1, "aichat", "m", n))
+                .collect(),
+        );
+        assert_eq!(handle.served().len(), kept);
+        assert_eq!(
+            handle.served()[0].tokens,
+            5,
+            "the oldest were not the ones dropped"
+        );
+        assert_eq!(handle.served()[kept - 1].tokens, kept as u64 + 4);
+        Ok(())
+    }
+
+    fn a_served(
+        turn: usize,
+        provider: &str,
+        model: &str,
+        tokens: u64,
+    ) -> bravebot_agent::outcome::Served {
+        bravebot_agent::outcome::Served {
+            turn,
+            provider: provider.to_string(),
+            model: model.to_string(),
+            tokens,
+            input_tokens: tokens / 2,
+            output_tokens: tokens / 2,
+        }
     }
 
     /// An entry whose fields do not read as a reference, such as `"number": -1`, a number that is a
@@ -9375,6 +9591,7 @@ mod tests {
             asides: Vec::new(),
             notes: Vec::new(),
             injected_facts: Default::default(),
+            served: Vec::new(),
             work: Default::default(),
             written: Vec::new(),
             conversation: Snapshot {
@@ -9391,6 +9608,9 @@ mod tests {
                 left_out: 0,
                 pinned: Vec::new(),
                 board: Vec::new(),
+                board_revision: 0,
+                acceptance: None,
+                board_messages: 0,
             },
             manifest: None,
             rewind: Vec::new(),
@@ -9631,6 +9851,53 @@ mod tests {
 
     /// A stamp shaped like the one a front end passes in: a version and the commit behind it.
     const A_BUILD: &str = "0.0.0-test+0000000";
+
+    /// Killing a worker between transitions must leave the last status and attempt
+    /// history on disk, with no extra completed turn or loss of an earlier one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_board_checkpoint_survives_without_a_completed_turn() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("board-checkpoint");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        let mut row: bravebot_agent::conversation::StoredTask =
+            serde_json::from_value(serde_json::json!({
+                "id":"a", "kind":"reader", "title":"task", "instruction":"read", "status":"failed"
+            }))
+            .unwrap();
+        handle.save_board(vec![row.clone()]);
+        let first = load(&root, handle.id()).expect("board before the first turn ends");
+        assert_eq!(first.turns, 0);
+        assert_eq!(first.conversation.board, [row.clone()]);
+        save_a_turn_session(&mut handle);
+        let prior = load(&root, handle.id()).expect("full turn");
+        assert_eq!(prior.turns, 1);
+        assert!(prior.conversation.board.is_empty());
+        row.previous.push("failed".into());
+        row.remaining_rounds = Some(3);
+        // An append raised the revision before this checkpoint; the record keeps it with the rows.
+        row.board_revision = Some(4);
+        // A retry running when the record was written is not given its pre-run allowance back.
+        for (status, restored, rounds) in [
+            ("running", "stopped", Some(0)),
+            ("stopped", "stopped", Some(3)),
+        ] {
+            row.status = status.into();
+            handle.save_board(vec![row.clone()]);
+            let saved = load(&root, handle.id()).expect("saved transition");
+            assert_eq!(saved.turns, prior.turns);
+            assert_eq!(saved.title, prior.title);
+            assert_eq!(saved.conversation.board, [row.clone()]);
+            let resumed = bravebot_agent::Conversation::restored(saved.conversation);
+            let after = resumed.snapshot().board;
+            assert_eq!(after[0].status, restored);
+            assert_eq!(after[0].previous, ["failed"]);
+            assert_eq!(after[0].remaining_rounds, rounds);
+            assert_eq!(resumed.board().revision(), 4);
+        }
+    }
 
     /// Write a plain turn session down, so a run recorded beside it has something to be beside.
     ///
@@ -12217,6 +12484,7 @@ mod tests {
     #[test]
     fn of_usage_records_one_partial_miss_and_of_spent_copies_counts() {
         let partial = bravebot_aichat::protocol::Usage {
+            cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: Cached {
@@ -12226,11 +12494,11 @@ mod tests {
                 stated: true,
             },
         };
-        let from_usage = Split::of_usage(partial);
+        let from_usage = Split::of_usage(Purpose::Side, partial);
         assert_eq!(from_usage.cache_misses.cause_not_determined, 1);
         assert_eq!(from_usage.cache_misses.cause_not_determined_uncached, 600);
         let mut spent = bravebot_agent::Spent::default();
-        spent.add_request(partial);
+        spent.add_request(Purpose::Planner, partial);
         let from_spent = Split::of_spent(spent);
         assert_eq!(from_spent.cache_misses, spent.cache_misses);
         assert_eq!(from_spent.cache_misses.cause_not_determined, 1);

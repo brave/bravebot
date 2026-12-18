@@ -347,7 +347,9 @@ When a round's request comes back with a status a service uses to refuse the bod
 a cut COMPACT-4 and COMPACT-5 would make exists, the turn compacts once, as COMPACT-8 would have, and
 sends the same request again. Once a turn: the second refusal is returned as the turn's error,
 unchanged, and compacts nothing. Where there is nothing to cut, the refusal is the turn's error,
-unchanged, and no summary is asked for.
+unchanged, and no summary is asked for. A request that carries more than one picture or PDF is first
+sent again with the older ones left out ([COMPACT-20](#COMPACT-20)), and the compaction here is then
+made for the refusal that follows.
 
 The inputs are the status and the driver's own measurement of the conversation, which is what
 COMPACT-5 decides on. The reply's body is never read, because it is bytes a remote service wrote and
@@ -572,8 +574,11 @@ stubs.
 A delegate's conversation is its task and the rounds it has worked, so a cut by round gives the
 task up. When a compaction takes the task out of the request, the summary message ends with it,
 byte for byte as the kernel gave it to the delegate: no trimming, no truncation, no paraphrase and
-no cap on its size. The task is the whole of what the delegate was told ([AGENT-2](tools/spawn-agent.md#AGENT-2)),
-and the delegate has no tool that brings it back. A task in the part that is kept is sent as it was
+no cap on its size. The task is the whole of what the spawning planner told the delegate
+([AGENT-2](tools/spawn-agent.md#AGENT-2)). A person may type guidance for that delegate later,
+which the delegate receives at its next round boundary as a separate message
+([DELEGATE-52](delegation.md#DELEGATE-52)). The copy of the task excludes that guidance.
+The delegate has no tool that brings the task back. A task in the part that is kept is sent as it was
 and is not repeated. The copy is carried through later compactions and is in the request once.
 
 The task message is the delegate's first user message. It holds the delegate's kind, its
@@ -627,3 +632,90 @@ given four items goes on with the first and nothing tells it or the person that 
 `verified-by: bravebot_agent::turn::a_fan_out_delegate_keeps_the_shared_task_and_its_entry_through_a_compaction`
 `verified-by: bravebot_agent::turn::a_turns_own_prompt_is_not_sent_again_after_a_compaction`
 `verified-by: bravebot_agent::turn::a_manual_compaction_sends_the_recorded_task_again`
+
+<a id="COMPACT-20"></a>
+### COMPACT-20: a request refused for its contents or size is sent again with the older pictures and PDFs left out
+
+When a round's request comes back with 400, 422 or 413, or with the context-full failure that
+COMPACT-14 treats as a 400 (a closed value the client reads from a reply), and the request carries
+more than one picture or PDF, the turn sends it again with the newest half of them, rounded up, and
+the older half replaced by one fixed sentence. This is tried before the compaction of
+[COMPACT-14](#COMPACT-14).
+Once a turn, and not reset: a later refusal in the same turn is answered by COMPACT-14 for 400 and
+422 and is the turn's error for 413. A request with no picture or PDF, or with
+one, is not changed by this step, so the step is not taken, the turn does not mark it as made, and
+the refusal goes on to COMPACT-14 for 400 and 422 and is the turn's error for 413.
+
+The inputs are the status, the turn's own flag and a count of the picture and PDF parts in the
+conversation the driver holds. The step does not open a part and does not tell a picture from a PDF,
+and it does not read the reply's body, for the reason COMPACT-14 gives
+([BACKEND-37](backends.md#BACKEND-37)). A 413 is classified from the status alone and apart from the
+statuses COMPACT-14 compacts for, because a summary of the conversation is not known to make a body
+smaller where the body is mostly files.
+
+The record is not shortened ([COMPACT-6](#COMPACT-6)). The stored messages, the transcript and the
+session file keep every file. The request is assembled with the sentence in the place of each part
+left out, and the next request of the session is assembled the same way, so the next turn is not
+refused again for the same files. A file added after the step is newer than every file it left out
+and is sent. The count is not part of a session record: a resumed session sends every file again and
+may be refused once more. Where [COMPACT-8](#COMPACT-8) or COMPACT-14 replaces exchanges with a
+summary, the count loses the files in the messages replaced and moves with the rest, as the line of
+[COMPACT-18](#COMPACT-18) does, and a prompt handed back to the box takes its files out of the count
+in the same way.
+
+The sentence is the same every time: it names no file, size, number or provider. It says that an
+earlier picture or PDF is no longer in the request and that seeing it again means reading it and
+vetting it again ([VET-4](tools/vet-content.md#VET-4)). A file the planner vetted stays in the record
+but not in the request, and a new `vet_content` and a new yes from the person bring it back. The person
+is told once, in one fixed catalog sentence through the turn's narration, which carries no count and
+no word of the reply.
+
+**Why.** A provider that limits the number or size of pictures and PDFs in a request refuses it with
+a status that does not say which part was too much. Without this step a recent exchange that holds
+the files keeps being refused, and a compaction that summarises older text does not remove them.
+Keeping the newest half keeps the files the person has just attached, which are the ones they are
+asking about. A wrong guess costs one request, bounded by the turn's flag.
+
+`verified-by: bravebot_agent::turn::a_request_refused_as_written_is_sent_again_with_the_older_files_left_out`
+`verified-by: bravebot_agent::turn::a_request_refused_as_too_large_is_sent_again_with_the_older_files_left_out`
+`verified-by: bravebot_agent::turn::a_second_413_is_reported_and_leaves_no_more_files_out`
+`verified-by: bravebot_agent::turn::a_second_400_after_the_files_were_left_out_leaves_out_no_more`
+`verified-by: bravebot_agent::turn::a_refusal_after_the_files_were_left_out_still_compacts_once`
+`verified-by: bravebot_agent::turn::a_413_with_nothing_to_leave_out_is_reported_as_it_was`
+`verified-by: bravebot_agent::turn::a_400_with_nothing_to_leave_out_is_answered_with_the_compaction`
+`verified-by: bravebot_agent::turn::what_the_refusal_wrote_reaches_neither_the_notice_nor_the_request_sent_again`
+`verified-by: bravebot_agent::backend::only_a_413_is_a_refusal_as_too_large`
+`verified-by: bravebot_agent::conversation::leaving_media_out_keeps_the_newest_in_the_request`
+`verified-by: bravebot_agent::conversation::leaving_media_out_counts_only_pictures_after_the_retrieval_cut`
+`verified-by: bravebot_agent::conversation::leaving_media_out_leaves_the_stored_conversation_whole`
+`verified-by: bravebot_agent::conversation::leaving_media_out_changes_nothing_with_at_most_one_picture`
+`verified-by: bravebot_agent::conversation::media_added_after_a_cut_is_sent`
+`verified-by: bravebot_agent::conversation::a_compaction_clears_the_media_it_replaced`
+`verified-by: bravebot_agent::conversation::a_compaction_of_part_of_the_left_out_media_keeps_the_rest_of_the_count`
+`verified-by: bravebot_agent::conversation::handing_a_prompt_back_moves_the_media_count`
+`verified-by: bravebot_agent::conversation::a_stub_in_front_of_media_does_not_change_which_are_left_out`
+
+## Known costs
+
+- **Nothing is learned from the refusal.** A provider's error text often says how many pictures or PDFs
+  it takes, which kind is over a limit, or what size it allows. COMPACT-14 and
+  [BACKEND-37](backends.md#BACKEND-37) forbid
+  reading the reply body, because it is bytes a remote service wrote and the driver does not branch on
+  those, so none of the following is built: a cap per kind (picture, PDF, video, audio) learned from
+  the text, a maximum the provider names, a byte budget set from a payload-too-large message, a cap
+  kept per provider, model and base URL, and a reduction to a share below the cap read from the text.
+  The step halves by a fixed schedule from a count the driver made, so a request that needs fewer
+  than half is refused again and is then the turn's error. A cap the driver may know without reading
+  a reply is a trusted per-route limit, which is separate work.
+
+- **Nothing is remembered beyond the conversation.** The count lives in the conversation and not in
+  the session record, and no memory is kept per provider or model, so a resumed session sends every
+  file again and may be refused once more.
+
+- **A status cannot say that files were the cause.** 400 and 422 have several causes (backends.md,
+  Known costs), so a request refused for another reason loses the older files for that request and
+  the ones after it. The files stay in the record and can be vetted again, and the sentence in their
+  place says so.
+
+- **No byte budget.** The step counts parts and does not sum their lengths, so a request with one
+  very large file is not reduced by it, and a 413 over a single file is the turn's error.

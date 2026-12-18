@@ -3530,6 +3530,7 @@ pub(crate) mod tests {
     #[test]
     fn each_check_of_a_servers_list_is_counted_as_its_own_request() {
         let check = |read| Usage {
+            cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
@@ -3564,6 +3565,7 @@ pub(crate) mod tests {
     #[test]
     fn a_stopped_check_adds_the_counts_of_its_completed_requests_and_does_not_classify_the_sum() {
         let request = |read| Usage {
+            cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {

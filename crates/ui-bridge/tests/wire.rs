@@ -131,6 +131,23 @@ fn a_call_carries_the_reason_it_was_made() {
     assert_eq!(unexplained["why"], json!(""));
 }
 
+/// ACP-20 builds a `tool_call`'s protocol `kind` and `locations` from `tool` and `namesAFile`,
+/// read off the names this test pins, so a rename on either side of the wire is caught here
+/// rather than only where the two happen to agree.
+#[test]
+fn a_call_naming_a_file_sends_its_tool_and_names_a_file_under_those_names() {
+    let activity = Activity::running("Read", "src/main.rs")
+        .of_tool("read_file")
+        .naming_a_file(true);
+    let value = wire::activity(&activity);
+    assert_eq!(value["tool"], json!("read_file"));
+    assert_eq!(value["namesAFile"], json!(true));
+
+    let not_a_file = wire::activity(&Activity::running("run", "make").of_tool("run"));
+    assert_eq!(not_a_file["tool"], json!("run"));
+    assert_eq!(not_a_file["namesAFile"], json!(false));
+}
+
 #[test]
 fn quarantined_content_says_how_much_it_left_out() {
     let value = wire::shown(&Shown {
@@ -2980,6 +2997,63 @@ fn a_host_prompt_carries_the_hosts_and_nothing_else() {
     );
 }
 
+/// SANDBOX-28: a path request crosses as the path spelled for a person, whether programs may write
+/// it, and the planner's reason, and never as the raw path.
+#[test]
+fn a_path_prompt_carries_the_shown_path_the_access_and_the_reason() {
+    use bravebot_agent::confirm::PathRequest;
+    for write in [true, false] {
+        let value = wire::path_request(
+            4,
+            &PathRequest {
+                path: "/data/out".into(),
+                write,
+                why: "the build writes its output there".into(),
+            },
+        );
+        assert_eq!(
+            value,
+            json!({
+                "request": 4,
+                "shownPath": "/data/out",
+                "write": write,
+                "why": "the build writes its output there",
+            })
+        );
+    }
+}
+
+/// A path that is not UTF-8 reaches the window spelled with the byte written `\xNN` instead of
+/// panicking, and is drawn apart from a path that holds an actual replacement character. A
+/// character in the reason that draws as nothing is written out (PROMPT-13).
+#[cfg(unix)]
+#[test]
+fn a_path_prompt_spells_a_path_that_is_not_text_and_writes_out_a_hidden_character() {
+    use bravebot_agent::confirm::PathRequest;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let value = |path: &OsStr| {
+        wire::path_request(
+            1,
+            &PathRequest {
+                path: path.into(),
+                write: false,
+                why: "read\u{202e}me".into(),
+            },
+        )
+    };
+    let invalid = value(OsStr::from_bytes(b"/data/a\xffb"));
+    let lookalike = value(OsStr::new("/data/a\u{fffd}b"));
+
+    assert_eq!(invalid["shownPath"], "\"/data/a\\xffb\"");
+    assert_ne!(
+        invalid["shownPath"], lookalike["shownPath"],
+        "an unspelled byte and an actual replacement character were drawn the same"
+    );
+    assert!(invalid.get("path").is_none(), "the raw path was sent");
+    assert_eq!(invalid["why"], "read‹U+202E›me");
+}
+
 /// HOOK-11: the plugin, the moment and each word cross separately, with whether a yes is saved. A
 /// word that holds a space stays one word, since a joined line would hide where it ends.
 #[test]
@@ -3073,11 +3147,12 @@ fn a_calls_arguments_cross_the_wire_in_the_order_the_request_holds_them() {
     assert_eq!(call["also"], json!([order]));
 }
 
-/// AUTO-1, MODE-11: a window can ask for auto, and for no mode past it. The regression it rejects
-/// is a request naming a mode being read as another one, or bypass being read at all, which would
-/// leave a client drawing a mode its session is not in or reach a mode only the command line may.
+/// AUTO-1, MODE-11: a window can ask for auto and for bypass, and never for accepting runs. The
+/// regression it rejects is a request naming a mode being read as another one, which would leave a
+/// client drawing a mode its session is not in, or accepting runs being read at all, which needs a
+/// sandbox mode no window reaches.
 #[test]
-fn a_window_chooses_auto_and_never_bypass() {
+fn a_window_chooses_auto_and_bypass_and_never_accepting_runs() {
     use bravebot_agent::PermissionMode;
     assert_eq!(
         wire::permission_mode(&json!("auto")).ok(),
@@ -3087,8 +3162,18 @@ fn a_window_chooses_auto_and_never_bypass() {
         wire::permission_mode(&json!("plan")).ok(),
         Some(PermissionMode::Plan)
     );
-    for word in [json!("bypass"), json!("Auto"), json!(null)] {
+    assert_eq!(
+        wire::permission_mode(&json!("bypass")).ok(),
+        Some(PermissionMode::Bypass)
+    );
+    for word in [
+        json!("acceptRuns"),
+        json!("Auto"),
+        json!("Bypass"),
+        json!(null),
+    ] {
         assert!(wire::permission_mode(&word).is_err(), "{word} was accepted");
     }
     assert_eq!(wire::permission_mode_name(PermissionMode::Auto), "auto");
+    assert_eq!(wire::permission_mode_name(PermissionMode::Bypass), "bypass");
 }

@@ -481,7 +481,8 @@ fn strict_rows() -> Vec<(RowKind, &'static str, Value)> {
             "tool.finished",
             json!({
                 "call": 3, "verb": "Edit", "target": "src/lib.rs", "shownTarget": "src/lib.rs",
-                "shownFile": "src/lib.rs", "why": "", "note": "1 line", "failed": false,
+                "shownFile": "src/lib.rs", "tool": "edit_file", "namesAFile": true,
+                "why": "", "note": "1 line", "failed": false,
                 "untrusted": false, "changes": [{"kind": "added", "text": "x"}], "waitedSeconds": null,
             }),
         ),
@@ -755,7 +756,8 @@ fn every_kind_of_row_reads_and_a_placeholder_keeps_its_place() {
         "tool.finished",
         json!({
             "call": 3, "verb": "Read", "target": "src/lib.rs", "shownTarget": "src/lib.rs",
-            "shownFile": "src/lib.rs", "why": "", "note": "120 lines", "failed": false,
+            "shownFile": "src/lib.rs", "tool": "read_file", "namesAFile": true,
+            "why": "", "note": "120 lines", "failed": false,
             "untrusted": false, "changes": [], "waitedSeconds": null,
         }),
     );
@@ -931,6 +933,28 @@ fn letters_and_emoji_are_drawn_and_an_emojis_joiner_and_selector_are_written_out
         ),
         ["\u{2039}U+FE0F\u{203A}", "\u{2039}U+200D\u{203A}"]
     );
+}
+
+/// Every character that sets or ends a text direction is a mark and never stays in a run of text, so
+/// content cannot close the isolate an app puts around it or reorder the words around it.
+#[test]
+fn every_text_direction_control_is_a_mark_and_none_stays_in_text() {
+    let controls = ('\u{202A}'..='\u{202E}')
+        .chain('\u{2066}'..='\u{2069}')
+        .chain(['\u{061C}', '\u{200E}', '\u{200F}']);
+    for control in controls {
+        let runs = text::segments(&format!("a{control}b"), Layout::OneLine);
+        assert!(
+            runs.iter()
+                .all(|run| run.escaped || !run.text.contains(control)),
+            "U+{:04X} stays in text: {runs:?}",
+            u32::from(control)
+        );
+        assert_eq!(
+            marks(&format!("a{control}b"), Layout::OneLine),
+            [format!("\u{2039}U+{:04X}\u{203A}", u32::from(control))]
+        );
+    }
 }
 
 /// Text that spells a mark is drawn as text, so content cannot pass for one.

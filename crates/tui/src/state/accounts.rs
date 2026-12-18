@@ -78,6 +78,27 @@ impl Session {
         self.spend = by_turn;
     }
 
+    /// Keep a completed planner request's attribution under the turn running now (SESSION-42).
+    pub fn request_served(&mut self, served: bravebot_agent::outcome::Served) {
+        bravebot_agent::outcome::Served::record_under(&mut self.attributed, self.turns, served);
+    }
+
+    /// The attributed requests of this session so far, oldest first (SESSION-42).
+    pub fn attributed(&self) -> &[bravebot_agent::outcome::Served] {
+        &self.attributed
+    }
+
+    /// Put the attribution back to the turns up to `turns`, as an undo puts the spend back
+    /// (SESSION-42): an entry of a later turn belongs to a prompt that is no longer sent.
+    pub fn truncate_attributed(&mut self, turns: usize) {
+        bravebot_agent::outcome::Served::truncate_to_turn(&mut self.attributed, turns);
+    }
+
+    /// Take on the attribution a record kept, which a record written before it was leaves empty.
+    pub fn restore_attributed(&mut self, served: Vec<bravebot_agent::outcome::Served>) {
+        self.attributed = served;
+    }
+
     /// Take on how many of the restored tokens the model read and how many it wrote, which the
     /// record keeps beside the total and a record written before it was kept leaves at zero.
     /// Called after [`Session::restore_spend`], which clears it.
@@ -99,6 +120,7 @@ impl Session {
         self.restore_spend(record.tokens, record.spend.clone());
         self.restore_split(record.split);
         self.restore_timing(record.timing.clone());
+        self.restore_attributed(record.served.clone());
         self.restore_model(record.model.clone());
     }
 
@@ -473,6 +495,56 @@ impl Session {
                 crate::status::Line::new("", crate::status::tokens(unattributed))
                     .with_note(t!(cost_unattributed)),
             );
+        }
+
+        // The planner's requests by the service and model each was sent to, with the names the
+        // person configured, after the turn rows and apart from them: the rows and the total above
+        // are not taken from these (SESSION-42).
+        for row in bravebot_agent::breakdown::served_rows(&self.attributed) {
+            lines.push(
+                crate::status::Line::new(
+                    &t!(
+                        cost_served_label,
+                        provider = crate::render::printable(&row.provider),
+                        model = crate::render::printable(&row.model)
+                    ),
+                    crate::status::tokens(row.tokens),
+                )
+                .with_note(format!(
+                    "{} · {}",
+                    t!(cost_served_requests, count = row.requests),
+                    t!(
+                        cost_served_split,
+                        input = crate::status::tokens(row.input_tokens),
+                        output = crate::status::tokens(row.output_tokens)
+                    )
+                )),
+            );
+        }
+
+        // What the tokens of the turns that have ended were spent on, after the turn rows and apart
+        // from them (SESSION-43). A session with no purpose recorded draws none of these rows, and
+        // the tokens a record does not split are one row that says so.
+        let purposes =
+            bravebot_agent::breakdown::PurposeRows::of(self.tokens, &self.split.purposes);
+        if !purposes.is_empty() {
+            for (purpose, tokens) in &purposes.rows {
+                lines.push(crate::status::Line::new(
+                    &bravebot_session::stats::purpose_word(*purpose),
+                    crate::status::tokens(*tokens),
+                ));
+            }
+            if purposes.unsplit > 0 {
+                lines.push(
+                    crate::status::Line::new("", crate::status::tokens(purposes.unsplit))
+                        .with_note(t!(cost_purpose_unsplit)),
+                );
+            }
+        }
+
+        // What the services said the requests cost, where they said (SESSION-43). Display only.
+        if let Some(sentence) = bravebot_session::stats::reported_cost_sentence(self.split.cost) {
+            lines.push(crate::status::Line::new(t!(cost_reported), sentence));
         }
 
         // The cache misses whose cause no driver-owned fact explains, when the session has any

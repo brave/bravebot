@@ -1073,15 +1073,17 @@ def check_network_clients_are_recorded(sources):
 START_CALLS = (
     "std::process::Command::new",
     "windows_sys::Win32::System::Threading::CreateProcessW",
+    "windows::Win32::UI::Shell::ShellExecuteExW",
 )
 START_LINT = "clippy::disallowed_methods"
 # The production files that hold a mark, with how many each holds and why. A program is started with
 # `bravebot_sandbox::programs::start`, which takes a `Resolved` that only a lookup or a named
 # constructor builds, and the `PATH` and variables the program is given, so a mark anywhere else is
 # a start that skipped all three. What stays marked is `start` itself, `CreateProcessW`, which `start`
-# does not wrap, and a build script, which cannot depend on `bravebot-sandbox`. A file holds the
-# number written here and no more, so a second start beside one of these is a change to this list
-# that a reviewer reads.
+# does not wrap, a build script, which cannot depend on `bravebot-sandbox`, and the Windows setup
+# program and launcher, which do not depend on it either and start only what they installed and
+# the setup program itself. A file holds the number written here and no more, so a second start
+# beside one of these is a change to this list that a reviewer reads.
 START_MARKS_ALLOWED = {
     "crates/sandbox/src/programs.rs": (1, "`start`, the one `Command::new` of a program"),
     "crates/sandbox/src/windows/appcontainer.rs": (
@@ -1089,6 +1091,22 @@ START_MARKS_ALLOWED = {
         "the command line a caller asked to run, created inside an AppContainer",
     ),
     "crates/stamp/build.rs": (1, "a build script, run once by the person building"),
+    "crates/windows-setup/build.rs": (
+        1,
+        "a build script, run once by the person building, that compiles the icon with zig rc",
+    ),
+    "crates/windows-setup/src/launcher.rs": (
+        1,
+        "the Windows app of the version the setup program made active, beside the launcher",
+    ),
+    "crates/windows-setup/src/setup.rs": (
+        1,
+        "the launcher the Windows setup program installed",
+    ),
+    "crates/windows-setup/src/windows.rs": (
+        1,
+        "the Windows setup program itself, run again as an administrator with its own arguments",
+    ),
 }
 # Allowing a group that holds the lint, or every warning, refuses nothing either.
 WIDE_ALLOW = re.compile(r"\b(?:allow|expect)\s*\([^()]*\b(?:clippy::style|clippy::all|warnings)\b")

@@ -8,6 +8,8 @@ governs:
   - crates/agent/src/workspace.rs
   - crates/net/src/lib.rs
   - crates/config/src/settings.rs
+  - apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/RowsTest.kt
+  - apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/ContentIsSetApartTest.kt
 documented-by: docs/website/docs/reference/tools.md
 ---
 
@@ -118,6 +120,8 @@ count and the cleaned content type: the full-screen terminal, a one-shot run's p
 desktop window. The editor adapter (ACP) is the exception. It sends an editor the call's
 status and none of its note, so the content type reaches no editor.
 
+The Android app draws the note the presenter gives for a finished call as a line of its own in the call's row, between the call's target and its state, set apart as content and unchanged.
+
 **Why.** A header is the server's own text. Printed raw it can carry terminal escape sequences,
 and given to the planner it is the one channel [FETCH-6](fetch-url.md#FETCH-6) closes for a body.
 
@@ -127,6 +131,7 @@ and given to the planner it is the one channel [FETCH-6](fetch-url.md#FETCH-6) c
 `verified-by: bravebot_tui::render::tests::a_finished_download_draws_its_status_size_and_content_type`
 `verified-by: bravebot_cli::progress::a_finished_download_prints_its_status_size_and_content_type`
 `verified-by: bravebot_ui_bridge::acp::a_finished_download_sends_the_editor_its_status_and_none_of_its_note`
+`verified-by: by-construction (the Android app's unit tests apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/RowsTest.kt, whose case aFinishedCallDrawsItsNoteBetweenItsTargetAndItsState asserts the note's line, its place and its style, and apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/ContentIsSetApartTest.kt, which asserts the note is set apart as content; both run with make check-android)`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/ux-state.test.mjs renders the real transcript row through react-dom and asserts that a finished download's note is in the markup; make check-ui runs it)`
 
 <a id="DOWNLOAD-4"></a>

@@ -223,6 +223,17 @@ export const CASES = {
     tokens: ['zqh01.example.com', 'zqh60.example.com'],
     standing: [],
   },
+  // The path runs long enough to scroll, so the yes waits until its end has been on screen.
+  path: {
+    kind: 'path',
+    event: 'path.request',
+    request: {
+      request: 118, write: true, why: 'the build reads its cache there',
+      shownPath: `/zqw01/${'cache/'.repeat(300)}zqw02`,
+    },
+    tokens: ['zqw01', 'zqw02', 'read and write', 'Nothing is saved'],
+    standing: [],
+  },
   'plugin-hook': {
     kind: 'plugin-hook',
     event: 'plugin-hook.request',

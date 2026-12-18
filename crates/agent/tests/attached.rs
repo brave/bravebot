@@ -453,3 +453,44 @@ fn a_dropped_picture_over_the_cap_that_will_not_decode_still_fails() {
         "the failure did not name the limit: {error}"
     );
 }
+
+/// A dropped PDF that needs a password is refused while the line is being read, which is before the
+/// request that would have carried it exists, so a side question or a manifest run fails with the
+/// file named and nothing is sent in its place. The rule the drop recorded stays, as it does for any
+/// other file that would not open.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_dropped_pdf_that_needs_a_password_is_refused_before_any_request_on_a_side_question() {
+    let scratch = Scratch::new("locked-pdf");
+    let locked = "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R /Encrypt << /Filter /Standard /V 2 /R 3 /Length 128 /O <0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20> /U <756fab58ab21490181e010c0b6976f0200000000000000000000000000000000> /P -44 >> /ID [<404142434445464748494a4b4c4d4e4f> <404142434445464748494a4b4c4d4e4f>] >>\nstartxref\n0\n%%EOF\n";
+    std::fs::write(scratch.path.join("locked.pdf"), locked).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut trust = TrustStore::new(&scratch.path);
+    let mut sink = RecordingSink::new();
+
+    let error = attached::read(
+        &workspace,
+        &[Attachment {
+            path: "locked.pdf".to_string(),
+            media: "application/pdf".to_string(),
+        }],
+        &mut trust,
+        &mut sink,
+    )
+    .expect_err("a PDF that needs a password is not carried");
+
+    let said = error.to_string();
+    assert!(
+        said.contains("locked.pdf"),
+        "the failure did not say which file: {said}"
+    );
+    assert!(
+        said.contains("needs a password"),
+        "the failure did not say why: {said}"
+    );
+    assert!(
+        trust.is_trusted("locked.pdf"),
+        "the rule the drop recorded went with the failure: {:?}",
+        trust.rules().collect::<Vec<_>>()
+    );
+}

@@ -283,8 +283,17 @@ is not touched either, since the press that closes the view is not a press about
 A click on the way back drawn in the header of a delegate's view, or on the sentence that closes it,
 closes the view as Ctrl-L does ([MOUSE-24](mouse.md#MOUSE-24)). Every key above still works.
 
-There is no key for talking to a delegate and no box for it. A delegate is given one task, has
-nobody to ask, and takes no line typed mid-turn.
+`i` in a working delegate's view opens a separate draft addressed to that run
+([DELEGATE-52](delegation.md#DELEGATE-52)). The footer shows the draft and how to send or
+cancel it. Printable keys including `q` and `x` type into it, Backspace removes a character,
+Escape discards it and Enter sends a nonempty line. The draft takes no paste, expansion or
+attachment. A full inbox or a delegate that has ended leaves the draft visible with the reason.
+The view and the turn's input box keep their usual keys outside the draft. Unread guidance
+appears separately beside the result in the transcript and the open view.
+
+`verified-by: bravebot_tui::app::tests::watching::guidance_is_typed_for_the_watched_delegate_alone`
+`verified-by: bravebot_tui::render::tests::guidance_has_its_own_visible_draft`
+`verified-by: bravebot_tui::render::tests::unread_guidance_returns_with_the_report_and_late_sends_are_refused`
 
 `x` in a delegate's own view asks that delegate to stop and nothing else
 ([DELEGATE-25](delegation.md#DELEGATE-25)): the view stays open, the turn goes on, and the footer
@@ -421,7 +430,7 @@ nobody typing: it starts nothing.
 `verified-by: bravebot_tui::render::tests::the_shortcut_list_names_the_key_that_watches`
 
 <a id="WATCH-12"></a>
-### WATCH-12: none of this reaches a model, and a delegate's work is not written down
+### WATCH-12: viewing work sends nothing to a model, and a delegate's work is not written down
 
 A delegate's lines go to a screen and stop there. The planner that asked is told the report and
 nothing else, and no delegate is part of the record a session is resumed from, so a resumed
@@ -864,6 +873,52 @@ has to spend a turn asking whether the session is still working.
 `verified-by: bravebot_tui::indicator::the_standing_light_changes_every_second`
 `verified-by: bravebot_tui::indicator::the_standing_light_stays_on_where_no_motion_is_asked_for`
 `verified-by: bravebot_tui::app::tests::hints::a_click_on_the_still_active_row_asks_for_the_status_list`
+
+<a id="WATCH-26"></a>
+### WATCH-26: the terminal shows and controls the live board during and between turns
+
+With `swarm` on and a board present, the hint below the box names F6 to open the board.
+A configured binding takes precedence. The hint then names the next free function key through
+F12, then F1 through F5. Clicking the hint opens the same view.
+
+The terminal draws the groups, counts, task and delegate ids, elapsed times and waiting reasons
+from [DELEGATE-53](delegation.md#DELEGATE-53). It refreshes the open view as the driver reports
+changes. A stopped task may have reached its bound or been stopped by the person, and the view
+shows it as stopped in both cases without saying which. No report,
+message, title or instruction appears. Up, Down, Page Up and Page Down scroll. Escape or Ctrl-C
+closes the view without stopping the turn. Viewing the board sends nothing and changes no task.
+The last snapshot remains available after the turn unless it still shows a running task. In
+that case the terminal closes the view and discards the stale snapshot because
+[delegates cannot outlive the turn](delegation.md#DELEGATE-17).
+
+The heading shows the running count beside the target and says new starts are on hold at zero.
+With no retry selected, typing digits and pressing Enter sets this board's target from 0 to 64.
+Backspace removes a digit. Closing the view discards an unfinished entry. Zero lets active tasks
+finish. A positive target lets ready tasks start within the turn's limits, including after resume.
+
+`verified-by: bravebot_tui::app::tests::board::the_live_board_pairs_running_with_target_and_marks_a_hold`
+
+Between turns, `r` selects the first failed or stopped task eligible for another attempt.
+Pressing it again selects the next one. The terminal shows the task id, status and every waiting
+descendant once, and warns that earlier writes or external actions might be repeated. The
+question and warning stay visible while the list scrolls. Only `y` after the final line is shown
+with the full question, warning and confirmation keys confirms the selection. Closing the board
+cancels it. The driver checks the selection again under [DELEGATE-53](delegation.md#DELEGATE-53).
+While the target is zero, `r` offers nothing, and setting zero withdraws a question already shown,
+so a later `y` confirms nothing. Task statuses and history do not change.
+
+`verified-by: bravebot_tui::app::tests::board::a_hold_withdraws_the_retry_offer_and_a_later_y_confirms_nothing`
+
+`verified-by: bravebot_tui::app::tests::board::retry_keeps_the_question_and_warning_visible_while_paging`
+
+`verified-by: bravebot_tui::app::tests::board::retry_names_only_waiting_descendants_and_warns_before_confirmation`
+
+**Why.** A delegate report cannot tell the person which other tasks are waiting for that
+result. The driver knows both the dependencies and whether a delegate slot is available.
+
+`verified-by: bravebot_tui::app::tests::board::the_live_board_shows_only_the_graph_and_leaves_the_turn_alone`
+`verified-by: bravebot_tui::app::tests::board::a_turn_end_discards_only_a_board_still_showing_live_work`
+`verified-by: bravebot_tui::app::tests::board::a_stopped_task_is_shown_neutrally_whatever_stopped_it`
 
 ## Known costs
 

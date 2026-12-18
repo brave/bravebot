@@ -33,6 +33,31 @@ struct Places {
     write_denied: PathBuf,
 }
 
+/// The start of the name of the directory a process makes under the homes directory.
+const PREFIX: &str = "path-delegate-lists-";
+
+/// Remove the directories earlier processes made, where they were last changed over an hour ago.
+/// A test of this binary takes seconds, so a younger one may belong to a process still running.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a directory that cannot be removed is left for the next run"
+)]
+fn remove_directories_left_behind(homes: &std::path::Path) {
+    let old = std::time::Duration::from_secs(60 * 60);
+    for entry in std::fs::read_dir(homes).into_iter().flatten().flatten() {
+        let left = entry.file_name().to_string_lossy().starts_with(PREFIX)
+            && entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|changed| changed.elapsed().ok())
+                .is_some_and(|age| age > old);
+        if left {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// Made once, and the settings are settled from the file written beside them on that first use.
 ///
 /// Beside the scratch root rather than under it: under bypass a stage is given a row for each entry
@@ -46,7 +71,13 @@ struct Places {
 fn places() -> &'static Places {
     static PLACES: OnceLock<Places> = OnceLock::new();
     PLACES.get_or_init(|| {
-        let top = scratch_root::isolated_dir("test-homes").join("path-delegate-lists");
+        // One directory for each process: nextest runs each test as a process of its own, so a
+        // directory shared between them would be removed by one process starting while another
+        // reads it. A directory a process leaves behind is removed by a later one once it is old
+        // enough that no test of this binary can still be using it.
+        let homes = scratch_root::isolated_dir("test-homes");
+        remove_directories_left_behind(&homes);
+        let top = homes.join(format!("{PREFIX}{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&top);
         let home = top.join("home");
         let beside = top.join("beside");

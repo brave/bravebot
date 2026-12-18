@@ -1030,8 +1030,8 @@ pub fn scratch_note(workspace: &Workspace) -> Option<String> {
 ///
 /// Stated because a model's sense of the date comes from its training and is wrong by however long
 /// ago that was, which matters the moment anything reasons about what is recent. UTC rather than
-/// local time: the offset is not knowable without a timezone database, and being off by a day at
-/// the edges is better than a dependency for one line.
+/// local time: the offset is not knowable without a timezone database, which this crate does not
+/// read, and being off by a day at the edges is better than a dependency for one line.
 pub(crate) fn today() -> String {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

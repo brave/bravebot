@@ -332,7 +332,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.denyRead`, `sandbox.filesystem.denyWrite` | every file's entries are kept |
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `imageGif`, `swarm` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `imageGif`, `swarm`, `swarmMessageAllowance` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -402,8 +402,10 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `style` | the output style a session starts in: `concise`, `explanatory`, `proactive` or a file in `~/.bravebot/styles`. Read from your own file and the file `--settings` names only, and it cannot name a project's style from `.bravebot/styles` (pick that with `/style`) |
 | `sharedSkillDirectories` | the directories of skills kept for other agents to read: `~/.agents/skills`, `~/.claude/skills`, or both. Neither is read until named. Read from your own file and the file `--settings` names only ([details](skills.md#trust)) |
 | `limit` | the most tokens or premium requests a session may spend before it asks ([below](#limit)) |
+| `limitAskPercentLeft` | the share of the limit left at which a session asks once, before the limit ([below](#limitaskpercentleft)) |
 | `maxRunningDelegates` | the most delegates one turn may have running at once ([below](#maxrunningdelegates)) |
 | `swarm` | `true` turns on swarm mode, off by default ([below](#swarm)) |
+| `swarmMessageAllowance` | the most messages a swarm's board accepts in all ([below](#swarmmessageallowance)) |
 | `env` | variables, in Claude Code's own shape |
 | `permissions` | which actions to refuse, and which to ask about ([below](#permissions)); `permissions.startInAuto` opens sessions in the auto mode ([below](#permissionsstartinauto)) |
 | `provider` | an OpenAI-compatible gateway, with any extra request headers it carries ([below](#reaching-an-openai-compatible-gateway)), or an AWS account ([below](providers/bedrock.md#naming-more-than-three-models)). A gateway's token can be named in `env`, stored with `bravebot auth login gateway`, held in a file `options.keyFile` names, or written as `options.apiKey` ([the credential](providers/openai-compatible.md#the-credential)) |
@@ -909,6 +911,21 @@ a file whose value was ignored. Tokens are
 the usage the model service reports, so a limit in tokens is a bound on tokens and not on money. The
 one-shot `-p` run and the desktop app do not apply it.
 
+### `limitAskPercentLeft`
+
+```json
+{ "limit": "500k", "limitAskPercentLeft": 20 }
+```
+
+With a [`limit`](#limit) set, asks once before the limit is reached. When what is left of the limit
+is this share of it or less, the session asks whether to stop, to go on under the limit it has, or to
+go on under a new one, so work that is nearly done can finish. A whole number from 1 to 99; anything
+else sets no share and no question is put. The question is put once in a session, whatever the
+answer was, and `/clear` makes it due again. The question at the limit still comes when the limit is
+reached. It counts what a limit in tokens or in credits counts. A project or local settings file can
+state a share where you have none, or a larger one, which asks earlier, and `bravebot doctor` names a
+file whose value was ignored.
+
 ### `maxRunningDelegates`
 
 ```json
@@ -948,6 +965,27 @@ the planner is told why; the tasks that do not depend on it still start. The del
 send text to each other's tasks with `message_session`, nothing is asked for each message, and a
 delegate that has read content nobody vouched for cannot send. With it off, `team_board` is not
 offered and delegates cannot message each other.
+
+In the terminal, with a board present, a key named in the hint below the box (F6 unless you moved
+it) opens a live view of the board. Type a number from `0` to `64` and press Enter to set the
+[board's target](../using/interactive-mode.md#pausing-new-swarm-tasks-or-changing-how-many-run-at-once).
+Each board starts with a target of 64. Zero holds new starts without stopping running tasks.
+The session remembers the target. It never overrides `maxRunningDelegates`.
+
+Between turns, `r` in that view selects a failed or stopped task that can be tried again, and `y`
+after the full question requests a fresh attempt. Nothing starts a task again unless you press `y`.
+[Trying a failed swarm task again](../using/interactive-mode.md#trying-a-failed-swarm-task-again)
+says what the view shows and warns about.
+
+### `swarmMessageAllowance`
+
+```json
+{ "swarmMessageAllowance": 200 }
+```
+
+Caps the messages a swarm's board accepts in all. Past it a send is refused and you are told once.
+Only your own file and the `--settings` file are read for it. You are also warned, and nothing
+stops, at 50 sends in 10 minutes with no task done.
 
 ### `deferMcpToolsAbove`
 
@@ -1684,7 +1722,7 @@ gate asks what it asked before, and nothing is refused for being unmentioned.
 | Key | What `true` does |
 |---|---|
 | `readsStayInWorkspace` | the file tools refuse every path outside the working directory, in every mode. No directory opens beside the workspace, whatever a rule, a mode, or an answer you give during the session would otherwise open: `/add-dir` and `--add-dir` are refused, and a name in `additionalDirectories` is refused rather than put to you. `/cd` may move further into the tree and not back out |
-| `bypassUnreachable` | the mode that asks about nothing is off the Shift-Tab ladder, and `--dangerously-skip-permissions` is refused with the key and the file named rather than ignored |
+| `bypassUnreachable` | the mode that asks about nothing is off the Shift-Tab ladder, and `--dangerously-skip-permissions` is refused with the key and the file named rather than ignored. In the desktop application the mode is not in the menu or on the shortcut |
 
 Both are **off until a file turns one on**, exactly as [`vetting`](#vetting) is: a file naming neither
 behaves exactly as one did before the keys existed. `true` is the restrictive answer, and anything that
@@ -1736,8 +1774,7 @@ line that starts a session, as before.
 reachable, and one more press goes to asking. With the sandbox off it goes to accepting runs before
 bypassing. Where a file you can see set
 [`bypassUnreachable`](#two-refusals-you-do-not-have-to-enumerate) it skips bypassing and goes to
-asking. In the
-desktop application the mode shortcut goes from auto to asking. To stop opening sessions in auto,
+asking. The desktop application's mode shortcut does the same, without accepting runs. To stop opening sessions in auto,
 remove the key or set it to `false`.
 
 ### `attribution`

@@ -986,6 +986,18 @@ mutation: Stamp::still_holds ignores the count of run lines where a person was a
 file: crates/core/src/file_authority.rs
 replace: self.revision == now.revision && (!person_asked || self.programs == now.programs) => self.revision == now.revision
 
+mutation: a retry can spend tokens with no rounds remaining
+file: crates/core/src/board.rs
+replace: !matches!(rounds, Some(0)) && !matches!(tokens, Some(0)) => !matches!(tokens, Some(0))
+
+mutation: a retry can start attempt 65
+file: crates/core/src/board/snapshot.rs
+replace: && self.previous < MOST_ATTEMPTS - 1 => && self.previous <= MOST_ATTEMPTS - 1
+
+mutation: releasing a hold revives an expired retry selection
+file: crates/core/src/board/snapshot.rs
+replace: && same_epoch => && true
+
 mutation: Stamp::vouch_still_holds ignores a changed preview token, so a person can vouch using a stale preview
 file: crates/core/src/file_authority.rs
 replace: self.still_holds(now, person_asked) && (!person_asked || preview_matches) => self.still_holds(now, person_asked)

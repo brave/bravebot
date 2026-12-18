@@ -165,6 +165,11 @@ const SLASH_COMMANDS_NAME: &str = "slashCommands";
 /// build reads and the report of the file that carried it all spell it here.
 const SWARM_KEY: &str = "swarm";
 
+/// The key that sets how many messages a swarm's board accepts in all (DELEGATE-54).
+///
+/// Named as a constant for the reason [`SWARM_KEY`] is.
+const SWARM_MESSAGE_ALLOWANCE_KEY: &str = "swarmMessageAllowance";
+
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
 ///
@@ -306,6 +311,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // to the person for each message, and a checkout's file arrives with a clone, so it cannot
     // choose whether a session runs a team (DELEGATE-36).
     (SWARM_KEY, Entitled::OwnOrNamed),
+    // The count refuses messages between delegates once it is spent, so a checkout's file, which
+    // arrives with a clone, would be choosing when a person's team stops being able to talk. The
+    // same file could also raise it past what the person allowed (DELEGATE-54).
+    (SWARM_MESSAGE_ALLOWANCE_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -348,6 +357,11 @@ enum Narrows {
     /// when it is no larger. Where the person stated nothing there is no bound, so a checkout's
     /// figure is a bound added.
     Count,
+    /// A percentage of a limit that is left when a question is put, where a higher figure is the
+    /// narrower one because it asks earlier and takes nothing from the person. A whole number from 1
+    /// to 99 states it ([`percent_stated`]). A figure is narrower when it is no smaller. Where the
+    /// person stated nothing there is no question, so a checkout's figure adds one.
+    Earlier,
     /// One word out of a short list, narrowest first, where a word further down the list takes
     /// more of something from the person than one above it. A string that is one of the words,
     /// ignoring surrounding space, states it ([`word_rank`]); any other string and any other type
@@ -366,6 +380,7 @@ impl Narrows {
             Self::Limit => limit_stated(Some(value)).is_some(),
             Self::Off | Self::OffByDefault => value.is_boolean(),
             Self::Count => count_stated(value).is_some(),
+            Self::Earlier => percent_stated(value).is_some(),
             Self::Word(words) => word_rank(words, value).is_some(),
         }
     }
@@ -390,6 +405,9 @@ impl Narrows {
             // No threshold is in force where nothing is stated, which offers every tool in full,
             // so any figure a checkout states is a bound added.
             Self::Count => None,
+            // No question before the limit is put where nothing is stated, and a question put is a
+            // question added, so any figure a checkout states is a bound added.
+            Self::Earlier => None,
             // The narrowest word is what a checkout may state over a person who stated nothing,
             // and a wider one would choose for them what only they choose.
             Self::Word(words) => words.first().map(|word| serde_json::Value::from(*word)),
@@ -412,6 +430,10 @@ impl Narrows {
             },
             Self::Count => match (count_stated(held), count_stated(offered)) {
                 (Some(held), Some(offered)) => offered <= held,
+                _ => false,
+            },
+            Self::Earlier => match (percent_stated(held), percent_stated(offered)) {
+                (Some(held), Some(offered)) => offered >= held,
                 _ => false,
             },
             Self::Word(words) => match (word_rank(words, held), word_rank(words, offered)) {
@@ -446,6 +468,15 @@ const NARROW_ONLY: &[(&str, Narrows, Entitled)] = &[
     // Where a question about the person's spend is put is decided by this figure (TURN-8), so a
     // checkout cannot remove it, raise it or count in another unit.
     ("limit", Narrows::Limit, Entitled::OwnOrNamed),
+    // The question before the session limit is a question about the person's spend (TURN-8), so a
+    // checkout may ask it earlier than the person's own figure or state one where the person stated
+    // none, and may not state a smaller share left that asks it later, remove it, or state
+    // something that reads as no figure.
+    (
+        "limitAskPercentLeft",
+        Narrows::Earlier,
+        Entitled::OwnOrNamed,
+    ),
     // A checkout may turn the startup check off for whoever runs it there, and may not turn it back
     // on over a person who turned it off.
     ("updateCheck", Narrows::Off, Entitled::OwnOrNamed),
@@ -654,6 +685,7 @@ const READ_KEYS: &[&str] = &[
     "keybindings",
     "language",
     "limit",
+    "limitAskPercentLeft",
     "maxRunningDelegates",
     "mcp",
     "mcpServers",
@@ -678,6 +710,7 @@ const READ_KEYS: &[&str] = &[
     "style",
     "summaryModel",
     SWARM_KEY,
+    SWARM_MESSAGE_ALLOWANCE_KEY,
     "terminalTitle",
     TIP_OF_THE_DAY_KEY,
     "tui",
@@ -881,6 +914,9 @@ pub struct Settings {
     /// The size in tokens above which the top-level `deferMcpToolsAbove` key asks for a server's
     /// tools to be offered by name, if it named a usable one.
     defer_mcp_tools_above: Option<u64>,
+    /// The share of the session limit, in percent, at or under which the top-level
+    /// `limitAskPercentLeft` key asks before the limit, if it named a usable one.
+    limit_ask_percent_left: Option<u64>,
     /// What the top-level `terminalTitle` key said, if it said a boolean.
     terminal_title: Option<bool>,
     /// What the top-level `tipOfTheDay` key said, if it said a boolean.
@@ -924,6 +960,11 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session with
     /// swarm mode off (DELEGATE-36).
     swarm: Option<bool>,
+    /// What the top-level `swarmMessageAllowance` key said, if it said a whole positive count.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a board with no
+    /// allowance of its own, which keeps the bounds of DELEGATE-46 alone (DELEGATE-54).
+    swarm_message_allowance: Option<u64>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
@@ -2343,6 +2384,7 @@ impl Settings {
         settings.editor_mode = word(root, "editorMode");
         settings.limit = limit_stated(root.get("limit"));
         settings.defer_mcp_tools_above = root.get("deferMcpToolsAbove").and_then(count_stated);
+        settings.limit_ask_percent_left = root.get("limitAskPercentLeft").and_then(percent_stated);
         settings.terminal_title = flag(root, "terminalTitle");
         settings.tip_of_the_day = flag(root, TIP_OF_THE_DAY_KEY);
         settings.suggestions = flag(root, "suggestions");
@@ -2358,6 +2400,7 @@ impl Settings {
         settings.slash_commands =
             object(root, ACP_BLOCK).and_then(|block| flag(block, SLASH_COMMANDS_NAME));
         settings.swarm = flag(root, SWARM_KEY);
+        settings.swarm_message_allowance = positive(root.get(SWARM_MESSAGE_ALLOWANCE_KEY));
         // A count past what a `u32` holds is more delegates than a turn could start, which is
         // no bound at all, so it is read as the largest the kernel counts rather than dropped.
         settings.max_running_delegates = positive(root.get("maxRunningDelegates"))
@@ -2605,6 +2648,17 @@ impl Settings {
         self.narrowed_from.get("limit").map(PathBuf::as_path)
     }
 
+    /// The share of the session limit, in percent, that is left when the person is asked once
+    /// whether to go on, if the settings in force name one (TURN-8).
+    ///
+    /// A whole number from 1 to 99. Anything else, zero included, is absence: no question is put
+    /// before the limit. A project or local layer's figure is obeyed only where it is no smaller
+    /// than the one the person's own files state, since a larger share asks earlier
+    /// ([`NARROW_ONLY`]).
+    pub fn limit_ask_percent_left(&self) -> Option<u64> {
+        self.limit_ask_percent_left
+    }
+
     /// The size in tokens above which the settings in force have a server's tools offered by name
     /// only, if they name one.
     ///
@@ -2777,6 +2831,32 @@ impl Settings {
             .iter()
             .find(|(_, named)| *named == key)
             .map(|(path, _)| path.as_path())
+    }
+
+    /// The file that put the bypass mode out of reach (PERM-17), where these layers or `managed`
+    /// did: the weakest settings file that asked, else the managed file where it asked.
+    ///
+    /// The strictest thing any layer said decides whether bypass is out of reach (PERM-18). The
+    /// settings files come first because a person told about their own checkout's line has
+    /// somewhere to go that a person told about `/etc` does not. One lookup for every client, so
+    /// the terminal refusing the flag and the desktop refusing the mode name the same file; each
+    /// client keeps only its own sentence (SHARE-001).
+    pub fn bypass_made_unreachable_by(&self, managed: &crate::Managed) -> Option<PathBuf> {
+        let managed_narrowing = managed.narrowing();
+        if !self
+            .narrowing
+            .strictest(managed_narrowing)
+            .makes_bypass_unreachable()
+        {
+            return None;
+        }
+        self.narrowed_by(Narrowing::BYPASS_UNREACHABLE)
+            .or_else(|| {
+                managed
+                    .path()
+                    .filter(|_| managed_narrowing.bypass_unreachable == Some(true))
+            })
+            .map(Path::to_path_buf)
     }
 
     /// The layers that named one of those keys as something other than a boolean, with the key.
@@ -3147,6 +3227,7 @@ impl Settings {
             && self.editor_mode.is_none()
             && self.limit.is_none()
             && self.defer_mcp_tools_above.is_none()
+            && self.limit_ask_percent_left.is_none()
             && self.terminal_title.is_none()
             && self.tip_of_the_day.is_none()
             && self.suggestions.is_none()
@@ -3230,6 +3311,7 @@ impl Settings {
             && self.start_in_auto.is_none()
             && self.slash_commands.is_none()
             && self.swarm.is_none()
+            && self.swarm_message_allowance.is_none()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
             && self.references.is_empty()
@@ -3410,6 +3492,17 @@ impl Settings {
         self.swarm == Some(true)
     }
 
+    /// How many messages the board of a swarm accepts in all, which only the person's own file and
+    /// the file `--settings` names can say (DELEGATE-54).
+    ///
+    /// `None` where nothing is stated or the value is not a whole number above zero: the board then
+    /// has the bounds of DELEGATE-46 and no count of its own. Zero is absence and not an allowance
+    /// of none, since a person who wants no messages leaves `swarm` off. A checkout's file and the
+    /// managed file are never obeyed: see [`Settings::not_obeyed_all`].
+    pub fn swarm_message_allowance(&self) -> Option<u64> {
+        self.swarm_message_allowance
+    }
+
     /// The directories the `references` block names, by alias (REFER-1).
     pub fn references(&self) -> &[Reference] {
         &self.references
@@ -3553,6 +3646,11 @@ impl Settings {
             .chain(self.start_in_auto.is_some().then_some(START_IN_AUTO_KEY))
             .chain(self.slash_commands.is_some().then_some(SLASH_COMMANDS_KEY))
             .chain(self.swarm.is_some().then_some(SWARM_KEY))
+            .chain(
+                self.swarm_message_allowance
+                    .is_some()
+                    .then_some(SWARM_MESSAGE_ALLOWANCE_KEY),
+            )
             .chain(self.language.is_some().then_some("language"))
             .chain(self.prompt_cache_ttl.is_some().then_some("promptCacheTtl"))
             .chain(self.editor_mode.is_some().then_some("editorMode"))
@@ -3561,6 +3659,11 @@ impl Settings {
                 self.defer_mcp_tools_above
                     .is_some()
                     .then_some("deferMcpToolsAbove"),
+            )
+            .chain(
+                self.limit_ask_percent_left
+                    .is_some()
+                    .then_some("limitAskPercentLeft"),
             )
             .chain(self.terminal_title.is_some().then_some("terminalTitle"))
             .chain(self.tip_of_the_day.is_some().then_some(TIP_OF_THE_DAY_KEY))
@@ -4257,6 +4360,15 @@ fn count_stated(value: &serde_json::Value) -> Option<u64> {
         serde_json::Value::String(text) => crate::limit::parse_count(text),
         _ => None,
     }
+}
+
+/// The percentage a value states, or `None` where it states none.
+///
+/// A whole number from 1 to 99. Zero, a hundred or more, a negative or fractional number, a string,
+/// `null` and a boolean state nothing. The one reading for the merged root ([`Settings::from_map`])
+/// and for the settlement of [`NARROW_ONLY`].
+fn percent_stated(value: &serde_json::Value) -> Option<u64> {
+    value.as_u64().filter(|percent| (1..=99).contains(percent))
 }
 
 /// The place of the word `value` states in `words`, or `None` where it states none.
@@ -10527,6 +10639,25 @@ mod tests {
             wider: &["null", "0", r#""999999999999""#, r#""1 credits""#],
             narrower: r#""100k""#,
         },
+        // A percentage left: the person's `20` is not made later by a smaller figure or by a value
+        // that reads as no figure, and a larger one asks earlier, so it is taken.
+        NarrowCase {
+            key: "limitAskPercentLeft",
+            read: |settings| format!("{:?}", settings.limit_ask_percent_left()),
+            person: "20",
+            wider: &[
+                "null",
+                "0",
+                "100",
+                "true",
+                "-5",
+                "1.5",
+                r#""banana""#,
+                "19",
+                "1",
+            ],
+            narrower: "30",
+        },
         // The one value wider than a person's `false` is `true`, and a person who wrote `true` is
         // held to nothing wider, so the case holds the values that state no boolean over `true`.
         // `true` over `false` is held by `a_checkout_may_turn_the_update_check_off_and_not_on`.
@@ -12021,6 +12152,7 @@ mod tests {
         ("permissions.startInAuto", false, false),
         ("acp.slashCommands", false, false),
         ("swarm", false, false),
+        ("swarmMessageAllowance", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
@@ -13556,6 +13688,64 @@ mod tests {
         );
         assert!(managed.names_start_in_auto());
         assert!(managed.is_empty(), "the key must pin nothing");
+    }
+
+    /// DELEGATE-54: `swarmMessageAllowance` is a whole positive count and only the person's own
+    /// files state it. Zero, a negative or fractional number, a string, `null` and the key inside
+    /// another block state nothing, and a checkout's layers are reported and not obeyed.
+    ///
+    /// Rejects: zero read as an allowance of none, a quoted number accepted, a copy inside a block
+    /// honoured, and a checkout's file raising or setting the count.
+    #[test]
+    fn swarm_message_allowance_is_a_positive_count_from_the_persons_files_only() {
+        let settings = Settings::parse(r#"{"swarmMessageAllowance": 200}"#);
+        assert_eq!(settings.swarm_message_allowance(), Some(200));
+        assert!(!settings.is_empty());
+        assert_eq!(
+            settings.names().collect::<Vec<_>>(),
+            ["swarmMessageAllowance"]
+        );
+        for text in [
+            r#"{"swarmMessageAllowance": 0}"#,
+            r#"{"swarmMessageAllowance": -5}"#,
+            r#"{"swarmMessageAllowance": 1.5}"#,
+            r#"{"swarmMessageAllowance": "200"}"#,
+            r#"{"swarmMessageAllowance": null}"#,
+            r#"{"swarm": {"swarmMessageAllowance": 200}}"#,
+            r#"{"tui": {"swarmMessageAllowance": 200}}"#,
+            "{}",
+        ] {
+            assert_eq!(
+                Settings::parse(text).swarm_message_allowance(),
+                None,
+                "{text:?} named an allowance"
+            );
+        }
+
+        let layers = Layers::new("swarm-allowance-layers")
+            .global(r#"{"swarmMessageAllowance": 200}"#)
+            .project(r#"{"swarmMessageAllowance": 5000}"#)
+            .local(r#"{"swarmMessageAllowance": 7}"#)
+            .read();
+        assert_eq!(layers.swarm_message_allowance(), Some(200));
+        assert_eq!(layers.not_obeyed("swarmMessageAllowance").count(), 2);
+        let only_project = Layers::new("swarm-allowance-only-project")
+            .project(r#"{"swarmMessageAllowance": 5}"#)
+            .read();
+        assert_eq!(only_project.swarm_message_allowance(), None);
+        assert_eq!(only_project.not_obeyed("swarmMessageAllowance").count(), 1);
+        let named = Layers::new("swarm-allowance-named")
+            .named(r#"{"swarmMessageAllowance": 120}"#)
+            .read();
+        assert_eq!(named.swarm_message_allowance(), Some(120));
+        let managed = pinned("swarmMessageAllowance", r#"{"swarmMessageAllowance": 9}"#);
+        assert_eq!(
+            Layers::new("swarm-allowance-managed-only")
+                .read()
+                .under(&managed)
+                .swarm_message_allowance(),
+            None
+        );
     }
 
     /// DELEGATE-36: only a boolean `true` at the top level turns swarm mode on. Absent, `false`, a

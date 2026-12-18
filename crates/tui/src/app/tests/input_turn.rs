@@ -1616,6 +1616,7 @@ fn a_suggestion_is_asked_for_only_after_a_turn_that_answered() {
 fn a_suggestions_cost_is_charged_to_the_session() {
     let mut session = Session::new("none");
     session.charge_suggestion(bravebot_aichat::protocol::Usage {
+        cost: Default::default(),
         prompt_tokens: 90,
         completion_tokens: 30,
         cached: bravebot_aichat::protocol::Cached {
@@ -1630,6 +1631,11 @@ fn a_suggestions_cost_is_charged_to_the_session() {
     assert_eq!(
         session.split(),
         bravebot_session::sessions::Split {
+            purposes: {
+                let mut purposes = bravebot_agent::outcome::Purposes::default();
+                purposes.add(bravebot_agent::outcome::Purpose::Side, 120);
+                purposes
+            },
             read: 90,
             written: 30,
             cache: bravebot_aichat::protocol::Cached {
@@ -1644,6 +1650,7 @@ fn a_suggestions_cost_is_charged_to_the_session() {
                 cause_not_determined_uncached: 30,
                 ..Default::default()
             },
+            ..Default::default()
         },
         "a suggestion's request was charged without how it divided"
     );

@@ -8165,6 +8165,243 @@ fn a_dropped_pdf_or_gif_over_the_cap_is_still_refused() {
     );
 }
 
+const PDF_OWNER: &str = "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20";
+const PDF_ID: &str = "404142434445464748494a4b4c4d4e4f";
+/// The stored user values of a revision 3, 128 bit file, computed by an implementation of the
+/// algorithm that shares no code with `pdf_password`. The first is for some password the person
+/// has, the second for the empty one a reader tries without asking.
+const PDF_USER_LOCKED: &str = "756fab58ab21490181e010c0b6976f0200000000000000000000000000000000";
+const PDF_USER_EMPTY: &str = "ace1c47d6654e279329d829bda004c1900000000000000000000000000000000";
+/// A string no test file name or error text holds, placed inside the bytes of a fixture.
+const PDF_MARKER: &str = "QX7-MARKER-4471-ZK";
+
+/// A classic PDF with a standard security handler, whose user value is `user`, and `title` in its
+/// catalog.
+fn a_pdf_with_user(user: &str, title: &str) -> Vec<u8> {
+    format!(
+        "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Title ({title}) >>\nendobj\ntrailer\n<< /Root 1 0 R /Encrypt << /Filter /Standard /V 2 /R 3 /Length 128 /O <{PDF_OWNER}> /U <{user}> /P -44 >> /ID [<{PDF_ID}> <{PDF_ID}>] >>\nstartxref\n0\n%%EOF\n"
+    )
+    .into_bytes()
+}
+
+fn a_pdf_that_needs_a_password() -> Vec<u8> {
+    a_pdf_with_user(PDF_USER_LOCKED, "locked")
+}
+
+fn a_pdf_with_an_empty_password() -> Vec<u8> {
+    a_pdf_with_user(PDF_USER_EMPTY, "open")
+}
+
+fn data_uri(media: &str, bytes: &[u8]) -> String {
+    use base64::Engine;
+    format!(
+        "data:{media};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
+/// A PDF the person's own file needs a password for cannot be shown to anything, so a drop of one
+/// is refused and the file is named. Nothing from the file goes into the error.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_dropped_pdf_that_needs_a_password_is_refused_and_named() {
+    let scratch = Scratch::new("drop-locked-pdf");
+    std::fs::write(
+        scratch.path.join("locked.pdf"),
+        a_pdf_that_needs_a_password(),
+    )
+    .unwrap();
+
+    let (read, _) = dropped(&scratch, "locked.pdf", "application/pdf");
+
+    let error = read.expect_err("a PDF that needs a password is refused");
+    assert!(
+        matches!(&error, WorkspaceError::NeedsPassword { path } if path.ends_with("locked.pdf")),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("locked.pdf"), "{error}");
+    assert!(error.to_string().contains("needs a password"), "{error}");
+}
+
+/// A PDF whose user password is empty opens in any reader without asking, so it is carried as it
+/// is.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_dropped_pdf_with_an_empty_user_password_is_carried() {
+    let scratch = Scratch::new("drop-open-pdf");
+    let bytes = a_pdf_with_an_empty_password();
+    std::fs::write(scratch.path.join("open.pdf"), &bytes).unwrap();
+
+    let (read, _) = dropped(&scratch, "open.pdf", "application/pdf");
+
+    assert_eq!(read.expect("carried"), data_uri("application/pdf", &bytes));
+}
+
+/// The check refuses only what it can read as a locked file. Bytes that are no PDF, and a locked
+/// file cut off before its encryption entry is whole, are carried as they are.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_dropped_pdf_that_does_not_parse_is_carried() {
+    let scratch = Scratch::new("drop-unparsed-pdf");
+    let locked = a_pdf_that_needs_a_password();
+    let text = String::from_utf8(locked.clone()).unwrap();
+    let cuts = [0, 8, locked.len() / 2, text.find("/ID").unwrap()];
+    let mut files: Vec<(String, Vec<u8>)> = vec![
+        (
+            "garbage.pdf".to_string(),
+            b"not a pdf at all \x00\xff".to_vec(),
+        ),
+        ("header-only.pdf".to_string(), b"%PDF-1.7\n%%EOF\n".to_vec()),
+    ];
+    for cut in cuts {
+        files.push((format!("cut-{cut}.pdf"), locked[..cut].to_vec()));
+    }
+    for (name, bytes) in &files {
+        std::fs::write(scratch.path.join(name), bytes).unwrap();
+    }
+
+    for (name, bytes) in &files {
+        let (read, _) = dropped(&scratch, name, "application/pdf");
+        assert_eq!(
+            read.unwrap_or_else(|error| panic!("{name} was refused: {error}")),
+            data_uri("application/pdf", bytes),
+            "{name}"
+        );
+    }
+}
+
+/// Only a file the kernel labelled trusted is looked at. The same locked bytes read where nothing
+/// vouched for the path are not inspected, and the bytes are carried as the file's own data URI.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_dropped_pdf_that_needs_a_password_under_an_untrusted_label_is_carried() {
+    let scratch = Scratch::new("drop-locked-pdf-untrusted");
+    let bytes = a_pdf_that_needs_a_password();
+    std::fs::write(scratch.path.join("locked.pdf"), &bytes).unwrap();
+
+    let (read, _) = dropped_as(&scratch, "locked.pdf", "application/pdf", false);
+
+    assert_eq!(read.expect("carried"), data_uri("application/pdf", &bytes));
+}
+
+/// The type is the one the extension names. A file named as a picture is not asked about a
+/// password whatever its bytes are, and the same bytes named as a PDF are refused.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_password_pdf_named_as_a_picture_is_not_inspected() {
+    let scratch = Scratch::new("drop-locked-pdf-as-picture");
+    let bytes = a_pdf_that_needs_a_password();
+    for name in ["locked.gif", "locked.png", "locked.pdf"] {
+        std::fs::write(scratch.path.join(name), &bytes).unwrap();
+    }
+
+    for (name, media) in [("locked.gif", "image/gif"), ("locked.png", "image/png")] {
+        let (read, _) = dropped(&scratch, name, media);
+        assert_eq!(
+            read.unwrap_or_else(|error| panic!("{name} was refused: {error}")),
+            data_uri(media, &bytes),
+            "{name}"
+        );
+    }
+    let (read, _) = dropped(&scratch, "locked.pdf", "application/pdf");
+    assert!(
+        matches!(read, Err(WorkspaceError::NeedsPassword { .. })),
+        "{:?}",
+        read.as_ref().map(String::len)
+    );
+}
+
+/// The refusal carries the path and one fact, and nothing the file holds: the text a person reads
+/// and the text a log holds have none of a marker placed inside the file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_refusal_of_a_pdf_that_needs_a_password_holds_no_byte_of_the_file() {
+    let scratch = Scratch::new("drop-locked-pdf-marker");
+    let bytes = a_pdf_with_user(PDF_USER_LOCKED, PDF_MARKER);
+    assert!(
+        String::from_utf8_lossy(&bytes).contains(PDF_MARKER),
+        "the fixture does not hold the marker"
+    );
+    std::fs::write(scratch.path.join("locked.pdf"), &bytes).unwrap();
+
+    let (read, _) = dropped(&scratch, "locked.pdf", "application/pdf");
+
+    let error = read.expect_err("refused");
+    assert!(
+        matches!(error, WorkspaceError::NeedsPassword { .. }),
+        "{error:?}"
+    );
+    for text in [error.to_string(), format!("{error:?}")] {
+        assert!(!text.contains(PDF_MARKER), "{text}");
+        assert!(!text.contains(PDF_OWNER), "{text}");
+        assert!(!text.contains(PDF_USER_LOCKED), "{text}");
+    }
+}
+
+/// The cap comes first. A PDF over it that also needs a password is refused for its length, and
+/// the file is not read to be asked about.
+#[test]
+fn a_pdf_over_the_cap_is_refused_for_its_length_before_the_password_check() {
+    let scratch = Scratch::new("drop-locked-pdf-over-the-cap");
+    let mut bytes = a_pdf_that_needs_a_password();
+    // After the end-of-file marker, which a reader ignores, so the file still needs its password.
+    bytes.extend(vec![b'%'; bravebot_agent::workspace::MAX_ATTACHMENT_BYTES]);
+    std::fs::write(scratch.path.join("big-locked.pdf"), &bytes).unwrap();
+    assert!(bravebot_agent::pdf_password::needs_a_password(&bytes));
+
+    let (read, _) = dropped(&scratch, "big-locked.pdf", "application/pdf");
+
+    assert!(
+        matches!(&read, Err(WorkspaceError::TooLarge { limit, .. })
+            if *limit == bravebot_agent::workspace::MAX_ATTACHMENT_BYTES),
+        "{:?}",
+        read.as_ref().map(String::len)
+    );
+}
+
+/// A read of a PDF by a tool, `read_file`, is looked at when the kernel labels the file trusted and
+/// is not when it does not.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_read_file_of_a_pdf_that_needs_a_password_is_refused_and_the_same_file_under_an_untrusted_label_is_carried()
+ {
+    let scratch = Scratch::new("tool-locked-pdf");
+    let bytes = a_pdf_that_needs_a_password();
+    std::fs::write(scratch.path.join("locked.pdf"), &bytes).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    for vouched in [true, false] {
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing(),
+            ReleasePlan::new(),
+            all_file_capabilities(),
+            &mut sink,
+        )
+        .expect("policy");
+        if vouched {
+            policy.vouch_for_named_path("locked.pdf");
+        }
+        let read = workspace.read_attachment_counted(
+            &mut policy,
+            &Labelled::trusted("locked.pdf".to_string()),
+            "application/pdf",
+        );
+        if vouched {
+            let error = read.expect_err("a trusted read is refused");
+            assert!(
+                matches!(&error, WorkspaceError::NeedsPassword { path } if path == "locked.pdf"),
+                "{error:?}"
+            );
+        } else {
+            let (uri, counted) = read.expect("an untrusted read is carried");
+            assert_eq!(counted, bytes.len());
+            let proof = policy.authorise_display_release("the attachment");
+            assert_eq!(uri.declassify(&proof), data_uri("application/pdf", &bytes));
+        }
+    }
+}
+
 /// The central property for reads, and it must hold for this read too: content cannot choose
 /// which file is attached.
 #[test]
@@ -17735,6 +17972,33 @@ fn a_workspace_given_what_the_session_kept_has_the_files_it_touched() {
     assert!(!next_turn.take_telling(".bravebot/rules/rust.md"));
     let stranger = Workspace::new(&scratch.path).expect("workspace");
     assert!(stranger.touched_files().is_empty());
+}
+
+/// SANDBOX-28: a path the person let programs reach lasts for the session. A front end that builds
+/// a workspace for each turn gives it what the session kept, and the grant is among it, so the next
+/// turn's programs still reach the path. A workspace not given it holds none.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_workspace_given_what_the_session_kept_has_the_paths_it_was_let_reach() {
+    let scratch = Scratch::new("kept-path-reach");
+    let first = Workspace::new(&scratch.path).expect("workspace");
+    first.grant_path_reach(
+        PathBuf::from("/data/shared"),
+        true,
+        "writes there".to_string(),
+    );
+    let kept = first.kept_between_turns();
+
+    let next_turn = Workspace::new(&scratch.path)
+        .expect("workspace")
+        .with_kept_between_turns(&kept);
+
+    let held = next_turn.path_reach();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].path, PathBuf::from("/data/shared"));
+    assert!(held[0].write);
+    let stranger = Workspace::new(&scratch.path).expect("workspace");
+    assert!(stranger.path_reach().is_empty());
 }
 
 /// INSTR-14, INSTR-16: a workspace given a session's record has the names in it, and the record is a

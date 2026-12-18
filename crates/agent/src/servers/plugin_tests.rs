@@ -22,6 +22,9 @@ struct Asked {
     shown: Vec<Vec<String>>,
     digests: Vec<Digest>,
     edit: Option<Box<dyn FnMut()>>,
+    /// Who answers at each decision where the session's mode has changed since the start began,
+    /// and `None` where it has not.
+    now: Option<Asking>,
 }
 
 impl Asked {
@@ -32,6 +35,7 @@ impl Asked {
             shown: Vec::new(),
             digests: Vec::new(),
             edit: None,
+            now: None,
         }
     }
 }
@@ -52,6 +56,10 @@ impl Asker for Asked {
 
     fn ask_to_move(&mut self, _: &MoveRequest) -> bool {
         false
+    }
+
+    fn asking_now(&self, given: Asking) -> Asking {
+        self.now.unwrap_or(given)
     }
 }
 
@@ -249,6 +257,24 @@ fn nothing_but_a_yes_to_that_server_approves_it() {
         1,
         "the question is still put to a person"
     );
+}
+
+/// MODE-8: a plugin's server is decided by the mode the session is in at its decision, so one
+/// decided after the session left bypass, in a start that began bypassing, is put to the person,
+/// and their yes starts it.
+///
+/// Rejects a plugin server held to the mode the start began in, which neither asks nor starts it.
+#[test]
+fn a_plugins_server_decided_after_leaving_bypass_is_asked_about() {
+    let root = root("plugin-server-leaving-bypass");
+    let home = install(&root, "home", "demo", WEATHER);
+    let mut asker = Asked::saying(Answer::Once);
+    asker.now = Some(Asking::Person);
+
+    let said = settled(&root, &home, "demo_weather", Asking::Bypass, &mut asker);
+
+    assert_eq!(asker.shown.len(), 1, "not asked: {:?}", said.notes);
+    assert_eq!(said.plans.len(), 1, "{:?}", said.notes);
 }
 
 /// The approval is per plugin install: the same plugin installed somewhere else is asked about

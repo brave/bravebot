@@ -466,6 +466,16 @@ emits that single driver-computed boolean as `"silent"` on the `--json` result o
 decodes `reply` outside `Policy::read_trusted_content` or lets an untrusted answer set `silent` to
 `true` is a violation of shape 1 or 3 and is not covered by this paragraph.
 
+A provider-stated cost (`usage.cost` and `usage.currency`, [BACKEND-31](../specs/backends.md#BACKEND-31),
+[SESSION-43](../specs/sessions.md#SESSION-43)) is kept or dropped by a validity filter in
+`bravebot-aichat`: it is kept only where it is a finite JSON number, not negative and at most 1e9,
+and the currency is absent or `USD`. That is a branch on bytes a service wrote, in a crate that is not
+the driver and holds no `declassify`. It decides only whether the number is kept. No limit, budget,
+stop, route or label reads it, so it is recorded under Known costs in
+[specs/labels.md](../specs/labels.md) and is not counted among the twelve. A change that lets a
+limit, a gate or a label depend on the stated cost, or that keeps a word from the reply, is a
+violation of shape 1.
+
 ## The inverse mistake: inventing a violation
 
 This rule is about content that could reach the planner or steer a turn in progress. It is not a

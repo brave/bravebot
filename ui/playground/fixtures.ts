@@ -9,7 +9,7 @@ import type { Summon } from '../src/shared/summons'
 import type {
   Activity, AskRequest, ConfirmRequest, ExposureRequest, FetchRequest, HostRequest, LabelAxes,
   ManifestError, ManifestRequest, McpCallRequest, McpMoveRequest, McpServerRequest, McpToolsRequest,
-  ModelCatalogue, OutputRequest, PluginHookRequest, RewindPoint, RunRequest, Said, ServerRequest, SessionSummary,
+  ModelCatalogue, OutputRequest, PathRequest, PluginHookRequest, RewindPoint, RunRequest, Said, ServerRequest, SessionSummary,
   SettingsRules, Shown, TodoRow, VetRequest, VouchRequest,
 } from '../src/shared/protocol'
 import type { BackgroundGroup, BackgroundRow } from '../src/renderer/background-list'
@@ -367,6 +367,11 @@ export const MCP_MOVE: McpMoveRequest = {
 }
 
 export const HOST: HostRequest = { request: 23, hosts: ['registry.npmjs.org', '104.16.27.34', 'telemetry.example.net'] }
+
+export const PATH: PathRequest = {
+  request: 27, shownPath: OTHER_DIRECTORY, write: true,
+  why: 'The build writes the generated tide tables into the sibling checkout.',
+}
 
 export const PLUGIN_HOOK: PluginHookRequest = {
   request: 25, plugin: 'harbour-format', moment: 'turn-finished', records: true, hidden: 0, hiddenNote: null,
