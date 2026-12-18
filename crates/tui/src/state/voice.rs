@@ -85,6 +85,29 @@ impl Session {
         self.voice.is_active()
     }
 
+    /// Borrow the active voice worker handle, if voice mode is running.
+    pub fn voice_handle(&self) -> Option<&bravebot_voice::VoiceHandle> {
+        self.voice_handle.as_ref()
+    }
+
+    /// Mutably borrow the active voice worker handle slot.
+    pub fn voice_handle_mut(&mut self) -> &mut Option<bravebot_voice::VoiceHandle> {
+        &mut self.voice_handle
+    }
+
+    /// Begin a turn for a task delegated by the voice model's `run_task` tool.
+    ///
+    /// Calls `begin_turn` so status, turn counter, transcript entry, and rewind bookkeeping match
+    /// every other turn submitted through `Held::submit`.
+    pub fn start_voice_task(&mut self, task: String) -> String {
+        self.begin_turn(
+            task,
+            (Vec::new(), Vec::new()),
+            Vec::new(),
+            super::NamesFrom::nothing(),
+        )
+    }
+
     /// Mark voice mode active with the configured model and voice persona.
     pub fn set_voice_active(&mut self, model: String, voice: String) {
         self.voice.state = VoiceState::Connecting;

@@ -9,6 +9,9 @@ use crate::config::VoiceConfig;
 use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use bravebot_core::capability::{Capability, CapabilitySet};
+use bravebot_core::event::NullSink;
+use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_net::websocket::{WebSocket, WsMessage};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -36,7 +39,17 @@ impl OpenAiRealtime {
             ("Authorization", auth.as_str()),
             ("OpenAI-Beta", "realtime=v1"),
         ];
-        let mut ws = WebSocket::connect(&url, &headers, CONNECT_TIMEOUT)
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "voice realtime session");
+        let mut sink = NullSink;
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            &mut sink,
+        )
+        .map_err(|err| VoiceError::Connect(err.to_string()))?;
+        let mut ws = WebSocket::connect(&mut policy, &url, &headers, CONNECT_TIMEOUT)
             .map_err(|err| VoiceError::Connect(err.to_string()))?;
         ws.set_read_timeout(Some(POLL_TIMEOUT))
             .map_err(|err| VoiceError::Connect(err.to_string()))?;
@@ -412,5 +425,42 @@ mod tests {
         assert_eq!(payloads[0]["item"]["call_id"], "call_42");
         assert_eq!(payloads[0]["item"]["output"], "Working tree clean.");
         assert_eq!(payloads[1]["type"], "response.create");
+    }
+
+    #[test]
+    fn refuses_unrecognised_or_malformed_function_calls() {
+        // Different tool name must never reach the planner.
+        let wrong_name = parse_server_event(
+            r#"{"type":"response.function_call_arguments.done","name":"read_file","call_id":"c1","arguments":"{\"task\":\"read /etc/passwd\"}"}"#,
+        )
+        .unwrap();
+        assert_eq!(wrong_name, None);
+
+        // Empty or missing task is refused.
+        let empty_task = parse_server_event(
+            r#"{"type":"response.function_call_arguments.done","name":"run_task","call_id":"c2","arguments":"{\"task\":\"   \"}"}"#,
+        )
+        .unwrap();
+        assert_eq!(empty_task, None);
+
+        let missing_task = parse_server_event(
+            r#"{"type":"response.function_call_arguments.done","name":"run_task","call_id":"c3","arguments":"{}"}"#,
+        )
+        .unwrap();
+        assert_eq!(missing_task, None);
+
+        // Missing or empty call_id is refused.
+        let missing_call_id = parse_server_event(
+            r#"{"type":"response.function_call_arguments.done","name":"run_task","call_id":"","arguments":"{\"task\":\"check status\"}"}"#,
+        )
+        .unwrap();
+        assert_eq!(missing_call_id, None);
+
+        // Malformed arguments JSON is refused.
+        let malformed_args = parse_server_event(
+            r#"{"type":"response.function_call_arguments.done","name":"run_task","call_id":"c4","arguments":"{not-json"}"#,
+        )
+        .unwrap();
+        assert_eq!(malformed_args, None);
     }
 }

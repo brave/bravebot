@@ -1,19 +1,25 @@
-//! Pure-Rust RFC 6455 WebSocket client (and loopback test server) over `bravebot-net`'s TLS and
-//! socket handling.
+//! Pure-Rust RFC 6455 WebSocket client (and loopback test server) over `bravebot-net`'s policy
+//! gate, trust roots, and proxy configuration.
 //!
 //! Keeps all outbound network connections inside `bravebot-net` with zero extra third-party
 //! dependencies (using `rustls`, `webpki-roots`, `ring`, and `base64` already in the workspace).
+//! Every outbound connection passes `Policy::before_network` (NET-1), trusts the roots
+//! `Transport` resolved from `SSL_CERT_FILE`/`SSL_CERT_DIR` (NET-7), and tunnels through the
+//! proxy `Transport` resolved from `ALL_PROXY`/`HTTPS_PROXY`/`HTTP_PROXY` and `NO_PROXY` (NET-8).
 //! Plain `ws://` is permitted only for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`).
 
+use crate::transport::{ProxyHop, Transport};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use bravebot_core::event::Sink;
+use bravebot_core::policy::{Denial, Policy};
+use bravebot_core::url::{host_of, socket_of};
 use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::pki_types::ServerName;
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::Arc;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 /// RFC 6455 §1.3 WebSocket handshake GUID.
@@ -43,6 +49,7 @@ pub enum WsMessage {
 /// Errors from connecting or speaking over a WebSocket.
 #[derive(Debug)]
 pub enum WsError {
+    Policy(Denial),
     InvalidUrl(String),
     SchemeRefused(String),
     Connect(String),
@@ -55,6 +62,7 @@ pub enum WsError {
 impl fmt::Display for WsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Policy(denial) => write!(f, "WebSocket denied by policy: {denial}"),
             Self::InvalidUrl(msg) => write!(f, "invalid WebSocket URL: {msg}"),
             Self::SchemeRefused(msg) => write!(f, "WebSocket scheme refused: {msg}"),
             Self::Connect(msg) => write!(f, "WebSocket connect failed: {msg}"),
@@ -114,10 +122,12 @@ impl Write for WsStream {
     }
 }
 
-/// Parsed target of a `ws://` or `wss://` URL.
+/// Parsed target of a `ws://` or `wss://` URL, derived once through `bravebot_core::url`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParsedTarget {
     tls: bool,
+    /// Equivalent `https://` or `http://` URL for `Policy::before_network`.
+    policy_url: String,
     host: String,
     port: u16,
     host_header: String,
@@ -128,61 +138,65 @@ fn is_loopback_host(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost" | "::1")
 }
 
+/// Verify that `peer` is a loopback address before accepting a test WebSocket handshake.
+fn check_loopback_peer(peer: SocketAddr) -> Result<(), WsError> {
+    if !peer.ip().is_loopback() {
+        return Err(WsError::SchemeRefused(
+            "accept_loopback only accepts loopback peers".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Parse a `wss://` or loopback `ws://` URL once via `bravebot_core::url::{host_of, socket_of}`.
 fn parse_target(url: &str) -> Result<ParsedTarget, WsError> {
-    let (tls, rest) = if let Some(rest) = url.strip_prefix("wss://") {
-        (true, rest)
+    let (tls, http_url, rest) = if let Some(rest) = url.strip_prefix("wss://") {
+        (true, format!("https://{rest}"), rest)
     } else if let Some(rest) = url.strip_prefix("ws://") {
-        (false, rest)
+        (false, format!("http://{rest}"), rest)
     } else {
         return Err(WsError::SchemeRefused(
             "only wss:// (and ws:// on loopback) are supported".to_string(),
         ));
     };
 
+    // Reject userinfo in authority before handing off.
     let split_at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(split_at);
-    if authority.is_empty() {
-        return Err(WsError::InvalidUrl("missing host".to_string()));
-    }
-    if authority.contains('@') {
+    let (raw_authority, tail) = rest.split_at(split_at);
+    if raw_authority.contains('@') {
         return Err(WsError::InvalidUrl(
             "userinfo is not permitted in WebSocket URLs".to_string(),
         ));
     }
 
-    let default_port = if tls { 443 } else { 80 };
-    let (host, port) = if let Some(after_bracket) = authority.strip_prefix('[') {
-        let Some((ipv6, port_tail)) = after_bracket.split_once(']') else {
-            return Err(WsError::InvalidUrl("unclosed IPv6 host".to_string()));
-        };
-        let port = if let Some(port_str) = port_tail.strip_prefix(':') {
-            port_str
-                .parse::<u16>()
-                .map_err(|_| WsError::InvalidUrl("invalid port".to_string()))?
-        } else if port_tail.is_empty() {
-            default_port
-        } else {
-            return Err(WsError::InvalidUrl("malformed authority".to_string()));
-        };
-        (ipv6.to_string(), port)
-    } else if let Some((h, port_str)) = authority.rsplit_once(':') {
-        let port = port_str
-            .parse::<u16>()
-            .map_err(|_| WsError::InvalidUrl("invalid port".to_string()))?;
-        (h.to_string(), port)
-    } else {
-        (authority.to_string(), default_port)
+    // Use `bravebot_core::url` helpers once for host and socket (CMP-001).
+    let Some(host) = host_of(&http_url) else {
+        return Err(WsError::InvalidUrl("missing or invalid host".to_string()));
+    };
+    let Some(socket) = socket_of(&http_url) else {
+        return Err(WsError::InvalidUrl(
+            "missing or invalid socket/port".to_string(),
+        ));
     };
 
-    if host.is_empty() {
-        return Err(WsError::InvalidUrl("empty host".to_string()));
-    }
-    if !tls && !is_loopback_host(&host) {
+    let (_, host_port) = socket
+        .split_once("://")
+        .ok_or_else(|| WsError::InvalidUrl("malformed socket".to_string()))?;
+    let (_, port_str) = host_port
+        .rsplit_once(':')
+        .ok_or_else(|| WsError::InvalidUrl("missing port".to_string()))?;
+    let port = port_str
+        .parse::<u16>()
+        .map_err(|_| WsError::InvalidUrl("invalid port".to_string()))?;
+
+    let bare_host = host.trim_matches(['[', ']']).to_string();
+    if !tls && !is_loopback_host(&bare_host) {
         return Err(WsError::SchemeRefused(
             "ws:// is permitted only for loopback hosts; use wss://".to_string(),
         ));
     }
 
+    let default_port = if tls { 443 } else { 80 };
     let path_and_query = tail.split('#').next().unwrap_or("");
     let request_target = if path_and_query.is_empty() {
         "/".to_string()
@@ -193,36 +207,25 @@ fn parse_target(url: &str) -> Result<ParsedTarget, WsError> {
     };
 
     let host_header = if port == default_port {
-        if host.contains(':') {
-            format!("[{host}]")
+        if bare_host.contains(':') {
+            format!("[{bare_host}]")
         } else {
-            host.clone()
+            bare_host.clone()
         }
-    } else if host.contains(':') {
-        format!("[{host}]:{port}")
+    } else if bare_host.contains(':') {
+        format!("[{bare_host}]:{port}")
     } else {
-        format!("{host}:{port}")
+        format!("{bare_host}:{port}")
     };
 
     Ok(ParsedTarget {
         tls,
-        host,
+        policy_url: http_url,
+        host: bare_host,
         port,
         host_header,
         request_target,
     })
-}
-
-fn tls_client_config() -> Result<Arc<rustls::ClientConfig>, WsError> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|err| WsError::Tls(err.to_string()))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(Arc::new(config))
 }
 
 fn compute_accept_key(client_key: &str) -> String {
@@ -239,8 +242,8 @@ fn random_bytes<const N: usize>(rng: &SystemRandom) -> Result<[u8; N], WsError> 
     Ok(buf)
 }
 
-/// Read HTTP headers until `\r\n\r\n`, returning the header text and any leftover bytes already read.
-fn read_http_head(stream: &mut WsStream) -> Result<(String, Vec<u8>), WsError> {
+/// Read HTTP headers until `\r\n\r\n`, returning the header text.
+fn read_http_head(stream: &mut impl Read) -> Result<String, WsError> {
     let mut buf = Vec::with_capacity(512);
     let mut byte = [0u8; 1];
     while buf.len() < MAX_HANDSHAKE_BYTES {
@@ -254,9 +257,8 @@ fn read_http_head(stream: &mut WsStream) -> Result<(String, Vec<u8>), WsError> {
         }
         buf.push(byte[0]);
         if buf.ends_with(b"\r\n\r\n") {
-            let head = String::from_utf8(buf)
-                .map_err(|_| WsError::Handshake("non-UTF-8 handshake headers".to_string()))?;
-            return Ok((head, Vec::new()));
+            return String::from_utf8(buf)
+                .map_err(|_| WsError::Handshake("non-UTF-8 handshake headers".to_string()));
         }
     }
     Err(WsError::Handshake(
@@ -264,63 +266,119 @@ fn read_http_head(stream: &mut WsStream) -> Result<(String, Vec<u8>), WsError> {
     ))
 }
 
+fn dial_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, WsError> {
+    let addr_str = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let mut addrs = addr_str
+        .to_socket_addrs()
+        .map_err(|err| WsError::Connect(err.to_string()))?;
+    let Some(first_addr) = addrs.next() else {
+        return Err(WsError::Connect(
+            "host resolved to no addresses".to_string(),
+        ));
+    };
+
+    let mut last_err = None;
+    for addr in std::iter::once(first_addr).chain(addrs) {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(tcp) => {
+                let _ = tcp.set_nodelay(true);
+                let _ = tcp.set_read_timeout(Some(timeout));
+                let _ = tcp.set_write_timeout(Some(timeout));
+                return Ok(tcp);
+            }
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(WsError::Connect(
+        last_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "could not connect".to_string()),
+    ))
+}
+
+fn open_proxy_tunnel(
+    proxy: &ProxyHop,
+    target_host: &str,
+    target_port: u16,
+    timeout: Duration,
+) -> Result<TcpStream, WsError> {
+    if proxy.tls {
+        return Err(WsError::Connect(
+            "HTTPS proxy tunneling for WebSockets is not supported; use an HTTP proxy".to_string(),
+        ));
+    }
+    let mut tcp = dial_tcp(&proxy.host, proxy.port, timeout)?;
+    let authority = if target_host.contains(':') {
+        format!("[{target_host}]:{target_port}")
+    } else {
+        format!("{target_host}:{target_port}")
+    };
+    let mut req = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
+    if let Some(auth) = &proxy.auth_header {
+        req.push_str("Proxy-Authorization: ");
+        req.push_str(auth);
+        req.push_str("\r\n");
+    }
+    req.push_str("\r\n");
+    tcp.write_all(req.as_bytes())
+        .map_err(|err| WsError::Connect(err.to_string()))?;
+    tcp.flush()
+        .map_err(|err| WsError::Connect(err.to_string()))?;
+
+    let head = read_http_head(&mut tcp)?;
+    let status = head.split("\r\n").next().unwrap_or("");
+    if !status.starts_with("HTTP/1.1 200") && !status.starts_with("HTTP/1.0 200") {
+        return Err(WsError::Connect(format!(
+            "proxy refused CONNECT tunnel: {status}"
+        )));
+    }
+    Ok(tcp)
+}
+
 /// An active blocking RFC 6455 WebSocket connection.
 pub struct WebSocket {
     stream: WsStream,
     is_client: bool,
     rng: SystemRandom,
-    pending: Vec<u8>,
-    pending_pos: usize,
     read_timeout: Option<Duration>,
 }
 
 impl WebSocket {
-    /// Open a WebSocket connection to `url` with the given extra HTTP upgrade headers.
-    pub fn connect(
+    /// Open a policy-gated WebSocket connection to `url` using the shared [`Transport`]
+    /// (honouring NET-1, NET-7, and NET-8).
+    pub fn connect<S: Sink>(
+        policy: &mut Policy<'_, S>,
+        url: &str,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<Self, WsError> {
+        Self::connect_with_transport(policy, Transport::shared(), url, headers, timeout)
+    }
+
+    /// Open a policy-gated WebSocket connection to `url` against an explicit [`Transport`].
+    pub fn connect_with_transport<S: Sink>(
+        policy: &mut Policy<'_, S>,
+        transport: &Transport,
         url: &str,
         headers: &[(&str, &str)],
         timeout: Duration,
     ) -> Result<Self, WsError> {
         let target = parse_target(url)?;
-        let addr_str = if target.host.contains(':') {
-            format!("[{}]:{}", target.host, target.port)
-        } else {
-            format!("{}:{}", target.host, target.port)
-        };
+        policy
+            .before_network(&target.policy_url)
+            .map_err(WsError::Policy)?;
 
-        let mut addrs = addr_str
-            .to_socket_addrs()
-            .map_err(|err| WsError::Connect(err.to_string()))?;
-        let Some(first_addr) = addrs.next() else {
-            return Err(WsError::Connect(
-                "host resolved to no addresses".to_string(),
-            ));
+        let tcp = match transport.proxy_for(&target.host) {
+            Some(proxy) => open_proxy_tunnel(&proxy, &target.host, target.port, timeout)?,
+            None => dial_tcp(&target.host, target.port, timeout)?,
         };
-
-        let mut last_err = None;
-        let mut connected = None;
-        for addr in std::iter::once(first_addr).chain(addrs) {
-            match TcpStream::connect_timeout(&addr, timeout) {
-                Ok(tcp) => {
-                    connected = Some(tcp);
-                    break;
-                }
-                Err(err) => last_err = Some(err),
-            }
-        }
-        let tcp = connected.ok_or_else(|| {
-            WsError::Connect(
-                last_err
-                    .map(|e| e.to_string())
-                    .unwrap_or_else(|| "could not connect".to_string()),
-            )
-        })?;
-        let _ = tcp.set_nodelay(true);
-        let _ = tcp.set_read_timeout(Some(timeout));
-        let _ = tcp.set_write_timeout(Some(timeout));
 
         let mut stream = if target.tls {
-            let tls_config = tls_client_config()?;
+            let tls_config = transport.rustls_client_config().map_err(WsError::Tls)?;
             let server_name = ServerName::try_from(target.host.clone())
                 .map_err(|err| WsError::Tls(err.to_string()))?;
             let conn = rustls::ClientConnection::new(tls_config, server_name)
@@ -364,7 +422,7 @@ impl WebSocket {
             .flush()
             .map_err(|err| WsError::Handshake(err.to_string()))?;
 
-        let (head, pending) = read_http_head(&mut stream)?;
+        let head = read_http_head(&mut stream)?;
         let mut lines = head.split("\r\n");
         let status_line = lines.next().unwrap_or("");
         if !status_line.starts_with("HTTP/1.1 101") {
@@ -392,8 +450,6 @@ impl WebSocket {
             stream,
             is_client: true,
             rng,
-            pending,
-            pending_pos: 0,
             read_timeout: Some(timeout),
         })
     }
@@ -406,14 +462,10 @@ impl WebSocket {
         let peer = stream
             .peer_addr()
             .map_err(|err| WsError::Io(err.to_string()))?;
-        if !peer.ip().is_loopback() {
-            return Err(WsError::SchemeRefused(
-                "accept_loopback only accepts loopback peers".to_string(),
-            ));
-        }
+        check_loopback_peer(peer)?;
         let _ = stream.set_nodelay(true);
         let mut ws_stream = WsStream::Plain(stream);
-        let (head, pending) = read_http_head(&mut ws_stream)?;
+        let head = read_http_head(&mut ws_stream)?;
 
         let mut captured_headers = Vec::new();
         let mut ws_key = None;
@@ -451,8 +503,6 @@ impl WebSocket {
                 stream: ws_stream,
                 is_client: false,
                 rng: SystemRandom::new(),
-                pending,
-                pending_pos: 0,
                 read_timeout: None,
             },
             captured_headers,
@@ -579,14 +629,6 @@ impl WebSocket {
     ) -> Result<bool, WsError> {
         let mut offset = 0;
         while offset < buf.len() {
-            if self.pending_pos < self.pending.len() {
-                let avail = (self.pending.len() - self.pending_pos).min(buf.len() - offset);
-                buf[offset..offset + avail]
-                    .copy_from_slice(&self.pending[self.pending_pos..self.pending_pos + avail]);
-                self.pending_pos += avail;
-                offset += avail;
-                continue;
-            }
             match self.stream.read(&mut buf[offset..]) {
                 Ok(0) => return Err(WsError::Closed),
                 Ok(n) => offset += n,
@@ -682,6 +724,10 @@ fn decode_data_message(opcode: u8, payload: Vec<u8>) -> Result<Option<WsMessage>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transport::TrustRoots;
+    use bravebot_core::capability::CapabilitySet;
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::path::PathBuf;
 
     #[test]
     fn parses_wss_default_and_explicit_ports() {
@@ -690,6 +736,7 @@ mod tests {
             target,
             ParsedTarget {
                 tls: true,
+                policy_url: "https://api.openai.com/v1/realtime?model=gpt-realtime".to_string(),
                 host: "api.openai.com".to_string(),
                 port: 443,
                 host_header: "api.openai.com".to_string(),
@@ -730,10 +777,75 @@ mod tests {
 
     #[test]
     fn rfc6455_accept_key_matches_spec_vector() {
-        // RFC 6455 §1.3 test vector.
         assert_eq!(
             compute_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
             "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
         );
+    }
+
+    #[test]
+    fn accept_loopback_refuses_non_loopback_peer() {
+        let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 10)), 12345);
+        assert!(matches!(
+            check_loopback_peer(remote),
+            Err(WsError::SchemeRefused(_))
+        ));
+        let local = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 12345);
+        assert!(check_loopback_peer(local).is_ok());
+    }
+
+    #[test]
+    fn connect_without_fetch_capability_is_refused() {
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "voice connect");
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            CapabilitySet::none(),
+            &mut sink,
+        )
+        .unwrap();
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            "wss://api.openai.com/v1/realtime",
+            &[],
+            Duration::from_secs(1),
+        );
+        assert!(matches!(err, Err(WsError::Policy(_))));
+    }
+
+    #[test]
+    fn transport_roots_refuse_when_named_roots_trust_nothing() {
+        let empty_named = Transport::stated(
+            TrustRoots::Named {
+                file: Some(PathBuf::from("/nonexistent/ca-bundle.pem")),
+                directory: None,
+            },
+            None,
+            None,
+        );
+        assert!(empty_named.trusts_nothing());
+        assert!(empty_named.rustls_client_config().is_err());
+
+        let bundled = Transport::stated(TrustRoots::Bundled, None, None);
+        assert!(bundled.rustls_client_config().is_ok());
+    }
+
+    #[test]
+    fn transport_proxy_selection_honours_no_proxy() {
+        let transport = Transport::stated(
+            TrustRoots::Bundled,
+            Some("http://proxy.internal:8080"),
+            Some("127.0.0.1,.corp.local"),
+        );
+        let external = transport.proxy_for("api.openai.com").unwrap();
+        assert_eq!(external.host, "proxy.internal");
+        assert_eq!(external.port, 8080);
+
+        assert!(transport.proxy_for("127.0.0.1").is_none());
+        assert!(transport.proxy_for("voice.corp.local").is_none());
     }
 }

@@ -79,17 +79,68 @@ pub struct VoiceHandle {
     worker: Option<JoinHandle<()>>,
 }
 
+impl std::fmt::Debug for VoiceHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceHandle")
+            .field("model", &self.model)
+            .field("voice", &self.voice)
+            .finish()
+    }
+}
+
 impl VoiceHandle {
-    /// Start a live voice session using native `cpal` audio and the configured provider.
-    pub fn start_live(config: &VoiceConfig) -> Result<Self, String> {
-        let audio = CpalAudio::open().map_err(|err| err.to_string())?;
-        let provider = OpenAiRealtime::connect(config).map_err(|err| err.to_string())?;
-        Ok(Self::start_with(
-            Box::new(provider),
-            Box::new(audio),
-            config.model.clone(),
-            config.voice.clone(),
-        ))
+    /// Start a live voice session asynchronously on a background worker thread.
+    ///
+    /// Returns immediately in [`VoiceState::Connecting`] so the caller's event loop never blocks
+    /// on audio-device setup, DNS, TCP connect, or the TLS/WebSocket handshake. Connection and
+    /// audio failures are delivered as [`VoiceEvent::Error`] followed by [`VoiceEvent::Stopped`].
+    pub fn start_live(config: VoiceConfig) -> Self {
+        let model = config.model.clone();
+        let voice = config.voice.clone();
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+
+        let worker = thread::Builder::new()
+            .name("bravebot-voice".to_string())
+            .spawn(move || {
+                let _ = event_tx.send(VoiceEvent::StateChanged(VoiceState::Connecting));
+                let audio = match CpalAudio::open() {
+                    Ok(audio) => audio,
+                    Err(err) => {
+                        let _ = event_tx.send(VoiceEvent::Error(err.to_string()));
+                        let _ = event_tx.send(VoiceEvent::StateChanged(VoiceState::Off));
+                        let _ = event_tx.send(VoiceEvent::Stopped);
+                        return;
+                    }
+                };
+                if matches!(
+                    cmd_rx.try_recv(),
+                    Ok(VoiceCommand::Stop) | Err(TryRecvError::Disconnected)
+                ) {
+                    let _ = event_tx.send(VoiceEvent::StateChanged(VoiceState::Off));
+                    let _ = event_tx.send(VoiceEvent::Stopped);
+                    return;
+                }
+                let provider = match OpenAiRealtime::connect(&config) {
+                    Ok(provider) => provider,
+                    Err(err) => {
+                        let _ = event_tx.send(VoiceEvent::Error(err.to_string()));
+                        let _ = event_tx.send(VoiceEvent::StateChanged(VoiceState::Off));
+                        let _ = event_tx.send(VoiceEvent::Stopped);
+                        return;
+                    }
+                };
+                run_voice_loop(Box::new(provider), Box::new(audio), cmd_rx, event_tx);
+            })
+            .ok();
+
+        Self {
+            model,
+            voice,
+            cmd_tx,
+            event_rx,
+            worker,
+        }
     }
 
     /// Start a voice session with an injectable [`VoiceProvider`] and [`AudioIO`].

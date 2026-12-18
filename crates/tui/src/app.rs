@@ -385,6 +385,15 @@ fn carry_out_while_working(
         Action::CrashReports(word) => session.answer_while_working(|session| {
             crate::crash_reports_command::run(session, &word, beside.managed);
         }),
+        Action::Voice(argument) => session.answer_while_working(|session| {
+            handle_voice_command(session, beside.config, &argument);
+        }),
+        Action::ToggleVoice => session.answer_while_working(|session| {
+            toggle_voice(session, beside.config);
+        }),
+        Action::ToggleVoiceMute => session.answer_while_working(|session| {
+            toggle_mute(session);
+        }),
         Action::CopyReply(text) => session.answer_while_working(|session| {
             copy_reply(session, &text, crate::clipboard::copy);
         }),
@@ -3128,16 +3137,15 @@ fn event_loop(
     let mut face_held = crate::avatar::look_now();
     // The request for a suggestion that has gone out and not yet answered, if one has (INPUT-43).
     let mut suggesting: Option<Suggesting> = None;
-    // Active live voice-to-voice session, when voice mode is turned on.
-    let mut voice: Option<bravebot_voice::VoiceHandle> = None;
 
     loop {
-        if let Some(delegated) = drain_voice_events(&mut session, &mut voice, &mut needs_draw) {
+        if let Some(delegated) = drain_voice_events(&mut session, &mut needs_draw) {
             if needs_draw {
                 redraw(terminal, &mut session)?;
                 drawn_at = Instant::now();
             }
             let before = session.transcript.len();
+            let prompt = session.start_voice_task(delegated.task);
             let mut held = Held {
                 session: &mut session,
                 conversation: &mut conversation,
@@ -3148,9 +3156,9 @@ fn event_loop(
                 settings: &settings,
                 run_settings: &run_settings,
             };
-            suggesting = held.submit(terminal, config, delegated.task)?;
+            suggesting = held.submit_with_author(terminal, config, prompt, Wrote::TheDriver)?;
             let summary = held.session.voice_task_summary_since(before);
-            if let Some(handle) = voice.as_ref() {
+            if let Some(handle) = held.session.voice_handle() {
                 handle.complete_task(delegated.call_id, summary);
             }
             needs_draw = true;
@@ -3316,10 +3324,10 @@ fn event_loop(
                 &bravebot_config::Managed::load(),
             ),
             Action::Voice(argument) => {
-                handle_voice_command(held.session, config, &mut voice, &argument);
+                handle_voice_command(held.session, config, &argument);
             }
-            Action::ToggleVoice => toggle_voice(held.session, config, &mut voice),
-            Action::ToggleVoiceMute => toggle_mute(held.session, &mut voice),
+            Action::ToggleVoice => toggle_voice(held.session, config),
+            Action::ToggleVoiceMute => toggle_mute(held.session),
             Action::ChooseEditing => choose_editing(terminal, held.session),
             Action::AddDirectory(directory) => held.add_directory_command(&directory),
             Action::CloseDirectory(directory) => held.close_directory_command(&directory),

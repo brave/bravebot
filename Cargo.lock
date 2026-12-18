@@ -661,6 +661,7 @@ version = "0.26.0"
 dependencies = [
  "base64 0.22.1",
  "bravebot-config",
+ "bravebot-core",
  "bravebot-net",
  "libc",
  "serde",

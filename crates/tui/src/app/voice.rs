@@ -3,12 +3,14 @@
 //! Keeps voice session management separate from bravebot's turn/tool-calling logic:
 //! - Spoken user and assistant transcripts are appended to the session transcript.
 //! - When the voice model calls `run_task`, this module surfaces the task to `event_loop`, which
-//!   runs it through bravebot's normal `Held::submit` turn loop (planner, policy, approvals, tools)
-//!   and hands the resulting trusted summary back to the voice session to speak aloud.
+//!   begins the turn via `Session::start_voice_task` and runs it through `Held::submit_with_author`
+//!   with `Wrote::TheDriver` (so `@path` in the voice model's words never vouches for a file), then
+//!   hands the resulting summary back to the voice session to speak aloud.
 
 use crate::command_table::{VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_STATUS};
 use crate::state::{Entry, Session};
 use bravebot_config::Config;
+use bravebot_i18n::t;
 use bravebot_voice::{VoiceEvent, VoiceHandle, resolve_voice_config};
 
 /// A delegated task requested by the voice model for bravebot's planner to execute.
@@ -18,128 +20,115 @@ pub(super) struct DelegatedVoiceTask {
 }
 
 /// Handle `/voice [on | off | mute | status]`.
-pub(super) fn handle_voice_command(
-    session: &mut Session,
-    config: &Config,
-    voice: &mut Option<VoiceHandle>,
-    argument: &str,
-) {
+pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argument: &str) {
     let word = argument.trim().to_ascii_lowercase();
     match word.as_str() {
-        "" => toggle_voice(session, config, voice),
+        "" => toggle_voice(session, config),
         VOICE_ON => {
-            if voice.is_some() {
-                session.transcript.push(Entry::system(
-                    "Voice mode is already active (F8 to mute, F7 or /voice off to stop).",
-                ));
+            if session.voice_handle().is_some() {
+                session
+                    .transcript
+                    .push(Entry::system(t!(voice_already_active)));
             } else {
-                start_voice(session, config, voice);
+                start_voice(session, config);
             }
         }
         VOICE_OFF => {
-            if voice.is_some() {
-                stop_voice(session, voice);
+            if session.voice_handle().is_some() {
+                stop_voice(session);
             } else {
                 session
                     .transcript
-                    .push(Entry::system("Voice mode is already off."));
+                    .push(Entry::system(t!(voice_already_off)));
             }
         }
-        VOICE_MUTE => toggle_mute(session, voice),
-        VOICE_STATUS => report_voice_status(session, voice.as_ref()),
+        VOICE_MUTE => toggle_mute(session),
+        VOICE_STATUS => report_voice_status(session),
         other => {
-            session.transcript.push(Entry::system(format!(
-                "Unknown /voice option `{other}`. Use: /voice [on | off | mute | status]"
-            )));
+            session
+                .transcript
+                .push(Entry::system(t!(voice_unknown_option, option = other)));
         }
     }
 }
 
-/// Toggle voice mode on or off (`Alt-R` or bare `/voice`).
-pub(super) fn toggle_voice(
-    session: &mut Session,
-    config: &Config,
-    voice: &mut Option<VoiceHandle>,
-) {
-    if voice.is_some() {
-        stop_voice(session, voice);
+/// Toggle voice mode on or off (`F7` or bare `/voice`).
+pub(super) fn toggle_voice(session: &mut Session, config: &Config) {
+    if session.voice_handle().is_some() {
+        stop_voice(session);
     } else {
-        start_voice(session, config, voice);
+        start_voice(session, config);
     }
 }
 
-/// Toggle microphone mute while voice mode is active (`Alt-M` or `/voice mute`).
-pub(super) fn toggle_mute(session: &mut Session, voice: &mut Option<VoiceHandle>) {
-    let Some(handle) = voice.as_ref() else {
-        session.transcript.push(Entry::system(
-            "Voice mode is off. Run /voice or press F7 to start it.",
-        ));
+/// Toggle microphone mute while voice mode is active (`F8` or `/voice mute`).
+pub(super) fn toggle_mute(session: &mut Session) {
+    let next_muted = !session.voice().muted;
+    let Some(handle) = session.voice_handle() else {
+        session.transcript.push(Entry::system(t!(voice_off_hint)));
         return;
     };
-    let next_muted = !session.voice().muted;
     handle.set_muted(next_muted);
     session.set_voice_muted(next_muted);
     let note = if next_muted {
-        "Voice microphone muted (F8 to unmute)."
+        t!(voice_muted)
     } else {
-        "Voice microphone unmuted."
+        t!(voice_unmuted)
     };
     session.transcript.push(Entry::system(note));
 }
 
-/// Start a live voice-to-voice session.
-fn start_voice(session: &mut Session, config: &Config, voice: &mut Option<VoiceHandle>) {
+/// Start a live voice-to-voice session asynchronously (never blocks the event loop).
+fn start_voice(session: &mut Session, config: &Config) {
     let voice_config = match resolve_voice_config(config) {
         Ok(cfg) => cfg,
         Err(err) => {
             session
                 .transcript
-                .push(Entry::failure(format!("Could not start voice mode: {err}")));
+                .push(Entry::failure(t!(voice_start_failed, error = err)));
             return;
         }
     };
 
-    match VoiceHandle::start_live(&voice_config) {
-        Ok(handle) => {
-            let model = handle.model().to_string();
-            let persona = handle.voice().to_string();
-            session.set_voice_active(model.clone(), persona.clone());
-            *voice = Some(handle);
-            session.transcript.push(Entry::system(format!(
-                "Voice mode active ({model}, voice: {persona}). Speak naturally; F8 mutes, F7 or /voice off stops."
-            )));
-        }
-        Err(err) => {
-            session.set_voice_off();
-            session
-                .transcript
-                .push(Entry::failure(format!("Could not start voice mode: {err}")));
-        }
-    }
+    let model = voice_config.model.clone();
+    let persona = voice_config.voice.clone();
+    let handle = VoiceHandle::start_live(voice_config);
+    session.set_voice_active(model.clone(), persona.clone());
+    *session.voice_handle_mut() = Some(handle);
+    session.transcript.push(Entry::system(t!(
+        voice_started,
+        model = model,
+        voice = persona
+    )));
 }
 
 /// Stop an active voice-to-voice session.
-pub(super) fn stop_voice(session: &mut Session, voice: &mut Option<VoiceHandle>) {
-    if let Some(mut handle) = voice.take() {
+pub(super) fn stop_voice(session: &mut Session) {
+    if let Some(mut handle) = session.voice_handle_mut().take() {
         handle.stop();
     }
     session.set_voice_off();
-    session
-        .transcript
-        .push(Entry::system("Voice mode stopped."));
+    session.transcript.push(Entry::system(t!(voice_stopped)));
 }
 
 /// Print current voice mode status into the transcript.
-fn report_voice_status(session: &mut Session, voice: Option<&VoiceHandle>) {
-    let line = match voice {
-        Some(handle) => format!(
-            "Voice mode: {} (model: {}, voice: {}, muted: {})",
-            session.voice().state.label(),
-            handle.model(),
-            handle.voice(),
-            if session.voice().muted { "yes" } else { "no" },
-        ),
-        None => "Voice mode: off (run /voice or press F7 to start).".to_string(),
+fn report_voice_status(session: &mut Session) {
+    let line = match session.voice_handle() {
+        Some(handle) => {
+            let muted = if session.voice().muted {
+                t!(voice_muted_yes)
+            } else {
+                t!(voice_muted_no)
+            };
+            t!(
+                voice_status_active,
+                state = session.voice().state.label(),
+                model = handle.model(),
+                voice = handle.voice(),
+                muted = muted
+            )
+        }
+        None => t!(voice_status_off).to_string(),
     };
     session.transcript.push(Entry::system(line));
 }
@@ -149,44 +138,48 @@ fn report_voice_status(session: &mut Session, voice: Option<&VoiceHandle>) {
 /// Returns a [`DelegatedVoiceTask`] if the voice model asked bravebot's planner to execute a task.
 pub(super) fn drain_voice_events(
     session: &mut Session,
-    voice: &mut Option<VoiceHandle>,
     needs_draw: &mut bool,
 ) -> Option<DelegatedVoiceTask> {
-    let mut stopped = false;
-    let mut delegated = None;
-
-    if let Some(handle) = voice.as_ref() {
+    let mut events = Vec::new();
+    if let Some(handle) = session.voice_handle() {
         while let Some(event) = handle.try_recv() {
-            *needs_draw = true;
-            session.apply_voice_event(&event);
-            match event {
-                VoiceEvent::UserSaid(text) => {
-                    session.record_voice_user(&text);
-                }
-                VoiceEvent::AssistantSaid(text) => {
-                    session.record_voice_assistant(&text);
-                }
-                VoiceEvent::RunTask { call_id, task } => {
-                    delegated = Some(DelegatedVoiceTask { call_id, task });
-                    // Process the task before draining further events so ordering stays linear.
-                    break;
-                }
-                VoiceEvent::Error(message) => {
-                    session
-                        .transcript
-                        .push(Entry::failure(format!("Voice error: {message}")));
-                }
-                VoiceEvent::Stopped => {
-                    stopped = true;
-                    break;
-                }
-                VoiceEvent::StateChanged(_) | VoiceEvent::AssistantDelta(_) => {}
+            let stop_draining = matches!(event, VoiceEvent::RunTask { .. } | VoiceEvent::Stopped);
+            events.push(event);
+            if stop_draining {
+                break;
             }
         }
     }
 
+    let mut stopped = false;
+    let mut delegated = None;
+    for event in events {
+        *needs_draw = true;
+        session.apply_voice_event(&event);
+        match event {
+            VoiceEvent::UserSaid(text) => {
+                session.record_voice_user(&text);
+            }
+            VoiceEvent::AssistantSaid(text) => {
+                session.record_voice_assistant(&text);
+            }
+            VoiceEvent::RunTask { call_id, task } => {
+                delegated = Some(DelegatedVoiceTask { call_id, task });
+            }
+            VoiceEvent::Error(message) => {
+                session
+                    .transcript
+                    .push(Entry::failure(t!(voice_error, error = message)));
+            }
+            VoiceEvent::Stopped => {
+                stopped = true;
+            }
+            VoiceEvent::StateChanged(_) | VoiceEvent::AssistantDelta(_) => {}
+        }
+    }
+
     if stopped {
-        *voice = None;
+        *session.voice_handle_mut() = None;
         session.set_voice_off();
     }
 
@@ -197,7 +190,7 @@ pub(super) fn drain_voice_events(
 mod tests {
     use super::*;
     use crate::app::{Action, handle_key, handle_key_while_working};
-    use crate::state::Speaker;
+    use crate::state::{Speaker, Status};
     use bravebot_voice::{
         ClientCommand, NullAudio, ProviderEvent, VoiceError, VoiceProvider, VoiceState,
     };
@@ -305,7 +298,7 @@ mod tests {
                 },
             ]),
         };
-        let mut voice = Some(VoiceHandle::start_with(
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with(
             Box::new(provider),
             Box::new(NullAudio::default()),
             "gpt-realtime".to_string(),
@@ -316,7 +309,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut delegated = None;
         while Instant::now() < deadline && delegated.is_none() {
-            delegated = drain_voice_events(&mut session, &mut voice, &mut needs_draw);
+            delegated = drain_voice_events(&mut session, &mut needs_draw);
             if delegated.is_none() {
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -339,6 +332,13 @@ mod tests {
                 && e.text == "Sure, I will have bravebot inspect Cargo.toml."
         }));
 
+        // Verify start_voice_task begins the turn properly (status, turn counter, transcript).
+        let turns_before = session.turns;
+        let submitted = session.start_voice_task(delegated.task);
+        assert_eq!(submitted, "read and summarize Cargo.toml");
+        assert_eq!(session.status, Status::Working);
+        assert_eq!(session.turns, turns_before + 1);
+
         // Verify summary extraction only reads entries after `before`.
         let before = session.transcript.len();
         session.transcript.push(Entry::assistant(
@@ -350,8 +350,40 @@ mod tests {
             "Workspace has 39 crates."
         );
 
-        stop_voice(&mut session, &mut voice);
-        assert!(voice.is_none());
+        stop_voice(&mut session);
+        assert!(session.voice_handle().is_none());
+        assert!(!session.voice_active());
+    }
+
+    #[test]
+    fn voice_command_and_mute_run_mid_turn() {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with(
+            Box::new(ScriptedProvider {
+                events: VecDeque::new(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+        session.start_voice_task("run tests".to_string());
+        assert_eq!(session.status, Status::Working);
+
+        // F8 mutes mid-turn.
+        toggle_mute(&mut session);
+        assert!(session.voice().muted);
+
+        // `/voice off` stops voice mid-turn.
+        let config = Config::from_lookup(|name| match name {
+            "SERVICES_KEY_AICHAT" => Some("test-key".to_string()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".to_string()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://example.invalid".to_string()),
+            _ => None,
+        })
+        .unwrap();
+        handle_voice_command(&mut session, &config, "off");
+        assert!(session.voice_handle().is_none());
         assert!(!session.voice_active());
     }
 

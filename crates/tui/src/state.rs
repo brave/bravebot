@@ -984,6 +984,9 @@ pub struct Session {
     references: Vec<bravebot_agent::links::Reference>,
     /// Live voice-to-voice session display state.
     voice: VoiceUi,
+    /// Running voice-to-voice worker handle, owned by the session so both the idle loop and the
+    /// mid-turn handler can mute or stop it.
+    voice_handle: Option<bravebot_voice::VoiceHandle>,
     /// What starts the browser for an address a click or `/open` named, which says whether it was
     /// started. A test names one that starts nothing.
     pub(crate) opens_an_address: fn(&str) -> bool,
@@ -1653,6 +1656,7 @@ impl Session {
             links_listed: None,
             references: Vec::new(),
             voice: VoiceUi::default(),
+            voice_handle: None,
             // A unit test that clicks a link must not start the tester's browser; it names an
             // opener of its own to see the address.
             #[cfg(test)]
