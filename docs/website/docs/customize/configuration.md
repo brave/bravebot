@@ -965,6 +965,11 @@ send text to each other's tasks with `message_session`, nothing is asked for eac
 delegate that has read content nobody vouched for cannot send. With it off, `team_board` is not
 offered and delegates cannot message each other.
 
+Instead of a list of tasks, `team_board` can start equal peers on one goal: give `goal`,
+`peer_count` (1 to 64) and `kind`. The peers `peer-1` to `peer-N` are told the goal and each
+other's ids and settle their parts through `message_session`. Nobody leads and you relay nothing.
+It cannot be mixed with `tasks`.
+
 In the terminal, with a board present, a key named in the hint below the box (F6 unless you moved
 it) opens a live view of the board. Type a number from `0` to `64` and press Enter to set the
 [board's target](../using/interactive-mode.md#pausing-new-swarm-tasks-or-changing-how-many-run-at-once).

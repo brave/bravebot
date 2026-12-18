@@ -2760,6 +2760,10 @@ pub fn team_may_call(
 /// answers a delegate's call to it as an unknown name.
 ///
 /// `kinds` is what `kind` accepts, the names of the delegate kinds this turn may start.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the text of the one tool's description and its schema, which the planner reads whole"
+)]
 pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
     let mut board = Tool::function(
         "team_board",
@@ -2775,7 +2779,13 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
          expected_revision, the revision the last answer named: the tasks are added after the ones \
          the board holds and may depend on them or on each other, nothing already on the board \
          changes, and a stale revision, a repeated id, an unknown dependency, a cycle or more than \
-         64 tasks in all refuses the whole append.",
+         64 tasks in all refuses the whole append. To start equal peers on one goal without \
+         writing their tasks, give goal, peer_count and kind instead of tasks: the driver starts \
+         that many delegates of that kind with no dependency, each told its own id, the same \
+         goal and the full roster, and told to divide the work among themselves with \
+         message_session. Nobody leads, no part is assigned and nothing is relayed through you. \
+         Give either tasks or those three, never both. The goal form only starts a new board, so \
+         do not combine it with expected_revision or acceptance; those stay with tasks.",
         json!({
             "type": "object",
             "properties": {
@@ -2786,9 +2796,29 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
                                     answer named to add the tasks to the board you wrote instead \
                                     of replacing it."
                 },
+                "goal": {
+                    "type": "string",
+                    "description": "Shared-goal launch, used instead of tasks. The one goal \
+                                    every peer works on, written so that it can be done \
+                                    without this conversation. Needs peer_count and kind."
+                },
+                "peer_count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": bravebot_core::board::MOST_TASKS,
+                    "description": "Shared-goal launch. How many equal peers to start on the \
+                                    goal. Needs goal and kind."
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": kinds,
+                    "description": "Shared-goal launch. The one kind of delegate every peer \
+                                    is. Needs goal and peer_count."
+                },
                 "tasks": {
                     "type": "array",
-                    "description": "The tasks of the team, at most 64.",
+                    "description": "The tasks of the team, at most 64. Leave out when you give \
+                                    goal, peer_count and kind.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -2850,8 +2880,7 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
                     },
                     "required": ["producer", "reviewer", "protected"]
                 }
-            },
-            "required": ["tasks"]
+            }
         }),
     );
     ask_why(&mut board);

@@ -4,9 +4,13 @@
 //! What is routing here is each task's `kind`, which the gate compares with the enumerated set.
 //! The call starts nothing: the board it returns is kept by the turn, and the driver starts a task
 //! when its dependencies are finished by the driver's own record.
+//!
+//! A board is written in one of two forms (TEAMBOARD-8): explicit `tasks`, or a shared `goal` with a
+//! `peer_count` and one `kind`, which the driver expands into that many ordinary tasks with no
+//! dependency before the gate sees them.
 
 use super::{Produced, Tools};
-use bravebot_core::board::{Proposed, ProposedAcceptance};
+use bravebot_core::board::{MOST_TASKS, Proposed, ProposedAcceptance};
 use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::Policy;
@@ -26,7 +30,7 @@ pub(super) fn team_board<S: Sink>(
     tools: &mut Tools<'_>,
     arguments: &Value,
 ) -> Produced {
-    let proposed = match tasks_in(arguments) {
+    let proposed = match proposed_in(arguments) {
         Ok(proposed) => proposed,
         Err(refusal) => return Produced::problem(refusal),
     };
@@ -187,6 +191,108 @@ fn acceptance_in(arguments: &Value) -> Result<Option<ProposedAcceptance>, String
         reviewer: id("reviewer")?,
         protected,
     }))
+}
+
+/// The inputs of the shared-goal form, which are mutually exclusive with `tasks` (TEAMBOARD-8).
+const SHARED_INPUTS: [&str; 3] = ["goal", "peer_count", "kind"];
+
+/// The tasks a `team_board` call declares: the explicit list, or the peers a shared goal expands
+/// into. A shared goal is one initial board, so it cannot append or name a checkpoint.
+fn proposed_in(arguments: &Value) -> Result<Vec<Proposed>, String> {
+    let given = |key: &str| !matches!(arguments.get(key), None | Some(Value::Null));
+    let shared: Vec<&str> = SHARED_INPUTS.into_iter().filter(|key| given(key)).collect();
+    if shared.is_empty() {
+        return tasks_in(arguments);
+    }
+    let named = shared.join(", ");
+    if given("tasks") {
+        return Err(format!(
+            "error: 'tasks' cannot be given with {named}; give either the explicit 'tasks' or a \
+             shared 'goal' with 'peer_count' and 'kind', not both"
+        ));
+    }
+    for key in ["expected_revision", "acceptance"] {
+        if given(key) {
+            return Err(format!(
+                "error: '{key}' cannot be given with a shared goal ({named}), which only launches \
+                 a new board; write explicit 'tasks' to append or to name a checkpoint"
+            ));
+        }
+    }
+    peers_in(arguments)
+}
+
+/// The peers of a shared goal: `peer_count` tasks named `peer-1` to `peer-N`, each of the one
+/// `kind`, none depending on another, each told the same goal and roster and its own id.
+///
+/// The count is bounded before any task is built, so a large number builds nothing. No role, leader
+/// or dependency is assigned: what each peer takes is for the peers to settle with each other through
+/// `message_session` (DELEGATE-42). A lone peer is told to do it all. A peer whose kind is not given
+/// `message_session` by its definition's `tools:` line is told to take the part its position in the
+/// roster names, since the driver does not widen what a kind may call.
+fn peers_in(arguments: &Value) -> Result<Vec<Proposed>, String> {
+    let goal = match arguments.get("goal") {
+        None | Some(Value::Null) => {
+            return Err("error: 'goal' is required with 'peer_count' and 'kind'".to_string());
+        }
+        Some(Value::String(goal)) if !goal.trim().is_empty() => goal,
+        Some(_) => return Err("error: 'goal' must be a non-empty string".to_string()),
+    };
+    let count = match arguments.get("peer_count") {
+        None | Some(Value::Null) => {
+            return Err("error: 'peer_count' is required with 'goal' and 'kind'".to_string());
+        }
+        Some(value) => value
+            .as_u64()
+            .and_then(|count| usize::try_from(count).ok())
+            .filter(|count| (1..=MOST_TASKS).contains(count))
+            .ok_or_else(|| {
+                format!("error: 'peer_count' must be a whole number from 1 to {MOST_TASKS}")
+            })?,
+    };
+    let kind = match arguments.get("kind") {
+        None | Some(Value::Null) => {
+            return Err("error: 'kind' is required with 'goal' and 'peer_count'".to_string());
+        }
+        Some(Value::String(kind)) => kind,
+        Some(_) => return Err("error: 'kind' must be a string".to_string()),
+    };
+    let ids: Vec<String> = (1..=count).map(|n| format!("peer-{n}")).collect();
+    let roster = ids.join(", ");
+    let how = if count == 1 {
+        "You are the only peer and nobody else works on this goal, so do all of it and do not \
+         message anyone. When it is done, report what you did and found."
+            .to_string()
+    } else {
+        format!(
+            "Nobody leads and nobody has assigned you a part. If message_session is among your \
+             tools, use it, with a peer's id as the target, to tell the other peers what you \
+             intend to take and to learn what they have taken. Settle the division of work with \
+             them directly, choose your own share, and do not duplicate work another peer has \
+             taken. Keep your messages few and short. If message_session is not among your tools, \
+             you cannot coordinate: take the part of the goal that comes from dividing it into \
+             {count} equal parts in the order of the ids, the one at your own position in the \
+             roster, and say in your report what you took. When your share is done, report what \
+             you did and found."
+        )
+    };
+    // The peers are read by `tasks_in` as a written list is, so they are labelled and checked as one.
+    let written: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            serde_json::json!({
+                "id": id,
+                "title": format!("Peer {id} of {count}"),
+                "instruction": format!(
+                    "You are {id}, one of {count} equal peers working on one shared goal.\n\n\
+                     Goal: {goal}\n\n\
+                     The peers, each with this same goal: {roster}.\n\n{how}"
+                ),
+                "kind": kind,
+            })
+        })
+        .collect();
+    tasks_in(&serde_json::json!({ "tasks": written }))
 }
 
 /// The tasks a `team_board` call declares, each field labelled as the tool layer labels every

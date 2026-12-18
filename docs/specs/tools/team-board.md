@@ -32,7 +32,7 @@ list is [todo-write.md](todo-write.md), which starts nothing and records nothing
 <a id="TEAMBOARD-1"></a>
 ### TEAMBOARD-1: `tasks[].kind` is routing and the field a person could approve; the rest is content
 
-The call takes one argument, `tasks`, a list. Each task has `id`, `title`, `instruction`,
+The call takes one argument, `tasks`, a list, or the shared-goal form ([TEAMBOARD-8](#TEAMBOARD-8)). Each task has `id`, `title`, `instruction`,
 `dependencies` and `kind`.
 
 - `kind` selects what the task's delegate holds, from the same fixed list `spawn_agent` takes
@@ -189,3 +189,36 @@ them, in the driver's words.
 `verified-by: bravebot_agent::team_board::a_checkpoint_that_does_not_stand_refuses_the_board_and_starts_nothing`
 `verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
 `verified-by: bravebot_agent::tools::tests::team_board::an_append_that_names_an_acceptance_is_refused_and_the_board_keeps_its_checkpoint`
+
+<a id="TEAMBOARD-8"></a>
+### TEAMBOARD-8: a shared goal with a peer count and a kind is written as that many ordinary tasks
+
+Instead of `tasks`, the call may give `goal`, `peer_count` and `kind`: a non-empty string, a whole
+number from 1 to 64 and a `kind` from the list ([TEAMBOARD-1](#TEAMBOARD-1)). The tool writes
+`peer_count` ordinary tasks, `peer-1` to `peer-N`, each of that `kind`, with no dependency and no
+isolation, and the driver starts them as it starts any board's tasks ([DELEGATE-38](../delegation.md#DELEGATE-38)).
+The board is then read as an explicit one is: the same gate ([TEAMBOARD-3](#TEAMBOARD-3),
+[TEAMBOARD-4](#TEAMBOARD-4)), the same checks ([TEAMBOARD-2](#TEAMBOARD-2)), the same saved board.
+
+Each task's instruction holds that task's own id, the one `goal` and the roster of every peer's id, and
+tells the delegate that nobody leads and nobody has assigned it a part, so it settles with the other
+peers, by `message_session` ([DELEGATE-42](../delegation.md#DELEGATE-42)), what each takes. No peer is a
+leader, no role is assigned and the parent relays nothing; the peers' messages reach one another by
+the means every team's delegates have. A single peer has nobody to message, since a delegate may not
+message itself, so its instruction tells it to do all of the goal. A kind whose definition leaves
+`message_session` out of its `tools:` line is not widened: the instruction tells a peer that cannot
+send to take the equal part its own place in the roster names and to say so in its report. The ids
+are written by the tool, not by the planner, so they are stable across a save and a resume.
+
+The call is refused whole, and no task starts, when `tasks` is given with any of the three, when
+any of the three is missing or of the wrong type, when `peer_count` is not a whole number from 1 to 64
+(it is checked before any task is built, never clamped), when `goal` is empty, when `kind` is outside
+the list, or when `expected_revision` or `acceptance` is given: the form only starts a new board. The
+refusal names the input. A call with `tasks` is unchanged.
+
+`verified-by: bravebot_agent::tools::tests::team_board::a_shared_goal_launches_equal_peers_that_each_know_their_id_the_goal_and_the_roster`
+`verified-by: bravebot_agent::tools::tests::team_board::a_lone_shared_goal_peer_does_it_all_and_a_peer_without_message_session_has_a_fallback`
+`verified-by: bravebot_agent::tools::tests::team_board::a_shared_goal_that_mixes_forms_or_misses_an_input_is_refused_naming_the_input`
+`verified-by: bravebot_agent::tools::tests::team_board::a_shared_goal_is_held_to_the_same_gates_as_an_explicit_board`
+`verified-by: bravebot_agent::team_board::a_shared_goal_starts_equal_peers_that_each_see_their_id_the_goal_and_the_roster`
+`verified-by: bravebot_agent::team_board::a_shared_goal_mixed_with_tasks_starts_no_delegate_and_leaves_no_board`

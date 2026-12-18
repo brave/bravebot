@@ -2293,3 +2293,138 @@ fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
     );
     assert_eq!(asked.len(), 2, "each board's pair is put to the person");
 }
+
+const SHARED_GOAL: &str = "SHARED-GOAL-FIND-THE-FLAKY-TESTS";
+
+fn shared_goal_call(count: u32) -> String {
+    serde_json::json!({"goal": SHARED_GOAL, "peer_count": count, "kind": "reader"}).to_string()
+}
+
+/// TEAMBOARD-8, DELEGATE-37, DELEGATE-41, DELEGATE-42. A planner that gives a goal, a peer count and
+/// a kind starts that many peers with no task list. Each peer's first request holds its own id and
+/// no other peer's, the identical goal and the full roster, and is offered `message_session`. The
+/// board is the ordinary one: three tasks with no dependency, all finished, saved and restored
+/// with the same ids.
+///
+/// Rejects: a launch that starts fewer or more peers than asked, one that gives two peers one id or
+/// one peer another's, one that leaves the goal or the roster out of a request, a peer left without
+/// `message_session`, and a board that is not saved as an explicit one is.
+#[test]
+fn a_shared_goal_starts_equal_peers_that_each_see_their_id_the_goal_and_the_roster() {
+    let mut conversation = Conversation::new();
+    let bodies = run_turn(
+        "team-shared-goal",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![
+            the_planner(tool_request("team_board", &shared_goal_call(3))),
+            ("You are peer-3,", vec![reply_with("peer three done")]),
+            ("You are peer-2,", vec![reply_with("peer two done")]),
+            ("You are peer-1,", vec![reply_with("peer one done")]),
+        ],
+    );
+    for n in 1..=3 {
+        let own = format!("You are peer-{n},");
+        let requests = requests_of(&bodies, &own);
+        assert!(!requests.is_empty(), "peer-{n} never started");
+        for body in requests {
+            assert!(
+                body.contains(&format!("Goal: {SHARED_GOAL}")),
+                "peer-{n} was not given the goal"
+            );
+            assert!(
+                body.contains("peer-1, peer-2, peer-3"),
+                "peer-{n} was not given the roster"
+            );
+            assert!(
+                body.contains("one of 3 equal peers") && body.contains("message_session"),
+                "peer-{n} was not told to divide the work through message_session"
+            );
+            assert!(
+                tool_names(body)
+                    .iter()
+                    .any(|name| name == "message_session"),
+                "peer-{n} was not offered message_session"
+            );
+            for other in (1..=3).filter(|other| *other != n) {
+                assert!(
+                    !body.contains(&format!("You are peer-{other},")),
+                    "peer-{n} was told it is peer-{other}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        delegates(&bodies)
+            .iter()
+            .filter(|body| body.contains("You are peer-4,"))
+            .count(),
+        0,
+        "a fourth peer started"
+    );
+    let saved = conversation.snapshot().board;
+    let rows: Vec<_> = saved
+        .iter()
+        .map(|task| {
+            (
+                task.id.as_str(),
+                task.status.as_str(),
+                task.dependencies.len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("peer-1", "finished", 0),
+            ("peer-2", "finished", 0),
+            ("peer-3", "finished", 0)
+        ],
+        "the saved board"
+    );
+    let again: Vec<_> = round_trip(&conversation)
+        .snapshot()
+        .board
+        .into_iter()
+        .map(|task| (task.id, task.instruction))
+        .collect();
+    let first: Vec<_> = saved
+        .into_iter()
+        .map(|task| (task.id, task.instruction))
+        .collect();
+    assert_eq!(again, first, "the peers' identities changed over a resume");
+}
+
+/// TEAMBOARD-8. A call that mixes the two forms starts nobody and writes no board, and the planner
+/// is told which input is wrong.
+///
+/// Rejects: a launch that starts the peers, or the explicit tasks, of a refused call.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_shared_goal_mixed_with_tasks_starts_no_delegate_and_leaves_no_board() {
+    let mut mixed: serde_json::Value = serde_json::from_str(&shared_goal_call(2)).expect("json");
+    mixed["tasks"] =
+        serde_json::from_str::<serde_json::Value>(&two_tasks()).expect("json")["tasks"].clone();
+    let mut conversation = Conversation::new();
+    let bodies = run_turn(
+        "team-shared-goal-mixed",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![the_planner(tool_request("team_board", &mixed.to_string()))],
+    );
+    assert!(
+        delegates(&bodies).is_empty(),
+        "a delegate started from a refused call"
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.contains("'tasks' cannot be given with goal, peer_count, kind")),
+        "the planner was not told which input is wrong"
+    );
+    assert!(conversation.snapshot().board.is_empty(), "a board was kept");
+}

@@ -181,6 +181,219 @@ fn a_new_board_is_refused_while_a_task_of_the_old_one_is_running() {
     assert!(board.is_none());
 }
 
+// The shared-goal launch form (TEAMBOARD-8).
+
+fn shared(count: impl Into<serde_json::Value>) -> serde_json::Value {
+    let count: serde_json::Value = count.into();
+    json!({"goal": "Find the flaky tests", "peer_count": count, "kind": "reader"})
+}
+
+/// TEAMBOARD-8, DELEGATE-37. A goal, a peer count and one kind make that many tasks with stable
+/// ids, no dependency and no isolation, which all start at once. Every peer's instruction holds its
+/// own id, the identical goal, the full roster and the direction to divide the work through
+/// `message_session`, and none names a leader, a role or the parent. The board is the ordinary one:
+/// every task waits, and it survives a save and a restore with the same ids.
+///
+/// Rejects: a launch that hands every peer the same id, one that leaves out the roster or the goal,
+/// one that assigns a leader or a dependency, and a board that is not saved like an explicit one.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_shared_goal_launches_equal_peers_that_each_know_their_id_the_goal_and_the_roster() {
+    let (said, board) = board_call(&shared(json!(3)), true, Integrity::Trusted, |_| {});
+    assert!(said.contains("the board has 3 task(s)"), "{said}");
+    assert!(said.contains("peer-1, peer-2, peer-3"), "{said}");
+    let board = board.expect("the board reached the turn");
+    let ids: Vec<_> = board.tasks().iter().map(|task| task.id()).collect();
+    assert_eq!(ids, ["peer-1", "peer-2", "peer-3"]);
+    for task in board.tasks() {
+        assert!(task.dependencies().is_empty(), "{}", task.id());
+        assert_eq!(task.kind(), "reader");
+        assert_eq!(task.isolation(), None);
+        assert_eq!(task.status(), bravebot_core::board::Status::Waiting);
+        let brief = task.brief();
+        assert!(
+            brief.contains(&format!("You are {}, one of 3 equal peers", task.id())),
+            "{brief}"
+        );
+        assert!(brief.contains("Goal: Find the flaky tests\n"), "{brief}");
+        assert!(brief.contains("peer-1, peer-2, peer-3"), "{brief}");
+        assert!(
+            brief.contains("message_session") && brief.contains("do not duplicate"),
+            "{brief}"
+        );
+        let lower = brief.to_lowercase();
+        assert!(
+            lower.contains("nobody leads") && !lower.contains("leader is"),
+            "{brief}"
+        );
+    }
+    let others: Vec<_> = board.tasks()[0]
+        .brief()
+        .lines()
+        .filter(|line| line.starts_with("You are "))
+        .collect();
+    assert_eq!(others.len(), 1, "a peer was told it is more than one id");
+
+    let restored = Board::restored(board.rows());
+    let again: Vec<_> = restored.tasks().iter().map(|task| task.id()).collect();
+    assert_eq!(again, ids, "the ids changed over a save and a restore");
+    assert_eq!(restored.tasks()[2].brief(), board.tasks()[2].brief());
+}
+
+/// TEAMBOARD-8, DELEGATE-42. A lone peer has nobody to message, since a delegate may not message
+/// itself, so its instruction says it does all of the goal and does not message. Peers of two or more
+/// are told what to do if `message_session` is not among their tools, since the driver does not
+/// widen what a kind may call, and the fallback does not name a part by a role or a leader.
+///
+/// Rejects: a lone peer told to settle the work with peers that do not exist, and a group whose
+/// instruction only works for a kind that can send.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_lone_shared_goal_peer_does_it_all_and_a_peer_without_message_session_has_a_fallback() {
+    let (_, one) = board_call(&shared(json!(1)), true, Integrity::Trusted, |_| {});
+    let one = one.expect("the board reached the turn");
+    let brief = one.tasks()[0].brief();
+    assert!(brief.contains("You are the only peer"), "{brief}");
+    assert!(
+        brief.contains("do all of it and do not message anyone"),
+        "{brief}"
+    );
+    assert!(!brief.contains("message_session"), "{brief}");
+    assert!(!brief.contains("Nobody leads"), "{brief}");
+
+    let (_, three) = board_call(&shared(json!(3)), true, Integrity::Trusted, |_| {});
+    let three = three.expect("the board reached the turn");
+    let brief = three.tasks()[1].brief();
+    assert!(
+        brief.contains("If message_session is among your tools"),
+        "{brief}"
+    );
+    assert!(
+        brief.contains("If message_session is not among your tools"),
+        "{brief}"
+    );
+    assert!(brief.contains("3 equal parts"), "{brief}");
+    assert!(
+        brief.contains("say in your report what you took"),
+        "{brief}"
+    );
+}
+
+/// TEAMBOARD-8, TEAMBOARD-2. A mix of goal and explicit tasks, a goal without a count or a kind, a
+/// count or kind without a goal, a count below one or above the board's limit or not a whole number,
+/// an empty goal, a kind outside the list, and the form combined with an append or a checkpoint are
+/// each refused with the wrong input named, and no board reaches the turn.
+///
+/// Rejects: a launch that starts some peers of a refused call, one that ignores `tasks` when a goal
+/// is given (or the reverse), a count of zero that launches nobody, and a count that is clamped.
+#[test]
+fn a_shared_goal_that_mixes_forms_or_misses_an_input_is_refused_naming_the_input() {
+    let mut with_tasks = shared(json!(2));
+    with_tasks["tasks"] = tasks(&[("a", &[])])["tasks"].clone();
+    let mut tasks_and_kind = tasks(&[("a", &[])]);
+    tasks_and_kind["kind"] = json!("reader");
+    let mut appending = shared(json!(2));
+    appending["expected_revision"] = json!(1);
+    let mut checkpoint = shared(json!(2));
+    checkpoint["acceptance"] = json!({"producer": "a", "reviewer": "b", "protected": ["c"]});
+    let mut no_kind = shared(json!(2));
+    no_kind.as_object_mut().map(|o| o.remove("kind"));
+    let mut no_count = shared(json!(2));
+    no_count.as_object_mut().map(|o| o.remove("peer_count"));
+    let mut no_goal = shared(json!(2));
+    no_goal.as_object_mut().map(|o| o.remove("goal"));
+    let mut empty_goal = shared(json!(2));
+    empty_goal["goal"] = json!("  ");
+    let mut bad_kind = shared(json!(2));
+    bad_kind["kind"] = json!("root");
+    let mut numeric_kind = shared(json!(2));
+    numeric_kind["kind"] = json!(7);
+    for (arguments, said) in [
+        (
+            with_tasks,
+            "'tasks' cannot be given with goal, peer_count, kind",
+        ),
+        (tasks_and_kind, "'tasks' cannot be given with kind"),
+        (appending, "'expected_revision' cannot be given"),
+        (checkpoint, "'acceptance' cannot be given"),
+        (no_kind, "'kind' is required"),
+        (no_count, "'peer_count' is required"),
+        (no_goal, "'goal' is required"),
+        (empty_goal, "'goal' must be a non-empty string"),
+        (bad_kind, "root"),
+        (numeric_kind, "'kind' must be a string"),
+        (
+            shared(json!(0)),
+            "'peer_count' must be a whole number from 1 to 64",
+        ),
+        (
+            shared(json!(65)),
+            "'peer_count' must be a whole number from 1 to 64",
+        ),
+        (
+            shared(json!(-1)),
+            "'peer_count' must be a whole number from 1 to 64",
+        ),
+        (
+            shared(json!(2.5)),
+            "'peer_count' must be a whole number from 1 to 64",
+        ),
+        (
+            shared(json!("3")),
+            "'peer_count' must be a whole number from 1 to 64",
+        ),
+        (
+            shared(json!(u64::MAX)),
+            "'peer_count' must be a whole number from 1 to 64",
+        ),
+    ] {
+        let (answer, board) = board_call(&arguments, true, Integrity::Trusted, |_| {});
+        assert!(
+            answer.starts_with("refused:") || answer.starts_with("error:"),
+            "{said}: the call was not refused: {answer}"
+        );
+        assert!(answer.contains(said), "{said}: {answer}");
+        assert!(board.is_none(), "{said}: a refused call reached the turn");
+    }
+}
+
+/// TEAMBOARD-8, TEAMBOARD-3, TEAMBOARD-4, DELEGATE-39. The launch is held to the gates an explicit
+/// board is: refused from a context that has met untrusted content, unknown with swarm off or from
+/// a delegate, and refused while a task of the board before it runs. The bounds hold at the top:
+/// 64 peers are taken.
+///
+/// Rejects: a launch that skips the planner's trust gate, the swarm setting or the running check,
+/// and one that caps the count below the board's own limit.
+#[test]
+fn a_shared_goal_is_held_to_the_same_gates_as_an_explicit_board() {
+    let (said, board) = board_call(&shared(json!(2)), true, Integrity::Untrusted, |_| {});
+    assert!(
+        said.starts_with("refused:") && said.contains("untrusted"),
+        "{said}"
+    );
+    assert!(board.is_none());
+
+    let (said, board) = board_call(&shared(json!(2)), false, Integrity::Trusted, |_| {});
+    assert_eq!(said, "error: no such tool 'team_board'");
+    assert!(board.is_none());
+
+    let (said, board) = board_call(&shared(json!(2)), true, Integrity::Trusted, |tools| {
+        tools.delegated = true;
+    });
+    assert!(said.contains("team_board"), "{said}");
+    assert!(board.is_none(), "a delegate wrote a board");
+
+    let (said, board) = board_call(&shared(json!(2)), true, Integrity::Trusted, |tools| {
+        tools.board_running = true;
+    });
+    assert!(said.contains("still running"), "{said}");
+    assert!(board.is_none());
+
+    let (said, board) = board_call(&shared(json!(64)), true, Integrity::Trusted, |_| {});
+    assert!(said.contains("the board has 64 task(s)"), "{said}");
+    assert!(board.is_some_and(|board| board.tasks().len() == 64));
+}
+
 // Appending to a board that is running (TEAMBOARD-6, DELEGATE-49).
 
 use bravebot_core::board::{Board, Declared};
