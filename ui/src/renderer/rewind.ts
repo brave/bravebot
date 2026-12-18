@@ -114,6 +114,8 @@ export function rewoundLive(old: Live, rewound: RewoundSession): Live {
     turns: Object.fromEntries(Object.entries(old.turns).filter(([turn]) => Number(turn) < rewound.turn)),
     todos: Object.values(rewound.todos).flat(),
     board: readBoard(rewound.board),
+    boardSupported: 'board' in rewound || old.boardSupported,
+    boardStarting: false,
     boardSequence: rewound.board?.sequence,
     boardPositiveTarget: rewound.board?.target || undefined,
     boardReceivedAt: undefined,

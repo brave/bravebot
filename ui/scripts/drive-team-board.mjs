@@ -32,15 +32,19 @@ try {
   const first = page.locator('.session').filter({ hasText: 'Review the sample project' }).first()
   await first.click()
   await page.getByRole('textbox', { name: COMPOSER_NAME }).waitFor()
-  if (await page.locator('.app.right-folded').count()) {
+  if (!await page.locator('.app.right-folded').count()) {
     await page.getByRole('button', { name: 'Context panel', exact: true }).click()
   }
+  await page.locator('.app.right-folded').waitFor()
   const trigger = page.locator('[data-test="team-board-open"]')
   const board = page.locator('[data-test="team-board"]')
   assert.equal(await trigger.count(), 0)
   await emit('board', snapshot)
   await trigger.locator('button').press('Enter')
   await board.getByText('Blocked by root').waitFor()
+  await page.locator('.app:not(.right-folded) #context-column [data-test="team-board"]').waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  assert.ok(await trigger.evaluate(el => el.closest('.head-row').scrollWidth <= el.closest('.head-row').clientWidth + 1))
   assert.equal(await board.locator('li').count(), 3)
   assert.ok(await board.getByText('Ready for next turn').isVisible())
   await page.locator('#context-column').evaluate(node => { node.style.setProperty('--col-right-open', '240px'); node.style.width = '240px' })
@@ -52,6 +56,7 @@ try {
   }
   await page.keyboard.press('Escape')
   await board.waitFor({ state: 'hidden' })
+  await page.locator('.app.right-folded').waitFor()
   assert.ok(await trigger.locator('button').evaluate(button => button.matches(':focus')))
   await page.locator('.session').filter({ hasText: 'Plan the next iteration' }).first().click()
   await trigger.waitFor({ state: 'hidden' })

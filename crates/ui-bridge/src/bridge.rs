@@ -1669,6 +1669,7 @@ impl Bridge {
 
         let mut made = json!({
             "session": handle,
+            "board": null,
             "settingsRules": rules,
             "model": crate::settings::config(Some(&directory), self.settings.as_deref()).ok().map(|config| config.default_model),
             "directory": directory.display().to_string(),
@@ -2820,7 +2821,11 @@ impl Bridge {
         // All the usual turn gates have run. Only now may an idle release change the target.
         let (board_action, persisted) = match wrote {
             Wrote::Board(action) => {
-                let persisted = action.check_start(open, &config)?;
+                let saved = action.check_start(open, &config)?;
+                let persisted = saved.map(|(view, persisted)| {
+                    self.emitter.send(Event::new("board", &handle, view));
+                    persisted
+                });
                 (Some(action), persisted)
             }
             Wrote::Person | Wrote::Driver => (None, None),
@@ -2905,15 +2910,18 @@ impl Bridge {
             ),
             self.acting(),
         );
-        self.emitter.send(Event::new(
-            "turn.started",
-            &handle,
-            json!({
-                "turn": turn_number,
-                "mode": wire::permission_mode_name(permission_mode.get()),
-                "sandbox": wire::sandbox_mode_name(sandbox),
-            }),
-        ));
+        let mut started = json!({
+            "turn": turn_number,
+            "mode": wire::permission_mode_name(permission_mode.get()),
+            "sandbox": wire::sandbox_mode_name(sandbox),
+        });
+        if board_action.is_some() {
+            started["boardAction"] = wire::submitted(&prompt, composed.as_ref(), None);
+        }
+        self.emitter
+            .send(Event::new("turn.started", &handle, started));
+        // A hold may arrive while the worker is still preparing its first delegate.
+        board.set_running(config.swarm);
 
         if let Some(open) = self.open.get_mut(&handle) {
             open.board.dismiss();
@@ -6411,12 +6419,25 @@ fn rewind_json(state: &State, project: &Path) -> Vec<Value> {
             let before =
                 bravebot_agent::Conversation::restored(point.snapshot.conversation.clone())
                     .recounted();
+            // A later typed line can have exactly the activity's wording. A board
+            // action still has no fork ordinal of its own.
+            let board_action = matches!(
+                recounted.get(before.len()),
+                Some(bravebot_agent::conversation::Said::Composed {
+                    why: bravebot_agent::conversation::Composed::BoardAction { .. },
+                    ..
+                })
+            );
             let before = crate::fork::prompts(&before).len();
-            let ordinal = prompts
-                .iter()
-                .skip(before)
-                .position(|said| *said == point.prompt)
-                .map(|at| at + before);
+            let ordinal = if board_action {
+                None
+            } else {
+                prompts
+                    .iter()
+                    .skip(before)
+                    .position(|said| *said == point.prompt)
+                    .map(|at| at + before)
+            };
             json!({
                 "steps": back + 1,
                 "turn": point.snapshot.turns + 1,
@@ -6546,8 +6567,15 @@ fn work(work: Work) {
         return;
     };
 
+    let activity = match &composed {
+        Some(bravebot_agent::conversation::Composed::BoardAction { retry }) => {
+            Some(wire::board_label(retry.as_deref()))
+        }
+        _ => None,
+    };
+    let display_prompt = activity.as_deref().unwrap_or(&prompt);
     let history =
-        bravebot_session::store::Entry::sent(&prompt, Some(project.display().to_string()));
+        bravebot_session::store::Entry::sent(display_prompt, Some(project.display().to_string()));
     crate::reports::hold(&reports).turn_started(turn, config.context_budget);
     let mut reporter = BridgeReporter::new(emitter.clone(), &session)
         .sharing(Arc::clone(&state.roster))
@@ -6747,7 +6775,7 @@ fn work(work: Work) {
     // screening value is the task's, so the confirmer and the tools that fill in a verdict read the
     // same answer.
     let mut confining = Confining::new(&mut confirmer, permission_mode.clone(), task.auto_vetting);
-    open_rewind_point(&mut state, &workspace, &prompt);
+    open_rewind_point(&mut state, &workspace, display_prompt);
     #[cfg(test)]
     crate::running::built_in::record("turn", task.account_session().identifier());
     #[cfg(test)]
@@ -6835,7 +6863,7 @@ fn work(work: Work) {
     record_turn(
         &mut state,
         turn,
-        &prompt,
+        display_prompt,
         begins,
         reporter.prompt_at(),
         ended,
@@ -6991,7 +7019,7 @@ fn work(work: Work) {
                     // the coordinate `session.fork` cuts on. `null` where the conversation does
                     // not hold it, which is a prompt that cannot be forked rather than one to
                     // guess a place for.
-                    "prompt": prompt_ordinal(&state.conversation, &prompt),
+                    "prompt": if activity.is_none() { prompt_ordinal(&state.conversation, &prompt) } else { None },
                     // The turns this session can now be put back to (SESSION-19).
                     "rewind": rewind_json(&state, &project),
                 }),
@@ -7060,7 +7088,7 @@ fn work(work: Work) {
                     "openLoops": open_line,
                     // As on `turn.done`. A turn that failed still said what it was asked, so the
                     // prompt is in the conversation and is still a place a fork can be cut at.
-                    "prompt": prompt_ordinal(&state.conversation, &prompt),
+                    "prompt": if activity.is_none() { prompt_ordinal(&state.conversation, &prompt) } else { None },
                     "rewind": rewind_json(&state, &project),
                     "id": state.handle.as_ref().map(|handle| handle.id()) }),
             );

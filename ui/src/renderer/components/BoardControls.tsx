@@ -1,18 +1,37 @@
 import { useEffect, useRef, useState } from 'react'
 import type { BoardRetryPreview, BoardSnapshot, BoardTask } from '../../shared/protocol'
 import { Button, Icon, Input } from '../nala'
-import { call } from '../rpc'
+import { call, Unconfigurable } from '../rpc'
+import { RequestFailed } from '../rewind'
 import { releasesWork } from '../team-board'
 
-type Selection = { board: BoardSnapshot; active: boolean } & (
+type Selection = { board: BoardSnapshot; active: boolean; model?: string | null } & (
   | { kind: 'target'; value: string }
   | { kind: 'retry'; result: BoardRetryPreview }
 )
+
+/** Map known refusals to instructions without exposing arbitrary bridge text. */
+export function boardProblem(error: unknown): string {
+  if (error instanceof Unconfigurable) return 'Set up a model provider in Settings before starting work.'
+  if (error instanceof RequestFailed) {
+    switch (error.code) {
+      case 'board_stale': return 'The board changed. Review the latest tasks and try again.'
+      case 'board_disabled': return 'Swarm mode is off. Enable it in Agent settings to start work.'
+      case 'board_question_pending': return 'Answer the pending project question in the conversation first.'
+      case 'turn_in_flight': return 'A turn is already in progress. Wait for it to finish.'
+      case 'agent_missing': return 'The selected agent is unavailable. Check the agent selection.'
+      case 'agent_model_unusable': return 'The selected agent cannot use this model. Check the model in Settings.'
+      case 'bad_request': return 'The change was refused. Check the target and model selection.'
+    }
+  }
+  return 'Could not confirm the change. Check the latest board before trying again.'
+}
 
 function RetryReview({ result, busy, confirm, cancel }: {
   result: BoardRetryPreview; busy: boolean; confirm: () => void; cancel: () => void
 }) {
   const list = useRef<HTMLUListElement>(null)
+  const offeredList = useRef(false)
   const back = useRef<HTMLElement>(null)
   const [reviewed, setReviewed] = useState(false)
   const check = () => {
@@ -35,11 +54,19 @@ function RetryReview({ result, busy, confirm, cancel }: {
         {result.affected.map(id => <li key={id}>{id}</li>)}
       </ul>
     </> : <p>No waiting tasks depend on this attempt.</p>}
-    <p className="board-warning">Earlier writes or external actions may happen again. Normal permissions and remaining limits still apply.</p>
-    {!reviewed && <p>Review the full list to continue.</p>}
-    <div className="board-actions">
-      <Button size="small" ref={back} kind="plain-faint" isDisabled={busy} onClick={cancel}>Cancel</Button>
-      <Button size="small" kind="filled" data-test="board-confirm-retry" isDisabled={!reviewed || busy} onClick={confirm}>Retry task</Button>
+    <div className="board-retry-footer">
+      <p className="board-warning">Earlier writes or external actions may happen again. Normal permissions and remaining limits still apply.</p>
+      {!reviewed && <p role="status">Scroll to the end of Affected tasks to continue.</p>}
+      <div className="board-actions" onKeyDown={event => {
+        if (!reviewed && !offeredList.current && event.key === 'Tab' && !event.shiftKey && !busy && list.current) {
+          event.preventDefault()
+          offeredList.current = true
+          list.current.focus()
+        }
+      }}>
+        <Button size="small" ref={back} kind="plain-faint" isDisabled={busy} onClick={cancel}>Cancel</Button>
+        <Button size="small" kind="filled" data-test="board-confirm-retry" isDisabled={!reviewed || busy} onClick={confirm}>Retry task</Button>
+      </div>
     </div>
   </div>
 }
@@ -47,7 +74,10 @@ function RetryReview({ result, busy, confirm, cancel }: {
 export interface BoardConnection {
   session: string
   positiveTarget?: number
-  refresh: () => void
+  model?: string | null
+  awaitingStart?: boolean
+  starting: (pending: boolean) => void
+  refresh: () => Promise<void>
   receive: (snapshot: BoardSnapshot | null) => void
   settings: () => void
 }
@@ -57,12 +87,13 @@ export interface BoardConnection {
 export function useBoardControls(board: BoardSnapshot, active: boolean, link?: BoardConnection, stale?: boolean) {
   const [edit, setEdit] = useState<Selection>()
   const [problem, setProblem] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [sending, setBusy] = useState(false)
+  const busy = sending || !!link?.awaitingStart
   const pending = useRef(false)
   const submitted = useRef<string | undefined>(undefined)
   const session = link?.session
   const preview = edit?.kind === 'retry' ? edit.result.preview : undefined
-  const current = edit?.board === board && edit.active === active && !stale ? edit : undefined
+  const current = edit?.board === board && edit.active === active && edit.model === link?.model && !stale ? edit : undefined
   const targetInput = useRef<HTMLElement>(null)
   useEffect(() => {
     if (current?.kind === 'target') targetInput.current?.shadowRoot?.querySelector('input')?.focus()
@@ -85,40 +116,55 @@ export function useBoardControls(board: BoardSnapshot, active: boolean, link?: B
   if (!board.controls || board.target === undefined || !board.boardId || board.sequence === undefined) return {}
 
   const request = { session, boardId: board.boardId, sequence: board.sequence }
-  const send = async (operation: () => Promise<void>) => {
-    if (pending.current) return
+  const send = async (operation: () => Promise<boolean | void>, startsTurn = false) => {
+    if (pending.current || busy) return
+    let started = false
     pending.current = true
+    if (startsTurn) link.starting(true)
     setBusy(true)
     setProblem('')
     try {
-      await operation()
-    } catch {
+      started = (await operation()) === true
+    } catch (error) {
       setEdit(undefined)
-      setProblem('Could not confirm the change. Check the latest board before trying again.')
-      link.refresh()
+      setProblem(boardProblem(error))
+      // Keep controls disabled until the read settles. Never replay a mutation.
+      await link.refresh()
     } finally {
+      // A successful reply can arrive before the lifecycle events. Those events
+      // own the handoff to running, even if the editor has since unmounted.
+      if (startsTurn && !started) link.starting(false)
       pending.current = false
       setBusy(false)
     }
   }
-  const setTarget = (target: number) => void send(async () => {
+  const selected = link.model ? { model: link.model } : {}
+  const setTarget = (target: number) => {
     const runReady = releasesWork(board, active, target)
-    const answer = await call<{ board: BoardSnapshot | null; started: boolean; persisted: boolean | null }>(
-      'board.setTarget', { ...request, target, runReady })
-    setEdit(undefined)
-    if (!answer.started) link.receive(answer.board)
-    if (answer.persisted === false) setProblem('Applied for now. This change could not be saved for reopening.')
-  })
+    void send(async () => {
+      const answer = await call<{ board: BoardSnapshot | null; started: boolean; persisted: boolean | null }>(
+        'board.setTarget', { ...request, target, runReady, ...(runReady && selected) })
+      setEdit(undefined)
+      link.receive(answer.board)
+      if (answer.persisted === false) setProblem('Applied for now. This change could not be saved for reopening.')
+      return answer.started
+    }, runReady)
+  }
   const retry = (task: BoardTask) => void send(async () => {
     submitted.current = undefined
     const result = await call<BoardRetryPreview>('board.previewRetry', { ...request, id: task.id })
     if (result.id !== task.id || !result.preview) throw new Error('Stale retry')
-    setEdit({ kind: 'retry', board, active, result })
+    setEdit({ kind: 'retry', board, active, model: link.model, result })
   })
   const cancel = () => setEdit(undefined)
   const change = (target: number) => {
     setProblem('')
-    setEdit({ kind: 'target', board, active, value: String(target) })
+    setEdit({ kind: 'target', board, active, model: link.model, value: String(target) })
+  }
+  const running = board.groups.find(group => group.status === 'running')?.count ?? 0
+  if (board.target > 0 && board.groups.every(group => group.status === 'finished' || !group.count)) {
+    return { actions: <div className="board-controls">Target {board.target} · No pending work
+      {problem && <p role="alert">{problem}</p>}</div> }
   }
   const hold = board.target === 0
   const actions = <div className="board-controls">
@@ -131,7 +177,7 @@ export function useBoardControls(board: BoardSnapshot, active: boolean, link?: B
         <Icon slot="icon-before" name={hold ? 'play-filled' : 'pause-filled'} />{hold ? 'Resume…' : 'Hold new starts'}
       </Button>
     </div>
-    {hold && <p className="board-warning">New starts are on hold. Running tasks can finish.</p>}
+    {hold && <p className="board-warning">New starts are on hold.{running > 0 && ' Running tasks can finish.'}</p>}
     {board.limit !== undefined && board.limit < board.target && <p>This turn allows up to {board.limit} delegates.</p>}
     {problem && <p role="alert">{problem}</p>}
   </div>
@@ -142,9 +188,13 @@ export function useBoardControls(board: BoardSnapshot, active: boolean, link?: B
   if (current.kind === 'retry') {
     const confirm = () => void send(async () => {
       submitted.current = current.result.preview
-      await call('board.confirmRetry', { session, preview: current.result.preview })
+      const answer = await call<{ board?: BoardSnapshot | null; started: boolean }>('board.confirmRetry', {
+        session, preview: current.result.preview, ...selected,
+      })
       setEdit(undefined)
-    })
+      if (answer.board !== undefined) link.receive(answer.board)
+      return answer.started
+    }, true)
     return { cancel, editor: <RetryReview result={current.result} busy={busy} confirm={confirm} cancel={cancel} /> }
   }
   const target = Number(current.value)
@@ -156,7 +206,8 @@ export function useBoardControls(board: BoardSnapshot, active: boolean, link?: B
       value={current.value} data-test="board-target-input" onInput={({ value }) => setEdit({ ...current, value: String(value) })}>
       <span slot="label">Concurrent tasks ({hold ? 1 : 0}–64)</span>
     </Input>
-    <p>Lowering the target lets running tasks finish.{!hold && ' Set zero to hold new starts.'}</p>
+    {running > 0 && valid && target < running && <p>All {running} running tasks can finish. New starts wait until there is room.</p>}
+    {!hold && <p>Set zero to hold new starts.</p>}
     {board.limit !== undefined && <p>The turn limit is {board.limit} delegates.</p>}
     {runs && <p className="board-warning">Applying this target starts a new turn and runs ready tasks.</p>}
     <div className="board-actions">

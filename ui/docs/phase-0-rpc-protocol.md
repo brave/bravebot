@@ -392,7 +392,7 @@ Loads the `Record` via `sessions::load` and the trail and todos via `sessions::r
   does not store what came of it**, so the client must not render a result or a status
   beside a replayed tool line. Live turns get `tool.started`/`tool.finished` with a
   `note`; replayed ones do not, and inventing an outcome would be worse than the gap.
-- **A message composed rather than typed carries a tag and no text.** A file somebody named
+- **Composed messages carry a tag that identifies their origin.** A file somebody named
   arrives as `{"kind":"attached","path":"…"}`, a watch that fired as
   `{"kind":"watch","number":N,"path":"…"}`, a prompt a front end composed on its own account
   as `{"kind":"consolidation"}`, and a picture or a PDF `vet_content` let through as
@@ -405,6 +405,11 @@ Loads the `Record` via `sessions::load` and the trail and todos via `sessions::r
   appears as, the interface's own rows included; and the words of a composed prompt are wording a
   front end chose, so a client matching on them would draw that row over any prompt anybody typed
   the same sentence into. Rule 1 of §6, applied where it matters most.
+- A board action appears as `{"kind":"board_action","action":"release","text":"Resumed ready tasks"}`
+  or `{"kind":"board_action","action":"retry","id":"check","text":"Retried check"}`.
+  Its display label also appears in rewind history. The report instruction stays in
+  the model conversation. Board actions have no fork ordinal, even if the next typed
+  prompt matches the display label.
 - `prompt` appears on a `user` entry and no other, and is which of the user's messages it is:
   the coordinate `session.fork` cuts on. **A client must not count this for itself.** A count
   over the rows a transcript calls prompts is a second copy of a rule this side already applies,
@@ -917,10 +922,16 @@ cannot change a target or select a task. Refresh with `board.get` after a refusa
 | Method | Additional params | Result |
 | --- | --- | --- |
 | `board.get` | none | `{ board }`, with null for an empty board |
-| `board.setTarget` | `boardId, sequence, target, runReady` | `{ board, started, persisted }` |
+| `board.setTarget` | `boardId, sequence, target, runReady, model?` | `{ board, started, persisted }` |
 | `board.previewRetry` | `boardId, sequence, id` | `{ preview, id, status, previous, affected }` |
 | `board.cancelRetry` | `preview` | `{ started: false }` |
-| `board.confirmRetry` | `preview` | `{ board, started: true }` |
+| `board.confirmRetry` | `preview, model?` | `{ board, started: true }` |
+
+For requests that start a turn, `model` is the optional model ID from the picker.
+The normal send path validates this selection and falls back to the session model
+or configured default when omitted. A bot's pinned model takes precedence. The
+bridge resolves the bot from the open chat or the stored bot conversation and its
+directory. Renderer-supplied addresses, definitions and prompts have no effect.
 
 The integer `target` ranges from 0 through 64. Zero holds new starts while current
 work finishes. A running swarm receives the target immediately. Set `runReady` to
@@ -929,6 +940,10 @@ target. A mismatch with the current state refuses the request. Other idle edits 
 the target without starting a turn. For idle changes, `persisted` is true when the
 checkpoint reached disk. If false, the target still applies to the open session.
 During a running turn this field is null since the worker handles the next save.
+An idle release publishes its saved board before `turn.started`. The client applies
+both the reply and events through the same sequence check. An idle request that
+detects a changed swarm setting or delegate ceiling publishes a fresh board even
+when it refuses the requested action.
 
 A retry preview lists earlier attempt statuses in `previous` and the IDs of dependent
 tasks that could run in `affected`. The opaque `preview` string identifies one selection
@@ -1435,6 +1450,9 @@ unknown `session` is `no_such_session`.
 | `no_such_session` | unknown session handle |
 | `no_such_request` | unknown or already-answered confirmation id, or a repeated `trust.reply` |
 | `turn_in_flight` | a turn is already running on that session |
+| `board_stale` | refresh the board and review the latest state before acting again |
+| `board_disabled` | swarm is disabled in this session |
+| `board_question_pending` | answer the session's trust or project settings question first |
 | `not_a_directory` | the path given to `session.new` is not a directory |
 | `not_allowed` | the local host does not offer this method, parameter or session to this client ([local host](#local-host)) |
 | `no_home` | `~/.bravebot` could not be located or created |
@@ -1453,7 +1471,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | event | `data` | source |
 |---|---|---|
 | `agent.ready` | `{ build, version, home, configured, defaultModel }` | startup, no `session` |
-| `turn.started` | `{ turn, mode }` | `turn.send` accepted |
+| `turn.started` | `{ turn, mode, sandbox, boardAction? }` | Turn accepted. For a board action, `boardAction` is the same activity entry returned in history. |
 | `session.mode` | `{ permissionMode, bypassReachable? }` | a running turn changed the session's mode, for example when a plan was approved (MODE-14), or a setting took bypass away (PERM-17) |
 | `session.agent` | `{ definition, source, notice }` | a session that a person's pick, the record or the `agent` setting names a definition for took its first turn here, and the name was found, or the record's or setting's is gone (ADDRESS-3, ADDRESS-13). `source` is `chosen`, `recorded` or `setting`; `definition` and `source` are `null` where it is gone. `notice` is the text to show |
 | `turn.interjected` | `{ prompt }` | the planner was given the oldest line sent with `turn.interject` |
@@ -1513,7 +1531,8 @@ after a newer one. `boardId` is an opaque string, stable across appends and fres
 replacement or restore. `target` is the requested concurrency (zero holds new starts).
 `limit` is the delegate ceiling. `swarm` records the mode used for this view and
 `controls` indicates support for operator actions, subject to live validation.
-Open, fork, rewind and `board.get` return null in the absence of a board.
+`session.new`, `session.open`, `session.fork`, `session.rewind` and `board.get` include
+`board: null` in the absence of a board. A missing key indicates an older bridge.
 
 Each group has `{ status, count, tasks }` in waiting, running, finished, failed and
 stopped order. Each task exposes exactly the following fields.

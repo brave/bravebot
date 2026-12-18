@@ -368,6 +368,7 @@ export function App(): React.JSX.Element {
       setLive(newLive({
         handle: opened.session,
         board: readBoard(opened.board),
+        boardSupported: 'board' in opened,
         staging: restaged(undefined, conversationPreferences(conversationKey(summary.directory, summary.id)).folded),
         ...reopenedModel(bot?.model, picked, opened.model),
         summary: {
@@ -437,6 +438,7 @@ export function App(): React.JSX.Element {
       setConversation(conversationKey(chosen, draftId), { botSlug: bot?.slug ?? null })
       setLive(newLive({
         handle: made.session,
+        boardSupported: 'board' in made,
         draftId,
         staging: restaged(undefined, conversationPreferences(conversationKey(chosen, draftId)).folded),
         model: bot?.model ?? made.model,
@@ -538,7 +540,7 @@ export function App(): React.JSX.Element {
 
   const chooseModel = useCallback(async (model: string) => {
     const current = liveRef.current
-    if (!current || current.running) return
+    if (!current || current.running || current.boardStarting) return
     try {
       if (current.bot) {
         const saved = await window.bravebot.writeBotModel(current.bot.slug, model)
@@ -1119,6 +1121,7 @@ export function App(): React.JSX.Element {
         setLive(newLive({
           handle: forked.session,
           board: readBoard(forked.board),
+          boardSupported: 'board' in forked,
           model: live.model,
           modelPicked: live.modelPicked,
           summary: {
@@ -1425,7 +1428,7 @@ export function App(): React.JSX.Element {
   const details = useMemo(() => detailed
     ? <BotDetails bot={detailed} sessions={sessionsByFolder} onSave={saveBot} onArchive={() => void retireBot(detailed.slug, true)} />
     : null, [detailed, sessionsByFolder, saveBot, retireBot])
-  const board = useTeamBoard(live, collapsed.right || !!details || !!auditPanel, pending, sectionsAsked,
+  const board = useTeamBoard(live, !!details || !!auditPanel, collapsed.right, toggle, pending, sectionsAsked,
     updateSession, settings, () => openSettingsPage('agent'))
   const [recents, setRecents] = useState<string[]>([])
   useEffect(() => { void window.bravebot.readRecents().then(setRecents).catch(() => undefined) }, [live?.handle])

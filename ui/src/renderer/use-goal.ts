@@ -69,7 +69,7 @@ export function turnEnded(live: Live): Live {
  * waits, and no prompt the person queued is waiting or on its way to the bridge.
  */
 export function mayContinue(live: Live, dequeuing: boolean): boolean {
-  return !!live.goalNext && !live.running && !live.compacting && !askingFirst(live)
+  return !!live.goalNext && !live.running && !live.boardStarting && !live.compacting && !askingFirst(live)
     && (live.queued?.length ?? 0) === 0 && !dequeuing
 }
 

@@ -213,6 +213,7 @@ const CARDS = {
   'open-loops': { entry: () => t.openLoops(FORGED_CHROME, 1), marks: null, why: 'the bridge’s own line naming the kinds of work a turn left open, with no path or content in it' },
   attached: { entry: () => ({ kind: 'attached', id: 'a1', path: FORGED_CHROME }), marks: null, why: 'the path somebody named, never the file’s bytes' },
   watch: { entry: () => t.watchFired(1, FORGED_CHROME), marks: null, why: 'the watch’s own line: a number and a path' },
+  'board-action': { entry: () => t.boardActed(FORGED_CHROME), marks: null, why: 'the bridge labels the action with a fixed phrase and an optional task ID, without task content' },
   'goal-turn': { entry: () => t.goalCarried(FORGED_CHROME), marks: null, why: 'the driver’s own carry-on sentence, naming the condition the person typed and the no-tools judge’s reason' },
   'goal-notice': { entry: () => t.goalNoticed(FORGED_CHROME, 'plain'), marks: null, why: 'the bridge’s own /goal answer or verdict sentence, naming the condition the person typed and the no-tools judge’s reason' },
   'loop-tick': { entry: () => t.loopTicked({ number: 1, tick: 2, quiet: 0 }), marks: null, why: 'the loop’s number and its tick’s, with no prompt or content in it', carries: false },

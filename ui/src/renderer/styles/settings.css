@@ -525,6 +525,18 @@ code.connector-summary { font: var(--type-code); overflow: hidden; text-overflow
   border-radius: var(--radius-control);
   background: var(--status-warning-bg);
 }
+.swarm-example {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--leo-spacing-l);
+  padding: var(--leo-spacing-l);
+  margin-top: var(--leo-spacing-m);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-sunken);
+  border-radius: var(--radius-control);
+}
+.swarm-example span { flex: 1 1 13rem; user-select: text; font: var(--type-meta); }
 .schedule-pending-head {
   display: flex;
   align-items: center;

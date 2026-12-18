@@ -393,7 +393,7 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
   // goal would ask for its next step before the person's prompt had gone.
   useEffect(() => {
     for (const item of openedLives.current.values()) {
-      if (item.running || !item.queued?.length || askingFirst(item) || !mayGo(item)) continue
+      if (item.running || item.boardStarting || !item.queued?.length || askingFirst(item) || !mayGo(item)) continue
       if (dequeuing.current.has(item.handle)) continue
       const [message, ...remaining] = item.queued
       updateSession(item.handle, (old) => old ? { ...old, queued: remaining } : old)
@@ -562,7 +562,7 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
   /** Send whatever is in the composer, on the same terms the Send button uses. */
   const submit = useCallback(() => {
     const exit = exitOf(live?.staging, draft)
-    if (!handleRef.current || !exit || !canSend(live, backendReady, exit.line)) return
+    if (!handleRef.current || !exit || openedLives.current.get(handleRef.current)?.boardStarting || !canSend(live, backendReady, exit.line)) return
     if (exit.to === 'schedule') {
       setDraft('')
       setLive((old) => old ? { ...old, attachments: [], staging: sent(old.staging) } : old)
@@ -604,7 +604,7 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
     setDraft('')
     // A refused send puts `exit.line` back in the composer, which is the words.
     void send(exit.line, undefined, undefined, exit.staged)
-  }, [draft, live?.staging, live?.running, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, send, schedule, loopCommand, askAside, planRun, plan, backendReady, goal])
+  }, [draft, live?.staging, live?.running, live?.boardStarting, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, send, schedule, loopCommand, askAside, planRun, plan, backendReady, goal])
 
   /** What the composer's interject key does: queue the line behind the turn, or send it into the turn. */
   const interjectDraft = () => {

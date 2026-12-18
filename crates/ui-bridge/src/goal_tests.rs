@@ -1747,6 +1747,7 @@ fn board_controls_chat(rows: Value) -> (Served, Value) {
     let settings = chat.bridge.settings.as_ref().unwrap();
     let mut config: Value = serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
     config["swarm"] = json!(true);
+    config["provider"]["local"]["models"]["chosen"] = json!({});
     std::fs::write(settings, config.to_string()).unwrap();
     let open = &chat.bridge.open[&chat.handle];
     let view = {
@@ -1760,17 +1761,31 @@ fn board_controls_chat(rows: Value) -> (Served, Value) {
     (chat, view)
 }
 
-fn check_board_report(chat: &Served) {
+fn check_board_report(chat: &Served, action: &Value) {
     assert_eq!(chat.ended(1), "turn.done");
     let bodies = chat.bodies.lock().unwrap();
     let report: Value = serde_json::from_str(bodies.last().unwrap()).unwrap();
     assert!(report.get("tools").is_none());
+    assert_eq!(report["model"], "chosen");
     assert!(
         bodies
             .iter()
             .all(|body| !body.contains("renderer-injected"))
     );
     assert_eq!(chat.named("turn.started").len(), 1);
+    assert_eq!(chat.named("turn.started")[0].data["boardAction"], *action);
+    assert!(chat.named("turn.done")[0].data["prompt"].is_null());
+    let open = &chat.bridge.open[&chat.handle];
+    let state = open.state.lock().unwrap();
+    let points = rewind_json(&state, &open.project);
+    assert_eq!(points[0]["text"], action["text"]);
+    assert!(points[0]["prompt"].is_null());
+    let id = state.handle.as_ref().unwrap().id();
+    let record = bravebot_session::sessions::load(&open.project, id).unwrap();
+    let recounted = bravebot_agent::Conversation::restored(record.conversation).recounted();
+    let said = wire::recounted(&recounted);
+    assert!(said.contains(action), "{said:?}");
+    assert!(crate::fork::prompts(&recounted).is_empty());
 }
 
 #[test]
@@ -1795,14 +1810,46 @@ fn board_controls_idle_release_runs_the_ready_task_and_reports_without_tools() {
     assert!(chat.bodies.lock().unwrap().is_empty());
     let params = json!({
         "session":session,"boardId":view["boardId"],"sequence":held["board"]["sequence"],
-        "target":1,"runReady":true,"prompt":"renderer-injected",
+        "target":4,"runReady":true,"prompt":"renderer-injected","definition":"renderer-injected",
+        "model":"local/chosen",
     });
     let released = chat.call("board.setTarget", params.clone()).unwrap();
     assert_eq!(released["started"], true);
     assert_eq!(released["persisted"], true);
     assert!(chat.call("board.setTarget", params).is_err());
-    check_board_report(&chat);
+    check_board_report(
+        &chat,
+        &json!({"kind":"board_action","action":"release","text":"Resumed ready tasks"}),
+    );
+    {
+        let events = chat.events.lock().unwrap();
+        let at = events
+            .iter()
+            .position(|event| event.name == "turn.started")
+            .unwrap();
+        let released = events
+            .iter()
+            .position(|event| event.name == "board" && event.data["target"] == 4)
+            .unwrap();
+        assert!(released < at);
+        assert_eq!(
+            events[released].data["groups"][0]["tasks"][0]["id"],
+            "check"
+        );
+    }
+    // Even a follow-up with the exact activity wording is the first typed prompt.
+    chat.send("Resumed ready tasks");
+    assert_eq!(chat.ended(2), "turn.done");
     let state = chat.bridge.open[&session].state.lock().unwrap();
+    let said = state.conversation.recounted();
+    let cut = crate::fork::cut(&state.conversation.snapshot(), &said, 0).unwrap();
+    assert_eq!(cut.prompt, "Resumed ready tasks");
+    let first = bravebot_agent::Conversation::restored(cut.before).recounted();
+    assert_eq!(wire::recounted(&first)[0]["kind"], "board_action");
+    assert!(crate::fork::prompts(&first).is_empty());
+    let points = rewind_json(&state, &chat.bridge.open[&session].project);
+    assert_eq!(points[0]["prompt"], 0);
+    assert!(points[1]["prompt"].is_null());
     assert_eq!(
         state.conversation.board().tasks()[0].status().as_str(),
         "finished"
@@ -1830,13 +1877,16 @@ fn board_controls_retry_runs_only_the_selected_attempt_and_its_dependents() {
         )
         .unwrap();
     assert_eq!(selection["affected"], json!(["after"]));
-    let params = json!({"session":session,"preview":selection["preview"],"prompt":"renderer-injected","id":"other"});
+    let params = json!({"session":session,"preview":selection["preview"],"prompt":"renderer-injected","id":"other","model":"local/chosen","definition":"renderer-injected"});
     assert_eq!(
         chat.call("board.confirmRetry", params.clone()).unwrap()["started"],
         true
     );
     assert!(chat.call("board.confirmRetry", params).is_err());
-    check_board_report(&chat);
+    check_board_report(
+        &chat,
+        &json!({"kind":"board_action","action":"retry","id":"check","text":"Retried check"}),
+    );
     let state = chat.bridge.open[&session].state.lock().unwrap();
     let rows = state.conversation.snapshot().board;
     assert_eq!(rows[0].previous, ["failed"]);

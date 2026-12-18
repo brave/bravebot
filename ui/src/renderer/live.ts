@@ -139,6 +139,9 @@ export interface Live {
   agents: AgentEntry[]
   /** Last complete task board for this conversation, independent of the turn's agent list. */
   board?: BoardSnapshot
+  boardSupported?: boolean
+  /** Block a competing Send while a release or retry is waiting for the bridge. */
+  boardStarting?: boolean
   boardSequence?: number
   boardPositiveTarget?: number
   boardReceivedAt?: number

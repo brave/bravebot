@@ -141,10 +141,12 @@ Send a request such as “Use a team board to review the API and desktop separat
 the findings.” The planner decides when to create a board. **Agents** lists delegates even when
 there is no board. **Plan** still shows the planner's checklist.
 
-Open **Team board** in the conversation header. It uses the right inspector, or a dialog if the
-inspector is folded or the window is narrow. Expand a task id to follow **Depends on**, **Needed by**
-and **Blocked by** links. A dash for a restored task means timing is unavailable. When a task needs
-acceptance, **View acceptance question** takes you to the question in the conversation.
+Open **Team board** in the conversation header. On wide screens it opens beside the chat.
+Closing it restores a previously folded inspector. In a narrow window or when another view needs
+the inspector, the board opens in a dialog. Expand a task to follow **Depends on**, **Needed by**
+and **Blocked by** links. Use **Back** to retrace those links. A dash means timing is unavailable.
+**View acceptance question** takes you to the question in the conversation. Choosing
+**Leave unanswered** keeps the task waiting.
 
 - **Change** sets how many tasks may run together on this board, from 0 to 64. The turn's delegate
   limit still applies. Lowering the target lets active tasks finish.
@@ -153,6 +155,9 @@ acceptance, **View acceptance question** takes you to the question in the conver
 - Between turns, **Retry…** shows the earlier outcomes of an eligible failed or stopped task and
   the tasks waiting on it. Review the full list before choosing **Retry task**. Earlier writes or
   external actions may happen again. Current permissions and remaining limits still apply.
+
+Starting a turn from the board uses the conversation's selected model. The action appears in
+the conversation history as an activity, separate from messages you type.
 
 Closing the board leaves the work running. Reopen it from the same conversation. With swarm
 mode off you can still read a saved board.

@@ -490,6 +490,14 @@ pub fn exchange(said: &[Said], prompt: usize) -> Vec<Value> {
         .collect()
 }
 
+/// Rewind points, live notices and restored activity rows use the same wording.
+pub(crate) fn board_label(retry: Option<&str>) -> String {
+    match retry {
+        Some(id) => format!("Retried {id}"),
+        None => "Resumed ready tasks".into(),
+    }
+}
+
 /// One thing said, from a conversation nobody watched happen.
 ///
 /// A `Tool` line says only that a call happened and what it was about. The record does
@@ -512,6 +520,20 @@ fn said(said: &Said) -> Value {
             row
         }
         Said::Assistant(text) => json!({ "kind": "assistant", "text": text }),
+        Said::Composed {
+            why: Composed::BoardAction { retry },
+            ..
+        } => {
+            let mut row = json!({
+                "kind": "board_action",
+                "text": board_label(retry.as_deref()),
+                "action": if retry.is_some() { "retry" } else { "release" }
+            });
+            if let Some(id) = retry {
+                row["id"] = json!(id);
+            }
+            row
+        }
         Said::Tool { line, why } => json!({ "kind": "tool", "text": line, "why": why }),
         Said::Composed {
             why: Composed::Attached { path },

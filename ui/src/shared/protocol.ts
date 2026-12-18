@@ -45,6 +45,7 @@ export type AgentEntry = {
 export type Reach = 'not_the_planner' | 'no_model'
 
 /** The driver's complete board view (DELEGATE-53), separate from agents and todos. */
+export type BoardAction = { kind: 'board_action'; action: 'release' | 'retry'; id?: string; text: string }
 export type BoardStatus = 'waiting' | 'running' | 'finished' | 'failed' | 'stopped'
 export type BoardTask = {
   id: string
@@ -128,6 +129,7 @@ export interface Shown {
  * prose is nobody's to read back. A `user` is therefore what somebody typed, whatever it says.
  */
 export type Said =
+  | BoardAction
   | {
       kind: 'user'
       text: string
@@ -1628,7 +1630,7 @@ export interface EventMap {
   /** `shownDirectory` and `shownKeeping` are `directory` and `keeping` spelled as `ConfirmRequest.shownPath` is. Draw those. */
   'trust.request': { directory: string; shownDirectory: string; keeping?: string | null; shownKeeping?: string | null; confinedLines?: string | null }
   /** `mode` is the permission mode the turn begins in. Older fixtures leave it out. */
-  'turn.started': { turn: number; mode?: PermissionMode; sandbox?: SandboxMode }
+  'turn.started': { turn: number; boardAction?: BoardAction; mode?: PermissionMode; sandbox?: SandboxMode }
   /**
    * A running turn changed the session's permission mode, for example when a plan was approved
    * (MODE-14), or a setting took bypass away (PERM-17). `bypassReachable` is sent only in the

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AgentSettings } from '../../shared/agent-settings'
-import { CopyButton } from './CopyButton'
+import { showToast } from '../toasts'
 import { Modal } from './Modal'
 import { Button, Icon } from '../nala'
 import type { AgentEntry } from '../../shared/protocol'
@@ -52,8 +52,15 @@ export function Agents({ agents, onClose, session, hasBoard }: {
     {swarm && !hasBoard && <div className="settings-box" data-test="swarm-guidance">
       <strong>Swarm mode is on</strong>
       <p>When the planner creates a team board, you can open it from the conversation header.</p>
-      <div className="settings-actions"><span>{example}</span>
-        <CopyButton text={() => example} label="Copy example prompt" data-test="swarm-copy-example" />
+      <div className="swarm-example"><span>{example}</span>
+        <Button size="tiny" kind="outline" data-test="swarm-copy-example" onClick={() => {
+          void navigator.clipboard.writeText(example).then(
+            () => showToast('Prompt copied'),
+            () => showToast('Could not copy. Select the example and copy it manually.'),
+          )
+        }}>
+          <Icon name="copy" slot="icon-before" />Copy prompt
+        </Button>
       </div>
     </div>}
   </Modal>

@@ -10,6 +10,8 @@ use super::{
     Wrote,
 };
 use crate::board::Live;
+use crate::protocol::ErrorCode;
+use bravebot_agent::conversation::Composed;
 use bravebot_core::board::{MOST_TASKS, Retry};
 use bravebot_core::delegate::DEFAULT_MAX_RUNNING_DELEGATES;
 use bravebot_i18n::t;
@@ -41,7 +43,6 @@ impl Live {
         {
             reporter.board_changed(state.conversation.board().snapshot());
         }
-        self.set_running(config.swarm);
     }
 
     pub(super) fn finish(&self, reporter: &mut BridgeReporter, state: &State) {
@@ -82,7 +83,8 @@ impl Controls {
 }
 
 fn stale() -> Failure {
-    Failure::bad_request(
+    Failure::new(
+        ErrorCode::BoardStale,
         "The board changed or cannot run this action. Check the current board and try again.",
     )
 }
@@ -92,6 +94,12 @@ fn stale() -> Failure {
 mod tests;
 
 fn idle(open: &Open) -> Result<MutexGuard<'_, State>, Failure> {
+    if !open.answered_trust || open.questions.reply_method().is_some() {
+        return Err(Failure::new(
+            ErrorCode::BoardQuestionPending,
+            "Answer the project's trust and settings questions first.",
+        ));
+    }
     open.ready_for_work()?;
     open.state.try_lock().map_err(|_| stale())
 }
@@ -153,6 +161,15 @@ pub(super) enum Action {
 }
 
 impl Action {
+    fn origin(&self) -> Composed {
+        Composed::BoardAction {
+            retry: match self {
+                Self::Release(_) => None,
+                Self::Retry(retry) => Some(retry.id().to_string()),
+            },
+        }
+    }
+
     fn prompt(&self) -> String {
         match self {
             Self::Release(_) => t!(board_release_report).to_string(),
@@ -164,15 +181,12 @@ impl Action {
         &self,
         open: &Open,
         config: &Config,
-    ) -> Result<Option<bool>, Failure> {
+    ) -> Result<Option<(Value, bool)>, Failure> {
         if !config.swarm {
-            return Err(stale());
+            return Err(disabled());
         }
         match self {
-            Self::Release(edit) => {
-                let (_, persisted) = edit.save(open)?;
-                Ok(Some(persisted))
-            }
+            Self::Release(edit) => edit.save(open).map(Some),
             Self::Retry(retry) => {
                 idle(open)?
                     .conversation
@@ -227,6 +241,32 @@ fn preview(open: &mut Open, request: &Request) -> Result<Value, Failure> {
     Ok(result)
 }
 
+fn disabled() -> Failure {
+    Failure::new(ErrorCode::BoardDisabled, "Swarm mode is off in this chat.")
+}
+
+/// The main process addresses a normal send from the bot's row. Its definition is
+/// deliberately absent from the saved session, so restore it from the same authority
+/// for a board action that may be the first turn after reopening.
+fn operator_request(open: &Open, request: &Request, action: &Action) -> Result<Request, Failure> {
+    let mut model = crate::models::selection(request.params.get("model"))?;
+    let mut definition = None;
+    let id = idle(open)?
+        .handle
+        .as_ref()
+        .map(|record| record.id().to_string());
+    if let Some(row) = crate::bots::board_bot(&open.project, id.as_deref(), &open.standing)? {
+        model = row.model.or(model);
+        definition = row.definition;
+    }
+    Ok(Request {
+        id: request.id,
+        method: "turn.send".into(),
+        params: json!({"session":request.string("session")?,"prompt":action.prompt(),
+                       "recall":false,"model":model,"definition":definition}),
+    })
+}
+
 impl Bridge {
     pub(super) fn board_request(&mut self, request: &Request) -> Result<Value, Failure> {
         if self.acting.is_some() || self.front_end != bravebot_agent::FrontEnd::Desktop {
@@ -259,10 +299,12 @@ impl Bridge {
             {
                 open.board.dismiss();
                 let state = open.state.try_lock().map_err(|_| stale())?;
-                open.board.restore(&state, &settings);
+                let view = open.board.restore(&state, &settings);
+                drop(state);
+                self.emitter.send(Event::new("board", &handle, view));
             }
             if !settings.swarm() && request.method != "board.get" {
-                return Err(stale());
+                return Err(disabled());
             }
         }
 
@@ -299,12 +341,8 @@ impl Bridge {
         };
         // Create a fresh request so no caller-controlled attachments, bot names or prompts
         // become part of a driver turn. The regular start path checks trust and scope.
-        let internal = Request {
-            id: request.id,
-            method: "turn.send".into(),
-            params: json!({"session":handle,"prompt":action.prompt(),"recall":false}),
-        };
-        let started = self.start_turn(&internal, None, Wrote::Board(action))?;
+        let internal = operator_request(open, request, &action)?;
+        let started = self.start_turn(&internal, Some(action.origin()), Wrote::Board(action))?;
         let mut response = json!({"board":live.current(),"started":true});
         if let Some(persisted) = started.get("persisted") {
             response["persisted"] = persisted.clone();

@@ -44,14 +44,20 @@
 }
 .inspector-title strong { flex: 1; min-width: 0; font-weight: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* A board has its own scroll position. The existing context panels stay mounted behind it. */
+/* The space left after folding either side determines what fits beside the chat title. */
+.transcript-head:has(.team-board-open) { container-type: inline-size; }
 .team-board-open {
-  display: block;
-  width: fit-content;
-  max-width: 100%;
-  margin-bottom: var(--leo-spacing-m);
+  flex: none;
   -webkit-app-region: no-drag;
 }
+.team-board-open .board-summary { white-space: pre; }
+@container (max-width: 760px) {
+  .team-board-open .board-summary { display: none; }
+}
+@container (max-width: 500px) {
+  .head-row:has(.team-board-open) { gap: var(--leo-spacing-s); }
+}
+/* A board has its own scroll position. The existing context panels stay mounted behind it. */
 .team-board {
   flex: 1;
   min-height: 0;
@@ -118,7 +124,15 @@
 }
 .board-edit > strong { font: var(--type-body-strong); color: var(--ink-primary); }
 .board-edit .board-actions { justify-content: flex-end; }
-.board-edit .board-warning { position: sticky; bottom: 0; }
+.board-retry-footer {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: var(--leo-spacing-m);
+  background: var(--surface-panel);
+  padding-block: var(--leo-spacing-m);
+}
+.board-retry-footer p { margin: 0; }
 .board-edit .board-affected {
   max-height: min(26vh, 14rem);
   overflow-y: auto;
@@ -134,7 +148,7 @@
   padding: var(--leo-spacing-m) var(--leo-spacing-l);
   border-radius: var(--leo-radius-m);
 }
-.board-task, .board-links button {
+.board-task, .board-links button, .board-return {
   padding: 0;
   border: 0;
   background: none;
@@ -165,8 +179,25 @@
   gap: var(--leo-spacing-m);
   font: var(--type-caption);
 }
-.board-links { display: flex; flex-wrap: wrap; gap: var(--leo-spacing-s); align-items: baseline; }
-.board-links button { font: var(--type-caption-strong); }
+.board-links { display: flex; flex-wrap: wrap; gap: var(--leo-spacing-m); align-items: center; }
+.board-links button, .board-return {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--leo-spacing-s);
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  padding: var(--leo-spacing-xs) var(--leo-spacing-m);
+  color: var(--ink-link);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  font: var(--type-caption-strong);
+  --leo-icon-size: var(--icon-control);
+  --leo-icon-color: currentColor;
+}
+.board-links button[data-unfinished] { border-color: var(--ink-link); }
+.board-links leo-icon, .board-return leo-icon { flex: none; }
+.board-return:hover { text-decoration: underline; }
 .team-board [data-test="board-question"] { margin-top: var(--leo-spacing-m); }
 
 /* ---------------------------------------------------------------- panels

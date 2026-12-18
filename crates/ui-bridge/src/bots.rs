@@ -35,21 +35,70 @@ pub fn replace(request: &Request) -> Result<Value, Failure> {
 /// Whether a chat in `project`, with the record `id` where it has one, belongs to a bot: the
 /// project is a bot's home folder, or a bot's row lists the chat. Nothing is moved or written.
 pub fn is_a_bots_chat(project: &Path, id: Option<&str>) -> bool {
+    current_rows().iter().any(|row| {
+        same_folder(project, &row.home)
+            || id.is_some_and(|id| row.conversations.iter().any(|each| each.id == id))
+    })
+}
+
+fn same_folder(project: &Path, path: &str) -> bool {
+    let folder = Path::new(path);
+    folder == project || folder.canonicalize().is_ok_and(|real| real == project)
+}
+
+fn current_rows() -> Vec<bots::Row> {
     let Some(home) = bravebot_agent::home::directory() else {
-        return false;
+        return Vec::new();
     };
     // Used only to compose the home folder of a row that names none.
     let data_folder = bots::data_folder(bots::System::current(), |name| std::env::var_os(name))
         .unwrap_or_default();
-    bots::list_in(&home, false, &data_folder, 0.0)
-        .rows
-        .iter()
-        .any(|row| {
-            let folder = Path::new(&row.home);
-            folder == project
-                || folder.canonicalize().is_ok_and(|real| real == project)
-                || id.is_some_and(|id| row.conversations.iter().any(|each| each.id == id))
+    bots::list_in(&home, false, &data_folder, 0.0).rows
+}
+
+/// An operator turn may be the first send on a reopened bot chat. Only a recorded
+/// session paired with its directory identifies that chat. Other chats may share
+/// the same project. Keep a bot that already owns this open session in force.
+pub(crate) fn board_bot(
+    project: &Path,
+    id: Option<&str>,
+    standing: &crate::standing::StandingDefinition,
+) -> Result<Option<bots::Row>, Failure> {
+    let rows = current_rows();
+    let mut owners = rows.iter().filter(|row| {
+        id.is_some_and(|id| {
+            row.conversations
+                .iter()
+                .any(|chat| chat.id == id && same_folder(project, &chat.directory))
         })
+    });
+    let unresolved = || {
+        Failure::new(
+            ErrorCode::AgentMissing,
+            "Open the bot to check its definition before running board tasks.",
+        )
+    };
+    if let Some(owner) = owners.next() {
+        let definition = owner.definition.as_deref().ok_or_else(unresolved)?;
+        if owners.next().is_some() || standing.name().is_some_and(|name| name != definition) {
+            return Err(unresolved());
+        }
+        return Ok(Some(owner.clone()));
+    }
+    // A new bot chat can have a standing definition before the desktop records
+    // its first conversation. Only a unique definition can identify its model.
+    if standing.source() != Some("bot") {
+        return Ok(None);
+    }
+    let name = standing.name().ok_or_else(unresolved)?;
+    let mut candidates = rows
+        .into_iter()
+        .filter(|row| row.definition.as_deref() == Some(name));
+    let candidate = candidates.next().ok_or_else(unresolved)?;
+    if candidates.next().is_some() {
+        return Err(unresolved());
+    }
+    Ok(Some(candidate))
 }
 
 fn data_folder(request: &Request) -> Result<PathBuf, Failure> {

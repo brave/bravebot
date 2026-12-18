@@ -57,6 +57,7 @@ import type { Paste, PastedText } from '../../shared/pastes'
 import { PastedTextPreview } from './PastedTextPreview'
 
 interface Live {
+  boardStarting?: boolean
   model: string | null
   handle: string
   summary: { id?: string | null; title: string; project: string; branch: string | null; directory: string }
@@ -797,6 +798,7 @@ export function Transcript({
             </>
           )}
         </div>
+        {boardButton}
         {viewing && <div className="conversation-toolbar">
           <IconButton icon="search" label="Search conversations" tooltip="Search conversations" pressed={searching}
             className="find-open" onClick={() => setSearching((value) => !value)} />
@@ -834,7 +836,6 @@ export function Transcript({
         </div>}
         {!contextless && <ColumnToggle side="right" collapsed={collapsed.right} onToggle={onToggle} />}
       </div>
-      {boardButton}
     </header>
   )
 
@@ -1052,6 +1053,7 @@ export function Transcript({
           session={live.handle}
           model={live.model}
           running={live.running}
+          starting={live.boardStarting}
           askingTrust={firstAsked(live) !== null}
           waiting={waitingWords(firstAsked(live))}
           compacting={live.phase === 'compacting'}
@@ -1863,7 +1865,7 @@ function Questions({
             something a person has to leave blank and guess at. It moves on to the next question
             and leaves the rest of the series to be answered. */}
         <Button kind="plain-faint" size="small" className="reject" onClick={() => settle({})}>
-          Skip
+          {request.request.teamAcceptance ? 'Leave unanswered' : 'Skip'}
         </Button>
         <Button kind="filled" size="small" className="approve" isDisabled={blank} onClick={() => settle(given)}>
           {prompt.last ? 'Answer' : 'Next'}
@@ -2538,6 +2540,8 @@ function Card({
         </div>
       )
 
+    case 'board-action':
+      return <div className="watch-turn" data-test="board-activity"><Icon name="list-checks" /><strong>Team board</strong><span>{entry.text}</span></div>
     case 'watch':
       return <div className="watch-turn"><Icon name="eye-on" /><strong>{entry.text}</strong><span>Automatic turn · file contents still follow normal read permissions</span></div>
     case 'goal-turn':

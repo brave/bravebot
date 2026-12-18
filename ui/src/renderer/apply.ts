@@ -63,7 +63,7 @@ export function apply(
       case 'watch.ended':
         return { ...old, entries: [...old.entries, t.narrated(`Watch ${message.data.number} ended: ${message.data.reason}${message.data.message ? `. ${message.data.message}` : ''}`)] }
       case 'turn.started':
-        return { ...old, running: true, phase: null, checking: null, hook: null, composing: null, thinking: '', tokens: 0,
+        return { ...old, running: true, boardStarting: false, phase: null, checking: null, hook: null, composing: null, thinking: '', tokens: 0,
           sandboxMode: message.data.sandbox ?? old.sandboxMode,
           // A rename answered before this turn began left no point of it listed (SESSION-19).
           renamedInTurn: false,
@@ -75,7 +75,7 @@ export function apply(
           // What the session left open when it was resumed (OPEN-6) changes with this turn, and
           // nothing reports it again, so it is no longer shown.
           openLoops: null,
-          entries: t.beginTurn(old.entries, message.data.turn) }
+          entries: t.beginTurn(old.entries, message.data.turn, message.data.boardAction?.text) }
       // A running turn changed the mode, as approving a plan does (MODE-14), or a setting took
       // bypass away (PERM-17). The mode control and the mode shortcut work from these values.
       case 'session.mode':
@@ -197,6 +197,7 @@ export function apply(
         return leftOver({
           ...old,
           ...endBoardTurn(old.board),
+          boardStarting: false,
           contextTokens: message.data.contextTokens,
           summary: { ...old.summary, id: message.data.id ?? old.summary.id },
           outcome: 'complete',
@@ -224,6 +225,7 @@ export function apply(
         return leftOver({
           ...old,
           ...endBoardTurn(old.board),
+          boardStarting: false,
           contextTokens: message.data.contextTokens,
           summary: { ...old.summary, id: message.data.id ?? old.summary.id },
           running: false,

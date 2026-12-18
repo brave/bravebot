@@ -171,6 +171,12 @@ pub enum Composed {
     ///
     /// Drawn plainly, and not as a prompt: nobody typed it, so it is no place to fork from.
     Written,
+    /// A tool-free board report requested by the operator. The planner's instruction
+    /// stays in the message. Only this origin belongs in a transcript or a rewind label.
+    BoardAction {
+        /// The selected task ID, absent when the operator released ready tasks.
+        retry: Option<String>,
+    },
     /// A message another background session's planner sent, as the frame the driver wrote around it
     /// (MSG-7, MSG-11).
     ///
@@ -355,9 +361,15 @@ impl Stored {
             (Some(Composed::Attached { path }), _) => Provenance::TrustedFile(path.clone()),
             (Some(Composed::Summary), _) => Provenance::Summary,
             (Some(Composed::Vetted { reference, .. }), _) => Provenance::Vetted(reference.clone()),
-            (Some(Composed::Watch { .. } | Composed::Resumed | Composed::Consolidation), _) => {
-                Provenance::Driver
-            }
+            (
+                Some(
+                    Composed::Watch { .. }
+                    | Composed::Resumed
+                    | Composed::Consolidation
+                    | Composed::BoardAction { .. },
+                ),
+                _,
+            ) => Provenance::Driver,
             (Some(Composed::Retrieved { .. }), _) => Provenance::Trusted(RETRIEVED_PROVENANCE),
             (_, Role::Assistant) => Provenance::Planner,
             _ => Provenance::Unrecorded,

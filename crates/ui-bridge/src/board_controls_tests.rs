@@ -245,3 +245,145 @@ fn only_the_current_board_in_this_session_can_be_edited() {
     assert_eq!(enabled["board"]["boardId"], held["board"]["boardId"]);
     assert_ne!(enabled["board"]["sequence"], disabled["board"]["sequence"]);
 }
+
+#[test]
+fn operator_turns_take_the_bot_and_its_pinned_model_from_the_saved_chat() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (directory, mut bridge, session, view) = chat();
+    let open = bridge.open.get_mut(&session).unwrap();
+    let id = open
+        .state
+        .lock()
+        .unwrap()
+        .handle_or_begin(&open.project)
+        .id()
+        .to_string();
+    let row = json!({
+        "slug":"reviewer","name":"Reviewer","purpose":"Review code",
+        "definition":"reviewer","model":"local/pinned","home":directory.path(),
+        "conversations":[{"directory":open.project,"id":id}],
+    });
+    let mut other = row.clone();
+    other["slug"] = json!("second-reviewer");
+    other["model"] = json!("local/other");
+    other["conversations"] = json!([
+        {"directory":directory.path(),"id":id},
+        {"directory":open.project,"id":"other-chat"}
+    ]);
+    bravebot_agent::bots::replace(directory.path(), &[other, row]).unwrap();
+    let mut request = edit(&session, &view, 2, true);
+    request.params["definition"] = json!("impostor");
+    request.params["model"] = json!("local/selected");
+    request.params["address"] = json!("impostor");
+    let action = Action::Release(Edit::read(&request).unwrap());
+    let internal = operator_request(open, &request, &action).unwrap();
+    assert_eq!(internal.params["definition"], "reviewer");
+    assert_eq!(internal.params["model"], "local/pinned");
+    assert!(internal.params.get("address").is_none());
+    let retry = open
+        .state
+        .lock()
+        .unwrap()
+        .conversation
+        .board()
+        .snapshot()
+        .retries()
+        .next()
+        .unwrap();
+    open.standing.stand_under_bot("reviewer".into());
+    let internal = operator_request(open, &request, &Action::Retry(retry)).unwrap();
+    assert_eq!(internal.params["definition"], "reviewer");
+    assert_eq!(internal.params["model"], "local/pinned");
+    assert!(
+        crate::bots::board_bot(directory.path(), Some("other-chat"), &Default::default())
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn bot_fallback_requires_no_recorded_owner_and_a_unique_standing_definition() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (directory, mut bridge, session, _view) = chat();
+    let open = bridge.open.get_mut(&session).unwrap();
+    open.standing.stand_under_bot("reviewer".into());
+    let lookup = |id| crate::bots::board_bot(&open.project, id, &open.standing);
+    let first = json!({
+        "slug":"first","name":"First","purpose":"Review code",
+        "definition":"reviewer","model":"local/one","home":directory.path(),
+        "conversations":[{"directory":open.project,"id":"shared"}],
+    });
+    let mut second = json!({
+        "slug":"second","name":"Second","purpose":"Review code",
+        "definition":"other","model":"local/two","home":directory.path(),
+        "conversations":[{"directory":open.project,"id":"shared"},{"directory":open.project,"id":"mismatch"}],
+    });
+    bravebot_agent::bots::replace(directory.path(), &[first.clone(), second.clone()]).unwrap();
+    assert_eq!(
+        lookup(None).unwrap().unwrap().model.as_deref(),
+        Some("local/one")
+    );
+    // Two owners are ambiguous even if one matches the standing definition.
+    assert_eq!(
+        lookup(Some("shared")).unwrap_err().code,
+        ErrorCode::AgentMissing
+    );
+    // An exact owner with a conflicting definition must never fall back to another bot.
+    assert_eq!(
+        lookup(Some("mismatch")).unwrap_err().code,
+        ErrorCode::AgentMissing
+    );
+    second["definition"] = json!("reviewer");
+    bravebot_agent::bots::replace(directory.path(), &[first, second]).unwrap();
+    assert_eq!(lookup(None).unwrap_err().code, ErrorCode::AgentMissing);
+    assert_eq!(
+        lookup(Some("unrecorded")).unwrap_err().code,
+        ErrorCode::AgentMissing
+    );
+    assert_eq!(
+        lookup(Some("shared")).unwrap_err().code,
+        ErrorCode::AgentMissing
+    );
+}
+
+#[test]
+fn invalid_model_cannot_release_and_changed_settings_publish_a_refusal() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (_directory, mut bridge, session, view) = chat();
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = Arc::clone(&events);
+    bridge.emitter =
+        crate::emit::Emitter::new(Box::new(move |event| kept.lock().unwrap().push(event)));
+    let mut release = edit(&session, &view, 4, true);
+    release.params["model"] = json!({"prompt":"other"});
+    assert_eq!(
+        bridge.dispatch(&release).unwrap_err().code,
+        ErrorCode::BadRequest
+    );
+    assert_eq!(
+        bridge.open[&session]
+            .state
+            .lock()
+            .unwrap()
+            .conversation
+            .board()
+            .target(),
+        64
+    );
+    std::fs::write(bridge.settings.as_ref().unwrap(), r#"{"swarm":false}"#).unwrap();
+    assert_eq!(
+        bridge.dispatch(&release).unwrap_err().code,
+        ErrorCode::BoardDisabled
+    );
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].name, "board");
+    assert_eq!(events[0].data["controls"], false);
+    assert_eq!(events[0].data["target"], 64);
+}

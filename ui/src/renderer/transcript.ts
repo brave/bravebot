@@ -244,6 +244,7 @@ export type Entry = (
   | { kind: 'plan-ended'; id: string; ended: ManifestError }
   | { kind: 'ask'; id: string; request: AskRequest; answers: AskAnswer[] | null }
   | { kind: 'error'; id: string; text: string; category?: string | null; accountMessage?: string | null; accountCommand?: string | null; failureMessage?: string | null; failureCodes?: readonly string[] | null; failureCause?: string | null; attempts?: number | null; status?: number | null; cutOff?: CutOff | null }
+  | { kind: 'board-action'; id: string; text: string }
   | { kind: 'watch'; id: string; text: string }
   /**
    * The driver's sentence that carries the work on under a goal (GOAL-7): a turn's prompt that the
@@ -315,6 +316,9 @@ export function fromSaid(said: Said[]): Entry[] {
       case 'attached':
         return { kind: 'attached', id: nextId(), path: entry.path } as const
       // A watch and a consolidation each start a turn of their own.
+      case 'board_action':
+        standing = undefined
+        return boardActed(entry.text)
       case 'watch':
         standing = undefined
         return watchFired(entry.number, entry.path)
@@ -400,7 +404,7 @@ export function summonedReplies(entries: Entry[]): Map<string, string> {
     // A line read into a running turn belongs to it, and a watch or a consolidation starts a turn
     // of its own, which no pick was made for.
     if (entry.kind === 'user') { if (!entry.interjected) waiting = entry.summoned ?? null }
-    else if (entry.kind === 'watch' || entry.kind === 'goal-turn' || entry.kind === 'loop-tick' || entry.kind === 'consolidation') waiting = null
+    else if (entry.kind === 'watch' || entry.kind === 'board-action' || entry.kind === 'goal-turn' || entry.kind === 'loop-tick' || entry.kind === 'consolidation') waiting = null
     else if (entry.kind === 'assistant' && waiting !== null) {
       found.set(entry.id, waiting)
       waiting = null
@@ -417,7 +421,7 @@ export function summonedFor(entries: Entry[]): string | undefined {
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index]!
     if (entry.kind === 'user' && !entry.interjected) return entry.summoned
-    if (entry.kind === 'watch' || entry.kind === 'goal-turn' || entry.kind === 'loop-tick' || entry.kind === 'consolidation') return undefined
+    if (entry.kind === 'watch' || entry.kind === 'board-action' || entry.kind === 'goal-turn' || entry.kind === 'loop-tick' || entry.kind === 'consolidation') return undefined
   }
   return undefined
 }
@@ -484,6 +488,7 @@ export const asideAnswered = (done: AsideDone): Entry => {
   if (done.status === 'stopped') return { kind: 'narration', id: nextId(), text: `${asked}: stopped.`, command }
   return { kind: 'narration', id: nextId(), text: `${asked}: ${done.message ?? 'the question failed'}`, command, refused: true }
 }
+export const boardActed = (text: string): Entry => ({ kind: 'board-action', id: nextId(), text })
 export const goalCarried = (prompt: string): Entry => ({ kind: 'goal-turn', id: nextId(), text: prompt })
 export const goalNoticed = (text: string, tone: GoalTone): Entry => ({ kind: 'goal-notice', id: nextId(), text, tone })
 /**
@@ -695,13 +700,14 @@ export function number(entries: Entry[], id: string, prompt: number | null | und
 }
 
 /** Keep notices below the prompt even if a worker reports activity before turn.started. */
-export function beginTurn(entries: Entry[], number: number): Entry[] {
+export function beginTurn(entries: Entry[], number: number, boardLabel?: string): Entry[] {
   if (entries.some((entry) => entry.kind === 'turn-start' && entry.number === number)) return entries
+  if (boardLabel) return [...entries, boardActed(boardLabel), turnStarted(number)]
   let at = entries.length
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index]!
     if (entry.kind === 'assistant' || entry.kind === 'turn-start') break
-    if (entry.kind === 'user' || entry.kind === 'consolidation' || entry.kind === 'watch' || entry.kind === 'goal-turn' || entry.kind === 'loop-tick') { at = index + 1; break }
+    if (entry.kind === 'user' || entry.kind === 'consolidation' || entry.kind === 'watch' || entry.kind === 'board-action' || entry.kind === 'goal-turn' || entry.kind === 'loop-tick') { at = index + 1; break }
   }
   return [...entries.slice(0, at), turnStarted(number), ...entries.slice(at)]
 }
@@ -919,6 +925,7 @@ export function plainText(entry: Entry): string | null {
     case 'assistant':
     case 'narration':
     case 'watch':
+    case 'board-action':
     case 'goal-turn':
     case 'goal-notice':
     case 'loop-tick':

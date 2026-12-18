@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { runLiveScenarios } from './team-board-live-scenarios.mjs'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
 import { approveTrust, COMPOSER_IDLE, COMPOSER_INPUT, COMPOSER_SEND, SHOTS_DIR, trustQuestion } from './drive-support.mjs'
 
@@ -13,6 +14,7 @@ const tasks = [
 ]
 let loaded = false
 let declared = false
+let introduced = false
 let finishReading
 const reading = new Promise(resolve => { finishReading = resolve })
 const delegates = []
@@ -36,7 +38,10 @@ const { service, rounds } = await startModelService(async ({ body, messages }) =
     delegates.push(tasks[1].id)
     return { content: 'All of the links are valid.' }
   }
-  return { content: delegates.length === 2 ? 'Both checks finished.' : 'I started a review of the release notes.' }
+  if (delegates.length === 2) return { content: 'Both checks finished.' }
+  if (introduced) return { content: 'The notes describe two new features. The link check is on hold.' }
+  introduced = true
+  return { content: 'I started a review of the release notes.' }
 })
 
 const { root, project, profile, env } = makeWorld('bravebot-board-', { service, settings: { swarm: true } })
@@ -65,7 +70,7 @@ try {
 
   // Leave the first delegate in flight until we know the hold reached the driver.
   await at('board-hold').click()
-  await board().getByText('New starts are on hold.', { exact: false }).waitFor()
+  await at('board-hold').filter({ hasText: 'Resume' }).waitFor()
   finishReading()
   await board().getByText('New starts on hold', { exact: true }).waitFor()
   await idle()
@@ -99,6 +104,8 @@ try {
   assert.equal(await finished.locator('[data-board-task]').count(), 2)
   assert.equal(rounds.length, calls, 'opening a board starts no turn')
   assert.deepEqual(errors, [])
+  await at('board-activity').filter({ hasText: 'Resumed ready tasks' }).waitFor()
+  assert.doesNotMatch(await page.locator('.entries').innerText(), /Report the outcome of the released board tasks/)
   await shoot('reopened')
   console.log('Team board passed live hold, drain, release and persisted dependency checks.')
 } catch (error) {
@@ -111,3 +118,5 @@ try {
   service.close()
   rmSync(root, { recursive: true, force: true })
 }
+
+await runLiveScenarios()

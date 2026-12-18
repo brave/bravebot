@@ -108,16 +108,25 @@ export function installAcceptanceBridge({ ipcMain, BrowserWindow, dialog }, { di
   }
   replace('bravebot:request', async (_, method, p = {}) => {
     const ux = globalThis.ux
-    if (review && method === 'board.get') return { ok: { board: ux.board ?? null } }
+    if (review && method === 'board.get') {
+      ux.boardReads = (ux.boardReads ?? 0) + 1
+      if (ux.failReads > 0) {
+        ux.failReads--
+        return { error: { code: 'unavailable', message: 'Read failed' } }
+      }
+      return { ok: { board: ux.board ?? null } }
+    }
     if (review && method === 'settings.inspect') return { ok: { swarm: { enabled: true, source: 'home', writable: true } } }
     if (review && method.startsWith('board.')) {
       ux.sent.push({ method, ...p })
       if (method === 'board.previewRetry') return { ok: { id: p.id, preview: 'one-use', status: 'failed',
         previous: ['stopped'], affected: ux.affected ?? review.affected } }
       if (method === 'board.setTarget') {
+        if (ux.refuseTarget) return { error: { code: 'board_question_pending', message: 'Private details' } }
+        if (ux.delayTarget) await new Promise(resolve => { ux.releaseTarget = resolve })
         ux.board = { ...ux.board, target: p.target, sequence: ux.board.sequence + 1 }
         if (ux.loseReply) return { error: { code: 'unavailable', message: 'Connection lost' } }
-        return { ok: { board: ux.board, started: false, persisted: false } }
+        return { ok: { board: ux.board, started: p.runReady, persisted: false } }
       }
       return { ok: {} }
     }
@@ -188,6 +197,7 @@ export function installAcceptanceBridge({ ipcMain, BrowserWindow, dialog }, { di
       return {
         ok: {
           session: 's-' + p.id,
+          ...(review && { board: ux.board ?? null }),
           model: 'sample/fast',
           record: { ...rows.find((r) => r.id === p.id), started: 1, turns: 1, tokens: 100, build: 'fixture' },
           said:

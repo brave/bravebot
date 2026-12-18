@@ -169,3 +169,33 @@ test('a 64-task branching graph reaches each blocked root once, with all direct 
   assert.deepEqual(graph.groups[0].tasks.at(-1).dependencies, ['t61', 't62'])
   assert.equal(readBoard(board({ waiting, failed: [task('t0'), task('t1'), task('extra')] })), undefined)
 })
+
+test('live and restored board actions remain distinct from identical typed prompts', () => {
+  const { fromSaid } = load('src/renderer/transcript.ts')
+  const boardAction = { kind: 'board_action', action: 'release', text: 'Resumed ready tasks' }
+  const s = session('a')
+  s.send('turn.started', { turn: 1, boardAction })
+  assert.equal(s.live.entries[0].kind, 'board-action')
+  assert.equal(s.live.entries[0].text, boardAction.text)
+  assert.equal(s.live.entries.some(entry => entry.kind === 'user'), false)
+  const [activity, typed] = fromSaid([boardAction, { kind: 'user', prompt: 2, text: boardAction.text }])
+  assert.equal(activity.kind, 'board-action')
+  assert.equal(typed.kind, 'user')
+  assert.equal(typed.prompt, 2)
+})
+
+test('a matching read clears stale state without losing selection or resetting elapsed time', () => {
+  const live = { board: view(running), boardStale: true, boardReceivedAt: 5 }
+  const fresh = receiveBoard(live, view(running))
+  assert.equal(fresh.boardStale, false)
+  assert.equal(fresh.board, live.board)
+  assert.equal(fresh.boardReceivedAt, 5)
+  assert.equal(receiveBoard(fresh, view(running)), fresh)
+})
+
+test('drafts wait while a board action is starting', () => {
+  const { canSend } = load('src/renderer/can-send.ts')
+  const idle = { running: false, askingTrust: null }
+  assert.equal(canSend({ ...idle, boardStarting: true }, true, 'draft'), false)
+  assert.equal(canSend(idle, true, 'draft'), true)
+})

@@ -161,9 +161,21 @@ matter:
   save and a selected override. Use `node scripts/drive-team-board.mjs` for the board UI with a
   mocked bridge (`make check-ui-walkthrough`).
 - With the debug bridge and desktop built, `node scripts/drive-team-board-live.mjs` runs the real
-  bridge and agent with an isolated profile and a local model service. It checks a dependency,
-  a hold during a running task, release into a new turn, the tool-free report and reopening the
-  saved board without another model call. This is part of `make check-ui-linux-drivers`.
+  bridge and agent with disposable profiles and a loopback model service. The first chat declares
+  a board, holds new starts while a delegate finishes, resumes, and reopens the saved dependency
+  graph without another model call. This is part of `make check-ui-linux-drivers`.
+  - `team-board-live-scenarios.mjs` then seeds separate chats through the bridge, changing the
+    graph only in closed test records. It checks cancelled and confirmed retries, isolated
+    sessions with identical task IDs, a selected non-default model for delegates and tool-free
+    reports, saved activity and rewind labels, and selection across the 1120 px layout breakpoint.
+    The model service holds both delegate replies while the target rises. A typed follow-up
+    switches the model back and provides a fork point to verify prompt numbering.
+  - Accept, decline and skip run in separate chats. The test checks actual delegate requests and
+    saved decisions. A separate worker is interrupted with protected work in progress. A fresh
+    bridge restores the accepted pair and the last target saved to disk. A live edit with
+    `persisted: null` makes no guarantee about recovery.
+  - On Linux without a display, run `xvfb-run -a node scripts/drive-team-board-live.mjs`.
+    Screenshots named `team-board-live-*.png` go to `/tmp/bravebot-ui` by default.
 - For an end-to-end check, open two chats with an isolated home. Enable swarm, create a board
   in one chat, append a dependent task, then hold and resume. Check a declined and an accepted
   checkpoint, cancel a retry preview and confirm a fresh one. Switch chats and reopen the first.

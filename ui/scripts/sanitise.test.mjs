@@ -173,3 +173,17 @@ test('the sessions a window says have a queue are a list of strings or nothing',
   assert.equal(heldSessions(null), null)
   assert.equal(heldSessions(Array.from({ length: 1000 }, (_, at) => `s${at}`)).length, 256)
 })
+
+test('board controls forward only the fields each operation uses', () => {
+  const session = 's1', preview = 'p1', model = 'chosen'
+  const ref = { session, boardId: 'current', sequence: 3 }
+  const args = { ...ref, preview, model, id: 'root', target: 2, enabled: true, runReady: true, settings: '/local' }
+  assert.deepEqual(sanitised('settings.swarm.set', args), { session, enabled: true })
+  assert.deepEqual(sanitised('board.get', args), { session })
+  assert.deepEqual(sanitised('board.setTarget', args), { ...ref, target: 2, runReady: true, model })
+  assert.deepEqual(sanitised('board.setTarget', { ...args, runReady: false }), { ...ref, target: 2, runReady: false })
+  assert.deepEqual(sanitised('board.previewRetry', args), { ...ref, id: 'root' })
+  assert.deepEqual(sanitised('board.confirmRetry', args), { session, preview, model })
+  assert.deepEqual(sanitised('board.confirmRetry', { ...args, model: {} }), { session, preview })
+  assert.deepEqual(sanitised('board.cancelRetry', args), { session, preview })
+})

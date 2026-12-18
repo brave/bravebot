@@ -58,12 +58,14 @@ export function heldSessions(value: unknown): string[] | null {
 
 export function sanitised(method: string, params: unknown): Record<string, unknown> {
   const held = (params ?? {}) as Record<string, unknown>
+  if (method === 'settings.swarm.set') return { session: held.session, enabled: held.enabled }
   if (method.startsWith('board.')) {
+    const selection = typeof held.model === 'string' ? { model: held.model } : {}
     const { session, boardId, sequence, target, runReady, preview, id } = held
     switch (method) {
-      case 'board.setTarget': return { session, boardId, sequence, target, runReady }
+      case 'board.setTarget': return { session, boardId, sequence, target, runReady, ...(runReady === true && selection) }
       case 'board.previewRetry': return { session, boardId, sequence, id }
-      case 'board.confirmRetry':
+      case 'board.confirmRetry': return { session, preview, ...selection }
       case 'board.cancelRetry': return { session, preview }
       default: return { session }
     }

@@ -24,6 +24,12 @@ pub enum ErrorCode {
     NoSuchRequest,
     /// A turn is already running on that session.
     TurnInFlight,
+    /// A selection or version has expired.
+    BoardStale,
+    /// Swarm mode is off in this session.
+    BoardDisabled,
+    /// The session is waiting for trust or a settings question.
+    BoardQuestionPending,
     /// The path given to `session.new` is not a directory.
     NotADirectory,
     /// `~/.bravebot` could not be located or created.
@@ -49,6 +55,9 @@ impl ErrorCode {
             Self::NoSuchSession => "no_such_session",
             Self::NoSuchRequest => "no_such_request",
             Self::TurnInFlight => "turn_in_flight",
+            Self::BoardStale => "board_stale",
+            Self::BoardDisabled => "board_disabled",
+            Self::BoardQuestionPending => "board_question_pending",
             Self::NotADirectory => "not_a_directory",
             Self::NoHome => "no_home",
             Self::StateUnusable => "state_unusable",

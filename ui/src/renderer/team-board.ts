@@ -50,10 +50,15 @@ export function receiveBoard(live: Live, data: BoardSnapshot | null): Live {
   const last = live.boardSequence ?? live.board?.sequence
   const sequence = Number.isSafeInteger(data?.sequence) ? data?.sequence : undefined
   if (last !== undefined && sequence !== undefined && sequence < last) return live
+  // A read can arrive after the matching pushed event. Keep the original receipt
+  // time and selection identity, even when clearing an earlier stale warning.
+  if (data?.boardId && sequence !== undefined && live.board?.boardId === data.boardId && live.board.sequence === sequence) {
+    return live.boardStale ? { ...live, boardStale: false } : live
+  }
   const board = readBoard(data)
   const previous = board?.boardId && board.boardId === live.board?.boardId
     ? live.board.target || live.boardPositiveTarget : undefined
-  return { ...live, board, boardPositiveTarget: board?.target || previous,
+  return { ...live, board, boardSupported: live.boardSupported || !!board?.boardId, boardPositiveTarget: board?.target || previous,
     boardSequence: sequence ?? last, boardReceivedAt: performance.now(), boardStale: false }
 }
 

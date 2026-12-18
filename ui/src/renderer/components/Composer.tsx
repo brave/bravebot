@@ -655,7 +655,7 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
                 event.preventDefault()
                 // The round button is Stop for the whole time a reply is generating. Enter still
                 // sends a follow-up, into the turn that is running.
-                if (!event.repeat) void list.enter(list.headNow(), list.active)
+                if (!event.repeat && !now.starting) void list.enter(list.headNow(), list.active)
               }
             }} />
           <div className="composer-toolbar">
@@ -679,7 +679,7 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
               bypassReachable={bypassReachable} sandboxMode={sandboxMode} onSandboxMode={onSandbox} />
             {!botChat && <AgentPicker key={`agent-${session}`} session={session} askingTrust={askingTrust} running={running} onRefused={onAgentRefused} />}
             <VariantPicker key={`variant-${session}`} session={session} model={model} running={running} />
-            <ModelPicker compact session={session} scope={scope} key={session} model={model} disabled={running} onChoose={onModel} />
+            <ModelPicker compact session={session} scope={scope} key={session} model={model} disabled={running || starting} onChoose={onModel} />
             {/* The question about the accounts' models, offered rather than opened, so it takes no
                 focus until the person presses it (CHATGPT-16, BACKEND-39, UI-003). */}
             {accountModel.offer?.handle === session && !running && (

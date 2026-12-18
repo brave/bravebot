@@ -1,6 +1,7 @@
 /** The parts of an open session that decide whether the composer may start a turn. */
 export interface SendState {
   running: boolean
+  boardStarting?: boolean
   askingTrust: string | null
   /** The questions asked once trust is answered: about the rules a checkout proposes, and about each directory it names. */
   rulesQuestion?: unknown
@@ -21,7 +22,7 @@ export function askingFirst(live: SendState | null | undefined): boolean {
  * not waiting on a question asked before its first turn, and the backend is not known to be unready.
  */
 export function canStart(live: SendState | null | undefined, backendReady: boolean | null | undefined): boolean {
-  return !!live && !live.running && !askingFirst(live) && backendReady !== false
+  return !!live && !live.running && !live.boardStarting && !askingFirst(live) && backendReady !== false
 }
 
 /**

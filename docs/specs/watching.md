@@ -914,8 +914,9 @@ so a later `y` confirms nothing. Task statuses and history do not change.
 `verified-by: bravebot_tui::app::tests::board::retry_names_only_waiting_descendants_and_warns_before_confirmation`
 
 On the desktop, a board adds **Team board** to the conversation header without moving focus.
-Opening it shows the same task state in the inspector, or in a dialog when the inspector is folded
-or the window is narrow. The person can follow prerequisites and dependents by task id, hold new
+Opening it unfolds the inspector beside the conversation and closing it restores the previous fold.
+A narrow window or an occupied inspector uses a dialog. The person can follow prerequisites
+and dependents by task id, hold new
 starts, set the running target and review a retry between turns. **View acceptance question** leads
 to the existing question in the transcript. The board itself collects no acceptance. The **Agents**
 list keeps its separate account of individual delegates. Reopening a conversation restores the
