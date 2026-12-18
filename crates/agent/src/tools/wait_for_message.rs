@@ -42,7 +42,7 @@ pub(super) fn wait_for_message(tools: &mut Tools<'_>, arguments: &Value) -> Prod
         return Produced::problem("error: no such tool 'wait_for_message'");
     };
     let seconds = match arguments.get("timeout_seconds") {
-        None | Some(Value::Null) => DEFAULT_WAIT_SECONDS,
+        None => DEFAULT_WAIT_SECONDS,
         Some(value) => match value
             .as_u64()
             .filter(|n| (1..=MOST_WAIT_SECONDS).contains(n))

@@ -533,7 +533,14 @@ fn a_wait_that_runs_out_says_timeout_and_delivers_nothing() {
     // Left out, the timeout is the default, which the same short second makes brief.
     let said = waited(&mail, "one", &json!({}), Duration::from_micros(10));
     assert!(said.starts_with("timeout:"), "{said}");
-    for bad in [json!(0), json!(121), json!(-1), json!(1.5), json!("30")] {
+    for bad in [
+        json!(0),
+        json!(121),
+        json!(-1),
+        json!(1.5),
+        json!("30"),
+        json!(null),
+    ] {
         let began = Instant::now();
         let said = waited(
             &mail,
