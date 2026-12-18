@@ -122,14 +122,10 @@ impl Session {
         self.voice.reset();
     }
 
-    /// Update the local muted flag for voice mode.
+    /// Update the local muted flag for voice mode; `bravebot-voice` owns `VoiceState` transitions
+    /// and reports them via [`VoiceEvent::StateChanged`].
     pub fn set_voice_muted(&mut self, muted: bool) {
         self.voice.muted = muted;
-        if muted && self.voice.state == VoiceState::Listening {
-            self.voice.state = VoiceState::Muted;
-        } else if !muted && self.voice.state == VoiceState::Muted {
-            self.voice.state = VoiceState::Listening;
-        }
     }
 
     /// Apply a [`VoiceEvent`] to the session's voice UI state.
