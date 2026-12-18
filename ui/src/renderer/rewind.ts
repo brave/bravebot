@@ -116,6 +116,7 @@ export function rewoundLive(old: Live, rewound: RewoundSession): Live {
     board: readBoard(rewound.board),
     boardSupported: 'board' in rewound || old.boardSupported,
     boardStarting: false,
+    boardUsed: false,
     boardSequence: rewound.board?.sequence,
     boardPositiveTarget: rewound.board?.target || undefined,
     boardReceivedAt: undefined,

@@ -141,9 +141,15 @@ Send a request such as “Use a team board to review the API and desktop separat
 the findings.” The planner decides when to create a board. **Agents** lists delegates even when
 there is no board. **Plan** still shows the planner's checklist.
 
-Open **Team board** in the conversation header. On wide screens it opens beside the chat.
-Closing it restores a previously folded inspector. In a narrow window or when another view needs
-the inspector, the board opens in a dialog. Expand a task to follow **Depends on**, **Needed by**
+The first time the planner uses **Team board** in a turn, the board opens beside the chat if the
+right inspector is available. You can keep typing. Closing the board restores a previously folded
+inspector and keeps it closed for the rest of that turn. Use **Team board** in the header to reopen it.
+In a narrow window or when another view needs the inspector, that button opens a dialog.
+
+**Checked team board** reports a read-only progress check. **No tasks added** means an update
+was refused and existing tasks kept their state. Expand the notice to see each attempt and its reason.
+
+Expand a task to follow **Depends on**, **Needed by**
 and **Blocked by** links. Use **Back** to retrace those links. A dash means timing is unavailable.
 **View acceptance question** takes you to the question in the conversation. Choosing
 **Leave unanswered** keeps the task waiting.

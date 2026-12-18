@@ -152,7 +152,9 @@ pub enum Fault {
     BadIsolation { task: String, isolation: String },
     /// An append named a revision other than the board's current one (TEAMBOARD-6).
     Stale { expected: u64, current: u64 },
-    /// An append that adds no task, or is made to a board that holds none (TEAMBOARD-6).
+    /// An append cannot create the first board (TEAMBOARD-6).
+    NoBoardToAppend,
+    /// An append that adds no task (TEAMBOARD-6).
     NothingToAppend,
     /// The acceptance names an id the board does not declare.
     UnknownInAcceptance(String),
@@ -202,9 +204,13 @@ impl fmt::Display for Fault {
                 "the board is at revision {current}, not {expected}, so nothing was added; \
                  append against revision {current}"
             ),
+            Self::NoBoardToAppend => write!(
+                f,
+                "no board exists. To create one, send tasks without expected_revision. To inspect, use action=status."
+            ),
             Self::NothingToAppend => write!(
                 f,
-                "an append needs at least one new task and a board that already holds tasks"
+                "no new tasks were supplied. To check progress, use action=status without tasks or expected_revision. Append only new tasks."
             ),
             Self::UnknownInAcceptance(id) => write!(
                 f,
@@ -651,7 +657,10 @@ impl Board {
     /// their statuses, delegates and reports, and the revision rises by one. The new tasks are
     /// `waiting`. Reads revisions, ids and dependency lists and nothing a report says.
     pub fn appended(&self, expected: u64, added: Vec<Declared>) -> Result<Self, Fault> {
-        if self.tasks.is_empty() || added.is_empty() {
+        if self.tasks.is_empty() {
+            return Err(Fault::NoBoardToAppend);
+        }
+        if added.is_empty() {
             return Err(Fault::NothingToAppend);
         }
         if expected != self.revision {
@@ -1753,7 +1762,7 @@ mod tests {
             Board::default()
                 .appended(0, vec![task("c", &[])])
                 .unwrap_err(),
-            Fault::NothingToAppend
+            Fault::NoBoardToAppend
         );
         // The same revision with one task less than the ceiling allows is taken, so the refusals
         // above are the faults' and not an append that refuses everything.

@@ -15,7 +15,7 @@ documented-by:
 
 ## Scope
 
-Writing the task board a coordinating planner hands a team of delegates, with `swarm` on
+Reading and writing the task board a coordinating planner hands a team of delegates, with `swarm` on
 ([DELEGATE-36](../delegation.md#DELEGATE-36)). The call declares tasks and the order they depend on.
 It starts nothing itself: the driver starts a task when its dependencies are finished by the
 driver's own record ([DELEGATE-38](../delegation.md#DELEGATE-38)).
@@ -189,3 +189,24 @@ them, in the driver's words.
 `verified-by: bravebot_agent::team_board::a_checkpoint_that_does_not_stand_refuses_the_board_and_starts_nothing`
 `verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
 `verified-by: bravebot_agent::tools::tests::team_board::an_append_that_names_an_acceptance_is_refused_and_the_board_keeps_its_checkpoint`
+
+<a id="TEAMBOARD-8"></a>
+### TEAMBOARD-8: a status read starts no work
+
+The coordinating planner can call `team_board` with `action` set to `status` and a display
+reason in `why`. The same swarm and context checks apply as for a write. The reply gives the
+revision, target, completion count and each task ID and status, or explains that no board
+exists. It contains no titles, instructions or reports. The read returns no replacement board,
+changes no task or checkpoint and starts no delegate. Task IDs pass the same length and character
+checks on creation, append and restore. The remaining fields are driver counts and fixed status
+words. An empty board returns a fixed message. Refusals for malformed status requests and
+context checks do not quote argument values. A request mixing this action with write
+fields, or naming an unknown action, is refused.
+
+To declare a board, omit both `action` and `expected_revision`. To append, omit `action`,
+give the current revision and include at least one new task. An empty append is refused.
+A missing board and an empty batch give distinct recovery instructions. Repeating a refused
+call is bounded by [TURN-9](../turns.md#TURN-9).
+
+`verified-by: bravebot_agent::tools::tests::team_board::status_is_read_only_and_only_releases_driver_facts_to_the_planner`
+`verified-by: bravebot_agent::tools::tests::team_board::mixed_or_unknown_actions_cannot_write_and_failed_appends_explain_recovery`

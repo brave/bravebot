@@ -19,6 +19,7 @@ pub(crate) const IN_A_ROW: usize = 3;
 pub(crate) struct Repeats {
     last: Option<(String, String)>,
     count: usize,
+    board_read_or_append: bool,
 }
 
 impl Repeats {
@@ -29,11 +30,41 @@ impl Repeats {
     /// with its keys in another order is the same call. Arguments that are not JSON are compared
     /// as the bytes the planner wrote.
     pub(crate) fn is_held(&mut self, call: &ToolCall) -> bool {
+        let board = crate::tools::strip_namespace(&call.function.name) == "team_board";
+        self.board_read_or_append = false;
         let arguments = match call.arguments() {
-            Ok(value) => value.to_string(),
+            Ok(mut value) => {
+                if board && let Some(fields) = value.as_object_mut() {
+                    // A different explanation cannot change the request. An empty append
+                    // cannot succeed at any revision, even if the planner guesses another.
+                    self.board_read_or_append = fields
+                        .get("action")
+                        .is_some_and(|action| action == "status")
+                        || fields
+                            .get("expected_revision")
+                            .is_some_and(serde_json::Value::is_u64);
+                    fields.remove(crate::tools::WHY);
+                    if fields
+                        .get("tasks")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(Vec::is_empty)
+                        && fields
+                            .get("expected_revision")
+                            .is_some_and(serde_json::Value::is_u64)
+                    {
+                        fields.insert("expected_revision".into(), serde_json::Value::from(0));
+                    }
+                }
+                value.to_string()
+            }
             Err(_) => call.function.arguments.clone().unwrap_or_default(),
         };
-        let key = (call.function.name.clone(), arguments);
+        let name = if board {
+            "team_board".to_string()
+        } else {
+            call.function.name.clone()
+        };
+        let key = (name, arguments);
         if self.last.as_ref() == Some(&key) {
             self.count += 1;
         } else {
@@ -51,6 +82,12 @@ impl Repeats {
         self.count = 0;
     }
 
+    /// Stop only if the planner has seen the hold and then spent a whole new
+    /// round repeating it. A correction or a different tool breaks the streak.
+    pub(crate) fn stuck_on_board(&self, before: usize, calls: usize) -> bool {
+        self.board_read_or_append && before >= IN_A_ROW && calls > 0 && self.count == before + calls
+    }
+
     pub(crate) fn count(&self) -> usize {
         self.count
     }
@@ -62,6 +99,9 @@ impl Repeats {
 /// route is chosen from that name and from whether the turn's list holds `job_output` (TOOL-6).
 pub(crate) fn refusal(tool: &str, count: usize, beside: Beside) -> String {
     let route = match crate::tools::strip_namespace(tool) {
+        "team_board" => {
+            " Stop repeating this request. Reports arrive automatically. To inspect once, use action=status without tasks or expected_revision. Create a board without expected_revision. Append only new tasks to an existing board."
+        }
         "job_output" => {
             " A background job's end is reported to you in a message of its own while the turn \
              goes on, so do not look at it again to learn that. To wait for a job that is \
@@ -121,6 +161,42 @@ mod tests {
             "function": {"name": name, "arguments": arguments},
         }))
         .expect("a tool call")
+    }
+
+    #[test]
+    fn board_repeats_ignore_rewording_and_empty_append_revisions_but_allow_corrections() {
+        let mut repeats = Repeats::default();
+        for n in 1..=3 {
+            let args = serde_json::json!({"why": format!("Check {n}"), "tasks": [], "expected_revision": n});
+            assert_eq!(
+                repeats.is_held(&call("team_board", &args.to_string())),
+                n == 3
+            );
+        }
+        assert!(!repeats.stuck_on_board(0, 3));
+        assert!(repeats.is_held(&call(
+            "functions.team_board",
+            r#"{"expected_revision":5,"tasks":[]}"#
+        )));
+        assert!(repeats.stuck_on_board(3, 1));
+        let status = call("team_board", r#"{"action":"status"}"#);
+        assert!(!repeats.is_held(&status));
+        assert!(!repeats.stuck_on_board(4, 1));
+        assert!(!repeats.is_held(&status));
+        assert!(repeats.is_held(&status));
+        assert!(repeats.is_held(&status));
+        assert!(repeats.stuck_on_board(3, 1));
+        assert!(!repeats.is_held(&call(
+            "team_board",
+            r#"{"expected_revision":5,"tasks":[{"id":"a"}]}"#
+        )));
+        assert!(!repeats.stuck_on_board(4, 1));
+        let read = call("read_file", r#"{"path":"a"}"#);
+        for _ in 0..4 {
+            repeats.is_held(&read);
+        }
+        assert!(!repeats.stuck_on_board(3, 1));
+        assert!(refusal("team_board", 3, Beside::every()).contains("action=status"));
     }
 
     #[test]

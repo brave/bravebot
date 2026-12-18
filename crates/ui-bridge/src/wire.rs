@@ -316,6 +316,9 @@ pub fn activity(activity: &Activity) -> Value {
         "changes": activity.changes.iter().map(change).collect::<Vec<_>>(),
         "waitedSeconds": activity.waited.map(|waited| waited.as_secs()),
     });
+    if let Some(operation) = activity.board_operation {
+        data["boardOperation"] = json!(operation);
+    }
     // Added only where a write landed, so every other call's data is as it was. The text is
     // carried and never read here: only its length is measured against the bound.
     if let Some(texts) = activity.texts.as_ref().filter(|texts| fits(texts))

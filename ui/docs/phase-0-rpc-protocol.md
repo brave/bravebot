@@ -1576,6 +1576,11 @@ nothing else, so a client draws it beside the call or not at all.
 
 `call` is the id the engine gives a dispatch, taken from a counter and never from the call or the reply. It is the same on a call's `tool.started` and `tool.finished` and unique within the process, so a client pairs a finish with its start by `call` alone, never by `verb` or `target`, which can be content from outside. It is `null` on a line no dispatch made, which no finish ends.
 
+For a team board request, `boardOperation` identifies the operation on the start and finish.
+Its values are `status`, `write`, `append`, `emptyAppend` and `invalid`. A finish still uses
+`failed` to report a refusal. Clients can group adjacent refusals of the same operation while
+retaining every call ID. The field is optional for compatibility with earlier bridges.
+
 `note: null` means the call is still running — that is what distinguishes an unfinished
 line from one that finished with nothing to say, and the client must render the two
 differently.

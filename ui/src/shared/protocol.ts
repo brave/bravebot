@@ -85,6 +85,8 @@ export type Change =
   | { kind: 'elided'; lines: number }
 
 export interface Activity {
+  /** On team_board starts and finishes. Never infer it from the planner's prose. */
+  boardOperation?: 'status' | 'write' | 'append' | 'emptyAppend' | 'invalid'
   /** The id dispatch gave the call, the same on its start and its finish. `null` for a line no dispatch made. */
   call: number | null
   verb: string

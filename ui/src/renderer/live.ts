@@ -139,6 +139,8 @@ export interface Live {
   agents: AgentEntry[]
   /** Last complete task board for this conversation, independent of the turn's agent list. */
   board?: BoardSnapshot
+  /** First planner use in this turn can reveal the inspector, even before the first snapshot. */
+  boardUsed?: boolean
   boardSupported?: boolean
   /** Block a competing Send while a release or retry is waiting for the bridge. */
   boardStarting?: boolean

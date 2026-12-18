@@ -622,6 +622,15 @@ the keys of a JSON object in sorted order, so the same object written in another
 same call. It never reads a result. A result can carry untrusted bytes, which the driver may not
 branch on, and the planner's own call is built from a context holding none ([LABEL-8](labels.md#LABEL-8)).
 
+**Board calls.** The comparison for `team_board` ignores the display-only `why` and recognizes
+the same built-in with or without a function namespace. Two empty appends count alike even
+with different nonnegative integer revisions. The revision still matters for nonempty tasks.
+If the coordinating planner spends an entire subsequent round repeating a held append or
+status read, the driver collects the remaining delegates and requests a final answer without
+tools. A corrected call, including a status read after an empty append, breaks the streak.
+
+`verified-by: bravebot_agent::repeated_call::board_repeats_ignore_rewording_and_empty_append_revisions_but_allow_corrections`
+
 **What it costs.** A call whose result changes between identical calls, such as polling
 `read_output` or running a test again without an edit between, is refused at the third. A different
 call between two identical ones starts the count again, so a write between two runs does, and so

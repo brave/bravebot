@@ -974,3 +974,65 @@ fn a_team_delegate_is_held_to_its_tools_line_for_message_session() {
         "a delegate that is no team's task was let call message_session"
     );
 }
+
+#[test]
+fn status_is_read_only_and_only_releases_driver_facts_to_the_planner() {
+    let status = json!({"action":"status","why":"check progress"});
+    let held = a_running_board();
+    held.control().set(0);
+    let (said, next, appended) = append_call(&status, Integrity::Trusted, Some(held), true);
+    assert!(said.contains("revision 1, target 0"), "{said}");
+    assert!(said.contains("fetch=running, build=waiting"), "{said}");
+    assert!(!said.contains("title of") && !said.contains("instruction of"));
+    assert!(next.is_none() && !appended);
+    let (empty, next, _) = append_call(&status, Integrity::Trusted, Some(Board::default()), false);
+    assert!(empty.contains("No team board exists") && next.is_none());
+    let (unsafe_read, _, _) =
+        append_call(&status, Integrity::Untrusted, Some(a_running_board()), true);
+    assert!(unsafe_read.starts_with("refused:") && !unsafe_read.contains("fetch"));
+    for (swarm, delegated) in [(false, false), (true, true)] {
+        let (said, next) = board_call(&status, swarm, Integrity::Trusted, |tools| {
+            tools.delegated = delegated;
+            tools.board = Some(a_running_board());
+        });
+        assert!(!said.contains("fetch") && next.is_none(), "{said}");
+    }
+}
+
+#[test]
+fn mixed_or_unknown_actions_cannot_write_and_failed_appends_explain_recovery() {
+    for args in [
+        json!({"action":"status","tasks":[]}),
+        json!({"action":"status","expected_revision":1}),
+        json!({"action":"status","acceptance":{}}),
+        json!({"action":"query","tasks":[]}),
+    ] {
+        let (said, next, appended) =
+            append_call(&args, Integrity::Trusted, Some(a_running_board()), false);
+        assert!(
+            said.starts_with("refused:") && next.is_none() && !appended,
+            "{said}"
+        );
+    }
+    for (held, reason) in [
+        (Board::default(), "no board exists"),
+        (a_running_board(), "no new tasks"),
+    ] {
+        let (said, next, appended) = append_call(
+            &appending(json!(1), &[]),
+            Integrity::Trusted,
+            Some(held),
+            false,
+        );
+        assert!(
+            said.contains(reason) && said.contains("action=status"),
+            "{said}"
+        );
+        assert!(next.is_none() && !appended);
+    }
+    let mut schema = Vec::new();
+    offer_team_board(&mut schema, &["reader".into()]);
+    let params = &schema[0].function.parameters;
+    assert_eq!(params["properties"]["action"]["enum"], json!(["status"]));
+    assert_eq!(params["required"], json!(["why"]));
+}

@@ -330,3 +330,33 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* The board never runs part of a refused batch. Keep each attempt available
+   without filling the transcript with identical error lines. */
+.board-notice, .board-check {
+  margin-block: var(--leo-spacing-s);
+  padding: var(--leo-spacing-m) var(--leo-spacing-l);
+  border-radius: var(--radius-control);
+  font: var(--type-meta);
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+  --leo-icon-size: var(--icon-control);
+}
+.board-notice { background: var(--status-warning-bg); color: var(--status-warning-ink); }
+.board-notice summary, .board-check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--leo-spacing-m);
+  --leo-icon-color: currentColor;
+}
+.board-notice summary { list-style: none; cursor: pointer; }
+.board-notice summary::-webkit-details-marker { display: none; }
+.board-notice[open] summary leo-icon:last-child { transform: rotate(90deg); }
+.board-attempts { margin-inline-start: auto; font: var(--type-caption-strong); }
+.board-notice p { margin: var(--leo-spacing-m) 0 0; }
+.board-notice ol { padding-inline-start: var(--leo-spacing-2xl); margin: 0; }
+.board-notice li { margin-block-start: var(--leo-spacing-m); font: var(--type-caption); }
+.board-notice li strong, .board-notice li span { display: block; }
+.board-check { background: var(--surface-panel); }
+.board-check-why { font: var(--type-caption); color: var(--ink-tertiary); }

@@ -6853,17 +6853,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             Err(fault) => Err(self.deny(
                 "team_board",
                 Principle::Capability,
-                format!("the append is refused whole: {fault}"),
+                format!("no tasks added. {fault}"),
             )),
         }
     }
 
-    /// The tasks of a board or an append, read as the planner's own words and checked against the
-    /// enumerated sets, in the order written.
-    fn team_tasks(
-        &mut self,
-        proposed: &[crate::board::Proposed],
-    ) -> Gated<Vec<crate::board::Declared>> {
+    /// A planner reading board state must pass the same context check as a writer.
+    pub fn before_team_status(&mut self) -> Gated<()> {
+        self.check_board_context()?;
+        self.allow("team_board", "read the current board status".to_string());
+        Ok(())
+    }
+
+    fn check_board_context(&mut self) -> Gated<()> {
         if !a_team_may_act(self.swarm(), self.context.integrity()) {
             if !self.swarm() {
                 return Err(self.deny(
@@ -6881,6 +6883,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                     .to_string(),
             ));
         }
+        Ok(())
+    }
+
+    /// The tasks of a board or an append, read as the planner's own words and checked against the
+    /// enumerated sets, in the order written.
+    fn team_tasks(
+        &mut self,
+        proposed: &[crate::board::Proposed],
+    ) -> Gated<Vec<crate::board::Declared>> {
+        self.check_board_context()?;
         let mut declared = Vec::with_capacity(proposed.len());
         for task in proposed {
             for (field, label) in [

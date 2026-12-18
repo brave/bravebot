@@ -63,7 +63,7 @@ export function apply(
       case 'watch.ended':
         return { ...old, entries: [...old.entries, t.narrated(`Watch ${message.data.number} ended: ${message.data.reason}${message.data.message ? `. ${message.data.message}` : ''}`)] }
       case 'turn.started':
-        return { ...old, running: true, boardStarting: false, phase: null, checking: null, hook: null, composing: null, thinking: '', tokens: 0,
+        return { ...old, running: true, boardStarting: false, boardUsed: false, phase: null, checking: null, hook: null, composing: null, thinking: '', tokens: 0,
           sandboxMode: message.data.sandbox ?? old.sandboxMode,
           // A rename answered before this turn began left no point of it listed (SESSION-19).
           renamedInTurn: false,
@@ -114,16 +114,19 @@ export function apply(
       // The whole list, which replaces the window's: the bridge ends a delegate before it ends a turn.
       case 'agents':
         return { ...old, agents: message.data.agents, agentCounts: { started: message.data.started, working: message.data.working } }
-      case 'board':
-        return receiveBoard(old, message.data)
+      case 'board': {
+        const next = receiveBoard(old, message.data)
+        // Older bridges send only a snapshot when the planner creates a board.
+        return next.board && !old.board ? { ...next, boardUsed: true } : next
+      }
       case 'tokens':
         return { ...old, tokens: message.data.written }
       case 'narration':
         return { ...old, composing: null, thinking: '', entries: [...old.entries, t.narrated(message.data.text, message.data.command)] }
       case 'tool.started':
-        return { ...old, composing: null, thinking: '', entries: [...old.entries, t.started(message.data)] }
+        return { ...old, ...(message.data.boardOperation && { boardUsed: true }), composing: null, thinking: '', entries: [...old.entries, t.started(message.data)] }
       case 'tool.finished':
-        return { ...old, entries: t.finish(old.entries, message.data) }
+        return { ...old, ...(message.data.boardOperation && { boardUsed: true }), entries: t.finish(old.entries, message.data) }
       case 'landed':
         return { ...old, entries: t.land(old.entries, message.data.landing, message.data.call) }
       case 'quarantined':

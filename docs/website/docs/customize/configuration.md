@@ -965,6 +965,12 @@ send text to each other's tasks with `message_session`, nothing is asked for eac
 delegate that has read content nobody vouched for cannot send. With it off, `team_board` is not
 offered and delegates cannot message each other.
 
+The planner can check progress with `team_board` using `action` set to `status`. This reads the
+task states, target and revision without starting work. Adding tasks requires an existing board,
+its current revision and at least one new task. In the desktop app, the first board call in a turn
+opens the board alongside the conversation when space is available. Close it to return to your
+context panel. The **Team board** button in the header reopens it.
+
 In the terminal, with a board present, a key named in the hint below the box (F6 unless you moved
 it) opens a live view of the board. Type a number from `0` to `64` and press Enter to set the
 [board's target](../using/interactive-mode.md#pausing-new-swarm-tasks-or-changing-how-many-run-at-once).

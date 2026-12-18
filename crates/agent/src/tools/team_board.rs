@@ -13,6 +13,30 @@ use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
 use serde_json::Value;
 
+/// Tag the request, including held calls. A client must never infer the operation
+/// from a localized verb, the planner's reason or the wording of an error.
+pub(super) fn operation(arguments: &Value) -> &'static str {
+    match arguments.get("action") {
+        Some(action) if action == "status" => "status",
+        Some(_) => "invalid",
+        None if arguments
+            .get("expected_revision")
+            .is_some_and(|value| !value.is_null()) =>
+        {
+            if arguments
+                .get("tasks")
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+            {
+                "emptyAppend"
+            } else {
+                "append"
+            }
+        }
+        None => "write",
+    }
+}
+
 /// The kind a task that names none is given (TEAMBOARD-1).
 const DEFAULT_KIND: &str = "reader";
 
@@ -26,6 +50,20 @@ pub(super) fn team_board<S: Sink>(
     tools: &mut Tools<'_>,
     arguments: &Value,
 ) -> Produced {
+    if let Some(action) = arguments.get("action") {
+        if action != "status"
+            || arguments.as_object().is_none_or(|fields| {
+                fields
+                    .keys()
+                    .any(|key| !matches!(key.as_str(), "action" | super::WHY))
+            })
+        {
+            return Produced::problem(
+                "refused: to inspect the board send only action=status and why. To write or append tasks omit action.",
+            );
+        }
+        return status(policy, tools.board.as_ref());
+    }
     let proposed = match tasks_in(arguments) {
         Ok(proposed) => proposed,
         Err(refusal) => return Produced::problem(refusal),
@@ -94,6 +132,44 @@ pub(super) fn team_board<S: Sink>(
     produced
 }
 
+/// Return driver facts only. Never return a board to the scheduler on a read.
+fn status<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    board: Option<&bravebot_core::board::Board>,
+) -> Produced {
+    if let Err(denial) = policy.before_team_status() {
+        return Produced::problem(format!("refused: {denial}"));
+    }
+    let Some(board) = board.filter(|board| !board.is_empty()) else {
+        return Produced::new(
+            Labelled::trusted("No team board exists. To create one, send tasks without action or expected_revision.".to_string()),
+            "the board",
+            "No team board yet",
+        );
+    };
+    let tasks = board.tasks();
+    let states = tasks
+        .iter()
+        .map(|task| format!("{}={}", task.id(), task.status().as_str()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let count = tasks.len();
+    let finished = tasks
+        .iter()
+        .filter(|task| task.status() == bravebot_core::board::Status::Finished)
+        .count();
+    let summary = format!("{finished} of {count} finished");
+    Produced::new(
+        Labelled::trusted(format!(
+            "Board revision {}, target {}. {summary}. {states}. Delegate reports arrive automatically. Do not poll.",
+            board.revision(),
+            board.target()
+        )),
+        "the board",
+        summary,
+    )
+}
+
 /// Add the tasks a `team_board` call names to the board the turn holds, against the revision the
 /// planner wrote it for (TEAMBOARD-6).
 ///
@@ -107,7 +183,9 @@ fn append<S: Sink>(
     proposed: &[Proposed],
 ) -> Produced {
     let Some(held) = tools.board.take() else {
-        return Produced::problem("error: no board is held to append to");
+        return Produced::problem(
+            "error: no board is held to append to. Create one with tasks and omit expected_revision.",
+        );
     };
     let appended = match policy.before_team_append(&held, expected, proposed) {
         Ok(appended) => appended,
@@ -193,7 +271,7 @@ fn acceptance_in(arguments: &Value) -> Result<Option<ProposedAcceptance>, String
 /// argument: untrusted and public. The gate reads them from the context and not by this label.
 fn tasks_in(arguments: &Value) -> Result<Vec<Proposed>, String> {
     let Some(tasks) = arguments.get("tasks").and_then(Value::as_array) else {
-        return Err("error: 'tasks' is required and must be a list of tasks".to_string());
+        return Err("error: 'tasks' is required and must be a list of tasks for writes. To inspect the board use action=status.".to_string());
     };
     let labelled = |text: &str| Labelled::new(text.to_string(), Label::untrusted_public());
     tasks

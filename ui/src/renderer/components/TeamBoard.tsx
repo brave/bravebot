@@ -10,6 +10,7 @@ import { IconButton } from './IconButton'
 import { Modal } from './Modal'
 import { type BoardConnection, useBoardControls } from './BoardControls'
 
+const emptyBoard: BoardSnapshot = { groups: [] }
 const order: BoardStatus[] = ['running', 'waiting', 'failed', 'stopped', 'finished']
 const names: Record<BoardStatus, string> = {
   running: 'Running', waiting: 'Waiting', finished: 'Finished', failed: 'Failed', stopped: 'Stopped',
@@ -18,6 +19,7 @@ const names: Record<BoardStatus, string> = {
 function summary(board: BoardSnapshot): string {
   const total = board.groups.reduce((n, group) => n + group.count, 0)
   const count = (status: BoardStatus) => board.groups.find(group => group.status === status)?.count ?? 0
+  if (!total) return 'No tasks yet'
   if (total === count('finished')) return 'All tasks finished'
   const parts = [`${count('finished')} of ${total} finished`]
   for (const status of ['running', 'failed', 'stopped'] as const) {
@@ -56,10 +58,11 @@ function Relations({ board, task, follow }: { board: BoardSnapshot; task: BoardT
 }
 
 /** Render only driver-released fields. A delegate ID can recur in the Agents list. */
-export function TeamBoard({ board, active, receivedAt, onBack, link, stale, reveal, navigation }: {
+export function TeamBoard({ board, active, receivedAt, onBack, link, stale, reveal, navigation, automatic }: {
   board: BoardSnapshot
   active: boolean
   receivedAt?: number
+  automatic?: boolean
   onBack?: () => void
   link?: BoardConnection
   stale?: boolean
@@ -97,6 +100,7 @@ export function TeamBoard({ board, active, receivedAt, onBack, link, stale, reve
     else button?.closest('leo-collapse')?.shadowRoot?.querySelector('summary')?.focus()
   }, [board, expanded])
   useEffect(() => {
+    if (automatic) return
     const frame = requestAnimationFrame(() => {
       const target = selected ? taskButton(selected) : back.current?.shadowRoot?.querySelector('button')
       if (target && (document.activeElement === document.body || document.activeElement?.matches('[data-test="team-board-open"]') ||
@@ -137,7 +141,8 @@ export function TeamBoard({ board, active, receivedAt, onBack, link, stale, reve
         <strong>Team board</strong>
       </div>}
       <div role="status">{stale ? 'Last known state' : summary(board)}</div>
-      <progress max={total} value={finished} aria-label="Tasks finished" />
+      {total > 0 ? <progress max={total} value={finished} aria-label="Tasks finished" /> :
+        <p>When the planner adds tasks, their progress and dependencies will appear here.</p>}
       {controls.actions}
       {reveal && <Button kind="plain" size="tiny" onClick={reveal} data-test="board-question">View acceptance question</Button>}
     </div>
@@ -177,11 +182,11 @@ export function TeamBoard({ board, active, receivedAt, onBack, link, stale, reve
 export function useTeamBoard(live: Live | null, occupied: boolean, folded: boolean, toggle: (side: 'right') => void,
   pending: Asking | null, sectionsAsked: number, update: (handle: string, action: React.SetStateAction<Live | null>) => void,
   inSettings: boolean, showSettings: () => void) {
-  const [opened, setOpened] = useState<{ handle: string; wasFolded: boolean } | null>(null)
+  const [opened, setOpened] = useState<{ handle: string; wasFolded: boolean; automatic?: boolean } | null>(null)
   const [trail, visit] = useState<string[]>([])
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 1120)
   const trigger = useRef<HTMLElement>(null)
-  const board = live?.board
+  const board = live?.board ?? (live?.boardUsed ? emptyBoard : undefined)
   const session = live?.handle
   const visible = !!opened && opened.handle === session && !!board
   const dialog = occupied || narrow
@@ -191,15 +196,15 @@ export function useTeamBoard(live: Live | null, occupied: boolean, folded: boole
   // or replacement that arrived during the read takes precedence over its answer.
   const receive = (view: BoardSnapshot | null) => {
     if (!session) return
-    update(session, old => old && old.board === board ? receiveBoard(old, view) : old)
+    update(session, old => old && old.board === live?.board ? receiveBoard(old, view) : old)
   }
   const refresh = (): Promise<void> => {
-    if (!session || (!board?.boardId && !live?.boardSupported)) return Promise.resolve()
+    if (!session || (!live?.board?.boardId && !live?.boardSupported)) return Promise.resolve()
     const existing = reads.current.get(session)
     if (existing) return existing
     const request = call<{ board: BoardSnapshot | null }>('board.get', { session })
       .then(answer => receive(answer.board))
-      .catch(() => update(session, old => old && old.board === board && board ? { ...old, boardStale: true } : old))
+      .catch(() => update(session, old => old && old.board === live?.board && board ? { ...old, boardStale: true } : old))
       .finally(() => { reads.current.delete(session) })
     reads.current.set(session, request)
     return request
@@ -221,6 +226,16 @@ export function useTeamBoard(live: Live | null, occupied: boolean, folded: boole
     return () => window.removeEventListener('resize', resize)
   }, [])
   useEffect(() => { setOpened(null) }, [session, sectionsAsked])
+  // React only to the first board call of the foreground turn. A close is
+  // deliberate. Later snapshots, repeats and session switches must respect it.
+  const foreground = useRef(session)
+  useEffect(() => {
+    const same = foreground.current === session
+    foreground.current = session
+    if (!session || !same || !live?.boardUsed || dialog || inSettings || pending || visible) return
+    setOpened({ handle: session, wasFolded: folded, automatic: true })
+  }, [session, live?.boardUsed])
+  useEffect(() => { if (!board) setOpened(null) }, [board])
   useEffect(() => { visit([]) }, [session, board?.boardId, visible])
   // The columns hook folds the inspector on entry to compact mode. Reopen it on
   // return to wide mode, unless the person deliberately folded the docked board.
@@ -264,7 +279,7 @@ export function useTeamBoard(live: Live | null, occupied: boolean, folded: boole
     starting: (pending: boolean) => update(live.handle, old => old ? { ...old, boardStarting: pending } : old),
     settings: () => { close(); showSettings() } }
   const props = { board, active: live.running, receivedAt: live.boardReceivedAt, link, stale, reveal, navigation: { trail, visit } }
-  if (!dialog) return { button, panel: <TeamBoard key={board.boardId} {...props} onBack={close} /> }
+  if (!dialog) return { button, panel: <TeamBoard key={board.boardId} {...props} automatic={opened.automatic} onBack={close} /> }
   return { button, dialog: <Modal title="Team board" onClose={close} list
     actions={<Button kind="filled" onClick={close}>Done</Button>}>
     <TeamBoard key={board.boardId} {...props} />

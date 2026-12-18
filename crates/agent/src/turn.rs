@@ -4608,6 +4608,7 @@ where
             .collect()
     });
     let mut reschedule = false;
+    let mut board_loop = false;
     let completion = loop {
         let outstanding = delegates.len();
         round_steps::before_a_request(
@@ -4684,9 +4685,9 @@ where
             continue;
         }
         reschedule = false;
-        if task.board_retry.is_some() || task.board_release {
-            // Collect and schedule until the board settles. A planner reply cannot replace the
-            // board or initiate additional work during this operator action.
+        if task.board_retry.is_some() || task.board_release || board_loop {
+            // Collect and schedule until the board settles, then ask for a tool-free
+            // report. A repeated bad append must never abandon running delegates.
             if !delegates.is_empty() {
                 wait_for_a_wake(
                     delegates,
@@ -5024,6 +5025,7 @@ where
                     }),
             );
         }
+        let previous_repeats = state.repeats.count();
         for (index, call) in completion.calls.iter().enumerate() {
             // Checked per call, because a tool may write. Stopping here means the remaining
             // calls in this round never run.
@@ -5148,9 +5150,9 @@ where
             };
             let board_running =
                 conversation.board().has_running() || conversation.board().held_work();
-            // Only a `team_board` call reads the board, to add to it (TEAMBOARD-6).
-            let board_held =
-                (call.function.name == "team_board").then(|| conversation.board().clone());
+            // Only the board tool needs the snapshot for status, replacement and append.
+            let board_held = (tools::strip_namespace(&call.function.name) == "team_board")
+                .then(|| conversation.board().clone());
             let (quarantine, reads) = conversation.for_a_tool();
             let delegate_may_delegate = task
                 .delegate
@@ -6249,6 +6251,22 @@ where
             take_interjections(task, confirmer, policy, conversation, reporter);
         }
 
+        if state.may_call_tools
+            && policy.swarm()
+            && task.delegate.is_none()
+            && state
+                .repeats
+                .stuck_on_board(previous_repeats, completion.calls.len())
+        {
+            board_loop = true;
+            conversation.push_composed_from(
+                Message::user(format!(
+                    "{TOOL_BUDGET_SPENT} The same team_board request continued after the repetition limit. Further calls are paused for this turn. Report what finished and what remains, using only confirmed results."
+                )),
+                Composed::Notice,
+                Provenance::Driver,
+            );
+        }
         round_steps::nudges(
             policy,
             conversation,
@@ -6256,7 +6274,7 @@ where
             task,
             may_write,
             may_run,
-            state.may_call_tools,
+            state.may_call_tools && !board_loop,
             state.steps,
             &state.worked,
             delegates,

@@ -199,3 +199,37 @@ test('drafts wait while a board action is starting', () => {
   assert.equal(canSend({ ...idle, boardStarting: true }, true, 'draft'), false)
   assert.equal(canSend(idle, true, 'draft'), true)
 })
+
+test('team board requests are identified by the bridge on each turn, without matching user text', () => {
+  const s = session('a')
+  const tool = { call: 42, verb: 'Team board', why: 'Check progress', note: null, changes: [], failed: false }
+  s.send('tool.started', tool)
+  assert.ok(!s.live.boardUsed)
+  s.send('tool.started', { ...tool, call: 43, boardOperation: 'status' })
+  assert.ok(s.live.boardUsed)
+  assert.equal(s.live.board, undefined)
+  s.send('turn.started', { turn: 2 })
+  assert.equal(s.live.boardUsed, false)
+  s.send('tool.finished', { ...tool, boardOperation: 'status', note: 'No team board yet' })
+  assert.ok(s.live.boardUsed)
+  assert.ok(!session('b').live.boardUsed)
+})
+
+test('only adjacent same-operation board refusals collapse and details retain every explanation', () => {
+  const { groupBoardCalls, BoardNotice } = load('src/renderer/components/BoardNotice.tsx')
+  const attempt = (id, extra = {}) => ({
+    kind: 'tool', id, landing: null,
+    activity: { boardOperation: 'emptyAppend', why: 'Check ' + id, note: 'No tasks <added>', failed: true, changes: [], ...extra },
+  })
+  const one = attempt('1'), two = attempt('2')
+  const groups = groupBoardCalls([one, two, attempt('3', { boardOperation: 'status' }),
+    attempt('4', { boardOperation: undefined }), { ...one, landing: 'quarantined' }, attempt('5', { note: null }),
+    attempt('6', { untrusted: true }), attempt('7', { failed: false }), attempt('8')])
+  assert.deepEqual(groups.map(g => g.kind), ['refusals', 'refusals', 'one', 'one', 'one', 'one', 'one', 'refusals'])
+  assert.deepEqual(groups[0].entries, [one, two])
+  const html = renderToStaticMarkup(createElement(BoardNotice, { entries: groups[0].entries }))
+  assert.match(html, /2 attempts/)
+  assert.match(html, /Check 1/)
+  assert.match(html, /Check 2/)
+  assert.match(html, /No tasks &lt;added&gt;/)
+})

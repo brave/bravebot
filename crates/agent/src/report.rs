@@ -295,6 +295,8 @@ pub struct Activity {
     /// audiences: the verb is a word in the reader's own language, and this is what a program
     /// matches on. A surface that offered only the verb would have a script keying off French.
     pub tool: String,
+    /// Which form of team_board was attempted, without any planner text.
+    pub board_operation: Option<&'static str>,
     /// The name of the catalogue entry a `load_skill` call resolved to, as the catalogue spells
     /// it. `None` for every other call and for a `load_skill` that was refused or resolved to no
     /// entry.
@@ -361,6 +363,7 @@ impl Activity {
             as_the_planner_had_it: None,
             why: String::new(),
             tool: String::new(),
+            board_operation: None,
             skill: None,
             note: None,
             failed: false,
@@ -382,6 +385,12 @@ impl Activity {
     /// Say which tool this is, by the name dispatch matched rather than the word shown.
     pub fn of_tool(mut self, tool: &str) -> Self {
         self.tool = tool.to_string();
+        self
+    }
+
+    /// Set the same structured tag on the start and end of a board request.
+    pub fn with_board_operation(mut self, operation: Option<&'static str>) -> Self {
+        self.board_operation = operation;
         self
     }
 

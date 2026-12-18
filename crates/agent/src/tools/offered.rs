@@ -2763,7 +2763,10 @@ pub fn team_may_call(
 pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
     let mut board = Tool::function(
         "team_board",
-        "Declare a team of tasks and the order they depend on. The driver starts each task as a \
+        "Inspect progress with action=status and why alone. This returns the revision, target and task states. \
+         Reports arrive automatically, so do not poll. To create or replace a team board, omit action and \
+         expected_revision and supply tasks. To append, omit action and supply expected_revision and at least \
+         one new task. Never use empty tasks to check progress. The driver starts each task as a \
          delegate of the kind you name once every task it depends on has finished, and a task with \
          no dependency starts at once, within the same bounds on delegates that spawn_agent has. \
          A task's delegate is told its instruction and then the report of each task it depends on, \
@@ -2779,6 +2782,11 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
         json!({
             "type": "object",
             "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["status"],
+                    "description": "Read only. Send status with why and no other fields. Omit action on writes."
+                },
                 "expected_revision": {
                     "type": "integer",
                     "minimum": 1,
@@ -2788,7 +2796,7 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
                 },
                 "tasks": {
                     "type": "array",
-                    "description": "The tasks of the team, at most 64.",
+                    "description": "Required for writes. For an append include only new tasks. At most 64 total.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -2850,8 +2858,7 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
                     },
                     "required": ["producer", "reviewer", "protected"]
                 }
-            },
-            "required": ["tasks"]
+            }
         }),
     );
     ask_why(&mut board);

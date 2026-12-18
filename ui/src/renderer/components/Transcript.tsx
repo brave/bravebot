@@ -5,6 +5,7 @@ import type { Handoff } from '../handoff'
 import type { FileAttachment } from '../../shared/files'
 import { Permissions } from './Permissions'
 import { Memories } from './Memories'
+import { BoardNotice, boardRefusal, groupBoardCalls } from './BoardNotice'
 import { createContext, Fragment, memo, useContext, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { useEvent } from '../hooks'
 import { IconButton } from './IconButton'
@@ -1708,8 +1709,10 @@ const ToolRun = memo(function ToolRun({ entries, active }: { entries: t.Entry[];
           {working ? <ProgressRing className="tool-ring" /> : <Icon name="window-console" />}
         </span>
         <div className="tool-run-lines">
-          {entries.map((entry) => (
-            <div key={entry.id} data-entry-id={entry.id}><Row
+          {groupBoardCalls(entries).map(group => {
+            if (group.kind === 'refusals') return <BoardNotice key={group.entries[0]!.id} entries={group.entries} />
+            const entry = group.entry
+            return <div key={entry.id} data-entry-id={entry.id}><Row
               key={entry.id}
               entry={entry}
               onDecide={nothing}
@@ -1719,7 +1722,7 @@ const ToolRun = memo(function ToolRun({ entries, active }: { entries: t.Entry[];
               onFork={nothing}
               forkable={false}
             /></div>
-          ))}
+          })}
         </div>
       </Collapse>
     </section>
@@ -2598,7 +2601,15 @@ function Card({
 
     case 'tool': {
       const { activity, landing } = entry
+      if (boardRefusal(entry)) return <BoardNotice entries={[entry]} single />
       const running = activity.note === null
+      if (!running && !activity.failed && activity.boardOperation === 'status' && !(landing && isConfined(landing))) {
+        return <div className="board-check" data-test="board-check">
+          <Icon name="list-checks" /><strong>Checked team board</strong>
+          <span>{activity.note}</span>
+          {activity.why && <span className="board-check-why">{activity.why}</span>}
+        </div>
+      }
       return (
         <div className={`tool ${activity.failed ? 'failed' : ''} ${running ? 'running' : ''}`}>
           <span className="tool-status" role="img" aria-label={running ? 'Running' : activity.failed ? 'Failed' : 'Done'}>

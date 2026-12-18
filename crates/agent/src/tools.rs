@@ -3645,9 +3645,12 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     // where either is all the list holds nothing is held back.
     let loads_a_tool = loads_a_tool(&name, tools.deferred, tools.mcp);
     let why = why_of(policy, &name, &arguments);
+    let board_operation = (name == "team_board" && !tools.delegated && policy.swarm())
+        .then(|| team_board::operation(&arguments));
     let call_id = CallId::next();
     reporter.tool_started(
         Activity::running(verb, target.clone())
+            .with_board_operation(board_operation)
             .for_call(call_id)
             .of_tool(&name)
             .naming_a_file(names_a_file(&name))
@@ -4058,6 +4061,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     // have it too, as part of what the turn spent at the model, but a total cannot answer which
     // call was the slow one or whether a model or this machine was what took the time.
     let finished = Activity::running(verb, target)
+        .with_board_operation(board_operation)
         .for_call(call_id)
         .of_tool(&name)
         .naming_a_file(names_a_file(&name))
@@ -4187,22 +4191,25 @@ pub fn refused_without_running<S: Sink, R: Reporter>(
     let (target, as_the_planner_had_it) =
         target_of(policy, &name, server.as_deref(), slots, &arguments);
     let as_the_planner_had_it = Some(as_the_planner_had_it);
+    let board_operation =
+        (name == "team_board" && policy.swarm()).then(|| team_board::operation(&arguments));
     let call_id = CallId::next();
     reporter.tool_started(
         Activity::running(verb, target.clone())
+            .with_board_operation(board_operation)
             .for_call(call_id)
             .of_tool(&name)
             .as_the_planner_had_it(as_the_planner_had_it.clone())
             .saying_why(why.clone()),
     );
-    reporter.tool_finished(
-        Activity::running(verb, target)
-            .for_call(call_id)
-            .of_tool(&name)
-            .as_the_planner_had_it(as_the_planner_had_it)
-            .saying_why(why)
-            .failed(produced.note.clone()),
-    );
+    let finished = Activity::running(verb, target)
+        .with_board_operation(board_operation)
+        .for_call(call_id)
+        .of_tool(&name)
+        .as_the_planner_had_it(as_the_planner_had_it)
+        .saying_why(why)
+        .failed(produced.note.clone());
+    reporter.tool_finished(finished);
     output_of(produced, call.id.clone(), call_id, name)
 }
 

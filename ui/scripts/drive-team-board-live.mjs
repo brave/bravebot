@@ -18,7 +18,29 @@ let introduced = false
 let finishReading
 const reading = new Promise(resolve => { finishReading = resolve })
 const delegates = []
+let probe
+// Reproduce the failed append from a planner confusing an update with a read.
+// Each explanation and guessed revision differs. The fourth request either
+// corrects the mistake or keeps repeating it to exercise the turn limit.
+function probeBoard(body) {
+  const tools = JSON.parse(body).tools
+  if (tools && !tools.some(tool => tool.function.name === 'team_board') && !probe.loaded) {
+    probe.loaded = true
+    return { tool: { name: 'load_tool', arguments: { name: 'team_board', why: 'Check the review board.' } } }
+  }
+  if (probe.attempts < (probe.correct ? 3 : 4)) {
+    const why = ['Check the review progress.', 'Check which tasks have finished.', 'Look for pending work.', 'Check again.']
+    return { tool: { name: 'team_board', arguments: { why: why[probe.attempts], expected_revision: ++probe.attempts, tasks: [] } } }
+  }
+  if (probe.correct && !probe.read) {
+    probe.read = true
+    return { tool: { name: 'team_board', arguments: { action: 'status', why: 'Verify the two review tasks.' } } }
+  }
+  probe.result = body
+  return { content: probe.correct ? 'Both tasks are complete. No new tasks were added.' : 'The board update was refused. No new work started.' }
+}
 const { service, rounds } = await startModelService(async ({ body, messages }) => {
+  if (probe) return probeBoard(body)
   const planner = messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(prompt))
   if (planner && !declared) {
     const offered = JSON.parse(body).tools?.map(tool => tool.function.name) ?? []
@@ -60,10 +82,18 @@ const idle = async () => {
 try {
   await launch()
   await openProject(page, app, project)
+  if (!await page.locator('.app.right-folded').count()) {
+    await page.getByRole('button', { name: 'Context panel', exact: true }).click()
+  }
+  await page.locator('.app.right-folded').waitFor()
   await page.locator(COMPOSER_INPUT).fill(prompt)
   await page.locator(COMPOSER_SEND).click()
-  await at('team-board-open').click()
+  await page.locator('#context-column [data-test="team-board"]').waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 0)
   await board().locator('[data-status="running"] [data-board-task="read-notes"]').waitFor()
+  await page.mouse.move(2, 2)
+  await page.waitForTimeout(400)
+  await shoot('automatic')
   await board().locator('[data-status="waiting"] [data-board-task="check-links"]').click()
   await board().getByText('Waiting for read-notes', { exact: true }).waitFor()
   await shoot('running')
@@ -107,7 +137,50 @@ try {
   await at('board-activity').filter({ hasText: 'Resumed ready tasks' }).waitFor()
   assert.doesNotMatch(await page.locator('.entries').innerText(), /Report the outcome of the released board tasks/)
   await shoot('reopened')
+  await at('team-board-back').click()
+  await board().waitFor({ state: 'hidden' })
   console.log('Team board passed live hold, drain, release and persisted dependency checks.')
+
+  for (const correct of [true, false]) {
+    probe = { correct, attempts: 0 }
+    await page.locator(COMPOSER_INPUT).fill(correct ? 'Check the status of both reviews.' : 'Check for any remaining tasks.')
+    await page.locator(COMPOSER_SEND).click()
+    await page.getByText(correct ? 'Both tasks are complete. No new tasks were added.' : 'The board update was refused. No new work started.', { exact: true }).waitFor()
+    await idle()
+    assert.match(probe.result, /repetition limit reached/)
+    assert.match(probe.result, /no new tasks were supplied/)
+    const run = at('tool-run').last()
+    const notice = run.locator('[data-test="board-notice"]')
+    await page.locator('#context-column [data-test="team-board"]').waitFor()
+    const fold = run.locator('summary:not(.board-notice > summary)')
+    await page.waitForFunction(() => ![...document.querySelectorAll('.tool-run')].at(-1)?.classList.contains('open'))
+    await fold.click()
+    await notice.waitFor()
+    await page.waitForTimeout(400)
+    assert.equal(await notice.count(), 1)
+    assert.equal(await notice.locator('li').count(), correct ? 3 : 4)
+    if (correct) await finished.locator('.panel-title').click()
+    await finished.locator('[data-board-task="check-links"]').waitFor()
+    assert.equal(await finished.locator('[data-board-task]').count(), 2)
+    if (correct) {
+      assert.match(probe.result, /Board revision 1, target \d+\. 2 of 2 finished\. read-notes=finished, check-links=finished/)
+      await at('board-check').getByText('2 of 2 finished', { exact: true }).waitFor()
+      await page.mouse.move(2, 2)
+      await page.waitForTimeout(350)
+      await shoot('status')
+      await notice.locator('summary').focus()
+      await page.keyboard.press('Enter')
+      await notice.locator('li').last().waitFor()
+      await notice.scrollIntoViewIfNeeded()
+      await page.waitForTimeout(350)
+      await shoot('attempts')
+    } else {
+      assert.equal(JSON.parse(probe.result).tools, undefined, 'persistent repeats lead to a tool-free report')
+      assert.match(probe.result, /Further calls are paused/)
+    }
+  }
+  assert.deepEqual(errors, [])
+  console.log('Team board passed recovery, read-only status, grouped attempts and persistent repeat checks.')
 } catch (error) {
   await shoot('failure').catch(() => {})
   console.error({ rounds: rounds.length, loaded, declared, delegates, errors })

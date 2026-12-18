@@ -163,7 +163,9 @@ matter:
 - With the debug bridge and desktop built, `node scripts/drive-team-board-live.mjs` runs the real
   bridge and agent with disposable profiles and a loopback model service. The first chat declares
   a board, holds new starts while a delegate finishes, resumes, and reopens the saved dependency
-  graph without another model call. This is part of `make check-ui-linux-drivers`.
+  graph without another model call. The test starts with the inspector folded. It checks automatic
+  opening, recovery from three empty appends with a read-only status request, the details of each
+  attempt, and a tool-free response when the planner persists. This is part of `make check-ui-linux-drivers`.
   - `team-board-live-scenarios.mjs` then seeds separate chats through the bridge, changing the
     graph only in closed test records. It checks cancelled and confirmed retries, isolated
     sessions with identical task IDs, a selected non-default model for delegates and tool-free
