@@ -196,8 +196,20 @@ impl VoiceHandle {
             .send(VoiceCommand::TaskCompleted { call_id, summary });
     }
 
-    /// Stop the voice session and wait for its worker thread to exit.
+    /// Signal the voice session to stop without blocking the caller's thread.
+    ///
+    /// Detaches the worker handle so stopping while connecting never stalls a UI event loop; the
+    /// worker observes `Stop` (or channel disconnect) as soon as connect returns, closes the
+    /// provider/audio, and exits.
     pub fn stop(&mut self) {
+        let _ = self.cmd_tx.send(VoiceCommand::Stop);
+        let _ = self.worker.take();
+    }
+
+    /// Signal the voice session to stop and wait for its worker thread to exit.
+    ///
+    /// Intended for tests that inspect mock provider state after shutdown.
+    pub fn stop_and_join(&mut self) {
         let _ = self.cmd_tx.send(VoiceCommand::Stop);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -469,7 +481,7 @@ mod tests {
         });
         assert!(after.contains(&VoiceEvent::StateChanged(VoiceState::Thinking)));
 
-        handle.stop();
+        handle.stop_and_join();
         let recorded = sent.lock().unwrap();
         assert!(recorded.contains(&ClientCommand::SendToolResult {
             call_id: "call_1".to_string(),
@@ -504,7 +516,7 @@ mod tests {
         assert!(events.contains(&VoiceEvent::StateChanged(VoiceState::Speaking)));
         assert!(events.contains(&VoiceEvent::StateChanged(VoiceState::UserSpeaking)));
 
-        handle.stop();
+        handle.stop_and_join();
         let recorded = sent.lock().unwrap();
         assert!(recorded.contains(&ClientCommand::CancelResponse));
     }

@@ -370,19 +370,50 @@ mod tests {
         session.start_voice_task("run tests".to_string());
         assert_eq!(session.status, Status::Working);
 
-        // F8 mutes mid-turn.
-        toggle_mute(&mut session);
-        assert!(session.voice().muted);
-
-        // `/voice off` stops voice mid-turn.
-        let config = Config::from_lookup(|name| match name {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = bravebot_agent::Workspace::new(dir.path()).unwrap();
+        let mut stored = bravebot_session::sessions::Handle::begin(
+            dir.path(),
+            bravebot_session::sessions::Front::Terminal,
+            bravebot_stamp::BUILD,
+        );
+        let mut config = Config::from_lookup(|name| match name {
             "SERVICES_KEY_AICHAT" => Some("test-key".to_string()),
             "BRAVE_SERVICES_KEY_ID" => Some("test-id".to_string()),
             "BRAVE_AI_CHAT_ENDPOINT" => Some("https://example.invalid".to_string()),
             _ => None,
         })
         .unwrap();
-        handle_voice_command(&mut session, &config, "off");
+        let managed = bravebot_config::Managed::default();
+        let settings = bravebot_config::Settings::default();
+        let cancel = bravebot_core::cancel::Cancel::new();
+        let mut beside = crate::app::Beside {
+            stored: &mut stored,
+            root: dir.path(),
+            home: None,
+            workspace: &workspace,
+            scratch: None,
+            config: &mut config,
+            managed: &managed,
+            settings: &settings,
+        };
+
+        // F8 mutes mid-turn through `carry_out_while_working`.
+        crate::app::carry_out_while_working(
+            &mut session,
+            Action::ToggleVoiceMute,
+            &cancel,
+            &mut beside,
+        );
+        assert!(session.voice().muted);
+
+        // `/voice off` stops voice mid-turn through `carry_out_while_working`.
+        crate::app::carry_out_while_working(
+            &mut session,
+            Action::Voice("off".to_string()),
+            &cancel,
+            &mut beside,
+        );
         assert!(session.voice_handle().is_none());
         assert!(!session.voice_active());
     }

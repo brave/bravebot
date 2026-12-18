@@ -961,4 +961,47 @@ mod tests {
         assert!(matches!(read_err, Err(WsError::Io(_))));
         server.join().unwrap();
     }
+
+    #[test]
+    fn refuses_proxy_connect_non_200_https_proxy_and_broken_client_cert() {
+        use std::net::TcpListener;
+
+        // 1. HTTPS proxy tunneling is refused.
+        let https_proxy = ProxyHop {
+            host: "127.0.0.1".to_string(),
+            port: 8443,
+            tls: true,
+            auth_header: None,
+        };
+        let tls_err =
+            open_proxy_tunnel(&https_proxy, "api.openai.com", 443, Duration::from_secs(1));
+        assert!(matches!(tls_err, Err(WsError::Connect(_))));
+
+        // 2. HTTP proxy replying non-200 to CONNECT is refused.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let _ = read_http_head(&mut tcp);
+            let _ = tcp.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+        });
+        let http_proxy = ProxyHop {
+            host: "127.0.0.1".to_string(),
+            port,
+            tls: false,
+            auth_header: None,
+        };
+        let connect_err =
+            open_proxy_tunnel(&http_proxy, "api.openai.com", 443, Duration::from_secs(2));
+        assert!(matches!(connect_err, Err(WsError::Connect(_))));
+        server.join().unwrap();
+
+        // 3. Transport whose client certificate pair failed to load refuses TLS config.
+        let broken_client = Transport::stated_with_client_pair(
+            Some(std::path::Path::new("/nonexistent/client.crt")),
+            Some(std::path::Path::new("/nonexistent/client.key")),
+        );
+        assert!(!broken_client.client_problems().is_empty());
+        assert!(broken_client.rustls_client_config().is_err());
+    }
 }
