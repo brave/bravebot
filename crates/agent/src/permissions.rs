@@ -1244,6 +1244,45 @@ mod tests {
         }
     }
 
+    /// AUTO-5: the entries a person wrote under `autoMode.environment` reach the permissions
+    /// through the constructor a session uses and through the one an unattended run uses. The
+    /// fault this rejects is a constructor that leaves the entries out, so the setting parses and
+    /// the classifier is never shown it. A settings file naming no entry gives none through both,
+    /// so a constructor that invented one would not pass either.
+    #[test]
+    fn an_auto_environment_entry_reaches_the_permissions_through_both_constructors() {
+        let entry = "the staging cluster is disposable";
+        let described = Settings::parse(&format!(
+            r#"{{"autoMode": {{"environment": ["{entry}"]}}}}"#
+        ));
+        let nothing = Settings::default();
+        let profile = PathBuf::from("/home/x");
+        let workspace = Path::new("/nonexistent");
+
+        let (session, rejected) = with_granted(&described, &[], Some(&profile), workspace);
+        assert!(rejected.is_empty(), "{rejected:?}");
+        let (unattended, rejected) = for_an_unattended_run(&described, Some(&profile), workspace);
+        assert!(rejected.is_empty(), "{rejected:?}");
+        for (constructor, permissions) in [("with_granted", &session), ("unattended", &unattended)]
+        {
+            assert_eq!(
+                permissions.auto_environment(),
+                [entry.to_string()],
+                "{constructor}: the entry did not reach the permissions"
+            );
+        }
+
+        let (session, _) = with_granted(&nothing, &[], Some(&profile), workspace);
+        let (unattended, _) = for_an_unattended_run(&nothing, Some(&profile), workspace);
+        for (constructor, permissions) in [("with_granted", &session), ("unattended", &unattended)]
+        {
+            assert!(
+                permissions.auto_environment().is_empty(),
+                "{constructor}: a settings file naming no entry gave one"
+            );
+        }
+    }
+
     /// PERM-2, PERM-15: a granted rule cannot outrank a narrowing one. Granting is the person
     /// answering a prompt in advance, and a `deny` rule is the refusal that comes before there is a
     /// prompt to answer, so the list a granted entry joins is still consulted last.

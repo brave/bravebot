@@ -259,6 +259,7 @@ it would leave the newest twelve.
 `verified-by: bravebot_config::settings::a_project_layer_cannot_describe_an_environment_to_the_classifier`
 `verified-by: bravebot_config::settings::a_project_auto_mode_block_of_any_shape_does_not_replace_the_persons_entries`
 `verified-by: bravebot_cli::doctor::doctor_says_a_managed_file_naming_the_auto_environment_setting_decides_nothing`
+`verified-by: bravebot_agent::permissions::an_auto_environment_entry_reaches_the_permissions_through_both_constructors`
 `verified-by: bravebot_agent::turn::the_classifier_is_shown_the_directory_as_typed_and_not_where_a_link_led`
 `verified-by: bravebot_agent::turn::the_classifier_is_shown_the_environment_the_person_wrote_and_the_planner_is_not`
 `verified-by: bravebot_agent::turn::an_environment_entry_does_not_put_a_guarded_line_or_another_mode_to_the_classifier`
