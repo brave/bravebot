@@ -58,8 +58,6 @@ pub struct Lent<'a, T: ?Sized> {
     totals: Mutex<Totals>,
 }
 
-/// What the turn and the delegates under it have each reported spending, so that a report of the
-/// turn's total can be made whichever of them last spent (TURN-5).
 /// A fold's usage lock, kept until the publish that follows the fold has returned.
 struct Folded<'a>(MutexGuard<'a, Totals>);
 
@@ -69,6 +67,8 @@ impl Folded<'_> {
     }
 }
 
+/// What the turn and the delegates under it have each reported spending, so that a report of the
+/// turn's total can be made whichever of them last spent (TURN-5).
 #[derive(Default)]
 struct Totals {
     /// The turn's own last report, which already holds every delegate collected before it.
