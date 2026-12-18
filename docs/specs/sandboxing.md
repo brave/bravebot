@@ -5749,6 +5749,8 @@ file. A new spawn that looks a name up through
   | `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `SSH_SK_PROVIDER`, `SSH_SK_HELPER`, `SSH_PKCS11_HELPER` | options | as in the table above, for the `ssh` that `git` starts |
   | `GIT_TEMPLATE_DIR` | a directory | a directory whose `hooks` are copied into a repository `git init` makes |
   | `XDG_CONFIG_HOME` | a directory | the directory holding the `git/config` `git` reads, which can name a program |
+  | `GIT_SSL_CAINFO`, `GIT_PROXY_SSL_CAINFO`, `SSL_CERT_FILE` | a file | the certificate authority file `git` trusts for the HTTPS request that carries the person's credential. It runs nothing, and is listed as the second kind of variable below |
+  | `GIT_SSL_CAPATH`, `SSL_CERT_DIR` | a directory | a directory of certificate authorities `git` trusts for that request, listed as the second kind of variable below |
   | `HOME` | the account's directory | the directory holding `.gitconfig`, which `git` reads after `XDG_CONFIG_HOME`. A `url.<base>.insteadOf` entry in it changes the host the fetch is made to, so the host that receives the person's credential is the one the file names. Run with git 2.53.0: a `.gitconfig` under a planted `HOME` turned `https://github.com/brave/bravebot.git` into `https://planted.example/brave/bravebot.git` for `git ls-remote --get-url`. It is judged as `HOME` is for a shim and passes outside every directory a stage may write |
 
   The generic table also applies to the four `OPENSSL_` names in this start, for the `ssh` that
@@ -5756,7 +5758,7 @@ file. A new spawn that looks a name up through
   the start removes each one only when its value fails the check, so a directory value the program
   may be left to run stays.
 
-  `GIT_SSL_*` name a certificate or a key and no program, so they are left as set. The start removes
+  The start removes
   `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
   `GIT_ALTERNATE_OBJECT_DIRECTORIES` and `GIT_COMMON_DIR` by name, so each step works in the
   directories it names itself, and sets `GIT_TERMINAL_PROMPT=0`. The tests in
@@ -5882,7 +5884,7 @@ file. A new spawn that looks a name up through
   | `crates/cli/src/push_identity.rs` | `SSH_AUTH_SOCK` | kept | it is kept so the person's keys are found. `ssh` takes the address it connects to from its arguments, and the socket is asked only for the keys it lists and for a signature. Run with OpenSSH 10.2 and a local `sshd` that accepts one key, with `SSH_AUTH_SOCK` naming a socket that answers as an agent: with the variable set, `ssh -T -i <key> -o IdentitiesOnly=yes` asked the socket for its identities and then for one signature over the session data, which holds the user name and no token, and a second `sshd` that the address did not name received no connection. A socket that refuses the signature made the authentication fail, so a stage that creates the socket can make the greeting read as not recognised, and the connection did not go elsewhere |
   | `crates/agent/src/plugin_git.rs` | `HOME` | removed | [#5225](https://github.com/brave/bravebot/issues/5225): a `url.<base>.insteadOf` entry in `~/.gitconfig` changes the host a fetch is made to, so the host that receives the person's credential is the one the file names |
   | `crates/agent/src/plugin_git.rs` | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | kept | a proxy URL in the person's environment, which names no path a stage writes. `http.proxy` in the person's own git configuration is the same kind of setting |
-  | `crates/agent/src/plugin_git.rs` | `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `GIT_PROXY_SSL_CAINFO`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | not checked | [#5225](https://github.com/brave/bravebot/issues/5225): a certificate a stage wrote only matters with a second route that redirects the request, which has not been looked for |
+  | `crates/agent/src/plugin_git.rs` | `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `GIT_PROXY_SSL_CAINFO`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | removed | [#5225](https://github.com/brave/bravebot/issues/5225): `git` trusts the certificate authority they name for the HTTPS request that carries the person's credential, so each is listed as a file (`GIT_SSL_CAINFO`, `GIT_PROXY_SSL_CAINFO`, `SSL_CERT_FILE`) or a directory (`GIT_SSL_CAPATH`, `SSL_CERT_DIR`) and removed when its value is inside a directory a stage may write. A planted certificate authority does not change the address of a request (run with git 2.53.0, `GIT_SSL_CAINFO` naming it did not move the connection), but the rule asks for the removal and not for that argument. The run did not show `GIT_SSL_CAPATH`, `GIT_PROXY_SSL_CAINFO` or `SSL_CERT_DIR` taking effect |
   | `crates/agent/src/usability.rs` | `GH_HOST`, `HTTPS_PROXY` | kept | `gh auth token` opens no connection: run with `gh` 2.74.0, a stored token for a host written to `hosts.yml` and `GH_HOST` and `HTTPS_PROXY` naming a listening loopback port, it printed the token and the port received none. The token is written to the null device |
   | `crates/connector/src/lib.rs` | none | kept | the authority is started with the names [CONNECTOR-2](connectors.md#CONNECTOR-2) lists and no others |
 
@@ -8191,7 +8193,8 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_cli::push_identity::an_openssl_configuration_or_module_directory_outside_every_directory_a_stage_may_write_still_reaches_the_start`
 `verified-by: bravebot_agent::plugin_git::the_openssl_names_apply_to_the_ssh_git_starts`
 `verified-by: bravebot_agent::plugin_git::the_variables_that_name_a_program_for_git_or_ssh_are_removed`
-`verified-by: bravebot_agent::plugin_git::the_generic_selectors_apply_and_a_certificate_variable_is_left_alone`
+`verified-by: bravebot_agent::plugin_git::the_generic_selectors_apply`
+`verified-by: bravebot_agent::plugin_git::a_certificate_path_a_stage_may_write_is_not_passed_to_the_credentialed_fetch`
 `verified-by: bravebot_agent::plugin_git::this_agents_credentials_and_the_repository_variables_are_not_passed`
 `verified-by: bravebot_agent::plugin_git::a_git_found_only_where_a_stage_may_write_reads_as_not_installed`
 `verified-by: bravebot_agent::plugin_git::a_home_a_stage_may_write_is_not_the_one_git_reads_its_configuration_from`
