@@ -130,10 +130,11 @@ fn attributes(program: &Program, panic: &Panic, identity: &Identity) -> Value {
 ///
 /// A workspace file is already relative (`crates/agent/src/tools.rs`) and stays as it is. A
 /// dependency's is under the builder's cargo registry, which is cut to the crate's own directory,
-/// and any other absolute path is cut to its last three components. Only `/rustc/<hash>/...`, the
-/// standard library's, keeps its directories, since those name no machine. Written as `?` where
-/// anything is not a visible ASCII character or the whole is too long, so a byte somebody chose
-/// cannot reach the file.
+/// and any other absolute path is cut to its final component, since a directory on the way to it
+/// may be an account or home-directory name. Only `/rustc/<hash>/...`, the standard library's,
+/// keeps its directories, since those name no machine. Written as `?` where anything is not a
+/// visible ASCII character, the whole is too long, or the cut leaves nothing, so a byte or a name
+/// somebody chose cannot reach the file.
 pub(crate) fn source_path(file: &str) -> String {
     let unified = file.replace('\\', "/");
     let trimmed = match unified.split_once("/registry/src/") {
@@ -143,7 +144,7 @@ pub(crate) fn source_path(file: &str) -> String {
         None => unified.as_str(),
     };
     let kept = if is_absolute(trimmed) && !trimmed.starts_with("/rustc/") {
-        last_components(trimmed, 3)
+        final_component(trimmed)
     } else {
         trimmed.to_string()
     };
@@ -162,9 +163,13 @@ fn is_absolute(path: &str) -> bool {
             && bytes[2] == b'/')
 }
 
-fn last_components(path: &str, count: usize) -> String {
-    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    parts[parts.len().saturating_sub(count)..].join("/")
+/// The last non-empty segment of `path`, or an empty string for a path with none, which
+/// [`source_path`] then writes as `?`.
+fn final_component(path: &str) -> String {
+    path.rsplit('/')
+        .find(|part| !part.is_empty())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// `text` cut to at most `limit` bytes at a character boundary.
@@ -418,21 +423,53 @@ mod tests {
         );
     }
 
-    /// CRASH-1: any other absolute path is cut to its tail, whichever way the platform writes it,
-    /// so a directory named for somebody's account does not reach the report.
+    /// CRASH-1: any other absolute path is cut to its final component, whichever way the
+    /// platform writes it, so no directory on the way to the file, named for somebody's account
+    /// or home directory, reaches the report.
     #[test]
-    fn any_other_absolute_path_is_cut_to_its_last_three_components() {
+    fn any_other_absolute_path_is_cut_to_its_final_component() {
         assert_eq!(
             source_path("/home/somebody/work/bravebot/target/release/build/out/generated.rs"),
-            "build/out/generated.rs"
+            "generated.rs"
         );
         assert_eq!(
             source_path(r"C:\Users\somebody\work\bravebot\src\main.rs"),
-            "bravebot/src/main.rs"
+            "main.rs"
         );
-        // Three components or fewer are all kept, which is why a file sitting directly in a home
-        // directory is the one shape this does not hide.
-        assert_eq!(source_path("/Users/somebody/x.rs"), "Users/somebody/x.rs");
+        // A file sitting directly in a home directory loses that directory too: only the
+        // filename is kept, however shallow the path.
+        assert_eq!(source_path("/Users/somebody/x.rs"), "x.rs");
+    }
+
+    /// CRASH-1: a Unix absolute path, shallow or one with several directories between the account
+    /// and the file, keeps neither its account nor its home-directory component.
+    #[test]
+    fn a_unix_absolute_path_keeps_no_account_or_home_directory_component() {
+        let shallow = source_path("/home/somebody/x.rs");
+        assert_eq!(shallow, "x.rs");
+        assert!(!shallow.contains("home"));
+        assert!(!shallow.contains("somebody"));
+
+        let deep =
+            source_path("/home/somebody/work/bravebot/target/release/build/out/generated.rs");
+        assert_eq!(deep, "generated.rs");
+        assert!(!deep.contains("home"));
+        assert!(!deep.contains("somebody"));
+    }
+
+    /// CRASH-1: a Windows drive-letter absolute path, shallow or deep, keeps neither its account
+    /// nor its home-directory component.
+    #[test]
+    fn a_windows_absolute_path_keeps_no_account_or_home_directory_component() {
+        let shallow = source_path(r"C:\Users\somebody\x.rs");
+        assert_eq!(shallow, "x.rs");
+        assert!(!shallow.contains("Users"));
+        assert!(!shallow.contains("somebody"));
+
+        let deep = source_path(r"C:\Users\somebody\work\bravebot\src\main.rs");
+        assert_eq!(deep, "main.rs");
+        assert!(!deep.contains("Users"));
+        assert!(!deep.contains("somebody"));
     }
 
     /// CRASH-1: a path with a byte that is not a visible ASCII character, or one that is far too

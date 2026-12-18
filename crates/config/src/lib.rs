@@ -1515,6 +1515,10 @@ pub struct Config {
     /// file `--settings` names can state. `false` leaves delegation as it was without the setting
     /// (`delegation.md` DELEGATE-36).
     pub swarm: bool,
+    /// How many messages the board of a swarm accepts in all, from the `swarmMessageAllowance`
+    /// setting, which only the person's own file and the file `--settings` names can state. `None`
+    /// leaves the board with the bounds of `delegation.md` DELEGATE-46 alone (DELEGATE-54).
+    pub swarm_message_allowance: Option<u64>,
     /// The model the settings in force name for a turn to move to when its own keeps failing, as
     /// the file spelled it.
     ///
@@ -1945,6 +1949,7 @@ impl Config {
         config.defer_mcp_tools_above = settings.defer_mcp_tools_above();
         config.max_running_delegates = settings.max_running_delegates();
         config.swarm = settings.swarm();
+        config.swarm_message_allowance = settings.swarm_message_allowance();
         config.fallback_model = settings.fallback_model().map(str::to_string);
         config.summary_model = settings.summary_model().map(str::to_string);
         config.plan_model = settings.plan_model().map(str::to_string);
@@ -2116,6 +2121,7 @@ impl Config {
             defer_mcp_tools_above: None,
             max_running_delegates: None,
             swarm: false,
+            swarm_message_allowance: None,
             fallback_model: None,
             summary_model: None,
             plan_model: None,

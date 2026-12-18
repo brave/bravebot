@@ -50,12 +50,11 @@ pub(super) fn team_board<S: Sink>(
         Ok(None) => {}
         Err(refusal) => return Produced::problem(refusal),
     }
-    // A board written again replaces the one before it only where nothing of it is still running
-    // (DELEGATE-39). Decided from the driver's own statuses.
+    // A board written again replaces the one before it only where nothing of it is still running or
+    // held (DELEGATE-39). Decided from the driver's own statuses.
     if tools.board_running {
         return Produced::problem(
-            "refused: a task of the board you wrote is still running, and a new board replaces \
-             the old one only when every delegate it started has ended",
+            "refused: the current board has a task still running or pending work on hold",
         );
     }
     let board = match policy.before_team_board_with(&proposed, acceptance.as_ref()) {

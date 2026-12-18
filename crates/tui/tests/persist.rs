@@ -1508,7 +1508,7 @@ fn picking_tip_of_the_day_in_config_writes_the_settings_file() {
         let file = bravebot_config::user_settings_file(&store::directory().expect("a home"));
 
         let mut session = bravebot_tui::state::Session::new("test").with_stored_history();
-        assert!(session.tip_of_the_day());
+        session.set_tip_of_the_day(true);
         bravebot_tui::app::config_picked(
             &mut session,
             bravebot_tui::config_prompt::Row::TipOfTheDay(false),
@@ -1541,7 +1541,7 @@ fn picking_tip_of_the_day_when_the_settings_file_cannot_be_written_applies_to_th
         std::fs::create_dir_all(&file).expect("a directory in place of the file");
 
         let mut session = bravebot_tui::state::Session::new("test").with_stored_history();
-        assert!(session.tip_of_the_day());
+        session.set_tip_of_the_day(true);
         assert!(opening_screen(&session).contains(bravebot_i18n::t!(opening_tip_of_the_day)));
 
         bravebot_tui::app::config_picked(

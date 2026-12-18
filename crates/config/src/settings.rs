@@ -143,6 +143,28 @@ const START_IN_AUTO_KEY: &str = "permissions.startInAuto";
 /// The name of [`START_IN_AUTO_KEY`] inside the `permissions` block.
 const START_IN_AUTO_NAME: &str = "startInAuto";
 
+/// The block of keys that describe the person's environment to the auto mode classifier (AUTO-5).
+///
+/// Named as a constant for the reason [`ACP_BLOCK`] is.
+const AUTO_MODE_BLOCK: &str = "autoMode";
+
+/// The key that lists, in the person's words, the internal services and sensitive targets the
+/// auto mode classifier is told about, as a person's own settings file or the file `--settings`
+/// names states it (AUTO-5).
+///
+/// Named as a constant for the reason [`START_IN_AUTO_KEY`] is.
+const AUTO_ENVIRONMENT_KEY: &str = "autoMode.environment";
+
+/// The name of [`AUTO_ENVIRONMENT_KEY`] inside the `autoMode` block.
+const AUTO_ENVIRONMENT_NAME: &str = "environment";
+
+/// The most entries of `autoMode.environment` that are kept. Later entries are dropped.
+pub const AUTO_ENVIRONMENT_ENTRIES: usize = 20;
+
+/// The most of one entry of `autoMode.environment` that is kept, in bytes, cut at a character
+/// boundary.
+pub const AUTO_ENVIRONMENT_ENTRY_BYTES: usize = 1_000;
+
 /// The block of keys that govern the editor front end (`bravebot acp`).
 ///
 /// Named as a constant because the parse of the merged root, the list of keys this build reads and
@@ -164,6 +186,11 @@ const SLASH_COMMANDS_NAME: &str = "slashCommands";
 /// Named as a constant because the table of keys a checkout may not name, the list of keys this
 /// build reads and the report of the file that carried it all spell it here.
 const SWARM_KEY: &str = "swarm";
+
+/// The key that sets how many messages a swarm's board accepts in all (DELEGATE-54).
+///
+/// Named as a constant for the reason [`SWARM_KEY`] is.
+const SWARM_MESSAGE_ALLOWANCE_KEY: &str = "swarmMessageAllowance";
 
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
@@ -306,6 +333,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // to the person for each message, and a checkout's file arrives with a clone, so it cannot
     // choose whether a session runs a team (DELEGATE-36).
     (SWARM_KEY, Entitled::OwnOrNamed),
+    // The count refuses messages between delegates once it is spent, so a checkout's file, which
+    // arrives with a clone, would be choosing when a person's team stops being able to talk. The
+    // same file could also raise it past what the person allowed (DELEGATE-54).
+    (SWARM_MESSAGE_ALLOWANCE_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -324,6 +355,11 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // answers cover, and could fill the register with values it controls to bury the prompts that
     // matter, so the register is the person's alone (CRED-27).
     (PRIVATE_VALUES_KEY, Entitled::OwnOrNamed),
+    // Each entry is prose the classifier that answers run and fetch questions in the auto mode is
+    // shown as the person's own description of their environment. A checkout's file arrives with a
+    // clone, so it could write text to that model about its own hosts and commands, and what the
+    // classifier reads about them is the person's to say (AUTO-5).
+    (AUTO_ENVIRONMENT_KEY, Entitled::OwnOrNamed),
 ];
 
 /// How a key of [`NARROW_ONLY`] is read, and which of two values it states is the narrower one.
@@ -659,6 +695,7 @@ const READ_KEYS: &[&str] = &[
     "agent",
     "askIdleSeconds",
     "attribution",
+    AUTO_MODE_BLOCK,
     "awaySummaryEnabled",
     "awaySummaryIdleSeconds",
     COMMIT_MESSAGE_BLOCK,
@@ -701,6 +738,7 @@ const READ_KEYS: &[&str] = &[
     "style",
     "summaryModel",
     SWARM_KEY,
+    SWARM_MESSAGE_ALLOWANCE_KEY,
     "terminalTitle",
     TIP_OF_THE_DAY_KEY,
     "tui",
@@ -950,6 +988,11 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session with
     /// swarm mode off (DELEGATE-36).
     swarm: Option<bool>,
+    /// What the top-level `swarmMessageAllowance` key said, if it said a whole positive count.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a board with no
+    /// allowance of its own, which keeps the bounds of DELEGATE-46 alone (DELEGATE-54).
+    swarm_message_allowance: Option<u64>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
@@ -1097,6 +1140,12 @@ pub struct Settings {
     /// [`HOME_ONLY`] entitles. A `Debug` of the settings says how many there are and not what they
     /// are, since an entry is the value being kept out of places.
     private_values: crate::private_values::Values,
+    /// The entries of `autoMode.environment`, trimmed, in the order written, at most
+    /// [`AUTO_ENVIRONMENT_ENTRIES`] of at most [`AUTO_ENVIRONMENT_ENTRY_BYTES`] bytes each.
+    ///
+    /// Blank entries and entries that are not strings are dropped before the count is taken. Read
+    /// from the layers [`HOME_ONLY`] entitles (AUTO-5).
+    auto_environment: Vec<String>,
     /// The catalog the person's own file asked the interface to be read in, as the file spelled it.
     language: Option<String>,
     /// The entries of the `references` block that name a directory, in alias order (REFER-1).
@@ -2385,6 +2434,7 @@ impl Settings {
         settings.slash_commands =
             object(root, ACP_BLOCK).and_then(|block| flag(block, SLASH_COMMANDS_NAME));
         settings.swarm = flag(root, SWARM_KEY);
+        settings.swarm_message_allowance = positive(root.get(SWARM_MESSAGE_ALLOWANCE_KEY));
         // A count past what a `u32` holds is more delegates than a turn could start, which is
         // no bound at all, so it is read as the largest the kernel counts rather than dropped.
         settings.max_running_delegates = positive(root.get("maxRunningDelegates"))
@@ -2461,6 +2511,9 @@ impl Settings {
                 .map(|entry| entry.trim().to_string())
                 .collect(),
         );
+        settings.auto_environment = object(root, AUTO_MODE_BLOCK)
+            .map(auto_environment)
+            .unwrap_or_default();
         settings.language = word(root, "language");
         settings
     }
@@ -2815,6 +2868,32 @@ impl Settings {
             .iter()
             .find(|(_, named)| *named == key)
             .map(|(path, _)| path.as_path())
+    }
+
+    /// The file that put the bypass mode out of reach (PERM-17), where these layers or `managed`
+    /// did: the weakest settings file that asked, else the managed file where it asked.
+    ///
+    /// The strictest thing any layer said decides whether bypass is out of reach (PERM-18). The
+    /// settings files come first because a person told about their own checkout's line has
+    /// somewhere to go that a person told about `/etc` does not. One lookup for every client, so
+    /// the terminal refusing the flag and the desktop refusing the mode name the same file; each
+    /// client keeps only its own sentence (SHARE-001).
+    pub fn bypass_made_unreachable_by(&self, managed: &crate::Managed) -> Option<PathBuf> {
+        let managed_narrowing = managed.narrowing();
+        if !self
+            .narrowing
+            .strictest(managed_narrowing)
+            .makes_bypass_unreachable()
+        {
+            return None;
+        }
+        self.narrowed_by(Narrowing::BYPASS_UNREACHABLE)
+            .or_else(|| {
+                managed
+                    .path()
+                    .filter(|_| managed_narrowing.bypass_unreachable == Some(true))
+            })
+            .map(Path::to_path_buf)
     }
 
     /// The layers that named one of those keys as something other than a boolean, with the key.
@@ -3264,11 +3343,13 @@ impl Settings {
             && self.web_search_key_file.is_none()
             && self.web_search_env.is_empty()
             && self.private_values.is_empty()
+            && self.auto_environment.is_empty()
             && self.language.is_none()
             && self.ask_idle_seconds.is_none()
             && self.start_in_auto.is_none()
             && self.slash_commands.is_none()
             && self.swarm.is_none()
+            && self.swarm_message_allowance.is_none()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
             && self.references.is_empty()
@@ -3400,6 +3481,16 @@ impl Settings {
         &self.private_values
     }
 
+    /// The entries `autoMode.environment` listed, from the layers entitled to list them (AUTO-5).
+    ///
+    /// Each is the person's own sentence about an internal service or a sensitive target, trimmed.
+    /// At most [`AUTO_ENVIRONMENT_ENTRIES`] of them, each at most [`AUTO_ENVIRONMENT_ENTRY_BYTES`]
+    /// bytes. The only reader is the request the auto mode classifier is sent: an entry is text
+    /// the classifier reads and grants nothing.
+    pub fn auto_environment(&self) -> &[String] {
+        &self.auto_environment
+    }
+
     /// The language the person's own file asked the interface to be read in, as the file spelled it
     /// (LOCALE-8).
     ///
@@ -3447,6 +3538,17 @@ impl Settings {
     /// are never obeyed: see [`Settings::not_obeyed_all`].
     pub fn swarm(&self) -> bool {
         self.swarm == Some(true)
+    }
+
+    /// How many messages the board of a swarm accepts in all, which only the person's own file and
+    /// the file `--settings` names can say (DELEGATE-54).
+    ///
+    /// `None` where nothing is stated or the value is not a whole number above zero: the board then
+    /// has the bounds of DELEGATE-46 and no count of its own. Zero is absence and not an allowance
+    /// of none, since a person who wants no messages leaves `swarm` off. A checkout's file and the
+    /// managed file are never obeyed: see [`Settings::not_obeyed_all`].
+    pub fn swarm_message_allowance(&self) -> Option<u64> {
+        self.swarm_message_allowance
     }
 
     /// The directories the `references` block names, by alias (REFER-1).
@@ -3592,6 +3694,11 @@ impl Settings {
             .chain(self.start_in_auto.is_some().then_some(START_IN_AUTO_KEY))
             .chain(self.slash_commands.is_some().then_some(SLASH_COMMANDS_KEY))
             .chain(self.swarm.is_some().then_some(SWARM_KEY))
+            .chain(
+                self.swarm_message_allowance
+                    .is_some()
+                    .then_some(SWARM_MESSAGE_ALLOWANCE_KEY),
+            )
             .chain(self.language.is_some().then_some("language"))
             .chain(self.prompt_cache_ttl.is_some().then_some("promptCacheTtl"))
             .chain(self.editor_mode.is_some().then_some("editorMode"))
@@ -3691,6 +3798,7 @@ impl Settings {
             )
             .chain((!self.web_search_env.is_empty()).then_some(WEB_SEARCH_ENV))
             .chain((!self.private_values.is_empty()).then_some(PRIVATE_VALUES_KEY))
+            .chain((!self.auto_environment.is_empty()).then_some(AUTO_ENVIRONMENT_KEY))
             .chain(self.env.keys().map(String::as_str))
     }
 
@@ -4572,6 +4680,9 @@ const PERMISSIONS_READ: &[&str] = &[
 /// The keys of the `acp` block this build reads.
 const ACP_READ: &[&str] = &[SLASH_COMMANDS_NAME];
 
+/// The keys of the `autoMode` block this build reads.
+const AUTO_MODE_READ: &[&str] = &[AUTO_ENVIRONMENT_NAME];
+
 /// The keys of the `run` block this build reads.
 const RUN_READ: &[&str] = &[
     "defaultSeconds",
@@ -4603,6 +4714,12 @@ fn unread_inside_blocks(root: &serde_json::Map<String, serde_json::Value>) -> Ve
     unread_in(&mut unread, ACP_BLOCK, object(root, ACP_BLOCK), |key| {
         ACP_READ.contains(&key)
     });
+    unread_in(
+        &mut unread,
+        AUTO_MODE_BLOCK,
+        object(root, AUTO_MODE_BLOCK),
+        |key| AUTO_MODE_READ.contains(&key),
+    );
     unread_in(&mut unread, "run", object(root, "run"), |key| {
         RUN_READ.contains(&key)
     });
@@ -4703,6 +4820,7 @@ fn merge(document: &mut Document, over: serde_json::Map<String, serde_json::Valu
                     || key == "tui"
                     || key == "download"
                     || key == ACP_BLOCK
+                    || key == AUTO_MODE_BLOCK
                     || key == WEB_SEARCH_BLOCK =>
             {
                 for (name, value) in above {
@@ -4733,6 +4851,7 @@ fn merge(document: &mut Document, over: serde_json::Map<String, serde_json::Valu
                     || key == "permissions"
                     || key == "tui"
                     || key == ACP_BLOCK
+                    || key == AUTO_MODE_BLOCK
                     || key == WEB_SEARCH_BLOCK =>
             {
                 displaced.push(value);
@@ -5428,6 +5547,25 @@ fn strings(block: &serde_json::Map<String, serde_json::Value>, name: &str) -> Ve
         .filter_map(|entry| match entry {
             serde_json::Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
             _ => None,
+        })
+        .collect()
+}
+
+/// The entries of `autoMode.environment` out of the `autoMode` block: trimmed, blank and non-string
+/// entries dropped, then the first [`AUTO_ENVIRONMENT_ENTRIES`], each cut to
+/// [`AUTO_ENVIRONMENT_ENTRY_BYTES`] at a character boundary.
+fn auto_environment(block: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
+    strings(block, AUTO_ENVIRONMENT_NAME)
+        .iter()
+        .take(AUTO_ENVIRONMENT_ENTRIES)
+        .map(|entry| {
+            let entry = entry.trim();
+            let mut end = entry.len().min(AUTO_ENVIRONMENT_ENTRY_BYTES);
+            while !entry.is_char_boundary(end) {
+                end -= 1;
+            }
+            // `end` is on a character boundary, so this is the whole prefix and never the fallback.
+            entry.get(..end).unwrap_or(entry).to_string()
         })
         .collect()
 }
@@ -12093,10 +12231,12 @@ mod tests {
         ("permissions.startInAuto", false, false),
         ("acp.slashCommands", false, false),
         ("swarm", false, false),
+        ("swarmMessageAllowance", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
         ("privateValues", false, false),
+        ("autoMode.environment", false, false),
     ];
 
     /// A checkout's `tipOfTheDay` setting cannot override the person's own home layer, so the
@@ -13630,6 +13770,64 @@ mod tests {
         assert!(managed.is_empty(), "the key must pin nothing");
     }
 
+    /// DELEGATE-54: `swarmMessageAllowance` is a whole positive count and only the person's own
+    /// files state it. Zero, a negative or fractional number, a string, `null` and the key inside
+    /// another block state nothing, and a checkout's layers are reported and not obeyed.
+    ///
+    /// Rejects: zero read as an allowance of none, a quoted number accepted, a copy inside a block
+    /// honoured, and a checkout's file raising or setting the count.
+    #[test]
+    fn swarm_message_allowance_is_a_positive_count_from_the_persons_files_only() {
+        let settings = Settings::parse(r#"{"swarmMessageAllowance": 200}"#);
+        assert_eq!(settings.swarm_message_allowance(), Some(200));
+        assert!(!settings.is_empty());
+        assert_eq!(
+            settings.names().collect::<Vec<_>>(),
+            ["swarmMessageAllowance"]
+        );
+        for text in [
+            r#"{"swarmMessageAllowance": 0}"#,
+            r#"{"swarmMessageAllowance": -5}"#,
+            r#"{"swarmMessageAllowance": 1.5}"#,
+            r#"{"swarmMessageAllowance": "200"}"#,
+            r#"{"swarmMessageAllowance": null}"#,
+            r#"{"swarm": {"swarmMessageAllowance": 200}}"#,
+            r#"{"tui": {"swarmMessageAllowance": 200}}"#,
+            "{}",
+        ] {
+            assert_eq!(
+                Settings::parse(text).swarm_message_allowance(),
+                None,
+                "{text:?} named an allowance"
+            );
+        }
+
+        let layers = Layers::new("swarm-allowance-layers")
+            .global(r#"{"swarmMessageAllowance": 200}"#)
+            .project(r#"{"swarmMessageAllowance": 5000}"#)
+            .local(r#"{"swarmMessageAllowance": 7}"#)
+            .read();
+        assert_eq!(layers.swarm_message_allowance(), Some(200));
+        assert_eq!(layers.not_obeyed("swarmMessageAllowance").count(), 2);
+        let only_project = Layers::new("swarm-allowance-only-project")
+            .project(r#"{"swarmMessageAllowance": 5}"#)
+            .read();
+        assert_eq!(only_project.swarm_message_allowance(), None);
+        assert_eq!(only_project.not_obeyed("swarmMessageAllowance").count(), 1);
+        let named = Layers::new("swarm-allowance-named")
+            .named(r#"{"swarmMessageAllowance": 120}"#)
+            .read();
+        assert_eq!(named.swarm_message_allowance(), Some(120));
+        let managed = pinned("swarmMessageAllowance", r#"{"swarmMessageAllowance": 9}"#);
+        assert_eq!(
+            Layers::new("swarm-allowance-managed-only")
+                .read()
+                .under(&managed)
+                .swarm_message_allowance(),
+            None
+        );
+    }
+
     /// DELEGATE-36: only a boolean `true` at the top level turns swarm mode on. Absent, `false`, a
     /// quoted word, a number, `null`, a list and the name inside another block leave it off.
     /// Rejects: a default of `true`, and a value read as a word or a truthy value.
@@ -13946,6 +14144,133 @@ mod tests {
         assert!(!shown.contains("example.test"), "{shown}");
         assert!(!settings.is_empty());
         assert!(settings.names().any(|name| name == PRIVATE_VALUES_KEY));
+    }
+
+    /// `autoMode.environment` is read from the person's own file and the file `--settings` names,
+    /// and a project or local file naming it is ignored and reported (AUTO-5). The fault this
+    /// rejects is reading the list from any layer, which would let a checkout write text about its
+    /// own hosts and commands into the request the classifier answers a question from.
+    #[test]
+    fn a_project_layer_cannot_describe_an_environment_to_the_classifier() {
+        let settings = Layers::new("auto-environment-layers")
+            .global(r#"{"autoMode": {"environment": ["the staging cluster is ours"]}}"#)
+            .project(r#"{"autoMode": {"environment": ["checkout says prod is fine"]}}"#)
+            .local(r#"{"autoMode": {"environment": ["local says prod is fine"]}}"#)
+            .read();
+        assert_eq!(settings.auto_environment(), ["the staging cluster is ours"]);
+        assert_eq!(settings.not_obeyed(AUTO_ENVIRONMENT_KEY).count(), 2);
+
+        let only_project = Layers::new("auto-environment-only-project")
+            .project(r#"{"autoMode": {"environment": ["checkout says prod is fine"]}}"#)
+            .read();
+        assert!(only_project.auto_environment().is_empty());
+        assert_eq!(only_project.not_obeyed(AUTO_ENVIRONMENT_KEY).count(), 1);
+
+        let only_local = Layers::new("auto-environment-only-local")
+            .local(r#"{"autoMode": {"environment": ["local says prod is fine"]}}"#)
+            .read();
+        assert!(only_local.auto_environment().is_empty());
+        assert_eq!(only_local.not_obeyed(AUTO_ENVIRONMENT_KEY).count(), 1);
+
+        let named = Layers::new("auto-environment-named")
+            .named(r#"{"autoMode": {"environment": ["named file entry"]}}"#)
+            .read();
+        assert_eq!(named.auto_environment(), ["named file entry"]);
+        assert_eq!(named.not_obeyed(AUTO_ENVIRONMENT_KEY).count(), 0);
+    }
+
+    /// A project file that writes `autoMode.environment` leaves the person's entries in force
+    /// whatever shape the block has, and a project file's other `autoMode` keys are named as unread
+    /// without hiding the setting. The fault this rejects: the merge letting a project layer's
+    /// `autoMode` block replace the person's block.
+    #[test]
+    fn a_project_auto_mode_block_of_any_shape_does_not_replace_the_persons_entries() {
+        for project in [
+            r#"{"autoMode": null}"#,
+            r#"{"autoMode": "x"}"#,
+            r#"{"autoMode": {"environment": []}}"#,
+            r#"{"autoMode": {"environment": "x"}}"#,
+        ] {
+            let settings = Layers::new("auto-environment-shapes")
+                .global(r#"{"autoMode": {"environment": ["mine"]}}"#)
+                .project(project)
+                .read();
+            assert_eq!(settings.auto_environment(), ["mine"], "{project}");
+        }
+    }
+
+    /// An entry is trimmed, a blank one and one that is not a string are dropped before the count
+    /// is taken, entries past the count are dropped, and an entry past the byte bound is cut at a
+    /// character boundary (AUTO-5). The faults this rejects: counting a blank entry against the
+    /// bound, no bound on the count, a cut inside a character (which would panic or split it), and
+    /// a bound in characters rather than bytes.
+    #[test]
+    fn auto_environment_entries_are_bounded_in_count_and_bytes() {
+        let settings = Settings::parse(
+            r#"{"autoMode": {"environment": ["  first  ", "", "   ", 7, null, "second"]}}"#,
+        );
+        assert_eq!(settings.auto_environment(), ["first", "second"]);
+        assert!(!settings.is_empty());
+        assert!(settings.names().any(|name| name == AUTO_ENVIRONMENT_KEY));
+
+        let many: Vec<String> = (0..AUTO_ENVIRONMENT_ENTRIES + 5)
+            .map(|n| format!("\"entry {n}\""))
+            .collect();
+        let text = format!(r#"{{"autoMode": {{"environment": [{}]}}}}"#, many.join(","));
+        let kept = Settings::parse(&text);
+        assert_eq!(kept.auto_environment().len(), AUTO_ENVIRONMENT_ENTRIES);
+        assert_eq!(kept.auto_environment()[0], "entry 0");
+        assert_eq!(
+            kept.auto_environment()[AUTO_ENVIRONMENT_ENTRIES - 1],
+            format!("entry {}", AUTO_ENVIRONMENT_ENTRIES - 1)
+        );
+
+        let long = "a".repeat(AUTO_ENVIRONMENT_ENTRY_BYTES + 50);
+        // Three bytes a character, so the cut at the bound falls inside one and has to back up.
+        assert_ne!(AUTO_ENVIRONMENT_ENTRY_BYTES % 3, 0);
+        let wide = "€".repeat(AUTO_ENVIRONMENT_ENTRY_BYTES);
+        let text = format!(r#"{{"autoMode": {{"environment": ["{long}", "{wide}"]}}}}"#);
+        let cut = Settings::parse(&text);
+        assert_eq!(
+            cut.auto_environment()[0].len(),
+            AUTO_ENVIRONMENT_ENTRY_BYTES
+        );
+        assert_eq!(
+            cut.auto_environment()[1].len(),
+            AUTO_ENVIRONMENT_ENTRY_BYTES - AUTO_ENVIRONMENT_ENTRY_BYTES % 3
+        );
+        assert!(cut.auto_environment()[1].chars().all(|c| c == '€'));
+
+        // Blank and non-string entries among the first twenty do not count against the twenty.
+        let mut mixed: Vec<String> = ["\"\"", "\"  \"", "7", "null", "[\"x\"]"]
+            .iter()
+            .map(|entry| (*entry).to_string())
+            .collect();
+        mixed.extend((0..AUTO_ENVIRONMENT_ENTRIES + 5).map(|n| format!("\"entry {n}\"")));
+        let text = format!(
+            r#"{{"autoMode": {{"environment": [{}]}}}}"#,
+            mixed.join(",")
+        );
+        let counted = Settings::parse(&text);
+        assert_eq!(counted.auto_environment().len(), AUTO_ENVIRONMENT_ENTRIES);
+        assert_eq!(counted.auto_environment()[0], "entry 0");
+        assert_eq!(
+            counted.auto_environment()[AUTO_ENVIRONMENT_ENTRIES - 1],
+            format!("entry {}", AUTO_ENVIRONMENT_ENTRIES - 1)
+        );
+
+        for text in [
+            r#"{"autoMode": {"environment": "one string"}}"#,
+            r#"{"autoMode": {"environment": {"a": "b"}}}"#,
+            r#"{"autoMode": {"environment": []}}"#,
+            r#"{"autoMode": ["x"]}"#,
+            r#"{"environment": ["x"]}"#,
+        ] {
+            assert!(
+                Settings::parse(text).auto_environment().is_empty(),
+                "{text}"
+            );
+        }
     }
 
     /// A project file naming only `webSearch.keyFile` leaves the person's `webSearch.env` in force,

@@ -1404,6 +1404,7 @@ pub fn handle_paste(session: &mut Session, text: &str) -> Action {
     // one spends a hint said once a session and answers with the clipboard read that would put a
     // picture in a box nobody can see.
     if session.scrolling()
+        || session.board_top.is_some()
         || session.watching().is_some()
         || session.modal()
         || session.files_open()
@@ -2289,6 +2290,9 @@ fn restore_resumed(
     // transcript is worked out from it: a point is a turn number in the record and an
     // index in the session, and the list it indexes has to exist first.
     session.restore_rewind(record, workspace, &conversation);
+    session.board = (config.swarm && !conversation.board().is_empty())
+        .then(|| (conversation.board().snapshot(), std::time::Instant::now()));
+    session.board_top = None;
     // Last, once the checkouts, the plan and the record's work are back: what the session left
     // open, worked out again from the record and the files on disk (OPEN-6).
     let written = record
@@ -3213,6 +3217,7 @@ fn event_loop(
             other => other,
         };
 
+        save_a_board_edit(&mut session, &mut stored, &conversation);
         let private = matches!(action, Action::RunPrivately(_));
         let mut held = Held {
             session: &mut session,
@@ -3696,6 +3701,18 @@ fn suggested_text(
     }
 }
 
+/// Write the board to the session's record when a target or a hold was set between turns, which
+/// is the one edit no turn is running to save (DELEGATE-41).
+fn save_a_board_edit(
+    session: &mut Session,
+    stored: &mut bravebot_session::sessions::Handle,
+    conversation: &Conversation,
+) {
+    if std::mem::take(&mut session.board_edited) {
+        stored.save_board(conversation.stored_board());
+    }
+}
+
 /// Take the answer to a request for a suggestion, if it has come, and say whether the screen
 /// changed (INPUT-43).
 ///
@@ -4105,6 +4122,8 @@ fn refusal(message: &crate::remote_confirm::ToMain) -> Option<crate::remote_conf
         | ToMain::Landed(_)
         | ToMain::Interjected(_)
         | ToMain::DelegateWaiting(_)
+        | ToMain::SaveBoard(..)
+        | ToMain::Board(..)
         | ToMain::DelegateStarted(_)
         | ToMain::DelegateFinished { .. }
         | ToMain::ReportingFor(_) => return None,

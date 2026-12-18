@@ -761,7 +761,15 @@ fn note_at_the_right(session: &Session) -> Option<Note> {
         });
     }
 
-    None
+    session.board.as_ref()?;
+    let text = session.board_key().map_or_else(
+        || t!(board_title).to_string(),
+        |number| t!(board_hint, chord = format!("F{number}")),
+    );
+    Some(Note {
+        text: format!("{text}  "),
+        target: Some(Footer::Board),
+    })
 }
 
 /// What a copy took, and where from where that is not the transcript (MOUSE-39).

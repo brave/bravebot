@@ -1465,6 +1465,7 @@ impl<C: Confirmer + Send> Turns<C> for Running<'_> {
             )
         });
 
+        reporter.board_record = self.kept.as_mut().map(|kept| &mut kept.handle);
         let began = std::time::Instant::now();
         let completed = turn::resume(
             self.config,
@@ -1490,6 +1491,8 @@ impl<C: Confirmer + Send> Turns<C> for Running<'_> {
         // shown again.
         self.injected_facts = completed.decisions.injected_facts.clone();
         self.answers.adopt(completed.decisions);
+        let spent = reporter.spent();
+        let notices = reporter.notices().to_vec();
         if let Some(kept) = &mut self.kept {
             kept.handle.set_injected_facts(self.injected_facts.clone());
             kept.handle.set_touched(self.workspace.touched_record());
@@ -1503,7 +1506,7 @@ impl<C: Confirmer + Send> Turns<C> for Running<'_> {
                 ),
                 Err(_) => kept.after_a_failed_turn(
                     prompt,
-                    reporter.spent(),
+                    spent,
                     began.elapsed(),
                     &self.conversation,
                     &self.answers.trust,
@@ -1533,7 +1536,7 @@ impl<C: Confirmer + Send> Turns<C> for Running<'_> {
             // hear (HOOK-7).
             Err(failure) => Said {
                 failure: Some(crate::exit::ending_of(&failure).told(&failure)),
-                notices: reporter.notices().to_vec(),
+                notices,
                 ..Said::default()
             },
         };

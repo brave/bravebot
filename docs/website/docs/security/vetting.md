@@ -208,7 +208,7 @@ With auto-vetting on, bypassing keeps back a read the check does not pass and as
 planner is told only that the bytes were kept back. You are also told, as a line of your own beside
 the refusal, that auto-vetting kept it back and which setting lifts that; the line comes from the
 mode and the setting and never from what the check said. The same sentence is shown once when
-bypassing is entered with auto-vetting on: by the Shift-Tab step into it, at the top of a session
+bypassing is entered with auto-vetting on: by the Shift-Tab step into it, by the desktop application's menu or shortcut, at the top of a session
 started with `--dangerously-skip-permissions`, and after the notice that permissions are skipped in
 `--plain` and `-p` runs. It is not shown on leaving bypassing or on the other steps of the key.
 

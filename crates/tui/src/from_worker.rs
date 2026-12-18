@@ -51,6 +51,20 @@ pub(crate) fn show_in_a_turn(
     guessed: bool,
 ) -> Option<ToMain> {
     match message {
+        // The session owner takes these before display. Never draw saved reports.
+        ToMain::SaveBoard(..) => {}
+        ToMain::Board(snapshot, sampled) => {
+            if session
+                .board
+                .as_ref()
+                .is_none_or(|(old, _)| !old.target.same_board(&snapshot.target))
+            {
+                session.board_digits.clear();
+            }
+            session.board_choice = None;
+            session.laid.retry_shown = false;
+            session.board = Some((snapshot, sampled));
+        }
         ToMain::Todos(rows) => session.set_todos(rows),
         ToMain::Spent(spent) => crate::app::progress_of_a_turn(session, spent, budget, guessed),
         ToMain::Served(served) => session.request_served(served),

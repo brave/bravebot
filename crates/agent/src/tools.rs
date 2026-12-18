@@ -706,8 +706,7 @@ pub struct Tools<'a> {
     /// Whether the front end can put a line that starts with no sandbox to a person
     /// ([`Task::asks_about_unconfined`](crate::turn::Task)).
     pub asks_about_unconfined: bool,
-    /// Whether a task of this turn's board has a delegate running, which is when a new board may not
-    /// replace it (DELEGATE-39). The driver's own record, read from the conversation's board.
+    /// Running tasks and waiting tasks on hold prevent replacement of the board (DELEGATE-39).
     pub board_running: bool,
     /// The board the turn holds, given to a `team_board` call and to no other, which is the board an
     /// append adds to (TEAMBOARD-6). The driver's own record, read from the conversation.
@@ -3959,7 +3958,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // A delegate the driver started from a board, with swarm on, sends text to another task of
         // the board (DELEGATE-42). Any other delegate was refused above.
         "message_session" if tools.delegated && tools.team.is_some() && policy.swarm() => {
-            message::team_message(policy, tools, &arguments)
+            message::team_message(policy, tools, reporter, &arguments)
         }
         // Offered only with `swarm` on and never to a delegate, so with it off, or from a
         // delegate, a call is answered as an unknown name is (TEAMBOARD-4).

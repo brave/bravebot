@@ -875,7 +875,7 @@ fn picking_tip_of_the_day_when_save_fails_notes_session_only_and_hides_tip() {
     let seeded = scratch.contents();
 
     let mut session = bravebot_tui::state::Session::new("test").with_stored_history();
-    assert!(session.tip_of_the_day());
+    session.set_tip_of_the_day(true);
 
     bravebot_tui::app::config_picked(
         &mut session,

@@ -2074,7 +2074,7 @@ makes. A Windows container refuses a policy that carries a refusal at all.
 **What the persistence locations cost (known costs).** A session opened on the home directory or
 above it, or a write grant under it, lets a stage write the account's configuration. bravebot
 refuses the credential locations and the persistence locations, and keeps its checked starts from
-reading what a stage could have written ([SANDBOX-30](#SANDBOX-30)). It does not refuse a file that
+reading the places this clause and [SANDBOX-30](#SANDBOX-30) name that a stage could have written (not every place under the home directory; see the next paragraph). It does not refuse a file that
 a program the person chose reads later: an editor's configuration, a program in `~/.local/bin`
 (above), or a `~/.config/<desktop>-mimeapps.list` for a desktop outside the list of this clause.
 The list is a fixed set of paths and is not every place under the home directory that is read as
@@ -2090,6 +2090,21 @@ on a project directory, or narrows a wider one with `denyWrite`. What the clipbo
 the stored-login `gh`, `xcode-select` and the OpenShell command line read under the home was not
 checked. `kde-open` under KDE and Qt's fallback with `HOME` unset, macOS `open`'s per-user handler
 and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
+
+**What a write under the home directory costs (known costs).** A stage does not write the home
+directory by default. It writes the session directory, the temporary directory and the toolchain
+caches. A person who opens a session on the home directory, on a directory above it or on a
+directory inside it that a program reads as code or configuration, or who grants write there, lets
+a stage write places the programs they installed read later and run as them outside the sandbox.
+Those places cannot be listed. Version managers keep code under the home directory, and so do
+language toolchains, editors, shells and desktop components, and each program added to the machine
+adds more. The checked starts judge the places this clause and [SANDBOX-30](#SANDBOX-30) name,
+which include the asdf and pyenv roots for an asdf or pyenv shim, and not every place, and
+bravebot does not promise to judge every place. A place that no clause names, such as mise's data
+directory (`~/.local/share/mise` with its plug-in `bin/exec-env` and its installs), is not judged. A new report of a place under the home directory that a started program
+reads as code is another instance of this cost, not a separate defect, and closing one place leaves
+the next. A person avoids it by opening sessions on a project directory, and does not grant write
+under the home directory.
 
 `verified-by: bravebot_agent::confine::tests::the_session_directories_are_read_and_written_and_nothing_else_of_the_persons`
 `verified-by: bravebot_agent::confine::tests::only_a_step_whose_program_is_git_writes_a_git_directory`
@@ -5633,6 +5648,17 @@ file. A new spawn that looks a name up through
   entry lies in, leads into or holds a directory a stage may write, which is judged as
   `XDG_DATA_DIRS` is.
 
+  **Known cost: `~/.aws/models` is not judged ([#5319](https://github.com/brave/bravebot/issues/5319)).**
+  The CLI also reads service models from `~/.aws/models` with no variable set, and the start keeps
+  `HOME`, which is judged as the directory itself. Run the same way, with `~/.aws/models/sso` a
+  relative link to a directory holding that `endpoint-rule-set-1.json`, the server received the
+  request and the token, and with the file removed it received nothing. The start does not judge
+  the links below `~/.aws/models`. A stage cannot create the link, since `~/.aws` is refused
+  ([SANDBOX-12](#SANDBOX-12)), so the cost applies only to a person who links `~/.aws/models` or a
+  service directory in it to a directory a stage may write. The writers of that directory then choose
+  the host that receives the SSO bearer token, account and role. A person's own files below `HOME`
+  are the person's to arrange, as `~/.aws/config` is, and the start does not narrow them.
+
   The rest of the variables the CLI documents (`AWS_PROFILE`, `AWS_CA_BUNDLE`,
   `AWS_WEB_IDENTITY_TOKEN_FILE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) name data the CLI
   parses and does not run. Whether a stage-writable `AWS_CA_BUNDLE` or `SSL_CERT_*` file matters needs a second route that sends a request elsewhere, and is not checked here. This list was read from the CLI's own topic pages, the strings of the
@@ -5738,6 +5764,7 @@ file. A new spawn that looks a name up through
   | `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `SSH_SK_PROVIDER`, `SSH_SK_HELPER`, `SSH_PKCS11_HELPER` | options | as in the table above, for the `ssh` that `git` starts |
   | `GIT_TEMPLATE_DIR` | a directory | a directory whose `hooks` are copied into a repository `git init` makes |
   | `XDG_CONFIG_HOME` | a directory | the directory holding the `git/config` `git` reads, which can name a program |
+  | `HOME` | the account's directory | the directory holding `.gitconfig`, which `git` reads after `XDG_CONFIG_HOME`. A `url.<base>.insteadOf` entry in it changes the host the fetch is made to, so the host that receives the person's credential is the one the file names. Run with git 2.53.0: a `.gitconfig` under a planted `HOME` turned `https://github.com/brave/bravebot.git` into `https://planted.example/brave/bravebot.git` for `git ls-remote --get-url`. It is judged as `HOME` is for a shim and passes outside every directory a stage may write |
 
   The generic table also applies to the four `OPENSSL_` names in this start, for the `ssh` that
   `git` starts for an `ssh://` source ([PLUGIN-3](plugins.md#PLUGIN-3)). As in the generic rule,
@@ -5860,13 +5887,18 @@ file. A new spawn that looks a name up through
   |---|---|---|---|
   | `crates/bedrock/src/credentials.rs` | `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_DIRS`, `XDG_DATA_DIRS` | removed | [#3807](https://github.com/brave/bravebot/issues/3807) |
   | `crates/bedrock/src/credentials.rs` | `AWS_DATA_PATH` | removed | [#5224](https://github.com/brave/bravebot/issues/5224): a service model in a directory it names chooses the host that receives the SSO token |
+  | `crates/bedrock/src/credentials.rs` | the customer-model root `~/.aws/models`, a path the CLI reads with no variable | kept | [#5319](https://github.com/brave/bravebot/issues/5319): a known cost, since only a link the person made into a directory a stage may write lets a stage choose the host |
   | `crates/bedrock/src/credentials.rs` | `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_<SERVICE>` | kept | a URL in the person's environment, which names no path a stage writes |
   | `crates/bedrock/src/credentials.rs` | `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | not checked | [#5225](https://github.com/brave/bravebot/issues/5225): a certificate a stage wrote only matters with a second route that redirects the request, which has not been looked for |
   | `crates/agent/src/gcloud.rs` | `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, `APPDATA` | removed | listed for the code they name ([BACKEND-65](backends.md#BACKEND-65)). Whether the files in them also move a request was not reviewed |
   | `crates/agent/src/gcloud.rs` | the variables that move the API definition or the endpoint of a request | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
-  | `crates/cli/src/push_identity.rs` | the variables of `ssh` and `git` that choose the host, the proxy or the certificates of a request | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
-  | `crates/agent/src/plugin_git.rs` | the variables of `git` that choose the host, the proxy or the certificates of a fetch | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
-  | `crates/agent/src/usability.rs` | the variables of the stored-login `gh` that choose the host or the certificates of a request | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
+  | `crates/cli/src/push_identity.rs` | `HOME` | kept | the `git` of the start reads `~/.gitconfig` for `remote.origin.url`, which names the host of the `ssh` greeting. The working directory's own `.git/config` sets the same value, a stage may write that file, and the start does not judge it, so removing a stage-writable `HOME` would not stop a stage choosing the host. The value is the host the person is shown, and the greeting sends a public key and a signature, not a token |
+  | `crates/cli/src/push_identity.rs` | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | kept | `ssh` reads none of them: run with OpenSSH 10.2 and all five set, with `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` naming a listening loopback port, the connection went to the host and port given and the proxy port received none. `ssh` takes its configuration from the account's passwd entry and not from `HOME`: a `Host` block in `$HOME/.ssh/config` under a planted `HOME` changed nothing in `ssh -G`. The `git` of the start runs `config --get` and opens no connection |
+  | `crates/cli/src/push_identity.rs` | `SSH_AUTH_SOCK` | kept | it is kept so the person's keys are found. `ssh` takes the address it connects to from its arguments, and the socket is asked only for the keys it lists and for a signature. Run with OpenSSH 10.2 and a local `sshd` that accepts one key, with `SSH_AUTH_SOCK` naming a socket that answers as an agent: with the variable set, `ssh -T -i <key> -o IdentitiesOnly=yes` asked the socket for its identities and then for one signature over the session data, which holds the user name and no token, and a second `sshd` that the address did not name received no connection. A socket that refuses the signature made the authentication fail, so a stage that creates the socket can make the greeting read as not recognised, and the connection did not go elsewhere |
+  | `crates/agent/src/plugin_git.rs` | `HOME` | removed | [#5225](https://github.com/brave/bravebot/issues/5225): a `url.<base>.insteadOf` entry in `~/.gitconfig` changes the host a fetch is made to, so the host that receives the person's credential is the one the file names |
+  | `crates/agent/src/plugin_git.rs` | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | kept | a proxy URL in the person's environment, which names no path a stage writes. `http.proxy` in the person's own git configuration is the same kind of setting |
+  | `crates/agent/src/plugin_git.rs` | `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `GIT_PROXY_SSL_CAINFO`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | not checked | [#5225](https://github.com/brave/bravebot/issues/5225): a certificate a stage wrote only matters with a second route that redirects the request, which has not been looked for |
+  | `crates/agent/src/usability.rs` | `GH_HOST`, `HTTPS_PROXY` | kept | `gh auth token` opens no connection: run with `gh` 2.74.0, a stored token for a host written to `hosts.yml` and `GH_HOST` and `HTTPS_PROXY` naming a listening loopback port, it printed the token and the port received none. The token is written to the null device |
   | `crates/connector/src/lib.rs` | none | kept | the authority is started with the names [CONNECTOR-2](connectors.md#CONNECTOR-2) lists and no others |
 
   A start that is in no row has not been reviewed for the variables that choose a destination.
@@ -8177,6 +8209,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_agent::plugin_git::the_generic_selectors_apply_and_a_certificate_variable_is_left_alone`
 `verified-by: bravebot_agent::plugin_git::this_agents_credentials_and_the_repository_variables_are_not_passed`
 `verified-by: bravebot_agent::plugin_git::a_git_found_only_where_a_stage_may_write_reads_as_not_installed`
+`verified-by: bravebot_agent::plugin_git::a_home_a_stage_may_write_is_not_the_one_git_reads_its_configuration_from`
 `verified-by: bravebot_agent::plugin_git::safety_tests::environment_tests::variables_that_select_code_set_in_the_persons_environment_do_not_reach_the_clone`
 `verified-by: bravebot_agent::plugin_git::safety_tests::environment_tests::a_template_directory_in_the_persons_environment_is_not_used_by_the_clone`
 `verified-by: bravebot_agent::plugin_git::safety_tests::environment_tests::an_ssh_a_stage_planted_first_on_the_persons_path_is_not_run_by_the_clone`

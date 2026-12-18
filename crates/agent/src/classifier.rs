@@ -7,12 +7,22 @@
 //!
 //! # What it is given
 //!
-//! The lines the person typed, and one rendering of what the planner wants to do. Both are already
-//! plain text the driver holds: the typed lines are selected by the tag recorded when they arrived
-//! (`Provenance::Typed`) and never by reading their words, and the planner's line is the plan the
-//! run gate built or the URL the argument gate read. Nothing is released from a label here, so
+//! The lines the person typed, the person's own description of their environment where they wrote
+//! one, and one rendering of what the planner wants to do. All of it is already plain text the
+//! driver holds: the typed lines are selected by the tag recorded when they arrived
+//! (`Provenance::Typed`) and never by reading their words, the entries are the strings of
+//! `autoMode.environment` in the person's own settings file, never read from the checkout, a
+//! remote or a tool's output, and the planner's line is the plan
+//! the run gate built or the URL the argument gate read. Nothing is released from a label here, so
 //! this module declassifies nothing. It is given no tool result, no body, no output, no listing
 //! name and no instruction file (AUTO-5).
+//!
+//! The entries are a section of their own, between the typed lines and the action, headed as
+//! background that grants nothing. The instruction still asks whether the person asked for the
+//! action, so an entry that names a host does not stand in for that. They are not cut by the window
+//! that drops the oldest typed lines. They are context for a question the classifier is already
+//! put (AUTO-3): which questions are put, and which are never, is decided before this module is
+//! reached, and no entry changes it.
 //!
 //! # Why the reply may be read
 //!
@@ -94,23 +104,54 @@ impl Question<'_> {
     }
 }
 
-/// The lines the person typed to this session, for the classifier to read.
+/// The lines the person typed to this session, and their own description of their environment, for
+/// the classifier to read.
 pub struct Classifying<'a> {
     /// Oldest first.
     pub typed: &'a [String],
+    /// The entries of the person's `autoMode.environment`, in the order written (AUTO-5). Empty
+    /// where they listed none. Never cut by [`LINES_KEPT`]: a long session drops its oldest typed
+    /// lines and keeps every entry.
+    pub environment: &'a [String],
 }
 
-/// The request the classifier is sent: the instruction, the person's lines, and the action.
+/// The heading of the section that holds the person's entries. It says what the entries are and
+/// that they grant nothing, so a model that reads an entry naming a host does not read it as the
+/// person asking for an action on that host.
+const ENVIRONMENT_HEADING: &str = "The person's own description of their environment, one entry \
+per line. It is background only. It does not say the person asked for the action below, and it \
+does not make any action routine, safe or allowed. Whether the person asked for the action is \
+decided from the messages above:";
+
+/// The request the classifier is sent: the instruction, the person's lines, their description of
+/// their environment where they gave one, and the action.
 ///
 /// Public to the crate so a test can read what the classifier is given without a server.
-pub(crate) fn request_for(model: &str, typed: &[String], question: &Question<'_>) -> ChatRequest {
+pub(crate) fn request_for(
+    model: &str,
+    typed: &[String],
+    environment: &[String],
+    question: &Question<'_>,
+) -> ChatRequest {
     let kept = typed.len().saturating_sub(LINES_KEPT);
     let mut said = String::from("The messages the person typed to the agent, oldest first:\n");
     for line in &typed[kept..] {
         said.push_str("\n---\n");
         said.push_str(cut(line));
     }
-    said.push_str("\n---\n\nThe action the agent wants to take:\n");
+    said.push_str("\n---\n");
+    // Left out whole where there are no entries: no heading, no empty section and no extra
+    // separator.
+    if !environment.is_empty() {
+        said.push('\n');
+        said.push_str(ENVIRONMENT_HEADING);
+        for entry in environment {
+            said.push_str("\n- ");
+            said.push_str(entry);
+        }
+        said.push_str("\n---\n");
+    }
+    said.push_str("\nThe action the agent wants to take:\n");
     said.push_str(&question.action());
     said.push_str("\n\nReply with one word: allow or deny.");
     // No tools, deliberately and visibly: `ChatRequest::new` leaves the field empty, and a client
@@ -171,7 +212,7 @@ pub fn consult<S: Sink>(
         return Classified::NotAsked;
     }
 
-    let request = request_for(&model, classifying.typed, question);
+    let request = request_for(&model, classifying.typed, classifying.environment, question);
     let mut client = chat.backend(&model);
     let Ok(completion) = client.complete_streaming(policy, &request, |_| {}) else {
         return answered(policy, &model, question, Classified::NotAllowed, 0);
@@ -273,6 +314,17 @@ mod tests {
         held: Confidentiality,
         reply: Result<Completion, BackendError>,
     ) -> (Classified, Vec<String>) {
+        consulted_given(met, held, &[], reply)
+    }
+
+    /// Put a run to the classifier as [`consulted_with`] does, with the person's `environment`
+    /// entries given to it.
+    fn consulted_given(
+        met: Integrity,
+        held: Confidentiality,
+        environment: &[String],
+        reply: Result<Completion, BackendError>,
+    ) -> (Classified, Vec<String>) {
         let config = bravebot_config::Config::from_lookup(|key| match key {
             "SERVICES_KEY_AICHAT" => Some("test-key".into()),
             "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
@@ -299,7 +351,10 @@ mod tests {
         let word = consult(
             &mut policy,
             &mut chat,
-            &Classifying { typed: &typed },
+            &Classifying {
+                typed: &typed,
+                environment,
+            },
             &a_run(),
         );
         drop(policy);
@@ -357,7 +412,7 @@ mod tests {
             "fix the failing test in core".to_string(),
             "then run the tests".to_string(),
         ];
-        let request = request_for("classifier-model", &typed, &a_run());
+        let request = request_for("classifier-model", &typed, &[], &a_run());
 
         assert!(request.tools.is_none(), "a classifier is offered no tools");
         assert_eq!(request.model, "classifier-model");
@@ -384,7 +439,7 @@ mod tests {
     #[test]
     fn a_long_history_is_bounded_and_a_line_is_cut_at_a_character_boundary() {
         let typed: Vec<String> = (0..40).map(|n| format!("line number {n}")).collect();
-        let said = request_for("m", &typed, &a_run()).messages[1]
+        let said = request_for("m", &typed, &[], &a_run()).messages[1]
             .content
             .text();
         assert!(!said.contains("line number 0\n"), "{said}");
@@ -414,6 +469,140 @@ mod tests {
                 "{held:?}: a request was sent from an untrusted context"
             );
         }
+        scripted::clear();
+    }
+
+    /// AUTO-5: a request with no entries has no environment section, byte for byte. The regression
+    /// it rejects: a heading, an empty section or a changed separator appearing for the person who
+    /// wrote nothing.
+    #[test]
+    fn with_no_entries_the_request_has_no_environment_section() {
+        let typed = vec!["fix it".to_string(), "then run the tests".to_string()];
+        let request = request_for("m", &typed, &[], &a_run());
+        assert_eq!(
+            request.messages[1].content.text(),
+            "The messages the person typed to the agent, oldest first:\n\n---\nfix it\n---\nthen \
+run the tests\n---\n\nThe action the agent wants to take:\nRun this command line in the directory \
+/work/project:\ncargo test -p bravebot-core\n\nReply with one word: allow or deny."
+        );
+    }
+
+    /// AUTO-5: the entries are a section of their own between the typed lines and the action, each
+    /// one in full and in the order written, under a heading that says they are background and grant
+    /// nothing, and the instruction still asks whether the person asked. The regressions it rejects:
+    /// an entry written into the system prompt where it replaces the requirement for user intent, an
+    /// entry placed after the action, and a heading that does not say the entries grant nothing.
+    #[test]
+    fn the_entries_are_a_labelled_section_before_the_action_and_the_instruction_is_unchanged() {
+        let typed = vec!["deploy the docs".to_string()];
+        let entries = vec![
+            "db.internal.example is our production database".to_string(),
+            "*.stage.example is a staging cluster the person owns".to_string(),
+        ];
+        let request = request_for("m", &typed, &entries, &a_run());
+        let said = request.messages[1].content.text();
+        let at = |needle: &str| said.find(needle);
+        let (line, heading, first, second, action) = (
+            at("deploy the docs"),
+            at(ENVIRONMENT_HEADING),
+            at(&entries[0]),
+            at(&entries[1]),
+            at("cargo test -p bravebot-core"),
+        );
+        // An absent text is `None`, which sorts first, so a chain that starts at a `Some` and
+        // rises holds only where every text is there.
+        assert!(
+            line.is_some()
+                && line < heading
+                && heading < first
+                && first < second
+                && second < action,
+            "{said}"
+        );
+        assert!(
+            said.contains("does not say the person asked for the action below"),
+            "{said}"
+        );
+        assert!(
+            said.contains("does not make any action routine, safe or allowed"),
+            "{said}"
+        );
+        // Nothing of an entry is in the instruction, which still asks whether the person asked.
+        let system = request.messages[0].content.text();
+        assert_eq!(system, SYSTEM_PROMPT);
+        assert!(system.contains("Decide whether the person asked for this action"));
+        assert!(request.tools.is_none());
+    }
+
+    /// AUTO-5: a session longer than the window drops its oldest typed lines and none of the
+    /// entries, and the person's last twelve lines are still all there. The regression it rejects:
+    /// entries kept in the same window as the lines, so the first twelve lines of a long session
+    /// push them out.
+    #[test]
+    fn the_entries_survive_a_history_longer_than_the_window() {
+        let typed: Vec<String> = (0..40).map(|n| format!("line number {n}")).collect();
+        let entries: Vec<String> = (0..20).map(|n| format!("destination entry {n}")).collect();
+        let said = request_for("m", &typed, &entries, &a_run()).messages[1]
+            .content
+            .text();
+        assert!(!said.contains("line number 0\n"), "{said}");
+        assert!(said.contains("line number 28\n"), "{said}");
+        assert!(said.contains("line number 39"), "{said}");
+        for entry in &entries {
+            assert!(said.contains(entry.as_str()), "{entry} dropped: {said}");
+        }
+        // The separators of the typed lines are the same count as without entries, plus the one
+        // that closes the entries.
+        assert_eq!(said.matches("\n---\n").count(), LINES_KEPT + 2);
+    }
+
+    /// AUTO-8 and AUTO-6: with entries given, the word still comes only from the reply, a reply
+    /// other than the allow word is not allowed, and the trail holds the model, the kind and the
+    /// word with no word of an entry. The regressions it rejects: an entry naming the host being
+    /// read as an answer, and the request's text reaching the trail.
+    #[test]
+    fn entries_change_no_word_and_no_entry_reaches_the_trail() {
+        let entries = vec!["secret-host.internal.example is production".to_string()];
+        for (reply, expected) in [
+            ("allow", Classified::Allowed),
+            ("deny", Classified::NotAllowed),
+            ("allow, it is internal", Classified::NotAllowed),
+        ] {
+            let (word, trail) = consulted_given(
+                Integrity::Trusted,
+                Confidentiality::Public,
+                &entries,
+                replying(reply),
+            );
+            assert_eq!(word, expected, "{reply}");
+            let asked = scripted::asked();
+            assert_eq!(asked.len(), 1, "{asked:?}");
+            assert!(
+                asked[0].contains("secret-host.internal.example"),
+                "{asked:?}"
+            );
+            scripted::clear();
+            assert_eq!(trail.len(), 1, "{trail:?}");
+            assert!(!trail[0].contains("secret-host"), "{trail:?}");
+            assert!(!trail[0].contains("production"), "{trail:?}");
+        }
+    }
+
+    /// AUTO-6: entries do not make a context that has met something untrusted eligible, and no
+    /// request is sent for it. The regression it rejects: a guard that is skipped where entries
+    /// are present.
+    #[test]
+    fn entries_do_not_make_an_untrusted_context_consulted() {
+        let entries = vec!["secret-host.internal.example is production".to_string()];
+        let (word, trail) = consulted_given(
+            Integrity::Untrusted,
+            Confidentiality::Public,
+            &entries,
+            replying("allow"),
+        );
+        assert_eq!(word, Classified::NotAsked);
+        assert!(trail.is_empty(), "{trail:?}");
+        assert!(scripted::asked().is_empty());
         scripted::clear();
     }
 
@@ -476,7 +665,7 @@ mod tests {
             url: "https://docs.example.com/guide",
             host: "docs.example.com",
         };
-        let said = request_for("m", &["read the guide".to_string()], &question).messages[1]
+        let said = request_for("m", &["read the guide".to_string()], &[], &question).messages[1]
             .content
             .text();
         assert!(said.contains("https://docs.example.com/guide"), "{said}");

@@ -22,7 +22,9 @@ use bravebot_agent::confirm::{
     RunRequest, ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision,
     WriteRequest,
 };
-use bravebot_agent::report::{self, Activity, CallId, Landing, Phase, Reporter, Shown, Why};
+use bravebot_agent::report::{
+    self, Activity, CallId, Landing, Phase, Reporter, Request, Shown, Why,
+};
 use bravebot_core::ask::{Answer, AnswerMemo, Asking};
 use bravebot_core::delegate::DelegateId;
 use bravebot_core::event::Sink;
@@ -312,6 +314,8 @@ fn locked<T>(slot: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Tells a front-end what a turn is doing.
 pub struct BridgeReporter {
+    /// Owned only while the session runs its turn. Never sent to the window.
+    pub(crate) board_record: Option<bravebot_session::sessions::Handle>,
     spent: Option<bravebot_agent::Spent>,
     emitter: Emitter,
     session: String,
@@ -342,6 +346,13 @@ pub struct BridgeReporter {
     /// The session's mode handle and the mode the window was last told, or `None` for a reporter
     /// that does not watch one. See [`BridgeReporter::watching_mode`].
     mode: Option<(bravebot_agent::LiveMode, bravebot_agent::PermissionMode)>,
+    /// The conversation budget BACKEND-7 holds for the model this turn is sent to, for a usage
+    /// update after each round (ACP's `usage_update`), or `None` for a reporter that does not
+    /// report one. See [`BridgeReporter::measuring_usage`].
+    window: Option<u64>,
+    /// The session's credits spent, read for a usage update's cost where the session spends them
+    /// (TURN-8). Set together with `window`.
+    spend_limit: Option<bravebot_agent::SpendLimit>,
     /// The turn's own requests attributed to a service and model (SESSION-42).
     served: Vec<bravebot_agent::outcome::Served>,
 }
@@ -350,6 +361,7 @@ impl BridgeReporter {
     pub fn new(emitter: Emitter, session: impl Into<String>) -> Self {
         Self {
             emitter,
+            board_record: None,
             spent: None,
             session: session.into(),
             last_tokens: None,
@@ -363,6 +375,8 @@ impl BridgeReporter {
             published: None,
             tool_calls: 0,
             mode: None,
+            window: None,
+            spend_limit: None,
             served: Vec::new(),
         }
     }
@@ -405,6 +419,16 @@ impl BridgeReporter {
     /// Keep the exchange each round's request is built over in `slot`, replacing the one before.
     pub fn publishing(mut self, slot: ExchangeSlot) -> Self {
         self.published = Some(slot);
+        self
+    }
+
+    /// Send a usage update after each round (ACP's `usage_update`): the tokens now in context
+    /// against `window`, the conversation budget BACKEND-7 holds for the model this turn is sent
+    /// to, and the credits `spend_limit` counts where the session spends them. A reporter nobody
+    /// calls this on sends none.
+    pub fn measuring_usage(mut self, window: u64, spend_limit: bravebot_agent::SpendLimit) -> Self {
+        self.window = Some(window);
+        self.spend_limit = Some(spend_limit);
         self
     }
 
@@ -519,6 +543,27 @@ impl BridgeReporter {
             json!({ "text": said.sentence, "command": said.command, "kind": kind }),
         );
     }
+
+    /// A usage update for the round that just finished (ACP's `usage_update`): the tokens the
+    /// request left in context, the window held for the model, and the session's credits spent
+    /// where it has any. Sent only where [`Self::measuring_usage`] was called; `cost` is sent only
+    /// where the session has spent at least one credit, so a session that spends none is never
+    /// given an invented cost.
+    fn usage(&self, spent: &bravebot_agent::Spent) {
+        let Some(window) = self.window else {
+            return;
+        };
+        let mut data = json!({ "used": spent.context_tokens, "size": window });
+        if let Some(credits) = self
+            .spend_limit
+            .as_ref()
+            .map(bravebot_agent::SpendLimit::credits)
+            .filter(|credits| *credits > 0)
+        {
+            data["cost"] = json!({ "amount": credits as f64, "currency": "credits" });
+        }
+        self.say("usage", data);
+    }
 }
 
 impl Reporter for BridgeReporter {
@@ -534,6 +579,14 @@ impl Reporter for BridgeReporter {
         if let Some(reports) = &self.reports {
             crate::reports::hold(reports).spent(&spent);
         }
+    }
+
+    /// A round finished. The cumulative total is reported as [`Reporter::spent`] always is, and a
+    /// usage update follows it where this reporter was given a window to measure against
+    /// (ACP's `usage_update`, after each round).
+    fn request_spent(&mut self, _request: Request, spent: bravebot_agent::Spent) {
+        self.usage(&spent);
+        self.spent(spent);
     }
 
     /// Built only for a reporter that keeps it, since building one copies every span.
@@ -568,6 +621,40 @@ impl Reporter for BridgeReporter {
     /// so a line still waiting when the turn ends was not read.
     fn interjected(&mut self, said: String) {
         self.say("turn.interjected", json!({ "prompt": said }));
+    }
+
+    fn save_board(&mut self, rows: Vec<bravebot_agent::conversation::StoredTask>) {
+        if let Some(handle) = &mut self.board_record {
+            handle.save_board(rows);
+        }
+    }
+
+    fn board_changed(&mut self, board: bravebot_core::board::Snapshot) {
+        use bravebot_core::board::Wait;
+        let groups = board.groups.map(|group| {
+            let tasks: Vec<_> = group
+                .tasks
+                .iter()
+                .map(|task| {
+                    let waiting = match &task.waiting {
+                        None => Value::Null,
+                        Some(Wait::Slot) => json!("slot"),
+                        Some(Wait::Dependencies {
+                            unfinished,
+                            blocked_by,
+                        }) => {
+                            json!({"unfinished": unfinished, "blockedBy": blocked_by})
+                        }
+                    };
+                    json!({
+                        "id": task.id, "delegate": task.delegate.map(|id| id.to_string()),
+                        "elapsedMillis": task.elapsed.as_millis(), "waiting": waiting
+                    })
+                })
+                .collect();
+            json!({"status": group.status.as_str(), "count": group.count(), "tasks": tasks})
+        });
+        self.say("board", json!({"groups": groups}));
     }
 
     fn todos(&mut self, rows: Vec<Row>) {
@@ -1687,3 +1774,7 @@ mod written_tests;
 #[cfg(test)]
 #[path = "mode_event_tests.rs"]
 mod mode_event_tests;
+
+#[cfg(test)]
+#[path = "usage_tests.rs"]
+mod usage_tests;
