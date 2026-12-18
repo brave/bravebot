@@ -207,7 +207,8 @@ tells the delegate that nobody leads and nobody has assigned it a part, so it se
 peers, by `message_session` ([DELEGATE-42](../delegation.md#DELEGATE-42)), what each takes. No peer is a
 leader, no role is assigned and the parent relays nothing; the peers' messages reach one another by
 the means every team's delegates have. A single peer has nobody to message, since a delegate may not
-message itself, so its instruction tells it to do all of the goal. A kind whose definition leaves
+message itself, so its instruction tells it to do all of the goal. A peer may name several peers, or
+`*` for all of them, in one send ([DELEGATE-54](../delegation.md#DELEGATE-54)). A kind whose definition leaves
 `message_session` out of its `tools:` line is not widened: the instruction tells a peer that cannot
 send to take the equal part its own place in the roster names and to say so in its report. The ids
 are written by the tool, not by the planner, so they are stable across a save and a resume.

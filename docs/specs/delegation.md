@@ -2052,7 +2052,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-53](#DELEGATE-53). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-54](#DELEGATE-54). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2518,6 +2518,45 @@ its delegate after cancellation.
 `verified-by: bravebot_ui_bridge::reporting::the_board_crosses_separately_from_the_agents_list`
 `verified-by: bravebot_core::board::snapshot_traces_both_branches_and_distinguishes_a_slot_wait`
 `verified-by: bravebot_core::board::snapshot_times_only_the_current_run_and_counts_each_task_once`
+
+<a id="DELEGATE-54"></a>
+### DELEGATE-54: a delegate may send one text to several tasks or to every task it may reach, each recipient is judged on its own, and acceptance is not delivery
+
+On a board, `message_session` takes an optional `to`, a list of task ids or one id, beside the single
+`target` of [DELEGATE-42](#DELEGATE-42). The word `*` in `to` stands for every other task among the
+tasks the board held when the sender started ([DELEGATE-49](#DELEGATE-49)) whose delegate has not
+ended: never the sender's own task, never a task past its routes, never an ended one. A list names at
+most `MOST_TEAM_RECIPIENTS` (16) tasks; a longer one is refused whole and nothing is delivered. A task
+named twice, or by `*` and by id, is sent to once.
+
+The sender's context and the text go through the gate of [DELEGATE-43](#DELEGATE-43) once before the
+board is read, so a delegate that has met untrusted content, or a text over the bound, is refused
+with nothing of the board in the answer. Then each recipient goes through the same gate as a single
+send, against the sender's own routes, and through the bounds of [DELEGATE-46](#DELEGATE-46) on its
+own. A refusal of one stops none of the others. The answer says how many were accepted and how many
+refused, and names each task with `accepted` or `refused` and the reason. Every accepted message is
+the same one as a single send: it keeps the label of the sender's context, lands in the receiver's
+inbox in the order the mailbox lock took it ([DELEGATE-44](#DELEGATE-44)), and has an entry in the trail
+([DELEGATE-47](#DELEGATE-47)). A call with only `target` is answered and delivered as before.
+
+The sender shown to the receiver is the task and delegate number the driver started the sender as,
+never anything the text says. Accepted means the driver holds the message for the task, not that
+the receiver read it. The driver counts, for each sender and receiver pair on its own, the messages
+accepted, the messages delivered when the receiver's request took them, and the messages dropped
+unread because the receiver's delegate ended first. A message of the third kind has its own trail
+entry with the outcome `accepted-undelivered`, naming the two delegate numbers and the length and
+none of the words.
+
+`verified-by: bravebot_agent::tools::tests::team_board::a_send_to_a_list_with_one_refused_task_delivers_to_the_others_and_names_the_refusal`
+`verified-by: bravebot_agent::tools::tests::team_board::a_list_of_refused_tasks_delivers_nothing_and_a_repeated_task_is_sent_once`
+`verified-by: bravebot_agent::tools::tests::team_board::a_broadcast_reaches_only_the_peers_within_the_senders_routes_that_have_not_ended`
+`verified-by: bravebot_agent::tools::tests::team_board::a_delegate_that_has_met_untrusted_content_cannot_broadcast_or_send_to_a_list`
+`verified-by: bravebot_agent::tools::tests::team_board::a_list_over_the_cap_is_refused_whole_and_nothing_is_delivered`
+`verified-by: bravebot_agent::tools::tests::team_board::a_send_with_only_a_target_is_answered_as_a_single_send`
+`verified-by: bravebot_agent::tools::tests::team_board::a_text_that_claims_another_sender_does_not_change_the_sender_shown`
+`verified-by: bravebot_agent::tools::tests::team_board::accepted_delivered_and_undelivered_are_counted_for_each_recipient_on_its_own`
+`verified-by: bravebot_agent::tools::tests::team_board::simultaneous_sends_to_one_task_are_all_delivered_once_in_arrival_order`
+`verified-by: bravebot_agent::team_board::a_broadcast_and_a_list_with_a_refused_name_reach_each_peer_once_in_the_drivers_frame`
 
 ## Guidance from a person
 

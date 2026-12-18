@@ -1720,6 +1720,13 @@ or that belongs to a session no process is running is refused, and so is a text 
 refusal does not ask you. A turn may put at most ten messages to one session, counting the ones you
 declined. A session that has met content nobody vouched for sends nothing at all.
 
+A delegate of a team board with `swarm` on has its own `message_session`, for the other tasks of the
+board. Besides `target`, it takes `to`: a list of up to 16 task ids, or `*` for every other task of
+its routes whose delegate has not ended. Each task is checked on its own, one refusal stops none of
+the others, and the answer says which were accepted and which refused. Accepted means the message is
+held for that task, not that it was read: a delegate that ends first never reads it. The sender the
+receiver sees is always the one bravebot started, whatever the text says.
+
 ---
 
 ## `image_generate`

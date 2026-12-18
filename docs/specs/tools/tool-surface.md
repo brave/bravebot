@@ -69,7 +69,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`schedule_next`](schedule-next.md) | `delay_seconds`, `noop` | `reason` | the wait that will happen |
 | [`watch_file`](watch-file.md) | `path` | none | confirmation that the watch exists |
 | [`advisor`](advisor.md) | none | `question` | the advisor's reply |
-| [`message_session`](../session-messages.md#MSG-1) | `target` | `text` | confirmation that the message is queued in the other session's process |
+| [`message_session`](../session-messages.md#MSG-1) | `target`, `to` (a delegate of a team board only, [DELEGATE-54](../delegation.md#DELEGATE-54)) | `text` | confirmation that the message is queued in the other session's process |
 | [`ask_user`](ask-user.md) | `questions` | none | what the user answered |
 | [`request_path`](request-path.md) | `path`, `write` | none | what the person answered |
 | [`propose_plan`](../permission-modes.md#MODE-14) | `plan` | none | what the person answered, and whether plan mode ended |
