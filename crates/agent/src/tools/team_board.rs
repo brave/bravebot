@@ -6,7 +6,7 @@
 //! when its dependencies are finished by the driver's own record.
 
 use super::{Produced, Tools};
-use bravebot_core::board::Proposed;
+use bravebot_core::board::{Proposed, ProposedAcceptance};
 use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::Policy;
@@ -30,22 +30,34 @@ pub(super) fn team_board<S: Sink>(
         Ok(proposed) => proposed,
         Err(refusal) => return Produced::problem(refusal),
     };
+    let acceptance = match acceptance_in(arguments) {
+        Ok(acceptance) => acceptance,
+        Err(refusal) => return Produced::problem(refusal),
+    };
     // An `expected_revision` makes the call an append to the board the turn holds, which is allowed
-    // while tasks run and replaces nothing (TEAMBOARD-6).
+    // while tasks run and replaces nothing (TEAMBOARD-6). An append keeps the checkpoint the board
+    // holds and cannot name another, so one that names a checkpoint is refused rather than ignored.
     match revision_in(arguments) {
-        Ok(Some(expected)) => return append(policy, tools, expected, &proposed),
+        Ok(Some(expected)) => {
+            if acceptance.is_some() {
+                return Produced::problem(
+                    "refused: an append keeps the acceptance the board holds and cannot name \
+                     another; write the board again to change it",
+                );
+            }
+            return append(policy, tools, expected, &proposed);
+        }
         Ok(None) => {}
         Err(refusal) => return Produced::problem(refusal),
     }
-    // A board written again replaces the one before it only where nothing of it is still running
-    // (DELEGATE-39). Decided from the driver's own statuses.
+    // A board written again replaces the one before it only where nothing of it is still running or
+    // held (DELEGATE-39). Decided from the driver's own statuses.
     if tools.board_running {
         return Produced::problem(
-            "refused: a task of the board you wrote is still running, and a new board replaces \
-             the old one only when every delegate it started has ended",
+            "refused: the current board has a task still running or pending work on hold",
         );
     }
-    let board = match policy.before_team_board(&proposed) {
+    let board = match policy.before_team_board_with(&proposed, acceptance.as_ref()) {
         Ok(board) => board,
         Err(denial) => return Produced::problem(format!("refused: {denial}")),
     };
@@ -58,11 +70,21 @@ pub(super) fn team_board<S: Sink>(
         true => "none".to_string(),
         false => starting,
     };
+    let held = match board.checkpoint() {
+        Some(checkpoint) => format!(
+            " Task(s) {} start only after you have finished '{}' and '{}' and a person has \
+             accepted that pair; nothing a report says releases them.",
+            checkpoint.protected().join(", "),
+            checkpoint.producer(),
+            checkpoint.reviewer()
+        ),
+        None => String::new(),
+    };
     let mut produced = Produced::new(
         Labelled::trusted(format!(
             "the board has {count} task(s) at revision {}. The driver starts the tasks with no \
              dependency now: {starting}. A task starts when every task it depends on has finished, \
-             within the bounds on delegates, and its report reaches you as each delegate ends.",
+             within the bounds on delegates, and its report reaches you as each delegate ends.{held}",
             board.revision()
         )),
         "the board",
@@ -131,6 +153,40 @@ fn revision_in(arguments: &Value) -> Result<Option<u64>, String> {
                 .to_string()
         }),
     }
+}
+
+/// The checkpoint a `team_board` call names, each id labelled as the tool layer labels every
+/// argument: untrusted and public. The gate reads them from the context and not by this label.
+fn acceptance_in(arguments: &Value) -> Result<Option<ProposedAcceptance>, String> {
+    let labelled = |text: &str| Labelled::new(text.to_string(), Label::untrusted_public());
+    let asked = match arguments.get("acceptance") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(asked)) => asked,
+        Some(_) => return Err("error: 'acceptance' must be an object".to_string()),
+    };
+    let id = |key: &str| {
+        asked
+            .get(key)
+            .and_then(Value::as_str)
+            .map(labelled)
+            .ok_or_else(|| format!("error: 'acceptance' needs '{key}', a task id"))
+    };
+    let protected = match asked.get("protected") {
+        Some(Value::Array(named)) => named
+            .iter()
+            .map(|name| {
+                name.as_str().map(labelled).ok_or_else(|| {
+                    "error: 'acceptance.protected' must be a list of task ids".to_string()
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        _ => return Err("error: 'acceptance' needs 'protected', a list of task ids".to_string()),
+    };
+    Ok(Some(ProposedAcceptance {
+        producer: id("producer")?,
+        reviewer: id("reviewer")?,
+        protected,
+    }))
 }
 
 /// The tasks a `team_board` call declares, each field labelled as the tool layer labels every

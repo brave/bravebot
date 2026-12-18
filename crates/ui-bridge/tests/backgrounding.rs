@@ -312,8 +312,8 @@ fn a_chat_with_no_record_is_not_handed_to_the_background() {
     assert_refused(&mut window, &refused);
 }
 
-/// BG-2, BG-8, CMD-34: a chat in auto is refused and left open. A window cannot put a chat in
-/// bypass at all, so that refusal is reached only by the unit test of the check.
+/// BG-2, BG-8, CMD-34: a chat in bypass is refused and left open, and so is one in auto, each with a
+/// sentence about its own mode.
 #[test]
 fn a_chat_in_bypass_or_auto_is_not_handed_to_the_background() {
     let mut window = Window::open("bridge-background-auto");
@@ -323,7 +323,15 @@ fn a_chat_in_bypass_or_auto_is_not_handed_to_the_background() {
         "session.mode",
         json!({"session": session, "mode": "bypass"}),
     );
-    assert_eq!(bypass["error"]["code"], "bad_request", "{bypass}");
+    assert_eq!(bypass["ok"]["permissionMode"], "bypass", "{bypass}");
+    let refused = window.background();
+    assert_refused(&mut window, &refused);
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("bypass")),
+        "{refused}"
+    );
 
     let auto = window.ask("session.mode", json!({"session": session, "mode": "auto"}));
     assert!(auto.get("ok").is_some(), "{auto}");

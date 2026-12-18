@@ -6698,6 +6698,21 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.allow("message", sent.detail());
     }
 
+    /// Record the accepted selection before the ordinary delegate gates decide whether it starts.
+    pub fn record_team_retry(&mut self, retry: &crate::board::Retry) {
+        self.allow(
+            "team_board",
+            format!("the person confirmed a retry of task '{}'", retry.id()),
+        );
+    }
+
+    /// Record that the traffic between the delegates of a team crossed the threshold of
+    /// DELEGATE-55 with no task finished: the counts and the task ids of the busiest pairs, and none
+    /// of any message's words.
+    pub fn record_team_traffic(&mut self, warning: &crate::message::TrafficWarning) {
+        self.allow("message", warning.detail());
+    }
+
     /// Record that the driver started the delegate `delegate` for the task `task` of the board
     /// (DELEGATE-47). The id is one the board accepted, so it holds only ASCII letters, digits, `.`,
     /// `_` and `-` ([`crate::board::valid_id`]). Nothing of the task's title or instruction is in it.
@@ -6705,6 +6720,27 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.allow(
             "team_board",
             format!("the driver started delegate {delegate} for the task '{task}' of the board"),
+        );
+    }
+
+    /// Record a person's answer about the producer and the reviewer of a board's checkpoint
+    /// (DELEGATE-50, DELEGATE-47): the two task ids, the attempt of each, and the word `accepted` or
+    /// `not accepted`. The ids are ones the board accepted ([`crate::board::valid_id`]), and nothing
+    /// of a report or a title is in the record.
+    pub fn record_team_acceptance(
+        &mut self,
+        producer: (&str, u32),
+        reviewer: (&str, u32),
+        accepted: bool,
+    ) {
+        let word = if accepted { "accepted" } else { "not accepted" };
+        self.allow(
+            "team_board",
+            format!(
+                "a person answered about producer '{}' (attempt {}) and reviewer '{}' (attempt {}): \
+                 {word}",
+                producer.0, producer.1, reviewer.0, reviewer.1
+            ),
         );
     }
 
@@ -6731,8 +6767,52 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         &mut self,
         proposed: &[crate::board::Proposed],
     ) -> Gated<crate::board::Board> {
+        self.before_team_board_with(proposed, None)
+    }
+
+    /// [`Policy::before_team_board`] for a board that may also name a human acceptance checkpoint
+    /// (DELEGATE-50, TEAMBOARD-7).
+    ///
+    /// The checkpoint names tasks and nothing else, so its ids are read as `id` and `dependencies`
+    /// are: the driver acts on them (a held-back task does not start until a person answers), and
+    /// they are refused with the board when the context has met something untrusted. A fault in the
+    /// checkpoint refuses the whole board, since a board that dropped it would start the tasks it
+    /// was written to hold back.
+    pub fn before_team_board_with(
+        &mut self,
+        proposed: &[crate::board::Proposed],
+        acceptance: Option<&crate::board::ProposedAcceptance>,
+    ) -> Gated<crate::board::Board> {
         let declared = self.team_tasks(proposed)?;
-        match crate::board::Board::declare(declared) {
+        let acceptance = match acceptance {
+            Some(asked) => {
+                let producer = self.read_planner_argument(
+                    "team_board",
+                    "acceptance.producer",
+                    &asked.producer,
+                )?;
+                let reviewer = self.read_planner_argument(
+                    "team_board",
+                    "acceptance.reviewer",
+                    &asked.reviewer,
+                )?;
+                let mut protected = Vec::with_capacity(asked.protected.len());
+                for id in &asked.protected {
+                    protected.push(self.read_planner_argument(
+                        "team_board",
+                        "acceptance.protected",
+                        id,
+                    )?);
+                }
+                Some(crate::board::Acceptance {
+                    producer,
+                    reviewer,
+                    protected,
+                })
+            }
+            None => None,
+        };
+        match crate::board::Board::declare_with(declared, acceptance) {
             Ok(board) => {
                 self.allow(
                     "team_board",

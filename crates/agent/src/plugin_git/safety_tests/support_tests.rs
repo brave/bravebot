@@ -48,11 +48,23 @@ impl Markers {
 ///
 /// The returned command is `env -i NAME=value ... <git>`, so the steps' own arguments follow it.
 pub(super) fn as_if_held(git: &Resolved, parent: &[(&str, String)]) -> Command {
+    as_if_held_judged(git, parent, &Judge::recorded())
+}
+
+/// [`as_if_held`] with the judgment of which files lie outside the directories a stage may write
+/// given by `outside`. The production judgment withholds a `HOME` under the system temporary
+/// directory, where the fixtures' homes are made, so a test that needs git to read a fixture's
+/// `.gitconfig` passes a judgment that accepts it.
+pub(super) fn as_if_held_judged(
+    git: &Resolved,
+    parent: &[(&str, String)],
+    outside: &impl StageWritable,
+) -> Command {
     let held: Vec<(OsString, OsString)> = parent
         .iter()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
         .collect();
-    let made = command_held(git, held.clone());
+    let made = command_against(git, held.clone(), outside);
     let mut environment: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     environment.extend(held);
     for (name, value) in made.get_envs() {
@@ -142,9 +154,21 @@ pub(super) fn clone_as_if_held(
     requested: Option<&str>,
     allow: &[&str],
 ) -> (Result<Commit, CloneFailed>, tempfile::TempDir) {
+    clone_as_if_held_judged(git, parent, remote, requested, allow, &Judge::recorded())
+}
+
+/// [`clone_as_if_held`] with the judgment given by `outside`, as [`as_if_held_judged`] takes it.
+pub(super) fn clone_as_if_held_judged(
+    git: &Resolved,
+    parent: &[(&str, String)],
+    remote: &str,
+    requested: Option<&str>,
+    allow: &[&str],
+    outside: &impl StageWritable,
+) -> (Result<Commit, CloneFailed>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let answered = shallow_clone_from(
-        &|| as_if_held(git, parent),
+        &|| as_if_held_judged(git, parent, outside),
         remote,
         requested,
         allow,

@@ -91,6 +91,10 @@ administrator remove the mode for a machine is not built yet
 a prompt, so only the file in a person's own directory and the file `--settings` names can write it.
 `bravebot doctor` says so where this file names it.
 
+`"autoMode": { "environment": [...] }` is not read here either. The entries describe the person's own
+environment to the auto mode classifier, so only the file in a person's own directory and the file
+`--settings` names can write them. `bravebot doctor` says so where this file names the key.
+
 `"crashReports": false` turns crash reports off on the machine, whatever the user's own
 `~/.bravebot/settings.json` says. It can only turn them off: `true` is not read, and a value that is
 not a boolean is ignored. See [`crashReports`](configuration.md#crashreports).

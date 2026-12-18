@@ -215,6 +215,11 @@ struct Window {
     seen: Arc<Mutex<Vec<Value>>>,
     scratch: Scratch,
     next: u64,
+    /// What the front end said before the answer to a request, which `ask` passes over. The
+    /// worker of a compaction is running before its answer is written, so `phase` and
+    /// `compact.done` can come first, and a wait for them that read only what comes after the
+    /// answer waits for events already heard.
+    passed_over: Vec<Value>,
 }
 
 impl Window {
@@ -248,6 +253,7 @@ impl Window {
             seen,
             scratch,
             next: 10,
+            passed_over: Vec::new(),
         }
     }
 
@@ -255,7 +261,10 @@ impl Window {
         self.next += 1;
         let id = self.next;
         send(&mut self.child, id, method, params);
-        until(&self.said, |m| m["id"] == id)
+        let mut heard = until_with(&self.said, |m| m["id"] == id);
+        let answer = heard.pop().unwrap();
+        self.passed_over.extend(heard);
+        answer
     }
 
     fn say(&mut self, prompt: &str) {
@@ -288,9 +297,19 @@ impl Window {
         started
     }
 
-    fn compact_done(&self) -> (Value, Vec<Value>) {
-        let mut heard = until_with(&self.said, |m| m["event"] == "compact.done");
-        let done = heard.pop().unwrap();
+    /// The event that ends a compaction and every message before it, including those `ask` passed
+    /// over on the way to the answer of a request made since the compaction began.
+    fn compact_done(&mut self) -> (Value, Vec<Value>) {
+        let mut heard = std::mem::take(&mut self.passed_over);
+        let at = heard.iter().position(|m| m["event"] == "compact.done");
+        let done = if let Some(at) = at {
+            let done = heard.remove(at);
+            self.passed_over = heard.split_off(at);
+            done
+        } else {
+            heard.extend(until_with(&self.said, |m| m["event"] == "compact.done"));
+            heard.pop().unwrap()
+        };
         (done, heard)
     }
 

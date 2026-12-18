@@ -30,6 +30,7 @@ import type {
   ManifestError,
   ManifestRequest,
   OutputRequest,
+  PathRequest,
   PluginHookRequest,
   RunRequest,
   Said,
@@ -86,7 +87,7 @@ export type Entry = (
    * `agent` is set on the note about the agent the chat runs under: `gone` where the one it named
    * does not exist.
    */
-  | { kind: 'narration'; id: string; text: string; command?: string | null; refused?: true; agent?: 'standing' | 'gone' }
+  | { kind: 'narration'; id: string; text: string; command?: string | null; refused?: true; agent?: 'standing' | 'gone'; modeNotice?: true }
   /**
    * The questions an `ask_user` call put and what became of each, worded by the kernel and drawn
    * under the call once the series is settled (ASK-13). The words are the kernel's; nothing here
@@ -221,6 +222,8 @@ export type Entry = (
   | { kind: 'mcp-move'; id: string; request: McpMoveRequest; decision: 'approve' | 'reject' | null }
   /** Hosts a confined program asked for that the allowed-hosts list does not cover, awaiting a decision. */
   | { kind: 'host'; id: string; request: HostRequest; decision: 'approve' | 'reject' | null }
+  /** A path outside the workspace the model asked that programs may reach, awaiting a decision. */
+  | { kind: 'path'; id: string; request: PathRequest; decision: 'approve' | 'reject' | null }
   /** A hook a plugin carries, awaiting a decision about running it. */
   | { kind: 'plugin-hook'; id: string; request: PluginHookRequest; decision: 'approve' | 'reject' | null }
   /** What starting the session's MCP servers came to. */
@@ -446,6 +449,17 @@ export const narrated = (text: string, command?: string | null): Entry => ({ kin
 /** What a `session.agent` event says: its notice, marked as a warning where it names no definition. */
 export const agentNoted = (notice: string, definition: string | null): Entry =>
   ({ kind: 'narration', id: nextId(), text: notice, agent: definition === null ? 'gone' : 'standing' })
+/** What the mode a person chose does (MODE-5). A session that holds nothing else is still fresh. */
+export const modeNoticed = (text: string): Entry => ({ kind: 'narration', id: nextId(), text, modeNotice: true })
+export const isModeNotice = (entry: Entry): boolean => entry.kind === 'narration' && entry.modeNotice === true
+/** Whether nothing has been said in a session yet. A mode's notice is not something said. */
+export const nothingSaid = (entries: Entry[]): boolean => entries.every(isModeNotice)
+/**
+ * The entries a transcript draws, and so the ones Find searches: of a fresh session only `notice`, the mode
+ * notice that stands over its composer while bypass holds, where there is one, and every entry otherwise.
+ */
+export const drawnEntries = (entries: Entry[], fresh: boolean, notice: Entry | undefined): Entry[] =>
+  fresh ? (notice ? [notice] : []) : entries
 export const askSettled = (settled: AskSettled): Entry => ({ kind: 'ask-settled', id: nextId(), rows: settled.rows })
 /** What `/schedule` answered, drawn as a narration: for the person to read and never part of the conversation. */
 export const scheduleAnswered = (answer: { lines: string[]; refused: boolean }): Entry => ({
@@ -635,6 +649,7 @@ export const askedMcpTools = (request: McpToolsRequest): Entry => ({ kind: 'mcp-
 export const askedMcpCall = (request: McpCallRequest): Entry => ({ kind: 'mcp-call', id: nextId(), request, decision: null, remember: false })
 export const askedMcpMove = (request: McpMoveRequest): Entry => ({ kind: 'mcp-move', id: nextId(), request, decision: null })
 export const askedHost = (request: HostRequest): Entry => ({ kind: 'host', id: nextId(), request, decision: null })
+export const askedPath = (request: PathRequest): Entry => ({ kind: 'path', id: nextId(), request, decision: null })
 export const askedPluginHook = (request: PluginHookRequest): Entry => ({ kind: 'plugin-hook', id: nextId(), request, decision: null })
 export const mcpStarted = (started: McpStarted): Entry => ({ kind: 'mcp-started', id: nextId(), started })
 export const planAsked = (text: string): Entry => ({ kind: 'plan-task', id: nextId(), text })
@@ -762,6 +777,7 @@ export const REPLY = {
   'mcp-call': 'mcp-call.reply',
   'mcp-move': 'mcp-move.reply',
   host: 'host.reply',
+  path: 'path.reply',
   'plugin-hook': 'plugin-hook.reply',
 } as const
 
@@ -987,6 +1003,7 @@ export function searchableText(entry: Entry): string {
     case 'mcp-call': return [entry.request.name, ...entry.request.arguments.map((argument) => `${argument.name} ${argument.value}`)].join(' ')
     case 'mcp-move': return [entry.request.alias, entry.request.declared, entry.request.destination].join(' ')
     case 'host': return entry.request.hosts.join(' ')
+    case 'path': return [entry.request.shownPath, entry.request.why].join(' ')
     case 'plugin-hook': return [entry.request.plugin, entry.request.moment, ...entry.request.argv].join(' ')
     case 'mcp-started': return [...entry.started.servers, ...entry.started.notes].join(' ')
     case 'plan-ended': return [entry.ended.problem ?? '', entry.ended.attempt?.plan ?? '', ...(entry.ended.attempt?.steps ?? [])].join(' ')

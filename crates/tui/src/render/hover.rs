@@ -174,6 +174,7 @@ fn says(session: &Session, laid: &Laid, hit: Hit) -> Option<Says> {
         Hit::Footer(Footer::Trail) => said(t!(hover_footer_trail)),
         Hit::Footer(Footer::Shortcuts) => said(t!(hover_footer_shortcuts)),
         Hit::Footer(Footer::Info) => said(t!(hover_footer_info)),
+        Hit::Footer(Footer::Board) => said(t!(board_title)),
         Hit::Footer(Footer::Watch) => said(t!(hover_footer_watch)),
         Hit::Footer(Footer::Outputs) => said(t!(hover_footer_outputs)),
         Hit::Footer(Footer::Background) => said(t!(hover_footer_background)),

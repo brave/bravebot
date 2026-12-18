@@ -776,8 +776,9 @@ number, a command by the line that ran, an aside as an aside.
 view back where you left it. Coming back to the list from a delegate puts the cursor on that delegate
 rather than on the session, because a press of Enter should not turn into an exit.
 
-The mode takes every key, so nothing you type reaches a box you cannot see. There is no way to talk
-to a delegate: it was given one task, has nobody to ask, and takes no line typed mid-turn.
+The mode takes every key, so nothing you type reaches a box you cannot see. `i` in a working
+delegate's view opens a draft addressed to that run alone; Enter sends a nonempty line, which the
+delegate reads at its next round boundary. The delegate cannot ask you questions.
 
 **What is on the screen only moves when you ask.** A delegate finishing leaves the view on it; a
 delegate starting takes the screen from neither an older one you are reading nor a command you have
@@ -802,6 +803,36 @@ a planner by any route, of which a record read back into a later turn would be o
 An aside is the one row written down, and it reaches no model either: the record keeps the question
 and the answer, a resume puts them back into this view, and there is no path from the record into a
 conversation.
+
+## Pausing new swarm tasks or changing how many run at once
+
+With [`swarm`](../customize/configuration.md#swarm) on and a board present, the hint below the box names
+the key that opens the live board: F6, or the next free function key where you bound F6 to something
+else. Clicking the hint opens it too. The board lists the tasks by state with their delegate numbers,
+elapsed times and what each waiting task is waiting for. It shows no report, message, title or
+instruction. Up, Down, Page Up and Page Down scroll, and Esc or Ctrl-C closes it without stopping the
+turn.
+
+The heading shows how many tasks are running and the target for this board. Type a number from
+`0` to `64` and press Enter to set the target. Use Backspace to correct it before pressing Enter.
+
+- Type `0` and press Enter to put new starts on hold. Running tasks finish and the turn can end.
+  Waiting tasks stay on the board, even if you close the session and resume it later.
+- Set a positive target to release the hold. Ready tasks can start immediately, even between turns.
+  The [turn's delegate limit](../customize/configuration.md#maxrunningdelegates) still applies.
+- Lowering the target never stops a running task. For example, if eight tasks are running and you
+  set the target to `2`, the next task waits until only one is running.
+
+## Trying a failed swarm task again
+
+Between turns, `r` on the board selects the first failed or stopped task that can be tried again, and each further
+`r` the next one. The view shows the task, its outcome and every task still waiting on it, and warns
+that earlier writes or external actions may already have taken effect and could be repeated. `y`, once
+the whole question and warning are on screen, requests one fresh attempt. While new starts are on
+hold, `r` offers nothing and a selection you made earlier is withdrawn, so set a positive target and
+select the task again. Esc cancels the selection. Typing or pasting
+the letter does not confirm it, and no permission mode answers it for you. The new attempt asks again
+for each write, run and server call, and a task you did not select does not run again.
 
 ## What the session takes from your terminal
 

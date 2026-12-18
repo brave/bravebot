@@ -19,6 +19,7 @@ mod testutil;
 mod test_profile;
 
 pub mod audit;
+pub mod compare;
 pub mod excerpt;
 pub mod import;
 pub mod indexer;

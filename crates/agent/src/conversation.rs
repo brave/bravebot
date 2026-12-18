@@ -726,6 +726,21 @@ impl Conversation {
         &self.board
     }
 
+    /// The same record for a live update and a completed turn (DELEGATE-41).
+    pub fn stored_board(&self) -> Vec<StoredTask> {
+        let mut rows: Vec<_> = self
+            .board
+            .rows()
+            .into_iter()
+            .map(StoredTask::from_row)
+            .collect();
+        if let Some(first) = rows.first_mut() {
+            first.board_target = Some(self.board.target());
+            first.board_revision = Some(self.board.revision());
+        }
+        rows
+    }
+
     /// The board, for the driver to set a task's status from what it observed (DELEGATE-37).
     pub(crate) fn board_mut(&mut self) -> &mut bravebot_core::board::Board {
         &mut self.board
@@ -749,14 +764,19 @@ impl Conversation {
     }
 
     /// Keep the board a `team_board` call declared in place of the one before it (DELEGATE-39).
+    ///
+    /// The new board's mail keeps the allowance the turn set on the one it replaces, since the
+    /// delegates it starts run in the same turn (DELEGATE-54).
     pub(crate) fn declare_board(&mut self, board: bravebot_core::board::Board) {
-        self.mail = std::sync::Arc::new(crate::messages::TeamMail::new(
+        let mail = crate::messages::TeamMail::new(
             board
                 .tasks()
                 .iter()
                 .map(|task| task.id().to_string())
                 .collect(),
-        ));
+        );
+        mail.allow_at_most(self.mail.allowance());
+        self.mail = std::sync::Arc::new(mail);
         self.board = board;
     }
 
@@ -2312,12 +2332,79 @@ pub struct Snapshot {
     /// out where there is no board, and read as 1 where a record holds tasks and no revision.
     #[serde(default, skip_serializing_if = "is_zero_revision")]
     pub board_revision: u64,
+    /// The human acceptance checkpoint of the board and what a person answered about it
+    /// (DELEGATE-50). Left out where the board names none, which is where a record written without
+    /// it reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance: Option<StoredAcceptance>,
+    /// How many messages the board had accepted in all (DELEGATE-54), so a resumed board has the
+    /// allowance it had left. Left out at none, which is where a record written without it reads.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub board_messages: usize,
+}
+
+/// A board's checkpoint as the session record holds it ([`bravebot_core::board::AcceptanceRow`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAcceptance {
+    pub producer: String,
+    pub reviewer: String,
+    #[serde(default)]
+    pub protected: Vec<String>,
+    /// The person's answer, left out where none stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<StoredDecision>,
+}
+
+/// What a person answered about the producer and the reviewer, and the attempt of each task the
+/// answer was given for. `state` is `accepted` or `rejected`; any other word is no answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDecision {
+    pub state: String,
+    pub producer_attempt: u32,
+    pub reviewer_attempt: u32,
+}
+
+impl StoredAcceptance {
+    fn from_row(row: bravebot_core::board::AcceptanceRow) -> Self {
+        Self {
+            producer: row.producer,
+            reviewer: row.reviewer,
+            protected: row.protected,
+            decision: row.decision.map(|decision| StoredDecision {
+                state: decision.state,
+                producer_attempt: decision.producer_attempt,
+                reviewer_attempt: decision.reviewer_attempt,
+            }),
+        }
+    }
+
+    fn into_row(self) -> bravebot_core::board::AcceptanceRow {
+        bravebot_core::board::AcceptanceRow {
+            producer: self.producer,
+            reviewer: self.reviewer,
+            protected: self.protected,
+            decision: self
+                .decision
+                .map(|decision| bravebot_core::board::DecisionRow {
+                    state: decision.state,
+                    producer_attempt: decision.producer_attempt,
+                    reviewer_attempt: decision.reviewer_attempt,
+                }),
+        }
+    }
 }
 
 /// One task of a board as the session record holds it: plain words, and a report only where it is
 /// `(T,pub)` ([`bravebot_core::board::Row`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredTask {
+    /// Board metadata goes on the first row so checkpoints still replace one array.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_target: Option<usize>,
+    /// The board's revision (TEAMBOARD-6), on the first row with `board_target`, so a checkpoint
+    /// holds the revision of the rows it writes (DELEGATE-41).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_revision: Option<u64>,
     pub id: String,
     pub title: String,
     pub instruction: String,
@@ -2329,6 +2416,16 @@ pub struct StoredTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<String>,
     pub status: String,
+    /// How many delegates the driver has started for the task (DELEGATE-50). Left out at none,
+    /// which is where a record written without it reads.
+    #[serde(default, skip_serializing_if = "is_zero_attempts")]
+    pub attempt: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_rounds: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
 }
@@ -2336,6 +2433,8 @@ pub struct StoredTask {
 impl StoredTask {
     fn from_row(row: bravebot_core::board::Row) -> Self {
         Self {
+            board_target: None,
+            board_revision: None,
             id: row.id,
             title: row.title,
             instruction: row.instruction,
@@ -2343,6 +2442,10 @@ impl StoredTask {
             kind: row.kind,
             isolation: row.isolation,
             status: row.status,
+            attempt: row.attempt,
+            previous: row.previous,
+            remaining_rounds: row.remaining_rounds,
+            remaining_tokens: row.remaining_tokens,
             report: row.report,
         }
     }
@@ -2356,6 +2459,10 @@ impl StoredTask {
             kind: self.kind,
             isolation: self.isolation,
             status: self.status,
+            attempt: self.attempt,
+            previous: self.previous,
+            remaining_rounds: self.remaining_rounds,
+            remaining_tokens: self.remaining_tokens,
             report: self.report,
         }
     }
@@ -2381,6 +2488,14 @@ fn is_zero_revision(value: &u64) -> bool {
     reason = "serde passes a reference"
 )]
 fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero_attempts(value: &u32) -> bool {
     *value == 0
 }
 
@@ -2468,13 +2583,10 @@ impl Conversation {
                 .count(),
             left_out: self.out_of_request(),
             pinned: self.pinned.clone(),
-            board: self
-                .board
-                .rows()
-                .into_iter()
-                .map(StoredTask::from_row)
-                .collect(),
+            board: self.stored_board(),
             board_revision: self.board.revision(),
+            acceptance: self.board.acceptance_row().map(StoredAcceptance::from_row),
+            board_messages: self.mail.accepted(),
         }
     }
 
@@ -2543,21 +2655,35 @@ impl Conversation {
         let untagged_plan_mode_told = snapshot.plan_mode_told
             && !holds_a_mode_notice(snapshot.archive.iter().chain(&messages));
 
-        let board = bravebot_core::board::Board::restored(
+        let target = snapshot.board.first().and_then(|row| row.board_target);
+        // A mid-turn checkpoint writes the revision beside the rows, so it is read from them first.
+        let revision = snapshot
+            .board
+            .first()
+            .and_then(|row| row.board_revision)
+            .unwrap_or(snapshot.board_revision);
+        let board = bravebot_core::board::Board::restored_with(
             snapshot
                 .board
                 .into_iter()
                 .map(StoredTask::into_row)
                 .collect(),
+            snapshot.acceptance.map(StoredAcceptance::into_row),
         )
-        .at_revision(snapshot.board_revision);
-        let mail = std::sync::Arc::new(crate::messages::TeamMail::new(
-            board
-                .tasks()
-                .iter()
-                .map(|task| task.id().to_string())
-                .collect(),
-        ));
+        .at_revision(revision);
+        if let Some(count) = target {
+            board.control().set(count);
+        }
+        let mail = std::sync::Arc::new(
+            crate::messages::TeamMail::new(
+                board
+                    .tasks()
+                    .iter()
+                    .map(|task| task.id().to_string())
+                    .collect(),
+            )
+            .restoring(snapshot.board_messages),
+        );
 
         Self {
             messages,
@@ -3604,6 +3730,114 @@ mod tests {
             resumed.messages()[0].message.content.text(),
             "what is 2 + 2?"
         );
+    }
+
+    /// DELEGATE-54. A board a `team_board` call declares in the middle of a turn has the allowance
+    /// the turn set on the board before it, because its delegates start in the same turn and the
+    /// allowance is read only when a turn starts.
+    ///
+    /// Rejects: a replacement board whose mail starts with no allowance, which accepts every send
+    /// for the rest of the turn that declared it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_board_declared_in_a_turn_keeps_the_allowance_the_turn_set() {
+        use bravebot_core::delegate::DelegateId;
+        use bravebot_core::label::Label;
+
+        let task = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+        };
+        let declare = |conversation: &mut Conversation| {
+            conversation.declare_board(
+                bravebot_core::board::Board::declare(vec![task("a"), task("b")]).expect("a board"),
+            );
+        };
+        let mut conversation = Conversation::new();
+        conversation.mail().allow_at_most(Some(1));
+        declare(&mut conversation);
+        assert_eq!(conversation.mail().allowance(), Some(1));
+        let from = DelegateId::nth(1);
+        let label = Label::trusted_public();
+        assert!(matches!(
+            conversation.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Queued(_)
+        ));
+        assert_eq!(
+            conversation.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Exhausted
+        );
+
+        // A turn that set none leaves the next board with none.
+        let mut unlimited = Conversation::new();
+        declare(&mut unlimited);
+        assert_eq!(unlimited.mail().allowance(), None);
+    }
+
+    /// DELEGATE-54. The count of messages a board accepted is written with the board and read back,
+    /// so a resumed board has the allowance it had left, and a record written without the count
+    /// reads as none accepted.
+    ///
+    /// Rejects: a snapshot that leaves the count out, a restore that starts it at zero, and a
+    /// `board_messages` field with no `#[serde(default)]`, which makes older records unreadable.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_resumed_board_keeps_the_count_of_messages_it_accepted() {
+        use bravebot_core::delegate::DelegateId;
+        use bravebot_core::label::Label;
+
+        let task = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+        };
+        let mut conversation = Conversation::new();
+        conversation.declare_board(
+            bravebot_core::board::Board::declare(vec![task("a"), task("b")]).expect("a board"),
+        );
+        for _ in 0..3 {
+            conversation.mail().send_under(
+                "a",
+                "b",
+                DelegateId::nth(1),
+                Label::trusted_public(),
+                "x",
+            );
+            conversation.mail().take("b");
+        }
+        let written = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        assert_eq!(written["board_messages"], 3);
+
+        let resumed = Conversation::restored(
+            serde_json::from_value(written.clone()).expect("the record reads"),
+        );
+        assert_eq!(resumed.mail().accepted(), 3);
+        resumed.mail().allow_at_most(Some(4));
+        let from = DelegateId::nth(1);
+        let label = Label::trusted_public();
+        assert!(matches!(
+            resumed.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Queued(_)
+        ));
+        assert_eq!(
+            resumed.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Exhausted
+        );
+
+        let mut older = written;
+        older
+            .as_object_mut()
+            .expect("an object")
+            .remove("board_messages");
+        let older: Snapshot = serde_json::from_value(older).expect("an older record reads");
+        assert_eq!(Conversation::restored(older).mail().accepted(), 0);
     }
 
     /// A session that outlives the process has to come back as what it was, integrity included.
@@ -5567,6 +5801,8 @@ mod tests {
                 pinned: Vec::new(),
                 board: Vec::new(),
                 board_revision: 0,
+                acceptance: None,
+                board_messages: 0,
             });
             assert_eq!(
                 restored.context(),
@@ -5636,6 +5872,8 @@ mod tests {
                 pinned: Vec::new(),
                 board: Vec::new(),
                 board_revision: 0,
+                acceptance: None,
+                board_messages: 0,
             });
             assert_eq!(
                 restored.holds(),

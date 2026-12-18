@@ -443,7 +443,6 @@ fn the_sessions_screen_with(tab: bool) -> (Session, (u16, u16)) {
 /// tip whose text holds the prompt's words ("an earlier prompt") is found first.
 fn a_match_of_the_search() -> (Session, (u16, u16)) {
     let mut session = Session::new("none");
-    session.set_tip_of_the_day(false);
     session.history =
         crate::history::History::from_entries(vec![bravebot_session::store::Entry::sent(
             "an earlier prompt",

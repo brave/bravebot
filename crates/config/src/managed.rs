@@ -344,6 +344,11 @@ pub struct Managed {
     /// [`Managed::pinned`] for the reason `start_in_auto_named` is. Only the fact is kept: the
     /// entries are values the person typed as private and are not held here.
     private_values_named: bool,
+    /// Whether the file stated `autoMode.environment`, whatever it holds, which is not read from
+    /// this layer and so decides nothing, for `doctor` to say so (AUTO-5). Kept apart from
+    /// [`Managed::pinned`] for the reason `start_in_auto_named` is. Only the fact is kept: the
+    /// entries are the person's description of their environment and are not held here.
+    auto_environment_named: bool,
     /// Whether the file wrote `acp.slashCommands` as `true`, which is not read from this layer and
     /// so decides nothing, for `doctor` to say so (ACP-13). Kept apart from [`Managed::pinned`] for
     /// the reason `start_in_auto_named` is.
@@ -532,6 +537,7 @@ impl Managed {
             narrowing_unreadable,
             start_in_auto_named: layer.start_in_auto(),
             private_values_named: root.get("privateValues").is_some(),
+            auto_environment_named: states_auto_environment(&root),
             slash_commands_named: layer.slash_commands(),
             turned_off: [
                 (CRASH_REPORTS_KEY, root.get(CRASH_REPORTS_KEY)),
@@ -711,6 +717,14 @@ impl Managed {
         self.private_values_named
     }
 
+    /// Whether the file stated `autoMode.environment`, whatever it holds, which a managed file
+    /// cannot do: what the classifier is told about the person's environment is the person's to say
+    /// (AUTO-5). An empty list and a value that is not an array are named too, since the
+    /// administrator who wrote the key believes it binds.
+    pub fn names_auto_environment(&self) -> bool {
+        self.auto_environment_named
+    }
+
     /// Whether the file named `acp.slashCommands` as `true`, which a managed file cannot set: which
     /// editors may use the slash commands is the person's to say (ACP-13).
     pub fn names_slash_commands(&self) -> bool {
@@ -849,6 +863,13 @@ fn approved(gateways: &[Provider]) -> Vec<Provider> {
             ..gateway.clone()
         })
         .collect()
+}
+
+/// Whether the file states `autoMode.environment`, whatever it holds.
+fn states_auto_environment(root: &serde_json::Map<String, serde_json::Value>) -> bool {
+    root.get("autoMode")
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|block| block.contains_key("environment"))
 }
 
 /// The entries of `mcp.allow` or `mcp.deny`, where that key holds a list.

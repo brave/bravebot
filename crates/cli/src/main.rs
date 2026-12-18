@@ -8,6 +8,7 @@ mod background;
 mod brave;
 mod bug_report;
 mod chatgpt;
+mod compare;
 mod completion;
 mod continued;
 mod deep_link;

@@ -701,7 +701,7 @@ impl Workspace {
         why: String,
         seen: Option<(u64, u64)>,
     ) {
-        let mut held = locked(&self.path_reach);
+        let mut held = locked(&self.kept.path_reach);
         let again = PathReach {
             path,
             write,
@@ -724,7 +724,7 @@ impl Workspace {
 
     /// The paths programs may reach by the person's leave, oldest first.
     pub fn path_reach(&self) -> Vec<PathReach> {
-        locked(&self.path_reach).clone()
+        locked(&self.kept.path_reach).clone()
     }
 
     /// Let programs reach `hosts` for the rest of the session, on top of the allowed-hosts list.
@@ -763,7 +763,7 @@ impl Workspace {
 
     /// End the grant numbered `number`, counting from one in `path_reach` order.
     pub fn end_path_reach(&self, number: usize) -> Option<PathReach> {
-        let mut held = locked(&self.path_reach);
+        let mut held = locked(&self.kept.path_reach);
         (number >= 1 && number <= held.len()).then(|| held.remove(number - 1))
     }
 

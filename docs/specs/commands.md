@@ -77,6 +77,9 @@ person's own `~/.bravebot/prompts` is replaced in the box by the file's text, fo
 and send, and a `model` key opens the model picker on that model. CMD-17 says what the lookup reads
 and what it never does.
 
+The command to set a swarm board's target is local to the [live board](watching.md). Open it
+with F6 by default, type the target and press Enter. No slash command sets it.
+
 ## Where a command may come from
 
 <a id="CMD-1"></a>
