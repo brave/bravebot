@@ -5,15 +5,15 @@
 //! Only a line a person typed into the composer reaches [`command`] (CMD-1): the window sends it as
 //! `watch.command`, which the host's allowlist does not offer.
 //!
-//! Arming refuses in the order the terminal's does: a session that cannot take the line yet, a
-//! path already watched, a directory, a loop or a goal, then the first look and the registry's
-//! own refusals. The lines an answer carries are drawn in the transcript and never sent to the
+//! A session that cannot take the line yet refuses arming first. After that
+//! [`Watches::arm_by_the_person`] decides, as it does for the terminal, and this file words what
+//! came of it. The lines an answer carries are drawn in the transcript and never sent to the
 //! model. The path is typed text, so each line is pictured with
 //! [`bravebot_agent::confirm::printable`] before it is answered. Beside the lines go the commands
 //! they name, in the order they stand, so the window draws each as code without reading a line.
 
 use crate::protocol::Failure;
-use bravebot_agent::watch::{self, Refused, Typed, Watches};
+use bravebot_agent::watch::{self, AskedIn, Outcome, Typed, Watches};
 use bravebot_agent::workspace::Workspace;
 use bravebot_i18n::t;
 use serde_json::{Value, json};
@@ -74,80 +74,56 @@ pub fn command(
     }
 }
 
-/// Arm a watch on `path` for the person, or say why none is armed.
+/// Arm a watch on `path` for the person, or say why none is armed. The checks and their order are
+/// [`Watches::arm_by_the_person`]'s, and what is here is the window's wording.
 fn arm(watches: &mut Watches, path: &str, arming: &Arming, now: Instant) -> Value {
-    let workspace = &arming.workspace;
-    // A `~` spelled out, so a later look from a moved working directory reads the same path.
-    let path = workspace.expanded(path);
-    // A path already watched under any spelling arms nothing new, and takes no second look.
-    if let Some(number) = watches.watching(workspace, &path) {
-        return said(
-            &[t!(
-                desktop_watch_already,
-                number = number,
-                path = path.as_str()
-            )],
-            &[],
-            false,
-        );
-    }
-    if workspace.names_something_else(&path) {
-        return said(
-            &[t!(desktop_watch_refused_directory, path = path.as_str())],
-            &[],
-            true,
-        );
-    }
-    // The person's own loop or goal is left for them to end (FSWATCH-13).
-    if arming.looping {
-        return said(
-            &[t!(desktop_watch_refused_under_a_loop).to_string()],
-            &[LOOP_STOP],
-            true,
-        );
-    }
-    if arming.goal_set {
-        return said(
-            &[t!(desktop_watch_refused_under_a_goal).to_string()],
-            &[GOAL_CLEAR],
-            true,
-        );
-    }
-    let looked = bravebot_agent::tools::look_at_a_watch(
-        workspace,
-        &arming.mode,
-        &arming.trust,
-        &path,
-        workspace.root(),
-    );
-    match watches.arm(
-        path.clone(),
-        workspace.root().to_path_buf(),
-        watch::BY_THE_PERSON,
-        looked,
-        now,
-    ) {
-        Ok(number) => {
+    let session = AskedIn {
+        workspace: &arming.workspace,
+        mode: &arming.mode,
+        trust: &arming.trust,
+        looping: arming.looping,
+        goal_set: arming.goal_set,
+    };
+    let (path, outcome) = watches.arm_by_the_person(path, session, now);
+    let path = path.as_str();
+    match outcome {
+        Outcome::Armed(number) => {
             let stop = format!("/watch stop {number}");
             let mut answer = said(
-                &[t!(
-                    desktop_watch_armed,
-                    number = number,
-                    path = path.as_str()
-                )],
+                &[t!(desktop_watch_armed, number = number, path = path)],
                 &[LIST, stop.as_str()],
                 false,
             );
             answer["number"] = json!(number);
             answer
         }
-        Err(Refused::Full) => said(
+        Outcome::Already(number) => said(
+            &[t!(desktop_watch_already, number = number, path = path)],
+            &[],
+            false,
+        ),
+        Outcome::Directory => said(
+            &[t!(desktop_watch_refused_directory, path = path)],
+            &[],
+            true,
+        ),
+        Outcome::UnderALoop => said(
+            &[t!(desktop_watch_refused_under_a_loop).to_string()],
+            &[LOOP_STOP],
+            true,
+        ),
+        Outcome::UnderAGoal => said(
+            &[t!(desktop_watch_refused_under_a_goal).to_string()],
+            &[GOAL_CLEAR],
+            true,
+        ),
+        Outcome::Full => said(
             &[t!(desktop_watch_full, count = watch::MAX_LIVE)],
             &[STOP],
             true,
         ),
-        Err(Refused::NothingToLookAt) => said(
-            &[t!(desktop_watch_refused_unreachable, path = path.as_str())],
+        Outcome::OutOfReach => said(
+            &[t!(desktop_watch_refused_unreachable, path = path)],
             &[],
             true,
         ),
