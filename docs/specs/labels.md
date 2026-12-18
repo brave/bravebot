@@ -92,7 +92,7 @@ guards:
       - crates/agent/src/attached.rs: 1
       - crates/agent/src/commit_message.rs: 3
       - crates/agent/src/connectors.rs: 1
-      - crates/agent/src/tools/message.rs: 2
+      - crates/agent/src/tools/message.rs: 3
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/work_items.rs: 2
       - crates/agent/src/tools/link.rs: 1

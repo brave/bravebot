@@ -307,11 +307,38 @@ struct Mail {
     ended: std::collections::BTreeSet<String>,
     /// One inbox for each task, oldest first.
     inboxes: std::collections::BTreeMap<String, std::collections::VecDeque<Waiting>>,
-    /// How many messages each task has put to each other task.
+    /// How many messages each task has put to each other task, which is how many the driver
+    /// accepted from it.
     sent: std::collections::BTreeMap<(String, String), usize>,
+    /// How many of those the receiver's request took, counted for each pair of tasks on its own.
+    delivered: std::collections::BTreeMap<(String, String), usize>,
+    /// How many of those were dropped unread because the receiver's delegate ended first.
+    undelivered: std::collections::BTreeMap<(String, String), usize>,
     /// The open-work list of a board whose person opted in (TEAMBOARD-9), under the same lock as
     /// the inboxes, so a claim and the end of its owner are ordered by one mutex.
     work: Option<bravebot_core::work::WorkList>,
+}
+
+/// A message the driver accepted that its receiver's delegate ended without taking (DELEGATE-54).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Undelivered {
+    /// The sender's delegate number.
+    pub from: bravebot_core::delegate::DelegateId,
+    /// The delegate that ended with it unread.
+    pub to: bravebot_core::delegate::DelegateId,
+    pub label: Label,
+    /// How many characters the text held.
+    pub length: usize,
+}
+
+/// What became of the messages one task put to another: accepted, delivered at the receiver's
+/// request, and dropped unread. Whatever is accepted and in neither of the others is still held
+/// (DELEGATE-54).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Accounting {
+    pub accepted: usize,
+    pub delivered: usize,
+    pub undelivered: usize,
 }
 
 /// The inboxes of the delegates of one team, and the counts the bounds of DELEGATE-46 are read from.
@@ -389,6 +416,34 @@ impl TeamMail {
         self.lock().declared.iter().take(known).cloned().collect()
     }
 
+    /// The tasks a message from `own` to everyone reaches (DELEGATE-54): the first `known` tasks of
+    /// the board, in the board's order, but not the sender's own and not a task whose delegate has
+    /// ended. A task that has not started yet is reached, as it is by a message that names it.
+    pub fn reachable(&self, own: &str, known: usize) -> Vec<String> {
+        let mail = self.lock();
+        mail.declared
+            .iter()
+            .take(known)
+            .filter(|id| id.as_str() != own && !mail.ended.contains(*id))
+            .cloned()
+            .collect()
+    }
+
+    /// What became of the messages the task `from` put to the task `to`, each pair counted on its
+    /// own (DELEGATE-54).
+    pub fn accounting(&self, from: &str, to: &str) -> Accounting {
+        let mail = self.lock();
+        let key = (from.to_string(), to.to_string());
+        let count = |map: &std::collections::BTreeMap<(String, String), usize>| {
+            map.get(&key).copied().unwrap_or(0)
+        };
+        Accounting {
+            accepted: count(&mail.sent),
+            delivered: count(&mail.delivered),
+            undelivered: count(&mail.undelivered),
+        }
+    }
+
     /// Add the ids of the tasks an append put on the board, after the ones it holds. Nothing
     /// already started, ended or waiting in an inbox changes.
     pub fn append(&self, ids: Vec<String>) {
@@ -403,8 +458,9 @@ impl TeamMail {
     }
 
     /// Record that `delegate` ended, so its task takes no more messages and what was held for it
-    /// is dropped.
-    pub fn ended(&self, delegate: bravebot_core::delegate::DelegateId) {
+    /// is dropped. What was dropped is returned, for the trail: each was accepted and was never
+    /// delivered (DELEGATE-54).
+    pub fn ended(&self, delegate: bravebot_core::delegate::DelegateId) -> Vec<Undelivered> {
         let mut mail = self.lock();
         let task = mail
             .started
@@ -412,14 +468,33 @@ impl TeamMail {
             // A new turn can reuse a previous turn's delegate number.
             .find(|(task, started)| **started == delegate && !mail.ended.contains(*task))
             .map(|(task, _)| task.clone());
-        if let Some(task) = task {
-            mail.inboxes.remove(&task);
-            // What the task held goes back to the list, so no claim outlives its owner.
-            if let Some(work) = mail.work.as_mut() {
-                work.release_all(&task);
-            }
-            mail.ended.insert(task);
+        let Some(task) = task else {
+            return Vec::new();
+        };
+        let lost: Vec<Waiting> = mail
+            .inboxes
+            .remove(&task)
+            .map(Vec::from)
+            .unwrap_or_default();
+        let mut dropped = Vec::with_capacity(lost.len());
+        for waiting in lost {
+            *mail
+                .undelivered
+                .entry((waiting.from_task.clone(), task.clone()))
+                .or_insert(0) += 1;
+            dropped.push(Undelivered {
+                from: waiting.from,
+                to: delegate,
+                label: waiting.label,
+                length: waiting.text.chars().count(),
+            });
         }
+        // What the task held goes back to the list, so no claim outlives its owner.
+        if let Some(work) = mail.work.as_mut() {
+            work.release_all(&task);
+        }
+        mail.ended.insert(task);
+        dropped
     }
 
     /// Put the message the sending gate let through from the task `from_task` into the inbox of
@@ -505,11 +580,15 @@ impl TeamMail {
 
     /// Every message held for the task `task`, oldest first, taken out of its inbox.
     pub fn take(&self, task: &str) -> Vec<Waiting> {
-        self.lock()
-            .inboxes
-            .remove(task)
-            .map(Vec::from)
-            .unwrap_or_default()
+        let mut mail = self.lock();
+        let taken: Vec<Waiting> = mail.inboxes.remove(task).map(Vec::from).unwrap_or_default();
+        for waiting in &taken {
+            *mail
+                .delivered
+                .entry((waiting.from_task.clone(), task.to_string()))
+                .or_insert(0) += 1;
+        }
+        taken
     }
 }
 

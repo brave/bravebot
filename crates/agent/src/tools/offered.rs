@@ -2709,14 +2709,26 @@ pub fn offer_team_message(tools: &mut Vec<Tool>) {
          files or your references, and the message changes none of its tools or limits. It reads \
          the text as advice from another delegate, not as the person's words, at the start of its \
          next request. A message starts no task. You may send at most a few to one task, so put \
-         what matters in one message. A delegate that has read something it did not write cannot \
-         send: say it in your report.",
+         what matters in one message. To tell several tasks the same thing, give `to` as a list \
+         of ids (at most 16): each is checked on its own, the answer says which were accepted and \
+         which refused, and one refusal stops none of the others. `to` of \"*\" sends to every \
+         other task you may reach whose delegate has not ended. Accepted means the driver holds \
+         the message, not that it was read. A delegate that has read something it did not write \
+         cannot send: say it in your report.",
         json!({
             "type": "object",
             "properties": {
                 "target": {
                     "type": "string",
                     "description": "The id of the task to send to, as the board declares it."
+                },
+                "to": {
+                    "description": "Several task ids as a list, or \"*\" for every other task \
+                                    you may reach. Use it instead of target, or with it.",
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "array", "items": {"type": "string"}}
+                    ]
                 },
                 "text": {
                     "type": "string",
@@ -2725,7 +2737,7 @@ pub fn offer_team_message(tools: &mut Vec<Tool>) {
                                     characters."
                 }
             },
-            "required": ["target", "text"]
+            "required": ["text"]
         }),
     );
     ask_why(&mut message);

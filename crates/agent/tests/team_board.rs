@@ -2525,3 +2525,74 @@ fn a_shared_goal_mixed_with_tasks_starts_no_delegate_and_leaves_no_board() {
     );
     assert!(conversation.snapshot().board.is_empty(), "a board was kept");
 }
+
+const BROADCAST: &str = "BROADCAST-FROM-THE-FIRST-TASK";
+
+/// Three tasks of which the second and the third wait for the first.
+fn three_tasks_after_first() -> String {
+    serde_json::json!({"tasks": [
+        {"id": "first", "title": "first", "instruction": FIRST, "kind": "reader"},
+        {"id": "second", "title": "second", "instruction": SECOND, "kind": "reader",
+         "dependencies": ["first"]},
+        {"id": "third", "title": "third", "instruction": THIRD, "kind": "reader",
+         "dependencies": ["first"]},
+    ]})
+    .to_string()
+}
+
+/// DELEGATE-54. The first task sends to `*` and, in the same call, by name to the second task and to
+/// one the board does not declare. The second and third tasks each read the text once, in the
+/// driver's frame naming the first task, and the refusal of the undeclared name stops nothing.
+///
+/// Rejects: a broadcast that reaches one peer only, one that delivers twice to a task named both by
+/// the broadcast and by name, and a refusal that stops the rest of a list.
+#[test]
+fn a_broadcast_and_a_list_with_a_refused_name_reach_each_peer_once_in_the_drivers_frame() {
+    let both = serde_json::json!({
+        "to": ["*", "second", "nowhere"],
+        "text": BROADCAST,
+        "why": "it needs to know"
+    })
+    .to_string();
+    let mut conversation = Conversation::new();
+    let bodies = run_turn(
+        "team-message-broadcast",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![
+            the_planner(tool_request("team_board", &three_tasks_after_first())),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (THIRD, vec![reply_with("the third task is done")]),
+            (
+                FIRST,
+                vec![
+                    tool_request("message_session", &both),
+                    reply_with(FIRST_WORDS),
+                ],
+            ),
+        ],
+    );
+    for marker in [SECOND, THIRD] {
+        let own = requests_of(&bodies, marker);
+        assert!(!own.is_empty(), "{marker} never started");
+        let first_request = own[0];
+        assert!(
+            first_request.contains("Sender: task \\\"first\\\", delegate d1."),
+            "{marker} was not told who sent it"
+        );
+        assert_eq!(
+            first_request.matches(&format!("> {BROADCAST}")).count(),
+            1,
+            "{marker} did not read the text exactly once"
+        );
+    }
+    assert!(
+        bodies
+            .iter()
+            .filter(|body| body.contains(PLANNER))
+            .all(|body| !body.contains("reached you")),
+        "the planner was given the delegate's message in its own frame"
+    );
+}
