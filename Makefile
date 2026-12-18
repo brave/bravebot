@@ -1001,21 +1001,24 @@ check-ui-build: check-extension
 check-ui-walkthrough:
 	cd ui && if [ "$$(uname -s)" = Linux ]; then \
 		xvfb-run -a node scripts/drive-manual-walkthrough.mjs && \
-		xvfb-run -a node scripts/drive-reports.mjs; \
+		xvfb-run -a node scripts/drive-reports.mjs && \
+		xvfb-run -a node scripts/drive-team-board.mjs; \
 	else \
 		node scripts/drive-manual-walkthrough.mjs && \
-		node scripts/drive-reports.mjs; \
+		node scripts/drive-reports.mjs && \
+		node scripts/drive-team-board.mjs; \
 	fi
 
-# The two drivers that take turns through the built bridge before the window opens, and so share
-# drive-world.mjs's `bridge`. Both use a disposable HOME and a model service the script serves, so
+# The first two drivers seed turns before the window opens. The board driver starts its turn
+# from the window. All use a disposable HOME and a model service the script serves, so
 # they need no credentials. They run after check-ui-build, which builds the bridge and the app they
 # launch. Linux only: they run under `xvfb-run`, so `make check-ui`, which also runs on a macOS
 # desktop, does not run this target.
 .PHONY: check-ui-linux-drivers
 check-ui-linux-drivers:
 	cd ui && xvfb-run -a node scripts/drive-project-actions.mjs && \
-		xvfb-run -a node scripts/drive-open-loops.mjs
+		xvfb-run -a node scripts/drive-open-loops.mjs && \
+		xvfb-run -a node scripts/drive-team-board-live.mjs
 
 # What each catalog has of the reference, and what it is missing. The build says so too, in a
 # warning, but a warning is only printed when the build script actually runs, so a translator

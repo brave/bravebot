@@ -136,6 +136,37 @@ function* elements(node) {
 }
 const byTest = (tree, name) => [...elements(tree)].find((each) => each.props['data-test'] === name)
 
+test('swarm mode shows the effective value, scope, costs and any failed save', async () => {
+  const { SwarmSetting } = await loadComponents('src/renderer/components/AgentSettings.tsx')
+  const changes = []
+  const props = { value: { enabled: false, source: 'default', writable: true }, selected: null, busy: false, problem: '', onChoose: enabled => changes.push(enabled) }
+  const initial = SwarmSetting(props)
+  const toggle = byTest(initial, 'swarm-switch').props
+  assert.equal(toggle.checked, false)
+  assert.equal(toggle.disabled, false)
+  for (const copy of ['Off by default', 'future turns', 'desktop and terminal', 'messages', 'token usage']) {
+    assert.ok(renderToStaticMarkup(initial).includes(copy))
+  }
+  toggle.onChange({ checked: false })
+  toggle.onChange({ checked: true })
+  assert.deepEqual(changes, [true])
+  const saved = SwarmSetting({ ...props, value: { enabled: true, source: 'home', writable: true }, problem: 'Save failed' })
+  assert.equal(byTest(saved, 'swarm-switch').props.checked, true)
+  assert.equal(byTest(saved, 'swarm-error').props.children, 'Save failed')
+})
+
+test('swarm mode protects selected settings, unwritable homes and saves in progress', async () => {
+  const { SwarmSetting } = await loadComponents('src/renderer/components/AgentSettings.tsx')
+  for (const [source, writable, busy] of [['selected', true, false], ['home', false, false], ['home', true, true]]) {
+    const tree = SwarmSetting({ value: { enabled: true, source, writable }, selected: '/tmp/override.json', busy, problem: '', onChoose: () => assert.fail('unexpected write') })
+    const toggle = byTest(tree, 'swarm-switch').props
+    assert.equal(toggle.disabled, true)
+    toggle.onChange({ checked: false })
+    if (source === 'selected') assert.match(renderToStaticMarkup(tree), /override.json.*Clear the override/)
+    if (!writable) assert.match(renderToStaticMarkup(tree), /read-only/)
+  }
+})
+
 test('each row says its standing, and a key says where it comes from', () => {
   assert.equal(standing(drawRow(account({ way: 'chatgpt', name: 'ChatGPT', standing: 'signedIn' }))), 'Signed in')
   assert.equal(standing(drawRow(account({ way: 'xai', standing: 'signedIn', keyFrom: 'stored' }))), 'Signed in')

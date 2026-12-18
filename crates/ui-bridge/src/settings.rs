@@ -1,6 +1,6 @@
 //! Configuration inspection uses the linked agent, never a separately installed CLI.
 use crate::protocol::{ErrorCode, Failure};
-use bravebot_config::{Config, Managed, Narrowing, NotADocument, Settings};
+use bravebot_config::{Config, Managed, Narrowing, NotADocument, Settings, SwarmSource};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -183,6 +183,64 @@ fn logs(home: Option<&Path>, writing: bool, level: bravebot_diag::Level) -> Valu
     })
 }
 
+/// An eligible selected file wins even when its value happens to match the home preference.
+fn swarm(settings: &Settings, writable: bool) -> Value {
+    let source = match settings.swarm_source() {
+        Some(SwarmSource::Selected) => "selected",
+        Some(SwarmSource::Home) => "home",
+        None => "default",
+    };
+    json!({
+        "enabled": settings.swarm(),
+        "source": source,
+        "writable": writable && source != "selected",
+    })
+}
+
+/// Keep the path in the bridge. A new value applies when a turn next reads its configuration.
+pub(crate) fn set_swarm(
+    request: &crate::protocol::Request,
+    project: Option<&Path>,
+    selected: Option<&Path>,
+) -> Result<Value, Failure> {
+    let enabled = request
+        .param("enabled")
+        .as_bool()
+        .ok_or_else(|| Failure::bad_request("enabled must be true or false"))?;
+    let state = bravebot_agent::home::writable().ok_or_else(|| {
+        Failure::new(
+            ErrorCode::NoHome,
+            "No writable settings directory is available.",
+        )
+    })?;
+    if let Some(path) = selected {
+        validate(path)?;
+    }
+    save_swarm(&state, enabled, || layers(project, selected))
+}
+
+fn save_swarm(state: &Path, enabled: bool, read: impl Fn() -> Settings) -> Result<Value, Failure> {
+    if read().swarm_source() == Some(SwarmSource::Selected) {
+        return Err(Failure::bad_request(
+            "The selected settings file controls swarm mode. Clear the override to change your preference.",
+        ));
+    }
+    bravebot_agent::accounts::save_swarm_in(state, enabled).map_err(|_| {
+        Failure::new(
+            ErrorCode::StateUnusable,
+            "Could not save swarm mode. Check that your settings file is valid JSON and writable.",
+        )
+    })?;
+    let actual = read();
+    if actual.swarm_source() != Some(SwarmSource::Home) || actual.swarm() != enabled {
+        return Err(Failure::new(
+            ErrorCode::StateUnusable,
+            "Could not verify swarm mode. Refresh the settings to check the current value.",
+        ));
+    }
+    Ok(swarm(&actual, true))
+}
+
 pub fn report(project: Option<&Path>, selected: Option<&Path>) -> Value {
     let settings = layers(project, selected);
     let managed = Managed::load();
@@ -210,6 +268,7 @@ pub fn report(project: Option<&Path>, selected: Option<&Path>) -> Value {
         "selected": selected, "layers": settings.layers().collect::<Vec<_>>(),
         "overrides": settings.overridden().map(|(name, path)| json!({"name": name, "path": path})).collect::<Vec<_>>(),
         "ignored": ignored(&settings),
+        "swarm": swarm(&settings, bravebot_agent::home::writable().is_some()),
         "limits": limits(&settings, &managed),
         "logs": logs(
             bravebot_agent::home::directory().as_deref(),
@@ -228,6 +287,56 @@ pub fn report(project: Option<&Path>, selected: Option<&Path>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swarm_toggle_reads_back_the_effective_value_and_preserves_overrides() {
+        let (directory, settings) = vetting_layers(None, Some(r#"{"swarm":true}"#));
+        assert_eq!(
+            swarm(&settings, true),
+            json!({"enabled":false,"source":"default","writable":true})
+        );
+        assert_eq!(swarm(&settings, false)["writable"], false);
+        let home = directory.path().join("home");
+        let named = directory.path().join("selected.json");
+        let read = || Settings::layered(Some(home.clone()), None, None);
+        let next = save_swarm(&home, true, read).unwrap();
+        // The configuration held by an earlier turn is unchanged.
+        assert!(!settings.swarm());
+        assert!(read().swarm());
+        assert_eq!(
+            next,
+            json!({"enabled":true,"source":"home","writable":true})
+        );
+        let off = r#"{"swarm":false}"#;
+        std::fs::write(&named, off).unwrap();
+        let selected = || Settings::layered(Some(home.clone()), None, Some(&named));
+        assert_eq!(
+            swarm(&selected(), true),
+            json!({"enabled":false,"source":"selected","writable":false})
+        );
+        assert!(save_swarm(&home, false, selected).is_err());
+        assert!(read().swarm());
+        assert_eq!(std::fs::read_to_string(&named).unwrap(), off);
+        std::fs::write(home.join("settings.json"), "broken").unwrap();
+        assert!(save_swarm(&home, false, read).is_err());
+        assert_eq!(
+            std::fs::read_to_string(home.join("settings.json")).unwrap(),
+            "broken"
+        );
+    }
+
+    #[test]
+    fn swarm_toggle_requires_a_boolean_before_opening_any_file() {
+        let request = crate::protocol::Request {
+            id: 1,
+            method: "settings.swarm.set".into(),
+            params: json!({"enabled":"true"}),
+        };
+        assert_eq!(
+            set_swarm(&request, None, None).unwrap_err().code,
+            ErrorCode::BadRequest
+        );
+    }
 
     /// DIAG-5: the report names `<state directory>/logs`, as `doctor` does, with no log in it.
     #[test]

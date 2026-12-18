@@ -1377,6 +1377,29 @@ fn a_typed_answer_wins_over_choices_sent_alongside_it() {
     );
 }
 
+#[test]
+fn a_checkpoint_never_turns_ambiguous_choices_into_acceptance() {
+    let mut asking = a_series();
+    asking.prompts.truncate(1);
+    bravebot_agent::team_acceptance::asked_afresh(&mut asking);
+    let fit = |raw| wire::fitted(wire::answers(&raw), &asking);
+    for invalid in [
+        json!([{"chosen":[0, 1]}]),
+        json!([{"chosen":[0, 7]}]),
+        json!([{"chosen":[0, null]}]),
+        json!([{"chosen":[0]}, {"chosen":[1]}]),
+        json!([{"chosen":[]}]),
+    ] {
+        assert_eq!(fit(invalid), vec![Answer::Declined]);
+    }
+    assert_eq!(fit(json!([{"chosen":[0]}])), vec![Answer::Chosen(vec![0])]);
+    assert_eq!(fit(json!([{"chosen":[1]}])), vec![Answer::Chosen(vec![1])]);
+    assert_eq!(
+        fit(json!([{"typed":"accept", "chosen":[0]}])),
+        vec![Answer::Typed("accept".into())]
+    );
+}
+
 /// An index has to name a choice that exists, and one question means one answer.
 #[test]
 fn answers_are_held_to_the_questions_they_answer() {
@@ -1466,6 +1489,10 @@ fn each_prompt_says_where_it_stands_and_whether_settling_it_ends_the_series() {
         vec![Choice::new("rebase", None)],
         false,
     )]));
+    assert!(wire::ask_request(4, &lone).get("teamAcceptance").is_none());
+    let mut checkpoint = lone.clone();
+    bravebot_agent::team_acceptance::asked_afresh(&mut checkpoint);
+    assert_eq!(wire::ask_request(5, &checkpoint)["teamAcceptance"], true);
     let sent = wire::ask_request(4, &lone);
     assert_eq!(
         sent["prompts"][0]["place"],

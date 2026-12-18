@@ -58,6 +58,16 @@ export function heldSessions(value: unknown): string[] | null {
 
 export function sanitised(method: string, params: unknown): Record<string, unknown> {
   const held = (params ?? {}) as Record<string, unknown>
+  if (method.startsWith('board.')) {
+    const { session, boardId, sequence, target, runReady, preview, id } = held
+    switch (method) {
+      case 'board.setTarget': return { session, boardId, sequence, target, runReady }
+      case 'board.previewRetry': return { session, boardId, sequence, id }
+      case 'board.confirmRetry':
+      case 'board.cancelRetry': return { session, preview }
+      default: return { session }
+    }
+  }
   // A manifest run carries the pictures and PDFs dropped on its `/manifest` line (DROP-4), named by
   // the ids this process minted and composed here into `attachments`, after whatever the window
   // sent as `attachments`, `dropped`, `images` or `pastes` is gone. A granted text file is composed

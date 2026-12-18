@@ -55,6 +55,8 @@ fn take_turn_in(
     let config = config.clone();
     let worker = thread::spawn(move || {
         work(Work {
+            board: Default::default(),
+            board_action: None,
             emitter,
             session: "retention".into(),
             project: workspace.root().to_path_buf(),

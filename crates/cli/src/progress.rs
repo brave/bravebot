@@ -284,7 +284,7 @@ impl<W: Write> Progress<'_, W> {
 }
 
 impl<W: Write> Reporter for Progress<'_, W> {
-    fn save_board(&mut self, rows: Vec<bravebot_agent::conversation::StoredTask>) {
+    fn save_board(&mut self, rows: bravebot_agent::conversation::StoredBoard) {
         if let Some(handle) = &mut self.board_record {
             handle.save_board(rows);
         }

@@ -43,6 +43,37 @@ export type AgentEntry = {
   note: string | null
 }
 export type Reach = 'not_the_planner' | 'no_model'
+
+/** The driver's complete board view (DELEGATE-53), separate from agents and todos. */
+export type BoardStatus = 'waiting' | 'running' | 'finished' | 'failed' | 'stopped'
+export type BoardTask = {
+  id: string
+  delegate: string | null
+  elapsedMillis: number
+  waiting: null | 'slot' | { unfinished: string[]; blockedBy: string[] }
+  dependencies?: string[]
+  previous?: ('failed' | 'stopped')[]
+  requiresAcceptance?: boolean
+  retryEligible?: boolean
+  timingAvailable?: boolean
+}
+export type BoardSnapshot = {
+  /** Older bridges send only groups. Such views are always read-only. */
+  boardId?: string
+  sequence?: number
+  target?: number
+  limit?: number
+  swarm?: boolean
+  controls?: boolean
+  groups: { status: BoardStatus; count: number; tasks: BoardTask[] }[]
+}
+export interface BoardRetryPreview {
+  preview: string
+  id: string
+  status: 'failed' | 'stopped'
+  previous: ('failed' | 'stopped')[]
+  affected: string[]
+}
 export type Landing = 'context' | 'quarantined' | 'reserved'
 export type TodoStatus = 'pending' | 'active' | 'waiting' | 'done' | 'cancelled'
 
@@ -490,6 +521,7 @@ export interface GoalParams {
 export interface GoalContinueParams { session: string }
 
 export interface OpenedSession extends SessionSettled {
+  board?: BoardSnapshot | null
   /** Absent from an older bridge, which kept no rewind points. Newest first. */
   rewind?: RewindPoint[]
   contextTokens?: number
@@ -645,6 +677,7 @@ export interface SessionRequests {
  * `said` and the fields after it are `session.open`'s, read off the session as it now stands.
  */
 export interface RewoundSession {
+  board?: BoardSnapshot | null
   session: string
   /** The turn the session now stands before. */
   turn: number
@@ -818,6 +851,7 @@ export interface DiagnosticLogSet {
  * point of forking is to ask it differently.
  */
 export interface ForkedSession extends SessionSettled {
+  board?: BoardSnapshot | null
   contextTokens?: number
   session: string
   /** The child's durable id. Real from here, though its record waits for the first turn. */
@@ -1561,6 +1595,7 @@ export interface AskPrompt {
 
 /** A series of questions the planner is putting to the person. */
 export interface AskRequest {
+  teamAcceptance?: boolean
   request: number
   prompts: AskPrompt[]
   /**
@@ -1674,6 +1709,7 @@ export interface EventMap {
    * is sent (VIEW-35).
    */
   agents: { agents: AgentEntry[]; started: number; working: number }
+  board: BoardSnapshot | null
   /** `call` is the id of the call whose result this places, the same as on its `tool.started`; `null` where no dispatch made the line. */
   landed: { call: number | null; landing: Landing }
   quarantined: Shown

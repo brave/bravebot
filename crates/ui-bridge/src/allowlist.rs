@@ -251,6 +251,12 @@ pub fn check_answer(request: &Request, answers: &[Answer]) -> Result<(), Failure
 /// Each group names why. None of them is a method the host cannot support, only one that no
 /// client of it needs yet or that acts outside the workspaces the host was given.
 pub const DENIED: &[&str] = &[
+    // Only the local desktop can review the board or request an operator turn.
+    "board.get",
+    "board.setTarget",
+    "board.previewRetry",
+    "board.cancelRetry",
+    "board.confirmRetry",
     // Reach saved sessions, every project's list, and other directories.
     "session.list",
     "background.list",
@@ -282,6 +288,7 @@ pub const DENIED: &[&str] = &[
     "session.agent",
     "settings.inspect",
     "settings.select",
+    "settings.swarm.set",
     "permissions.list",
     "permissions.check",
     "permissions.revoke",

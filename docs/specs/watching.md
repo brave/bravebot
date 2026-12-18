@@ -608,7 +608,7 @@ session's list is asides alone. Put last, every delegate a later turn spawned wo
 above them and move their places; put first, every delegate the session goes on to start appends
 after them.
 
-The desktop app has no agents list. There a `/btw` or `/recap` is read in two places: a row of the
+On the desktop a `/btw` or `/recap` is read in two places: a row of the
 Asides panel in the context column, which draws the question above the answer as plain text, and one
 narration line in the transcript ([WATCH-19](#WATCH-19)). The narration is a kind of row no turn
 sends, so neither half reaches the planner from it.
@@ -673,7 +673,7 @@ While a question asked with no turn running is out, the working indicator calls 
 of the word it has for a turn. The name goes with the request, so the next summary or goal check is
 not called an answer.
 
-The desktop app has no agents list and no view to open. There an answer is a line in the transcript
+On the desktop an answer is a line in the transcript
 and a row of the Asides panel in the context column, which lists the session's questions and answers
 oldest first, the ones the record kept when the session was opened followed by the ones answered
 since. Neither is ever sent to the model. The transcript line holds the question and the answer, or
@@ -875,7 +875,7 @@ has to spend a turn asking whether the session is still working.
 `verified-by: bravebot_tui::app::tests::hints::a_click_on_the_still_active_row_asks_for_the_status_list`
 
 <a id="WATCH-26"></a>
-### WATCH-26: the terminal shows and controls the live board during and between turns
+### WATCH-26: the terminal and desktop show and control the board during and between turns
 
 With `swarm` on and a board present, the hint below the box names F6 to open the board.
 A configured binding takes precedence. The hint then names the next free function key through
@@ -912,6 +912,14 @@ so a later `y` confirms nothing. Task statuses and history do not change.
 `verified-by: bravebot_tui::app::tests::board::retry_keeps_the_question_and_warning_visible_while_paging`
 
 `verified-by: bravebot_tui::app::tests::board::retry_names_only_waiting_descendants_and_warns_before_confirmation`
+
+On the desktop, a board adds **Team board** to the conversation header without moving focus.
+Opening it shows the same task state in the inspector, or in a dialog when the inspector is folded
+or the window is narrow. The person can follow prerequisites and dependents by task id, hold new
+starts, set the running target and review a retry between turns. **View acceptance question** leads
+to the existing question in the transcript. The board itself collects no acceptance. The **Agents**
+list keeps its separate account of individual delegates. Reopening a conversation restores the
+board without inventing times or assignments for earlier attempts.
 
 **Why.** A delegate report cannot tell the person which other tasks are waiting for that
 result. The driver knows both the dependencies and whether a delegate slot is available.

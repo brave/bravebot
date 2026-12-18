@@ -41,7 +41,7 @@ pub use bravebot_agent::interjections::Interjections;
 #[derive(Debug)]
 pub enum ToMain {
     /// The session owner checkpoints these rows before the worker continues.
-    SaveBoard(Vec<bravebot_agent::conversation::StoredTask>, Sender<()>),
+    SaveBoard(bravebot_agent::conversation::StoredBoard, Sender<()>),
     /// The submitted prompt entered the conversation at this recounted position.
     PromptRecorded(usize),
     /// The request the turn is about to send the planner. No reply.
@@ -564,7 +564,7 @@ impl Reporter for RemoteReporter {
         let _ = self.outbound.send(ToMain::DelegateWaiting(delegate));
     }
 
-    fn save_board(&mut self, rows: Vec<bravebot_agent::conversation::StoredTask>) {
+    fn save_board(&mut self, rows: bravebot_agent::conversation::StoredBoard) {
         let (saved, wait) = std::sync::mpsc::channel();
         if self.outbound.send(ToMain::SaveBoard(rows, saved)).is_ok() {
             #[expect(
@@ -1346,7 +1346,7 @@ mod tests {
         let limit = std::time::Duration::from_secs(5);
         let worker = thread::spawn(move || {
             let mut reporter = RemoteReporter::new(outbound);
-            reporter.save_board(Vec::new());
+            reporter.save_board(bravebot_agent::conversation::StoredBoard::default());
             done.send(()).expect("checkpoint returned");
         });
         let ToMain::SaveBoard(_, saved) = inbound.recv_timeout(limit).expect("checkpoint") else {

@@ -97,6 +97,7 @@ const NO_GATE = {
 const TAKES_NO_DIRECTORY = [
   'agent.info', 'session.fork', 'session.close', 'session.mode', 'session.sandbox', 'session.limit', 'session.variant', 'session.agent', 'session.rewind',
   'session.note', 'session.folders.list',
+  'board.get', 'board.setTarget', 'board.previewRetry', 'board.confirmRetry', 'board.cancelRetry',
   'session.report.cost', 'session.report.context', 'session.report.request', 'session.report.status',
   'turn.send', 'turn.cancel', 'turn.interject', 'session.enhance', 'session.enhance.cancel', 'session.compact', 'session.compact.cancel', 'session.handoff', 'session.handoff.cancel', 'session.background', 'session.btw', 'session.recap', 'session.aside.cancel', 'session.goal', 'session.goal.continue', 'mentions.offer', 'mentions.take', 'mentions.named', 'confirm.reply', 'run.reply',
   'output.reply', 'vouch.reply', 'vet.reply', 'fetch.reply', 'server.reply', 'manifest.run',
@@ -112,7 +113,7 @@ const TAKES_NO_DIRECTORY = [
   'connectors.remove',
   // Name an installed plugin, or the job and question an answer is for.
   'plugins.list', 'plugins.enable', 'plugins.disable', 'plugins.remove', 'plugins.update', 'plugins.reply', 'plugins.cancel',
-  'settings.inspect', 'watches.list', 'watches.add', 'watches.stop', 'update.status',
+  'settings.inspect', 'settings.swarm.set', 'watches.list', 'watches.add', 'watches.stop', 'update.status',
   'accounts.list', 'accounts.signOut', 'effort.set',
   // Names the open session, whose project the bridge reads the settings of, and a model.
   'models.startOn',

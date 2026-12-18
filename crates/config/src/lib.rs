@@ -82,7 +82,7 @@ pub use sandbox_filesystem::{
 };
 pub use settings::{
     Attribution, DEFAULT_RETENTION_DAYS, Narrowing, NotADocument, PermissionLists, Reference,
-    ReferenceFault, Retention, RuleSources, RunDeadlines, Settings, check_document,
+    ReferenceFault, Retention, RuleSources, RunDeadlines, Settings, SwarmSource, check_document,
     local_settings_file, lock, locked, name_a_settings_file, named_settings_file,
     processor_model_named, project_settings_file, user_settings_file,
 };

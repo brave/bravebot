@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react'
+import type { AgentSettings } from '../../shared/agent-settings'
+import { CopyButton } from './CopyButton'
 import { Modal } from './Modal'
 import { Button, Icon } from '../nala'
 import type { AgentEntry } from '../../shared/protocol'
@@ -14,7 +17,24 @@ const STATE: Record<AgentEntry['state'], string> = {
  * writes (GROUND-3), drawn as sent. What an agent printed or reported is not here: the window is
  * never sent it.
  */
-export function Agents({ agents, onClose }: { agents: readonly AgentEntry[]; onClose: () => void }): React.JSX.Element {
+export function Agents({ agents, onClose, session, hasBoard }: {
+  agents: readonly AgentEntry[]
+  onClose: () => void
+  session?: string
+  hasBoard?: boolean
+}): React.JSX.Element {
+  const [swarm, setSwarm] = useState(false)
+  useEffect(() => {
+    let current = true
+    setSwarm(false)
+    if (!hasBoard) {
+      void window.bravebot.request<AgentSettings>('settings.inspect', { session })
+        .then(result => { if (current) setSwarm(result.ok?.swarm?.enabled === true) })
+        .catch(() => {}) // Guidance is optional when settings are unavailable.
+    }
+    return () => { current = false }
+  }, [session, hasBoard])
+  const example = 'Use a team board to review the API and desktop separately, then compare the findings.'
   return <Modal title="Agents" size="md" onClose={onClose} className="agents-view"
     subtitle="Agents this conversation has started. Open a turn in the conversation to read what one did."
     actions={<Button kind="filled" onClick={onClose} data-test="agents-done">Done</Button>}>
@@ -29,5 +49,12 @@ export function Agents({ agents, onClose }: { agents: readonly AgentEntry[]; onC
         </div>
         <span className="agent-state" data-state={agent.state}>{STATE[agent.state]}</span>
       </li>)}</ul>}
+    {swarm && !hasBoard && <div className="settings-box" data-test="swarm-guidance">
+      <strong>Swarm mode is on</strong>
+      <p>When the planner creates a team board, you can open it from the conversation header.</p>
+      <div className="settings-actions"><span>{example}</span>
+        <CopyButton text={() => example} label="Copy example prompt" data-test="swarm-copy-example" />
+      </div>
+    </div>}
   </Modal>
 }

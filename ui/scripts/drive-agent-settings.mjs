@@ -8,7 +8,8 @@ const profile = mkdtempSync(join(tmpdir(), 'bravebot-agent-settings-profile-'))
 const directory = mkdtempSync(join(tmpdir(), 'bravebot-agent-settings-project-'))
 const output = join(tmpdir(), 'bravebot-agent-settings')
 mkdirSync(output, { recursive: true })
-const app = await electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--ozone-platform=x11'] : []), `--user-data-dir=${profile}`], cwd: process.cwd(), timeout: 40000 })
+const app = await electron.launch({ args: ['.', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
+  ...(process.platform === 'linux' ? ['--ozone-platform=x11'] : []), `--user-data-dir=${profile}`], cwd: process.cwd(), timeout: 40000 })
 let page
 try {
   page = await app.firstWindow()
@@ -19,6 +20,7 @@ try {
   page.on('pageerror', e => errors.push(e.message))
   await app.evaluate(({ ipcMain, BrowserWindow }, directory) => {
     const report = { build: 'bravebot 0.9.0 fixture', configured: true, problem: null, model: 'local/test', brave: false, bedrock: false, providers: [{ name: 'Local', key: 'gateway:local', credential: 'not required' }], selected: null, layers: [], overrides: [], logs: { directory: '/test/.bravebot/logs', writing: true, level: 'error' }, managed: { path: '/etc/bravebot/managed.json', keys: ['provider'] }, network: { roots: ['/test/roots.pem'], problem: null, trustsNothing: false, proxy: 'proxy.example:8080', authenticated: true, unusableProxy: null, noProxy: 'localhost' } }
+    report.swarm = { enabled: false, source: 'default', writable: true }
     // Figures that are not the agent's real ones, so a placeholder that held its own would not match them.
     const defaultFor = { 'turn-started': 41, 'tool-finished': 42, 'turn-finished': 43, 'prompt-shown': 44, 'checkout-made': 46, 'compacted': 47, 'session-started': 45, 'session-ended': 7 }
     const accounts = [
@@ -42,8 +44,15 @@ try {
       if (method === 'session.open') return { ok: { session: `s-${params.id}`, model: 'local/test', record: { ...rows.find(r => r.id === params.id), turns: 0, tokens: 0 }, said: [], todos: {}, trust: { known: true, rules: [] }, archived: 0, contextTokens: 0 } }
       if (method === 'models.list') return { ok: { models: [{ id: 'local/test', name: 'Test model', provider: 'Local', premium: false, contextWindow: 32000 }], defaultModel: 'local/test', warnings: [] } }
       if (method === 'settings.inspect') return { ok: report }
+      if (method === 'settings.swarm.set') {
+        if (state.swarmFailure) return { error: { code: 'state_unusable', message: 'Could not save swarm mode.' } }
+        report.swarm = { enabled: params.enabled, source: 'home', writable: true }
+        return { ok: report.swarm }
+      }
       if (method === 'session.limit') return { ok: { limit: null, spent: 0 } }
       if (method === 'session.variant') return { ok: { model: 'local/test', offered: [], variant: null } }
+      if (method === 'session.agent') return { ok: { definition: null, source: null, offered: [], fixed: false } }
+      if (method === 'loops.list') return { ok: { loops: [], soonest: null } }
       if (method === 'accounts.list') return { ok: { accounts: state.accounts } }
       if (method === 'accounts.signOut') {
         state.signOuts.push(params)
@@ -62,7 +71,13 @@ try {
     // Stands in for the main process asking `diagnostic_log.set`; the report then states the level.
     state.levels = []
     replace('bravebot:diagnostic-log:set-level', (_, level) => { state.levels.push(level); report.logs.level = level; return { level, writing: report.logs.writing } })
-    replace('bravebot:settings:select', (_, clear) => { report.selected = clear ? null : '/test/override.json'; report.layers = clear ? [] : [report.selected]; return report })
+    replace('bravebot:settings:select', (_, clear) => {
+      report.selected = clear ? null : '/test/override.json'
+      report.layers = clear ? [] : [report.selected]
+      if (!clear) state.savedSwarm = report.swarm
+      report.swarm = clear ? state.savedSwarm : { enabled: true, source: 'selected', writable: false }
+      return report
+    })
     replace('bravebot:hooks:save', (_, text, expected) => {
       if (state.conflict || expected !== state.hooks.text) throw new Error('File changed since this editor opened. Reopen it to review the latest version.')
       state.hooks = { ...state.hooks, text, hooks: JSON.parse(text).hooks.map(hook => ({ tool: null, ...hook, firesForNothing: Boolean(hook.tool) && hook.on !== 'tool-finished' })) }
@@ -99,6 +114,21 @@ try {
   await dialog.getByText('Locked by your administrator: provider', { exact: true }).waitFor()
   await dialog.getByText('proxy.example:8080 · authenticated', { exact: true }).waitFor()
   await snap('01-connection')
+  const swarm = dialog.locator('[data-test="swarm-switch"]')
+  assert.equal(await swarm.evaluate(el => el.checked), false)
+  await swarm.click()
+  await dialog.getByText(/Saved in your settings/).waitFor()
+  assert.equal(await swarm.evaluate(el => el.checked), true)
+  await swarm.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await page.mouse.move(1, 1)
+  await snap('swarm-enabled')
+  await app.evaluate(() => { globalThis.agentSettingsFixture.state.swarmFailure = true })
+  await swarm.click()
+  await dialog.locator('[data-test="swarm-error"]').waitFor()
+  assert.equal(await swarm.evaluate(el => el.checked), true)
+  await app.evaluate(() => { globalThis.agentSettingsFixture.state.swarmFailure = false })
+  await swarm.click()
+  await dialog.locator('[data-test="swarm-settings"]').getByText('Off', { exact: true }).waitFor()
   // The diagnostic log directory is named before any log exists. The window shows the bridge's
   // string, and says why there is none when this process writes no log.
   const diagnostics = dialog.locator('.settings-block').filter({ has: page.getByRole('heading', { name: 'Diagnostics', exact: true }) })
@@ -281,11 +311,17 @@ try {
   await accounts.getByText('Signed in to AWS Bedrock (dev).', { exact: true }).waitFor()
   await dialog.locator('[data-test="settings-page-agent"]').click()
   await dialog.getByRole('button', { name: 'Choose settings file…' }).click()
+  await dialog.locator('[data-test="swarm-settings"]').getByText('/test/override.json', { exact: true }).waitFor()
+  assert.equal(await swarm.evaluate(el => el.checked && el.disabled), true)
   await dialog.getByRole('button', { name: 'Clear override' }).waitFor({ state: 'visible' })
   // Leo draws the button inside a shadow root, so wait on the role query, which pierces it.
   for (let tries = 0; tries < 100 && !(await dialog.getByRole('button', { name: 'Clear override' }).isEnabled()); tries++) await page.waitForTimeout(100)
   await dialog.getByRole('button', { name: 'Clear override' }).click()
   await dialog.getByText('No override selected', { exact: true }).waitFor()
+  await page.waitForFunction(() => {
+    const control = document.querySelector('[data-test="swarm-switch"]')
+    return control && !control.checked && !control.disabled
+  })
   await dialog.getByText('No hooks configured.', { exact: true }).waitFor()
   await dialog.getByRole('button', { name: 'Add hook', exact: true }).click()
   // The timeout field shows the bound the agent reported for the entry's moment, not a figure of the panel's own.
@@ -363,7 +399,8 @@ try {
   await page.waitForFunction(() => document.activeElement === document.querySelector('.agent-settings-open'), null, { timeout: 2000, polling: 100 })
   await page.locator('.session').filter({ hasText: 'Agent settings a' }).click()
   await page.getByText('Context not yet measured', { exact: true }).waitFor()
-  await page.getByRole('button', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'File watches…', exact: true }).click()
+  await page.locator('[data-test="conversation-more"]').click()
+  await page.getByRole('menuitem', { name: 'File watches…', exact: true }).click()
   const watches = page.getByRole('dialog', { name: 'File watches', exact: true })
   await watches.getByRole('textbox', { name: 'Project file', exact: true }).fill('src/example.ts')
   await watches.getByRole('button', { name: 'Watch file', exact: true }).click()
@@ -424,5 +461,12 @@ try {
   await snap('06-narrow-settings')
   assert.deepEqual(errors, [])
   console.log('PASS: connection and managed diagnostics, settings override, hook editing/conflicts, watches, automatic turns, approval evidence, background cancellation, context, stable failures, narrow layout and focus restoration')
-} catch (error) { if (page) await page.screenshot({ path: join(output, 'failure.png') }); throw error }
+} catch (error) {
+  if (page) {
+    const fault = page.locator('[data-test="window-fault-details"] pre')
+    if (await fault.count()) console.error(await fault.textContent())
+    await page.screenshot({ path: join(output, 'failure.png') })
+  }
+  throw error
+}
 finally { await app.close() }

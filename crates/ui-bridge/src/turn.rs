@@ -314,6 +314,9 @@ fn locked<T>(slot: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Tells a front-end what a turn is doing.
 pub struct BridgeReporter {
+    pub(crate) board_live: crate::board::Live,
+    pub(crate) board_swarm: bool,
+    pub(crate) board_limit: u32,
     /// Owned only while the session runs its turn. Never sent to the window.
     pub(crate) board_record: Option<bravebot_session::sessions::Handle>,
     spent: Option<bravebot_agent::Spent>,
@@ -361,6 +364,9 @@ impl BridgeReporter {
     pub fn new(emitter: Emitter, session: impl Into<String>) -> Self {
         Self {
             emitter,
+            board_live: crate::board::Live::default(),
+            board_swarm: false,
+            board_limit: 0,
             board_record: None,
             spent: None,
             session: session.into(),
@@ -623,38 +629,17 @@ impl Reporter for BridgeReporter {
         self.say("turn.interjected", json!({ "prompt": said }));
     }
 
-    fn save_board(&mut self, rows: Vec<bravebot_agent::conversation::StoredTask>) {
+    fn save_board(&mut self, rows: bravebot_agent::conversation::StoredBoard) {
         if let Some(handle) = &mut self.board_record {
             handle.save_board(rows);
         }
     }
 
     fn board_changed(&mut self, board: bravebot_core::board::Snapshot) {
-        use bravebot_core::board::Wait;
-        let groups = board.groups.map(|group| {
-            let tasks: Vec<_> = group
-                .tasks
-                .iter()
-                .map(|task| {
-                    let waiting = match &task.waiting {
-                        None => Value::Null,
-                        Some(Wait::Slot) => json!("slot"),
-                        Some(Wait::Dependencies {
-                            unfinished,
-                            blocked_by,
-                        }) => {
-                            json!({"unfinished": unfinished, "blockedBy": blocked_by})
-                        }
-                    };
-                    json!({
-                        "id": task.id, "delegate": task.delegate.map(|id| id.to_string()),
-                        "elapsedMillis": task.elapsed.as_millis(), "waiting": waiting
-                    })
-                })
-                .collect();
-            json!({"status": group.status.as_str(), "count": group.count(), "tasks": tasks})
-        });
-        self.say("board", json!({"groups": groups}));
+        let view = self
+            .board_live
+            .event(board, self.board_swarm, self.board_limit);
+        self.say("board", view);
     }
 
     fn todos(&mut self, rows: Vec<Row>) {

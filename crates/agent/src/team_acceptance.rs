@@ -61,13 +61,23 @@ pub fn question(producer: &Named<'_>, reviewer: &Named<'_>, protected: &[String]
     )
 }
 
+const KEY_PREFIX: &str = "team acceptance ";
+
+/// Only a checkpoint has this driver-issued one-use key. Ordinary prompts always
+/// carry the kernel's length-prefixed canonical key, regardless of their wording.
+/// This tag only identifies the card for display. Approval still requires a choice.
+pub fn is_checkpoint(asking: &Asking) -> bool {
+    matches!(asking.prompts.as_slice(), [prompt] if prompt.key.strip_prefix(KEY_PREFIX)
+        .is_some_and(|serial| serial.parse::<u64>().is_ok()))
+}
+
 /// Give each prompt a key no other prompt has had, so an interface that remembers an answer by
 /// key puts this one to the person again. An acceptance is about one pair of attempts, and an
 /// answer remembered under the question's own key would answer the same words about a later pair.
 pub fn asked_afresh(asking: &mut Asking) {
     static ASKED: AtomicU64 = AtomicU64::new(0);
     for prompt in &mut asking.prompts {
-        prompt.key = format!("team acceptance {}", ASKED.fetch_add(1, Ordering::Relaxed));
+        prompt.key = format!("{KEY_PREFIX}{}", ASKED.fetch_add(1, Ordering::Relaxed));
     }
 }
 
@@ -149,7 +159,9 @@ mod tests {
                 &["c".to_string()],
             )]);
             let mut asking = bravebot_core::ask::asking(&series);
+            assert!(!is_checkpoint(&asking));
             asked_afresh(&mut asking);
+            assert!(is_checkpoint(&asking));
             asking.prompts[0].key.clone()
         };
         assert_ne!(one(()), one(()));

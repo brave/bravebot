@@ -5,6 +5,7 @@ are in [setup](setup.md) and [development](development.md); the protocol underne
 [`phase-0-rpc-protocol.md`](phase-0-rpc-protocol.md).
 
 - [What it looks like](#what-it-looks-like), [the header](#the-conversation-header) and [where notices go](#where-notices-go)
+- [Swarm mode and the team board](#swarm-mode-and-the-team-board)
 - [Turn notices, usage and audit](#turn-notices-usage-and-audit)
 - [Forking, and export](#forking)
 - [Undo and rewind](#undo-and-rewind)
@@ -114,8 +115,8 @@ Beside the fold toggle, the header shows the bot's face for a bot's conversation
 the project (the full path is its tooltip), and the conversation's title. A bot's conversation with
 no project shows no project chip and no vetting chip. Its context panel holds the bot's details,
 with its face, name, purpose and memory, in place of the files and plan. A **Vetting on** chip appears at
-the right while auto-vetting is on. Three controls sit after it, before the context panel's
-toggle:
+the right while auto-vetting is on. When the conversation has a [team board](#swarm-mode-and-the-team-board),
+its button shows how work is going. The header also holds these controls:
 
 - **Find** (`⌘F`) opens the find bar over the transcript and searches the current
   conversation. Enter steps to the next match, Shift+Enter to the previous, Esc closes it. The
@@ -128,6 +129,33 @@ toggle:
 
 A bot's own page has a header of its face and its name, with a search over its conversations and
 the context panel's toggle.
+
+### Swarm mode and the team board
+
+**Swarm mode** is off by default. Turn it on under **Settings → Agent settings → Run settings**.
+The change applies to future turns in both the desktop app and terminal. If a selected settings
+file controls the switch, the row names it. Clear the override to edit your home preference.
+Agents on a team can exchange text without asking each time. Parallel work can use more tokens.
+
+Send a request such as “Use a team board to review the API and desktop separately, then compare
+the findings.” The planner decides when to create a board. **Agents** lists delegates even when
+there is no board. **Plan** still shows the planner's checklist.
+
+Open **Team board** in the conversation header. It uses the right inspector, or a dialog if the
+inspector is folded or the window is narrow. Expand a task id to follow **Depends on**, **Needed by**
+and **Blocked by** links. A dash for a restored task means timing is unavailable. When a task needs
+acceptance, **View acceptance question** takes you to the question in the conversation.
+
+- **Change** sets how many tasks may run together on this board, from 0 to 64. The turn's delegate
+  limit still applies. Lowering the target lets active tasks finish.
+- **Hold new starts** sets the target to zero. **Resume…** lets you choose a positive target.
+  Between turns, **Apply and run ready tasks** tells you that applying the target starts a turn.
+- Between turns, **Retry…** shows the earlier outcomes of an eligible failed or stopped task and
+  the tasks waiting on it. Review the full list before choosing **Retry task**. Earlier writes or
+  external actions may happen again. Current permissions and remaining limits still apply.
+
+Closing the board leaves the work running. Reopen it from the same conversation. With swarm
+mode off you can still read a saved board.
 
 ### The composer's footer
 

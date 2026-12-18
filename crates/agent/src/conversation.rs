@@ -727,7 +727,7 @@ impl Conversation {
     }
 
     /// The same record for a live update and a completed turn (DELEGATE-41).
-    pub fn stored_board(&self) -> Vec<StoredTask> {
+    pub fn stored_board(&self) -> StoredBoard {
         let mut rows: Vec<_> = self
             .board
             .rows()
@@ -738,7 +738,11 @@ impl Conversation {
             first.board_target = Some(self.board.target());
             first.board_revision = Some(self.board.revision());
         }
-        rows
+        StoredBoard {
+            rows,
+            revision: self.board.revision(),
+            acceptance: self.board.acceptance_row().map(StoredAcceptance::from_row),
+        }
     }
 
     /// The board, for the driver to set a task's status from what it observed (DELEGATE-37).
@@ -2334,6 +2338,24 @@ pub struct Snapshot {
     pub acceptance: Option<StoredAcceptance>,
 }
 
+/// The board-only part of a session save. Always replace the rows and the matching
+/// checkpoint together so a crash cannot separate protected work from its gate.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoredBoard {
+    pub rows: Vec<StoredTask>,
+    pub revision: u64,
+    pub acceptance: Option<StoredAcceptance>,
+}
+
+impl StoredBoard {
+    /// Update only board state. Leave the last committed conversation intact.
+    pub fn apply_to(self, snapshot: &mut Snapshot) {
+        snapshot.board = self.rows;
+        snapshot.board_revision = self.revision;
+        snapshot.acceptance = self.acceptance;
+    }
+}
+
 /// A board's checkpoint as the session record holds it ([`bravebot_core::board::AcceptanceRow`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredAcceptance {
@@ -2389,7 +2411,7 @@ impl StoredAcceptance {
 /// `(T,pub)` ([`bravebot_core::board::Row`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredTask {
-    /// Board metadata goes on the first row so checkpoints still replace one array.
+    /// Keep first-row metadata for compatibility with earlier session readers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board_target: Option<usize>,
     /// The board's revision (TEAMBOARD-6), on the first row with `board_target`, so a checkpoint
@@ -2546,6 +2568,7 @@ impl Conversation {
     /// rather than part of the exchange, and writing it down would stack another copy on every
     /// resume while the one already there named a shorter list than the session had by then.
     pub fn snapshot(&self) -> Snapshot {
+        let board = self.stored_board();
         Snapshot {
             messages: self
                 .messages
@@ -2574,9 +2597,9 @@ impl Conversation {
                 .count(),
             left_out: self.out_of_request(),
             pinned: self.pinned.clone(),
-            board: self.stored_board(),
-            board_revision: self.board.revision(),
-            acceptance: self.board.acceptance_row().map(StoredAcceptance::from_row),
+            board: board.rows,
+            board_revision: board.revision,
+            acceptance: board.acceptance,
         }
     }
 

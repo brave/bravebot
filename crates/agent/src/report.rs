@@ -1509,7 +1509,7 @@ pub trait Reporter {
 
     /// Save the parent board before the driver continues (DELEGATE-41). The record
     /// can include reports and must never be forwarded as a display event.
-    fn save_board(&mut self, _rows: Vec<crate::conversation::StoredTask>) {}
+    fn save_board(&mut self, _rows: crate::conversation::StoredBoard) {}
 
     /// The driver's read-only task graph changed (DELEGATE-53).
     fn board_changed(&mut self, _snapshot: bravebot_core::board::Snapshot) {}

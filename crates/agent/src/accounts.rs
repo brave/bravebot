@@ -903,6 +903,16 @@ pub fn write_settings(
     Ok(())
 }
 
+/// Save the person's swarm preference. The caller supplies the writable state
+/// directory, never a settings file from the checkout or a window request.
+pub fn save_swarm_in(state: &Path, enabled: bool) -> Result<(), SettingsNotWritten> {
+    let file = bravebot_config::user_settings_file(state);
+    let mut destination = bravebot_config::import::Destination::open(&file)
+        .map_err(SettingsNotWritten::Unwritable)?;
+    destination.set_swarm(enabled);
+    write_settings(&destination)
+}
+
 /// Why [`save_tip_of_the_day`] could not write the preference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TipOfTheDayNotSaved {
@@ -1256,6 +1266,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("a scratch directory");
         path
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn swarm_preference_keeps_other_keys_and_refuses_a_broken_document() {
+        let state = scratch("swarm-preference");
+        let file = bravebot_config::user_settings_file(&state);
+        save_swarm_in(&state, true).expect("create preferences");
+        assert!(bravebot_config::Settings::layered(Some(state.clone()), None, None).swarm());
+        std::fs::write(&file, r#"{"swarm":true,"unknown":[1,2]}"#).expect("settings");
+        save_swarm_in(&state, false).expect("update preferences");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).expect("read")).expect("object");
+        assert_eq!(saved, serde_json::json!({"swarm":false,"unknown":[1,2]}));
+        std::fs::write(&file, "{broken").expect("invalid settings");
+        assert!(save_swarm_in(&state, true).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("still there"),
+            "{broken"
+        );
+        assert!(
+            save_swarm_in(&file, true).is_err(),
+            "a file cannot be a state directory"
+        );
     }
 
     /// STATE-1 and IMPORT-7: a link another process planted at a name the settings temporary could

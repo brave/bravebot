@@ -44,6 +44,131 @@
 }
 .inspector-title strong { flex: 1; min-width: 0; font-weight: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* A board has its own scroll position. The existing context panels stay mounted behind it. */
+.team-board-open {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: var(--leo-spacing-m);
+  -webkit-app-region: no-drag;
+}
+.team-board {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font: var(--type-meta);
+  color: var(--ink-secondary);
+}
+.team-board-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0 var(--leo-spacing-xl) var(--leo-spacing-l);
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--border-subtle);
+  font: var(--type-meta-strong);
+  font-variant-numeric: tabular-nums;
+}
+.team-board [data-status="running"] .panel-title { color: var(--accent-text); }
+.team-board [data-status="failed"] .panel-title { color: var(--status-error-ink); }
+.team-board [data-status="finished"] .panel-title { color: var(--status-success-ink); }
+.team-board ul { list-style: none; margin: 0; padding: 0 var(--leo-spacing-xl) var(--leo-spacing-m); }
+.team-board li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--leo-spacing-xs) var(--leo-spacing-m);
+  padding: var(--leo-spacing-m) 0;
+  user-select: text;
+}
+.team-board li + li { border-top: 1px solid var(--border-hairline); }
+.team-board li strong { min-width: 0; font: var(--type-code); color: var(--ink-primary); }
+.team-board li .num { margin-left: auto; font: var(--type-caption); }
+.team-board .board-wait { flex-basis: 100%; font: var(--type-caption); }
+.team-board progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: var(--leo-spacing-s);
+  margin-top: var(--leo-spacing-m);
+  border: none;
+  overflow: hidden;
+  border-radius: var(--radius-chip);
+}
+.team-board progress::-webkit-progress-bar { background: var(--surface-sunken); }
+.team-board progress::-webkit-progress-value { background: var(--ink-accent); }
+.board-controls { margin-top: var(--leo-spacing-l); }
+.board-controls p, .board-edit p { margin: var(--leo-spacing-m) 0 0; font: var(--type-meta); }
+.board-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--leo-spacing-m);
+  font: var(--type-meta);
+}
+.board-actions b { color: var(--ink-primary); }
+.board-hold { margin-left: auto; }
+.board-controls [role="alert"] { color: var(--status-error-ink); }
+.board-edit {
+  display: grid;
+  gap: var(--leo-spacing-l);
+  padding: var(--leo-spacing-xl);
+  line-height: 1.5;
+}
+.board-edit > strong { font: var(--type-body-strong); color: var(--ink-primary); }
+.board-edit .board-actions { justify-content: flex-end; }
+.board-edit .board-warning { position: sticky; bottom: 0; }
+.board-edit .board-affected {
+  max-height: min(26vh, 14rem);
+  overflow-y: auto;
+  padding: var(--leo-spacing-s) var(--leo-spacing-l);
+  background: var(--surface-sunken);
+  border-radius: var(--leo-radius-m);
+  font: var(--type-code);
+  color: var(--ink-primary);
+}
+.board-warning {
+  color: var(--status-warning-ink);
+  background: var(--status-warning-bg);
+  padding: var(--leo-spacing-m) var(--leo-spacing-l);
+  border-radius: var(--leo-radius-m);
+}
+.board-task, .board-links button {
+  padding: 0;
+  border: 0;
+  background: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: var(--ink-primary);
+  font: var(--type-code);
+  cursor: pointer;
+}
+.board-task {
+  display: flex;
+  align-items: center;
+  gap: var(--leo-spacing-s);
+  scroll-margin-top: 12rem;
+  --leo-icon-size: var(--icon-control);
+  --leo-icon-color: var(--ink-tertiary);
+}
+.board-task:hover, .board-task[aria-expanded=true], .board-links button { color: var(--ink-link); }
+.board-task:hover, .board-links button:hover { text-decoration: underline; }
+.board-detail {
+  flex-basis: 100%;
+  padding: var(--leo-spacing-m);
+  margin-block: var(--leo-spacing-s);
+  background: var(--surface-sunken);
+  border-radius: var(--leo-radius-m);
+  display: grid;
+  gap: var(--leo-spacing-m);
+  font: var(--type-caption);
+}
+.board-links { display: flex; flex-wrap: wrap; gap: var(--leo-spacing-s); align-items: baseline; }
+.board-links button { font: var(--type-caption-strong); }
+.team-board [data-test="board-question"] { margin-top: var(--leo-spacing-m); }
+
 /* ---------------------------------------------------------------- panels
 
    A title with its count and a fold, then what it holds, 8px under it; a divider between them. */

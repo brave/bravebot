@@ -155,6 +155,20 @@ matter:
 - After building, `node scripts/drive-agents.mjs`: the Agents list with a finished agent's note
   under its task and none under a working one's (VIEW-36, GROUND-3), saved in light and dark to
   `/tmp/bravebot-ui`, using an isolated profile and synthetic events.
+- From `ui`, run `node --test scripts/team-board.test.mjs scripts/agent-settings.test.mjs scripts/agents.test.mjs scripts/session-directory.test.mjs`
+  for board state, the swarm switch, the separate Agents view and the renderer method list.
+  After building, use `node scripts/drive-agent-settings.mjs` to check the switch, a failed
+  save and a selected override. Use `node scripts/drive-team-board.mjs` for the board UI with a
+  mocked bridge (`make check-ui-walkthrough`).
+- With the debug bridge and desktop built, `node scripts/drive-team-board-live.mjs` runs the real
+  bridge and agent with an isolated profile and a local model service. It checks a dependency,
+  a hold during a running task, release into a new turn, the tool-free report and reopening the
+  saved board without another model call. This is part of `make check-ui-linux-drivers`.
+- For an end-to-end check, open two chats with an isolated home. Enable swarm, create a board
+  in one chat, append a dependent task, then hold and resume. Check a declined and an accepted
+  checkpoint, cancel a retry preview and confirm a fresh one. Switch chats and reopen the first.
+  Check that no task or pending action crosses chats. Exercise the keyboard in a narrow window
+  and review both themes. Distinguish simulated bridge events from a run through the real driver.
 - `cargo test --all` and `cargo clippy --all-targets --all-features -- -D warnings`: bridge
   and secure-file helper gates, including deterministic parent-directory replacement attacks.
 - After building, `node scripts/drive-ux-acceptance.mjs`, `node scripts/drive-bot-history.mjs`,
@@ -386,12 +400,12 @@ These pass `--user-data-dir` with a temporary profile, so the app's own state is
 `drive-conversation-workflow`, `drive-exposure`, `drive-fetch`, `drive-language`, `drive-language-server`,
 `drive-manual-walkthrough`, `drive-mcp`, `drive-menu`, `drive-models`, `drive-models-live`, `drive-note-changelog-awake`,
 `drive-permission-mode`, `drive-plugins`, `drive-remembered-trust`, `drive-rewind`, `drive-rule-check`, `drive-rules`, `drive-sandbox-mode`,
-`drive-secure-files`, `drive-session-list`, `drive-spend-limit`, `drive-shown`, `drive-turn-details`,
+`drive-secure-files`, `drive-session-list`, `drive-spend-limit`, `drive-shown`, `drive-team-board`, `drive-team-board-live`, `drive-turn-details`,
 `drive-ux-acceptance`, `drive-vetting`, `drive-visual`, `drive-window-lifecycle` and `drive-perf`.
 
 `drive-at-mentions`, `drive-background`, `drive-compact`, `drive-connectors`, `drive-drop`, `drive-exposure`, `drive-fetch`,
 `drive-language-server`, `drive-manual-walkthrough`, `drive-mcp`, `drive-menu`, `drive-note-changelog-awake`, `drive-paste`,
-`drive-permission-mode`, `drive-plugins`, `drive-remembered-trust`, `drive-rewind`, `drive-rule-check`, `drive-rules`, `drive-sandbox-mode`, `drive-spend-limit` and `drive-vetting`
+`drive-permission-mode`, `drive-plugins`, `drive-remembered-trust`, `drive-rewind`, `drive-rule-check`, `drive-rules`, `drive-sandbox-mode`, `drive-spend-limit`, `drive-team-board-live` and `drive-vetting`
 launch through `scripts/drive-world.mjs`, whose `launchWorld` always passes `--user-data-dir`, with
 the temporary profile its caller made. `drive-manual-walkthrough`, `drive-note-changelog-awake`, `drive-remembered-trust`,
 `drive-rewind` and `drive-vetting` keep their own fixtures and take from it the launch, the
@@ -424,7 +438,7 @@ the launch alone, for a driver that has to do something before it opens the proj
 profile. Both close the app if a step after the launch fails.
 
 `drive-agents`, `drive-answer-note`, `drive-background-sessions`, `drive-close-chat`, `drive-conversation-workflow`, `drive-perf`,
-`drive-session-list`, `drive-shown`, `drive-turn-details`, `drive-unconfined-run`,
+`drive-session-list`, `drive-shown`, `drive-team-board`, `drive-turn-details`, `drive-unconfined-run`,
 `drive-ux-acceptance`, `drive-visual` and `drive-window-lifecycle` replace the bridge and launch
 through `scripts/drive-mock.mjs`. `launchMocked({ profile, env, args, x11, timeout, viewport })` always
 passes `--disable-renderer-backgrounding`, `--disable-background-timer-throttling` and

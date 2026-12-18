@@ -780,6 +780,8 @@ fn a_turn(
 ) -> Work {
     let (_answers, receiver) = mpsc::channel();
     Work {
+        board: Default::default(),
+        board_action: None,
         emitter,
         session: "test".into(),
         project: workspace.root().to_path_buf(),

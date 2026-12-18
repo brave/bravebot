@@ -67,6 +67,8 @@ enum Stored {
 )]
 struct Open {
     project: PathBuf,
+    /// Beside the state held by a worker so a target edit never waits on an approval.
+    board: board_controls::Controls,
     /// What the session carries between turns. Behind a mutex because a worker takes it
     /// for the length of a turn.
     state: Arc<Mutex<State>>,
@@ -196,6 +198,7 @@ impl Open {
     ) -> Self {
         Self {
             project,
+            board: board_controls::Controls::default(),
             folders: state.directory_paths(),
             // Measured against no budget until a turn starts, which reads it from the settings.
             reports: Arc::new(Mutex::new(crate::reports::Held::of(&state, 0))),
@@ -288,8 +291,9 @@ impl Open {
 }
 
 /// Whose line a turn's prompt is, which decides whether an `@path` in it names a file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wrote {
+    /// An operator request, checked in the bridge and rechecked by the turn driver.
+    Board(board_controls::Action),
     /// The person sent it, and each `@path` they could read in it names a file (NAME-9).
     Person,
     /// The bridge wrote it, so no `@path` in it names anything (GOAL-8).
@@ -638,6 +642,8 @@ impl Bridge {
             "pastes.check" => crate::attached::paste_check(request),
             "pastes.scale" => crate::attached::paste_scale(request),
             "pastes.clean" => crate::attached::paste_clean(request),
+            "board.get" | "board.setTarget" | "board.previewRetry" => self.board_request(request),
+            "board.cancelRetry" | "board.confirmRetry" => self.board_request(request),
             "turn.cancel" => self.cancel_turn(request),
             "turn.interject" => self.interject_turn(request),
             "session.enhance" => self.enhance_draft(request),
@@ -757,6 +763,19 @@ impl Bridge {
             "crash_reports.set" => crate::crash_reports::set(request),
             "tip_of_the_day.get" => Ok(crate::tip_of_the_day::get()),
             "tip_of_the_day.set" => crate::tip_of_the_day::set(request),
+            "settings.swarm.set" => {
+                if self.acting.is_some() || self.front_end != bravebot_agent::FrontEnd::Desktop {
+                    return Err(Failure::new(
+                        ErrorCode::NotAllowed,
+                        "Only the desktop can change swarm mode here.",
+                    ));
+                }
+                crate::settings::set_swarm(
+                    request,
+                    self.project_of(request),
+                    self.settings.as_deref(),
+                )
+            }
             "diagnostic_log.set" => crate::diagnostic_log::set(request),
             "usage_ping.notice_due" => {
                 Ok(json!({"due": bravebot_session::store::usage_ping_notice_due()}))
@@ -1072,6 +1091,8 @@ impl Bridge {
             && let Ok(state) = open.state.lock()
         {
             opened["rewind"] = json!(rewind_json(&state, &directory));
+            let settings = crate::settings::layers(Some(&directory), self.settings.as_deref());
+            opened["board"] = open.board.restore(&state, &settings);
         }
         if let Some(settled) = settled {
             opened["trust"] = settled;
@@ -1944,6 +1965,11 @@ impl Bridge {
             "branch": bravebot_session::sessions::branch_of(&project),
             "said": recounted,
             "prefill": cut.prompt,
+            "board": self.open.get(&child).and_then(|open| {
+                let state = open.state.lock().ok()?;
+                let settings = crate::settings::layers(Some(&project), self.settings.as_deref());
+                Some(open.board.restore(&state, &settings))
+            }),
             "context": snapshot.context,
             "contextTokens": snapshot.measured,
             "turns": ordinal,
@@ -2706,7 +2732,7 @@ impl Bridge {
         // showed it, each folded paste behind its marker, and the names are read there, since the
         // pasted words name no file (NAME-12).
         let mut files = files;
-        if composed.is_none() && wrote == Wrote::Person {
+        if composed.is_none() && matches!(wrote, Wrote::Person) {
             let shown = request.params.get("shown").and_then(Value::as_str);
             for named in crate::mentions::named_as_shown(&workspace, &prompt, shown)? {
                 if !files.contains(&named) {
@@ -2785,12 +2811,21 @@ impl Bridge {
         // next look (LOOP-14, SCHED-6). Only a recalled line is sent again after a wait: a loop's
         // tick and a line a front-end sent on its own account are not recalled.
         let later_look = later_look_of(
-            wrote == Wrote::Person && composed.is_none(),
+            matches!(wrote, Wrote::Person) && composed.is_none(),
             recall,
             loop_live,
             &goal,
             &watches,
         );
+        // All the usual turn gates have run. Only now may an idle release change the target.
+        let (board_action, persisted) = match wrote {
+            Wrote::Board(action) => {
+                let persisted = action.check_start(open, &config)?;
+                (Some(action), persisted)
+            }
+            Wrote::Person | Wrote::Driver => (None, None),
+        };
+        let board = open.board.worker.clone();
         let (turn_number, tokens_at_turn) = state
             .lock()
             .map(|mut s| {
@@ -2881,6 +2916,7 @@ impl Bridge {
         ));
 
         if let Some(open) = self.open.get_mut(&handle) {
+            open.board.dismiss();
             open.running = Some(running);
             open.model = model;
             open.standing = standing;
@@ -2889,6 +2925,8 @@ impl Bridge {
         self.begun.insert(handle.clone());
         self.workers_of(&handle).spawn(move || {
             work(Work {
+                board,
+                board_action,
                 model: worker_model,
                 addressing,
                 addressing_standing,
@@ -2937,7 +2975,11 @@ impl Bridge {
             });
         });
 
-        Ok(json!({ "turn": turn_number, "target": target }))
+        let mut response = json!({ "turn": turn_number, "target": target });
+        if let Some(persisted) = persisted {
+            response["persisted"] = json!(persisted);
+        }
+        Ok(response)
     }
 
     /// Ask the session's model to rewrite `draft` to be more specific, and return before it has
@@ -3770,7 +3812,7 @@ impl Bridge {
         self.reap(&handle);
         let open = self
             .open
-            .get(&handle)
+            .get_mut(&handle)
             .ok_or_else(Failure::no_such_session)?;
         if open.running.is_some() {
             return Err(Failure::new(
@@ -3828,6 +3870,7 @@ impl Bridge {
             state.rewind.record_gap(CoverageGap::BackupUnavailable);
         }
 
+        open.board.dismiss();
         state.conversation = bravebot_agent::Conversation::restored(snapshot.conversation);
         state.turns = snapshot.turns;
         state.tokens = snapshot.tokens;
@@ -3928,6 +3971,7 @@ impl Bridge {
             "contextTokens": standing.measured,
             "archived": standing.archive.len(),
             "todos": todos_json(&state.todos),
+            "board": open.board.restore(state, &settings),
             "trust": { "rules": rules_json(&state.answers.trust) },
             "rewind": rewind_json(state, &project),
         }))
@@ -6249,6 +6293,8 @@ impl RunSettings {
 /// A struct rather than a dozen arguments, because the list was the kind that grows one
 /// parameter at a time until nobody can read the call.
 struct Work {
+    board: crate::board::Live,
+    board_action: Option<board_controls::Action>,
     emitter: Emitter,
     session: String,
     project: PathBuf,
@@ -6433,6 +6479,8 @@ fn later_look_of(
 /// written down — the next question is usually about it.
 fn work(work: Work) {
     let Work {
+        board,
+        board_action,
         emitter,
         session,
         project,
@@ -6680,7 +6728,7 @@ fn work(work: Work) {
     // duration and both of these are passed by value.
     let trust = state.answers.trust.clone();
     let file_authority = bravebot_core::file_authority::FileAuthority::new(trust.clone());
-    let task = task.with_file_authority(file_authority.clone());
+    let mut task = task.with_file_authority(file_authority.clone());
     // A question asked beside this turn reads files under the turn's own authority (CMD-8).
     published.keep_files(file_authority.clone());
     published.keep_account(state.account.clone());
@@ -6704,6 +6752,10 @@ fn work(work: Work) {
     crate::running::built_in::record("turn", task.account_session().identifier());
     #[cfg(test)]
     crate::running::built_in::record_level("turn", task.effort);
+    if let Some(action) = board_action {
+        task = action.apply(task);
+    }
+    board.begin(&mut reporter, &state, &config);
     if config.swarm {
         state.handle_or_begin(&project);
         reporter.board_record = state.handle.take();
@@ -6723,6 +6775,7 @@ fn work(work: Work) {
         Some(&mut servers),
         &cancel,
     );
+    board.finish(&mut reporter, &state);
     if let Some(handle) = reporter.board_record.take() {
         state.handle = Some(handle);
     }
@@ -8390,6 +8443,76 @@ mod coverage_tests {
             Confidentiality::Public,
             "the conversation is still private after the turn that let the content out was undone"
         );
+    }
+
+    /// Opening a first-turn checkpoint and undoing a replacement both project the
+    /// restored conversation. Neither should replay work or copy private fields.
+    #[test]
+    fn a_board_checkpoint_reappears_on_open_and_rewind_without_starting_a_turn() {
+        use bravebot_agent::conversation::{StoredAcceptance, StoredBoard};
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let directory = test_profile::project("board-open-rewind");
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut record = Handle::begin(&directory, crate::FRONT, crate::agent_build());
+        record.save_board(StoredBoard {
+            rows: serde_json::from_value(json!([
+                {"id":"build","kind":"reader","title":"private","instruction":"private",
+                 "status":"finished","attempt":1,"report":"private","board_target":0},
+                {"id":"check","kind":"reader","title":"private","instruction":"private",
+                 "status":"finished","attempt":1,"dependencies":["build"],"report":"private"},
+                {"id":"ship","kind":"reader","title":"private","instruction":"private",
+                 "status":"waiting","dependencies":["check"]}
+            ]))
+            .unwrap(),
+            revision: 1,
+            acceptance: Some(StoredAcceptance {
+                producer: "build".into(),
+                reviewer: "check".into(),
+                protected: vec!["ship".into()],
+                decision: None,
+            }),
+        });
+        let id = record.id().to_owned();
+        drop(record);
+        let mut bridge = Bridge::new(Box::new(|_| {}));
+        let request = |method: &str, params| Request {
+            id: 1,
+            method: method.into(),
+            params,
+        };
+        let opened = bridge
+            .dispatch(&request(
+                "session.open",
+                json!({"directory":directory,"id":id}),
+            ))
+            .unwrap();
+        let session = opened["session"].as_str().unwrap();
+        let view = &opened["board"];
+        assert_eq!(view["target"], 0);
+        assert_eq!(view["groups"][0]["tasks"][0]["requiresAcceptance"], true);
+        assert_eq!(view["groups"][2]["tasks"][0]["timingAvailable"], false);
+        assert!(!view.to_string().contains("private"));
+        let read = request("board.get", json!({"session":session}));
+        assert_eq!(bridge.dispatch(&read).unwrap()["board"], *view);
+        {
+            let mut state = bridge.open[session].state.lock().unwrap();
+            let workspace = Workspace::new(&directory).unwrap();
+            open_rewind_point(&mut state, &workspace, "replace the board");
+            state.conversation = bravebot_agent::Conversation::new();
+        }
+        let rewound = bridge
+            .dispatch(&request(
+                "session.rewind",
+                json!({"session":session,"steps":1}),
+            ))
+            .unwrap();
+        let restored = &rewound["board"];
+        assert_eq!(restored["groups"], view["groups"]);
+        assert_ne!(restored["boardId"], view["boardId"]);
+        assert_eq!(bridge.dispatch(&read).unwrap()["board"], *restored);
+        assert!(bridge.open[session].running.is_none());
     }
 
     /// SESSION-19: a desktop rewind has no one to ask, so a path that is a protected name is
@@ -10268,6 +10391,9 @@ mod watch_tests {
 
 #[path = "folders.rs"]
 mod folders;
+
+#[path = "board_controls.rs"]
+mod board_controls;
 
 #[path = "scope.rs"]
 mod scope;

@@ -1899,6 +1899,13 @@ impl Destination {
         }
     }
 
+    /// Change only the person's top-level swarm preference.
+    pub fn set_swarm(&mut self, enabled: bool) {
+        self.root
+            .0
+            .insert(crate::settings::SWARM_KEY.to_string(), Value::Bool(enabled));
+    }
+
     /// Set `tipOfTheDay`, which controls whether Tip of the Day is shown at startup (default on).
     /// Every other key in the file is kept.
     pub fn set_tip_of_the_day(&mut self, enabled: bool) {

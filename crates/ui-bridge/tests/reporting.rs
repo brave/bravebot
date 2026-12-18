@@ -638,21 +638,30 @@ fn the_board_crosses_separately_from_the_agents_list() {
     let (mut reporter, events) = harness();
     reporter.delegate_started(delegation(7, "reader", "assigned"));
     reporter.board_changed(snapshot);
+    reporter.board_changed(Board::default().snapshot());
     reporter.turn_ended();
-    assert_eq!(names(&events), ["agents", "board", "agents"]);
+    assert_eq!(names(&events), ["agents", "board", "board", "agents"]);
     let events = events.lock().expect("not poisoned");
     assert_eq!(events[0].data["working"], 1);
-    assert_eq!(events[2].data["working"], 0);
+    assert_eq!(events[2].data, json!({"groups": [], "sequence": 2}));
+    assert_eq!(events[3].data["working"], 0);
+    assert!(events[1].data["boardId"].is_string());
     assert_eq!(
         events[1].data,
-        json!({"groups": [
+        json!({
+            "boardId":events[1].data["boardId"], "sequence":1, "target":64,
+            "limit":0, "swarm":false, "controls":false,
+            "groups": [
             {"status":"waiting","count":2,"tasks":[
-                {"id":"next","delegate":null,"elapsedMillis":0,"waiting":{"unfinished":["root"],"blockedBy":["root"]}},
-                {"id":"free","delegate":null,"elapsedMillis":0,"waiting":"slot"}
+                {"id":"next","delegate":null,"dependencies":["root"],"previous":[],
+                 "retryEligible":false,"requiresAcceptance":false,"timingAvailable":false,"elapsedMillis":0,"waiting":{"unfinished":["root"],"blockedBy":["root"]}},
+                {"id":"free","delegate":null,"dependencies":[],"previous":[],
+                 "retryEligible":false,"requiresAcceptance":false,"timingAvailable":false,"elapsedMillis":0,"waiting":"slot"}
             ]},
             {"status":"running","count":0,"tasks":[]},
             {"status":"finished","count":0,"tasks":[]},
-            {"status":"failed","count":1,"tasks":[{"id":"root","delegate":"d7","elapsedMillis":1234,"waiting":null}]},
+            {"status":"failed","count":1,"tasks":[{"id":"root","delegate":"d7","dependencies":[],"previous":[],
+                  "retryEligible":false,"requiresAcceptance":false,"timingAvailable":true,"elapsedMillis":1234,"waiting":null}]},
             {"status":"stopped","count":0,"tasks":[]}
         ]})
     );

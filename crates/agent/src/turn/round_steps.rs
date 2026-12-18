@@ -2774,12 +2774,13 @@ fn named_in_question(task: &bravebot_core::board::Task) -> crate::team_acceptanc
 /// pair is not put again this turn, so an unattended run asks once rather than every round.
 ///
 /// Only the turn the person is watching asks. A delegate has no board and no person to ask.
-pub(super) fn ask_for_acceptance<S: Sink, C: Confirmer>(
+pub(super) fn ask_for_acceptance<S: Sink, C: Confirmer, R: Reporter>(
     inputs: Inputs<'_>,
     state: &mut State<'_>,
     policy: &mut Policy<'_, S>,
     conversation: &mut Conversation,
     confirmer: &mut C,
+    reporter: &mut R,
 ) {
     use crate::team_acceptance::{Verdict, asked_afresh, question, verdict};
     use bravebot_core::ask::{self, Series};
@@ -2856,6 +2857,9 @@ pub(super) fn ask_for_acceptance<S: Sink, C: Confirmer>(
         return;
     };
     conversation.board_mut().decide(accepted);
+    // A refusal or a hold can leave no task ready to trigger another save.
+    reporter.save_board(conversation.stored_board());
+    reporter.board_changed(conversation.board().snapshot());
     policy.record_team_acceptance(
         (&producer_id, attempts.0),
         (&reviewer_id, attempts.1),

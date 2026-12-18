@@ -1,0 +1,113 @@
+// A real desktop and bravebot-rpc, with both planner and delegates served on loopback.
+// Run after building the debug bridge and Electron app, from ui/. No account is used.
+import assert from 'node:assert/strict'
+import { mkdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
+import { approveTrust, COMPOSER_IDLE, COMPOSER_INPUT, COMPOSER_SEND, SHOTS_DIR, trustQuestion } from './drive-support.mjs'
+
+const prompt = 'Review the release notes and check the links.'
+const tasks = [
+  { id: 'read-notes', kind: 'reader', title: 'Read notes', instruction: 'Review the changelog for new features.' },
+  { id: 'check-links', kind: 'reader', title: 'Check links', instruction: 'Verify the changelog links.', dependencies: ['read-notes'] },
+]
+let loaded = false
+let declared = false
+let finishReading
+const reading = new Promise(resolve => { finishReading = resolve })
+const delegates = []
+const { service, rounds } = await startModelService(async ({ body, messages }) => {
+  const planner = messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(prompt))
+  if (planner && !declared) {
+    const offered = JSON.parse(body).tools?.map(tool => tool.function.name) ?? []
+    if (!offered.includes('team_board') && offered.includes('load_tool') && !loaded) {
+      loaded = true
+      return { tool: { name: 'load_tool', arguments: { name: 'team_board', why: 'Run two dependent reviews.' } } }
+    }
+    declared = true
+    return { tool: { name: 'team_board', arguments: { tasks } } }
+  }
+  if (!planner && body.includes(tasks[0].instruction)) {
+    delegates.push(tasks[0].id)
+    await reading
+    return { content: 'The changelog describes two new features.' }
+  }
+  if (!planner && body.includes(tasks[1].instruction)) {
+    delegates.push(tasks[1].id)
+    return { content: 'All of the links are valid.' }
+  }
+  return { content: delegates.length === 2 ? 'Both checks finished.' : 'I started a review of the release notes.' }
+})
+
+const { root, project, profile, env } = makeWorld('bravebot-board-', { service, settings: { swarm: true } })
+mkdirSync(SHOTS_DIR, { recursive: true })
+let app, page, errors
+const launch = async () => {
+  ;({ app, page, errors } = await launchWorld({ profile, env, linuxArgs: ['--disable-gpu'], viewport: { width: 1440, height: 900 } }))
+}
+const at = name => page.locator(`[data-test="${name}"]`)
+const board = () => at('team-board')
+const shoot = name => page.screenshot({ path: join(SHOTS_DIR, `team-board-live-${name}.png`), animations: 'disabled' })
+const idle = async () => {
+  await page.locator(COMPOSER_IDLE).waitFor()
+  await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'hidden' })
+}
+try {
+  await launch()
+  await openProject(page, app, project)
+  await page.locator(COMPOSER_INPUT).fill(prompt)
+  await page.locator(COMPOSER_SEND).click()
+  await at('team-board-open').click()
+  await board().locator('[data-status="running"] [data-board-task="read-notes"]').waitFor()
+  await board().locator('[data-status="waiting"] [data-board-task="check-links"]').click()
+  await board().getByText('Waiting for read-notes', { exact: true }).waitFor()
+  await shoot('running')
+
+  // Leave the first delegate in flight until we know the hold reached the driver.
+  await at('board-hold').click()
+  await board().getByText('New starts are on hold.', { exact: false }).waitFor()
+  finishReading()
+  await board().getByText('New starts on hold', { exact: true }).waitFor()
+  await idle()
+  assert.deepEqual(delegates, ['read-notes'])
+  await shoot('held')
+
+  await at('board-hold').click()
+  await at('board-apply').filter({ hasText: 'Apply and run ready tasks' }).waitFor()
+  await at('board-apply').click()
+  await board().getByText('All tasks finished', { exact: true }).waitFor()
+  await idle()
+  assert.deepEqual(delegates, tasks.map(task => task.id))
+  assert.equal(JSON.parse(rounds.at(-1)).tools, undefined, 'the release report offers no tools')
+  assert.deepEqual(errors, [])
+  await app.close()
+  app = undefined
+
+  // Relaunch with the same disposable profile. This reads the saved record in a new bridge.
+  const calls = rounds.length
+  await launch()
+  await page.locator('.session').first().click()
+  const asked = trustQuestion(page)
+  await asked.waitFor({ timeout: 1500 }).catch(() => undefined)
+  if (await asked.isVisible()) await approveTrust(asked)
+  await at('team-board-open').click()
+  await board().getByText('All tasks finished', { exact: true }).waitFor()
+  const finished = board().locator('[data-status="finished"]')
+  await finished.locator('.panel-title').click()
+  await finished.locator('[data-board-task="check-links"]').click()
+  await finished.locator('.board-detail').getByRole('button', { name: 'read-notes' }).waitFor()
+  assert.equal(await finished.locator('[data-board-task]').count(), 2)
+  assert.equal(rounds.length, calls, 'opening a board starts no turn')
+  assert.deepEqual(errors, [])
+  await shoot('reopened')
+  console.log('Team board passed live hold, drain, release and persisted dependency checks.')
+} catch (error) {
+  await shoot('failure').catch(() => {})
+  console.error({ rounds: rounds.length, loaded, declared, delegates, errors })
+  throw error
+} finally {
+  finishReading()
+  await app?.close().catch(() => {})
+  service.close()
+  rmSync(root, { recursive: true, force: true })
+}

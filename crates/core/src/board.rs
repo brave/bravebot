@@ -1154,6 +1154,10 @@ mod tests {
             assert_eq!(waiting.len(), 4);
             assert_eq!(waiting[0].id, "end");
             assert_eq!(
+                waiting[0].dependencies,
+                ["left", "right", "running", "done"]
+            );
+            assert_eq!(
                 waiting[0].waiting,
                 Some(Wait::Dependencies {
                     unfinished: vec!["left".into(), "right".into(), "running".into()],
@@ -1164,6 +1168,8 @@ mod tests {
                 waiting[3],
                 TaskView {
                     id: "queued".into(),
+                    dependencies: vec!["done".into()],
+                    requires_acceptance: false,
                     eligible: false,
                     previous: Vec::new(),
                     delegate: None,
@@ -1888,6 +1894,43 @@ mod tests {
             board.awaiting_acceptance().is_none(),
             "a rejected pair is not asked again"
         );
+    }
+
+    /// A snapshot can distinguish a human hold from a dependency wait, even after
+    /// restoration when there are no longer any live delegate IDs or timings.
+    #[test]
+    fn board_view_keeps_finished_edges_and_distinguishes_acceptance() {
+        let mut board = a_checked_board();
+        run(
+            &mut board,
+            0,
+            1,
+            "private producer",
+            Label::trusted_public(),
+        );
+        run(
+            &mut board,
+            1,
+            2,
+            "private reviewer",
+            Label::trusted_public(),
+        );
+        let view = board.snapshot();
+        assert_eq!(view.groups[2].tasks[1].dependencies, ["a"]);
+        assert!(view.groups[2].tasks[1].delegate.is_some());
+        assert!(!format!("{view:?}").contains("private"));
+        for accepted in [true, false] {
+            let mut saved = board.clone();
+            saved.decide(accepted);
+            let restored = Board::restored_with(saved.rows(), saved.acceptance_row());
+            let view = restored.snapshot();
+            assert_eq!(view.groups[2].tasks[1].dependencies, ["a"]);
+            assert!(view.groups[2].tasks[1].delegate.is_none());
+            assert_eq!(view.groups[0].tasks[0].requires_acceptance, !accepted);
+            assert!(!view.groups[0].tasks[1].requires_acceptance);
+            assert_eq!(view.groups[0].tasks[2].requires_acceptance, !accepted);
+            assert_eq!(view.groups[0].tasks[2].dependencies, ["b", "f"]);
+        }
     }
 
     /// DELEGATE-50. An acceptance releases the held-back tasks whose other dependencies are met

@@ -77,6 +77,8 @@ fn check_completion(ending: &str) -> (bool, bool) {
     let (_answers, receiver) = mpsc::channel();
     let worker = std::thread::spawn(move || {
         work(Work {
+            board: Default::default(),
+            board_action: None,
             emitter,
             session: "test".into(),
             project,

@@ -1295,7 +1295,7 @@ pub fn plugin_hook_request(id: u64, request: &HookRequest) -> Value {
 /// as forms (ACP-16).
 pub fn ask_request(id: u64, asking: &Asking) -> Value {
     let total = asking.prompts.len();
-    json!({
+    let mut request = json!({
         "request": id,
         "closesWhenIdle": asking.closes_when_idle,
         "prompts": asking
@@ -1322,7 +1322,11 @@ pub fn ask_request(id: u64, asking: &Asking) -> Value {
                 })
             })
             .collect::<Vec<_>>(),
-    })
+    });
+    if bravebot_agent::team_acceptance::is_checkpoint(asking) {
+        request["teamAcceptance"] = json!(true);
+    }
+    request
 }
 
 /// Read the answers a front-end sent.
@@ -1370,8 +1374,14 @@ fn answer(value: &Value) -> Answer {
         Some(chosen) => Answer::Chosen(
             chosen
                 .iter()
-                .filter_map(Value::as_u64)
-                .map(|index| index as usize)
+                // Preserve malformed entries until fitted() can distinguish ordinary
+                // questions (drop them) from checkpoints (reject ambiguous answers).
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .unwrap_or(usize::MAX)
+                })
                 .collect(),
         ),
         None => Answer::Declined,
@@ -1396,6 +1406,14 @@ fn answer(value: &Value) -> Answer {
 /// kernel reads a short list as declines for the rest, so there is nothing to pad with and
 /// padding would be this code answering on somebody's behalf.
 pub fn fitted(answers: Vec<Answer>, asking: &Asking) -> Vec<Answer> {
+    // A checkpoint must be a single explicit choice. Truncating [0, 1] or
+    // dropping an invalid index next to 0 would manufacture an acceptance.
+    if bravebot_agent::team_acceptance::is_checkpoint(asking)
+        && (answers.len() > 1
+            || matches!(answers.first(), Some(Answer::Chosen(indices)) if indices.len() != 1))
+    {
+        return vec![Answer::Declined];
+    }
     answers
         .into_iter()
         .zip(&asking.prompts)

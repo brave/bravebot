@@ -170,6 +170,8 @@
 /* A problem with the row's choice reads under both its text and its control. */
 .settings-row-alert { grid-column: 1 / -1; }
 .settings-row-text p { margin: var(--leo-spacing-xs) 0 0; font: var(--type-body); color: var(--ink-secondary); }
+.swarm-setting { align-items: start; border-bottom: 1px solid var(--border-subtle); }
+.swarm-setting .swarm-source { margin-top: var(--leo-spacing-l); font: var(--type-meta); overflow-wrap: anywhere; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: var(--leo-spacing-m); }
 
 .hook-editor {

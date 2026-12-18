@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { SettingsGroup } from './SettingsGroup'
 import { useDelayedFlag } from '../hooks'
-import type { AgentSettings as Report, Hook, HooksDocument, Limits, Refusal } from '../../shared/agent-settings'
+import type { AgentSettings as Report, Hook, HooksDocument, Limits, Refusal, SwarmPreference } from '../../shared/agent-settings'
 import { composeHooks, unusableTimeout } from '../../shared/agent-settings'
 import { isLogLevel, type LogLevel } from '../../shared/protocol'
-import { Alert, Button, Dropdown, Icon, Input, ProgressRing } from '../nala'
+import { Alert, Button, Dropdown, Icon, Input, Label, ProgressRing, Toggle } from '../nala'
 import { Skeleton } from './Skeleton'
 const fieldText = (event: { value?: unknown; target?: EventTarget | null }): string | null => {
   if (typeof event.value === 'string') return event.value
@@ -63,6 +63,34 @@ function LimitsInForce({ limits }: { limits: Limits }): React.JSX.Element {
   </>
 }
 
+export function SwarmSetting({ value, selected, busy, problem, onChoose }: {
+  value: SwarmPreference
+  selected: string | null
+  busy: boolean
+  problem: string
+  onChoose: (enabled: boolean) => void
+}): React.JSX.Element {
+  const override = value.source === 'selected'
+  const disabled = busy || override || !value.writable
+  return <section className="settings-row swarm-setting" data-test="swarm-settings">
+    <div className="settings-row-text">
+      <h3>Swarm mode</h3>
+      <p>Let the planner split work across agents and track dependencies on a team board. Agents can send each other messages without asking each time. Parallel work may increase token usage.</p>
+      {override
+        ? <p className="swarm-source">Controlled by <span className="settings-path">{selected || 'the selected settings file'}</span>. Clear the override below to edit your preference.</p>
+        : !value.writable
+          ? <p className="swarm-source">Your settings are read-only in this session.</p>
+          : <p className="swarm-source">{value.source === 'default' ? 'Off by default' : 'Saved in your settings'} · Applies to future turns in desktop and terminal.</p>}
+    </div>
+    <div className="settings-row-control">
+      <Label color={value.enabled ? 'green' : 'neutral'}>{value.enabled ? 'On' : 'Off'}</Label>
+      <Toggle size="small" data-test="swarm-switch" aria-label="Swarm mode" checked={value.enabled} disabled={disabled}
+        onChange={({ checked }) => { if (!disabled && checked !== value.enabled) onChoose(checked) }} />
+    </div>
+    {problem && <Alert type="error" role="alert" className="settings-row-alert" data-test="swarm-error">{problem}</Alert>}
+  </section>
+}
+
 /**
  * The agent's configuration, as one page of stacked sections.
  *
@@ -74,6 +102,7 @@ export function AgentSettings({ session, onChanged, onDirty }: {
   onDirty: (dirty: boolean) => void
 }): React.JSX.Element {
   const [report, setReport] = useState<Report | null>(null)
+  const [swarmProblem, setSwarmProblem] = useState('')
   const [document, setDocument] = useState<HooksDocument | null>(null)
   const [hooks, setHooks] = useState<Hook[]>([])
   const [problem, setProblem] = useState('')
@@ -83,7 +112,7 @@ export function AgentSettings({ session, onChanged, onDirty }: {
   const showLoading = useDelayedFlag(busy && !report)
   useEffect(() => { onDirty(dirty) }, [dirty, onDirty])
   const load = async () => {
-    setBusy(true); setProblem('')
+    setBusy(true); setProblem(''); setSwarmProblem('')
     try {
       const result = await window.bravebot.request<Report>('settings.inspect', { session })
       if (result.error) throw new Error(result.error.message)
@@ -94,6 +123,20 @@ export function AgentSettings({ session, onChanged, onDirty }: {
     } catch (error) { setProblem(String(error)) } finally { setBusy(false) }
   }
   useEffect(() => { void load() }, [session])
+  const chooseSwarm = async (enabled: boolean) => {
+    setBusy(true); setSwarmProblem(''); setStatus('')
+    try {
+      const result = await window.bravebot.request<SwarmPreference>('settings.swarm.set', { enabled, session })
+      if (result.error) throw new Error(result.error.message)
+      const value = result.ok
+      if (!value || value.enabled !== enabled || value.source !== 'home') throw new Error('Could not verify swarm mode.')
+      setReport(old => old ? { ...old, swarm: value } : old)
+      onChanged()
+    } catch (error) {
+      await load()
+      setSwarmProblem(error instanceof Error ? error.message : 'Could not save swarm mode.')
+    } finally { setBusy(false) }
+  }
   /** What the agent read out of the hooks file. The panel draws that and parses nothing itself. */
   const inspectHooks = async (): Promise<HooksDocument> => {
     const result = await window.bravebot.request<HooksDocument>('hooks.inspect')
@@ -226,6 +269,8 @@ export function AgentSettings({ session, onChanged, onDirty }: {
     </SettingsGroup>
     <SettingsGroup title="Run settings">
       {report && <>
+        {report.swarm && <SwarmSetting value={report.swarm} selected={report.selected} busy={busy} problem={swarmProblem}
+          onChoose={enabled => void chooseSwarm(enabled)} />}
         <section className="settings-block"><h3>Model and connection override</h3>
           <p>Choose a JSON settings file for this app run. It applies to future turns and model discovery, and is cleared when the app exits. Running turns keep their configuration. Terminal preferences and settings-file permission grants do not change this app’s approval controls.</p>
           <div className="settings-box"><p className="settings-path">{report.selected ?? 'No override selected'}</p></div>

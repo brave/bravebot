@@ -908,6 +908,36 @@ A pending confirmation checks cancellation at most every 50 ms and resolves to r
 No approval is sent, and no additional client reply is required. Cancellation also
 covers the race where the question is registered just after the stop request.
 
+#### Team board
+
+Only the local desktop can call these methods. Each call names the open `session`.
+`boardId` and `sequence` come from the latest complete board view in §8. A stale view
+cannot change a target or select a task. Refresh with `board.get` after a refusal.
+
+| Method | Additional params | Result |
+| --- | --- | --- |
+| `board.get` | none | `{ board }`, with null for an empty board |
+| `board.setTarget` | `boardId, sequence, target, runReady` | `{ board, started, persisted }` |
+| `board.previewRetry` | `boardId, sequence, id` | `{ preview, id, status, previous, affected }` |
+| `board.cancelRetry` | `preview` | `{ started: false }` |
+| `board.confirmRetry` | `preview` | `{ board, started: true }` |
+
+The integer `target` ranges from 0 through 64. Zero holds new starts while current
+work finishes. A running swarm receives the target immediately. Set `runReady` to
+true only to authorize a new turn in an idle session with ready tasks and a positive
+target. A mismatch with the current state refuses the request. Other idle edits save
+the target without starting a turn. For idle changes, `persisted` is true when the
+checkpoint reached disk. If false, the target still applies to the open session.
+During a running turn this field is null since the worker handles the next save.
+
+A retry preview lists earlier attempt statuses in `previous` and the IDs of dependent
+tasks that could run in `affected`. The opaque `preview` string identifies one selection
+in that idle session. Choosing another, changing the target, starting a turn, rewinding
+or closing the session retires it. Confirmation consumes it and rechecks eligibility.
+The driver supplies the prompt and task definitions. Both operator turns use the
+session's normal permissions, cancellation and turn events, and finish with a report
+that offers the planner no tools.
+
 #### `turn.interject`
 
 ```json
@@ -1442,6 +1472,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `check.finished` | `{}` | `Reporter::check_finished` |
 | `hook.started` | `{ moment, program }` | `Reporter::hook_started` |
 | `hook.finished` | `{}` | `Reporter::hook_finished` |
+| `board` | complete board view below, or `{ groups: [], sequence }` to clear | board status, dependency, acceptance and target changes (DELEGATE-53) |
 | `agents` | `{ agents: [ { id, kind, task, state } ], started, working }`, `id` as the driver spells the number (`d1`, and it may repeat), `state` one of `working`, `finished`, `failed` | `Reporter::delegate_started` and `delegate_finished`, and the end of a turn or run with an agent still working; **nothing the delegate printed, its note and report dropped** (VIEW-35) |
 | `landed` | `{ call, landing }`, `call` the id of the call whose result this places, the same as on its `tool.started`, or `null` where no dispatch made the line; a client with no row of that id drops it | `Reporter::landed` |
 | `quarantined` | `Shown` | `Reporter::quarantined` |
@@ -1468,12 +1499,39 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `host.request` | `{ request, hosts }` | let programs reach hosts `sandbox.network.allowedHosts` does not list (SANDBOX-24) |
 | `path.request` | `{ request, shownPath, write, why }` | let programs reach a path outside the workspace for the session (SANDBOX-28) |
 | `plugin-hook.request` | `{ request, plugin, moment, argv, records, hidden, hiddenNote }` | run a hook a plugin carries (HOOK-11) |
-| `ask.request` | `{ request, prompts, closesWhenIdle }` | user questions; `closesWhenIdle` is true only for the planner's own `ask_user` |
+| `ask.request` | `{ request, prompts, closesWhenIdle, teamAcceptance? }` | user questions; `closesWhenIdle` is true only for the planner's own `ask_user` |
 | `trust.request` | `{ directory, shownDirectory, keeping, shownKeeping, confinedLines }` | initial project trust; `keeping` as §9 |
 | `rules.request` | `{ request, rules, grantedBefore, keeping, shownKeeping }` | grant the checkout's proposed `allow` rules, §9.1 |
 | `folder.request` | `{ request, directory, shownDirectory, named, shownNamed, remaining }` | open a directory the checkout's settings name, §9.1 |
 | `turn.done` | see §8.2 | `Ok(Outcome)` |
 | `turn.error` | see §8.3 | `Err(TurnError)` |
+
+A board view contains `{ boardId, sequence, target, limit, swarm, controls, groups }`.
+Each session publishes full replacements. `sequence` increases within the open session
+when a snapshot is published or the target changes. Discard an older view received
+after a newer one. `boardId` is an opaque string, stable across appends and fresh on
+replacement or restore. `target` is the requested concurrency (zero holds new starts).
+`limit` is the delegate ceiling. `swarm` records the mode used for this view and
+`controls` indicates support for operator actions, subject to live validation.
+Open, fork, rewind and `board.get` return null in the absence of a board.
+
+Each group has `{ status, count, tasks }` in waiting, running, finished, failed and
+stopped order. Each task exposes exactly the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `dependencies` | Task ID and all direct dependency IDs, including finished prerequisites |
+| `delegate`, `elapsedMillis`, `timingAvailable` | Delegate ID or null, elapsed time at observation and whether that timing is known |
+| `waiting` | null, `"slot"` or `{ unfinished, blockedBy }` with direct prerequisite IDs and the subset leading to failure or stop |
+| `previous`, `retryEligible` | Earlier statuses in order and whether the driver currently offers retry |
+| `requiresAcceptance` | Protected work awaiting acceptance, including before prerequisites finish |
+
+Titles, instructions, reports, messages, selection handles and credentials are omitted.
+An `ask.request` for the driver's human checkpoint alone carries `teamAcceptance: true`.
+While it is outstanding, the session's protected rows can reveal that specific `request`.
+Forget the link on settlement or turn end. Use the same `ask.reply` as for other questions.
+Only the explicit first choice accepts the producer and reviewer attempts shown. Typed
+answers, a skip or a timeout keep the gate closed. A second choice records refusal.
 
 `Activity` serialises as:
 

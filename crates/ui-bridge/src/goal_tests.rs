@@ -1740,3 +1740,111 @@ fn a_reason_with_a_line_break_adds_no_line_to_the_goals_notice() {
         ]
     );
 }
+
+/// Exercise operator turns through the same stub planner used by other driver prompts.
+fn board_controls_chat(rows: Value) -> (Served, Value) {
+    let chat = served(Answers::Done);
+    let settings = chat.bridge.settings.as_ref().unwrap();
+    let mut config: Value = serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
+    config["swarm"] = json!(true);
+    std::fs::write(settings, config.to_string()).unwrap();
+    let open = &chat.bridge.open[&chat.handle];
+    let view = {
+        let mut state = open.state.lock().unwrap();
+        let mut saved = state.conversation.snapshot();
+        saved.board = serde_json::from_value(rows).unwrap();
+        state.conversation = bravebot_agent::Conversation::restored(saved);
+        let layers = crate::settings::layers(Some(&open.project), Some(settings));
+        open.board.restore(&state, &layers)
+    };
+    (chat, view)
+}
+
+fn check_board_report(chat: &Served) {
+    assert_eq!(chat.ended(1), "turn.done");
+    let bodies = chat.bodies.lock().unwrap();
+    let report: Value = serde_json::from_str(bodies.last().unwrap()).unwrap();
+    assert!(report.get("tools").is_none());
+    assert!(
+        bodies
+            .iter()
+            .all(|body| !body.contains("renderer-injected"))
+    );
+    assert_eq!(chat.named("turn.started").len(), 1);
+}
+
+#[test]
+fn board_controls_idle_release_runs_the_ready_task_and_reports_without_tools() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut chat, view) = board_controls_chat(json!([
+        {"id":"check","kind":"reader","title":"Check","instruction":"Report back","status":"waiting"}
+    ]));
+    let session = chat.handle.clone();
+    let held = chat
+        .call(
+            "board.setTarget",
+            json!({
+                "session":session,"boardId":view["boardId"],"sequence":view["sequence"],
+                "target":0,"runReady":false,
+            }),
+        )
+        .unwrap();
+    assert_eq!(held["started"], false);
+    assert!(chat.bodies.lock().unwrap().is_empty());
+    let params = json!({
+        "session":session,"boardId":view["boardId"],"sequence":held["board"]["sequence"],
+        "target":1,"runReady":true,"prompt":"renderer-injected",
+    });
+    let released = chat.call("board.setTarget", params.clone()).unwrap();
+    assert_eq!(released["started"], true);
+    assert_eq!(released["persisted"], true);
+    assert!(chat.call("board.setTarget", params).is_err());
+    check_board_report(&chat);
+    let state = chat.bridge.open[&session].state.lock().unwrap();
+    assert_eq!(
+        state.conversation.board().tasks()[0].status().as_str(),
+        "finished"
+    );
+}
+
+#[test]
+fn board_controls_retry_runs_only_the_selected_attempt_and_its_dependents() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut chat, view) = board_controls_chat(json!([
+        {"id":"check","kind":"reader","title":"Check","instruction":"Report back","status":"failed"},
+        {"id":"after","kind":"reader","title":"After","instruction":"Report back","status":"waiting","dependencies":["check"]},
+        {"id":"other","kind":"reader","title":"Other","instruction":"Report back","status":"waiting"},
+        {"id":"done","kind":"reader","title":"Done","instruction":"Report back","status":"finished","attempt":1,"report":"Prior result"}
+    ]));
+    let session = chat.handle.clone();
+    let selection = chat
+        .call(
+            "board.previewRetry",
+            json!({
+                "session":session,"boardId":view["boardId"],"sequence":view["sequence"],"id":"check"
+            }),
+        )
+        .unwrap();
+    assert_eq!(selection["affected"], json!(["after"]));
+    let params = json!({"session":session,"preview":selection["preview"],"prompt":"renderer-injected","id":"other"});
+    assert_eq!(
+        chat.call("board.confirmRetry", params.clone()).unwrap()["started"],
+        true
+    );
+    assert!(chat.call("board.confirmRetry", params).is_err());
+    check_board_report(&chat);
+    let state = chat.bridge.open[&session].state.lock().unwrap();
+    let rows = state.conversation.snapshot().board;
+    assert_eq!(rows[0].previous, ["failed"]);
+    assert_eq!(rows[0].status, "finished");
+    assert_eq!(rows[1].status, "finished");
+    assert_eq!(rows[2].status, "waiting");
+    assert_eq!(rows[3].status, "finished");
+    assert_eq!(rows[3].attempt, 1);
+    assert_eq!(rows[3].report.as_deref(), Some("Prior result"));
+    assert!(rows[3].previous.is_empty());
+}

@@ -68,8 +68,8 @@ struct Boards(Vec<Snapshot>, Vec<Vec<StoredTask>>);
 impl bravebot_agent::report::Reporter for Boards {
     fn todos(&mut self, _: Vec<bravebot_core::todo::Row>) {}
 
-    fn save_board(&mut self, rows: Vec<StoredTask>) {
-        self.1.push(rows);
+    fn save_board(&mut self, board: bravebot_agent::conversation::StoredBoard) {
+        self.1.push(board.rows);
     }
 
     fn board_changed(&mut self, board: Snapshot) {

@@ -23,6 +23,8 @@ import type {
 } from '../shared/protocol'
 import { Sidebar } from './components/Sidebar'
 import { Agents } from './components/Agents'
+import { useTeamBoard } from './components/TeamBoard'
+import { readBoard } from './team-board'
 import { SessionInfo, firstChat } from './components/Sessions'
 import { FIND_EVENT, FOCUS_COMPOSER_EVENT, Transcript } from './components/Transcript'
 import { Context } from './components/Context'
@@ -365,6 +367,7 @@ export function App(): React.JSX.Element {
       const picked = bot ? null : pickedModel(summary.directory, summary.id)
       setLive(newLive({
         handle: opened.session,
+        board: readBoard(opened.board),
         staging: restaged(undefined, conversationPreferences(conversationKey(summary.directory, summary.id)).folded),
         ...reopenedModel(bot?.model, picked, opened.model),
         summary: {
@@ -1115,6 +1118,7 @@ export function App(): React.JSX.Element {
         // so letting go of it before asking would be asking about a session that had gone.
         setLive(newLive({
           handle: forked.session,
+          board: readBoard(forked.board),
           model: live.model,
           modelPicked: live.modelPicked,
           summary: {
@@ -1421,6 +1425,8 @@ export function App(): React.JSX.Element {
   const details = useMemo(() => detailed
     ? <BotDetails bot={detailed} sessions={sessionsByFolder} onSave={saveBot} onArchive={() => void retireBot(detailed.slug, true)} />
     : null, [detailed, sessionsByFolder, saveBot, retireBot])
+  const board = useTeamBoard(live, collapsed.right || !!details || !!auditPanel, pending, sectionsAsked,
+    updateSession, settings, () => openSettingsPage('agent'))
   const [recents, setRecents] = useState<string[]>([])
   useEffect(() => { void window.bravebot.readRecents().then(setRecents).catch(() => undefined) }, [live?.handle])
   const fresh = !!live && t.nothingSaid(live.entries) && !live.running
@@ -1506,6 +1512,7 @@ export function App(): React.JSX.Element {
       <div className="workspace">
       <Transcript
         notice={startupNotices}
+        boardButton={board.button}
         tipOfTheDay={tipOfTheDayCard}
         onAudit={openAudit}
         onTurnDisclosure={discloseTurn}
@@ -1592,13 +1599,16 @@ export function App(): React.JSX.Element {
         onReset={reset}
         onNudge={nudge}
       />
-      <Context live={live} audit={auditPanel} details={details} hidden={hiddenPanels} onHidden={changeHiddenPanels} sectionsAsked={sectionsAsked} onAddNote={askNote}
+      <Context live={live} inspector={auditPanel ?? board.panel} details={details} hidden={hiddenPanels} onHidden={changeHiddenPanels} sectionsAsked={sectionsAsked} onAddNote={askNote}
         onAddFolder={addFolderFromPanel} onCloseFolder={closeFolderFromPanel} />
       </div>
       </div>
+      {board.dialog}
       {agentsOpen && (
         <Agents
           agents={live?.agents ?? []}
+          session={live?.handle}
+          hasBoard={!!live?.board}
           onClose={() => {
             setAgentsOpen(false)
             // Back to the entry that opened the list, once the chat view is no longer inert.

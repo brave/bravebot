@@ -71,7 +71,7 @@ const PANEL_ICONS: Record<(typeof HIDEABLE)[number], IconName> = {
  * in there, and what does this file look like in a real editor — is not one the transcript can be
  * asked.
  */
-export const Context = memo(function Context({ live, audit, details, hidden = NONE_HIDDEN, onHidden, sectionsAsked = 0, onAddNote, onAddFolder, onCloseFolder }: {
+export const Context = memo(function Context({ live, inspector, details, hidden = NONE_HIDDEN, onHidden, sectionsAsked = 0, onAddNote, onAddFolder, onCloseFolder }: {
   live: Live | null
   /**
    * The Overview panels a person has turned off, as kept in `bravebot-ui.json` (PANEL-20). Each
@@ -91,7 +91,7 @@ export const Context = memo(function Context({ live, audit, details, hidden = NO
   onAddFolder?: () => void
   /** Close one of the folders open beside the project, by the path the agent listed it under. */
   onCloseFolder?: (path: string) => void
-  audit?: React.ReactNode
+  inspector?: React.ReactNode
   /** Drawn in place of the panels, for a bot's own page and its home conversation, which have no project to inspect. */
   details?: React.ReactNode
 }): React.JSX.Element {
@@ -112,8 +112,7 @@ export const Context = memo(function Context({ live, audit, details, hidden = NO
     if (entry) document.dispatchEvent(new CustomEvent('bravebot:reveal-entry', { detail: entry.id }))
   }
 
-  // An open audit still takes the column, since that is where it is drawn.
-  if (details) return <aside className="context" id="context-column">{audit || details}</aside>
+  if (details) return <aside className="context" id="context-column">{inspector || details}</aside>
   if (!live) return <aside className={`context ${tab === 'files' ? 'context-files' : ''}`} id="context-column" />
 
   const files = touched(live.entries)
@@ -144,7 +143,7 @@ export const Context = memo(function Context({ live, audit, details, hidden = NO
 
   return (
     <aside className={`context ${tab === 'files' ? 'context-files' : ''}`} id="context-column">
-      <div className="context-content" hidden={!!audit}>
+      <div className="context-content" hidden={!!inspector}>
       {/* One connected row, because these five are one choice about one column rather than five
           unrelated switches — the shape a segmented control has on this platform.
 
@@ -394,7 +393,7 @@ export const Context = memo(function Context({ live, audit, details, hidden = NO
         />
       </section>
       </div>
-      {audit}
+      {inspector}
     </aside>
   )
 })

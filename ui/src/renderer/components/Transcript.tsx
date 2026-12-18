@@ -124,6 +124,7 @@ export type Answer = (
 export type AnswerQuestions = (request: number, answers: AskAnswer[]) => void
 
 interface Props {
+  boardButton?: React.ReactNode
   onAudit: OpenAudit
   onTurnDisclosure: (turn: number, field: TurnDisclosure, open: boolean) => void
   attachments: FileAttachment[]
@@ -338,6 +339,7 @@ function ColumnToggle({
 
 /** The middle column: the conversation, and everything the turn did inside it. */
 export function Transcript({
+  boardButton,
   onAudit,
   onTurnDisclosure,
   attachments,
@@ -832,6 +834,7 @@ export function Transcript({
         </div>}
         {!contextless && <ColumnToggle side="right" collapsed={collapsed.right} onToggle={onToggle} />}
       </div>
+      {boardButton}
     </header>
   )
 
@@ -1844,14 +1847,14 @@ function Questions({
             })}
           </ul>
 
-          <Input
+          {!request.request.teamAcceptance && <Input
             className="typed"
             size="small"
             value={typed}
             aria-label={`Your own answer to: ${prompt.question}`}
             placeholder={prompt.rows.length > 0 ? 'Or say something else…' : 'Your answer…'}
             onInput={({ value }) => setTyped(value)}
-          />
+          />}
         </fieldset>
       </div>
 

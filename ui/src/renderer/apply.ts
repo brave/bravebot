@@ -5,6 +5,7 @@ import type { Live } from './live'
 import { leftOver, taken } from './interjecting'
 import { keepEnd } from './thinking'
 import { retryDue } from './retry'
+import { receiveBoard, endBoardTurn } from './team-board'
 
 /** The open-loops line a turn ended with as an entry, or none where the bridge sent no line. */
 const saidOpen = (line: string | null | undefined, turn: number): t.Entry[] => typeof line === 'string' ? [t.openLoops(line, turn)] : []
@@ -113,6 +114,8 @@ export function apply(
       // The whole list, which replaces the window's: the bridge ends a delegate before it ends a turn.
       case 'agents':
         return { ...old, agents: message.data.agents, agentCounts: { started: message.data.started, working: message.data.working } }
+      case 'board':
+        return receiveBoard(old, message.data)
       case 'tokens':
         return { ...old, tokens: message.data.written }
       case 'narration':
@@ -193,6 +196,7 @@ export function apply(
         const compacted = message.data.archived > old.archived
         return leftOver({
           ...old,
+          ...endBoardTurn(old.board),
           contextTokens: message.data.contextTokens,
           summary: { ...old.summary, id: message.data.id ?? old.summary.id },
           outcome: 'complete',
@@ -219,6 +223,7 @@ export function apply(
         // failed leaves it waiting in the queue it paused, for them to resume or remove.
         return leftOver({
           ...old,
+          ...endBoardTurn(old.board),
           contextTokens: message.data.contextTokens,
           summary: { ...old.summary, id: message.data.id ?? old.summary.id },
           running: false,

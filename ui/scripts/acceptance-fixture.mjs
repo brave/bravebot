@@ -58,13 +58,17 @@ export function makeProfile({ conversations = [idA, idB], copy = false } = {}) {
  * picker is left alone. Both are never installed: the real handler records the chosen folder in the
  * main process, so replacing it as well as the dialog would change what the driver exercises.
  */
-export function installAcceptanceBridge({ ipcMain, BrowserWindow, dialog }, { directory, idA, idB, settings, nativePicker }) {
+export function installAcceptanceBridge({ ipcMain, BrowserWindow, dialog }, { directory, idA, idB, settings, nativePicker, review }) {
   // The bridge sends a session's updated time in seconds and the renderer multiplies it by 1000.
   const updated = Math.floor(Date.now() / 1000)
   const rows = [
     { id: idA, title: 'Review the sample project' },
     { id: idB, title: 'Plan the next iteration' },
   ].map((r) => ({ ...r, directory, project: 'sample-project', branch: 'main', updated, bytes: 20 }))
+  if (review) {
+    rows[0].title = review.title
+    for (const row of rows) row.project = review.project
+  }
   const emit = (event, data, session = 's-' + idA) =>
     BrowserWindow.getAllWindows()[0].webContents.send('bravebot:event', { event, data, session })
   globalThis.ux = {
@@ -104,6 +108,19 @@ export function installAcceptanceBridge({ ipcMain, BrowserWindow, dialog }, { di
   }
   replace('bravebot:request', async (_, method, p = {}) => {
     const ux = globalThis.ux
+    if (review && method === 'board.get') return { ok: { board: ux.board ?? null } }
+    if (review && method === 'settings.inspect') return { ok: { swarm: { enabled: true, source: 'home', writable: true } } }
+    if (review && method.startsWith('board.')) {
+      ux.sent.push({ method, ...p })
+      if (method === 'board.previewRetry') return { ok: { id: p.id, preview: 'one-use', status: 'failed',
+        previous: ['stopped'], affected: ux.affected ?? review.affected } }
+      if (method === 'board.setTarget') {
+        ux.board = { ...ux.board, target: p.target, sequence: ux.board.sequence + 1 }
+        if (ux.loseReply) return { error: { code: 'unavailable', message: 'Connection lost' } }
+        return { ok: { board: ux.board, started: false, persisted: false } }
+      }
+      return { ok: {} }
+    }
     if (method.endsWith('.reply')) {
       ux.replies.push({ method, params: p })
       return { ok: {} }
@@ -174,7 +191,7 @@ export function installAcceptanceBridge({ ipcMain, BrowserWindow, dialog }, { di
           model: 'sample/fast',
           record: { ...rows.find((r) => r.id === p.id), started: 1, turns: 1, tokens: 100, build: 'fixture' },
           said:
-            p.id === idA
+            p.id === idA && review ? review.said : p.id === idA
               ? [
                   { kind: 'user', text: 'Review the project and show a code example.' },
                   {
@@ -251,8 +268,8 @@ export function installAcceptanceBridge({ ipcMain, BrowserWindow, dialog }, { di
 }
 
 /** Install the bridge in a launched app. The options are `installAcceptanceBridge`'s. */
-export function installBridge(app, { directory, settings = false, nativePicker = false }) {
-  return app.evaluate(installAcceptanceBridge, { directory, idA, idB, settings, nativePicker })
+export function installBridge(app, { directory, settings = false, nativePicker = false, review }) {
+  return app.evaluate(installAcceptanceBridge, { directory, idA, idB, settings, nativePicker, ...(review && { review }) })
 }
 
 /** `emit` sends a bridge event to the window, and `done` finishes a turn. Both default to session A. */

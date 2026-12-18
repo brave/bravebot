@@ -50,6 +50,8 @@ fn take_a_turn_at(
 ) {
     let (_answers, receiver) = mpsc::channel();
     work(Work {
+        board: Default::default(),
+        board_action: None,
         emitter: Emitter::new(Box::new(|_| {})),
         session: "account-session".into(),
         project: workspace.root().to_path_buf(),

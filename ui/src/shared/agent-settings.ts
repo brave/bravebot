@@ -27,7 +27,14 @@ export interface Limits {
   /** Absent when an older agent built the report. */
   session?: { limit: SpendFigure | null; path: string | null }
 }
+/** The bridge resolves eligible layers and writes only the home preference. */
+export interface SwarmPreference {
+  enabled: boolean
+  source: 'default' | 'home' | 'selected'
+  writable: boolean
+}
 export interface AgentSettings {
+  swarm?: SwarmPreference
   build: string; configured: boolean; problem: string | null; model: string | null
   brave: boolean; bedrock: boolean; providers: {
     name: string; credential: string

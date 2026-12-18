@@ -2044,12 +2044,16 @@ The driver reads it once, when a turn starts, and carries it with the turn's bou
 delegates ([DELEGATE-7](#DELEGATE-7)). A delegate draws on its turn's figure and cannot set its own,
 and nothing a delegate or the planner reads or writes changes it.
 
-Only the person's home settings file and the file named with `--settings` are read for it. A
+Only the person's home settings file and the file named with `--settings` or selected in the desktop
+app are eligible to set it. The desktop switch writes the home preference shared with the terminal.
+It shows the effective value read-only while a selected file controls it. A
 settings file in a clone arrives with the clone and is content, as a hook
 ([HOOK-1](hooks.md#HOOK-1)) and a server declaration ([SERVERS-1](mcp-servers.md#SERVERS-1)) in one
 are, so a project or local layer naming `swarm` is not obeyed and is reported.
 
 Decision D2: the setting is user scope only, for that reason.
+
+`verified-by: bravebot_config::settings::swarm_source_follows_entitlement_and_explicit_overrides`
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
 that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-53](#DELEGATE-53). They are built: the board
@@ -2461,7 +2465,7 @@ survive resume.
 `verified-by: bravebot_agent::turn::board_time_stops_at_the_delegates_end_and_not_at_its_collection`
 `verified-by: bravebot_core::board::a_measured_run_fixes_the_elapsed_time_of_a_finished_failed_or_stopped_task`
 
-The terminal shows the running count beside this board's target and identifies a zero target as a
+The terminal and desktop show the running count and this board's target and identify a zero target as a
 hold on new starts. Changing the target affects only this board and sets no task status.
 
 `verified-by: bravebot_tui::app::tests::board::the_live_board_pairs_running_with_target_and_marks_a_hold`
@@ -2499,9 +2503,10 @@ with no rounds or budget left, or whose worker lost its accounting, cannot be re
 `verified-by: bravebot_agent::team_board::a_confirmed_retry_starts_a_fresh_delegate_before_a_tool_free_report`
 
 A waiting task lists its unfinished prerequisites and every path through waiting tasks to a
-failed or stopped prerequisite. When all prerequisites are finished it waits for a delegate slot.
-The view reads only the graph, statuses, prior outcomes, eligibility, assignments, timing and
-board target. Viewing alone changes no task or scheduling decision. No report, message,
+failed or stopped prerequisite. Even with all prerequisites finished a task can still require
+acceptance ([DELEGATE-50](#DELEGATE-50)). A ready task needs a positive target and a delegate slot.
+The view reads the graph, statuses, prior outcomes, eligibility, assignments, timing, acceptance
+requirement, board target and turn limit. Viewing alone changes no task or scheduling decision. No report, message,
 instruction or title appears.
 
 The terminal and the bridge receive the same snapshot. The bridge sends a `board` event
@@ -2509,7 +2514,10 @@ separate from `agents` ([VIEW-35](terminal-transcript.md#VIEW-35)). Each entry o
 `status`, `count` and `tasks`. A task has `id`, `delegate` (null before assignment), `elapsedMillis`
 and `waiting`. The last is null outside the waiting group, `slot` for a ready task, or an object
 with `unfinished` and `blockedBy`. The latter lists the direct prerequisites on blocked paths.
-A rejected declaration publishes nothing. The driver reports the end of a task even when joining
+The desktop also receives the complete list of direct dependencies for each task, including those
+that finished. The bridge pairs a board id with a sequence number so a change based on an old
+view cannot edit its replacement. When swarm is off a restored board remains readable. A rejected
+declaration publishes nothing. The driver reports the end of a task even when joining
 its delegate after cancellation.
 
 `verified-by: bravebot_agent::team_board::reports_and_team_messages_do_not_change_the_board_view`

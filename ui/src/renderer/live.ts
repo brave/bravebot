@@ -7,6 +7,7 @@ import type { GoalSnapshot } from '../shared/goal'
 import type { LoopKind } from '../shared/loop'
 import type { Staged, Staging } from './staging'
 import type {
+  BoardSnapshot,
   Checking,
   Hook,
   KeptTrust,
@@ -136,6 +137,12 @@ export interface Live {
    * as the last `agents` event listed them. Never a line a delegate printed.
    */
   agents: AgentEntry[]
+  /** Last complete task board for this conversation, independent of the turn's agent list. */
+  board?: BoardSnapshot
+  boardSequence?: number
+  boardPositiveTarget?: number
+  boardReceivedAt?: number
+  boardStale?: boolean
   /** How many of those the bridge counted as started and as working, as that event sent them. */
   agentCounts: { started: number; working: number }
   /** The word of the tool call the model is writing, while it is; the call itself is not yet drawn. */

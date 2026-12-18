@@ -53,6 +53,10 @@ impl Group {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskView {
     pub id: String,
+    /// Direct edges survive the completion of a prerequisite.
+    pub dependencies: Vec<String>,
+    /// Protected work stays held even when all dependencies have finished.
+    pub requires_acceptance: bool,
     pub(super) eligible: bool,
     /// Ended attempts in order. The group gives the current attempt's status.
     pub previous: Vec<Status>,
@@ -327,6 +331,8 @@ impl Board {
                     };
                     TaskView {
                         id: task.id.clone(),
+                        dependencies: task.dependencies.clone(),
+                        requires_acceptance: status == Status::Waiting && self.held_back(&task.id),
                         previous: task.previous.clone(),
                         eligible: self.candidate(task).eligible(),
                         delegate: task.delegate,

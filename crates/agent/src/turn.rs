@@ -4626,7 +4626,7 @@ where
         // Whatever finished was recorded by the collection above. A person is asked about a
         // producer and reviewer that have both finished, so the tasks that answer holds back start
         // before this request goes out or stay waiting (DELEGATE-38, DELEGATE-50).
-        round_steps::ask_for_acceptance(inputs, state, policy, conversation, confirmer);
+        round_steps::ask_for_acceptance(inputs, state, policy, conversation, confirmer, reporter);
         // Only the operator can supply this handle. Consume it after the ordinary limit checks
         // and before the scheduler selects work, never saving a pending approval to the record.
         if let Some(retry) = selection.take() {
@@ -5246,6 +5246,13 @@ where
                     }
                 }
                 reporter.save_board(conversation.stored_board());
+                // The scheduler normally publishes after starting ready work. A
+                // blocked append, hold or empty replacement still changes the view.
+                if conversation.board().running_count() >= conversation.board().target()
+                    || conversation.board().ready().is_empty()
+                {
+                    reporter.board_changed(conversation.board().snapshot());
+                }
                 round_steps::start_ready_tasks(
                     scope,
                     inputs,

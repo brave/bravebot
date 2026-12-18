@@ -530,6 +530,8 @@ fn a_turn_that(
     let cancelling = cancel.clone();
     let worker = std::thread::spawn(move || {
         work(Work {
+            board: Default::default(),
+            board_action: None,
             emitter,
             session: "test".into(),
             project,

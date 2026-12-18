@@ -17,7 +17,7 @@ fn an_interrupted_board_without_a_target_resumes_at_full_capacity() {
     let restored = Conversation::restored(saved);
     assert_eq!(restored.board().target(), 64);
     assert_eq!(restored.board().ready(), [0]);
-    assert_eq!(restored.stored_board()[0].status, "waiting");
+    assert_eq!(restored.stored_board().rows[0].status, "waiting");
 }
 
 fn waiting(count: usize, target: usize) -> Conversation {
@@ -212,7 +212,7 @@ fn a_zero_target_drains_active_tasks_and_ends_with_ready_work() {
             .map(|g| g.count()),
         [1, 0, 2, 0, 0]
     );
-    assert_eq!(board.stored_board()[0].board_target, Some(0));
+    assert_eq!(board.stored_board().rows[0].board_target, Some(0));
     assert_eq!(board.board().ready(), [2]);
     assert_eq!(delegates(&received.try_iter().collect::<Vec<_>>()).len(), 2);
 }
@@ -385,6 +385,6 @@ fn release_still_asks_for_a_write_and_honours_the_remaining_round() {
             .any(|name| name == "write_file")
     );
     assert!(tool_names(worker[1]).is_empty());
-    assert_eq!(board.stored_board()[0].status, "stopped");
-    assert_eq!(board.stored_board()[0].remaining_rounds, Some(0));
+    assert_eq!(board.stored_board().rows[0].status, "stopped");
+    assert_eq!(board.stored_board().rows[0].remaining_rounds, Some(0));
 }

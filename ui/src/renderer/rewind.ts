@@ -1,5 +1,6 @@
 import type { RewindGap, RewindPoint, RewoundSession } from '../shared/protocol'
 import type { Live } from './live'
+import { readBoard } from './team-board'
 import { fromSaid, nothingSaid, type Entry } from './transcript'
 
 /** What a rewind of `steps` turns would do, worked out before anybody is asked to confirm it. */
@@ -112,6 +113,11 @@ export function rewoundLive(old: Live, rewound: RewoundSession): Live {
     entries: notice && nothingSaid(said) ? [...said, notice] : said,
     turns: Object.fromEntries(Object.entries(old.turns).filter(([turn]) => Number(turn) < rewound.turn)),
     todos: Object.values(rewound.todos).flat(),
+    board: readBoard(rewound.board),
+    boardSequence: rewound.board?.sequence,
+    boardPositiveTarget: rewound.board?.target || undefined,
+    boardReceivedAt: undefined,
+    boardStale: false,
     contextTokens: rewound.contextTokens,
     archived: rewound.archived,
     context: rewound.context,

@@ -163,7 +163,14 @@ const SLASH_COMMANDS_NAME: &str = "slashCommands";
 ///
 /// Named as a constant because the table of keys a checkout may not name, the list of keys this
 /// build reads and the report of the file that carried it all spell it here.
-const SWARM_KEY: &str = "swarm";
+pub(crate) const SWARM_KEY: &str = "swarm";
+
+/// Which eligible layer supplied the swarm setting (DELEGATE-36).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwarmSource {
+    Home,
+    Selected,
+}
 
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
@@ -950,6 +957,7 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session with
     /// swarm mode off (DELEGATE-36).
     swarm: Option<bool>,
+    swarm_source: Option<SwarmSource>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
@@ -1585,6 +1593,7 @@ struct LayerFacts {
     /// still name `model` and `provider`: the flag naming it is the person's own act
     /// (BACKEND-24), where the project and local layers arrive with the clone.
     model_above_home: bool,
+    swarm_source: Option<SwarmSource>,
     effort_above_home: bool,
 }
 
@@ -1692,6 +1701,15 @@ impl LayerFacts {
     /// The file that spoke last for the retrieval switch, and whether the layer that spoke last
     /// for `model` and for `effort` was one above the home layer.
     fn last_speaker(&mut self, root: &Document, path: &Path, own: bool) {
+        // home_only has removed every ineligible key. A malformed override can
+        // still mask the home value, so the window cannot promise to change it.
+        if root.contains_key(SWARM_KEY) {
+            self.swarm_source = Some(if own {
+                SwarmSource::Home
+            } else {
+                SwarmSource::Selected
+            });
+        }
         if retrieval_stated(root).is_some() {
             self.retrieval_from = Some(path.to_path_buf());
         }
@@ -1925,6 +1943,7 @@ impl LayerFacts {
         settings.run_network_unreadable = self.run_network_unreadable;
         settings.sandbox_chosen = self.sandbox_chosen;
         settings.retrieval_from = self.retrieval_from;
+        settings.swarm_source = self.swarm_source;
         settings.sandbox_asked_strict = self.sandbox_asked_strict;
         settings.sandbox_ignored = self.sandbox_ignored;
         settings.sandbox_unreadable = self.sandbox_unreadable;
@@ -3473,6 +3492,11 @@ impl Settings {
     /// are never obeyed: see [`Settings::not_obeyed_all`].
     pub fn swarm(&self) -> bool {
         self.swarm == Some(true)
+    }
+
+    /// The layer that determines the value, or none when no eligible file names the key.
+    pub fn swarm_source(&self) -> Option<SwarmSource> {
+        self.swarm_source
     }
 
     /// The directories the `references` block names, by alias (REFER-1).
@@ -13679,6 +13703,33 @@ mod tests {
             assert!(!Settings::parse(text).swarm(), "{text:?} turned swarm on");
         }
         assert!(!Settings::default().swarm());
+    }
+
+    #[test]
+    fn swarm_source_follows_entitlement_and_explicit_overrides() {
+        let on = r#"{"swarm":true}"#;
+        let off = r#"{"swarm":false}"#;
+        assert_eq!(Layers::new("swarm-default").read().swarm_source(), None);
+        assert_eq!(
+            Layers::new("swarm-forbidden")
+                .project(on)
+                .local(on)
+                .read()
+                .swarm_source(),
+            None
+        );
+        let home = Layers::new("swarm-explicit-home")
+            .global(off)
+            .naming_the_home_layer()
+            .read();
+        assert_eq!(home.swarm_source(), Some(SwarmSource::Home));
+        assert!(!home.swarm());
+        let selected = Layers::new("swarm-override").global(on).named(off).read();
+        assert_eq!(selected.swarm_source(), Some(SwarmSource::Selected));
+        assert!(!selected.swarm());
+        let other = Layers::new("swarm-unrelated").global(on).named("{}").read();
+        assert_eq!(other.swarm_source(), Some(SwarmSource::Home));
+        assert!(other.swarm());
     }
 
     /// DELEGATE-36: swarm is the person's to say, so a checkout's layers cannot turn it on and each

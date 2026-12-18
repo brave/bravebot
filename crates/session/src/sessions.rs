@@ -3502,19 +3502,20 @@ impl Handle {
 
     /// Checkpoint the board without committing an unfinished turn's messages or
     /// approvals. Use the session's lock and revision for every update (DELEGATE-41).
-    pub fn save_board(&mut self, board: Vec<bravebot_agent::conversation::StoredTask>) {
+    /// Returns whether this checkpoint reached disk, including when a prior one did.
+    pub fn save_board(&mut self, board: bravebot_agent::conversation::StoredBoard) -> bool {
         if self.wrote {
             if let Some(directory) = self.directory()
                 && let Some(mut record) = load(&self.project, &self.id)
             {
-                record.conversation.board = board;
-                self.write(&directory, &mut record);
+                board.apply_to(&mut record.conversation);
+                return self.write(&directory, &mut record);
             }
-            return;
+            return false;
         }
         // A first turn has no completed exchange to restore yet.
         let mut snapshot = bravebot_agent::Conversation::new().snapshot();
-        snapshot.board = board;
+        board.apply_to(&mut snapshot);
         self.save(
             "",
             Standing {
@@ -3538,6 +3539,7 @@ impl Handle {
                 answered_by_mode: false,
             },
         );
+        self.wrote
     }
 
     /// Write `record` under `directory`, and remember that this session now has one on disk.
@@ -9866,7 +9868,11 @@ mod tests {
                 "id":"a", "kind":"reader", "title":"task", "instruction":"read", "status":"failed"
             }))
             .unwrap();
-        handle.save_board(vec![row.clone()]);
+        handle.save_board(bravebot_agent::conversation::StoredBoard {
+            revision: row.board_revision.unwrap_or(1),
+            rows: vec![row.clone()],
+            acceptance: None,
+        });
         let first = load(&root, handle.id()).expect("board before the first turn ends");
         assert_eq!(first.turns, 0);
         assert_eq!(first.conversation.board, [row.clone()]);
@@ -9884,7 +9890,11 @@ mod tests {
             ("stopped", "stopped", Some(3)),
         ] {
             row.status = status.into();
-            handle.save_board(vec![row.clone()]);
+            handle.save_board(bravebot_agent::conversation::StoredBoard {
+                revision: row.board_revision.unwrap_or(1),
+                rows: vec![row.clone()],
+                acceptance: None,
+            });
             let saved = load(&root, handle.id()).expect("saved transition");
             assert_eq!(saved.turns, prior.turns);
             assert_eq!(saved.title, prior.title);
@@ -9896,6 +9906,75 @@ mod tests {
             assert_eq!(after[0].remaining_rounds, rounds);
             assert_eq!(resumed.board().revision(), 4);
         }
+    }
+
+    /// A board can be checkpointed while its first turn or a replacement is still
+    /// running. Reading either one back must apply exactly that board's gate.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn protected_board_checkpoints_keep_only_the_current_attempts_answer() {
+        use bravebot_agent::conversation::{StoredAcceptance, StoredBoard, StoredDecision};
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("board-acceptance");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        let rows = serde_json::from_value(serde_json::json!([
+            {"id":"a","kind":"reader","title":"a","instruction":"read","status":"finished",
+             "report":"done","attempt":1,"board_target":2,"board_revision":3},
+            {"id":"b","kind":"reader","title":"b","instruction":"read","status":"finished",
+             "report":"done","attempt":1,"dependencies":["a"]},
+            {"id":"c","kind":"reader","title":"c","instruction":"read","status":"waiting",
+             "dependencies":["b"]}
+        ]))
+        .expect("board");
+        let mut board = StoredBoard {
+            revision: 3,
+            rows,
+            acceptance: Some(StoredAcceptance {
+                producer: "a".into(),
+                reviewer: "b".into(),
+                protected: vec!["c".into()],
+                decision: None,
+            }),
+        };
+        for state in [None, Some("accepted"), Some("rejected")] {
+            board.acceptance.as_mut().expect("gate").decision =
+                state.map(|answer| StoredDecision {
+                    state: answer.into(),
+                    producer_attempt: 1,
+                    reviewer_attempt: 1,
+                });
+            handle.save_board(board.clone());
+            let saved = load(&root, handle.id()).expect("saved");
+            assert_eq!(saved.turns, 0);
+            assert!(saved.conversation.messages.is_empty());
+            assert_eq!(saved.conversation.acceptance, board.acceptance);
+            let restored = bravebot_agent::Conversation::restored(saved.conversation);
+            assert_eq!(restored.board().target(), 2);
+            assert_eq!(restored.board().revision(), 3);
+            assert_eq!(
+                restored.board().ready().contains(&2),
+                state == Some("accepted")
+            );
+            assert_eq!(
+                restored.board().awaiting_acceptance().is_some(),
+                state.is_none()
+            );
+        }
+        board.acceptance = None;
+        board.revision = 4;
+        board.rows[0].board_revision = Some(4);
+        handle.save_board(board);
+        let saved = load(&root, handle.id()).expect("replacement");
+        assert!(saved.conversation.acceptance.is_none());
+        assert_eq!(saved.conversation.board_revision, 4);
+        assert_eq!(
+            bravebot_agent::Conversation::restored(saved.conversation)
+                .board()
+                .ready(),
+            [2]
+        );
     }
 
     /// Write a plain turn session down, so a run recorded beside it has something to be beside.

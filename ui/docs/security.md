@@ -17,6 +17,18 @@ system browser. The preload exposes specific IPC operations and subscriptions,
 not general Node or filesystem access. The main process allow-lists agent methods.
 A link the main window opens goes to the system browser only when it is `http` or `https`.
 
+**Swarm mode** is off by default. Enabling it allows teammates to exchange text without a
+question per message. The desktop-only `settings.swarm.set` takes a boolean. The bridge chooses
+the home settings file, preserves unrelated keys and refuses the change when a selected file
+controls it. A project's settings cannot opt the person in. Running turns keep their configuration.
+
+**Team board** uses a separate, session-scoped view of task ids, dependencies, status, attempts,
+timing and scheduling state. Titles, instructions, reports and team messages stay out of this
+view. The local desktop sends the board id and sequence when changing a target or requesting
+a retry preview. Confirmation consumes the session's single-use preview. A stale selection
+starts no work. Neither a target change nor a retry grants permission to run a command or write
+a file. The transcript's existing question collects an acceptance decision.
+
 The window may list sign-ins and sign out (`accounts.list`, `accounts.signOut`), but not sign in.
 `accounts.signIn` and `accounts.cancelSignIn` are sent by the main process only. The page asks
 for a sign-in by way, `chatgpt`, `xai` or `bedrock`, and for `bedrock` by the row's id, which must

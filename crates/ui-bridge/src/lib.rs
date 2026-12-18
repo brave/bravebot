@@ -45,6 +45,7 @@ pub mod arguments;
 pub mod aside;
 pub mod attached;
 pub mod background;
+pub(crate) mod board;
 pub mod bots;
 pub mod bridge;
 pub mod bug_report;
