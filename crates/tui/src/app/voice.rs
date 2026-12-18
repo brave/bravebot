@@ -11,7 +11,7 @@ use crate::command_table::{VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_STATUS};
 use crate::state::{Entry, Session};
 use bravebot_config::Config;
 use bravebot_i18n::t;
-use bravebot_voice::{VoiceEvent, VoiceHandle, resolve_voice_config};
+use bravebot_voice::{VoiceEvent, VoiceHandle};
 
 /// A delegated task requested by the voice model for bravebot's planner to execute.
 pub(super) struct DelegatedVoiceTask {
@@ -78,9 +78,39 @@ pub(super) fn toggle_mute(session: &mut Session) {
     session.transcript.push(Entry::system(note));
 }
 
+/// Dispatch a voice action (`/voice`, F7 toggle, F8 mute), returning `true` if handled.
+pub(super) fn try_carry_out_while_working(
+    session: &mut Session,
+    config: &Config,
+    action: &crate::app::Action,
+) -> bool {
+    match action {
+        crate::app::Action::Voice(argument) => {
+            session.answer_while_working(|s| handle_voice_command(s, config, argument));
+            true
+        }
+        crate::app::Action::ToggleVoice => {
+            session.answer_while_working(|s| toggle_voice(s, config));
+            true
+        }
+        crate::app::Action::ToggleVoiceMute => {
+            session.answer_while_working(toggle_mute);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Start a live voice-to-voice session asynchronously (never blocks the event loop).
 fn start_voice(session: &mut Session, config: &Config) {
-    let voice_config = match resolve_voice_config(config) {
+    start_voice_with(session, config, |name| std::env::var(name).ok());
+}
+
+fn start_voice_with<F>(session: &mut Session, config: &Config, lookup: F)
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let voice_config = match bravebot_voice::config::resolve_voice_config_with(config, lookup) {
         Ok(cfg) => cfg,
         Err(err) => {
             session
@@ -315,7 +345,7 @@ mod tests {
             }
         }
 
-        let delegated = delegated.expect("expected delegated task from voice provider");
+        let delegated = delegated.unwrap();
         assert_eq!(delegated.call_id, "call_9");
         assert_eq!(delegated.task, "read and summarize Cargo.toml");
         assert!(needs_draw);
@@ -515,12 +545,9 @@ mod tests {
         stop_voice(&mut session);
 
         // Missing API key when starting voice (with explicit lookup returning None) does not
-        // start voice or keep a handle.
+        // start voice or keep a handle and logs a failure entry through `start_voice_with`.
         let mut session = test_session();
-        let err = bravebot_voice::config::resolve_voice_config_with(&config, |_| None).unwrap_err();
-        session
-            .transcript
-            .push(Entry::failure(t!(voice_start_failed, error = err)));
+        start_voice_with(&mut session, &config, |_| None);
         assert!(session.voice_handle().is_none());
         assert!(!session.voice_active());
         assert!(

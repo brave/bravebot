@@ -18,8 +18,7 @@ const K_LINEAR_PCM_FORMAT_FLAG_IS_SIGNED_INTEGER: u32 = 1 << 2;
 const K_LINEAR_PCM_FORMAT_FLAG_IS_PACKED: u32 = 1 << 3;
 const NUM_BUFFERS: usize = 3;
 /// 40 ms buffer at 24 kHz mono PCM16 (960 samples = 1920 bytes).
-const BUFFER_SAMPLES: usize = (SAMPLE_RATE as usize) / 25;
-const BUFFER_BYTES: u32 = (BUFFER_SAMPLES * 2) as u32;
+const BUFFER_BYTES: u32 = (SAMPLE_RATE / 25) * 2;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -119,14 +118,17 @@ unsafe extern "C" fn input_callback(
     if user_data.is_null() || in_buffer.is_null() {
         return;
     }
+    // SAFETY: `user_data` is the `Arc::into_raw` pointer kept alive until `AudioQueueDispose` finishes in `Drop`.
     let state = unsafe { &*(user_data as *const SharedState) };
     if state.stopping.load(Ordering::Relaxed) {
         return;
     }
     if !state.muted.load(Ordering::Relaxed) {
+        // SAFETY: `in_buffer` is a valid non-null `AudioQueueBuffer` provided by CoreAudio for this callback.
         let buf = unsafe { &*in_buffer };
         let sample_count = (buf.audio_data_byte_size as usize) / 2;
         if sample_count > 0 && !buf.audio_data.is_null() {
+            // SAFETY: CoreAudio guarantees `audio_data` holds `audio_data_byte_size` initialized PCM16 bytes.
             let samples =
                 unsafe { std::slice::from_raw_parts(buf.audio_data as *const i16, sample_count) };
             if let Ok(mut q) = state.capture.lock() {
@@ -140,6 +142,7 @@ unsafe extern "C" fn input_callback(
             }
         }
     }
+    // SAFETY: `in_aq` and `in_buffer` are the active queue and buffer delivered to this callback.
     unsafe {
         let _ = AudioQueueEnqueueBuffer(in_aq, in_buffer, 0, ptr::null());
     }
@@ -153,13 +156,16 @@ unsafe extern "C" fn output_callback(
     if user_data.is_null() || in_buffer.is_null() {
         return;
     }
+    // SAFETY: `user_data` is the `Arc::into_raw` pointer kept alive until `AudioQueueDispose` finishes in `Drop`.
     let state = unsafe { &*(user_data as *const SharedState) };
     if state.stopping.load(Ordering::Relaxed) {
         return;
     }
+    // SAFETY: `in_buffer` is a valid non-null `AudioQueueBuffer` exclusively owned by this callback until enqueued.
     let buf = unsafe { &mut *in_buffer };
     let cap_samples = (buf.audio_data_bytes_capacity as usize) / 2;
     if cap_samples > 0 && !buf.audio_data.is_null() {
+        // SAFETY: CoreAudio allocated `audio_data` with `audio_data_bytes_capacity` writable bytes.
         let out =
             unsafe { std::slice::from_raw_parts_mut(buf.audio_data as *mut i16, cap_samples) };
         if let Ok(mut q) = state.playback.lock() {
@@ -169,8 +175,10 @@ unsafe extern "C" fn output_callback(
         } else {
             out.fill(0);
         }
-        buf.audio_data_byte_size = (cap_samples * 2) as u32;
+        buf.audio_data_byte_size =
+            u32::try_from(cap_samples * 2).unwrap_or(buf.audio_data_bytes_capacity);
     }
+    // SAFETY: `in_aq` and `in_buffer` are the active queue and buffer delivered to this callback.
     unsafe {
         let _ = AudioQueueEnqueueBuffer(in_aq, in_buffer, 0, ptr::null());
     }
@@ -199,8 +207,79 @@ pub(crate) struct MacOsAudio {
     state_ptr: *const SharedState,
 }
 
-// AudioQueueRef handles are thread-safe Apple opaque pointers managed exclusively by MacOsAudio.
+// SAFETY: `AudioQueueRef` handles are thread-safe Apple opaque pointers managed exclusively by `MacOsAudio`.
 unsafe impl Send for MacOsAudio {}
+
+fn dispose_queue_and_state(
+    in_queue: Option<AudioQueueRef>,
+    out_queue: Option<AudioQueueRef>,
+    state_ptr: *const SharedState,
+) {
+    if let Some(q) = out_queue {
+        // SAFETY: `q` is a valid `AudioQueueRef` owned by this setup or drop path.
+        unsafe {
+            let _ = AudioQueueStop(q, 1);
+        }
+        // SAFETY: `q` is stopped and disposed once.
+        unsafe {
+            let _ = AudioQueueDispose(q, 1);
+        }
+    }
+    if let Some(q) = in_queue {
+        // SAFETY: `q` is a valid `AudioQueueRef` owned by this setup or drop path.
+        unsafe {
+            let _ = AudioQueueStop(q, 1);
+        }
+        // SAFETY: `q` is stopped and disposed once.
+        unsafe {
+            let _ = AudioQueueDispose(q, 1);
+        }
+    }
+    // SAFETY: Both queues have been disposed synchronously, so no callback can dereference `state_ptr`.
+    let arc = unsafe { Arc::from_raw(state_ptr) };
+    drop(arc);
+}
+
+fn enqueue_input_buffers(in_queue: AudioQueueRef) -> Result<(), AudioError> {
+    for _ in 0..NUM_BUFFERS {
+        let mut buf: *mut AudioQueueBuffer = ptr::null_mut();
+        // SAFETY: `in_queue` is an open input queue and `buf` is a valid out-pointer.
+        let alloc_status = unsafe { AudioQueueAllocateBuffer(in_queue, BUFFER_BYTES, &mut buf) };
+        if alloc_status != 0 || buf.is_null() {
+            return Err(AudioError::Stream(format!(
+                "AudioQueueAllocateBuffer (input) failed with OSStatus {alloc_status}"
+            )));
+        }
+        // SAFETY: `buf` was just allocated for `in_queue`.
+        let _ = unsafe { AudioQueueEnqueueBuffer(in_queue, buf, 0, ptr::null()) };
+    }
+    Ok(())
+}
+
+fn enqueue_output_buffers(out_queue: AudioQueueRef) -> Result<(), AudioError> {
+    for _ in 0..NUM_BUFFERS {
+        let mut buf: *mut AudioQueueBuffer = ptr::null_mut();
+        // SAFETY: `out_queue` is an open output queue and `buf` is a valid out-pointer.
+        let alloc_status = unsafe { AudioQueueAllocateBuffer(out_queue, BUFFER_BYTES, &mut buf) };
+        if alloc_status != 0 || buf.is_null() {
+            return Err(AudioError::Stream(format!(
+                "AudioQueueAllocateBuffer (output) failed with OSStatus {alloc_status}"
+            )));
+        }
+        // SAFETY: `buf` is non-null and exclusively owned until enqueued.
+        let b = unsafe { &mut *buf };
+        if !b.audio_data.is_null() {
+            // SAFETY: CoreAudio allocated `audio_data` with at least `BUFFER_BYTES` writable bytes.
+            unsafe {
+                ptr::write_bytes(b.audio_data as *mut u8, 0, BUFFER_BYTES as usize);
+            }
+        }
+        b.audio_data_byte_size = BUFFER_BYTES;
+        // SAFETY: `buf` was allocated for `out_queue` and initialized with `BUFFER_BYTES` of silence.
+        let _ = unsafe { AudioQueueEnqueueBuffer(out_queue, buf, 0, ptr::null()) };
+    }
+    Ok(())
+}
 
 impl MacOsAudio {
     pub(crate) fn open() -> Result<Self, AudioError> {
@@ -214,6 +293,7 @@ impl MacOsAudio {
         let fmt = pcm16_24k_mono_format();
 
         let mut in_queue: AudioQueueRef = ptr::null_mut();
+        // SAFETY: `fmt` and `in_queue` are valid pointers; `state_ptr` stays alive until queue disposal.
         let status = unsafe {
             AudioQueueNewInput(
                 &fmt,
@@ -226,31 +306,19 @@ impl MacOsAudio {
             )
         };
         if status != 0 || in_queue.is_null() {
-            unsafe {
-                drop(Arc::from_raw(state_ptr));
-            }
+            dispose_queue_and_state(None, None, state_ptr);
             return Err(AudioError::Stream(format!(
                 "AudioQueueNewInput failed with OSStatus {status}"
             )));
         }
 
-        for _ in 0..NUM_BUFFERS {
-            let mut buf: *mut AudioQueueBuffer = ptr::null_mut();
-            let alloc_status =
-                unsafe { AudioQueueAllocateBuffer(in_queue, BUFFER_BYTES, &mut buf) };
-            if alloc_status != 0 || buf.is_null() {
-                unsafe {
-                    AudioQueueDispose(in_queue, 1);
-                    drop(Arc::from_raw(state_ptr));
-                }
-                return Err(AudioError::Stream(format!(
-                    "AudioQueueAllocateBuffer (input) failed with OSStatus {alloc_status}"
-                )));
-            }
-            let _ = unsafe { AudioQueueEnqueueBuffer(in_queue, buf, 0, ptr::null()) };
+        if let Err(err) = enqueue_input_buffers(in_queue) {
+            dispose_queue_and_state(Some(in_queue), None, state_ptr);
+            return Err(err);
         }
 
         let mut out_queue: AudioQueueRef = ptr::null_mut();
+        // SAFETY: `fmt` and `out_queue` are valid pointers; `state_ptr` stays alive until queue disposal.
         let out_status = unsafe {
             AudioQueueNewOutput(
                 &fmt,
@@ -263,49 +331,23 @@ impl MacOsAudio {
             )
         };
         if out_status != 0 || out_queue.is_null() {
-            unsafe {
-                AudioQueueDispose(in_queue, 1);
-                drop(Arc::from_raw(state_ptr));
-            }
+            dispose_queue_and_state(Some(in_queue), None, state_ptr);
             return Err(AudioError::Stream(format!(
                 "AudioQueueNewOutput failed with OSStatus {out_status}"
             )));
         }
 
-        for _ in 0..NUM_BUFFERS {
-            let mut buf: *mut AudioQueueBuffer = ptr::null_mut();
-            let alloc_status =
-                unsafe { AudioQueueAllocateBuffer(out_queue, BUFFER_BYTES, &mut buf) };
-            if alloc_status != 0 || buf.is_null() {
-                unsafe {
-                    AudioQueueDispose(out_queue, 1);
-                    AudioQueueDispose(in_queue, 1);
-                    drop(Arc::from_raw(state_ptr));
-                }
-                return Err(AudioError::Stream(format!(
-                    "AudioQueueAllocateBuffer (output) failed with OSStatus {alloc_status}"
-                )));
-            }
-            unsafe {
-                let b = &mut *buf;
-                if !b.audio_data.is_null() {
-                    ptr::write_bytes(b.audio_data as *mut u8, 0, BUFFER_BYTES as usize);
-                }
-                b.audio_data_byte_size = BUFFER_BYTES;
-                let _ = AudioQueueEnqueueBuffer(out_queue, buf, 0, ptr::null());
-            }
+        if let Err(err) = enqueue_output_buffers(out_queue) {
+            dispose_queue_and_state(Some(in_queue), Some(out_queue), state_ptr);
+            return Err(err);
         }
 
+        // SAFETY: `in_queue` is open with buffers enqueued.
         let start_in = unsafe { AudioQueueStart(in_queue, ptr::null()) };
+        // SAFETY: `out_queue` is open with buffers enqueued.
         let start_out = unsafe { AudioQueueStart(out_queue, ptr::null()) };
         if start_in != 0 || start_out != 0 {
-            unsafe {
-                AudioQueueStop(in_queue, 1);
-                AudioQueueStop(out_queue, 1);
-                AudioQueueDispose(out_queue, 1);
-                AudioQueueDispose(in_queue, 1);
-                drop(Arc::from_raw(state_ptr));
-            }
+            dispose_queue_and_state(Some(in_queue), Some(out_queue), state_ptr);
             return Err(AudioError::Stream(format!(
                 "AudioQueueStart failed (in={start_in}, out={start_out})"
             )));
@@ -359,12 +401,6 @@ impl AudioIO for MacOsAudio {
 impl Drop for MacOsAudio {
     fn drop(&mut self) {
         self.state.stopping.store(true, Ordering::Relaxed);
-        unsafe {
-            let _ = AudioQueueStop(self.in_queue, 1);
-            let _ = AudioQueueStop(self.out_queue, 1);
-            let _ = AudioQueueDispose(self.in_queue, 1);
-            let _ = AudioQueueDispose(self.out_queue, 1);
-            drop(Arc::from_raw(self.state_ptr));
-        }
+        dispose_queue_and_state(Some(self.in_queue), Some(self.out_queue), self.state_ptr);
     }
 }

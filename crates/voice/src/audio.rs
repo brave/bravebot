@@ -64,7 +64,13 @@ pub fn f32_to_pcm16(sample: f32) -> i16 {
     } else if clamped <= -1.0 {
         i16::MIN
     } else {
-        (clamped * 32767.0).round() as i16
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "clamped is strictly in (-1.0, 1.0), so clamped * 32767.0 fits in i16"
+        )]
+        {
+            (clamped * 32767.0).round() as i16
+        }
     }
 }
 
@@ -100,13 +106,27 @@ pub fn downmix_and_resample_to_pcm16(
         return mono.into_iter().map(f32_to_pcm16).collect();
     }
 
-    let ratio = (from_rate as f64) / (to_rate as f64);
+    let ratio = f64::from(from_rate) / f64::from(to_rate);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "frame_count and ratio are positive, and resampled index bounds are clamped to frame_count - 1"
+    )]
     let out_len = (((frame_count as f64) / ratio).round() as usize).max(1);
     let mut out = Vec::with_capacity(out_len);
     for idx in 0..out_len {
         let src_pos = (idx as f64) * ratio;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "src_pos is non-negative and i0 is clamped to frame_count - 1"
+        )]
         let i0 = (src_pos.floor() as usize).min(frame_count - 1);
         let i1 = (i0 + 1).min(frame_count - 1);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "interpolation fraction is in [0.0, 1.0)"
+        )]
         let frac = (src_pos - (i0 as f64)) as f32;
         let sample = mono[i0] * (1.0 - frac) + mono[i1] * frac;
         out.push(f32_to_pcm16(sample));
@@ -123,13 +143,27 @@ pub fn resample_pcm16_to_f32(samples: &[i16], from_rate: u32, to_rate: u32) -> V
         return samples.iter().copied().map(pcm16_to_f32).collect();
     }
 
-    let ratio = (from_rate as f64) / (to_rate as f64);
+    let ratio = f64::from(from_rate) / f64::from(to_rate);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "samples.len() and ratio are positive, and resampled index bounds are clamped to samples.len() - 1"
+    )]
     let out_len = (((samples.len() as f64) / ratio).round() as usize).max(1);
     let mut out = Vec::with_capacity(out_len);
     for idx in 0..out_len {
         let src_pos = (idx as f64) * ratio;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "src_pos is non-negative and i0 is clamped to samples.len() - 1"
+        )]
         let i0 = (src_pos.floor() as usize).min(samples.len() - 1);
         let i1 = (i0 + 1).min(samples.len() - 1);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "interpolation fraction is in [0.0, 1.0)"
+        )]
         let frac = (src_pos - (i0 as f64)) as f32;
         let s0 = pcm16_to_f32(samples[i0]);
         let s1 = pcm16_to_f32(samples[i1]);

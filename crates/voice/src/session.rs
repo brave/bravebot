@@ -103,13 +103,13 @@ impl VoiceHandle {
         let worker = thread::Builder::new()
             .name("bravebot-voice".to_string())
             .spawn(move || {
-                let _ = event_tx.send(VoiceEvent::StateChanged(VoiceState::Connecting));
+                drop(event_tx.send(VoiceEvent::StateChanged(VoiceState::Connecting)));
                 let audio = match CpalAudio::open() {
                     Ok(audio) => audio,
                     Err(err) => {
-                        let _ = event_tx.send(VoiceEvent::Error(err.to_string()));
-                        let _ = event_tx.send(VoiceEvent::StateChanged(VoiceState::Off));
-                        let _ = event_tx.send(VoiceEvent::Stopped);
+                        drop(event_tx.send(VoiceEvent::Error(err.to_string())));
+                        drop(event_tx.send(VoiceEvent::StateChanged(VoiceState::Off)));
+                        drop(event_tx.send(VoiceEvent::Stopped));
                         return;
                     }
                 };
@@ -117,20 +117,20 @@ impl VoiceHandle {
                     cmd_rx.try_recv(),
                     Ok(VoiceCommand::Stop) | Err(TryRecvError::Disconnected)
                 ) {
-                    let _ = event_tx.send(VoiceEvent::StateChanged(VoiceState::Off));
-                    let _ = event_tx.send(VoiceEvent::Stopped);
+                    drop(event_tx.send(VoiceEvent::StateChanged(VoiceState::Off)));
+                    drop(event_tx.send(VoiceEvent::Stopped));
                     return;
                 }
                 let provider = match OpenAiRealtime::connect(&config) {
                     Ok(provider) => provider,
                     Err(err) => {
-                        let _ = event_tx.send(VoiceEvent::Error(err.to_string()));
-                        let _ = event_tx.send(VoiceEvent::StateChanged(VoiceState::Off));
-                        let _ = event_tx.send(VoiceEvent::Stopped);
+                        drop(event_tx.send(VoiceEvent::Error(err.to_string())));
+                        drop(event_tx.send(VoiceEvent::StateChanged(VoiceState::Off)));
+                        drop(event_tx.send(VoiceEvent::Stopped));
                         return;
                     }
                 };
-                run_voice_loop(Box::new(provider), Box::new(audio), cmd_rx, event_tx);
+                run_voice_loop(Box::new(provider), Box::new(audio), &cmd_rx, &event_tx);
             })
             .ok();
 
@@ -156,7 +156,7 @@ impl VoiceHandle {
         let worker = thread::Builder::new()
             .name("bravebot-voice".to_string())
             .spawn(move || {
-                run_voice_loop(provider, audio, cmd_rx, event_tx);
+                run_voice_loop(provider, audio, &cmd_rx, &event_tx);
             })
             .ok();
 
@@ -186,14 +186,15 @@ impl VoiceHandle {
 
     /// Mute or unmute microphone capture.
     pub fn set_muted(&self, muted: bool) {
-        let _ = self.cmd_tx.send(VoiceCommand::SetMuted(muted));
+        drop(self.cmd_tx.send(VoiceCommand::SetMuted(muted)));
     }
 
     /// Deliver the planner's completed answer for a delegated `run_task` call.
     pub fn complete_task(&self, call_id: String, summary: String) {
-        let _ = self
-            .cmd_tx
-            .send(VoiceCommand::TaskCompleted { call_id, summary });
+        drop(
+            self.cmd_tx
+                .send(VoiceCommand::TaskCompleted { call_id, summary }),
+        );
     }
 
     /// Signal the voice session to stop without blocking the caller's thread.
@@ -202,17 +203,17 @@ impl VoiceHandle {
     /// worker observes `Stop` (or channel disconnect) as soon as connect returns, closes the
     /// provider/audio, and exits.
     pub fn stop(&mut self) {
-        let _ = self.cmd_tx.send(VoiceCommand::Stop);
-        let _ = self.worker.take();
+        drop(self.cmd_tx.send(VoiceCommand::Stop));
+        drop(self.worker.take());
     }
 
     /// Signal the voice session to stop and wait for its worker thread to exit.
     ///
     /// Intended for tests that inspect mock provider state after shutdown.
     pub fn stop_and_join(&mut self) {
-        let _ = self.cmd_tx.send(VoiceCommand::Stop);
+        drop(self.cmd_tx.send(VoiceCommand::Stop));
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            drop(worker.join());
         }
     }
 }
@@ -226,18 +227,87 @@ impl Drop for VoiceHandle {
 fn emit_state(event_tx: &Sender<VoiceEvent>, current: &mut VoiceState, next: VoiceState) {
     if *current != next {
         *current = next;
-        let _ = event_tx.send(VoiceEvent::StateChanged(next));
+        drop(event_tx.send(VoiceEvent::StateChanged(next)));
+    }
+}
+
+fn handle_provider_event(
+    event: ProviderEvent,
+    provider: &mut dyn VoiceProvider,
+    audio: &mut dyn AudioIO,
+    event_tx: &Sender<VoiceEvent>,
+    state: &mut VoiceState,
+    muted: bool,
+    waiting_for_task: &mut bool,
+) {
+    match event {
+        ProviderEvent::SessionReady { .. } => {
+            let ready_state = if muted {
+                VoiceState::Muted
+            } else {
+                VoiceState::Listening
+            };
+            emit_state(event_tx, state, ready_state);
+        }
+        ProviderEvent::UserSpeechStarted => {
+            // Barge-in: immediately stop assistant playback and cancel in-flight audio.
+            audio.clear_playback();
+            if *state == VoiceState::Speaking {
+                drop(provider.send(ClientCommand::CancelResponse));
+            }
+            if !*waiting_for_task {
+                emit_state(event_tx, state, VoiceState::UserSpeaking);
+            }
+        }
+        ProviderEvent::UserSpeechStopped => {
+            if !*waiting_for_task {
+                emit_state(event_tx, state, VoiceState::Thinking);
+            }
+        }
+        ProviderEvent::UserTranscript { text, .. } => {
+            drop(event_tx.send(VoiceEvent::UserSaid(text)));
+        }
+        ProviderEvent::AssistantTextDelta { delta, .. } => {
+            drop(event_tx.send(VoiceEvent::AssistantDelta(delta)));
+        }
+        ProviderEvent::AssistantTextDone { text, .. } => {
+            drop(event_tx.send(VoiceEvent::AssistantSaid(text)));
+        }
+        ProviderEvent::AssistantAudioDelta(samples) => {
+            audio.queue_playback(&samples);
+            if !*waiting_for_task {
+                emit_state(event_tx, state, VoiceState::Speaking);
+            }
+        }
+        ProviderEvent::AssistantAudioDone | ProviderEvent::ResponseDone => {
+            if !*waiting_for_task {
+                let rest = if muted {
+                    VoiceState::Muted
+                } else {
+                    VoiceState::Listening
+                };
+                emit_state(event_tx, state, rest);
+            }
+        }
+        ProviderEvent::TaskRequested { call_id, task } => {
+            *waiting_for_task = true;
+            emit_state(event_tx, state, VoiceState::DelegatedTask);
+            drop(event_tx.send(VoiceEvent::RunTask { call_id, task }));
+        }
+        ProviderEvent::Error(message) => {
+            drop(event_tx.send(VoiceEvent::Error(message)));
+        }
     }
 }
 
 fn run_voice_loop(
     mut provider: Box<dyn VoiceProvider>,
     mut audio: Box<dyn AudioIO>,
-    cmd_rx: Receiver<VoiceCommand>,
-    event_tx: Sender<VoiceEvent>,
+    cmd_rx: &Receiver<VoiceCommand>,
+    event_tx: &Sender<VoiceEvent>,
 ) {
     let mut state = VoiceState::Connecting;
-    let _ = event_tx.send(VoiceEvent::StateChanged(state));
+    drop(event_tx.send(VoiceEvent::StateChanged(state)));
 
     let mut muted = false;
     let mut waiting_for_task = false;
@@ -258,20 +328,20 @@ fn run_voice_loop(
                     if muted {
                         mic_buf.clear();
                         if !waiting_for_task && state != VoiceState::Speaking {
-                            emit_state(&event_tx, &mut state, VoiceState::Muted);
+                            emit_state(event_tx, &mut state, VoiceState::Muted);
                         }
                     } else if state == VoiceState::Muted {
-                        emit_state(&event_tx, &mut state, VoiceState::Listening);
+                        emit_state(event_tx, &mut state, VoiceState::Listening);
                     }
                 }
                 Ok(VoiceCommand::TaskCompleted { call_id, summary }) => {
                     waiting_for_task = false;
-                    emit_state(&event_tx, &mut state, VoiceState::Thinking);
+                    emit_state(event_tx, &mut state, VoiceState::Thinking);
                     if let Err(err) = provider.send(ClientCommand::SendToolResult {
                         call_id,
                         output: summary,
                     }) {
-                        let _ = event_tx.send(VoiceEvent::Error(err.to_string()));
+                        drop(event_tx.send(VoiceEvent::Error(err.to_string())));
                         should_stop = true;
                         break;
                     }
@@ -293,7 +363,7 @@ fn run_voice_loop(
                     let take = mic_buf.len().min(MIC_CHUNK_SAMPLES);
                     let chunk: Vec<i16> = mic_buf.drain(..take).collect();
                     if let Err(err) = provider.send(ClientCommand::SendAudio(chunk)) {
-                        let _ = event_tx.send(VoiceEvent::Error(err.to_string()));
+                        drop(event_tx.send(VoiceEvent::Error(err.to_string())));
                         should_stop = true;
                         break;
                     }
@@ -313,69 +383,20 @@ fn run_voice_loop(
         match provider.poll() {
             Ok(Some(event)) => {
                 did_work = true;
-                match event {
-                    ProviderEvent::SessionReady { .. } => {
-                        let ready_state = if muted {
-                            VoiceState::Muted
-                        } else {
-                            VoiceState::Listening
-                        };
-                        emit_state(&event_tx, &mut state, ready_state);
-                    }
-                    ProviderEvent::UserSpeechStarted => {
-                        // Barge-in: immediately stop assistant playback and cancel in-flight audio.
-                        audio.clear_playback();
-                        if state == VoiceState::Speaking {
-                            let _ = provider.send(ClientCommand::CancelResponse);
-                        }
-                        if !waiting_for_task {
-                            emit_state(&event_tx, &mut state, VoiceState::UserSpeaking);
-                        }
-                    }
-                    ProviderEvent::UserSpeechStopped => {
-                        if !waiting_for_task {
-                            emit_state(&event_tx, &mut state, VoiceState::Thinking);
-                        }
-                    }
-                    ProviderEvent::UserTranscript { text, .. } => {
-                        let _ = event_tx.send(VoiceEvent::UserSaid(text));
-                    }
-                    ProviderEvent::AssistantTextDelta { delta, .. } => {
-                        let _ = event_tx.send(VoiceEvent::AssistantDelta(delta));
-                    }
-                    ProviderEvent::AssistantTextDone { text, .. } => {
-                        let _ = event_tx.send(VoiceEvent::AssistantSaid(text));
-                    }
-                    ProviderEvent::AssistantAudioDelta(samples) => {
-                        audio.queue_playback(&samples);
-                        if !waiting_for_task {
-                            emit_state(&event_tx, &mut state, VoiceState::Speaking);
-                        }
-                    }
-                    ProviderEvent::AssistantAudioDone | ProviderEvent::ResponseDone => {
-                        if !waiting_for_task {
-                            let rest = if muted {
-                                VoiceState::Muted
-                            } else {
-                                VoiceState::Listening
-                            };
-                            emit_state(&event_tx, &mut state, rest);
-                        }
-                    }
-                    ProviderEvent::TaskRequested { call_id, task } => {
-                        waiting_for_task = true;
-                        emit_state(&event_tx, &mut state, VoiceState::DelegatedTask);
-                        let _ = event_tx.send(VoiceEvent::RunTask { call_id, task });
-                    }
-                    ProviderEvent::Error(message) => {
-                        let _ = event_tx.send(VoiceEvent::Error(message));
-                    }
-                }
+                handle_provider_event(
+                    event,
+                    provider.as_mut(),
+                    audio.as_mut(),
+                    event_tx,
+                    &mut state,
+                    muted,
+                    &mut waiting_for_task,
+                );
             }
             Ok(None) => {}
             Err(VoiceError::Closed) => break,
             Err(err) => {
-                let _ = event_tx.send(VoiceEvent::Error(err.to_string()));
+                drop(event_tx.send(VoiceEvent::Error(err.to_string())));
                 break;
             }
         }
@@ -387,8 +408,8 @@ fn run_voice_loop(
 
     audio.clear_playback();
     provider.close();
-    let _ = event_tx.send(VoiceEvent::StateChanged(VoiceState::Off));
-    let _ = event_tx.send(VoiceEvent::Stopped);
+    drop(event_tx.send(VoiceEvent::StateChanged(VoiceState::Off)));
+    drop(event_tx.send(VoiceEvent::Stopped));
 }
 
 #[cfg(test)]
@@ -519,5 +540,60 @@ mod tests {
         handle.stop_and_join();
         let recorded = sent.lock().unwrap();
         assert!(recorded.contains(&ClientCommand::CancelResponse));
+    }
+
+    struct BlockingProvider {
+        entered_tx: Option<Sender<()>>,
+        release_rx: Option<Receiver<()>>,
+    }
+
+    impl VoiceProvider for BlockingProvider {
+        fn send(&mut self, _cmd: ClientCommand) -> Result<(), VoiceError> {
+            Ok(())
+        }
+
+        fn poll(&mut self) -> Result<Option<ProviderEvent>, VoiceError> {
+            if let Some(tx) = self.entered_tx.take() {
+                tx.send(()).ok();
+            }
+            if let Some(rx) = self.release_rx.take() {
+                rx.recv_timeout(Duration::from_secs(5)).ok();
+            }
+            Ok(None)
+        }
+
+        fn close(&mut self) {}
+    }
+
+    #[test]
+    fn stop_returns_without_blocking_when_worker_is_blocked_and_detached_worker_exits() {
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let provider = BlockingProvider {
+            entered_tx: Some(entered_tx),
+            release_rx: Some(release_rx),
+        };
+        let mut handle = VoiceHandle::start_with(
+            Box::new(provider),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+
+        // Wait until the worker is blocked inside `provider.poll()`.
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let started = std::time::Instant::now();
+        handle.stop();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "stop() must not block on a stuck worker; elapsed {elapsed:?}"
+        );
+
+        // Release the blocked provider and verify the detached worker observes Stop and exits.
+        release_tx.send(()).ok();
+        let events = drain_until(&handle, |e| matches!(e, VoiceEvent::Stopped));
+        assert!(events.contains(&VoiceEvent::Stopped));
     }
 }

@@ -69,6 +69,102 @@ where
     seen
 }
 
+fn read_text_frame(ws: &mut WebSocket) -> Value {
+    let msg = ws.read().unwrap();
+    assert!(matches!(msg, Some(WsMessage::Text(_))));
+    let Some(WsMessage::Text(text)) = msg else {
+        unreachable!()
+    };
+    serde_json::from_str(&text).unwrap()
+}
+
+fn run_mock_realtime_server(
+    listener: &TcpListener,
+    assistant_b64: &str,
+    recv_clone: &Arc<Mutex<Vec<Value>>>,
+    headers_clone: &Arc<Mutex<Vec<(String, String)>>>,
+) {
+    let (tcp, _) = listener.accept().unwrap();
+    let (mut ws, headers) = WebSocket::accept_loopback(tcp).unwrap();
+    *headers_clone.lock().unwrap() = headers;
+    ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+
+    // 1. Receive initial session.update from OpenAiRealtime::connect.
+    recv_clone.lock().unwrap().push(read_text_frame(&mut ws));
+
+    // 2. Send session.created.
+    ws.send_text(
+        &json!({
+            "type": "session.created",
+            "session": { "id": "sess_e2e_1" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // 3. Receive mic audio appended by VoiceHandle.
+    recv_clone.lock().unwrap().push(read_text_frame(&mut ws));
+
+    // 4. Send user transcript + assistant audio + barge-in + delegated run_task call.
+    ws.send_text(
+        &json!({
+            "type": "conversation.item.input_audio_transcription.completed",
+            "item_id": "item_1",
+            "transcript": "check the workspace status"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    ws.send_text(
+        &json!({
+            "type": "response.output_audio.delta",
+            "delta": assistant_b64
+        })
+        .to_string(),
+    )
+    .unwrap();
+    ws.send_text(
+        &json!({
+            "type": "response.output_audio_transcript.done",
+            "response_id": "resp_1",
+            "transcript": "On it, running the workspace check now."
+        })
+        .to_string(),
+    )
+    .unwrap();
+    // Trigger barge-in while assistant is speaking.
+    ws.send_text(&json!({ "type": "input_audio_buffer.speech_started" }).to_string())
+        .unwrap();
+    // Request delegated task via run_task.
+    ws.send_text(
+        &json!({
+            "type": "response.function_call_arguments.done",
+            "name": RUN_TASK_TOOL_NAME,
+            "call_id": "call_e2e_7",
+            "arguments": "{\"task\":\"check git status\"}"
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // 5. Read response.cancel (from barge-in), function_call_output, and response.create.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        match ws.read() {
+            Ok(Some(WsMessage::Text(text))) => {
+                let val: Value = serde_json::from_str(&text).unwrap();
+                let is_resp_create = val["type"] == "response.create";
+                recv_clone.lock().unwrap().push(val);
+                if is_resp_create {
+                    break;
+                }
+            }
+            Ok(Some(WsMessage::Close)) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+}
+
 #[test]
 fn openai_realtime_full_websocket_e2e_roundtrip() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -81,100 +177,8 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
 
     let assistant_pcm = vec![500_i16, -500, 1200, -1200];
     let assistant_b64 = encode_pcm16_base64(&assistant_pcm);
-
     let server = thread::spawn(move || {
-        let (tcp, _) = listener.accept().unwrap();
-        let (mut ws, headers) = WebSocket::accept_loopback(tcp).unwrap();
-        *headers_clone.lock().unwrap() = headers;
-        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-
-        // 1. Receive initial session.update from OpenAiRealtime::connect.
-        let Some(WsMessage::Text(first)) = ws.read().unwrap() else {
-            panic!("expected session.update text frame");
-        };
-        recv_clone
-            .lock()
-            .unwrap()
-            .push(serde_json::from_str(&first).unwrap());
-
-        // 2. Send session.created.
-        ws.send_text(
-            json!({
-                "type": "session.created",
-                "session": { "id": "sess_e2e_1" }
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        // 3. Receive mic audio appended by VoiceHandle.
-        let Some(WsMessage::Text(audio_msg)) = ws.read().unwrap() else {
-            panic!("expected input_audio_buffer.append frame");
-        };
-        recv_clone
-            .lock()
-            .unwrap()
-            .push(serde_json::from_str(&audio_msg).unwrap());
-
-        // 4. Send user transcript + assistant audio + barge-in + delegated run_task call.
-        ws.send_text(
-            json!({
-                "type": "conversation.item.input_audio_transcription.completed",
-                "item_id": "item_1",
-                "transcript": "check the workspace status"
-            })
-            .to_string(),
-        )
-        .unwrap();
-        ws.send_text(
-            json!({
-                "type": "response.output_audio.delta",
-                "delta": assistant_b64
-            })
-            .to_string(),
-        )
-        .unwrap();
-        ws.send_text(
-            json!({
-                "type": "response.output_audio_transcript.done",
-                "response_id": "resp_1",
-                "transcript": "On it, running the workspace check now."
-            })
-            .to_string(),
-        )
-        .unwrap();
-        // Trigger barge-in while assistant is speaking.
-        ws.send_text(json!({ "type": "input_audio_buffer.speech_started" }).to_string())
-            .unwrap();
-        // Request delegated task via run_task.
-        ws.send_text(
-            json!({
-                "type": "response.function_call_arguments.done",
-                "name": RUN_TASK_TOOL_NAME,
-                "call_id": "call_e2e_7",
-                "arguments": "{\"task\":\"check git status\"}"
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        // 5. Read response.cancel (from barge-in), function_call_output, and response.create.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            match ws.read() {
-                Ok(Some(WsMessage::Text(text))) => {
-                    let val: Value = serde_json::from_str(&text).unwrap();
-                    let is_resp_create = val["type"] == "response.create";
-                    recv_clone.lock().unwrap().push(val);
-                    if is_resp_create {
-                        break;
-                    }
-                }
-                Ok(Some(WsMessage::Close)) => break,
-                Ok(_) => {}
-                Err(_) => break,
-            }
-        }
+        run_mock_realtime_server(&listener, &assistant_b64, &recv_clone, &headers_clone);
     });
 
     let config = VoiceConfig {
@@ -246,7 +250,7 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
     let append = msgs
         .iter()
         .find(|m| m["type"] == "input_audio_buffer.append")
-        .expect("server should receive mic audio append");
+        .unwrap();
     let decoded_mic = decode_pcm16_base64(append["audio"].as_str().unwrap()).unwrap();
     assert_eq!(decoded_mic, mic_samples);
 

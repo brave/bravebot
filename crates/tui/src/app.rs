@@ -385,15 +385,6 @@ fn carry_out_while_working(
         Action::CrashReports(word) => session.answer_while_working(|session| {
             crate::crash_reports_command::run(session, &word, beside.managed);
         }),
-        Action::Voice(argument) => session.answer_while_working(|session| {
-            handle_voice_command(session, beside.config, &argument);
-        }),
-        Action::ToggleVoice => session.answer_while_working(|session| {
-            toggle_voice(session, beside.config);
-        }),
-        Action::ToggleVoiceMute => session.answer_while_working(|session| {
-            toggle_mute(session);
-        }),
         Action::CopyReply(text) => session.answer_while_working(|session| {
             copy_reply(session, &text, crate::clipboard::copy);
         }),
@@ -428,6 +419,7 @@ fn carry_out_while_working(
         }),
         Action::ChooseEffort(scope) => open_effort_picker(session, scope),
         Action::ChooseEditing => open_editing_picker(session),
+        action if voice::try_carry_out_while_working(session, beside.config, &action) => {}
         action => return act_while_working(session, action, crate::clipboard::paste),
     }
     Action::None

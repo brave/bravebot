@@ -288,9 +288,9 @@ fn dial_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, WsErr
     for addr in std::iter::once(first_addr).chain(addrs) {
         match TcpStream::connect_timeout(&addr, timeout) {
             Ok(tcp) => {
-                let _ = tcp.set_nodelay(true);
-                let _ = tcp.set_read_timeout(Some(timeout));
-                let _ = tcp.set_write_timeout(Some(timeout));
+                drop(tcp.set_nodelay(true));
+                drop(tcp.set_read_timeout(Some(timeout)));
+                drop(tcp.set_write_timeout(Some(timeout)));
                 return Ok(tcp);
             }
             Err(err) => last_err = Some(err),
@@ -348,6 +348,7 @@ pub struct WebSocket {
     is_client: bool,
     rng: SystemRandom,
     read_timeout: Option<Duration>,
+    mid_frame_deadline: Duration,
 }
 
 impl WebSocket {
@@ -454,6 +455,7 @@ impl WebSocket {
             is_client: true,
             rng,
             read_timeout: Some(timeout),
+            mid_frame_deadline: MID_FRAME_DEADLINE,
         })
     }
 
@@ -466,7 +468,7 @@ impl WebSocket {
             .peer_addr()
             .map_err(|err| WsError::Io(err.to_string()))?;
         check_loopback_peer(peer)?;
-        let _ = stream.set_nodelay(true);
+        drop(stream.set_nodelay(true));
         let mut ws_stream = WsStream::Plain(stream);
         let head = read_http_head(&mut ws_stream)?;
 
@@ -507,9 +509,15 @@ impl WebSocket {
                 is_client: false,
                 rng: SystemRandom::new(),
                 read_timeout: None,
+                mid_frame_deadline: MID_FRAME_DEADLINE,
             },
             captured_headers,
         ))
+    }
+
+    #[cfg(test)]
+    fn set_mid_frame_deadline(&mut self, deadline: Duration) {
+        self.mid_frame_deadline = deadline;
     }
 
     /// Set the read timeout on the underlying socket so polling can yield cleanly.
@@ -528,13 +536,13 @@ impl WebSocket {
     }
 
     /// Send a UTF-8 text frame.
-    pub fn send_text(&mut self, text: String) -> Result<(), WsError> {
+    pub fn send_text(&mut self, text: &str) -> Result<(), WsError> {
         self.write_frame(OP_TEXT, text.as_bytes())
     }
 
     /// Send a close frame cleanly.
     pub fn send_close(&mut self) -> Result<(), WsError> {
-        let _ = self.write_frame(OP_CLOSE, &[]);
+        drop(self.write_frame(OP_CLOSE, &[]));
         Ok(())
     }
 
@@ -549,7 +557,7 @@ impl WebSocket {
             };
             match opcode {
                 OP_PING => {
-                    let _ = self.write_frame(OP_PONG, &payload);
+                    drop(self.write_frame(OP_PONG, &payload));
                 }
                 OP_PONG => {}
                 OP_CLOSE => return Ok(Some(WsMessage::Close)),
@@ -589,8 +597,10 @@ impl WebSocket {
 
         let mask_bit: u8 = if self.is_client { 0x80 } else { 0x00 };
         let len = payload.len();
-        if len < 126 {
-            header.push(mask_bit | (len as u8));
+        if let Ok(len7) = u8::try_from(len)
+            && len7 < 126
+        {
+            header.push(mask_bit | len7);
         } else if let Ok(len16) = u16::try_from(len) {
             header.push(mask_bit | 126);
             header.extend_from_slice(&len16.to_be_bytes());
@@ -645,7 +655,7 @@ impl WebSocket {
                     if offset == 0 && allow_initial_timeout {
                         return Ok(false);
                     }
-                    if started.elapsed() >= MID_FRAME_DEADLINE {
+                    if started.elapsed() >= self.mid_frame_deadline {
                         return Err(WsError::Io(
                             "WebSocket timed out mid-frame waiting for peer".to_string(),
                         ));
@@ -875,11 +885,17 @@ mod tests {
     fn refuses_crlf_headers_non_101_bad_accept_and_oversized_frame() {
         use std::net::TcpListener;
 
-        // 1. CR/LF in header value is refused before handshake completes.
+        // 1. CR/LF in header value is refused before any bytes are sent.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
         let accept_once = std::thread::spawn(move || {
-            let _ = listener.accept();
+            if let Ok((mut tcp, _)) = listener.accept() {
+                drop(tcp.set_read_timeout(Some(Duration::from_millis(200))));
+                let mut buf = Vec::new();
+                drop(tcp.read_to_end(&mut buf));
+                drop(tx.send(buf));
+            }
         });
         let mut sink = bravebot_core::event::NullSink;
         let mut policy = fetch_policy(&mut sink);
@@ -891,16 +907,26 @@ mod tests {
             &[("X-Test", "bad\r\nInjected: 1")],
             Duration::from_secs(2),
         );
-        assert!(matches!(crlf_err, Err(WsError::Handshake(_))));
-        let _ = accept_once.join();
+        assert!(
+            matches!(&crlf_err, Err(WsError::Handshake(msg)) if msg.contains("CR/LF")),
+            "expected CR/LF handshake refusal, got {:?}",
+            crlf_err.err()
+        );
+        drop(accept_once.join());
+        if let Ok(received) = rx.try_recv() {
+            assert!(
+                !String::from_utf8_lossy(&received).contains("Injected:"),
+                "injected header must never reach the wire"
+            );
+        }
 
         // 2. Non-101 HTTP response is refused.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let (mut tcp, _) = listener.accept().unwrap();
-            let _ = read_http_head(&mut tcp);
-            let _ = tcp.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+            drop(read_http_head(&mut tcp));
+            drop(tcp.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n"));
         });
         let err = WebSocket::connect_with_transport(
             &mut policy,
@@ -917,13 +943,13 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let (mut tcp, _) = listener.accept().unwrap();
-            let _ = read_http_head(&mut tcp);
-            let _ = tcp.write_all(
+            drop(read_http_head(&mut tcp));
+            drop(tcp.write_all(
                 b"HTTP/1.1 101 Switching Protocols\r\n\
                   Upgrade: websocket\r\n\
                   Connection: Upgrade\r\n\
                   Sec-WebSocket-Accept: wrong-accept-value\r\n\r\n",
-            );
+            ));
         });
         let err = WebSocket::connect_with_transport(
             &mut policy,
@@ -946,8 +972,8 @@ mod tests {
             bad_header[0] = 0x81; // FIN | TEXT
             bad_header[1] = 127; // 64-bit length
             bad_header[2..10].copy_from_slice(&(32_u64 * 1024 * 1024).to_be_bytes());
-            let _ = ws.stream.write_all(&bad_header);
-            let _ = ws.stream.flush();
+            drop(ws.stream.write_all(&bad_header));
+            drop(ws.stream.flush());
         });
         let mut client = WebSocket::connect_with_transport(
             &mut policy,
@@ -966,24 +992,36 @@ mod tests {
     fn refuses_proxy_connect_non_200_https_proxy_and_broken_client_cert() {
         use std::net::TcpListener;
 
-        // 1. HTTPS proxy tunneling is refused.
+        // 1. HTTPS proxy tunneling is refused before dialing the live proxy listener.
+        let live_https_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_port = live_https_listener.local_addr().unwrap().port();
+        live_https_listener.set_nonblocking(true).unwrap();
         let https_proxy = ProxyHop {
             host: "127.0.0.1".to_string(),
-            port: 8443,
+            port: live_port,
             tls: true,
             auth_header: None,
         };
         let tls_err =
             open_proxy_tunnel(&https_proxy, "api.openai.com", 443, Duration::from_secs(1));
-        assert!(matches!(tls_err, Err(WsError::Connect(_))));
+        assert!(
+            matches!(&tls_err, Err(WsError::Connect(msg)) if msg.contains("HTTPS proxy tunneling")),
+            "expected HTTPS proxy refusal, got {:?}",
+            tls_err.err()
+        );
+        assert_eq!(
+            live_https_listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "HTTPS proxy hop must not be dialed"
+        );
 
         // 2. HTTP proxy replying non-200 to CONNECT is refused.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let (mut tcp, _) = listener.accept().unwrap();
-            let _ = read_http_head(&mut tcp);
-            let _ = tcp.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+            drop(read_http_head(&mut tcp));
+            drop(tcp.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n"));
         });
         let http_proxy = ProxyHop {
             host: "127.0.0.1".to_string(),
@@ -1003,5 +1041,53 @@ mod tests {
         );
         assert!(!broken_client.client_problems().is_empty());
         assert!(broken_client.rustls_client_config().is_err());
+    }
+
+    #[test]
+    fn refuses_stalled_mid_frame_peer_after_deadline() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            // Send only the first byte of a text frame header and then stall without closing.
+            drop(ws.stream.write_all(&[0x81]));
+            drop(ws.stream.flush());
+            done_rx.recv_timeout(Duration::from_secs(5)).ok();
+        });
+
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let mut client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        client.set_mid_frame_deadline(Duration::from_millis(100));
+
+        let started = Instant::now();
+        let err = client.read();
+        let elapsed = started.elapsed();
+        done_tx.send(()).ok();
+        server.join().unwrap();
+
+        assert!(
+            matches!(&err, Err(WsError::Io(msg)) if msg.contains("mid-frame")),
+            "expected mid-frame timeout error, got {err:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "mid-frame timeout took too long: {elapsed:?}"
+        );
     }
 }

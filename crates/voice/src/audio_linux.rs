@@ -44,6 +44,7 @@ struct AlsaFns {
 }
 
 unsafe fn load_sym<T>(handle: *mut c_void, name: &CStr) -> Result<T, AudioError> {
+    // SAFETY: `handle` is a valid `dlopen` handle and `name` is a NUL-terminated C string.
     let ptr = unsafe { libc::dlsym(handle, name.as_ptr()) };
     if ptr.is_null() {
         return Err(AudioError::Config(format!(
@@ -51,20 +52,28 @@ unsafe fn load_sym<T>(handle: *mut c_void, name: &CStr) -> Result<T, AudioError>
             name.to_string_lossy()
         )));
     }
+    // SAFETY: POSIX guarantees `dlsym` returns a function pointer convertible to `T` for matching C ABI symbols.
     Ok(unsafe { std::mem::transmute_copy(&ptr) })
 }
 
 impl AlsaFns {
     fn load() -> Result<Self, AudioError> {
+        // SAFETY: `"libasound.so.2"` is a valid NUL-terminated static C string.
         let handle = unsafe { libc::dlopen(c"libasound.so.2".as_ptr(), libc::RTLD_LAZY) };
         if handle.is_null() {
             return Err(AudioError::NoInputDevice);
         }
+        // SAFETY: `handle` is non-null and each symbol matches its `Fn*` C ABI signature in `libasound.so.2`.
         let open = unsafe { load_sym(handle, c"snd_pcm_open") }?;
+        // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
         let set_params = unsafe { load_sym(handle, c"snd_pcm_set_params") }?;
+        // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
         let readi = unsafe { load_sym(handle, c"snd_pcm_readi") }?;
+        // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
         let writei = unsafe { load_sym(handle, c"snd_pcm_writei") }?;
+        // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
         let prepare = unsafe { load_sym(handle, c"snd_pcm_prepare") }?;
+        // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
         let close = unsafe { load_sym(handle, c"snd_pcm_close") }?;
         Ok(Self {
             handle,
@@ -81,6 +90,7 @@ impl AlsaFns {
 impl Drop for AlsaFns {
     fn drop(&mut self) {
         if !self.handle.is_null() {
+            // SAFETY: `self.handle` was returned by `dlopen` and is closed once on drop.
             unsafe {
                 libc::dlclose(self.handle);
             }
@@ -112,7 +122,7 @@ impl LinuxAudio {
         let worker = thread::Builder::new()
             .name("bravebot-audio-alsa".to_string())
             .spawn(move || {
-                run_alsa_loop(cap, play, muted_flag, stop_flag, ready_tx);
+                run_alsa_loop(&cap, &play, &muted_flag, &stop_flag, &ready_tx);
             })
             .map_err(|err| AudioError::Stream(err.to_string()))?;
 
@@ -130,22 +140,9 @@ impl LinuxAudio {
     }
 }
 
-fn run_alsa_loop(
-    capture: Arc<Mutex<VecDeque<i16>>>,
-    playback: Arc<Mutex<VecDeque<i16>>>,
-    muted: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-    ready_tx: std::sync::mpsc::Sender<Result<(), AudioError>>,
-) {
-    let alsa = match AlsaFns::load() {
-        Ok(fns) => fns,
-        Err(err) => {
-            let _ = ready_tx.send(Err(err));
-            return;
-        }
-    };
-
+fn open_alsa_streams(alsa: &AlsaFns) -> Result<(*mut SndPcmT, *mut SndPcmT), AudioError> {
     let mut cap_pcm: *mut SndPcmT = ptr::null_mut();
+    // SAFETY: `cap_pcm` is a valid out-pointer and `"default"` is a NUL-terminated C string.
     let cap_err = unsafe {
         (alsa.open)(
             &mut cap_pcm,
@@ -155,11 +152,11 @@ fn run_alsa_loop(
         )
     };
     if cap_err < 0 || cap_pcm.is_null() {
-        let _ = ready_tx.send(Err(AudioError::NoInputDevice));
-        return;
+        return Err(AudioError::NoInputDevice);
     }
 
     let mut play_pcm: *mut SndPcmT = ptr::null_mut();
+    // SAFETY: `play_pcm` is a valid out-pointer and `"default"` is a NUL-terminated C string.
     let play_err = unsafe {
         (alsa.open)(
             &mut play_pcm,
@@ -169,13 +166,14 @@ fn run_alsa_loop(
         )
     };
     if play_err < 0 || play_pcm.is_null() {
+        // SAFETY: `cap_pcm` was opened by `snd_pcm_open` above and is not used afterwards.
         unsafe {
             (alsa.close)(cap_pcm);
         }
-        let _ = ready_tx.send(Err(AudioError::NoOutputDevice));
-        return;
+        return Err(AudioError::NoOutputDevice);
     }
 
+    // SAFETY: `cap_pcm` is an open ALSA capture stream.
     let cap_cfg = unsafe {
         (alsa.set_params)(
             cap_pcm,
@@ -187,6 +185,7 @@ fn run_alsa_loop(
             LATENCY_US,
         )
     };
+    // SAFETY: `play_pcm` is an open ALSA playback stream.
     let play_cfg = unsafe {
         (alsa.set_params)(
             play_pcm,
@@ -199,17 +198,44 @@ fn run_alsa_loop(
         )
     };
     if cap_cfg < 0 || play_cfg < 0 {
+        // SAFETY: `play_pcm` was opened above and is not used afterwards.
         unsafe {
             (alsa.close)(play_pcm);
+        }
+        // SAFETY: `cap_pcm` was opened above and is not used afterwards.
+        unsafe {
             (alsa.close)(cap_pcm);
         }
-        let _ = ready_tx.send(Err(AudioError::Config(format!(
+        return Err(AudioError::Config(format!(
             "ALSA snd_pcm_set_params failed (cap={cap_cfg}, play={play_cfg})"
-        ))));
-        return;
+        )));
     }
+    Ok((cap_pcm, play_pcm))
+}
 
-    let _ = ready_tx.send(Ok(()));
+fn run_alsa_loop(
+    capture: &Arc<Mutex<VecDeque<i16>>>,
+    playback: &Arc<Mutex<VecDeque<i16>>>,
+    muted: &Arc<AtomicBool>,
+    stop: &Arc<AtomicBool>,
+    ready_tx: &std::sync::mpsc::Sender<Result<(), AudioError>>,
+) {
+    let alsa = match AlsaFns::load() {
+        Ok(fns) => fns,
+        Err(err) => {
+            drop(ready_tx.send(Err(err)));
+            return;
+        }
+    };
+    let (cap_pcm, play_pcm) = match open_alsa_streams(&alsa) {
+        Ok(streams) => streams,
+        Err(err) => {
+            drop(ready_tx.send(Err(err)));
+            return;
+        }
+    };
+
+    drop(ready_tx.send(Ok(())));
 
     let mut in_buf = vec![0i16; CHUNK_SAMPLES];
     let mut out_buf: Vec<i16> = Vec::with_capacity(CHUNK_SAMPLES);
@@ -217,6 +243,7 @@ fn run_alsa_loop(
 
     while !stop.load(Ordering::Relaxed) {
         let mut did_work = false;
+        // SAFETY: `cap_pcm` is open and `in_buf` has capacity for `CHUNK_SAMPLES` mono `i16` frames.
         let read_n = unsafe {
             (alsa.readi)(
                 cap_pcm,
@@ -224,12 +251,14 @@ fn run_alsa_loop(
                 CHUNK_SAMPLES as SndPcmUframesT,
             )
         };
-        if read_n > 0 {
+        if let Ok(count) = usize::try_from(read_n)
+            && count > 0
+        {
             did_work = true;
             if !muted.load(Ordering::Relaxed)
                 && let Ok(mut q) = capture.lock()
             {
-                let slice = &in_buf[..(read_n as usize).min(CHUNK_SAMPLES)];
+                let slice = &in_buf[..count.min(CHUNK_SAMPLES)];
                 if q.len() + slice.len() > MAX_CAPTURE_SAMPLES {
                     let drop_n = (q.len() + slice.len())
                         .saturating_sub(MAX_CAPTURE_SAMPLES)
@@ -239,6 +268,7 @@ fn run_alsa_loop(
                 q.extend(slice);
             }
         } else if read_n == -(libc::EPIPE as isize) {
+            // SAFETY: `cap_pcm` is an open ALSA capture stream recovering from overrun.
             unsafe {
                 let _ = (alsa.prepare)(cap_pcm);
             }
@@ -254,6 +284,7 @@ fn run_alsa_loop(
         }
         if out_offset < out_buf.len() {
             let remaining = &out_buf[out_offset..];
+            // SAFETY: `play_pcm` is open and `remaining` points to `remaining.len()` valid `i16` frames.
             let written = unsafe {
                 (alsa.writei)(
                     play_pcm,
@@ -261,10 +292,13 @@ fn run_alsa_loop(
                     remaining.len() as SndPcmUframesT,
                 )
             };
-            if written > 0 {
+            if let Ok(count) = usize::try_from(written)
+                && count > 0
+            {
                 did_work = true;
-                out_offset = (out_offset + (written as usize)).min(out_buf.len());
+                out_offset = (out_offset + count).min(out_buf.len());
             } else if written == -(libc::EPIPE as isize) {
+                // SAFETY: `play_pcm` is an open ALSA playback stream recovering from underrun.
                 unsafe {
                     let _ = (alsa.prepare)(play_pcm);
                 }
@@ -278,8 +312,12 @@ fn run_alsa_loop(
         }
     }
 
+    // SAFETY: `play_pcm` was opened above and is closed once when the loop exits.
     unsafe {
         (alsa.close)(play_pcm);
+    }
+    // SAFETY: `cap_pcm` was opened above and is closed once when the loop exits.
+    unsafe {
         (alsa.close)(cap_pcm);
     }
 }
@@ -324,7 +362,7 @@ impl Drop for LinuxAudio {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(handle) = self.worker.take() {
-            let _ = handle.join();
+            drop(handle.join());
         }
     }
 }

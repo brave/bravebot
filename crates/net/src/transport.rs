@@ -780,8 +780,8 @@ impl Transport {
             return None;
         }
         let auth_header = proxy.username().map(|user| {
-            let pass = proxy.password().unwrap_or("");
             use base64::Engine as _;
+            let pass = proxy.password().unwrap_or("");
             let encoded =
                 base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
             format!("Basic {encoded}")

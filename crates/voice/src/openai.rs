@@ -55,7 +55,7 @@ impl OpenAiRealtime {
             .map_err(|err| VoiceError::Connect(err.to_string()))?;
 
         let update = build_session_update(config);
-        ws.send_text(update.to_string())
+        ws.send_text(&update.to_string())
             .map_err(|err| VoiceError::Protocol(err.to_string()))?;
 
         Ok(Self { ws })
@@ -67,7 +67,7 @@ impl VoiceProvider for OpenAiRealtime {
         let payloads = encode_client_command(cmd);
         for payload in payloads {
             self.ws
-                .send_text(payload.to_string())
+                .send_text(&payload.to_string())
                 .map_err(|err| VoiceError::Protocol(err.to_string()))?;
         }
         Ok(())
@@ -92,7 +92,7 @@ impl VoiceProvider for OpenAiRealtime {
     }
 
     fn close(&mut self) {
-        let _ = self.ws.send_close();
+        drop(self.ws.send_close());
     }
 }
 
@@ -180,6 +180,27 @@ pub fn encode_client_command(cmd: ClientCommand) -> Vec<Value> {
     }
 }
 
+fn field_str<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn parse_function_call_done(value: &Value) -> Option<ProviderEvent> {
+    if field_str(value, "name") != RUN_TASK_TOOL_NAME {
+        return None;
+    }
+    let call_id = field_str(value, "call_id").to_string();
+    let args_raw = value
+        .get("arguments")
+        .and_then(Value::as_str)
+        .unwrap_or("{}");
+    let args: Value = serde_json::from_str(args_raw).unwrap_or(Value::Null);
+    let task = field_str(&args, "task").trim().to_string();
+    if call_id.is_empty() || task.is_empty() {
+        return None;
+    }
+    Some(ProviderEvent::TaskRequested { call_id, task })
+}
+
 /// Parse an OpenAI Realtime JSON server event into a [`ProviderEvent`].
 ///
 /// Returns `Ok(None)` for informational events that do not affect session state.
@@ -202,59 +223,36 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
         "input_audio_buffer.speech_started" => Ok(Some(ProviderEvent::UserSpeechStarted)),
         "input_audio_buffer.speech_stopped" => Ok(Some(ProviderEvent::UserSpeechStopped)),
         "conversation.item.input_audio_transcription.completed" => {
-            let item_id = value
-                .get("item_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let text = value
-                .get("transcript")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            let text = field_str(&value, "transcript").trim().to_string();
             if text.is_empty() {
                 Ok(None)
             } else {
-                Ok(Some(ProviderEvent::UserTranscript { item_id, text }))
+                Ok(Some(ProviderEvent::UserTranscript {
+                    item_id: field_str(&value, "item_id").to_string(),
+                    text,
+                }))
             }
         }
         "response.audio_transcript.delta" | "response.output_audio_transcript.delta" => {
-            let response_id = value
-                .get("response_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let delta = value
-                .get("delta")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            let delta = field_str(&value, "delta").to_string();
             if delta.is_empty() {
                 Ok(None)
             } else {
                 Ok(Some(ProviderEvent::AssistantTextDelta {
-                    response_id,
+                    response_id: field_str(&value, "response_id").to_string(),
                     delta,
                 }))
             }
         }
         "response.audio_transcript.done" | "response.output_audio_transcript.done" => {
-            let response_id = value
-                .get("response_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let text = value
-                .get("transcript")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            let text = field_str(&value, "transcript").trim().to_string();
             if text.is_empty() {
                 Ok(None)
             } else {
-                Ok(Some(ProviderEvent::AssistantTextDone { response_id, text }))
+                Ok(Some(ProviderEvent::AssistantTextDone {
+                    response_id: field_str(&value, "response_id").to_string(),
+                    text,
+                }))
             }
         }
         "response.audio.delta" | "response.output_audio.delta" => {
@@ -262,41 +260,12 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
                 return Ok(None);
             };
             let samples = decode_pcm16_base64(b64)?;
-            if samples.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(ProviderEvent::AssistantAudioDelta(samples)))
-            }
+            Ok((!samples.is_empty()).then_some(ProviderEvent::AssistantAudioDelta(samples)))
         }
         "response.audio.done" | "response.output_audio.done" => {
             Ok(Some(ProviderEvent::AssistantAudioDone))
         }
-        "response.function_call_arguments.done" => {
-            let name = value.get("name").and_then(Value::as_str).unwrap_or("");
-            if name != RUN_TASK_TOOL_NAME {
-                return Ok(None);
-            }
-            let call_id = value
-                .get("call_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let args_raw = value
-                .get("arguments")
-                .and_then(Value::as_str)
-                .unwrap_or("{}");
-            let args: Value = serde_json::from_str(args_raw).unwrap_or(Value::Null);
-            let task = args
-                .get("task")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            if call_id.is_empty() || task.is_empty() {
-                return Ok(None);
-            }
-            Ok(Some(ProviderEvent::TaskRequested { call_id, task }))
-        }
+        "response.function_call_arguments.done" => Ok(parse_function_call_done(&value)),
         "response.done" => Ok(Some(ProviderEvent::ResponseDone)),
         "error" => {
             let message = value
