@@ -6,8 +6,11 @@
 //! worker is started, and nothing is written. The comparison itself is
 //! [`bravebot_session::compare`], which compares numbers and fixed words only.
 //!
-//! The only text that is not fixed is a run's id, which the person chose and which is cleaned of
-//! anything a terminal would act on before it is drawn (VIEW-4).
+//! The only text that is not fixed is a run's `id`, `task`, `model`, `revision` and `milestone`,
+//! which the person wrote. The baseline's five are drawn in the sentence that says what the figures
+//! are, and each run's `id` is drawn in the table and the list of runs left out. Each word is
+//! cleaned of anything a terminal would act on and cut to 60 characters before it is drawn
+//! (VIEW-4).
 
 use crate::exit::{Ending, fail};
 use bravebot_i18n::t;
@@ -255,6 +258,26 @@ mod tests {
         }
     }
 
+    /// A directory for the files a test reads, removed with the test.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "bravebot-cli-compare-{name}-{}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("a scratch directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
     /// The words on each row after the sentence and the heading.
     fn rows_of(report: &str) -> Vec<Vec<&str>> {
         report
@@ -360,6 +383,49 @@ mod tests {
             ],
             "{report}"
         );
+    }
+
+    /// A file of exactly [`MOST_BYTES`] is read whole, one byte more is refused, and a file that is
+    /// not there is refused too.
+    #[test]
+    fn a_file_is_read_up_to_the_most_bytes_and_no_further() {
+        let scratch = Scratch::new("most-bytes");
+        let at_most = scratch.0.join("at-most.json");
+        let too_big = scratch.0.join("too-big.json");
+        std::fs::write(&at_most, vec![b'a'; MOST_BYTES as usize]).expect("a file");
+        std::fs::write(&too_big, vec![b'a'; MOST_BYTES as usize + 1]).expect("a file");
+
+        let read = read_file(&at_most).expect("a file of the most bytes is read");
+
+        assert_eq!(read.len() as u64, MOST_BYTES);
+        assert_eq!(read_file(&too_big), None);
+        assert_eq!(read_file(&scratch.0.join("absent.json")), None);
+    }
+
+    /// The baseline's task, model, revision and milestone are the person's words, so the sentence
+    /// that says what the figures are draws them without what a terminal would act on, cut to 60
+    /// characters like an id.
+    #[test]
+    fn the_baselines_other_words_are_cleaned_and_cut_like_its_id() {
+        let mut base = run("five", 5, 60, 20_000);
+        base.task = "ta\u{1b}[2Jsk".to_string();
+        base.model = "mo\u{1b}]0;x\u{7}del".to_string();
+        base.revision = "re\u{202e}v".to_string();
+        base.milestone = "m".repeat(200);
+        let runs = [base];
+        let comparison = compare(&runs, "five").expect("a baseline");
+
+        let sentence = report(&comparison)
+            .lines()
+            .next()
+            .expect("a sentence")
+            .to_string();
+
+        assert!(
+            !sentence.contains(['\u{1b}', '\u{7}', '\u{202e}']),
+            "{sentence:?}"
+        );
+        assert!(!sentence.contains(&"m".repeat(61)), "{sentence}");
     }
 
     /// A baseline that has no ratio says so, and every row shows dashes. An id is the person's own

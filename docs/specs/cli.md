@@ -3359,11 +3359,13 @@ ratios. The sums and the ratios stop at the largest number a count holds.
 It writes nothing and starts no worker. It reads no session record, no report and no model output:
 the decisions are comparisons of the equality of four words, a fixed outcome word and numbers the
 person wrote, so a report that claims the milestone was reached confirms nothing, and no figure is
-extrapolated or rerun. Only a run's id, which the person chose, is a word that is not fixed, and it
-is drawn with the characters a terminal would act on removed and cut to 60 characters. The figures
-the table is built from are the person's, and the record of a session does not keep the time a
-milestone was confirmed or what each worker spent, so a swarm's comparison is taken from a file the
-person keeps.
+extrapolated or rerun. Only a run's `id`, `task`, `model`, `revision` and `milestone`, which the
+person wrote, are words that are not fixed. The sentence that says what the figures are draws those
+five of the baseline, the table and the list under `Not compared:` draw the `id` of each run, and
+each word is drawn with the characters a terminal would act on removed and cut to 60 characters.
+The figures the table is built from are the person's, and the record of a session does not keep the
+time a milestone was confirmed or what each worker spent, so a swarm's comparison is taken from a
+file the person keeps.
 
 **Why.** A person choosing how many workers to give a task needs to know what the extra workers
 bought in time and what they cost in tokens, for the same task, model and revision, measured to a
@@ -3387,6 +3389,8 @@ never got there, or whose usage is partly missing, reads as a result and is not 
 `verified-by: bravebot_session::compare::one_workers_missing_usage_withholds_the_token_ratio_and_keeps_the_timing`
 `verified-by: bravebot_session::compare::a_worker_with_one_figure_is_not_covered_and_an_extra_entry_does_not_cover_for_it`
 `verified-by: bravebot_session::compare::a_failed_stopped_or_unconfirmed_run_has_no_ratio_whatever_it_carries`
+`verified-by: bravebot_cli::compare::a_file_is_read_up_to_the_most_bytes_and_no_further`
+`verified-by: bravebot_cli::compare::the_baselines_other_words_are_cleaned_and_cut_like_its_id`
 `verified-by: bravebot_session::compare::a_report_claiming_success_is_not_read_and_confirms_nothing`
 `verified-by: bravebot_session::compare::a_baseline_that_failed_or_is_unconfirmed_leaves_every_run_without_a_ratio`
 `verified-by: bravebot_session::compare::a_left_out_baseline_is_listed_in_the_order_of_the_file`

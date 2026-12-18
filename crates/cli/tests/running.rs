@@ -33875,6 +33875,12 @@ fn stats_compare_refuses_what_it_cannot_compare_and_prints_no_figures() {
     let not_runs = spending.scratch.path.join("not-runs.json");
     std::fs::write(&not_runs, r#"{"runs":[{"id":"a"}]}"#).expect("write the file");
     let not_runs = not_runs.display().to_string();
+    // One byte past the 8 MiB the command reads, of a file that would otherwise be a list of runs.
+    let too_big = spending.scratch.path.join("too-big.json");
+    let mut padded = std::fs::read_to_string(&file).expect("read the runs");
+    padded.push_str(&" ".repeat(8 * 1024 * 1024 + 1 - padded.len()));
+    std::fs::write(&too_big, padded).expect("write the file");
+    let too_big = too_big.display().to_string();
     let missing = spending
         .scratch
         .path
@@ -33885,6 +33891,7 @@ fn stats_compare_refuses_what_it_cannot_compare_and_prints_no_figures() {
     for arguments in [
         vec!["compare", &named, "--baseline", "nine"],
         vec!["compare", &not_runs, "--baseline", "a"],
+        vec!["compare", &too_big, "--baseline", "five"],
         vec!["compare", &missing, "--baseline", "five"],
         vec!["compare", &named],
         vec!["compare", "--baseline", "five"],
