@@ -1989,6 +1989,7 @@ mod tests {
     }
     impl Reporter for ParkedFinish {
         fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
         fn delegate_finished(
             &mut self,
             _delegate: DelegateId,
