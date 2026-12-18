@@ -1,19 +1,36 @@
-//! WebSocket client over `bravebot-net`'s TLS and socket handling.
+//! Pure-Rust RFC 6455 WebSocket client (and loopback test server) over `bravebot-net`'s TLS and
+//! socket handling.
 //!
-//! Keeps all outbound network connections inside `bravebot-net` rather than letting another crate
-//! open sockets or bring its own TLS stack. Plain `ws://` is permitted only for loopback hosts
-//! (`127.0.0.1`, `localhost`, `[::1]`) so local voice gateways and tests work without opening
-//! cleartext connections to remote hosts.
+//! Keeps all outbound network connections inside `bravebot-net` with zero extra third-party
+//! dependencies (using `rustls`, `webpki-roots`, `ring`, and `base64` already in the workspace).
+//! Plain `ws://` is permitted only for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`).
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
+use ring::rand::{SecureRandom, SystemRandom};
 use rustls::pki_types::ServerName;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
-use tungstenite::Message;
-use tungstenite::client::IntoClientRequest;
-use tungstenite::http::header::{HeaderName, HeaderValue};
+
+/// RFC 6455 §1.3 WebSocket handshake GUID.
+const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+/// Maximum WebSocket message size (16 MiB) to bound memory on malformed frames.
+const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum HTTP upgrade response/request header block size.
+const MAX_HANDSHAKE_BYTES: usize = 32 * 1024;
+
+const OP_CONT: u8 = 0x0;
+const OP_TEXT: u8 = 0x1;
+const OP_BINARY: u8 = 0x2;
+const OP_CLOSE: u8 = 0x8;
+const OP_PING: u8 = 0x9;
+const OP_PONG: u8 = 0xA;
 
 /// A WebSocket message read from the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +120,8 @@ struct ParsedTarget {
     tls: bool,
     host: String,
     port: u16,
+    host_header: String,
+    request_target: String,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -120,7 +139,8 @@ fn parse_target(url: &str) -> Result<ParsedTarget, WsError> {
         ));
     };
 
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let split_at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(split_at);
     if authority.is_empty() {
         return Err(WsError::InvalidUrl("missing host".to_string()));
     }
@@ -130,16 +150,17 @@ fn parse_target(url: &str) -> Result<ParsedTarget, WsError> {
         ));
     }
 
+    let default_port = if tls { 443 } else { 80 };
     let (host, port) = if let Some(after_bracket) = authority.strip_prefix('[') {
-        let Some((ipv6, tail)) = after_bracket.split_once(']') else {
+        let Some((ipv6, port_tail)) = after_bracket.split_once(']') else {
             return Err(WsError::InvalidUrl("unclosed IPv6 host".to_string()));
         };
-        let port = if let Some(port_str) = tail.strip_prefix(':') {
+        let port = if let Some(port_str) = port_tail.strip_prefix(':') {
             port_str
                 .parse::<u16>()
                 .map_err(|_| WsError::InvalidUrl("invalid port".to_string()))?
-        } else if tail.is_empty() {
-            if tls { 443 } else { 80 }
+        } else if port_tail.is_empty() {
+            default_port
         } else {
             return Err(WsError::InvalidUrl("malformed authority".to_string()));
         };
@@ -150,7 +171,7 @@ fn parse_target(url: &str) -> Result<ParsedTarget, WsError> {
             .map_err(|_| WsError::InvalidUrl("invalid port".to_string()))?;
         (h.to_string(), port)
     } else {
-        (authority.to_string(), if tls { 443 } else { 80 })
+        (authority.to_string(), default_port)
     };
 
     if host.is_empty() {
@@ -162,7 +183,34 @@ fn parse_target(url: &str) -> Result<ParsedTarget, WsError> {
         ));
     }
 
-    Ok(ParsedTarget { tls, host, port })
+    let path_and_query = tail.split('#').next().unwrap_or("");
+    let request_target = if path_and_query.is_empty() {
+        "/".to_string()
+    } else if path_and_query.starts_with('?') {
+        format!("/{path_and_query}")
+    } else {
+        path_and_query.to_string()
+    };
+
+    let host_header = if port == default_port {
+        if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.clone()
+        }
+    } else if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+
+    Ok(ParsedTarget {
+        tls,
+        host,
+        port,
+        host_header,
+        request_target,
+    })
 }
 
 fn tls_client_config() -> Result<Arc<rustls::ClientConfig>, WsError> {
@@ -177,9 +225,53 @@ fn tls_client_config() -> Result<Arc<rustls::ClientConfig>, WsError> {
     Ok(Arc::new(config))
 }
 
-/// An active blocking WebSocket connection.
+fn compute_accept_key(client_key: &str) -> String {
+    let mut ctx = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+    ctx.update(client_key.trim().as_bytes());
+    ctx.update(WS_GUID.as_bytes());
+    BASE64.encode(ctx.finish().as_ref())
+}
+
+fn random_bytes<const N: usize>(rng: &SystemRandom) -> Result<[u8; N], WsError> {
+    let mut buf = [0u8; N];
+    rng.fill(&mut buf)
+        .map_err(|_| WsError::Io("system CSPRNG failed".to_string()))?;
+    Ok(buf)
+}
+
+/// Read HTTP headers until `\r\n\r\n`, returning the header text and any leftover bytes already read.
+fn read_http_head(stream: &mut WsStream) -> Result<(String, Vec<u8>), WsError> {
+    let mut buf = Vec::with_capacity(512);
+    let mut byte = [0u8; 1];
+    while buf.len() < MAX_HANDSHAKE_BYTES {
+        let n = stream
+            .read(&mut byte)
+            .map_err(|err| WsError::Handshake(err.to_string()))?;
+        if n == 0 {
+            return Err(WsError::Handshake(
+                "EOF during WebSocket handshake".to_string(),
+            ));
+        }
+        buf.push(byte[0]);
+        if buf.ends_with(b"\r\n\r\n") {
+            let head = String::from_utf8(buf)
+                .map_err(|_| WsError::Handshake("non-UTF-8 handshake headers".to_string()))?;
+            return Ok((head, Vec::new()));
+        }
+    }
+    Err(WsError::Handshake(
+        "handshake headers too large".to_string(),
+    ))
+}
+
+/// An active blocking RFC 6455 WebSocket connection.
 pub struct WebSocket {
-    inner: tungstenite::WebSocket<WsStream>,
+    stream: WsStream,
+    is_client: bool,
+    rng: SystemRandom,
+    pending: Vec<u8>,
+    pending_pos: usize,
+    read_timeout: Option<Duration>,
 }
 
 impl WebSocket {
@@ -227,7 +319,7 @@ impl WebSocket {
         let _ = tcp.set_read_timeout(Some(timeout));
         let _ = tcp.set_write_timeout(Some(timeout));
 
-        let stream = if target.tls {
+        let mut stream = if target.tls {
             let tls_config = tls_client_config()?;
             let server_name = ServerName::try_from(target.host.clone())
                 .map_err(|err| WsError::Tls(err.to_string()))?;
@@ -238,30 +330,78 @@ impl WebSocket {
             WsStream::Plain(tcp)
         };
 
-        let mut request = url
-            .into_client_request()
-            .map_err(|err| WsError::InvalidUrl(err.to_string()))?;
+        let rng = SystemRandom::new();
+        let nonce: [u8; 16] = random_bytes(&rng)?;
+        let ws_key = BASE64.encode(nonce);
+        let expected_accept = compute_accept_key(&ws_key);
+
+        let mut req = format!(
+            "GET {} HTTP/1.1\r\n\
+             Host: {}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: {}\r\n\
+             Sec-WebSocket-Version: 13\r\n",
+            target.request_target, target.host_header, ws_key
+        );
         for (name, value) in headers {
-            let header_name = HeaderName::from_bytes(name.as_bytes())
-                .map_err(|err| WsError::Handshake(err.to_string()))?;
-            let header_val =
-                HeaderValue::from_str(value).map_err(|err| WsError::Handshake(err.to_string()))?;
-            request.headers_mut().insert(header_name, header_val);
+            if name.contains(['\r', '\n']) || value.contains(['\r', '\n']) {
+                return Err(WsError::Handshake(
+                    "CR/LF not permitted in WebSocket header".to_string(),
+                ));
+            }
+            req.push_str(name);
+            req.push_str(": ");
+            req.push_str(value);
+            req.push_str("\r\n");
+        }
+        req.push_str("\r\n");
+
+        stream
+            .write_all(req.as_bytes())
+            .map_err(|err| WsError::Handshake(err.to_string()))?;
+        stream
+            .flush()
+            .map_err(|err| WsError::Handshake(err.to_string()))?;
+
+        let (head, pending) = read_http_head(&mut stream)?;
+        let mut lines = head.split("\r\n");
+        let status_line = lines.next().unwrap_or("");
+        if !status_line.starts_with("HTTP/1.1 101") {
+            return Err(WsError::Handshake(format!(
+                "server refused WebSocket upgrade: {status_line}"
+            )));
         }
 
-        let (inner, _response) = tungstenite::client(request, stream)
-            .map_err(|err| WsError::Handshake(err.to_string()))?;
-        Ok(Self { inner })
+        let mut accept_ok = false;
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':')
+                && k.trim().eq_ignore_ascii_case("sec-websocket-accept")
+                && v.trim() == expected_accept
+            {
+                accept_ok = true;
+            }
+        }
+        if !accept_ok {
+            return Err(WsError::Handshake(
+                "missing or invalid Sec-WebSocket-Accept header".to_string(),
+            ));
+        }
+
+        Ok(Self {
+            stream,
+            is_client: true,
+            rng,
+            pending,
+            pending_pos: 0,
+            read_timeout: Some(timeout),
+        })
     }
 
     /// Accept a plain WebSocket server handshake on a loopback TCP stream.
     ///
     /// Used by integration tests to exercise the full RFC 6455 wire protocol against a local
-    /// stand-in server without adding a second WebSocket dependency to caller crates.
-    #[allow(
-        clippy::result_large_err,
-        reason = "tungstenite::accept_hdr requires returning tungstenite::handshake::server::ErrorResponse"
-    )]
+    /// stand-in server.
     pub fn accept_loopback(stream: TcpStream) -> Result<(Self, Vec<(String, String)>), WsError> {
         let peer = stream
             .peer_addr()
@@ -271,78 +411,271 @@ impl WebSocket {
                 "accept_loopback only accepts loopback peers".to_string(),
             ));
         }
+        let _ = stream.set_nodelay(true);
+        let mut ws_stream = WsStream::Plain(stream);
+        let (head, pending) = read_http_head(&mut ws_stream)?;
+
         let mut captured_headers = Vec::new();
-        let inner = tungstenite::accept_hdr(
-            WsStream::Plain(stream),
-            |req: &tungstenite::handshake::server::Request,
-             resp: tungstenite::handshake::server::Response| {
-                for (name, value) in req.headers() {
-                    if let Ok(val) = value.to_str() {
-                        captured_headers
-                            .push((name.as_str().to_ascii_lowercase(), val.to_string()));
-                    }
+        let mut ws_key = None;
+        for line in head.split("\r\n").skip(1) {
+            if let Some((name, value)) = line.split_once(':') {
+                let lower = name.trim().to_ascii_lowercase();
+                let val = value.trim().to_string();
+                if lower == "sec-websocket-key" {
+                    ws_key = Some(val.clone());
                 }
-                Ok(resp)
+                captured_headers.push((lower, val));
+            }
+        }
+        let Some(key) = ws_key else {
+            return Err(WsError::Handshake(
+                "missing Sec-WebSocket-Key in client upgrade".to_string(),
+            ));
+        };
+        let accept = compute_accept_key(&key);
+        let response = format!(
+            "HTTP/1.1 101 Switching Protocols\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        ws_stream
+            .write_all(response.as_bytes())
+            .map_err(|err| WsError::Handshake(err.to_string()))?;
+        ws_stream
+            .flush()
+            .map_err(|err| WsError::Handshake(err.to_string()))?;
+
+        Ok((
+            Self {
+                stream: ws_stream,
+                is_client: false,
+                rng: SystemRandom::new(),
+                pending,
+                pending_pos: 0,
+                read_timeout: None,
             },
-        )
-        .map_err(|err| WsError::Handshake(err.to_string()))?;
-        Ok((Self { inner }, captured_headers))
+            captured_headers,
+        ))
     }
 
     /// Set the read timeout on the underlying socket so polling can yield cleanly.
     pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> Result<(), WsError> {
-        self.inner
-            .get_ref()
+        self.read_timeout = timeout;
+        self.stream
             .set_read_timeout(timeout)
             .map_err(|err| WsError::Io(err.to_string()))
     }
 
     /// Set the write timeout on the underlying socket.
     pub fn set_write_timeout(&mut self, timeout: Option<Duration>) -> Result<(), WsError> {
-        self.inner
-            .get_ref()
+        self.stream
             .set_write_timeout(timeout)
             .map_err(|err| WsError::Io(err.to_string()))
     }
 
     /// Send a UTF-8 text frame.
     pub fn send_text(&mut self, text: String) -> Result<(), WsError> {
-        self.inner
-            .send(Message::Text(text.into()))
-            .map_err(|err| WsError::Io(err.to_string()))
+        self.write_frame(OP_TEXT, text.as_bytes())
     }
 
     /// Send a close frame cleanly.
     pub fn send_close(&mut self) -> Result<(), WsError> {
-        let _ = self.inner.close(None);
+        let _ = self.write_frame(OP_CLOSE, &[]);
         Ok(())
     }
 
     /// Read the next message, returning `Ok(None)` if the read timed out (`WouldBlock`/`TimedOut`).
     pub fn read(&mut self) -> Result<Option<WsMessage>, WsError> {
+        let mut fragmented_op: Option<u8> = None;
+        let mut assembled: Vec<u8> = Vec::new();
+
         loop {
-            match self.inner.read() {
-                Ok(Message::Text(text)) => return Ok(Some(WsMessage::Text(text.to_string()))),
-                Ok(Message::Binary(bytes)) => return Ok(Some(WsMessage::Binary(bytes.to_vec()))),
-                Ok(Message::Ping(payload)) => {
-                    let _ = self.inner.send(Message::Pong(payload));
+            let Some((fin, opcode, payload)) = self.read_frame(fragmented_op.is_none())? else {
+                return Ok(None);
+            };
+            match opcode {
+                OP_PING => {
+                    let _ = self.write_frame(OP_PONG, &payload);
                 }
-                Ok(Message::Pong(_)) | Ok(Message::Frame(_)) => {}
-                Ok(Message::Close(_)) => return Ok(Some(WsMessage::Close)),
-                Err(tungstenite::Error::Io(err))
+                OP_PONG => {}
+                OP_CLOSE => return Ok(Some(WsMessage::Close)),
+                OP_TEXT | OP_BINARY => {
+                    if fin && fragmented_op.is_none() {
+                        return decode_data_message(opcode, payload);
+                    }
+                    fragmented_op = Some(opcode);
+                    assembled.extend_from_slice(&payload);
+                    if assembled.len() > MAX_FRAME_BYTES {
+                        return Err(WsError::Io(
+                            "WebSocket message exceeds size cap".to_string(),
+                        ));
+                    }
+                }
+                OP_CONT => {
+                    assembled.extend_from_slice(&payload);
+                    if assembled.len() > MAX_FRAME_BYTES {
+                        return Err(WsError::Io(
+                            "WebSocket message exceeds size cap".to_string(),
+                        ));
+                    }
+                    if fin && let Some(op) = fragmented_op.take() {
+                        return decode_data_message(op, assembled);
+                    }
+                }
+                other => {
+                    return Err(WsError::Io(format!("unsupported WebSocket opcode {other}")));
+                }
+            }
+        }
+    }
+
+    fn write_frame(&mut self, opcode: u8, payload: &[u8]) -> Result<(), WsError> {
+        let mut header = Vec::with_capacity(14);
+        header.push(0x80 | (opcode & 0x0F));
+
+        let mask_bit: u8 = if self.is_client { 0x80 } else { 0x00 };
+        let len = payload.len();
+        if len < 126 {
+            header.push(mask_bit | (len as u8));
+        } else if let Ok(len16) = u16::try_from(len) {
+            header.push(mask_bit | 126);
+            header.extend_from_slice(&len16.to_be_bytes());
+        } else {
+            header.push(mask_bit | 127);
+            header.extend_from_slice(&(len as u64).to_be_bytes());
+        }
+
+        if self.is_client {
+            let mask: [u8; 4] = random_bytes(&self.rng)?;
+            header.extend_from_slice(&mask);
+            self.stream
+                .write_all(&header)
+                .map_err(|err| WsError::Io(err.to_string()))?;
+            let mut masked = payload.to_vec();
+            for (i, byte) in masked.iter_mut().enumerate() {
+                *byte ^= mask[i & 3];
+            }
+            self.stream
+                .write_all(&masked)
+                .map_err(|err| WsError::Io(err.to_string()))?;
+        } else {
+            self.stream
+                .write_all(&header)
+                .map_err(|err| WsError::Io(err.to_string()))?;
+            self.stream
+                .write_all(payload)
+                .map_err(|err| WsError::Io(err.to_string()))?;
+        }
+        self.stream
+            .flush()
+            .map_err(|err| WsError::Io(err.to_string()))
+    }
+
+    fn read_exact_bytes(
+        &mut self,
+        buf: &mut [u8],
+        allow_initial_timeout: bool,
+    ) -> Result<bool, WsError> {
+        let mut offset = 0;
+        while offset < buf.len() {
+            if self.pending_pos < self.pending.len() {
+                let avail = (self.pending.len() - self.pending_pos).min(buf.len() - offset);
+                buf[offset..offset + avail]
+                    .copy_from_slice(&self.pending[self.pending_pos..self.pending_pos + avail]);
+                self.pending_pos += avail;
+                offset += avail;
+                continue;
+            }
+            match self.stream.read(&mut buf[offset..]) {
+                Ok(0) => return Err(WsError::Closed),
+                Ok(n) => offset += n,
+                Err(err)
                     if matches!(
                         err.kind(),
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) =>
                 {
-                    return Ok(None);
+                    if offset == 0 && allow_initial_timeout {
+                        return Ok(false);
+                    }
+                    // Mid-frame: keep reading until the rest of the frame arrives.
                 }
-                Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
-                    return Ok(Some(WsMessage::Close));
-                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) => return Err(WsError::Io(err.to_string())),
             }
         }
+        Ok(true)
+    }
+
+    fn read_frame(
+        &mut self,
+        allow_initial_timeout: bool,
+    ) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
+        let mut head = [0u8; 2];
+        match self.read_exact_bytes(&mut head[..1], allow_initial_timeout) {
+            Ok(false) => return Ok(None),
+            Ok(true) => {}
+            Err(WsError::Closed) => return Ok(Some((true, OP_CLOSE, Vec::new()))),
+            Err(err) => return Err(err),
+        }
+        self.read_exact_bytes(&mut head[1..2], false)?;
+
+        let fin = (head[0] & 0x80) != 0;
+        let opcode = head[0] & 0x0F;
+        let masked = (head[1] & 0x80) != 0;
+        let len_code = head[1] & 0x7F;
+
+        let payload_len: usize = match len_code {
+            0..=125 => usize::from(len_code),
+            126 => {
+                let mut ext = [0u8; 2];
+                self.read_exact_bytes(&mut ext, false)?;
+                usize::from(u16::from_be_bytes(ext))
+            }
+            127 => {
+                let mut ext = [0u8; 8];
+                self.read_exact_bytes(&mut ext, false)?;
+                let len64 = u64::from_be_bytes(ext);
+                usize::try_from(len64)
+                    .map_err(|_| WsError::Io("WebSocket frame too large".to_string()))?
+            }
+            _ => unreachable!(),
+        };
+
+        if payload_len > MAX_FRAME_BYTES {
+            return Err(WsError::Io("WebSocket frame exceeds size cap".to_string()));
+        }
+
+        let mask = if masked {
+            let mut m = [0u8; 4];
+            self.read_exact_bytes(&mut m, false)?;
+            Some(m)
+        } else {
+            None
+        };
+
+        let mut payload = vec![0u8; payload_len];
+        if payload_len > 0 {
+            self.read_exact_bytes(&mut payload, false)?;
+        }
+        if let Some(m) = mask {
+            for (i, byte) in payload.iter_mut().enumerate() {
+                *byte ^= m[i & 3];
+            }
+        }
+
+        Ok(Some((fin, opcode, payload)))
+    }
+}
+
+fn decode_data_message(opcode: u8, payload: Vec<u8>) -> Result<Option<WsMessage>, WsError> {
+    if opcode == OP_TEXT {
+        let text = String::from_utf8(payload)
+            .map_err(|err| WsError::Io(format!("invalid UTF-8 in WebSocket text frame: {err}")))?;
+        Ok(Some(WsMessage::Text(text)))
+    } else {
+        Ok(Some(WsMessage::Binary(payload)))
     }
 }
 
@@ -359,11 +692,14 @@ mod tests {
                 tls: true,
                 host: "api.openai.com".to_string(),
                 port: 443,
+                host_header: "api.openai.com".to_string(),
+                request_target: "/v1/realtime?model=gpt-realtime".to_string(),
             }
         );
 
         let custom = parse_target("wss://example.com:8443/ws").unwrap();
         assert_eq!(custom.port, 8443);
+        assert_eq!(custom.host_header, "example.com:8443");
         assert!(custom.tls);
     }
 
@@ -390,5 +726,14 @@ mod tests {
     fn rejects_userinfo_in_websocket_url() {
         let err = parse_target("wss://user:secret@api.openai.com/v1/realtime");
         assert!(matches!(err, Err(WsError::InvalidUrl(_))));
+    }
+
+    #[test]
+    fn rfc6455_accept_key_matches_spec_vector() {
+        // RFC 6455 §1.3 test vector.
+        assert_eq!(
+            compute_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
     }
 }

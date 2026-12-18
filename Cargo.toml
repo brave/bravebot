@@ -89,12 +89,6 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # I/O, which the decoder the tests read frames back with needs. The one crate it brings is `twox-hash`,
 # for the checksum, with only its `xxhash64`.
 ruzstd = { version = "0.9", default-features = false, features = ["hash", "std"] }
-# Native cross-platform audio input and output for live voice-to-voice sessions (CoreAudio on
-# macOS, ALSA on Linux, WASAPI on Windows). Avoids shelling out to external audio tools.
-cpal = "0.15"
-# RFC 6455 WebSocket framing over bravebot-net's own rustls/TCP transport (no TLS feature enabled
-# here, so TLS roots and socket handling remain owned by bravebot-net).
-tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
 # Bundled Mozilla root certificates for rustls WebSocket TLS connections. Already in Cargo.lock
 # at this version through ureq, so nothing new is compiled.
 webpki-roots = "1.0"

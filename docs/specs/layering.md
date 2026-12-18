@@ -281,7 +281,9 @@ write the extern functions and the unsafe impls each call from a phone app cross
 makes the Win32 and COM calls that write the Start menu and Apps list entries, keep to one setup
 program at a time, run it as an administrator, keep DLLs from loading from where it runs and show
 an error, and holds the payload's hash in a section of the program
-([releasing.md](../development/releasing.md#the-windows-installers)). `bravebot-fuzz`, a workspace of its own that the tests below do not
+([releasing.md](../development/releasing.md#the-windows-installers)), and `bravebot-voice`, whose
+`audio_macos`, `audio_windows` and `audio_linux` modules make the platform audio C FFI calls
+(macOS `AudioToolbox`, Windows `winmm`, and Linux runtime `dlopen` of `libasound.so.2`). `bravebot-fuzz`, a workspace of its own that the tests below do not
 read, names one site: the counting allocator its `event_stream` target measures with
 ([fuzzing.md](../development/fuzzing.md)). `bravebot-uniffi-bindgen`, UniFFI's generator under
 `uniffi-bindgen/`, is a workspace of its own too, which those tests do not read either. It names no

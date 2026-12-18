@@ -1,24 +1,23 @@
-//! Native cross-platform audio capture and playback (`cpal`) behind a testable [`AudioIO`] trait.
+//! Native cross-platform audio capture and playback behind a testable [`AudioIO`] trait.
 //!
 //! All audio crossing [`AudioIO`] is 24 kHz mono PCM16 (`i16`), matching OpenAI Realtime's native
-//! `pcm16` format. Hardware devices with different sample rates or channel counts are downmixed to
-//! mono and linearly resampled at the boundary.
+//! `pcm16` format. Each platform uses its built-in OS audio API with zero third-party audio crate
+//! dependencies:
+//! - macOS: CoreAudio `AudioToolbox` (`AudioQueueNewInput` / `AudioQueueNewOutput`)
+//! - Windows: Win32 `winmm` (`waveInOpen` / `waveOutOpen`)
+//! - Linux: runtime `dlopen("libasound.so.2")` ALSA PCM (no build-time `libasound2-dev`)
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{SampleFormat, SampleRate, Stream, StreamConfig};
 use std::collections::VecDeque;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 /// Target sample rate for voice-to-voice PCM16 streams (24 kHz mono).
 pub const SAMPLE_RATE: u32 = 24_000;
 
 /// Cap on buffered captured audio (4 seconds at 24 kHz) to bound memory if the network stalls.
-const MAX_CAPTURE_SAMPLES: usize = (SAMPLE_RATE as usize) * 4;
+pub(crate) const MAX_CAPTURE_SAMPLES: usize = (SAMPLE_RATE as usize) * 4;
 
 /// Cap on buffered playback audio (30 seconds at 24 kHz) to bound memory.
-const MAX_PLAYBACK_SAMPLES: usize = (SAMPLE_RATE as usize) * 30;
+pub(crate) const MAX_PLAYBACK_SAMPLES: usize = (SAMPLE_RATE as usize) * 30;
 
 /// Errors initializing native audio devices.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,306 +138,59 @@ pub fn resample_pcm16_to_f32(samples: &[i16], from_rate: u32, to_rate: u32) -> V
     out
 }
 
-/// Native `cpal` audio backend.
-///
-/// Note: `cpal::Stream` is `!Send` on some platforms (e.g. CoreAudio/WASAPI handles), so
-/// `CpalAudio` opens and holds the streams on a dedicated owner thread and communicates with the
-/// voice session via lock-free/mutex ring buffers.
-pub struct CpalAudio {
-    capture_buf: Arc<Mutex<VecDeque<i16>>>,
-    playback_buf: Arc<Mutex<VecDeque<f32>>>,
-    muted: Arc<AtomicBool>,
-    output_rate: u32,
-    stop_tx: Option<std::sync::mpsc::Sender<()>>,
-    owner_thread: Option<std::thread::JoinHandle<()>>,
+/// Native OS audio backend (CoreAudio on macOS, winmm on Windows, ALSA via dlopen on Linux).
+pub struct NativeAudio {
+    #[cfg(target_os = "macos")]
+    inner: crate::audio_macos::MacOsAudio,
+    #[cfg(target_os = "windows")]
+    inner: crate::audio_windows::WindowsAudio,
+    #[cfg(target_os = "linux")]
+    inner: crate::audio_linux::LinuxAudio,
 }
 
-impl CpalAudio {
-    /// Open the system default microphone and speaker streams.
+/// Alias preserved for callers naming the native audio backend.
+pub type CpalAudio = NativeAudio;
+
+impl NativeAudio {
+    /// Open the system default microphone and speaker streams at 24 kHz mono PCM16.
     pub fn open() -> Result<Self, AudioError> {
-        let capture_buf = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)));
-        let playback_buf = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)));
-        let muted = Arc::new(AtomicBool::new(false));
-
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<u32, AudioError>>();
-        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-
-        let cap = Arc::clone(&capture_buf);
-        let play = Arc::clone(&playback_buf);
-        let muted_flag = Arc::clone(&muted);
-
-        let owner_thread = std::thread::Builder::new()
-            .name("bravebot-audio".to_string())
-            .spawn(move || {
-                match start_cpal_streams(cap, play, muted_flag) {
-                    Ok((_in_stream, _out_stream, out_rate)) => {
-                        let _ = ready_tx.send(Ok(out_rate));
-                        // Keep streams alive until the owner asks to stop.
-                        let _ = stop_rx.recv();
-                    }
-                    Err(err) => {
-                        let _ = ready_tx.send(Err(err));
-                    }
-                }
+        #[cfg(target_os = "macos")]
+        {
+            Ok(Self {
+                inner: crate::audio_macos::MacOsAudio::open()?,
             })
-            .map_err(|err| AudioError::Stream(err.to_string()))?;
-
-        let output_rate = ready_rx
-            .recv()
-            .map_err(|_| AudioError::Stream("audio thread exited prematurely".to_string()))??;
-
-        Ok(Self {
-            capture_buf,
-            playback_buf,
-            muted,
-            output_rate,
-            stop_tx: Some(stop_tx),
-            owner_thread: Some(owner_thread),
-        })
+        }
+        #[cfg(target_os = "windows")]
+        {
+            Ok(Self {
+                inner: crate::audio_windows::WindowsAudio::open()?,
+            })
+        }
+        #[cfg(target_os = "linux")]
+        {
+            Ok(Self {
+                inner: crate::audio_linux::LinuxAudio::open()?,
+            })
+        }
     }
 }
 
-impl AudioIO for CpalAudio {
+impl AudioIO for NativeAudio {
     fn drain_mic(&mut self, out: &mut Vec<i16>) {
-        if let Ok(mut buf) = self.capture_buf.lock() {
-            out.extend(buf.drain(..));
-        }
+        self.inner.drain_mic(out);
     }
 
     fn queue_playback(&mut self, samples: &[i16]) {
-        if samples.is_empty() {
-            return;
-        }
-        let resampled = resample_pcm16_to_f32(samples, SAMPLE_RATE, self.output_rate);
-        if let Ok(mut buf) = self.playback_buf.lock() {
-            let max_len = (MAX_PLAYBACK_SAMPLES * self.output_rate as usize) / SAMPLE_RATE as usize;
-            if buf.len() + resampled.len() > max_len {
-                let drop_count = (buf.len() + resampled.len()).saturating_sub(max_len);
-                let to_drop = drop_count.min(buf.len());
-                buf.drain(..to_drop);
-            }
-            buf.extend(resampled);
-        }
+        self.inner.queue_playback(samples);
     }
 
     fn clear_playback(&mut self) {
-        if let Ok(mut buf) = self.playback_buf.lock() {
-            buf.clear();
-        }
+        self.inner.clear_playback();
     }
 
     fn set_muted(&mut self, muted: bool) {
-        self.muted.store(muted, Ordering::Relaxed);
-        if muted && let Ok(mut buf) = self.capture_buf.lock() {
-            buf.clear();
-        }
+        self.inner.set_muted(muted);
     }
-}
-
-impl Drop for CpalAudio {
-    fn drop(&mut self) {
-        if let Some(tx) = self.stop_tx.take() {
-            let _ = tx.send(());
-        }
-        if let Some(handle) = self.owner_thread.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
-fn start_cpal_streams(
-    capture_buf: Arc<Mutex<VecDeque<i16>>>,
-    playback_buf: Arc<Mutex<VecDeque<f32>>>,
-    muted: Arc<AtomicBool>,
-) -> Result<(Stream, Stream, u32), AudioError> {
-    let host = cpal::default_host();
-    let input_device = host
-        .default_input_device()
-        .ok_or(AudioError::NoInputDevice)?;
-    let output_device = host
-        .default_output_device()
-        .ok_or(AudioError::NoOutputDevice)?;
-
-    let in_supported = input_device
-        .default_input_config()
-        .map_err(|err| AudioError::Config(err.to_string()))?;
-    let in_format = in_supported.sample_format();
-    let in_config: StreamConfig = in_supported.into();
-    let in_channels = usize::from(in_config.channels);
-    let in_rate = in_config.sample_rate.0;
-
-    let out_supported = output_device
-        .default_output_config()
-        .map_err(|err| AudioError::Config(err.to_string()))?;
-    let out_format = out_supported.sample_format();
-    let out_config: StreamConfig = out_supported.into();
-    let out_channels = usize::from(out_config.channels);
-    let out_rate = out_config.sample_rate.0;
-
-    let in_stream = build_input_stream(
-        &input_device,
-        &in_config,
-        in_format,
-        in_channels,
-        in_rate,
-        capture_buf,
-        muted,
-    )?;
-    let out_stream = build_output_stream(
-        &output_device,
-        &out_config,
-        out_format,
-        out_channels,
-        playback_buf,
-    )?;
-
-    in_stream
-        .play()
-        .map_err(|err| AudioError::Stream(err.to_string()))?;
-    out_stream
-        .play()
-        .map_err(|err| AudioError::Stream(err.to_string()))?;
-
-    let _ = SampleRate(SAMPLE_RATE);
-    Ok((in_stream, out_stream, out_rate))
-}
-
-fn push_captured(
-    capture_buf: &Arc<Mutex<VecDeque<i16>>>,
-    muted: &Arc<AtomicBool>,
-    interleaved_f32: &[f32],
-    channels: usize,
-    from_rate: u32,
-) {
-    if muted.load(Ordering::Relaxed) {
-        return;
-    }
-    let pcm = downmix_and_resample_to_pcm16(interleaved_f32, channels, from_rate, SAMPLE_RATE);
-    if pcm.is_empty() {
-        return;
-    }
-    if let Ok(mut buf) = capture_buf.lock() {
-        if buf.len() + pcm.len() > MAX_CAPTURE_SAMPLES {
-            let drop_count = (buf.len() + pcm.len()).saturating_sub(MAX_CAPTURE_SAMPLES);
-            let to_drop = drop_count.min(buf.len());
-            buf.drain(..to_drop);
-        }
-        buf.extend(pcm);
-    }
-}
-
-fn build_input_stream(
-    device: &cpal::Device,
-    config: &StreamConfig,
-    format: SampleFormat,
-    channels: usize,
-    from_rate: u32,
-    capture_buf: Arc<Mutex<VecDeque<i16>>>,
-    muted: Arc<AtomicBool>,
-) -> Result<Stream, AudioError> {
-    let err_fn = |_err| {};
-    match format {
-        SampleFormat::F32 => device.build_input_stream(
-            config,
-            move |data: &[f32], _| {
-                push_captured(&capture_buf, &muted, data, channels, from_rate);
-            },
-            err_fn,
-            None,
-        ),
-        SampleFormat::I16 => device.build_input_stream(
-            config,
-            move |data: &[i16], _| {
-                let floats: Vec<f32> = data.iter().copied().map(pcm16_to_f32).collect();
-                push_captured(&capture_buf, &muted, &floats, channels, from_rate);
-            },
-            err_fn,
-            None,
-        ),
-        SampleFormat::U16 => device.build_input_stream(
-            config,
-            move |data: &[u16], _| {
-                let floats: Vec<f32> = data
-                    .iter()
-                    .map(|&s| (f32::from(s) - 32768.0) / 32768.0)
-                    .collect();
-                push_captured(&capture_buf, &muted, &floats, channels, from_rate);
-            },
-            err_fn,
-            None,
-        ),
-        other => {
-            return Err(AudioError::Config(format!(
-                "unsupported input sample format: {other:?}"
-            )));
-        }
-    }
-    .map_err(|err| AudioError::Stream(err.to_string()))
-}
-
-fn build_output_stream(
-    device: &cpal::Device,
-    config: &StreamConfig,
-    format: SampleFormat,
-    channels: usize,
-    playback_buf: Arc<Mutex<VecDeque<f32>>>,
-) -> Result<Stream, AudioError> {
-    let err_fn = |_err| {};
-    match format {
-        SampleFormat::F32 => device.build_output_stream(
-            config,
-            move |data: &mut [f32], _| {
-                let mut guard = playback_buf.lock().ok();
-                for frame in data.chunks_exact_mut(channels.max(1)) {
-                    let sample = guard
-                        .as_mut()
-                        .and_then(|buf| buf.pop_front())
-                        .unwrap_or(0.0);
-                    frame.fill(sample);
-                }
-            },
-            err_fn,
-            None,
-        ),
-        SampleFormat::I16 => device.build_output_stream(
-            config,
-            move |data: &mut [i16], _| {
-                let mut guard = playback_buf.lock().ok();
-                for frame in data.chunks_exact_mut(channels.max(1)) {
-                    let sample = guard
-                        .as_mut()
-                        .and_then(|buf| buf.pop_front())
-                        .map(f32_to_pcm16)
-                        .unwrap_or(0);
-                    frame.fill(sample);
-                }
-            },
-            err_fn,
-            None,
-        ),
-        SampleFormat::U16 => device.build_output_stream(
-            config,
-            move |data: &mut [u16], _| {
-                let mut guard = playback_buf.lock().ok();
-                for frame in data.chunks_exact_mut(channels.max(1)) {
-                    let sample = guard
-                        .as_mut()
-                        .and_then(|buf| buf.pop_front())
-                        .map(|f| ((f.clamp(-1.0, 1.0) * 32767.0) + 32768.0).round() as u16)
-                        .unwrap_or(32768);
-                    frame.fill(sample);
-                }
-            },
-            err_fn,
-            None,
-        ),
-        other => {
-            return Err(AudioError::Config(format!(
-                "unsupported output sample format: {other:?}"
-            )));
-        }
-    }
-    .map_err(|err| AudioError::Stream(err.to_string()))
 }
 
 /// Headless in-memory [`AudioIO`] implementation for unit and integration tests.
