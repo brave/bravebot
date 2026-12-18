@@ -66,7 +66,7 @@ Usage:
 | `bravebot auth logout google` | remove the stored Google sign-in and the OAuth client kept with it, remove the `google-vertex` block `auth login google` recorded, and offer to end the Google Cloud CLI's sign-in |
 | `bravebot auth status [brave\|bedrock\|gateway [id]\|chatgpt\|xai\|google]` | say whether a sign-in is usable, exiting 0 only if it is ([below](#auth)) |
 | `bravebot import-providers` | import a model service Claude Code or opencode configured, asking first |
-| `bravebot --bg "<prompt>"` | start a session that runs in the background and keeps going after the terminal closes ([Sessions](../using/sessions.md#sessions-in-the-background)) |
+| `bravebot --bg [--model <name>] [--effort <level>] "<prompt>"` | start a session that runs in the background and keeps going after the terminal closes, on the model and level named before the prompt ([Sessions](../using/sessions.md#sessions-in-the-background)) |
 | `bravebot sessions` | list the background sessions of every project, grouped by state when run in a terminal ([Sessions](../using/sessions.md#sessions-in-the-background)) |
 | `bravebot sessions [--json] --cwd <path>` | list only the background sessions that started in that directory or beneath it |
 | `bravebot attach <id>` | draw a background session as a foreground one, and answer what it holds |

@@ -87,13 +87,51 @@ rules to keep in step with the first, and the second set is the one nobody reads
 <a id="BG-2"></a>
 ### BG-2: only a line a person typed starts one
 
-`bravebot --bg "prompt"` starts a background session whose first turn is the prompt as typed. A
-one-shot option given as a word of its own after the prompt is refused by name, the first that
+`bravebot --bg [--model <name>] [--effort <level>] "prompt"` starts a background session whose first
+turn is the prompt as typed. `--model` and `--effort` are read only as the words that lead the line,
+each followed by its value, in either order, and a repeat replaces the earlier value. They are checked as `-i` checks
+them ([CLI-31](cli.md#CLI-31)): a missing, blank or flag-like value, and a level that is not one of
+the levels, end the start with the status for an argument and start nothing. The first word that is
+neither is the start of the prompt, so the value of an option is never taken as the prompt, and a
+prompt whose own sentence uses either word is the prompt it is.
+
+A one-shot option given as a word of its own after the prompt is refused by name, the first that
 appears, rather than joined into it: `--model`, `--effort`, `--advisor`, `--file`, `--session-ref`,
 `--add-dir`, `--trust-workspace`, `--trace`, `--json`, `--json-stream`, `--output-schema`, `--mode`,
-`--max-rounds`, `--max-tokens`, `--max-seconds` and `--goal`. None of them reaches the session; the match is the word
-standing alone, so a prompt whose own sentence uses one of those words keeps running as the prompt
-it is.
+`--max-rounds`, `--max-tokens`, `--max-seconds` and `--goal`. Before the prompt, only `--model` and
+`--effort` are read, and every other one of them is refused as it is after it. None of the others
+reaches the session; the match is the word standing alone, so a prompt whose own sentence uses one
+of those words keeps running as the prompt it is.
+
+The model and level are local to the session they start. The terminal that ran `--bg` writes them to
+the `launch-choice` file of the session's directory (`~/.bravebot/jobs/<id>/launch-choice`, mode
+0600, a JSON object with at most the keys `model` and `effort`) before it starts the process, and
+writes nothing when neither was typed. The value is what the person typed and nothing the session
+produced, so the supervisor, which reads no file of the directory ([BG-3](#BG-3)), and the closed set
+of fields of `state.json` ([BG-4](#BG-4)) are as they were. The session's process reads the file again
+every time it starts, whether the terminal started it, a reply or an attach started it from
+`stopped` or `interrupted`, or the supervisor started it again, so each turn the session takes runs on
+the model and level the line named. The file is read as a line typed afresh: a file over 4096 bytes,
+one that is not a JSON object, one with a key other than those two or a value that is not a string,
+a model that is blank, holds a control character or is over 512 bytes, and a level that is not one
+of the levels end the process before it takes a prompt or opens a socket, and the session is not
+run on the default instead. When a start ends because the file cannot be written, nothing is left
+behind.
+
+The chosen model outranks the model the record holds and the stored pick, and the chosen level
+outranks the stored level of the project, for that session only: neither is written, so the next
+session opens on the pick it would have had without the line ([BACKEND-11](backends.md#BACKEND-11),
+[BACKEND-43](backends.md#BACKEND-43)). A level the chosen model does not read is not sent, and the
+attached terminal says so as a foreground session does. A model the machine-level layer denies
+([BACKEND-48](backends.md#BACKEND-48)) ends `--bg` in the terminal that typed it, with the status for
+a configuration, before an id is made or anything is written, and the process refuses it again at its
+own start.
+
+`/bg` and the desktop window's Continue in Background… do not carry the foreground session's model
+or level: they write no `launch-choice`, so the background process takes the model and level it would
+take with no option on the line, as a session opened afresh does. A person who wants a model for a
+background session starts it with `--bg --model`.
+
 `/bg` between two turns of a foreground session hands that conversation to a background session and
 ends the foreground process once the record is written. The new process resumes that record and
 opens idle. `/bg` typed while a turn is running waits for the turn to end ([CMD-8](commands.md#CMD-8)),
@@ -152,6 +190,16 @@ the whole of what they asked for.
 `verified-by: bravebot_ui_bridge::backgrounding::a_chat_handed_to_the_background_runs_there_and_is_refused_when_opened`
 `verified-by: bravebot_ui_bridge::backgrounding::a_chat_whose_background_session_does_not_start_is_left_to_be_opened_again`
 `verified-by: bravebot_session::jobs::each_refusal_of_a_hand_over_is_its_own_and_comes_in_one_order`
+`verified-by: bravebot_cli::main::a_background_start_reads_a_model_and_a_level_only_before_its_prompt`
+`verified-by: bravebot_cli::background::a_typed_model_the_managed_layer_refuses_starts_nothing_and_leaves_the_roster_empty`
+`verified-by: bravebot_session::jobs::a_launch_choice_is_read_each_time_and_checked_each_time`
+`verified-by: bravebot_cli::running::a_launch_choice_applies_to_the_first_turn_and_to_a_process_started_again`
+`verified-by: bravebot_cli::running::a_launch_choice_that_is_not_one_ends_the_start`
+`verified-by: bravebot_cli::running::two_sessions_started_with_different_choices_each_use_their_own_and_write_no_pick`
+`verified-by: bravebot_cli::running::a_reply_that_starts_a_stopped_session_runs_on_the_choice_it_was_started_with`
+`verified-by: bravebot_cli::running::an_attach_that_starts_a_stopped_session_runs_on_the_choice_it_was_started_with`
+`verified-by: bravebot_cli::running::a_launch_level_for_a_model_that_reads_none_is_withheld_and_said_so`
+`verified-by: bravebot_cli::running::a_goal_is_refused_where_a_background_session_starts`
 
 <a id="BG-3"></a>
 ### BG-3: the supervisor moves process state and decides nothing from content
@@ -182,6 +230,7 @@ a supervisor that can read a conversation can be made to act on one.
 `verified-by: bravebot_session::jobs::the_facts_a_supervisor_reads_are_the_state_the_directory_and_whether_it_is_alive`
 `verified-by: bravebot_cli::supervisor::a_process_that_ends_in_a_turn_or_a_question_is_not_started_again`
 `verified-by: bravebot_cli::supervisor::a_process_is_started_again_in_its_directory_asking`
+`verified-by: bravebot_cli::running::a_launch_choice_applies_to_the_first_turn_and_to_a_process_started_again`
 
 <a id="BG-4"></a>
 ### BG-4: the roster is a closed set of fields in the person's own state directory
@@ -192,7 +241,9 @@ directory and the checkout the session works in ([BG-14](#BG-14)), the session's
 prompt the person typed, the state ([BG-6](#BG-6)), the kind of the held prompt if there is one
 ([BG-7](#BG-7)), the process id and the time it started, the time of the last turn, and the mode the
 session runs in. A field added later states where its value comes from, and it is added only if that
-is something the person typed or a fact about the process.
+is something the person typed or a fact about the process. The model and level a person typed after
+`--bg` are not fields of `state.json`: they are in the `launch-choice` file of the directory
+([BG-2](#BG-2)), whose only source is the line the person typed.
 
 The directory is created with mode 0700 and the files in it with mode 0600, the same as everything
 else in the state directory. The roster lists sessions from every project, which the per-directory
@@ -211,6 +262,7 @@ was nearest.
 `verified-by: bravebot_session::jobs::the_directory_and_its_files_are_private`
 `verified-by: bravebot_session::jobs::an_id_that_is_a_path_names_nothing`
 `verified-by: bravebot_session::jobs::a_prompt_is_bounded_when_it_is_stored`
+`verified-by: bravebot_cli::running::a_launch_choice_applies_to_the_first_turn_and_to_a_process_started_again`
 
 <a id="BG-5"></a>
 ### BG-5: the list shows labels and states, never content

@@ -7006,7 +7006,7 @@ sessions-screen-open-not-a-session = That is not the name of a session.
 sessions-screen-open-failed = Could not start the session: { $problem }
 bg-needs-a-prompt = --bg takes the prompt to start with
 bg-needs-a-terminal = --bg starts a session from a terminal, and this is not one
-bg-takes-nothing-else = --bg takes a prompt and no other option, and { $flag } cannot reach the session it starts
+bg-takes-nothing-else = --bg takes --model and --effort before its prompt and no other option, and { $flag } cannot reach the session it starts
 bg-bypass-refused = --dangerously-skip-permissions is refused for a background session, because a session nobody is watching does not run in a mode that answers every question. Use a one-shot run (-p) to ask for that.
 # Said to whoever is attached, the mode being fixed for as long as the process runs (BG-8).
 bg-mode = Mode: { $mode }. It stays this for as long as the session runs; attaching cannot change it.

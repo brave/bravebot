@@ -326,11 +326,13 @@ fn stop(typed: &str) -> ExitCode {
     }
 }
 
-/// `bravebot --bg <prompt>`: start a session that keeps running after this terminal closes.
+/// `bravebot --bg [--model <name>] [--effort <level>] <prompt>`: start a session that keeps running
+/// after this terminal closes.
 ///
 /// Only a terminal can start one (BG-2). The prompt is handed to the new process through a file only
-/// that process can take, so a process that was merely run has none to start with.
-pub(crate) fn start(words: &[String]) -> ExitCode {
+/// that process can take, so a process that was merely run has none to start with. `choice` is what
+/// the person typed before the prompt and is taken only from their command line.
+pub(crate) fn start(words: &[String], choice: &bravebot_session::jobs::LaunchChoice) -> ExitCode {
     let prompt = words
         .join(" ")
         .split_whitespace()
@@ -357,23 +359,42 @@ pub(crate) fn start(words: &[String]) -> ExitCode {
             );
         }
     };
-    if let Some(ended) = crate::import::before_the_session(&mut config, None) {
-        return ended;
-    }
     let Some(roster) = Roster::writable() else {
         return fail(Ending::Failed, t!(sessions_no_home));
     };
-    launch(&roster, &prompt)
+    launch(&mut config, &roster, &prompt, choice)
 }
 
-fn launch(roster: &Roster, prompt: &str) -> ExitCode {
+/// Start a new session on `prompt`. `choice` is left in the session's own directory before the
+/// process starts, where every process that hosts the session reads it again, so the session
+/// started again by `reply`, `attach` or the supervisor runs under the same model and level
+/// (BG-2). It is not left in the roster entry or in any stored pick.
+///
+/// The start is asked about the model the session will request, which is the one typed where there
+/// is one, before anything is left in the roster: a model the machine-level layer refuses, or that
+/// no service serves, ends the start here and starts no process (BACKEND-39, BACKEND-48).
+fn launch(
+    config: &mut bravebot_config::Config,
+    roster: &Roster,
+    prompt: &str,
+    choice: &bravebot_session::jobs::LaunchChoice,
+) -> ExitCode {
+    if let Some(ended) = crate::import::before_the_session(config, choice.model.as_deref()) {
+        return ended;
+    }
     let id = bravebot_session::jobs::new_id();
+    if let Err(problem) = roster.leave_launch_choice(&id, choice) {
+        return fail(Ending::Failed, t!(bg_spawn_failed, problem = problem));
+    }
     match start_host(roster, &id, prompt, None, Mode::Ask) {
         Ok(()) => {
             println!("{}", t!(bg_started, id = short_id(&id)));
             ExitCode::SUCCESS
         }
-        Err(code) => code,
+        Err(code) => {
+            roster.forget_launch_choice(&id);
+            code
+        }
     }
 }
 
@@ -1757,6 +1778,57 @@ mod tests {
             assert_eq!(row.name, screen_row.title, "the name");
             assert_eq!(row.id, screen_row.task.id);
         }
+    }
+
+    /// BG-2, BACKEND-48 (R5, R8): a model typed for a background session that the machine-level
+    /// layer refuses ends the start in the terminal, with the code of a configuration problem, before
+    /// anything is left in the roster: no entry, no directory, no launch choice. The same start on a
+    /// model the layer allows is not ended by the check, so the refusal is the layer's and not the
+    /// fixture's.
+    ///
+    /// Rejects a start that asks about the default model and not the typed one (the typed model is
+    /// never refused), and one that leaves the choice in the roster before asking (the refused start
+    /// leaves a session directory behind).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_typed_model_the_managed_layer_refuses_starts_nothing_and_leaves_the_roster_empty() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-scratch")
+            .join(format!("bg-launch-refused-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("a scratch directory");
+        let file = root.join("managed.json");
+        std::fs::write(&file, r#"{"models": {"deny": ["a-denied-pick"]}}"#)
+            .expect("a managed file");
+        let mut config = bravebot_config::Config::from_lookup(|name| match name {
+            bravebot_config::env_var::ENDPOINT => Some("https://example.invalid".into()),
+            bravebot_config::env_var::KEY_ID => Some("a-key-id".into()),
+            bravebot_config::env_var::SIGNING_KEY => Some("a-signing-key".into()),
+            _ => None,
+        })
+        .expect("a configured gateway");
+        config.models = bravebot_config::Managed::at(&file).models().clone();
+        let jobs = root.join("jobs");
+        let roster = Roster::at(jobs.clone());
+        let choice = bravebot_session::jobs::LaunchChoice {
+            model: Some("a-denied-pick".into()),
+            effort: None,
+        };
+
+        let ended = launch(&mut config, &roster, "fix the build", &choice);
+
+        assert_eq!(ended, Ending::Configuration.code());
+        assert!(roster.list().is_empty(), "a refused start is in the roster");
+        assert!(
+            std::fs::read_dir(&jobs).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound),
+            "a refused start left something in the roster's directory: {:?}",
+            std::fs::read_dir(&jobs).map(|found| found.count())
+        );
+        assert!(
+            crate::import::before_the_session(&mut config, Some("an-allowed-pick")).is_none(),
+            "the fixture refuses a model the layer allows"
+        );
+        std::fs::remove_dir_all(&root).ok();
     }
 }
 

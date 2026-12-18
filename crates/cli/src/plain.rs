@@ -191,6 +191,8 @@ struct HostedStart {
     courier: Option<std::sync::Arc<dyn bravebot_agent::messages::Courier>>,
     /// The process that ran this session before ended in the middle of a turn (BG-12).
     interrupted: bool,
+    /// The model and level typed when the session was started (BG-2).
+    choice: bravebot_session::jobs::LaunchChoice,
 }
 
 impl HostedStart {
@@ -201,6 +203,9 @@ impl HostedStart {
             inbox: hosting.map(|hosting| std::sync::Arc::clone(&hosting.inbox)),
             courier: hosting.map(|hosting| std::sync::Arc::clone(&hosting.courier)),
             interrupted: hosting.is_some_and(|hosting| hosting.after_an_interruption),
+            choice: hosting
+                .map(|hosting| hosting.choice.clone())
+                .unwrap_or_default(),
         }
     }
 }
@@ -792,7 +797,14 @@ fn begin(
 
     let mode = mode_of(hosting.as_ref(), skip_permissions);
 
-    let (model, set_aside) = model_in_force(&config, settings, workspace.root());
+    // A model typed when a background session was started outranks every stored and configured
+    // one, for this session only: it is not written to a pick, and the pick is neither set aside
+    // nor said to be. It is never recovered from the session's record, which holds the model that
+    // answered (BG-2).
+    let (model, set_aside) = match hosted_start.choice.model.clone() {
+        Some(chosen) => (Some(chosen), None),
+        None => model_in_force(&config, settings, workspace.root()),
+    };
     // A hosted session is a background process, which no person started as a launch.
     if hosting.is_none() {
         crate::usage_ping(&config, model.as_deref());
@@ -875,11 +887,14 @@ fn begin(
     // BACKEND-43 ranks them. Resolved once, here, beside the other answers this session reads out
     // of a file, because a file edited mid-session describes the next one and this mode has no
     // command that changes the level.
-    let effort = bravebot_session::store::effort_for_project(
-        bravebot_session::store::load_project_effort(workspace.root()),
-        bravebot_session::store::load_effort(),
-        settings,
-    );
+    // A level typed when the session was started outranks all of them, as `--effort` does.
+    let effort = hosted_start.choice.effort.or_else(|| {
+        bravebot_session::store::effort_for_project(
+            bravebot_session::store::load_project_effort(workspace.root()),
+            bravebot_session::store::load_effort(),
+            settings,
+        )
+    });
     say_effort_and_sign_in(
         &mut asking,
         &config,

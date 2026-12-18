@@ -138,6 +138,32 @@ pub(crate) fn effort_level(
     }
 }
 
+/// What `--bg` takes before its prompt: the model and level the person named, and the words that
+/// are left, which are the prompt (BG-2).
+///
+/// Only the words at the start are read, as a pair each: `--model <name>` and `--effort <level>`,
+/// checked as `-i` checks them. Reading stops at the first word that is neither, so a prompt that
+/// mentions the flags as part of one sentence, or one that follows the pair, is never read for
+/// them, and the value of an option is never taken as the prompt. Options after the prompt are not
+/// read here. Everything comes from the person's own arguments, never from content.
+pub(crate) fn background_choice(
+    words: &[String],
+) -> Result<(bravebot_session::jobs::LaunchChoice, &[String]), String> {
+    let mut choice = bravebot_session::jobs::LaunchChoice::default();
+    let mut index = 0;
+    while let Some(word) = words.get(index) {
+        let value = words.get(index + 1);
+        match word.as_str() {
+            // The next flag is no name: `--bg --model --effort high "p"` names no model.
+            "--model" => choice.model = Some(model_name(value.filter(|v| is_a_value(v)))?),
+            "--effort" => choice.effort = Some(effort_level(value)?),
+            _ => break,
+        }
+        index += 2;
+    }
+    Ok((choice, &words[index..]))
+}
+
 /// Parse `<prompt> [--file path]... [--add-dir path]... [--mode name] [--model name]
 /// [--processor-model name] [--effort level] [--trace] [--json] [-p]`.
 pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {

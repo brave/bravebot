@@ -20588,6 +20588,28 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
         ),
         (&["--bg", "say hello", "--model", "haiku"][..], "--model"),
         (&["--bg", "say hello", "--effort", "low"][..], "--effort"),
+        // BG-2: `--model` and `--effort` are read before the prompt and checked as `-i` checks
+        // them, so a blank, missing or unknown value is refused here, with nothing started. Any
+        // other one-shot option is still refused by name beside them.
+        (&["--bg", "--model"][..], "--model requires the name"),
+        (
+            &["--bg", "--model", " ", "say hello"][..],
+            "--model requires",
+        ),
+        (
+            &["--bg", "--effort", "extreme", "say hello"][..],
+            "--effort requires one of",
+        ),
+        (&["--bg", "--effort"][..], "--effort requires one of"),
+        (
+            &["--bg", "--model", "haiku", "say hello", "--goal", "done"][..],
+            "--goal",
+        ),
+        (
+            &["--bg", "--effort", "low", "say hello", "--model", "haiku"][..],
+            "--model",
+        ),
+        (&["--bg", "--model", "haiku", "-i", "say hello"][..], "--bg"),
         (
             &["--bg", "say hello", "--advisor", "reviewer"][..],
             "--advisor",
@@ -22263,6 +22285,12 @@ fn killed(pid: u64) {
 /// A host that has run its first prompt and is idle, started by hand as a terminal's `--bg` would.
 #[cfg(unix)]
 fn an_idle_session(home: &ShortHome, gateway: &Gateway) -> std::process::Child {
+    an_idle_session_asked(home, gateway).0
+}
+
+/// [`an_idle_session`], with the body of the request the first prompt made as well.
+#[cfg(unix)]
+fn an_idle_session_asked(home: &ShortHome, gateway: &Gateway) -> (std::process::Child, String) {
     use std::os::unix::net::UnixStream;
 
     let (host, socket) = a_started_host(home, gateway, "{}");
@@ -22290,7 +22318,7 @@ fn an_idle_session(home: &ShortHome, gateway: &Gateway) -> std::process::Child {
     drop(seen);
     drop(terminal);
     until_the_session(home, "never idle", |session| session["state"] == "idle");
-    host
+    (host, first)
 }
 
 /// BG-13, end to end: the real `__bg-host` process, with its wait shortened through the test seam
@@ -22456,6 +22484,411 @@ fn a_session_killed_while_it_holds_a_question_is_not_started_again() {
     assert_eq!(session["state"], "interrupted", "{session}");
     assert_eq!(session["pid"].as_u64(), Some(pid), "{session}");
     assert!(gateway.asked.try_recv().is_err());
+}
+
+/// BG-2, BG-3, BG-12 (R14, R17, R18, R19, R22), end to end: a model and level left for the session in
+/// its directory are the ones its first turn asks for, over the configured model, and the supervisor
+/// starting the process again, with nothing but the job directory, runs the next turn under them as
+/// well. The roster entry gains no field for them. Rejects a host that ignores the file, one that
+/// takes (removes) it so the second process runs on the configured model, one that falls back to the
+/// model in the session's record, and a choice stored in the roster entry.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_launch_choice_applies_to_the_first_turn_and_to_a_process_started_again() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let job = home.0.join(format!(".bravebot/jobs/{SESSION_ID}"));
+    std::fs::create_dir_all(&job).expect("the entry's directory");
+    std::fs::write(
+        job.join("launch-choice"),
+        r#"{"model":"openrouter/chosen-one","effort":"low"}"#,
+    )
+    .expect("the choice");
+    let (mut host, first_body) = an_idle_session_asked(&home, &gateway);
+    assert!(first_body.contains("chosen-one"), "{first_body}");
+    assert!(!first_body.contains("reasons-only"), "{first_body}");
+    let mut supervisor = a_supervisor(&home);
+    let first = the_session(&home)["pid"].as_u64().expect("a pid");
+
+    killed(first);
+    host.wait().expect("the killed host is collected");
+    until_the_session(&home, "never started again", |session| {
+        session["pid"].as_u64() != Some(first) && session["state"] == "idle"
+    });
+    assert!(job.join("launch-choice").exists(), "the choice was taken");
+
+    let socket = job.join("attach.sock");
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        use std::os::unix::net::UnixStream;
+        let mut stream = UnixStream::connect(&socket).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .expect("timeout");
+        write!(stream, "{}\nreply\nand the tests\n", a_token(&socket)).expect("write");
+        let mut answer = String::new();
+        BufReader::new(stream)
+            .read_line(&mut answer)
+            .expect("an answer");
+        if answer.trim() == "ok" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the reply was never taken: {answer}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let second = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the reply reached the gateway");
+    assert!(second.contains("and the tests"), "{second}");
+    assert!(second.contains("chosen-one"), "{second}");
+    assert!(!second.contains("reasons-only"), "{second}");
+
+    let entry = std::fs::read_to_string(job.join("state.json")).expect("the entry");
+    assert!(
+        !entry.contains("chosen-one") && !entry.contains("launch-choice"),
+        "{entry}"
+    );
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    let _ = ended_within(&mut supervisor, Duration::from_secs(30));
+}
+
+/// BG-2 (R21): a launch-choice file that is not a choice ends the start before a first prompt is
+/// taken or anything is sent, rather than run on the configured model. Rejects a host that reads the
+/// file without checking it, and one that ignores a file it cannot read.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_launch_choice_that_is_not_one_ends_the_start() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let job = home.0.join(format!(".bravebot/jobs/{SESSION_ID}"));
+    std::fs::create_dir_all(&job).expect("the entry's directory");
+    std::fs::write(job.join("launch-choice"), r#"{"effort":"extreme"}"#).expect("the choice");
+    std::fs::write(job.join("first-prompt"), "fix the build").expect("the first prompt");
+    let host = Command::new(env!("CARGO_BIN_EXE_bravebot"))
+        .env_clear()
+        .env("HOME", &home.0)
+        .env("BRAVEBOT_LOCALE", "en-US")
+        .env("OLLAMA_HOST", NO_OLLAMA)
+        .env("BRAVEBOT_LM_STUDIO_HOST", NO_OLLAMA)
+        .env("LLAMA_ARG_PORT", NO_LLAMA_SERVER_PORT)
+        .envs(AT_A_GATEWAY.iter().copied())
+        .args(["__bg-host", SESSION_ID])
+        .current_dir(&home.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .expect("the host runs");
+    assert!(!host.status.success());
+    assert!(!job.join("attach.sock").exists());
+    assert!(gateway.asked.try_recv().is_err());
+}
+
+/// A host for session `id` taken through its startup question (answered no) to the end of its first
+/// turn. Returns the process, the body of the first request it made, and what an attached terminal
+/// was shown from the question to the end of the turn.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_first_turn_of(
+    home: &ShortHome,
+    gateway: &Gateway,
+    id: &str,
+) -> (std::process::Child, String, String) {
+    use std::os::unix::net::UnixStream;
+
+    let (host, socket) = a_started_host_for(home, gateway, "{}", &[], id);
+    // The socket file exists from `bind`, a moment before the host listens on it, so a connection
+    // made in that moment is refused and is made again.
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    let mut terminal = loop {
+        match UnixStream::connect(&socket) {
+            Ok(terminal) => break terminal,
+            Err(err) if std::time::Instant::now() < until => {
+                assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused, "{err}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(err) => panic!("attach: {err}"),
+        }
+    };
+    terminal
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("timeout");
+    writeln!(terminal, "{}\nattach", a_token(&socket)).expect("attach");
+    let mut seen = BufReader::new(terminal.try_clone().expect("clone"));
+    let mut shown = shown_until(&mut seen, "trust this directory?");
+    // The question is drawn a moment before the session reads an answer to it, and a line sent in
+    // that moment is refused, so it is sent again.
+    loop {
+        writeln!(terminal, "n").expect("answer the question");
+        let more = shown_until_any(&mut seen, &["all done", "Not sent"]);
+        shown.push_str(&more);
+        if more.contains("all done") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let first = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the first prompt reached the gateway");
+    (host, first, shown)
+}
+
+/// The files a person's own choices live in, as bytes: the stored model pick, the global and the
+/// project's effort level, and the settings file. A file that is not there is `None`.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_choices_a_person_made(home: &ShortHome) -> Vec<(String, Option<Vec<u8>>)> {
+    let state = home.0.join(".bravebot");
+    let key = bravebot_agent::home::exact_key_for(
+        &home
+            .0
+            .join("work")
+            .canonicalize()
+            .expect("the directory the host works in"),
+    );
+    [
+        "model",
+        "effort",
+        &format!("project-effort/{key}"),
+        "settings.json",
+    ]
+    .iter()
+    .map(|name| ((*name).to_string(), std::fs::read(state.join(name)).ok()))
+    .collect()
+}
+
+/// BG-2, BG-3 (R6, R7), end to end: two sessions started with different models and levels, in one
+/// home, each ask for their own on the first turn. Neither is written to the stored model pick, the
+/// global or the project's effort level, or the settings file, so the one started second does not
+/// meet the first one's. Rejects a host that takes the choice from anything shared between
+/// sessions (the pick, a file in the state directory rather than the session's), one that writes
+/// the choice to a pick or to the project's level, and one that sends the stored level over the
+/// typed one.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn two_sessions_started_with_different_choices_each_use_their_own_and_write_no_pick() {
+    const SECOND: &str = "7d1e0c44-2a9b-4f63-8e15-5b3c9a0d6f21";
+
+    let gateway = a_gateway(r#"["tools", "reasoning", "reasoning_effort"]"#, |_| {
+        streamed("all done")
+    });
+    let home = ShortHome::new();
+    let state = home.0.join(".bravebot");
+    let key = {
+        std::fs::create_dir_all(home.0.join("work")).expect("the directory to work in");
+        bravebot_agent::home::exact_key_for(&home.0.join("work").canonicalize().expect("canonical"))
+    };
+    std::fs::create_dir_all(state.join("project-effort")).expect("the project levels");
+    std::fs::write(state.join("model"), "openrouter/stored-pick\n").expect("a model pick");
+    std::fs::write(state.join("effort"), "medium\n").expect("a global level");
+    std::fs::write(state.join(format!("project-effort/{key}")), "high\n").expect("a level");
+    for (id, choice) in [
+        (
+            SESSION_ID,
+            r#"{"model":"openrouter/first-pick","effort":"low"}"#,
+        ),
+        (
+            SECOND,
+            r#"{"model":"openrouter/second-pick","effort":"max"}"#,
+        ),
+    ] {
+        let job = state.join(format!("jobs/{id}"));
+        std::fs::create_dir_all(&job).expect("the entry's directory");
+        std::fs::write(job.join("launch-choice"), choice).expect("the choice");
+    }
+
+    let (mut first_host, first, _) = a_first_turn_of(&home, &gateway, SESSION_ID);
+    let before = the_choices_a_person_made(&home);
+    assert_eq!(
+        before[0].1.as_deref(),
+        Some(&b"openrouter/stored-pick\n"[..])
+    );
+    assert_eq!(before[1].1.as_deref(), Some(&b"medium\n"[..]));
+    assert_eq!(before[2].1.as_deref(), Some(&b"high\n"[..]));
+    assert!(before[3].1.is_some(), "the settings the host was given");
+    let (mut second_host, second, _) = a_first_turn_of(&home, &gateway, SECOND);
+
+    assert!(first.contains("first-pick"), "{first}");
+    assert!(!first.contains("second-pick"), "{first}");
+    assert!(!first.contains("stored-pick"), "{first}");
+    assert!(first.contains(r#""reasoning_effort":"low""#), "{first}");
+    assert!(second.contains("second-pick"), "{second}");
+    assert!(!second.contains("first-pick"), "{second}");
+    assert!(!second.contains("stored-pick"), "{second}");
+    assert!(second.contains(r#""reasoning_effort":"max""#), "{second}");
+    assert_eq!(
+        the_choices_a_person_made(&home),
+        before,
+        "a start changed a choice the person made"
+    );
+
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "7d1e0c44"]);
+    first_host.wait().ok();
+    second_host.wait().ok();
+}
+
+/// A session started with a choice (`openrouter/chosen-one`, level `low`) that has had one turn and
+/// was stopped, whose record is then made to hold another model, the one a server reports.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_stopped_session_with_a_launch_choice(home: &ShortHome, gateway: &Gateway) {
+    let job = home.0.join(format!(".bravebot/jobs/{SESSION_ID}"));
+    std::fs::create_dir_all(&job).expect("the entry's directory");
+    std::fs::write(
+        job.join("launch-choice"),
+        r#"{"model":"openrouter/chosen-one","effort":"low"}"#,
+    )
+    .expect("the choice");
+    a_stopped_session_with_one_turn(home, gateway);
+    let sessions = home.0.join(".bravebot/sessions");
+    let record = the_tree_under(&sessions)
+        .into_keys()
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| name == format!("{SESSION_ID}.json").as_str())
+        })
+        .expect("the record");
+    let record = sessions.join(record);
+    let mut kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&record).expect("the record")).expect("JSON");
+    assert!(kept["model"].is_string(), "{kept}");
+    kept["model"] = serde_json::json!("openrouter/the-recorded-one");
+    std::fs::write(&record, kept.to_string()).expect("the record with another model");
+    assert!(job.join("launch-choice").exists(), "a stop took the choice");
+}
+
+/// BG-2, BG-9 (R16, R18), end to end: `reply` from a terminal starts a stopped session that was
+/// started with a model and level, and the turn it runs asks for them. The session's record holds
+/// another model, which is not the one asked for. Rejects a restart that drops the choice (the
+/// configured model answers), one that takes the model from the record, and a stop or a reply that
+/// removes the file.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_reply_that_starts_a_stopped_session_runs_on_the_choice_it_was_started_with() {
+    let gateway = a_gateway(r#"["tools", "reasoning", "reasoning_effort"]"#, |_| {
+        streamed("all done")
+    });
+    let home = ShortHome::new();
+    a_stopped_session_with_a_launch_choice(&home, &gateway);
+
+    let output = in_a_terminal(
+        &home.0,
+        AT_A_GATEWAY,
+        &["reply", "3f2a9c1e", "and the tests"],
+    );
+    let (out, err) = said(&output);
+    let second = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .unwrap_or_else(|_| panic!("the reply never reached the gateway: {out}{err}"));
+    assert!(second.contains("and the tests"), "{second}");
+    assert!(second.contains("fix the build"), "{second}");
+    assert!(second.contains("chosen-one"), "{second}");
+    assert!(!second.contains("reasons-only"), "{second}");
+    assert!(!second.contains("the-recorded-one"), "{second}");
+    assert!(second.contains(r#""reasoning_effort":"low""#), "{second}");
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+}
+
+/// BG-2, BG-9 (R15, R18), end to end: `attach` from a terminal starts a stopped session that was
+/// started with a model and level, and the next turn, a reply sent to the process it started, asks
+/// for them and not for the configured model or the record's. Rejects an attach that starts the
+/// process without the choice.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_attach_that_starts_a_stopped_session_runs_on_the_choice_it_was_started_with() {
+    use std::os::unix::net::UnixStream;
+
+    let gateway = a_gateway(r#"["tools", "reasoning", "reasoning_effort"]"#, |_| {
+        streamed("all done")
+    });
+    let home = ShortHome::new();
+    a_stopped_session_with_a_launch_choice(&home, &gateway);
+
+    let output = in_a_terminal(&home.0, AT_A_GATEWAY, &["attach", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    let socket = home
+        .0
+        .join(format!(".bravebot/jobs/{SESSION_ID}/attach.sock"));
+    assert!(socket.exists(), "attach started nothing: {out}{err}");
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let mut stream = UnixStream::connect(&socket).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .expect("timeout");
+        write!(stream, "{}\nreply\nand the tests\n", a_token(&socket)).expect("write");
+        let mut answer = String::new();
+        BufReader::new(stream)
+            .read_line(&mut answer)
+            .expect("an answer");
+        if answer.trim() == "ok" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the reply was never taken: {answer}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let second = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the reply reached the gateway");
+    assert!(second.contains("and the tests"), "{second}");
+    assert!(second.contains("chosen-one"), "{second}");
+    assert!(!second.contains("reasons-only"), "{second}");
+    assert!(!second.contains("the-recorded-one"), "{second}");
+    assert!(second.contains(r#""reasoning_effort":"low""#), "{second}");
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+}
+
+/// BACKEND-22, BG-2 (R23): a level typed when a background session was started, for a model the
+/// roster says reads none, is not sent, and the session says so, as a foreground run does. One the
+/// roster says does read it is sent. Rejects a host that sends the typed level to a model that
+/// reads none, one that withholds it without saying, and one that withholds it from a model that
+/// does read it.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_launch_level_for_a_model_that_reads_none_is_withheld_and_said_so() {
+    for (parameters, sent) in [
+        (r#"["tools", "reasoning"]"#, false),
+        (r#"["tools", "reasoning", "reasoning_effort"]"#, true),
+    ] {
+        let gateway = a_gateway(parameters, |_| streamed("all done"));
+        let home = ShortHome::new();
+        let job = home.0.join(format!(".bravebot/jobs/{SESSION_ID}"));
+        std::fs::create_dir_all(&job).expect("the entry's directory");
+        std::fs::write(job.join("launch-choice"), r#"{"effort":"low"}"#).expect("the choice");
+
+        let (mut host, first, shown) = a_first_turn_of(&home, &gateway, SESSION_ID);
+
+        assert_eq!(
+            first.contains(r#""reasoning_effort":"low""#),
+            sent,
+            "{parameters}: {first}"
+        );
+        assert_eq!(
+            shown.contains("reads no effort level"),
+            !sent,
+            "{parameters}: {shown}"
+        );
+        let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+        host.wait().ok();
+    }
 }
 
 /// BG-12, end to end: a process that keeps being killed while idle is started again three times
@@ -22643,8 +23076,20 @@ fn a_started_host_with(
     extra: &str,
     environment: &[(&str, &str)],
 ) -> (std::process::Child, PathBuf) {
+    a_started_host_for(home, gateway, extra, environment, SESSION_ID)
+}
+
+/// [`a_started_host_with`] for the session `id`, for a test that runs two sessions in one home.
+#[cfg(unix)]
+fn a_started_host_for(
+    home: &ShortHome,
+    gateway: &Gateway,
+    extra: &str,
+    environment: &[(&str, &str)],
+    id: &str,
+) -> (std::process::Child, PathBuf) {
     let state = home.0.join(".bravebot");
-    let job = state.join(format!("jobs/{SESSION_ID}"));
+    let job = state.join(format!("jobs/{id}"));
     std::fs::create_dir_all(&job).expect("the entry's directory");
     let mut settings: serde_json::Value =
         serde_json::from_str(&settings_for(gateway)).expect("settings");
@@ -22665,7 +23110,7 @@ fn a_started_host_with(
         .env("LLAMA_ARG_PORT", NO_LLAMA_SERVER_PORT)
         .envs(AT_A_GATEWAY.iter().copied())
         .envs(environment.iter().copied())
-        .args(["__bg-host", SESSION_ID])
+        .args(["__bg-host", id])
         .current_dir(&work)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -31322,7 +31767,7 @@ fn a_goal_is_refused_where_a_background_session_starts() {
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(
-        stderr.contains("--bg takes a prompt and no other option") && stderr.contains("--goal"),
+        stderr.contains("before its prompt and no other option") && stderr.contains("--goal"),
         "{stderr}"
     );
     assert!(stdout.is_empty(), "{stdout}");

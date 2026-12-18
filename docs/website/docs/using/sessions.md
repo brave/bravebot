@@ -496,7 +496,7 @@ not the one you want.
 
 ## Sessions in the background
 
-`bravebot --bg "<prompt>"` starts a session whose process keeps running after the terminal closes,
+`bravebot --bg [--model <name>] [--effort <level>] "<prompt>"` starts a session whose process keeps running after the terminal closes,
 and [`/bg`](../reference/commands.md#bg) hands a running session to one. Only a line you typed starts
 one: the planner, a delegate, a hook, a loop tick or piped input cannot. `--bg` asks about everything,
 as a new session does. `/bg` keeps the permission mode the session was in. Bypass is refused, and a
@@ -504,10 +504,14 @@ rule in a settings file that allows something does not answer a question for you
 background session states its mode on its opening lines and again when `attach` joins it. The
 refusal of bypass says that a session nobody watches does not run in a mode that answers every
 question, and names a one-shot run (`-p`) as the way to ask for that. `--dangerously-bypass-approvals-and-sandbox`
-is refused the same way. Every word after the prompt is part of the prompt, so a one-shot option given there
+is refused the same way. `--model <name>` and `--effort <level>` are read when they come before the prompt, and the session runs on
+them: every turn it takes, including one after it was stopped and started again, uses that model and level, and neither is
+saved as your pick for the next session. The model is checked against your [managed settings](../customize/managed-settings.md)
+in the terminal you typed it in, and a model they refuse starts nothing. `/bg` and Continue in Background do not carry the
+model or level of the session they hand over; the background session takes the ones a new session would. Every other word after the prompt is part of the prompt, so a one-shot option given there
 (`--model`, `--effort`, `--advisor`, `--file`, `--session-ref`, `--add-dir`, `--trust-workspace`, `--trace`,
 `--json`, `--json-stream`, `--output-schema`, `--mode`, `--max-rounds`, `--max-tokens`, `--max-seconds` or `--goal`) is refused
-by name, the first that appears, and none of it reaches the session. A prompt whose sentence merely contains
+by name, the first that appears, and none of it reaches the session. The same options other than `--model` and `--effort` are refused before the prompt too. A prompt whose sentence merely contains
 one of those words keeps running as the prompt it is. With no model service configured, `--bg` is refused in the terminal you
 typed it in, with the configuration status and the five routes (Bedrock, an OpenAI-compatible
 gateway, a ChatGPT sign-in, an xAI sign-in, Brave's premium service), and no background process is started.

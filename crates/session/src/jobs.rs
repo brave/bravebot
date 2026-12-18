@@ -29,6 +29,18 @@ const LIVE_FILE: &str = "live";
 /// The file the line that starts a session is left in for its process.
 const FIRST_PROMPT_FILE: &str = "first-prompt";
 
+/// The file the model and level a person typed for a session are kept in, beside its roster entry.
+/// Read by every process that hosts the session and taken by none, so a session started again
+/// under the same id is started under the same choice (BG-2).
+const LAUNCH_CHOICE_FILE: &str = "launch-choice";
+
+/// The most a launch-choice file may hold, in bytes. The file is read back from disk, where
+/// anything running as this user could have written it, so a larger one is refused unread.
+const LONGEST_LAUNCH_CHOICE: u64 = 4096;
+
+/// The longest model name read from a launch-choice file, in bytes.
+const LONGEST_CHOSEN_MODEL: usize = 512;
+
 /// The file the secret that opens a connection to the process is kept in (BG-15).
 const ATTACH_TOKEN_FILE: &str = "attach.token";
 
@@ -152,6 +164,21 @@ impl Held {
             Self::Message => t!(sessions_held_message),
         }
     }
+}
+
+/// A launch-choice file that is there and cannot be read as a choice (BG-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotAChoice;
+
+/// The model and reasoning level a person typed for one background session, before its prompt
+/// (BG-2). `None` leaves the configured model or the stored level in force.
+///
+/// Read only from the person's command line. It is never filled from a tool result or from a session
+/// record, which holds the model the service reported and can differ from the one asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchChoice {
+    pub model: Option<String>,
+    pub effort: Option<crate::store::Effort>,
 }
 
 /// The mode a background session runs in, for as long as its process runs (BG-8).
@@ -609,6 +636,100 @@ impl Roster {
         let text = std::fs::read_to_string(&path).ok()?;
         std::fs::remove_file(&path).ok()?;
         Some(text)
+    }
+
+    /// Keep `choice` for `id`'s processes to read (BG-2), readable only by this user.
+    ///
+    /// Written over a file already there, since the file is read and never taken. A choice that
+    /// names nothing leaves no file, so a session with none reads as one with none.
+    pub fn leave_launch_choice(&self, id: &str, choice: &LaunchChoice) -> std::io::Result<()> {
+        let Some(directory) = self.directory_of(id) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "not a session id",
+            ));
+        };
+        if *choice == LaunchChoice::default() {
+            return Ok(());
+        }
+        let mut written = serde_json::Map::new();
+        if let Some(model) = &choice.model {
+            written.insert("model".into(), model.clone().into());
+        }
+        if let Some(effort) = choice.effort {
+            written.insert("effort".into(), effort.as_str().into());
+        }
+        bravebot_agent::home::create_directory(&directory)?;
+        bravebot_agent::home::write_file(
+            &directory.join(LAUNCH_CHOICE_FILE),
+            serde_json::Value::Object(written).to_string().as_bytes(),
+        )
+    }
+
+    /// The choice kept for `id`, read again and checked as the typed words are. Nothing is taken:
+    /// the file stays for the next process that hosts the session.
+    ///
+    /// `Ok` with the default where no file was left. `Err` where one is there and is unreadable,
+    /// larger than [`LONGEST_LAUNCH_CHOICE`], not an object of the two fields, or names a model or
+    /// level that is not valid, so a start never runs under a choice other than the one typed.
+    pub fn launch_choice(&self, id: &str) -> Result<LaunchChoice, NotAChoice> {
+        use std::io::Read;
+        let Some(directory) = self.directory_of(id) else {
+            return Err(NotAChoice);
+        };
+        let file = match std::fs::File::open(directory.join(LAUNCH_CHOICE_FILE)) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(LaunchChoice::default());
+            }
+            Err(_) => return Err(NotAChoice),
+        };
+        let mut text = String::new();
+        file.take(LONGEST_LAUNCH_CHOICE + 1)
+            .read_to_string(&mut text)
+            .map_err(|_| NotAChoice)?;
+        if text.len() as u64 > LONGEST_LAUNCH_CHOICE {
+            return Err(NotAChoice);
+        }
+        let serde_json::Value::Object(read) =
+            serde_json::from_str(&text).map_err(|_| NotAChoice)?
+        else {
+            return Err(NotAChoice);
+        };
+        let mut choice = LaunchChoice::default();
+        for (key, value) in &read {
+            let serde_json::Value::String(word) = value else {
+                return Err(NotAChoice);
+            };
+            match key.as_str() {
+                "model" => {
+                    let name = word.trim();
+                    if name.is_empty()
+                        || name.len() > LONGEST_CHOSEN_MODEL
+                        || name.chars().any(char::is_control)
+                    {
+                        return Err(NotAChoice);
+                    }
+                    choice.model = Some(name.to_string());
+                }
+                "effort" => {
+                    choice.effort = Some(crate::store::Effort::named(word).ok_or(NotAChoice)?);
+                }
+                _ => return Err(NotAChoice),
+            }
+        }
+        Ok(choice)
+    }
+
+    /// Remove the choice kept for `id`, for a start that never came up.
+    pub fn forget_launch_choice(&self, id: &str) {
+        if let Some(directory) = self.directory_of(id) {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a file already gone is the state this wants"
+            )]
+            let _ = std::fs::remove_file(directory.join(LAUNCH_CHOICE_FILE));
+        }
     }
 
     /// The socket a running process listens on.
@@ -1580,6 +1701,77 @@ mod tests {
         );
         assert_eq!(roster.take_first_prompt(A), None);
         assert!(roster.leave_first_prompt("../x", "no").is_err());
+    }
+
+    /// BG-2 (R19, R21): the choice kept for a session is read again each time, and it is read back
+    /// as untrusted. It is not taken, it is replaced by a later write, it reads as nothing where
+    /// none was left, and a file that is oversize, malformed, names a level that is none or an
+    /// unknown field is refused, so a start never runs under a choice other than the one typed.
+    /// It writes no roster field.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_launch_choice_is_read_each_time_and_checked_each_time() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, roster) = roster();
+        assert_eq!(roster.launch_choice(A), Ok(LaunchChoice::default()));
+        let chosen = LaunchChoice {
+            model: Some("brave/x".into()),
+            effort: Some(crate::store::Effort::High),
+        };
+        roster.leave_launch_choice(A, &chosen).expect("left");
+        // Read, not taken: the second and third starts see it too.
+        for _ in 0..3 {
+            assert_eq!(roster.launch_choice(A), Ok(chosen.clone()));
+        }
+        let path = roster
+            .directory_of(A)
+            .expect("a directory")
+            .join("launch-choice");
+        assert_eq!(
+            std::fs::metadata(&path).expect("kept").permissions().mode() & 0o777,
+            0o600
+        );
+        // A second write replaces it.
+        let other = LaunchChoice {
+            model: Some("brave/y".into()),
+            effort: None,
+        };
+        roster.leave_launch_choice(A, &other).expect("replaced");
+        assert_eq!(roster.launch_choice(A), Ok(other));
+        // A choice of nothing is not a file, and the entry gains no field.
+        roster
+            .leave_launch_choice(B, &LaunchChoice::default())
+            .expect("nothing");
+        assert_eq!(roster.launch_choice(B), Ok(LaunchChoice::default()));
+        assert!(
+            !roster
+                .directory_of(B)
+                .expect("a directory")
+                .join("launch-choice")
+                .exists()
+        );
+        assert!(roster.leave_launch_choice("../x", &chosen).is_err());
+        assert_eq!(roster.launch_choice("../x"), Err(NotAChoice));
+        let big = format!(r#"{{"model":"{}"}}"#, "m".repeat(5000));
+        let long_name = format!(r#"{{"model":"{}"}}"#, "m".repeat(LONGEST_CHOSEN_MODEL + 1));
+        for bad in [
+            big.as_str(),
+            long_name.as_str(),
+            "not json",
+            "[]",
+            r#"{"effort":"extreme"}"#,
+            r#"{"effort":3}"#,
+            r#"{"model":"  "}"#,
+            "{\"model\":\"a\\nb\"}",
+            r#"{"model":"a","mode":"bypass"}"#,
+        ] {
+            std::fs::write(&path, bad).expect("written");
+            assert_eq!(roster.launch_choice(A), Err(NotAChoice), "{bad}");
+        }
+        // Forgotten, it reads as nothing again.
+        roster.forget_launch_choice(A);
+        assert_eq!(roster.launch_choice(A), Ok(LaunchChoice::default()));
+        drop(dir);
     }
 
     #[test]
