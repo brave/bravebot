@@ -355,6 +355,12 @@ pub enum Problem {
     /// `event_senders` is not a list of sender names: each a non-empty string of at most
     /// [`MAX_EVENT_SENDER`] characters with no control character in it.
     EventSenders,
+    /// `providers` is not a list of at most [`MAX_PROVIDERS`] entries, each with a name
+    /// [`is_provider_name`] accepts, given once, and one or more hosts, each in `allowed_hosts`, none
+    /// a `*.` domain and none under two entries (SERVERS-31).
+    Providers,
+    /// `providers` is given to a local server that does not run in OpenShell.
+    ProvidersWithoutOpenShell,
 }
 
 /// The arguments of a server's tools a declaration says take a choice, by tool (SERVERS-22). Each
@@ -462,6 +468,73 @@ impl Backend {
     pub const OPENSHELL: &str = "openshell";
 }
 
+/// The most providers one declaration may name (SERVERS-31).
+pub const MAX_PROVIDERS: usize = 4;
+
+/// The longest name a provider may have.
+pub const MAX_PROVIDER_NAME: usize = 63;
+
+/// One NVIDIA OpenShell provider a declaration names, and the hosts its token may be sent to
+/// (SERVERS-31). The provider is a credential the person created in OpenShell; this holds its name
+/// and no value of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provider {
+    /// The provider's name in OpenShell.
+    pub name: String,
+    /// Its token hosts: each in the declaration's `allowed_hosts`, lower case with no trailing dot,
+    /// kept once, in the order they were written.
+    pub hosts: Vec<String>,
+}
+
+/// Whether `name` may name a provider: 1 to [`MAX_PROVIDER_NAME`] lower-case ASCII letters, digits
+/// and `-`, starting with a letter.
+pub fn is_provider_name(name: &str) -> bool {
+    name.len() <= MAX_PROVIDER_NAME
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// `providers` checked against `hosts`, the declaration's allowed hosts: each name accepted and
+/// given once, at most [`MAX_PROVIDERS`] entries, and each entry with one or more token hosts, each
+/// in `hosts`, none a `*.` domain and none under two entries. Each host is kept once, spelled as a
+/// host rule spells it.
+fn checked_providers(
+    providers: Vec<Provider>,
+    hosts: Option<&[String]>,
+) -> Result<Vec<Provider>, Problem> {
+    if providers.len() > MAX_PROVIDERS {
+        return Err(Problem::Providers);
+    }
+    let allowed = hosts.unwrap_or_default();
+    let mut names = BTreeSet::new();
+    let mut bound = BTreeSet::new();
+    let mut checked = Vec::with_capacity(providers.len());
+    for Provider { name, hosts } in providers {
+        if !is_provider_name(&name) || !names.insert(name.clone()) || hosts.is_empty() {
+            return Err(Problem::Providers);
+        }
+        let mut kept: Vec<String> = Vec::with_capacity(hosts.len());
+        for host in hosts {
+            let rule = HostRule::parse(&host).ok_or(Problem::Providers)?;
+            let spelled = rule.spelling();
+            if spelled.starts_with("*.") || !allowed.contains(&spelled) {
+                return Err(Problem::Providers);
+            }
+            if kept.contains(&spelled) {
+                continue;
+            }
+            if !bound.insert(spelled.clone()) {
+                return Err(Problem::Providers);
+            }
+            kept.push(spelled);
+        }
+        checked.push(Provider { name, hosts: kept });
+    }
+    Ok(checked)
+}
+
 /// One server, as a person declared it.
 ///
 /// Its `Debug` shows a stored value by its name alone, so no value reaches a log or a panic.
@@ -507,6 +580,10 @@ pub enum Declaration {
         /// The senders whose events this server may hand over, each once, in the order they were
         /// written. Empty where it hands over none. Part of what an approval binds to.
         event_senders: Vec<String>,
+        /// The OpenShell providers it is given, in the order they were written, each with its token
+        /// hosts. Empty unless it runs in OpenShell, and every token host is in `allowed_hosts`
+        /// (SERVERS-31).
+        providers: Vec<Provider>,
     },
     /// A server somewhere else, reached over HTTP.
     Http {
@@ -551,6 +628,7 @@ impl std::fmt::Debug for Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                providers,
             } => f
                 .debug_struct("Stdio")
                 .field("argv", argv)
@@ -568,6 +646,7 @@ impl std::fmt::Debug for Declaration {
                 .field("apply_arguments", apply_arguments)
                 .field("covered_tools", covered_tools)
                 .field("event_senders", event_senders)
+                .field("providers", providers)
                 .finish(),
             Self::Http {
                 url,
@@ -621,6 +700,8 @@ pub enum Field {
     CoveredTools,
     /// The senders whose events the server may hand over.
     EventSenders,
+    /// The OpenShell providers it is given, or the hosts one's token may be sent to.
+    Providers,
 }
 
 impl Field {
@@ -645,6 +726,7 @@ impl Field {
             Self::ApplyArguments => "apply_arguments",
             Self::CoveredTools => "covered_tools",
             Self::EventSenders => "event_senders",
+            Self::Providers => "providers",
         }
     }
 }
@@ -679,6 +761,7 @@ impl Declaration {
             apply_arguments: ApplyArguments::new(),
             covered_tools: CoveredTools::new(),
             event_senders: Vec::new(),
+            providers: Vec::new(),
         })
     }
 
@@ -702,6 +785,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            providers,
             ..
         } = self
         else {
@@ -737,6 +821,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            providers,
         })
     }
 
@@ -757,6 +842,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            providers,
             ..
         } = self
         else {
@@ -790,6 +876,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            providers,
         })
     }
 
@@ -811,6 +898,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                providers,
                 ..
             } => Self::Stdio {
                 argv,
@@ -828,6 +916,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                providers,
             },
             Self::Http {
                 url,
@@ -942,6 +1031,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                providers,
                 ..
             } => Self::Stdio {
                 argv,
@@ -959,6 +1049,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                providers,
             },
             Self::Http {
                 url,
@@ -1016,6 +1107,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            providers,
             ..
         } = self
         else {
@@ -1039,6 +1131,8 @@ impl Declaration {
                 Some(kept)
             }
         };
+        // A token host must stay an allowed host (SERVERS-31), so a list that drops one is refused.
+        let providers = checked_providers(providers, allowed_hosts.as_deref())?;
         Ok(Self::Stdio {
             argv,
             variables,
@@ -1055,7 +1149,44 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            providers,
         })
+    }
+
+    /// The OpenShell providers this server is given, in the order they were written. None for a
+    /// remote one or a local one that names none.
+    pub fn providers(&self) -> &[Provider] {
+        match self {
+            Self::Stdio { providers, .. } => providers,
+            Self::Http { .. } => &[],
+        }
+    }
+
+    /// This declaration given `providers` in place of any it had, each checked against its allowed
+    /// hosts as [`Problem::Providers`] says (SERVERS-31). A list on a local server that does not
+    /// run in OpenShell, or on a remote one, is refused; an empty one is no list.
+    pub fn providing(mut self, providers: Vec<Provider>) -> Result<Self, Problem> {
+        if providers.is_empty() {
+            if let Self::Stdio { providers, .. } = &mut self {
+                providers.clear();
+            }
+            return Ok(self);
+        }
+        match &mut self {
+            Self::Stdio {
+                allowed_hosts,
+                backend,
+                providers: held,
+                ..
+            } => {
+                if !matches!(backend, Backend::OpenShell { .. }) {
+                    return Err(Problem::ProvidersWithoutOpenShell);
+                }
+                *held = checked_providers(providers, allowed_hosts.as_deref())?;
+                Ok(self)
+            }
+            Self::Http { .. } => Err(Problem::Remote("providers")),
+        }
     }
 
     /// Where this server runs. A remote server is not started here, so it runs natively.
@@ -1076,7 +1207,13 @@ impl Declaration {
             return Err(Problem::Backend("image"));
         }
         match &mut self {
-            Self::Stdio { backend, .. } => {
+            Self::Stdio {
+                backend, providers, ..
+            } => {
+                // A provider is attached by OpenShell alone (SERVERS-31).
+                if !providers.is_empty() && !matches!(chosen, Backend::OpenShell { .. }) {
+                    return Err(Problem::ProvidersWithoutOpenShell);
+                }
                 *backend = chosen;
                 Ok(self)
             }
@@ -1117,6 +1254,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                providers,
                 ..
             } => Self::Stdio {
                 argv,
@@ -1144,6 +1282,7 @@ impl Declaration {
                     false => covered_tools,
                 },
                 event_senders,
+                providers,
             },
             Self::Http {
                 url,
@@ -1202,6 +1341,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            providers,
             ..
         } = self
         else {
@@ -1237,6 +1377,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            providers,
         })
     }
 
@@ -1279,6 +1420,7 @@ impl Declaration {
             backend,
             covered_tools,
             event_senders,
+            providers,
             ..
         } = self
         else {
@@ -1315,6 +1457,7 @@ impl Declaration {
             apply_arguments: applies,
             covered_tools,
             event_senders,
+            providers,
         })
     }
 
@@ -1358,6 +1501,7 @@ impl Declaration {
                 apply_arguments,
                 backend,
                 event_senders,
+                providers,
                 ..
             } => Ok(Self::Stdio {
                 argv,
@@ -1375,6 +1519,7 @@ impl Declaration {
                 backend,
                 covered_tools: tools,
                 event_senders,
+                providers,
             }),
             Self::Http { .. } => Err(Problem::Remote("covered_tools")),
         }
@@ -1426,6 +1571,7 @@ impl Declaration {
                 backend,
                 apply_arguments,
                 covered_tools,
+                providers,
                 ..
             } => Ok(Self::Stdio {
                 argv,
@@ -1443,6 +1589,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders: kept,
+                providers,
             }),
             Self::Http { .. } => Err(Problem::Remote("event_senders")),
         }
@@ -1704,6 +1851,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                providers,
                 ..
             } => {
                 let variables: BTreeSet<&String> = variables.iter().collect();
@@ -1756,6 +1904,19 @@ impl Declaration {
                 if !event_senders.is_empty() {
                     let senders: BTreeSet<&String> = event_senders.iter().collect();
                     form.push(serde_json::json!({ "event_senders": senders }));
+                }
+                // Only where there is one, so a declaration that names none digests as it did
+                // before there were providers. The entries keep their order, which is the order
+                // they are attached in; each one's hosts are a set.
+                if !providers.is_empty() {
+                    let providers: Vec<serde_json::Value> = providers
+                        .iter()
+                        .map(|provider| {
+                            let hosts: BTreeSet<&String> = provider.hosts.iter().collect();
+                            serde_json::json!({ "name": provider.name, "hosts": hosts })
+                        })
+                        .collect();
+                    form.push(serde_json::json!({ "providers": providers }));
                 }
                 serde_json::Value::Array(form)
             }
@@ -1853,6 +2014,7 @@ impl Declaration {
                     apply_arguments,
                     covered_tools,
                     event_senders,
+                    providers,
                     ..
                 },
                 Self::Stdio {
@@ -1870,11 +2032,18 @@ impl Declaration {
                     apply_arguments: other_apply_arguments,
                     covered_tools: other_covered_tools,
                     event_senders: other_event_senders,
+                    providers: other_providers,
                     ..
                 },
             ) => {
                 let set = |names: &[String]| names.iter().cloned().collect::<BTreeSet<_>>();
                 let hosts = |list: &Option<Vec<String>>| list.as_deref().map(set);
+                // As the digest compares them: in order, each one's hosts as a set.
+                let bound = |list: &[Provider]| {
+                    list.iter()
+                        .map(|provider| (provider.name.clone(), set(&provider.hosts)))
+                        .collect::<Vec<_>>()
+                };
                 let restored = changed_values(env, other_env);
                 [
                     (argv != other_argv, Field::Argv),
@@ -1906,6 +2075,7 @@ impl Declaration {
                         set(event_senders) != set(other_event_senders),
                         Field::EventSenders,
                     ),
+                    (bound(providers) != bound(other_providers), Field::Providers),
                 ]
                 .into_iter()
                 .filter_map(|(changed, field)| changed.then_some(field))
@@ -1990,6 +2160,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                providers,
                 ..
             } => {
                 entry.insert("argv".into(), argv.clone().into());
@@ -2030,6 +2201,15 @@ impl Declaration {
                 }
                 if !event_senders.is_empty() {
                     entry.insert("event_senders".into(), event_senders.clone().into());
+                }
+                if !providers.is_empty() {
+                    let providers: Vec<serde_json::Value> = providers
+                        .iter()
+                        .map(|provider| {
+                            serde_json::json!({ "name": provider.name, "hosts": provider.hosts })
+                        })
+                        .collect();
+                    entry.insert("providers".into(), providers.into());
                 }
             }
             Self::Http {
@@ -2074,7 +2254,7 @@ impl Declaration {
     /// The declaration an entry states, or what is wrong with it.
     fn from_value(value: &serde_json::Value) -> Result<Self, Problem> {
         let entry = value.as_object().ok_or(Problem::NotAnObject)?;
-        const LOCAL: [&str; 11] = [
+        const LOCAL: [&str; 12] = [
             "variables",
             "env",
             "reads",
@@ -2086,6 +2266,7 @@ impl Declaration {
             "apply_arguments",
             "covered_tools",
             "event_senders",
+            "providers",
         ];
         let allowed: &[&str] = match entry.get("transport").and_then(|word| word.as_str()) {
             Some("stdio") => &[
@@ -2105,6 +2286,7 @@ impl Declaration {
                 "apply_arguments",
                 "covered_tools",
                 "event_senders",
+                "providers",
                 Timeouts::STARTUP_KEY,
                 Timeouts::TOOL_KEY,
             ],
@@ -2298,6 +2480,7 @@ impl Declaration {
             .applying(applies)?
             .marking_covered(covered)?
             .handing_over_events_from(event_senders)?
+            .providing(providers_in(entry)?)?
             .timing(timeouts))
     }
 }
@@ -2328,6 +2511,42 @@ fn hosts_in(
             .ok_or_else(|| Problem::Hosts(String::new())),
         Some(_) => Err(Problem::Hosts(String::new())),
     }
+}
+
+/// The providers an entry names: a list of objects, each with a `name` and a list of `hosts` and
+/// nothing else. Each is checked when it is given to [`Declaration::providing`].
+fn providers_in(
+    entry: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Vec<Provider>, Problem> {
+    let Some(listed) = entry.get("providers") else {
+        return Ok(Vec::new());
+    };
+    let listed = listed.as_array().ok_or(Problem::Providers)?;
+    listed
+        .iter()
+        .map(|provider| {
+            let provider = provider.as_object().ok_or(Problem::Providers)?;
+            if provider.keys().any(|key| key != "name" && key != "hosts") {
+                return Err(Problem::Providers);
+            }
+            let name = provider
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .ok_or(Problem::Providers)?;
+            let hosts = provider
+                .get("hosts")
+                .and_then(serde_json::Value::as_array)
+                .ok_or(Problem::Providers)?
+                .iter()
+                .map(|host| host.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>()
+                .ok_or(Problem::Providers)?;
+            Ok(Provider {
+                name: name.to_string(),
+                hosts,
+            })
+        })
+        .collect()
 }
 
 /// The backend an entry names, read from `backend` and `image`. Neither key is a native
@@ -3475,6 +3694,259 @@ mod tests {
             .unwrap_err(),
             Problem::Remote("backend")
         );
+    }
+
+    /// A declaration as a file states it: a local server in OpenShell reaching `hosts`, with
+    /// `extra` keys on top.
+    fn in_openshell_with(hosts: &[&str], extra: serde_json::Value) -> Result<Declaration, Problem> {
+        let mut entry = serde_json::json!({
+            "transport": "stdio",
+            "argv": ["python3"],
+            "backend": "openshell",
+            "image": "python:3.13-slim",
+            "allowed_hosts": hosts,
+        });
+        for (key, value) in extra.as_object().expect("an object") {
+            entry[key] = value.clone();
+        }
+        Declaration::from_value(&entry)
+    }
+
+    fn provider(name: &str, hosts: &[&str]) -> Provider {
+        Provider {
+            name: name.to_string(),
+            hosts: hosts.iter().map(|host| host.to_string()).collect(),
+        }
+    }
+
+    const REACHED: [&str; 5] = [
+        "api.github.com",
+        "httpbin.org",
+        "uploads.github.com",
+        "a.example",
+        "b.example",
+    ];
+
+    /// SERVERS-31: a provider is a name and the token hosts among the declaration's allowed hosts,
+    /// spelled as a host rule spells them. Each way an entry can break the rules is a problem of
+    /// that entry, as is a list on a server that does not run in OpenShell, and a later change to
+    /// the backend or the hosts that would leave a provider outside them is refused.
+    #[test]
+    fn a_provider_names_an_openshell_credential_and_hosts_among_the_allowed_ones() {
+        let given = in_openshell_with(
+            &REACHED,
+            serde_json::json!({ "providers": [
+                { "name": "my-github", "hosts": ["API.GitHub.com.", "uploads.github.com", "api.github.com"] }
+            ] }),
+        )
+        .expect("a declaration with a provider");
+        assert_eq!(
+            given.providers(),
+            &[provider(
+                "my-github",
+                &["api.github.com", "uploads.github.com"]
+            )]
+        );
+        let longest = format!("a{}", "b".repeat(MAX_PROVIDER_NAME - 1));
+        assert!(is_provider_name(&longest));
+        assert!(is_provider_name("gh-2"));
+        for name in [
+            "",
+            "My-github",
+            "1github",
+            "-github",
+            "git_hub",
+            "git hub",
+            "gïthub",
+            &format!("{longest}c"),
+        ] {
+            assert!(!is_provider_name(name), "{name:?}");
+            assert_eq!(
+                in_openshell_with(
+                    &REACHED,
+                    serde_json::json!({ "providers": [{ "name": name, "hosts": ["api.github.com"] }] })
+                )
+                .unwrap_err(),
+                Problem::Providers,
+                "{name:?}"
+            );
+        }
+        let five: Vec<serde_json::Value> = REACHED
+            .iter()
+            .enumerate()
+            .map(|(n, host)| serde_json::json!({ "name": format!("p{n}"), "hosts": [host] }))
+            .collect();
+        for (why, providers) in [
+            ("five entries", serde_json::json!(five)),
+            ("four entries", serde_json::json!(five[..4])),
+            (
+                "a name twice",
+                serde_json::json!([
+                    { "name": "gh", "hosts": ["api.github.com"] },
+                    { "name": "gh", "hosts": ["httpbin.org"] }
+                ]),
+            ),
+            (
+                "a host under two entries",
+                serde_json::json!([
+                    { "name": "gh", "hosts": ["api.github.com"] },
+                    { "name": "other", "hosts": ["httpbin.org", "API.github.com"] }
+                ]),
+            ),
+            (
+                "a host that is not allowed",
+                serde_json::json!([{ "name": "gh", "hosts": ["github.com"] }]),
+            ),
+            (
+                "no host",
+                serde_json::json!([{ "name": "gh", "hosts": [] }]),
+            ),
+            ("no hosts key", serde_json::json!([{ "name": "gh" }])),
+            (
+                "a key of its own",
+                serde_json::json!([{ "name": "gh", "hosts": ["api.github.com"], "value": "x" }]),
+            ),
+            ("not a list", serde_json::json!("gh")),
+            ("an entry that is not an object", serde_json::json!(["gh"])),
+            (
+                "a host that is not a string",
+                serde_json::json!([{ "name": "gh", "hosts": [1] }]),
+            ),
+        ] {
+            let read = in_openshell_with(&REACHED, serde_json::json!({ "providers": providers }));
+            match why {
+                "four entries" => assert_eq!(read.expect(why).providers().len(), MAX_PROVIDERS),
+                _ => assert_eq!(read.unwrap_err(), Problem::Providers, "{why}"),
+            }
+        }
+        // A `*.` domain is refused as a token host even where the hosts allow it, since a token
+        // usable at every name under it is not a host the person chose.
+        assert_eq!(
+            in_openshell_with(
+                &["*.github.com"],
+                serde_json::json!({ "providers": [{ "name": "gh", "hosts": ["*.github.com"] }] })
+            )
+            .unwrap_err(),
+            Problem::Providers
+        );
+        // With no list of its own, no host is among the allowed ones.
+        let mut unlisted = serde_json::json!({
+            "transport": "stdio", "argv": ["python3"], "backend": "openshell",
+            "image": "python:3.13-slim",
+            "providers": [{ "name": "gh", "hosts": ["api.github.com"] }],
+        });
+        assert_eq!(
+            Declaration::from_value(&unlisted).unwrap_err(),
+            Problem::Providers
+        );
+        unlisted["allowed_hosts"] = serde_json::json!(["api.github.com"]);
+        unlisted
+            .as_object_mut()
+            .expect("an object")
+            .remove("backend");
+        unlisted.as_object_mut().expect("an object").remove("image");
+        assert_eq!(
+            Declaration::from_value(&unlisted).unwrap_err(),
+            Problem::ProvidersWithoutOpenShell
+        );
+        assert_eq!(
+            Declaration::from_value(&serde_json::json!({
+                "transport": "http", "url": "https://a.example/mcp",
+                "providers": [{ "name": "gh", "hosts": ["a.example"] }]
+            }))
+            .unwrap_err(),
+            Problem::Remote("providers")
+        );
+        let remote = Declaration::http("https://a.example/mcp".into()).expect("remote");
+        assert_eq!(
+            remote
+                .clone()
+                .providing(vec![provider("gh", &["a.example"])])
+                .unwrap_err(),
+            Problem::Remote("providers")
+        );
+        assert!(remote.providing(Vec::new()).is_ok());
+        let native = Declaration::stdio(vec!["server".into()], Vec::new(), None)
+            .and_then(|declaration| declaration.hosting(Some(vec!["a.example".into()])))
+            .expect("a native declaration");
+        assert_eq!(
+            native
+                .clone()
+                .providing(vec![provider("gh", &["a.example"])])
+                .unwrap_err(),
+            Problem::ProvidersWithoutOpenShell
+        );
+        assert!(native.providing(Vec::new()).is_ok());
+        // A later change that would leave a provider without its backend or its hosts.
+        assert_eq!(
+            given.clone().running_in(Backend::Native).unwrap_err(),
+            Problem::ProvidersWithoutOpenShell
+        );
+        assert_eq!(
+            given
+                .clone()
+                .hosting(Some(vec!["api.github.com".into()]))
+                .unwrap_err(),
+            Problem::Providers
+        );
+        assert_eq!(given.clone().hosting(None).unwrap_err(), Problem::Providers);
+        assert!(
+            given
+                .clone()
+                .running_in(Backend::OpenShell {
+                    image: "python:3.13-slim@sha256:abc".into()
+                })
+                .is_ok_and(|kept| kept.providers() == given.providers())
+        );
+        assert!(
+            given
+                .hosting(Some(vec![
+                    "api.github.com".into(),
+                    "uploads.github.com".into()
+                ]))
+                .is_ok()
+        );
+    }
+
+    /// SERVERS-31: the providers and their token hosts are part of what an approval binds to, so
+    /// adding, removing or changing one asks again naming `providers`; a declaration that names
+    /// none digests as it did before there were providers; and the list survives the file.
+    #[test]
+    fn providers_are_part_of_the_digest_name_the_field_and_survive_the_file() {
+        let with = |providers: serde_json::Value| {
+            in_openshell_with(&REACHED, serde_json::json!({ "providers": providers }))
+                .expect("a declaration")
+        };
+        let none = in_openshell_with(&REACHED, serde_json::json!({})).expect("a declaration");
+        assert_eq!(with(serde_json::json!([])).digest(), none.digest());
+        let approved = with(serde_json::json!([{ "name": "gh", "hosts": ["api.github.com"] }]));
+        let changed = [
+            none.clone(),
+            with(serde_json::json!([{ "name": "gh2", "hosts": ["api.github.com"] }])),
+            with(serde_json::json!([{ "name": "gh", "hosts": ["httpbin.org"] }])),
+            with(serde_json::json!([{ "name": "gh", "hosts": ["api.github.com", "httpbin.org"] }])),
+            with(serde_json::json!([
+                { "name": "gh", "hosts": ["api.github.com"] },
+                { "name": "bin", "hosts": ["httpbin.org"] }
+            ])),
+        ];
+        for other in &changed {
+            assert_ne!(other.digest(), approved.digest(), "{other:?}");
+            assert_eq!(approved.changes(other), vec![Field::Providers], "{other:?}");
+        }
+        assert_eq!(Field::Providers.key(), "providers");
+        assert!(approved.changes(&approved.clone()).is_empty());
+        for declaration in changed.iter().chain([&approved]) {
+            let read = Declaration::from_value(&declaration.to_value()).expect("reads back");
+            assert_eq!(&read, declaration);
+            assert_eq!(read.providers(), declaration.providers());
+            assert_eq!(read.digest(), declaration.digest());
+        }
+        assert_eq!(
+            approved.to_value()["providers"],
+            serde_json::json!([{ "name": "gh", "hosts": ["api.github.com"] }])
+        );
+        assert!(none.to_value().get("providers").is_none());
     }
 
     fn stored(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {

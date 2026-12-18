@@ -3644,7 +3644,12 @@ replaces only in a request to a host bound to it, so the person decides where th
 used, and the approval covers that decision. Reach and use are separate grants because a server
 often needs a host for data that should never see the token.
 
-`verified-by: none`
+`verified-by: bravebot_config::mcp::a_provider_names_an_openshell_credential_and_hosts_among_the_allowed_ones`
+`verified-by: bravebot_config::mcp::providers_are_part_of_the_digest_name_the_field_and_survive_the_file`
+`verified-by: bravebot_cli::mcp::the_provider_flag_names_a_provider_and_its_token_hosts_beside_openshell`
+`verified-by: bravebot_agent::servers::the_question_names_each_provider_and_the_hosts_its_token_may_be_sent_to`
+`verified-by: bravebot_cli::mcp::list_and_get_name_each_provider_and_its_token_hosts_under_the_server`
+`verified-by: bravebot_tui::mcp_command::mcp_names_the_token_hosts_of_each_provider_under_its_server_and_nothing_without_one`
 
 <a id="SERVERS-32"></a>
 ### SERVERS-32: a session starts a server with providers only once each is endpointless, bound to its token hosts, and ready
@@ -3653,7 +3658,8 @@ Before it creates the sandbox of a server whose declaration names providers ([SE
 within the declaration's startup bound, a session asks OpenShell, in the gateway's active workspace,
 for the providers with `openshell provider list -o json`, once, following its page token for up to 10
 pages, and reads each named provider's `type`; and for each distinct type, with `openshell profile
-describe <type> -o json`, the profile's `endpoints`. Only those three fields are read. The server is
+describe <type> -o json`, the profile's `endpoints`. Only the providers' `name` and `type`, the page
+token and each profile's `endpoints` are read. The server is
 not started, and the person is told why and what to run, where a named provider does not exist,
 OpenShell lists more than 10 pages of providers, a type has no profile, a profile's `endpoints` is
 not empty, or an answer does not parse. A profile with endpoints adds network rules of its own the
@@ -3685,4 +3691,14 @@ placeholder or under rules the person did not approve, and stopping it afterward
 it sent. `policy set --wait` confirms the rules, not the environment a new process receives, which
 is what the readiness wait confirms.
 
-`verified-by: none`
+`verified-by: bravebot_sandbox::openshell::a_provider_is_found_by_name_across_pages_and_its_profile_read_for_endpoints`
+`verified-by: bravebot_sandbox::openshell::a_provider_answer_too_long_unparsable_or_paged_past_the_bound_is_refused`
+`verified-by: bravebot_sandbox::openshell::only_a_provider_status_of_ready_is_ready`
+`verified-by: bravebot_sandbox::openshell::a_sandbox_with_providers_is_checked_attached_bound_and_waited_on_before_the_program`
+`verified-by: bravebot_sandbox::openshell::a_provider_that_fails_its_check_or_is_never_ready_refuses_the_start`
+`verified-by: bravebot_agent::servers::a_provider_is_bound_to_the_token_hosts_the_session_leaves_and_refuses_the_start_with_none`
+`verified-by: bravebot_agent::mcp::a_sandbox_with_providers_names_its_token_hosts_apart_from_its_reach_only_hosts`
+`verified-by: bravebot_cli::doctor::doctor_names_each_provider_and_fails_on_a_missing_one_or_one_with_endpoints`
+`verified-by: bravebot_cli::mcp::doctor_is_told_the_providers_each_openshell_server_names`
+`verified-by: bravebot_mcp::openshell::a_provider_bound_to_one_host_gives_a_placeholder_refused_at_every_other_host`
+`verified-by: bravebot_mcp::openshell::a_provider_whose_profile_declares_endpoints_refuses_the_start_before_a_sandbox`

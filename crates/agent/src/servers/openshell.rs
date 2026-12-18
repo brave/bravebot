@@ -96,6 +96,7 @@ pub(super) fn start_and_handshake_in_openshell(
     alias: &str,
     fields: OpenShellFields,
     hosts: Vec<String>,
+    bindings: Vec<bravebot_sandbox::openshell::Binding>,
     places: &OpenShellPlaces,
     timeouts: bravebot_config::mcp::Timeouts,
     diagnostics: Stream,
@@ -120,6 +121,7 @@ pub(super) fn start_and_handshake_in_openshell(
         &arguments,
         &image,
         &hosts,
+        &bindings,
         diagnostics,
         places,
     )
@@ -131,7 +133,16 @@ pub(super) fn start_and_handshake_in_openshell(
             image = &image
         )
         .to_string();
-        let shown = crate::mcp::Sandboxed { name, image, hosts };
+        let bound = bindings
+            .into_iter()
+            .map(|binding| (binding.provider, binding.hosts))
+            .collect();
+        let shown = crate::mcp::Sandboxed {
+            name,
+            image,
+            hosts,
+            bound,
+        };
         super::handshake_local(
             server,
             declared,
@@ -154,18 +165,24 @@ pub(super) fn start_and_handshake_in_openshell(
     })
 }
 
-/// Start `program` in a new OpenShell sandbox made from `image`, reaching `hosts` alone, and give
-/// back the server, the sandbox it holds and the sandbox's name. Run on the server's own thread:
+/// Start `program` in a new OpenShell sandbox made from `image`, reaching `hosts` alone, with each
+/// provider of `bindings` attached and bound to its token hosts (SERVERS-32), and give back the
+/// server, the sandbox it holds and the sandbox's name. Run on the server's own thread:
 /// creating a sandbox and confirming its policy take seconds, which the declaration's startup bound
 /// covers and no other server waits on. A sandbox that cannot be recorded or made is refused as a
 /// confinement that failed.
 #[cfg(unix)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what the sandbox is made from, reaches and binds, each a separate input of OpenShell::new"
+)]
 pub(super) fn start_in_openshell(
     alias: &str,
     program: &str,
     arguments: &[String],
     image: &str,
     hosts: &[String],
+    bindings: &[bravebot_sandbox::openshell::Binding],
     diagnostics: Stream,
     places: &OpenShellPlaces,
 ) -> McpResult<(StdioServer, Box<dyn std::any::Any + Send + Sync>, String)> {
@@ -181,6 +198,7 @@ pub(super) fn start_in_openshell(
         &name,
         image,
         hosts,
+        bindings,
         places.policy_directory.as_deref(),
     )
     .map_err(|error| bravebot_mcp::McpError::Confinement(error.to_string()))?;

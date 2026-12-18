@@ -8456,7 +8456,10 @@ up in this order, and the program is started only at the end:
    one enforced network rule per allowed host, port 443 only, for that path, is applied with
    `policy set --wait`. The rule cannot be written earlier, since the path exists only inside a
    sandbox that does. A path that is not UTF-8 cannot be named in the rule, which is text, and is
-   refused rather than converted. With no host the program reaches nothing.
+   refused rather than converted. With no host the program reaches nothing. Where the path cannot
+   be read, as in an image with no shell, a program given as an absolute path is named in the rule
+   as given, and a program given by name is refused. A given path that is a symbolic link matches
+   nothing, so that program reaches no host.
 4. The program is started once OpenShell reports the rule loaded. Any step that fails
 refuses the start, and a sandbox already created is deleted. A variable the caller would pass other
 than `PATH` and `HOME` is refused before anything is created, since nothing of this machine's
@@ -8510,6 +8513,7 @@ such as `/usr/local/bin/python3` matches nothing, since OpenShell matches the bi
 `verified-by: bravebot_sandbox::openshell::a_start_whose_sandbox_or_policy_cannot_be_confirmed_is_refused_and_the_sandbox_deleted`
 `verified-by: bravebot_sandbox::openshell::a_program_name_that_is_not_utf8_reaches_sandbox_exec_as_its_bytes`
 `verified-by: bravebot_sandbox::openshell::a_real_path_that_is_not_utf8_is_refused_before_any_rule_is_set`
+`verified-by: bravebot_sandbox::openshell::an_image_with_no_shell_names_an_absolute_program_as_given_and_refuses_a_bare_name`
 `verified-by: bravebot_sandbox::openshell::a_start_with_no_directory_for_the_policy_is_refused_and_runs_nothing`
 `verified-by: bravebot_sandbox::openshell::the_host_rules_are_set_with_wait`
 `verified-by: bravebot_sandbox::openshell::a_policy_file_is_never_one_a_stage_planted_under_a_name_it_could_predict`
@@ -8664,7 +8668,10 @@ request read as HTTP. Binding in the rule this process writes keeps one authorit
 token goes. The cost is that OpenShell decrypts the traffic to a token host, so a program that pins
 certificates fails there.
 
-`verified-by: none`
+`verified-by: bravebot_sandbox::openshell::a_token_host_is_inspected_and_names_its_provider_and_every_other_host_keeps_its_rule`
+`verified-by: bravebot_sandbox::openshell::a_sandbox_with_providers_is_checked_attached_bound_and_waited_on_before_the_program`
+`verified-by: bravebot_sandbox::openshell::a_provider_that_is_not_a_name_or_is_bound_outside_the_hosts_is_refused`
+`verified-by: bravebot_mcp::openshell::a_provider_bound_to_one_host_gives_a_placeholder_refused_at_every_other_host`
 
 ## Programs a person asked for
 

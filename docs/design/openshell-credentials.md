@@ -246,9 +246,9 @@ bravebot runs already uses. Before the sandbox is created, within the declaratio
 | `endpoints` not empty | Refused: "the profile `github` of `my-github` declares its own endpoints, which would add network rules; use an endpointless profile" |
 | Output that does not parse, or a command past its bound | Refused, as any failed `openshell` command is |
 
-Each command has the 30-second bound of any other `openshell` command
-([openshell-mcp.md](openshell-mcp.md)). Only `name`, `type` and `endpoints` are read from the
-output.
+Each of these commands has the 30-second bound of any other `openshell` command
+([openshell-mcp.md](openshell-mcp.md)). Only `name`, `type`, `next_page_token` and `endpoints`
+are read from their output.
 
 ### 7.4 Creating the sandbox
 
@@ -288,9 +288,12 @@ provider does not start in it.
 After the rule set loads, bravebot runs
 `openshell sandbox provider status <sandbox> <provider> --wait --timeout 30 -o json` for each
 provider and starts the program only once each reports `ready`, meaning the sandbox has applied the
-credentials, policy and environment for new processes. `withheld`, `failed`, `pending`,
-`superseded`, output that does not parse, or a timeout refuses the start, since a program started
-earlier would run without its placeholder.
+credentials, policy and environment for new processes. The answer holds one target per instance of
+the sandbox, and only each target's state is read; every target must report `ready`. `withheld`,
+`failed`, `pending`, `superseded`, output that does not parse, or a timeout refuses the start, since
+a program started earlier would run without its placeholder. The command is bounded at 60 seconds:
+OpenShell's own 30-second `--timeout`, and 30 seconds more for it to answer, so a provider that
+becomes ready near the end of OpenShell's wait is not cut off before its answer arrives.
 
 ### 7.6 What the server sees
 
