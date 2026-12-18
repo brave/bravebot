@@ -2665,10 +2665,11 @@ mod tests {
         );
     }
 
-    /// SANDBOX-36: a provider is named by what OpenShell takes as a name, and bound only to hosts
-    /// the sandbox may reach, at least one; anything else is refused before anything is run. The
-    /// regressions it rejects are a name read as a flag of `sandbox create` and a binding that
-    /// would bind a host the policy does not allow.
+    /// SANDBOX-36: a provider is named by what OpenShell takes as a name, given once, and bound to
+    /// at least one host the sandbox may reach, which no other provider binds; anything else is
+    /// refused before any `openshell` command runs. The regressions it rejects are a name read as a
+    /// flag of `sandbox create`, a provider attached twice, a binding with no host or of a host the
+    /// policy does not allow, and a host whose requests two providers would both fill in.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn a_provider_that_is_not_a_name_or_is_bound_outside_the_hosts_is_refused() {

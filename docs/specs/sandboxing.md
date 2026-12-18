@@ -8656,7 +8656,13 @@ provider; every other host keeps the rule [SANDBOX-33](#SANDBOX-33) gives it. Th
 environment then holds, for each variable the provider's profile declares, a placeholder OpenShell
 replaces only in a request to a host bound to it, and refuses with HTTP 403
 `credential_endpoint_mismatch` in a header, query parameter or path of a request to any other
-allowed host. Nothing of this machine's environment goes into the sandbox, as before.
+allowed host. Nothing of this machine's environment goes into the sandbox
+([SANDBOX-33](#SANDBOX-33)).
+
+The sandbox is refused before any `openshell` command runs where a provider's name is not 1 to 63
+lower-case ASCII letters, digits and `-` starting with a letter, where a name is given twice, where
+a provider has no token host or one the sandbox may not reach, or where one host is a token host of
+two providers.
 
 **Why.** OpenShell withholds an endpointless provider's placeholder until a rule binds it, and
 refuses a binding on a rule it does not inspect, since the replacement and its check need the

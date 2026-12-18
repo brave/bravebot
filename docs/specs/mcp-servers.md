@@ -3696,6 +3696,7 @@ is what the readiness wait confirms.
 `verified-by: bravebot_sandbox::openshell::only_a_provider_status_of_ready_is_ready`
 `verified-by: bravebot_sandbox::openshell::a_sandbox_with_providers_is_checked_attached_bound_and_waited_on_before_the_program`
 `verified-by: bravebot_sandbox::openshell::a_provider_that_fails_its_check_or_is_never_ready_refuses_the_start`
+`verified-by: bravebot_sandbox::openshell::a_readiness_wait_past_its_bound_refuses_the_start_and_deletes_the_sandbox`
 `verified-by: bravebot_agent::servers::a_provider_is_bound_to_the_token_hosts_the_session_leaves_and_refuses_the_start_with_none`
 `verified-by: bravebot_agent::mcp::a_sandbox_with_providers_names_its_token_hosts_apart_from_its_reach_only_hosts`
 `verified-by: bravebot_cli::doctor::doctor_names_each_provider_and_fails_on_a_missing_one_or_one_with_endpoints`
