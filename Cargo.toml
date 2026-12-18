@@ -41,7 +41,7 @@ allow_attributes_without_reason = "deny"
 # revision 6 needs a password to open. Both are already in Cargo.lock at these versions, through
 # pkcs8, so the lock gains the line saying bravebot-agent uses them and nothing is built twice.
 aes = "0.8"
-base64 = "0.22"
+base64 = "0.23"
 cbc = "0.1"
 hmac = "0.12"
 # Calendar periods in a person's named time zone for a scheduled entry's spend cap (SCHEDULE-13):
