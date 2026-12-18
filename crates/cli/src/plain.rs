@@ -273,6 +273,13 @@ fn permissions_for_a_start(
     }
 }
 
+/// The model a background session was started with, resolved as every other route to a model is
+/// ([`Config::model_named`]), so a tier word reaches the service as the model it names and the
+/// refusal check judges the model that is requested (BG-2).
+fn typed_model(config: &Config, typed: Option<&str>) -> Option<String> {
+    typed.map(|name| config.model_named(name))
+}
+
 /// The model this session asks for, where one was recorded, and the recorded pick that was set
 /// aside or refused with the reason it was refused, where it was.
 fn model_in_force(
@@ -801,7 +808,7 @@ fn begin(
     // one, for this session only: it is not written to a pick, and the pick is neither set aside
     // nor said to be. It is never recovered from the session's record, which holds the model that
     // answered (BG-2).
-    let (model, set_aside) = match hosted_start.choice.model.clone() {
+    let (model, set_aside) = match typed_model(&config, hosted_start.choice.model.as_deref()) {
         Some(chosen) => (Some(chosen), None),
         None => model_in_force(&config, settings, workspace.root()),
     };
@@ -2811,6 +2818,37 @@ mod tests {
         );
         assert_eq!(ended, None, "a hosted start on an allowed model was ended");
         assert!(allowed.output.is_empty());
+    }
+
+    /// BG-2: a model typed with `--bg --model` is requested as the model it names, the way the
+    /// foreground `--model`, a stored pick and the settings key are, so a tier word is not sent to
+    /// the service as the literal word. A name that is already a model, and no name, are left as
+    /// they are.
+    ///
+    /// It rejects putting the typed word in force unresolved, which passes the start check and
+    /// asks the service for `opus` on every turn.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_model_typed_for_a_background_session_is_in_force_as_the_model_it_names() {
+        let config = Config::from_lookup(|name| match name {
+            bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+            bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+            bravebot_config::env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+            bravebot_config::env_var::ENDPOINT => Some("https://example.invalid".into()),
+            bravebot_config::env_var::KEY_ID => Some("a-key-id".into()),
+            bravebot_config::env_var::SIGNING_KEY => Some("a-signing-key".into()),
+            _ => None,
+        })
+        .expect("a configured gateway");
+        assert_eq!(
+            typed_model(&config, Some("opus")).as_deref(),
+            Some("opus-arn")
+        );
+        assert_eq!(
+            typed_model(&config, Some("brave/x")).as_deref(),
+            Some("brave/x")
+        );
+        assert_eq!(typed_model(&config, None), None);
     }
 
     /// What a terminal that attaches to a background session is shown, kept as the session writes

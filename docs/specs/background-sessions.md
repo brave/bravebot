@@ -193,6 +193,8 @@ the whole of what they asked for.
 `verified-by: bravebot_cli::main::a_background_start_reads_a_model_and_a_level_only_before_its_prompt`
 `verified-by: bravebot_cli::background::a_typed_model_the_managed_layer_refuses_starts_nothing_and_leaves_the_roster_empty`
 `verified-by: bravebot_session::jobs::a_launch_choice_is_read_each_time_and_checked_each_time`
+`verified-by: bravebot_session::jobs::a_launch_choice_that_cannot_be_written_leaves_nothing_behind`
+`verified-by: bravebot_cli::plain::a_model_typed_for_a_background_session_is_in_force_as_the_model_it_names`
 `verified-by: bravebot_cli::running::a_launch_choice_applies_to_the_first_turn_and_to_a_process_started_again`
 `verified-by: bravebot_cli::running::a_launch_choice_that_is_not_one_ends_the_start`
 `verified-by: bravebot_cli::running::two_sessions_started_with_different_choices_each_use_their_own_and_write_no_pick`

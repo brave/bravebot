@@ -642,7 +642,21 @@ impl Roster {
     ///
     /// Written over a file already there, since the file is read and never taken. A choice that
     /// names nothing leaves no file, so a session with none reads as one with none.
+    ///
+    /// Where the write fails, the file and the session directory this call made are removed, so a
+    /// start that ends for it leaves nothing behind. A directory or file that was there before the
+    /// call is not touched.
     pub fn leave_launch_choice(&self, id: &str, choice: &LaunchChoice) -> std::io::Result<()> {
+        self.leave_launch_choice_through(id, choice, bravebot_agent::home::write_file)
+    }
+
+    /// [`Roster::leave_launch_choice`], writing the file with `write`.
+    fn leave_launch_choice_through(
+        &self,
+        id: &str,
+        choice: &LaunchChoice,
+        write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         let Some(directory) = self.directory_of(id) else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -659,11 +673,25 @@ impl Roster {
         if let Some(effort) = choice.effort {
             written.insert("effort".into(), effort.as_str().into());
         }
+        let file = directory.join(LAUNCH_CHOICE_FILE);
+        let made_directory = std::fs::symlink_metadata(&directory).is_err();
+        let had_file = std::fs::symlink_metadata(&file).is_ok();
         bravebot_agent::home::create_directory(&directory)?;
-        bravebot_agent::home::write_file(
-            &directory.join(LAUNCH_CHOICE_FILE),
+        let left = write(
+            &file,
             serde_json::Value::Object(written).to_string().as_bytes(),
-        )
+        );
+        if left.is_err() {
+            // Best effort: the failure to report is the write's. The directory is removed only
+            // where it is empty, which it is once the file this call made is gone.
+            if !had_file {
+                std::fs::remove_file(&file).unwrap_or_default();
+            }
+            if made_directory {
+                std::fs::remove_dir(&directory).unwrap_or_default();
+            }
+        }
+        left
     }
 
     /// The choice kept for `id`, read again and checked as the typed words are. Nothing is taken:
@@ -1775,6 +1803,63 @@ mod tests {
         roster.forget_launch_choice(A);
         assert_eq!(roster.launch_choice(A), Ok(LaunchChoice::default()));
         drop(dir);
+    }
+
+    /// BG-2: a start that ends because the choice cannot be written leaves nothing behind: not the
+    /// partial file and not the session directory the call made. A directory that was already
+    /// there, with what is in it, stays.
+    ///
+    /// It rejects returning the error with the `jobs/<id>` directory and a half-written
+    /// `launch-choice` still in the roster.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_launch_choice_that_cannot_be_written_leaves_nothing_behind() {
+        let chosen = LaunchChoice {
+            model: Some("brave/x".into()),
+            effort: None,
+        };
+        let entries = |roster: &Roster| {
+            std::fs::read_dir(&roster.root)
+                .expect("the roster's directory")
+                .count()
+        };
+        let partial = |path: &Path, _: &[u8]| {
+            std::fs::write(path, b"{\"mod").expect("the partial file");
+            Err(std::io::Error::other("the disk is full"))
+        };
+
+        let a_roster = roster;
+        let (_dir, roster) = a_roster();
+        let failed = roster.leave_launch_choice_through(A, &chosen, partial);
+        assert!(failed.is_err());
+        assert_eq!(entries(&roster), 0, "a directory or a file was left");
+        assert_eq!(roster.launch_choice(A), Ok(LaunchChoice::default()));
+
+        // A directory that was there before, with a state file in it, is kept as it was.
+        let (_dir, roster) = a_roster();
+        roster.publish(&job(A)).expect("published");
+        assert!(
+            roster
+                .leave_launch_choice_through(A, &chosen, partial)
+                .is_err()
+        );
+        let kept = roster.directory_of(A).expect("a directory");
+        assert!(kept.join(STATE_FILE).exists(), "the entry was removed");
+        assert!(!kept.join(LAUNCH_CHOICE_FILE).exists(), "a file was left");
+
+        // A choice already kept is the one that stays where a replacement cannot be written.
+        let (_dir, roster) = a_roster();
+        roster.leave_launch_choice(A, &chosen).expect("left");
+        let other = LaunchChoice {
+            model: Some("brave/y".into()),
+            effort: None,
+        };
+        assert!(
+            roster
+                .leave_launch_choice_through(A, &other, |_, _| Err(std::io::Error::other("full")))
+                .is_err()
+        );
+        assert_eq!(roster.launch_choice(A), Ok(chosen));
     }
 
     #[test]
