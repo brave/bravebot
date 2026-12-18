@@ -125,6 +125,18 @@ A problem the project has written down and accepted is known, even if no issue n
 - The exceptions written down in
   [reviewing-for-the-rule.md](../../../docs/development/reviewing-for-the-rule.md).
 - A spec clause that states the behaviour on purpose.
+- **A stage that may write under the home directory.** The known cost "What a write under the home
+  directory costs" in [sandboxing.md](../../../docs/specs/sandboxing.md) says that a session
+  opened on the home directory, above it, or on a directory inside it that a program reads as code
+  (a version manager's root or plug-in checkout, a toolchain directory), or a write grant there,
+  is outside what a checked start promises. Write access there is not given by default, and the
+  places a started program reads as code cannot all be listed. A report whose precondition is such
+  a write is KNOWN, however the stage's write is reached, and the award recommendation is `no`.
+  The next report of another program or directory is another instance of the same cost, so do not
+  draft an issue or sweep the class. Check the precondition before applying this: the report must
+  need the write under the home directory. A report that gets the same effect from the default
+  session directory, the temporary directory or a toolchain cache is not covered, and is assessed
+  as any other. Say in the report to the user that the award is the user's decision.
 
 Also read **the inverse mistake** in
 [reviewing-for-the-rule.md](../../../docs/development/reviewing-for-the-rule.md) before deciding

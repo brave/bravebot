@@ -2074,7 +2074,7 @@ makes. A Windows container refuses a policy that carries a refusal at all.
 **What the persistence locations cost (known costs).** A session opened on the home directory or
 above it, or a write grant under it, lets a stage write the account's configuration. bravebot
 refuses the credential locations and the persistence locations, and keeps its checked starts from
-reading what a stage could have written ([SANDBOX-30](#SANDBOX-30)). It does not refuse a file that
+reading the places this clause and [SANDBOX-30](#SANDBOX-30) name that a stage could have written (not every place under the home directory; see the next paragraph). It does not refuse a file that
 a program the person chose reads later: an editor's configuration, a program in `~/.local/bin`
 (above), or a `~/.config/<desktop>-mimeapps.list` for a desktop outside the list of this clause.
 The list is a fixed set of paths and is not every place under the home directory that is read as
@@ -2090,6 +2090,21 @@ on a project directory, or narrows a wider one with `denyWrite`. What the clipbo
 the stored-login `gh`, `xcode-select` and the OpenShell command line read under the home was not
 checked. `kde-open` under KDE and Qt's fallback with `HOME` unset, macOS `open`'s per-user handler
 and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
+
+**What a write under the home directory costs (known costs).** A stage does not write the home
+directory by default. It writes the session directory, the temporary directory and the toolchain
+caches. A person who opens a session on the home directory, on a directory above it or on a
+directory inside it that a program reads as code or configuration, or who grants write there, lets
+a stage write places the programs they installed read later and run as them outside the sandbox.
+Those places cannot be listed. Version managers keep code under the home directory (`~/.asdf`,
+`~/.pyenv`, `~/.local/share/mise` with its plug-in `bin/exec-env` and its installs), and so do
+language toolchains, editors, shells and desktop components, and each program added to the machine
+adds more. The checked starts judge the places this clause names and not every place, and
+bravebot does not promise to judge every place. A place that is not named, such as mise's data
+directory, is not judged. A new report of a place under the home directory that a started program
+reads as code is another instance of this cost, not a separate defect, and closing one place leaves
+the next. A person avoids it by opening sessions on a project directory, and does not grant write
+under the home directory.
 
 `verified-by: bravebot_agent::confine::tests::the_session_directories_are_read_and_written_and_nothing_else_of_the_persons`
 `verified-by: bravebot_agent::confine::tests::only_a_step_whose_program_is_git_writes_a_git_directory`
