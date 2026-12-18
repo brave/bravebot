@@ -1711,7 +1711,6 @@ mod tests {
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_launch_choice_is_read_each_time_and_checked_each_time() {
-        use std::os::unix::fs::PermissionsExt;
         let (dir, roster) = roster();
         assert_eq!(roster.launch_choice(A), Ok(LaunchChoice::default()));
         let chosen = LaunchChoice {
@@ -1727,10 +1726,14 @@ mod tests {
             .directory_of(A)
             .expect("a directory")
             .join("launch-choice");
-        assert_eq!(
-            std::fs::metadata(&path).expect("kept").permissions().mode() & 0o777,
-            0o600
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).expect("kept").permissions().mode() & 0o777,
+                0o600
+            );
+        }
         // A second write replaces it.
         let other = LaunchChoice {
             model: Some("brave/y".into()),
